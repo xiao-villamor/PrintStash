@@ -141,15 +141,15 @@ class TestProductionAttempts:
             energy_kwh=0.0,
             spools=(RunSpools("spoolman", (7,)),),
         )
-        for _ in range(2):
+        for expected_update in (True, False):
             result = job_import.import_runs(
                 db_session,
                 printer_id=printer_id,
                 runs=[report],
-                spoolman={},
                 model_id=artifact.model_id,
             )
             assert not result[0].imported
+            assert result[0].updated is expected_update
 
         [previous] = _attempts(db_session)
         assert previous.job_id == job_id
@@ -158,9 +158,12 @@ class TestProductionAttempts:
         assert previous.actual_duration_s == 700
         assert previous.energy_kwh == previous.provider_energy_kwh == 0.0
         assert previous.material_evidence is not None
-        assert (
-            previous.material_evidence["reported_spools"][0]["spool"]["spool_id"] == 7
-        )
+        assert previous.material_evidence["reported_spools"] == [
+            {
+                "provider": "spoolman",
+                "spool": {"spool_id": 7, "spool_name": None, "spool_filament_id": None},
+            }
+        ]
         assert previous.energy_source == AttemptEnergySource.PROVIDER_HISTORY
         assert previous.finished_at == END.replace(tzinfo=None)
         assert job.state == PrintJobState.QUEUED
@@ -266,7 +269,6 @@ class TestProductionAttempts:
                     status="completed",
                 )
             ],
-            spoolman={},
             model_id=artifact.model_id,
         )
 

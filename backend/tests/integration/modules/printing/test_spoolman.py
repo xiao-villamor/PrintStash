@@ -29,15 +29,129 @@ def _mock_resp(status_code: int, json_value=None, text: str = ""):
 
 
 class TestSpoolmanClient:
-    def test_list_spools_unwraps_the_providers_envelope(self):
+    def test_list_spools_accepts_an_empty_array(self):
         client = SpoolmanClient("http://spoolman.local:7912")
-        resp = _mock_resp(200, [{"id": 1}, {"id": 2}])
+        with patch("app.modules.printing.spoolman.get_http_client") as mock_get_client:
+            mock_get_client.return_value.request = AsyncMock(
+                return_value=_mock_resp(200, [])
+            )
+            assert asyncio.run(client.list_spools()) == []
+
+    def test_list_spools_returns_provider_facts(self):
+        client = SpoolmanClient("http://spoolman.local:7912")
+        rows = [
+            {"id": 1, "archived": False, "filament": {"id": 1}, "used_weight": 0.0},
+            {
+                "id": 2**31 - 1,
+                "archived": False,
+                "filament": {
+                    "id": 2**31 - 1,
+                    "name": "Azul profundo",
+                    "color_hex": "294FAA",
+                    "vendor": {"name": "Estuario", "extra": {}},
+                    "registered": "2026-12-12T11:40:30Z",
+                },
+                "remaining_weight": 0.14999999999997726,
+                "location": "Cajón 3 🧵",
+                "tags": [],
+            },
+            {"id": 3, "remaining_weight": -0.02, "filament": None, "location": None},
+        ]
+        with patch("app.modules.printing.spoolman.get_http_client") as mock_get_client:
+            mock_get_client.return_value.request = AsyncMock(
+                return_value=_mock_resp(200, rows)
+            )
+            assert asyncio.run(client.list_spools()) == rows
+
+    @pytest.mark.parametrize(
+        ("include_archived", "expected_ids"),
+        [(False, [1]), (True, [1, 2])],
+        ids=["active", "include-archived"],
+    )
+    def test_list_spools_respects_the_archived_filter(
+        self, include_archived, expected_ids
+    ):
+        client = SpoolmanClient("http://spoolman.local:7912")
+        resp = _mock_resp(
+            200, [{"id": 1, "archived": False}, {"id": 2, "archived": True}]
+        )
         with patch("app.modules.printing.spoolman.get_http_client") as mock_get_client:
             mock_get_client.return_value.request = AsyncMock(return_value=resp)
-            result = asyncio.run(client.list_spools())
-            assert [s["id"] for s in result] == [1, 2]
+            result = asyncio.run(client.list_spools(include_archived=include_archived))
+            assert [s["id"] for s in result] == expected_ids
             call = mock_get_client.return_value.request.call_args
-            assert call.kwargs["params"] == {"allow_archived": "false"}
+            assert call.kwargs["params"] == {
+                "allow_archived": "true" if include_archived else "false"
+            }
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param({"spools": []}, id="wrong-envelope"),
+            pytest.param([{"id": 1}, "broken"], id="non-object-row"),
+            pytest.param([{"id": 1}, {}], id="missing-id"),
+            pytest.param([{"id": 1}, {"id": None}], id="null-id"),
+            pytest.param([{"id": 1}, {"id": True}], id="boolean-id"),
+            pytest.param([{"id": 1}, {"id": "2"}], id="numeric-string-id"),
+            pytest.param([{"id": 1}, {"id": 2.0}], id="float-id"),
+            pytest.param([{"id": 1}, {"id": 0}], id="zero-id"),
+            pytest.param([{"id": 1}, {"id": -1}], id="negative-id"),
+            pytest.param([{"id": 1}, {"id": 2**53}], id="unsafe-js-id"),
+            pytest.param([{"id": 1}, {"id": 2**31}], id="oversized-spool-id"),
+            pytest.param(
+                [{"id": 7, "filament": {"id": 2**31}}], id="oversized-filament-id"
+            ),
+            pytest.param([{"id": 1}, {"id": 1}], id="duplicate-id"),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "archived": "false"}], id="invalid-archive"
+            ),
+            pytest.param([{"id": 1}, {"id": 2, "filament": []}], id="invalid-filament"),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "filament": {"id": "4"}}],
+                id="invalid-filament-id",
+            ),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "filament": {"vendor": True}}],
+                id="invalid-vendor",
+            ),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "location": ["shelf"]}], id="invalid-text"
+            ),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "location": "\ud800"}], id="invalid-unicode"
+            ),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "remaining_weight": "0"}], id="string-weight"
+            ),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "used_weight": True}], id="boolean-weight"
+            ),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "remaining_weight": float("inf")}],
+                id="nonfinite-weight",
+            ),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "price": 2**1024}], id="out-of-range-price"
+            ),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "filament": {"weight": float("nan")}}],
+                id="nonfinite-filament-weight",
+            ),
+        ],
+    )
+    def test_list_spools_rejects_an_invalid_snapshot(self, payload):
+        client = SpoolmanClient("http://spoolman.local:7912")
+        with patch("app.modules.printing.spoolman.get_http_client") as mock_get_client:
+            mock_get_client.return_value.request = AsyncMock(
+                return_value=_mock_resp(200, payload)
+            )
+            with pytest.raises(SpoolmanError) as exc:
+                asyncio.run(client.list_spools())
+        assert exc.value.public_detail() == {
+            "code": "spoolman_unavailable",
+            "reason": "malformed_inventory",
+            "http_status": None,
+        }
 
     def test_use_spool_weight_puts_use_weight(self):
         client = SpoolmanClient("http://spoolman.local:7912")

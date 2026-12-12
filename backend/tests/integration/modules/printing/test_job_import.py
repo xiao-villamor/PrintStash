@@ -49,7 +49,6 @@ from app.modules.administration import runtime_config
 from app.modules.analytics.monthly_prints import monthly_printer_totals
 from app.modules.printing import failure_categories, job_import, print_spools
 from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
-from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.schemas.production_costing import JobCostRates
 from tests.containers import fresh_postgres_database
@@ -565,9 +564,7 @@ def _provider_run(
 
 
 def _sync(session: Session, printer: Printer, runs: list[ProviderRun]):
-    report = job_import.import_runs(
-        session, printer_id=printer.id, runs=runs, spoolman={}
-    )
+    report = job_import.import_runs(session, printer_id=printer.id, runs=runs)
     session.expire_all()
     return report
 
@@ -625,7 +622,7 @@ class TestPrinterWideImport:
         _sync(db_session, printer, [run])
 
         [job] = _printer_attempts(db_session, printer)
-        assert _reported(db_session, job) == [("spoolman", 12, None)]
+        assert _reported(db_session, job) == [("spoolman", 12, None, None)]
 
     def test_reports_spools_on_the_attempt_that_sent_a_vault_named_upload(
         self, db_session, gcode, printer, make_print_job
@@ -648,7 +645,7 @@ class TestPrinterWideImport:
 
         [job] = _printer_attempts(db_session, printer)
         assert (job.id, result.imported, result.updated) == (sent.id, False, True)
-        assert _reported(db_session, job) == [("spoolman", 12, None)]
+        assert _reported(db_session, job) == [("spoolman", 12, None, None)]
 
     def test_leaves_a_filename_two_models_share_unattributed(
         self, db_session, gcode, printer, make_model, make_file
@@ -1377,28 +1374,38 @@ def _spools(session: Session, job_id: int | None, role: PrintSpoolRole) -> list[
     ]
 
 
-def _reported(session: Session, job: PrintJob) -> list[tuple]:
-    return [
-        (provider, spool_id, name)
-        for provider, _tool, spool_id, name in _spools(
-            session, job.id, PrintSpoolRole.REPORTED
+def _report_rows(session: Session, job: PrintJob) -> list[PrintJobSpool]:
+    return list(
+        session.exec(
+            select(PrintJobSpool)
+            .where(
+                PrintJobSpool.print_job_id == job.id,
+                PrintJobSpool.role == PrintSpoolRole.REPORTED,
+            )
+            .order_by(col(PrintJobSpool.id))
         )
-    ]
-
-
-def _spoolman_inventory(session: Session, inventory: list[dict] | Exception):
-    runtime_config.set_spoolman_config(session, base_url="http://spoolman.local")
-    runtime_config.set_spoolman_enabled(session, True)
-    return patch(
-        "app.modules.printing.job_import.SpoolmanClient.list_spools",
-        new=AsyncMock(
-            side_effect=inventory if isinstance(inventory, Exception) else None,
-            return_value=inventory,
-        ),
     )
 
 
-RED_SPOOL = {"id": 12, "filament": {"id": 4, "name": "PLA Red"}}
+def _reported(session: Session, job: PrintJob) -> list[tuple]:
+    return [
+        (row.provider, row.spool_id, row.spool_name, row.spool_filament_id)
+        for row in _report_rows(session, job)
+    ]
+
+
+@pytest.fixture
+def unrelated_inventory(db_session: Session, monkeypatch: pytest.MonkeyPatch):
+    runtime_config.set_spoolman_config(db_session, base_url="http://spoolman.invalid")
+    runtime_config.set_spoolman_enabled(db_session, True)
+    outbound = AsyncMock()
+    outbound.request.return_value = httpx.Response(
+        200, json=[{"id": 1, "filament": {"id": 4, "name": "PLA Red"}}]
+    )
+    monkeypatch.setattr(
+        "app.modules.printing.spoolman.get_http_client", lambda: outbound
+    )
+    return outbound
 
 
 class TestReportedSpools:
@@ -1407,66 +1414,63 @@ class TestReportedSpools:
 
         [job] = _attempts(db_session, gcode)
         assert _reported(db_session, job) == [
-            ("spoolman", 12, None),
-            ("spoolman", 15, None),
+            ("spoolman", 12, None, None),
+            ("spoolman", 15, None, None),
         ]
 
-    def test_labels_spoolman_spools_from_the_inventory(
-        self, db_session, gcode, printer
+    def test_import_keeps_spoolman_id_without_inventory_metadata(
+        self, db_session, gcode, printer, unrelated_inventory
     ):
-        with _spoolman_inventory(db_session, [RED_SPOOL]):
-            _import(db_session, gcode, printer, [_run(spools={"spoolman": [12]})])
+        _import(db_session, gcode, printer, [_run(spools={"spoolman": [1]})])
 
         [job] = _attempts(db_session, gcode)
-        assert _reported(db_session, job) == [("spoolman", 12, "PLA Red")]
+        assert _reported(db_session, job) == [("spoolman", 1, None, None)]
 
-    def test_keeps_reported_ids_when_spoolman_is_unreachable(
-        self, db_session, gcode, printer
+    def test_import_does_not_query_spoolman_inventory(
+        self, db_session, gcode, printer, unrelated_inventory
     ):
-        outage = SpoolmanError(
-            "transport error: refused", code=SpoolmanFailure.TRANSPORT
+        _import(db_session, gcode, printer, [_run(spools={"spoolman": [1]})])
+
+        assert unrelated_inventory.request.await_args_list == []
+
+    def test_reports_keep_each_providers_numeric_id(
+        self, db_session, gcode, printer, unrelated_inventory
+    ):
+        _import(
+            db_session, gcode, printer, [_run(spools={"spoolman": [1], "filaman": [1]})]
         )
-        with _spoolman_inventory(db_session, outage):
-            report = _import(
-                db_session, gcode, printer, [_run(spools={"spoolman": [12]})]
-            )
 
         [job] = _attempts(db_session, gcode)
-        assert [entry.imported for entry in report] == [True]
-        assert _reported(db_session, job) == [("spoolman", 12, None)]
+        assert _reported(db_session, job) == [
+            ("spoolman", 1, None, None),
+            ("filaman", 1, None, None),
+        ]
 
-    def test_never_labels_another_providers_ids_from_spoolman(
-        self, db_session, gcode, printer
+    def test_reimport_keeps_reported_spool_rows_stable(
+        self, db_session, gcode, printer, unrelated_inventory
     ):
-        # Spool 12 in another inventory is not Spoolman's spool 12.
-        with _spoolman_inventory(db_session, [RED_SPOOL]):
-            _import(db_session, gcode, printer, [_run(spools={"filaman": [12]})])
+        runtime_config.set_spoolman_enabled(db_session, False)
+        _import(
+            db_session,
+            gcode,
+            printer,
+            [_run(spools={"spoolman": [1, 15], "filaman": [1]})],
+        )
+        [original] = _attempts(db_session, gcode)
+        job_id = original.id
+        report_ids = [row.id for row in _report_rows(db_session, original)]
+        runtime_config.set_spoolman_enabled(db_session, True)
+
+        _import(db_session, gcode, printer, [_run(spools={"spoolman": [1, 15]})])
 
         [job] = _attempts(db_session, gcode)
-        assert _reported(db_session, job) == [("filaman", 12, None)]
-
-    def test_reimport_keeps_one_row_per_reported_spool(
-        self, db_session, gcode, printer
-    ):
-        history = [_run(spools={"spoolman": [12, 15]})]
-        _import(db_session, gcode, printer, history)
-
-        _import(db_session, gcode, printer, history)
-
-        [job] = _attempts(db_session, gcode)
-        assert [spool_id for _, spool_id, _ in _reported(db_session, job)] == [12, 15]
-
-    def test_reimport_labels_a_spool_once_spoolman_knows_it(
-        self, db_session, gcode, printer
-    ):
-        history = [_run(spools={"spoolman": [12]})]
-        _import(db_session, gcode, printer, history)
-
-        with _spoolman_inventory(db_session, [RED_SPOOL]):
-            _import(db_session, gcode, printer, history)
-
-        [job] = _attempts(db_session, gcode)
-        assert _reported(db_session, job) == [("spoolman", 12, "PLA Red")]
+        assert job.id == job_id
+        assert [row.id for row in _report_rows(db_session, job)] == report_ids
+        assert _reported(db_session, job) == [
+            ("spoolman", 1, None, None),
+            ("spoolman", 15, None, None),
+            ("filaman", 1, None, None),
+        ]
 
     def test_keeps_each_repeated_runs_report_apart(self, db_session, gcode, printer):
         _import(
@@ -1482,8 +1486,8 @@ class TestReportedSpools:
         )
 
         first, second = _attempts(db_session, gcode)
-        assert _reported(db_session, first) == [("spoolman", 12, None)]
-        assert _reported(db_session, second) == [("spoolman", 15, None)]
+        assert _reported(db_session, first) == [("spoolman", 12, None, None)]
+        assert _reported(db_session, second) == [("spoolman", 15, None, None)]
 
     def test_reports_on_a_recorded_attempt_without_changing_its_plan(
         self, db_session, gcode, printer, make_print_job
@@ -1509,7 +1513,7 @@ class TestReportedSpools:
             (None, None, 15, "PLA Blue")
         ]
         assert job.spool_id == 15
-        assert _reported(db_session, job) == [("spoolman", 12, None)]
+        assert _reported(db_session, job) == [("spoolman", 12, None, None)]
 
     def test_imports_a_run_whose_spool_field_is_malformed(
         self, db_session, gcode, printer

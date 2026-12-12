@@ -50,6 +50,7 @@ describe("router", () => {
     { path: "/inbox/42", route: "/_app/inbox_/$id" },
     { path: "/printers", route: "/_app/printers" },
     { path: "/printers/42", route: "/_app/printers_/$id" },
+    { path: "/materials", route: "/_app/materials" },
     { path: "/profiles", route: "/_app/profiles" },
     { path: "/statistics", route: "/_app/statistics" },
     { path: "/settings", route: "/_app/settings" },

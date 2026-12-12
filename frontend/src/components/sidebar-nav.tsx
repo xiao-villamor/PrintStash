@@ -13,6 +13,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
+import { FilamentSpool } from "@/components/ui/filament-spool";
 import { useState } from "react";
 
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
@@ -33,7 +34,15 @@ import { useInboxCount } from "@/lib/queries/inbox";
 import { openKeyboardShortcuts } from "@/lib/keyboard-commands";
 import { useCollectionsPane } from "@/lib/collections-pane-context";
 
-type RailDestination = "home" | "library" | "search" | "inbox" | "printers" | "profiles" | "trash";
+type RailDestination =
+  | "home"
+  | "library"
+  | "search"
+  | "inbox"
+  | "printers"
+  | "materials"
+  | "profiles"
+  | "trash";
 type NavItem = {
   id: RailDestination;
   href: string;
@@ -51,6 +60,13 @@ const mainItems: NavItem[] = [
 
 const utilityItems: NavItem[] = [
   { id: "printers", href: "/printers", labelKey: "nav.printers", icon: Printer3D, adminOnly: true },
+  {
+    id: "materials",
+    href: "/materials",
+    labelKey: "nav.materials",
+    icon: FilamentSpool,
+    adminOnly: true,
+  },
   { id: "profiles", href: "/profiles", labelKey: "nav.profiles", icon: FileSliders },
   {
     id: "trash",
@@ -103,6 +119,8 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
         return pathname.startsWith("/inbox");
       case "printers":
         return pathname.startsWith("/printers");
+      case "materials":
+        return pathname === "/materials" || pathname === "/materials/";
       case "profiles":
         return pathname.startsWith("/profiles");
       case "trash":

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import datetime
@@ -293,6 +293,35 @@ def _eligible(
     )
 
 
+def _effective_physical_slots(
+    printer: Printer, rows: Iterable[PrinterMaterialSlot]
+) -> list[PrinterMaterialSlot]:
+    # A Moonraker spool number describes external tracking. Even when a legacy
+    # row carries catalog fields, it cannot establish a physical feed.
+    provider_current = (
+        printer.provider_material_sync_enabled
+        and printer.status not in {PrinterStatus.UNKNOWN, PrinterStatus.OFFLINE}
+    )
+    physical = [
+        row
+        for row in rows
+        if row.source == MaterialSource.MANUAL
+        or (
+            row.source == MaterialSource.BAMBU_AMS
+            and provider_current
+            and row.observed_at is not None
+        )
+    ]
+    provider_keys = {
+        row.slot_key for row in physical if row.source == MaterialSource.BAMBU_AMS
+    }
+    return [
+        row
+        for row in physical
+        if row.source != MaterialSource.MANUAL or row.slot_key not in provider_keys
+    ]
+
+
 def _compatibility_rank(
     printer: Printer,
     file_id: int | None,
@@ -319,25 +348,7 @@ def _compatibility_rank(
     if not required and nozzle is None:
         return 1
     rows = snapshot.slots_by_printer.get(int(printer.id), ())
-    provider_keys = {
-        row.slot_key
-        for row in rows
-        if row.source != MaterialSource.MANUAL
-        and printer.provider_material_sync_enabled
-        and row.observed_at is not None
-        and printer.status not in {PrinterStatus.UNKNOWN, PrinterStatus.OFFLINE}
-    }
-    effective = [
-        row
-        for row in rows
-        if (row.source == MaterialSource.MANUAL and row.slot_key not in provider_keys)
-        or (
-            row.source != MaterialSource.MANUAL
-            and printer.provider_material_sync_enabled
-            and row.observed_at is not None
-            and printer.status not in {PrinterStatus.UNKNOWN, PrinterStatus.OFFLINE}
-        )
-    ]
+    effective = _effective_physical_slots(printer, rows)
     explicit = [row for row in effective if row.state != MaterialSlotState.UNKNOWN]
     has_unknown = any(row.state == MaterialSlotState.UNKNOWN for row in effective)
     has_incomplete_loaded = any(
@@ -422,26 +433,8 @@ def _unambiguous_tracking_spool(
         if row.material_type and row.material_type.strip()
     }
     rows = snapshot.slots_by_printer.get(int(printer.id), ())
-    provider_keys = {
-        row.slot_key
-        for row in rows
-        if row.source != MaterialSource.MANUAL
-        and printer.provider_material_sync_enabled
-        and row.observed_at is not None
-        and printer.status not in {PrinterStatus.UNKNOWN, PrinterStatus.OFFLINE}
-    }
     candidates = []
-    for row in rows:
-        provider_fresh = (
-            row.source != MaterialSource.MANUAL
-            and printer.provider_material_sync_enabled
-            and row.observed_at is not None
-            and printer.status not in {PrinterStatus.UNKNOWN, PrinterStatus.OFFLINE}
-        )
-        if row.source != MaterialSource.MANUAL and not provider_fresh:
-            continue
-        if row.source == MaterialSource.MANUAL and row.slot_key in provider_keys:
-            continue
+    for row in _effective_physical_slots(printer, rows):
         if row.state != MaterialSlotState.LOADED or row.spool_id is None:
             continue
         material = row.material_type.strip().casefold() if row.material_type else None
@@ -1644,29 +1637,9 @@ def fleet_summary(
             ),
         )
         next_job = queued[0] if queued else None
-        printer_slots = [row for row in slots if row.printer_id == printer_id]
-        provider_keys = {
-            row.slot_key
-            for row in printer_slots
-            if row.source != MaterialSource.MANUAL
-            and printer.provider_material_sync_enabled
-            and row.observed_at is not None
-            and printer.status not in {PrinterStatus.UNKNOWN, PrinterStatus.OFFLINE}
-        }
-        effective_slots = [
-            row
-            for row in printer_slots
-            if (
-                row.source == MaterialSource.MANUAL
-                and row.slot_key not in provider_keys
-            )
-            or (
-                row.source != MaterialSource.MANUAL
-                and printer.provider_material_sync_enabled
-                and row.observed_at is not None
-                and printer.status not in {PrinterStatus.UNKNOWN, PrinterStatus.OFFLINE}
-            )
-        ]
+        effective_slots = _effective_physical_slots(
+            printer, (row for row in slots if row.printer_id == printer_id)
+        )
         loaded_slots = [
             row for row in effective_slots if row.state == MaterialSlotState.LOADED
         ]

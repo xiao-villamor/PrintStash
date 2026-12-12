@@ -16,9 +16,17 @@ Reference: https://github.com/Donkie/Spoolman/blob/master/docs/openapi.json
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
 import httpx
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    StrictBool,
+    StrictStr,
+    ValidationError,
+)
 from sqlmodel import Session
 
 from app.core.http_client import get_http_client
@@ -47,6 +55,7 @@ class SpoolmanFailure(StrEnum):
     UNREACHABLE = "unreachable"
     TRANSPORT = "transport"
     HTTP = "http"
+    MALFORMED_INVENTORY = "malformed_inventory"
 
 
 class SpoolmanError(RuntimeError):
@@ -94,6 +103,44 @@ def _http_failure(resp: httpx.Response) -> SpoolmanError:
         code=SpoolmanFailure.HTTP,
         http_status=resp.status_code,
     )
+
+
+def _require_utf8(value: str) -> str:
+    value.encode("utf-8")
+    return value
+
+
+# Both IDs must fit the INTEGER columns in saved feeds and print plans.
+# Enforce the PostgreSQL range on SQLite too so every selection can be saved.
+_InventoryId = Annotated[int, Field(strict=True, gt=0, le=2**31 - 1)]
+_InventoryAmount = Annotated[float, Field(strict=True, allow_inf_nan=False)]
+_InventoryText = Annotated[StrictStr, AfterValidator(_require_utf8)]
+
+
+class _InventoryVendor(BaseModel):
+    name: _InventoryText | None = None
+
+
+class _InventoryFilament(BaseModel):
+    id: _InventoryId | None = None
+    name: _InventoryText | None = None
+    material: _InventoryText | None = None
+    color_hex: _InventoryText | None = None
+    price: _InventoryAmount | None = None
+    weight: _InventoryAmount | None = None
+    vendor: _InventoryVendor | None = None
+
+
+class _InventorySpool(BaseModel):
+    id: _InventoryId
+    name: _InventoryText | None = None
+    location: _InventoryText | None = None
+    archived: StrictBool = False
+    price: _InventoryAmount | None = None
+    initial_weight: _InventoryAmount | None = None
+    remaining_weight: _InventoryAmount | None = None
+    used_weight: _InventoryAmount | None = None
+    filament: _InventoryFilament | None = None
 
 
 class SpoolmanClient:
@@ -160,7 +207,31 @@ class SpoolmanClient:
     ) -> List[Dict[str, Any]]:
         params = {"allow_archived": "true" if include_archived else "false"}
         data = await self._request("GET", "/spool", params=params)
-        return data if isinstance(data, list) else []
+        if not isinstance(data, list):
+            raise SpoolmanError(
+                "Spoolman inventory is not an array",
+                code=SpoolmanFailure.MALFORMED_INVENTORY,
+            )
+        inventory: list[dict[str, Any]] = []
+        seen_ids: set[int] = set()
+        # A partial inventory cannot establish absence or resolve an ambiguous ID.
+        for raw in data:
+            try:
+                spool = _InventorySpool.model_validate(raw)
+            except ValidationError:
+                raise SpoolmanError(
+                    "Spoolman inventory contains an invalid row",
+                    code=SpoolmanFailure.MALFORMED_INVENTORY,
+                ) from None
+            if spool.id in seen_ids:
+                raise SpoolmanError(
+                    "Spoolman inventory contains a duplicate ID",
+                    code=SpoolmanFailure.MALFORMED_INVENTORY,
+                )
+            seen_ids.add(spool.id)
+            if include_archived or not spool.archived:
+                inventory.append(raw)
+        return inventory
 
     async def get_spool(self, spool_id: int) -> Dict[str, Any]:
         data = await self._request("GET", f"/spool/{spool_id}")
