@@ -14,6 +14,7 @@ prototypes separate from the application.
 | --- | --- |
 | `AsciiStlReader` | ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
 | `facet_topology` | Weld independent corners for measurement, check edge pairing and winding, and find the first face per component |
+| `canonical_corner_order` | Stable corner offsets for a quantized fingerprint grid, retaining input face and corner order on ties |
 | `face_frame` | Studio unit normals and angle cosines for a bounded batch of float32 triangles, with float64 intermediate arithmetic |
 | `weld_ids` | Sorted studio position IDs with float32 ties-to-even rounding on the render grid |
 | `SurfaceIndex` | Stable median splits and bounded closest-point queries over a snapshot of the cleaned triangles |

@@ -6,6 +6,7 @@
 //! which stay out of the image.
 #[cfg(unix)]
 pub mod ascii;
+pub mod canonical;
 pub mod cover_normals;
 pub mod cover_spans;
 pub mod faces;

@@ -7,7 +7,7 @@ use pyo3::{
     types::PyBytes,
 };
 
-use crate::{cover_normals, cover_spans, faces, floor_grid, topology, weld};
+use crate::{canonical, cover_normals, cover_spans, faces, floor_grid, topology, weld};
 
 /// Python adapters refuse a module whose kernel contract differs from theirs.
 const ABI: u32 = 2;
@@ -829,6 +829,23 @@ mod proximity {
     }
 }
 
+/// One key per corner of each admitted triangle. Return offsets into the
+/// original faces, so the sampler can recover the exact vertex coordinates.
+#[pyfunction]
+fn canonical_corner_order<'py>(
+    py: Python<'py>,
+    cells: PyBuffer<i64>,
+    insensitive: bool,
+) -> PyResult<Bound<'py, PyBytes>> {
+    if !cells.is_c_contiguous() || !matches!(cells.shape(), [1..=2_000_000, 3]) {
+        return Err(PyValueError::new_err("invalid_grid_cells"));
+    }
+    let mut keys = vec![[0; 3]; cells.shape()[0]];
+    cells.copy_to_slice(py, keys.as_flattened_mut())?;
+    let order = detached(py, move || canonical::corner_order(keys, insensitive))?;
+    Ok(PyBytes::new(py, bytes_of(&order)))
+}
+
 /// At most three independent positions per admitted studio triangle.
 #[pyfunction]
 fn weld_ids<'py>(
@@ -987,6 +1004,7 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.py().get_type::<ProjectConversionError>(),
     )?;
     module.add_class::<AsciiStlReader>()?;
+    module.add_function(wrap_pyfunction!(canonical_corner_order, module)?)?;
     module.add_function(wrap_pyfunction!(face_frame, module)?)?;
     module.add_function(wrap_pyfunction!(weld_ids, module)?)?;
     module.add_function(wrap_pyfunction!(facet_topology, module)?)?;

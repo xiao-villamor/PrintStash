@@ -22,11 +22,16 @@ from .budgets import MAX_ANALYSIS_FACES, MAX_ANALYSIS_VERTICES
 from .surface import Surface, center_surface
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import numpy as np
     from numpy.typing import NDArray
 
     FloatArray = NDArray[np.float64]
     IntArray = NDArray[np.int64]
+    # Given the three grid keys of every face and the winding policy, return
+    # offsets into the flattened original faces in stable canonical order.
+    CornerOrder = Callable[[IntArray, bool], NDArray[np.uint32]]
 
 # Includes cleanup, surface PCA, both grids, serialization and D2 recipe.
 # This is not a calibrated classifier version. Never silently replace its golden.
@@ -140,6 +145,7 @@ def analyze_mesh(
     faces: NDArray[Any],
     *,
     budget: FingerprintBudget = _DEFAULT_BUDGET,
+    corner_order: CornerOrder | None = None,
 ) -> MeshAnalysis:
     """Compute keys and retain the exact surface and view order used by D2."""
     import numpy as np
@@ -148,7 +154,7 @@ def analyze_mesh(
     validate_mesh_arrays(vertices, faces, budget)
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise"):
-            return _fingerprint(vertices, faces)
+            return _fingerprint(vertices, faces, corner_order)
     except (FloatingPointError, np.linalg.LinAlgError) as exc:
         raise GeometryError("numeric_range") from exc
 
@@ -265,7 +271,9 @@ def clean_mesh(
     return verts[used], remap[tris], origin
 
 
-def _fingerprint(vertices: NDArray[Any], faces: NDArray[Any]) -> MeshAnalysis:
+def _fingerprint(
+    vertices: NDArray[Any], faces: NDArray[Any], corner_order: CornerOrder | None
+) -> MeshAnalysis:
     import numpy as np
 
     surface, eigenvalues = center_surface(*clean_mesh(vertices, faces))
@@ -298,7 +306,7 @@ def _fingerprint(vertices: NDArray[Any], faces: NDArray[Any]) -> MeshAnalysis:
         sample_tri = verts[tris] / diagonal
     else:
         keys, sample_tri, seed_data = canonical_geometry_keys(
-            oriented / diagonal, tris, diagonal
+            oriented / diagonal, tris, diagonal, corner_order=corner_order
         )
 
     seed = int.from_bytes(hashlib.sha256(seed_data).digest()[:8], "little")
@@ -404,7 +412,11 @@ def _ordered_faces(ids: IntArray, faces: IntArray, *, insensitive: bool) -> IntA
 
 
 def canonical_geometry_keys(
-    vertices: FloatArray, faces: IntArray, diagonal: float
+    vertices: FloatArray,
+    faces: IntArray,
+    diagonal: float,
+    *,
+    corner_order: CornerOrder | None = None,
 ) -> tuple[CanonicalKeys, FloatArray, bytes]:
     import numpy as np
 
@@ -422,7 +434,11 @@ def canonical_geometry_keys(
             quantized = np.floor(oriented / _GRID_RELATIVE + offset).astype("<i8")
             ids = _grid_keys(quantized)[faces]
             for insensitive in (False, True):
-                ordered = _ordered_faces(ids, faces, insensitive=insensitive)
+                ordered = (
+                    _ordered_faces(ids, faces, insensitive=insensitive)
+                    if corner_order is None
+                    else faces.ravel()[corner_order(ids, insensitive)]
+                )
                 slot = 2 * int(insensitive) + int(offset != 0)
                 prefix = f"{ALGORITHM_VERSION}:{slot}:".encode("ascii")
                 normalized_hash = hashlib.sha256(prefix)

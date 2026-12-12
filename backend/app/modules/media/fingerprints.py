@@ -12,6 +12,9 @@ from printstash_core.mesh.similarity.fingerprint import analyze_mesh
 from .mesh_facts import CompleteGeometry, FingerprintFailureCode, FingerprintResultState
 
 if TYPE_CHECKING:
+    from numpy.typing import NDArray
+    from printstash_core.mesh.similarity.fingerprint import CornerOrder
+
     from .mesh_resources import PreparedMesh
 
 ALGORITHM_VERSION = "geometry-v7-sh5f4577c4"
@@ -174,6 +177,23 @@ def extract(prepared: PreparedMesh) -> FingerprintResult:
         )
 
 
+def _corner_order() -> CornerOrder | None:
+    """Keep the NumPy order when the installed extension predates this kernel."""
+    from .native_render import kernels
+
+    permute = getattr(kernels(), "canonical_corner_order", None)
+    if not callable(permute):
+        return None
+
+    import numpy as np
+
+    def order(cells: NDArray[np.int64], insensitive: bool) -> NDArray[np.uint32]:
+        data = permute(np.ascontiguousarray(cells, dtype=np.int64), insensitive)
+        return np.frombuffer(data, dtype=np.uint32).reshape(cells.shape)
+
+    return order
+
+
 def _describe(vertices: Any, faces: Any, *, partial: bool) -> dict[str, Any]:
     import numpy as np
     from printstash_core.mesh.similarity.cloud import CLOUD_RECIPE, surface_cloud
@@ -184,7 +204,7 @@ def _describe(vertices: Any, faces: Any, *, partial: bool) -> dict[str, Any]:
     )
     from printstash_core.mesh.similarity.verification import VERIFICATION_VERSION
 
-    analysis = analyze_mesh(vertices, faces)
+    analysis = analyze_mesh(vertices, faces, corner_order=_corner_order())
     core, surface = analysis.fingerprint, analysis.surface
     values = asdict(core.metrics)
     values["radius"] = surface.radius
