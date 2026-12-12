@@ -11,6 +11,7 @@ pub mod cover_normals;
 pub mod cover_spans;
 pub mod faces;
 pub mod floor_grid;
+pub mod matte;
 pub mod proximity;
 pub mod topology;
 pub mod weld;

@@ -25,6 +25,8 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
+    from ..rasterizer import MatteDepth
+
     FloatArray = NDArray[np.float64]
 
 SH_RECIPE = "occupancy64-shells32-degree16-pca64-v1"
@@ -48,6 +50,7 @@ def describe_surface(
     volume: float | None,
     ambiguous_frame: bool,
     canonical_mesh: SampleMesh | None = None,
+    matte_depth: MatteDepth | None = None,
 ) -> ShapeDescriptors:
     import numpy as np
 
@@ -67,6 +70,7 @@ def describe_surface(
             surface,
             ambiguous_frame=ambiguous_frame,
             canonical_mesh=canonical_mesh,
+            matte_depth=matte_depth,
         )
     except GeometryError as exc:
         missing.append(("view_hashes", exc.code))
@@ -208,6 +212,7 @@ def view_hashes(
     *,
     ambiguous_frame: bool,
     canonical_mesh: SampleMesh | None = None,
+    matte_depth: MatteDepth | None = None,
 ) -> bytes:
     import numpy as np
     from PIL import Image  # pyright: ignore[reportMissingTypeStubs]
@@ -237,6 +242,7 @@ def view_hashes(
                 height=64,
                 view_rotation=view,
                 matte=True,
+                matte_depth=matte_depth,
             )
             if rendered is None:
                 raise GeometryError("view_render_unavailable")

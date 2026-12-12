@@ -15,6 +15,7 @@ prototypes separate from the application.
 | `AsciiStlReader` | ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
 | `facet_topology` | Weld independent corners for measurement, check edge pairing and winding, and find the first face per component |
 | `canonical_geometry` | Physical and normalized geometry keys, the exact indexed sample and the D2 seed for a normalized fingerprint mesh |
+| `matte_depth` | Front-face count and nearest pixel fragments for the six orthographic fingerprint views |
 | `face_frame` | Studio unit normals and angle cosines for a bounded batch of float32 triangles, with float64 intermediate arithmetic |
 | `weld_ids` | Sorted studio position IDs with float32 ties-to-even rounding on the render grid |
 | `SurfaceIndex` | Stable median splits and bounded closest-point queries over a snapshot of the cleaned triangles |
@@ -43,6 +44,12 @@ and streams their little-endian bytes through SHA-256 in small blocks.
 The same byte ordering selects the frame for sampling. Only its permutation
 of the original faces and the axis signs are needed to recover the exact
 positions in Python. Older extensions use the portable recipe.
+
+The six matte views reuse the cover rasterizer's scanlines and barycentric
+test. Rust resolves depth in input order within each face chunk. Python
+checks the shared depth buffer before computing corner normals and applying
+the original lighting to surviving faces. The front-face count includes
+subpixel triangles so that an empty view keeps its original silhouette rule.
 
 Similarity verification uses the native index when it is available and the
 running NumPy build sums three-component products in the same order. Otherwise

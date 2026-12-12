@@ -16,6 +16,9 @@ from printstash_core.mesh.similarity.fingerprint import (
 from .mesh_facts import CompleteGeometry, FingerprintFailureCode, FingerprintResultState
 
 if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
+    from printstash_core.mesh.rasterizer import MatteDepth
     from printstash_core.mesh.similarity.fingerprint import (
         CanonicalKernel,
         FloatArray,
@@ -214,6 +217,32 @@ def _canonical_kernel() -> CanonicalKernel | None:
     return canonical
 
 
+def _matte_depth() -> MatteDepth | None:
+    """Adapt the optional PyO3 rasterizer for six small fingerprint views."""
+    import numpy as np
+    from printstash_core.mesh.rasterizer import MatteHits
+
+    from .native_render import kernels
+
+    compute = getattr(kernels(), "matte_depth", None)
+    if compute is None:
+        return None
+
+    def depth(
+        view: NDArray[np.float32],
+        screen: NDArray[np.float32],
+        handedness: float,
+        width: int,
+        height: int,
+    ) -> MatteHits:
+        count, indices, samples = compute(view, screen, handedness, width, height)
+        ids = np.frombuffer(indices, np.uint32).reshape(-1, 2)
+        data = np.frombuffer(samples, np.float64).reshape(-1, 4)
+        return MatteHits(count, ids[:, 0], ids[:, 1], data[:, 0], data[:, 1:])
+
+    return depth
+
+
 def _describe(vertices: Any, faces: Any, *, partial: bool) -> dict[str, Any]:
     import numpy as np
     from printstash_core.mesh.similarity.cloud import CLOUD_RECIPE, surface_cloud
@@ -266,6 +295,7 @@ def _describe(vertices: Any, faces: Any, *, partial: bool) -> dict[str, Any]:
         volume=core.metrics.volume,
         ambiguous_frame=core.ambiguous_frame,
         canonical_mesh=analysis.canonical_mesh,
+        matte_depth=_matte_depth(),
     )
     if shape.sh_basis_digest is not None and shape.sh_basis_digest != SH_BASIS_DIGEST:
         raise GeometryError("algorithm_basis_mismatch")

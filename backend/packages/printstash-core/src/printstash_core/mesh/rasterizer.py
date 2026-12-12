@@ -74,6 +74,9 @@ if TYPE_CHECKING:
     UInt8Array: TypeAlias = NDArray[np.uint8]
     IntArray: TypeAlias = NDArray[np.int64]
     Shade: TypeAlias = Callable[[FloatArray], FloatArray]
+    MatteDepth: TypeAlias = Callable[
+        [NDArray[np.float32], NDArray[np.float32], float, int, int], "MatteHits"
+    ]
 
 FLAT_MESH_THICKNESS_RATIO = PREVIEW_PROFILE.flat_thickness_ratio
 
@@ -91,6 +94,21 @@ class RasterBudget:
 
     limit: int = 1_000_000
     used: int = 0
+
+
+@dataclass(frozen=True, eq=False)
+class MatteHits:
+    """Nearest front-facing fragments for one face chunk, in pixel order.
+
+    A subpixel face can contribute to front_count without covering a pixel.
+    Face indices are local to the original input chunk, before culling.
+    """
+
+    front_count: int
+    pixels: NDArray[np.uint32]
+    faces: NDArray[np.uint32]
+    depths: NDArray[np.float64]
+    weights: NDArray[np.float64]
 
 
 class LogSink(Protocol):
@@ -457,6 +475,7 @@ def render_prepared_pixels(
     rasterise_triangles: Rasteriser | None = None,
     view_rotation: FloatArray | None = None,
     matte: bool = False,
+    matte_depth: MatteDepth | None = None,
     reference_thumbnail: bool = False,
     supersample: ThumbnailSupersample | None = None,
 ) -> RenderedPixels | None:
@@ -479,6 +498,8 @@ def render_prepared_pixels(
 
     try:
         studio = not (matte or reference_thumbnail)
+        if matte_depth is not None and (not matte or rasterise_triangles is not None):
+            raise ValueError("matte_depth_requires_default_matte_rasterizer")
         geometry = prepared
         if not studio and isinstance(geometry, PreparedRender):
             geometry = prepare_frozen_render(geometry, face_chunk_size=face_chunk_size)
@@ -579,6 +600,14 @@ def render_prepared_pixels(
         else:
             visible_total = start = 0
             for fc in geometry.face_chunks(chunk):
+                if matte_depth is not None and isinstance(geometry, FrozenRender):
+                    hits = matte_depth(
+                        view[fc], screen[fc], view_handedness, ss_width, ss_height
+                    )
+                    visible_total += hits.front_count
+                    _draw_matte_hits(geometry, fc, hits, rot_T, img, zbuf, shade)
+                    del hits
+                    continue
                 end = start + len(fc)
                 view_tri = view[fc]  # (c, 3, 3) view-space
 
@@ -609,8 +638,7 @@ def render_prepared_pixels(
                 # Per-corner normals are interpolated per pixel in the rasteriser (Phong); the
                 # Fresnel rim, diffuse and specular are all evaluated there from the
                 # interpolated normal, so there is no separate per-vertex colour pass.
-                cvn = corner_n @ rot_T  # (c, 3, 3)
-                cvn = np.where(cvn[..., 2:3] >= 0, cvn, -cvn)
+                cvn = _camera_normals(corner_n, rot_T)
                 if studio:
                     cvn[..., :2] *= -1
 
@@ -873,6 +901,53 @@ def _first_triangle_indices(tri: FloatArray) -> NDArray[np.intp] | None:
     return np.flatnonzero(keep)
 
 
+def _camera_normals(corner_n: FloatArray, rot_T: FloatArray) -> FloatArray:
+    import numpy as np
+
+    cvn = corner_n @ rot_T
+    return np.where(cvn[..., 2:3] >= 0, cvn, -cvn)
+
+
+def _shade_hits(
+    vn: FloatArray,
+    w0: FloatArray,
+    w1: FloatArray,
+    w2: FloatArray,
+    shade: Shade,
+) -> FloatArray:
+    import numpy as np
+
+    n = w0[:, None] * vn[:, 0] + w1[:, None] * vn[:, 1] + w2[:, None] * vn[:, 2]
+    nlen = np.linalg.norm(n, axis=1, keepdims=True)
+    return shade(n / np.where(nlen == 0, 1.0, nlen))
+
+
+def _draw_matte_hits(
+    geometry: FrozenRender,
+    faces: IntArray,
+    hits: MatteHits,
+    rot_T: FloatArray,
+    img: UInt8Array,
+    zbuf: FloatArray,
+    shade: Shade,
+) -> None:
+    """Evaluate the frozen normal recipe only once per winning face."""
+    import numpy as np
+
+    flat_z = zbuf.reshape(-1)
+    nearer = hits.depths < flat_z[hits.pixels]
+    if not nearer.any():
+        return
+    # Equal depths keep the earliest face, even across chunks.
+    target = hits.pixels[nearer]
+    unique, inverse = np.unique(hits.faces[nearer], return_inverse=True)
+    normals = _camera_normals(geometry.normals_for(faces[unique]), rot_T)
+    w0, w1, w2 = hits.weights[nearer].T
+    col = _shade_hits(normals[inverse], w0, w1, w2, shade)
+    flat_z[target] = hits.depths[nearer]
+    img.reshape(-1, 3)[target] = np.clip(255 * col, 0, 255).astype(np.uint8)
+
+
 def _rasterise_triangles(
     img: UInt8Array,
     zbuf: FloatArray,
@@ -987,14 +1062,7 @@ def _rasterise_triangles(
             # fragment, then immediately discarded most of those colors.
             winners = np.flatnonzero(inside)[order[first][nearer]]
             vn = vert_nrm[source_idx[winners]]
-            n = (
-                w0[winners, None] * vn[:, 0]
-                + w1[winners, None] * vn[:, 1]
-                + w2[winners, None] * vn[:, 2]
-            )
-            nlen = np.linalg.norm(n, axis=1, keepdims=True)
-            n = n / np.where(nlen == 0, 1.0, nlen)
-            col = shade(n)
+            col = _shade_hits(vn, w0[winners], w1[winners], w2[winners], shade)
             flat_z[target] = z_u[nearer]
             flat_img[target] = np.clip(base_color * col, 0, 255).astype(np.uint8)
 

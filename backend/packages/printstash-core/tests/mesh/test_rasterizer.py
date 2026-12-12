@@ -1478,6 +1478,22 @@ class TestRenderPreparedPixels:
             is None
         )
 
+    @pytest.mark.parametrize("matte", [False, True])
+    def test_refuses_incompatible_matte_depth_modes(self, prepared_box, matte):
+        def unexpected(*args):
+            pytest.fail("incompatible rasterizers must not start drawing")
+
+        assert (
+            render_prepared_pixels(
+                prepared_box,
+                "incompatible",
+                matte=matte,
+                matte_depth=unexpected,
+                rasterise_triangles=unexpected if matte else None,
+            )
+            is None
+        )
+
     @pytest.mark.parametrize("dependency", ["numpy", "PIL"], ids=["numpy", "pillow"])
     @pytest.mark.parametrize("with_logger", [True, False], ids=["logger", "no-logger"])
     def test_refuses_missing_pixel_dependency(
