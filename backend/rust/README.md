@@ -17,6 +17,7 @@ prototypes separate from the application.
 | `canonical_geometry` | Physical and normalized geometry keys, the exact indexed sample and the D2 seed for a normalized fingerprint mesh |
 | `matte_depth` | Front-face count and nearest pixel fragments for the six orthographic fingerprint views |
 | `face_frame` | Studio unit normals and angle cosines for a bounded batch of float32 triangles, with float64 intermediate arithmetic |
+| `crease_normals` | Angle-weighted studio corner normals and the original corner groups that require the portable crease filter |
 | `weld_ids` | Sorted studio position IDs with float32 ties-to-even rounding on the render grid |
 | `SurfaceIndex` | Stable median splits and bounded closest-point queries over a snapshot of the cleaned triangles |
 | `floor_grid_candidates` | Per-pixel studio floor-grid pass; `hypot`/`pow` stay in NumPy on the compact candidates |
@@ -50,6 +51,11 @@ test. Rust resolves depth in input order within each face chunk. Python
 checks the shared depth buffer before computing corner normals and applying
 the original lighting to surviving faces. The front-face count includes
 subpixel triangles so that an empty view keeps its original silhouette rule.
+
+Studio smoothing links the corners at each welded position in source order.
+The adapter checks that NumPy adds masked float32 weights in that order.
+Large groups and dot products near a crease or coplanarity threshold go back
+to NumPy as complete groups, retaining its rounding and bounded tile policy.
 
 Similarity verification uses the native index when it is available and the
 running NumPy build sums three-component products in the same order. Otherwise

@@ -9,6 +9,7 @@ pub mod ascii;
 pub mod canonical;
 pub mod cover_normals;
 pub mod cover_spans;
+pub mod creases;
 pub mod faces;
 pub mod floor_grid;
 pub mod matte;

@@ -321,6 +321,18 @@ class NormalKernels(Protocol):
         self, points: RenderPositions
     ) -> tuple[RenderPositions, FloatArray]: ...
 
+    def crease_normals(
+        self,
+        face_normals: RenderPositions,
+        angles: NDArray[np.float32],
+        corner_positions: NDArray[np.int32],
+        position_count: int,
+        crease: float,
+        coplanar: float,
+    ) -> tuple[RenderPositions, NDArray[np.uint32]] | None:
+        """Return writable normals and whole pending fans in position order."""
+        ...
+
 
 _normal_kernels: ContextVar[NormalKernels | None] = ContextVar(
     "normal_kernels", default=None
@@ -461,12 +473,36 @@ def _crease_normals(
     """
     import numpy as np
 
-    degrees = np.bincount(corner_positions, minlength=position_count)
-    ordered_corners = np.argsort(corner_positions, kind="stable")
-    offsets = np.concatenate(([0], np.cumsum(degrees)))
+    kernels = _normal_kernels.get()
+    native = (
+        kernels.crease_normals(
+            face_normals,
+            angles,
+            corner_positions,
+            position_count,
+            _CREASE_COSINE,
+            _COPLANAR_COSINE,
+        )
+        if kernels is not None
+        else None
+    )
+    if native is None:
+        degrees = np.bincount(corner_positions, minlength=position_count)
+        ordered_corners = np.argsort(corner_positions, kind="stable")
+        offsets = np.concatenate(([0], np.cumsum(degrees)))
+        output = np.repeat(face_normals, 3, axis=0)
+    else:
+        output, ordered_corners = native
+        if not len(ordered_corners):
+            return output.reshape(-1, 3, 3)
+        # A borderline dot product needs the running BLAS implementation.
+        # Each pending group includes all neighbours in source order.
+        ids = corner_positions[ordered_corners]
+        changes = np.flatnonzero(ids[1:] != ids[:-1]) + 1
+        offsets = np.concatenate(([0], changes, [len(ids)]))
+        degrees = np.diff(offsets)
     by_degree = np.argsort(degrees, kind="stable")
     degree_values, group_counts = np.unique(degrees, return_counts=True)
-    output = np.repeat(face_normals, 3, axis=0)
     group_start = 0
 
     def resolve(

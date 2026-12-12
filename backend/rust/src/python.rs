@@ -744,6 +744,7 @@ fn convert_project(
 
 mod canonical;
 mod cloud;
+mod creases;
 mod matte;
 
 mod proximity {
@@ -992,6 +993,8 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     module.add_class::<AsciiStlReader>()?;
     module.add_function(wrap_pyfunction!(canonical::canonical_geometry, module)?)?;
+    module.add("MAX_CREASE_DEGREE", crate::creases::MAX_DEGREE)?;
+    module.add_function(wrap_pyfunction!(creases::crease_normals, module)?)?;
     module.add_function(wrap_pyfunction!(matte::matte_depth, module)?)?;
     module.add_function(wrap_pyfunction!(face_frame, module)?)?;
     module.add_function(wrap_pyfunction!(weld_ids, module)?)?;

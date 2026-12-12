@@ -7,7 +7,8 @@ normals, floor grid and cover rasterisation. The NumPy reference lives in
 
 * vertex groups keep the sorted position IDs of the extent-relative grid;
 * face normals and angle cosines preserve float64 intermediates and the
-  component sum order. NumPy still computes the angles and crease filter;
+  component sum order. NumPy computes angles and resolves crease thresholds
+  that depend on the running BLAS implementation;
 * the floor grid evaluates its per-column and per-row vectors with the
   reference expressions (NumPy promotion included) and keeps ``hypot``/``pow``
   in NumPy on the compact candidates;
@@ -28,6 +29,7 @@ import os
 import sys
 import time
 from dataclasses import asdict, dataclass, field, replace
+from functools import cache
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
@@ -313,6 +315,54 @@ def face_frame(
     return (
         np.frombuffer(normals, dtype=np.float32).reshape(len(points), 3),
         np.frombuffer(cosines, dtype=np.float64).reshape(len(points), 3),
+    )
+
+
+@cache
+def _ordered_crease_sums(max_degree: int) -> bool:
+    """Only enable streaming sums when masked matrix products add in order."""
+    import numpy as np
+
+    for degree in range(2, max_degree + 1):
+        i = np.arange(degree)
+        mask = (i[:, None] + i[None, :]) % 5 != 3
+        terms = np.linspace(-1, 1, degree * 3, dtype=np.float32).reshape(degree, 3)
+        terms[1::3] *= np.float32(1e-7)
+        ordered = np.cumsum(mask[:, :, None] * terms, axis=1)[:, -1]
+        if not np.array_equal(mask @ terms, ordered):
+            return False
+    return True
+
+
+def crease_normals(
+    face_normals: NDArray[np.float32],
+    angles: NDArray[np.float32],
+    corner_positions: NDArray[np.int32],
+    position_count: int,
+    crease: float,
+    coplanar: float,
+) -> tuple[NDArray[np.float32], NDArray[np.uint32]] | None:
+    """Keep legacy builds and custom geometry outside the native limits portable."""
+    import numpy as np
+
+    module = kernels()
+    compute = getattr(module, "crease_normals", None)
+    if (
+        module is None
+        or compute is None
+        or not 1 <= len(face_normals) <= 2_000_000
+        or not 1 <= position_count <= 6_000_000
+        or not all(
+            a.flags.c_contiguous for a in (face_normals, angles, corner_positions)
+        )
+        or not _ordered_crease_sums(module.MAX_CREASE_DEGREE)
+    ):
+        return None
+    output, pending = compute(
+        face_normals, angles, corner_positions, position_count, crease, coplanar
+    )
+    return np.frombuffer(output, np.float32).reshape(-1, 3), np.frombuffer(
+        pending, np.uint32
     )
 
 
