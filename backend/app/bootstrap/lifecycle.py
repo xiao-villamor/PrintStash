@@ -1,10 +1,8 @@
-"""Process lifecycle: prepare state, then serve (the API) or execute (a worker).
+"""Process lifecycle for the vault owner, stateless HTTP replicas and workers.
 
-``prepare_process`` is everything a process needs before it may touch the
-vault, and it is shared by the API lifespan and the worker entrypoint. What
-only the API does is serve HTTP and supervise live connections (the printer
-hub, the library watcher). Background work is composed in ``bootstrap.work``
-and is the same in every process; nothing here starts a loop.
+The full API owns migrations and live connections. It shares storage setup
+and Job execution with workers. Replicas only bind the database-backed
+request dependencies and listen for events.
 """
 
 from __future__ import annotations
@@ -440,6 +438,52 @@ def _start_work(prepared: PreparedProcess, *, publisher) -> None:
     start(publisher=publisher, sole_api=True)
 
 
+def _prepare_replica() -> str:
+    """Bind the existing vault without creating secrets, files or executors."""
+    from app.db.migrate import schema_is_current
+    from app.db.models import LibraryRevision
+
+    if settings.process_role is not ProcessRole.API or settings.api_runs_jobs:
+        raise RuntimeError(
+            "Stateless API requires VAULT_PROCESS_ROLE=api and VAULT_API_RUNS_JOBS=false"
+        )
+    if make_url(settings.db_url).get_backend_name() != "postgresql":
+        raise RuntimeError("Stateless API requires PostgreSQL")
+    if not settings.secrets_key.strip() and not settings.secrets_key_file.is_file():
+        raise RuntimeError(
+            "Supply the vault secrets key before starting stateless APIs"
+        )
+    if not schema_is_current(settings.db_url):
+        raise RuntimeError("Stateless API requires a migrated vault")
+    with get_session_factory().scoped_session() as session:
+        revision = session.get(LibraryRevision, 1)
+        if revision is None or not is_configured(session):
+            raise RuntimeError("Complete vault setup before starting stateless APIs")
+        apply_overlay(session)
+        ensure_jwt_secret(session, allow_create=False)
+        return revision.epoch
+
+
+@asynccontextmanager
+async def _replica_lifespan(app: FastAPI):
+    from app.db.session import get_async_session_factory
+    from app.runtime.realtime import build_event_bus
+
+    app.state.replica_epoch = await asyncio.to_thread(_prepare_replica)
+    install_audit_listeners()
+    previous_search = bind_search()
+    bus = build_event_bus()
+    app.state.event_bus = bus
+    try:
+        await bus.start()
+        yield
+    finally:
+        restore_search(previous_search)
+        await bus.stop()
+        await get_async_session_factory().dispose()
+        await _close_outbound_clients()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from app.modules.storage.storage_paths import validate_runtime_storage_paths
@@ -448,6 +492,10 @@ async def lifespan(app: FastAPI):
         raise RuntimeError(
             "VAULT_PROCESS_ROLE=worker runs `python -m app.worker`, not the HTTP app"
         )
+    if settings.api_surface == "stateless":
+        async with _replica_lifespan(app):
+            yield
+        return
     # Validate environment-time paths before even creating the process-lock
     # rendezvous beside the database.
     validate_runtime_storage_paths()

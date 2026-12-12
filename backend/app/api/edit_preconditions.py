@@ -4,7 +4,8 @@ from typing import Annotated
 
 from fastapi import Header
 
-from app.schemas.editing import EditPrecondition
+from app.core.config import settings
+from app.schemas.editing import EditContract, EditPrecondition
 
 
 def edit_precondition(
@@ -16,8 +17,14 @@ def edit_precondition(
         str | None,
         Header(
             alias="X-PrintStash-Edit-Contract",
-            description="conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            description=(
+                "Replicas always require If-Match."
+                if settings.api_surface == "stateless"
+                else "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility."
+            ),
         ),
     ] = None,
 ) -> EditPrecondition:
+    if settings.api_surface == "stateless" and contract is None:
+        contract = EditContract.CONDITIONAL_V1.value
     return EditPrecondition(if_match=if_match, contract=contract)

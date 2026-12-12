@@ -761,7 +761,7 @@ def sanitized_storage_provider(
     return config.storage_provider, sanitized_provider_config(nonsecret, secrets_map)
 
 
-def ensure_jwt_secret(session: Session) -> None:
+def ensure_jwt_secret(session: Session, *, allow_create: bool = True) -> None:
     """Guarantee this install does not sign tokens with the published default.
 
     Env wins and is never copied into the DB. Otherwise the persisted secret is
@@ -775,7 +775,9 @@ def ensure_jwt_secret(session: Session) -> None:
     if configured_secret and configured_secret != DEFAULT_JWT_SECRET:
         return
 
-    config = get_or_create(session)
+    config = get_or_create(session) if allow_create else session.get(SystemConfig, 1)
+    if config is None or (not allow_create and not config.jwt_secret):
+        raise RuntimeError("The stateless API requires the vault signing secret")
     if config.jwt_secret:
         _overlay["jwt_secret"] = config.jwt_secret
         return

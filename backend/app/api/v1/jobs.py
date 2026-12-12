@@ -31,7 +31,7 @@ from app.core.security import (
     require_user,
 )
 from app.db.models import CollectionRole, JobKind, Model, Printer, PrinterRole, User
-from app.db.session import get_session_factory
+from app.db.session import get_session, get_session_factory
 from app.modules.derivatives import records as derivative_records
 from app.modules.identity import printer_rbac, rbac, ws_tickets
 from app.modules.identity.auth import get_user_by_id
@@ -41,6 +41,7 @@ from app.modules.work.jobs import jobs
 from app.schemas.jobs import JobStatus
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
+read_router = APIRouter(prefix="/jobs", tags=["jobs"])
 events_router = APIRouter(prefix="/events", tags=["jobs"])
 
 _MAX_TRACKED = 50
@@ -51,7 +52,7 @@ _MAX_SUBSCRIPTIONS = 64
 _MAX_SUBSCRIPTION_REQUESTS = 256
 
 
-@router.get(
+@read_router.get(
     "",
     response_model=list[JobStatus],
     summary="List active and recent Jobs",
@@ -92,7 +93,7 @@ def _visible(job_id: str, user: User) -> JobStatus:
     return status
 
 
-@router.get("/{job_id}", response_model=JobStatus, summary="Get one Job")
+@read_router.get("/{job_id}", response_model=JobStatus, summary="Get one Job")
 @allow_scoped_api_key(ApiKeyOperation.UPLOAD)
 def get_job(
     job_id: str,
@@ -156,10 +157,12 @@ def discard_staging(
     dependencies=[Depends(require_auth)],
     summary="Issue a one-use ticket for the events WebSocket",
 )
-def create_events_ticket(current_user: User = Depends(require_user)) -> dict:
+def create_events_ticket(
+    current_user: User = Depends(require_user), session: Session = Depends(get_session)
+) -> dict:
     assert current_user.id is not None
     return {
-        "ticket": ws_tickets.issue(current_user.id, ws_tickets.EVENTS_SCOPE),
+        "ticket": ws_tickets.issue(session, current_user, ws_tickets.EVENTS_SCOPE),
         "expires_in": ws_tickets.TTL_SECONDS,
     }
 
@@ -212,7 +215,11 @@ async def events_ws(websocket: WebSocket) -> None:
     the client to refetch everything it shows.
     """
     ticket = websocket.query_params.get("ticket")
-    user_id = ws_tickets.consume(ticket, ws_tickets.EVENTS_SCOPE) if ticket else None
+    user_id = (
+        await asyncio.to_thread(ws_tickets.consume, ticket, ws_tickets.EVENTS_SCOPE)
+        if ticket
+        else None
+    )
     with get_session_factory().scoped_session() as session:
         user = get_user_by_id(session, user_id) if user_id is not None else None
         if user is None or not user.is_active:

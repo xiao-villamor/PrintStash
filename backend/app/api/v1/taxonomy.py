@@ -109,6 +109,7 @@ _IMAGE_TYPES = {
 _IMAGE_NAME_RE = re.compile(r"^[0-9a-f]{64}\.(png|jpe?g|gif|webp)$")
 
 router = APIRouter(tags=["taxonomy"])
+read_router = APIRouter(tags=["taxonomy"])
 
 
 def _collection_read(
@@ -159,7 +160,7 @@ def _collection_model_count(session: Session, path: str, user: User) -> int:
     return int(count or 0)
 
 
-@router.get(
+@read_router.get(
     "/collections/children",
     response_model=CollectionPage,
     summary="Page through a collection's children, or the caller's root collections",
@@ -176,7 +177,7 @@ def list_collection_children(
     )
 
 
-@router.get(
+@read_router.get(
     "/collections/lookup",
     response_model=CollectionLookupRead,
     summary="Find a collection by path or id, with its visible ancestors",
@@ -199,7 +200,7 @@ def lookup_collection(
     raise HTTPException(status_code=422, detail="collection_lookup_requires_path_or_id")
 
 
-@router.get(
+@read_router.get(
     "/collections/search",
     response_model=CollectionPage,
     summary="Search collections by name, at a minimum role",
@@ -223,7 +224,7 @@ def search_collections(
     )
 
 
-@router.get(
+@read_router.get(
     "/collections",
     response_model=List[CollectionRead],
     summary="List all collections with model counts",
@@ -783,7 +784,7 @@ def delete_collection(
 # ---------------------------------------------------------------------------
 
 
-@router.get(
+@read_router.get(
     "/tags",
     response_model=List[TagRead],
     summary="List all tags with model counts",

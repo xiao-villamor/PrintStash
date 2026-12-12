@@ -1637,7 +1637,7 @@ def create_ws_ticket(
     )
     return {
         "ticket": ws_tickets.issue(
-            current_user.id, ws_tickets.printer_scope(printer_id)
+            session, current_user, ws_tickets.printer_scope(printer_id)
         ),
         "expires_in": ws_tickets.TTL_SECONDS,
     }
@@ -1665,7 +1665,9 @@ async def printer_ws(
     if auth_header and auth_header.lower().startswith("bearer "):
         token = auth_header.split(" ", 1)[1].strip()
     user_id = (
-        ws_tickets.consume(ticket, ws_tickets.printer_scope(printer_id))
+        await asyncio.to_thread(
+            ws_tickets.consume, ticket, ws_tickets.printer_scope(printer_id)
+        )
         if ticket
         else None
     )

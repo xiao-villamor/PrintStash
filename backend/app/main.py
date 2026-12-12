@@ -23,7 +23,7 @@ from app.api.errors import (
     storage_access_response,
 )
 from app.api.session_cookie import extract_access_token
-from app.api.v1 import api_router
+from app.api.v1 import api_router, stateless_router
 from app.api.vault_generation import VaultGenerationMiddleware
 from app.bootstrap.lifecycle import (
     lifespan,
@@ -113,7 +113,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(RequestBodyLimitMiddleware)
-app.add_middleware(VaultGenerationMiddleware)
+if settings.api_surface == "stateless":
+    from app.api.replica import ReplicaAdmission
+
+    app.add_middleware(ReplicaAdmission)
+else:
+    app.add_middleware(VaultGenerationMiddleware)
 
 
 @app.exception_handler(RequestValidationError)
@@ -274,7 +279,9 @@ async def log_requests(request: Request, call_next):
                 )
 
 
-app.include_router(api_router)
+app.include_router(
+    stateless_router if settings.api_surface == "stateless" else api_router
+)
 
 
 def _refresh_printer_gauge() -> None:
@@ -392,7 +399,7 @@ def metrics_endpoint(request: Request) -> Response:
 
 # Mount last so the SDK's discovery routes share the public site origin without
 # shadowing PrintStash API routes.
-mcp_config = MCPSettings.load()
+mcp_config = MCPSettings.load() if settings.api_surface == "full" else None
 remote_mcp = build_remote_mcp(app, mcp_config) if mcp_config is not None else None
 if remote_mcp is not None:
     app.mount("/", remote_mcp)

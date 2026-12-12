@@ -1,46 +1,73 @@
-"""Short-lived, one-use browser WebSocket authentication tickets.
-
-A ticket is bound to one scope (``printer:<id>``, ``events``) so a ticket
-issued for one stream cannot open another. Tickets live in the API process,
-which is the only process that serves websockets.
-"""
+"""One-use, scope-bound tickets shared by HTTP and WebSocket processes."""
 
 from __future__ import annotations
 
+import hashlib
 import secrets
-import threading
-import time
+from datetime import timedelta
+
+from sqlalchemy import delete
+from sqlmodel import Session, col
+
+from app.core.time import ensure_utc, utcnow
+from app.db.models import User, WebSocketTicket
+from app.db.session import get_session_factory
 
 TTL_SECONDS = 30
-
-_lock = threading.Lock()
-_tickets: dict[str, tuple[int, str, float]] = {}
+EVENTS_SCOPE = "events"
 
 
-def issue(user_id: int, scope: str) -> str:
+def _digest(ticket: str) -> str:
+    return hashlib.sha256(ticket.encode()).hexdigest()
+
+
+def issue(session: Session, user: User, scope: str) -> str:
+    if user.id is None:
+        raise ValueError("unpersisted ticket owner")
     ticket = secrets.token_urlsafe(32)
-    now = time.monotonic()
-    with _lock:
-        expired = [key for key, (_, _, expiry) in _tickets.items() if expiry <= now]
-        for key in expired:
-            _tickets.pop(key, None)
-        _tickets[ticket] = (user_id, scope, now + TTL_SECONDS)
+    now = utcnow()
+    session.execute(
+        delete(WebSocketTicket).where(col(WebSocketTicket.expires_at) <= now)
+    )
+    session.add(
+        WebSocketTicket(
+            digest=_digest(ticket),
+            user_id=user.id,
+            auth_version=user.auth_version,
+            scope=scope,
+            expires_at=now + timedelta(seconds=TTL_SECONDS),
+        )
+    )
+    session.commit()
     return ticket
 
 
 def consume(ticket: str, scope: str) -> int | None:
-    with _lock:
-        entry = _tickets.pop(ticket, None)
-    if entry is None:
-        return None
-    user_id, expected_scope, expires_at = entry
-    if expected_scope != scope or expires_at <= time.monotonic():
-        return None
-    return user_id
+    # Delete before validation so even a wrong-scope presentation burns the
+    # ticket. Concurrent consumers cannot both receive the same row.
+    with get_session_factory().scoped_session() as session:
+        entry = session.execute(
+            delete(WebSocketTicket)
+            .where(col(WebSocketTicket.digest) == _digest(ticket))
+            .returning(
+                WebSocketTicket.user_id,
+                WebSocketTicket.auth_version,
+                WebSocketTicket.scope,
+                WebSocketTicket.expires_at,
+            )
+        ).one_or_none()
+        session.commit()
+        if (
+            entry is None
+            or entry.scope != scope
+            or ensure_utc(entry.expires_at) <= utcnow()
+        ):
+            return None
+        user = session.get(User, entry.user_id)
+        if user is None or user.auth_version != entry.auth_version:
+            return None
+        return entry.user_id
 
 
 def printer_scope(printer_id: int) -> str:
     return f"printer:{printer_id}"
-
-
-EVENTS_SCOPE = "events"

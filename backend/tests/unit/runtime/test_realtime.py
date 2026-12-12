@@ -134,6 +134,10 @@ class TestBuildEventBus:
     def test_postgres_with_jobs_in_the_api_is_still_one_process(self, postgres):
         assert type(build_event_bus()) is InProcessBus
 
+    def test_an_api_executing_jobs_still_reaches_replicas(self, postgres):
+        _overlay.update(process_role=ProcessRole.API, api_runs_jobs=True)
+        assert isinstance(build_event_bus(), PostgresNotifyBus)
+
     def test_a_worker_on_postgres_publishes_over_notify(self, postgres):
         _overlay["process_role"] = ProcessRole.WORKER
 

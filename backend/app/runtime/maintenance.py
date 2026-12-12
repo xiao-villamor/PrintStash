@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from functools import wraps
 from typing import TYPE_CHECKING, Callable, Iterator, ParamSpec, TypeVar
@@ -168,6 +168,53 @@ def foreground_mutations_pending() -> bool:
         return _active_foreground_mutations > 0
 
 
+# Stateless replicas have no executor heartbeat. A transaction-scoped lock
+# covers even commands that commit several sessions. Take it BEFORE reading
+# the restore fence. The owner checks for readers AFTER committing its fence.
+_REPLICA_DRAIN_KEY = 72816409532
+
+
+@asynccontextmanager
+async def replica_admission(epoch: str):
+    from sqlalchemy import func
+    from sqlmodel import col, select
+
+    from app.db.models import LibraryRevision, WorkFence
+    from app.db.session import get_async_session_factory
+    from app.modules.work import fences
+
+    async with get_async_session_factory().async_session() as session:
+        await session.execute(
+            select(func.pg_advisory_xact_lock_shared(_REPLICA_DRAIN_KEY))
+        )
+        blocked = (
+            select(WorkFence.name)
+            .where(
+                col(WorkFence.name) == fences.RESTORE,
+                col(WorkFence.expires_at)
+                > func.timezone("UTC", func.clock_timestamp()),
+            )
+            .exists()
+        )
+        current = await session.scalar(
+            select(LibraryRevision.epoch).where(col(LibraryRevision.id) == 1, ~blocked)
+        )
+        yield current == epoch
+
+
+def _replicas_drained() -> bool:
+    from sqlalchemy import func, select
+
+    from app.db.session import get_session_factory
+
+    with get_session_factory().scoped_session() as session:
+        if session.get_bind().dialect.name == "sqlite":
+            return True
+        return bool(
+            session.scalar(select(func.pg_try_advisory_xact_lock(_REPLICA_DRAIN_KEY)))
+        )
+
+
 def _others_drained(acquired_at) -> bool:
     """Every other live executor heartbeated after the fence with nothing active."""
     from app.modules.work import executors
@@ -182,7 +229,7 @@ def _others_drained(acquired_at) -> bool:
             return False
         if row.active_mutations:
             return False
-    return True
+    return _replicas_drained()
 
 
 def begin_restore_maintenance() -> None:

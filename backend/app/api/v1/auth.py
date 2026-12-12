@@ -18,10 +18,11 @@ from sqlmodel import Session
 from app.api.session_cookie import clear_session_cookie, set_session_cookie
 from app.core.config import settings
 from app.core.ratelimit import rate_limit
-from app.core.security import oauth2_scheme, require_user
+from app.core.security import require_user
 from app.db.models import User
 from app.db.session import get_session, get_session_factory
 from app.modules.identity import oidc
+from app.modules.identity.admission import shared_window
 from app.modules.identity.auth import (
     authenticate_account_api_key,
     authenticate_user,
@@ -30,7 +31,6 @@ from app.modules.identity.auth import (
     create_refresh_token,
     invalidate_user_sessions,
     list_active_api_keys,
-    revoke_access_token,
     revoke_api_key,
     rotate_refresh_token,
 )
@@ -54,11 +54,12 @@ from app.schemas.auth import (
 CLEAR_BROWSER_CACHE = '"cache"'
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+session_router = APIRouter(prefix="/auth", tags=["auth"])
 
 # Separate limiters: a login flood must not lock out clients that only need
 # to refresh an existing session.
-_login_rate_limit = rate_limit(10, 60.0)
-_refresh_rate_limit = rate_limit(10, 60.0)
+_login_rate_limit = rate_limit(10, 60.0, shared=shared_window("login"))
+_refresh_rate_limit = rate_limit(10, 60.0, shared=shared_window("refresh"))
 
 _OIDC_COOKIE_PATH = "/api/v1/auth/oidc"
 _OIDC_STATE_COOKIE = "printstash_oidc_state"
@@ -184,7 +185,7 @@ async def oidc_callback(
     return response
 
 
-@router.post(
+@session_router.post(
     "/login", response_model=TokenResponse, dependencies=[Depends(_login_rate_limit)]
 )
 def login(
@@ -264,7 +265,7 @@ def login(
     )
 
 
-@router.post(
+@session_router.post(
     "/refresh",
     response_model=TokenResponse,
     dependencies=[Depends(_refresh_rate_limit)],
@@ -304,17 +305,14 @@ def refresh(
     )
 
 
-@router.post("/logout")
+@session_router.post("/logout")
 def logout(
     response: Response,
     body: LogoutRequest | None = None,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
-    token: str | None = Depends(oauth2_scheme),
 ) -> dict:
-    """Invalidate access token and optionally revoke refresh token."""
-    if token:
-        revoke_access_token(token)
+    """Sign out of all sessions for this account."""
     invalidate_user_sessions(session, current_user)
     session.commit()
     clear_session_cookie(response)
@@ -322,7 +320,7 @@ def logout(
     return {"ok": True}
 
 
-@router.get("/me", response_model=UserRead)
+@session_router.get("/me", response_model=UserRead)
 def get_me(current_user=Depends(require_user)) -> UserRead:
     """Return the currently logged-in user's profile."""
     return UserRead.model_validate(current_user)

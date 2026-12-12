@@ -4,6 +4,7 @@
 
 ### Added
 
+- **[Stateless API replicas](docs/deployment.md#stateless-api-replicas).** Advanced PostgreSQL installations can distribute sessions, Library browsing, Model edits, Job reads and live events across HTTP processes. Replicas require an edit version for Model changes. Keep one full API for printers, uploads and administration.
 - **Printer electricity.** Link Home Assistant sensors to printers, review measured and estimated energy for each print attempt, and set local tariff schedules and optional alerts. Direct Shelly Gen2 and Tasmota MQTT connections are experimental.
 - **Production and delivery costs.** Save expense templates, track workshop expenses, and close production lots. Add packaging and postage once per shipment and see the share assigned to each piece. Administrators can review receipts, save dashboard panels and export the breakdown as CSV.
 - **Optional Home view.** See prints and imports that need attention, follow running prints, and reopen a recent Model or collection. Choose Home or Library in Settings for this browser. Library remains the default.

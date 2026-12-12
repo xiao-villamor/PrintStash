@@ -848,6 +848,25 @@ class TestEventsSocket:
 
         assert not bus._subscribers.get(channel)
 
+    def test_expired_ticket_is_refused(self, client, owner, monkeypatch):
+        ticket = _ticket(client, owner)
+        expired = ws_tickets.utcnow() + timedelta(seconds=ws_tickets.TTL_SECONDS + 1)
+        monkeypatch.setattr(ws_tickets, "utcnow", lambda: expired)
+        assert ws_tickets.consume(ticket, ws_tickets.EVENTS_SCOPE) is None
+
+    def test_wrong_scope_burns_ticket(self, client, owner):
+        ticket = _ticket(client, owner)
+        assert ws_tickets.consume(ticket, ws_tickets.printer_scope(1)) is None
+        assert ws_tickets.consume(ticket, ws_tickets.EVENTS_SCOPE) is None
+
+    def test_logout_invalidates_an_unused_ticket(self, client, owner):
+        ticket = _ticket(client, owner)
+        assert client.post("/api/v1/auth/logout", headers=_headers(owner)).is_success
+        with pytest.raises(WebSocketDisconnect) as closed:
+            with client.websocket_connect(f"/api/v1/events/ws?ticket={ticket}"):
+                pass
+        assert closed.value.code == 1008
+
     def test_a_replayed_ticket_is_refused(
         self, client: TestClient, owner: User
     ) -> None:

@@ -30,7 +30,7 @@ COPY --from=frontend-image /usr/share/nginx/html /usr/share/nginx/html
 COPY --from=frontend-image /etc/nginx/templates/default.conf.template /app/nginx-server.template
 COPY --from=frontend-image /etc/nginx/security-headers.conf /etc/nginx/security-headers.conf
 # Retain the shared SPA, caching, security-header and WebSocket rules.
-RUN sed -i 's|http://api:8000|http://127.0.0.1:8000|' /app/nginx-server.template
+RUN sed -i 's|api:8000|127.0.0.1:8000|g; s|\${NGINX_STATELESS_API}|false|g' /app/nginx-server.template
 COPY --chmod=0644 nginx.conf /app/nginx.conf
 COPY --chmod=0755 run.sh /app/unified-run.sh
 COPY --chmod=0755 app.sh /app/unified-app.sh

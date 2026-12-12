@@ -1,8 +1,7 @@
-"""In-process per-IP sliding-window rate limiting for FastAPI routes.
+"""Per-IP sliding windows for FastAPI routes.
 
-ponytail: process-local dict, correct for a single worker only. A
-multi-worker or multi-process deployment needs a shared store (Redis/Upstash)
-since each worker would otherwise track its own independent window.
+Single-owner routes and recovery login use the local window. Routes served
+by several processes can supply a shared admission operation.
 """
 
 from __future__ import annotations
@@ -57,13 +56,23 @@ class RateLimiter:
             self._hits.clear()
 
 
-def rate_limit(limit: int, window_s: float) -> Callable[[Request], None]:
+def rate_limit(
+    limit: int,
+    window_s: float,
+    *,
+    shared: Callable[[str, int, float], bool] | None = None,
+) -> Callable[[Request], None]:
     """Build a FastAPI dependency enforcing *limit* requests per *window_s* per IP."""
     limiter = RateLimiter(limit=limit, window_s=window_s)
 
     def _dependency(request: Request) -> None:
         client = request.client.host if request.client else "unknown"
-        if not limiter.check(client):
+        allowed = (
+            shared(client, limit, window_s)
+            if shared and not getattr(request.state, "restore_recovery_login", False)
+            else limiter.check(client)
+        )
+        if not allowed:
             raise HTTPException(status_code=429, detail="rate_limited")
 
     _dependency.limiter = limiter  # type: ignore[attr-defined]

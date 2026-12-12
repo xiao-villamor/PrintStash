@@ -10,6 +10,7 @@
 # Optional extras (all internal-only, never published to the host):
 #   --profile postgres   PostgreSQL instead of SQLite (also set VAULT_DB_URL below)
 #   --profile s3         SeaweedFS as a local S3-compatible store
+#   --profile replicas   Stateless HTTP pool (see docs/deployment.md#stateless-api-replicas)
 #   --profile workers    Background-work containers beside the API; needs
 #                        PostgreSQL, VAULT_PROCESS_ROLE=api and
 #                        VAULT_SHARED_STORAGE=true (docs/deployment.md#background-work-and-workers)
@@ -58,6 +59,7 @@ services:
     environment:
       # nginx must allow request bodies up to the upload limit plus multipart
       # headroom, or large uploads fail with 413 before reaching the api.
+      NGINX_STATELESS_API: ${PRINTSTASH_ROUTE_REPLICAS:-false}
       NGINX_CLIENT_MAX_BODY_SIZE: ${VAULT_MAX_REQUEST_MB:-528}m
     networks:
       - printstash_net
@@ -207,6 +209,7 @@ services:
       # `all` (default): this API runs HTTP and every background Job itself.
       # With --profile workers set `api`, PostgreSQL and VAULT_SHARED_STORAGE=true;
       # VAULT_API_RUNS_JOBS=false then leaves every Job to the workers.
+      VAULT_API_SURFACE: full
       VAULT_PROCESS_ROLE: ${VAULT_PROCESS_ROLE:-all}
       VAULT_API_RUNS_JOBS: ${VAULT_API_RUNS_JOBS:-true}
       VAULT_SHARED_STORAGE: ${VAULT_SHARED_STORAGE:-false}
@@ -278,6 +281,32 @@ services:
       start_period: 10s
     # No command override: the image entrypoint runs DB migrations on every
     # start, then launches the server. Overriding it can skip migrations (#29).
+
+  replica:
+    # No vault mount. Supply the same VAULT_SECRETS_KEY as the API.
+    image: ghcr.io/xiao-villamor/printstash-api:${PRINTSTASH_VERSION:-latest}
+    profiles: [replicas]
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      <<: *api-environment
+      VAULT_PROCESS_ROLE: api
+      VAULT_API_SURFACE: stateless
+      VAULT_API_RUNS_JOBS: "false"
+      VAULT_SHARED_STORAGE: "false"
+      VAULT_ANALYTICS_URL: ""
+    networks: [printstash_net]
+    depends_on:
+      api:
+        condition: service_healthy
+    deploy:
+      replicas: ${PRINTSTASH_API_REPLICAS:-2}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/v1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
 
   worker:
     # Background work only: no HTTP, never migrates (it waits for the API's

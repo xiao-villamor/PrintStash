@@ -19,7 +19,7 @@ def _lock_path() -> Path:
 
 
 def acquire_process_lock() -> IO[str]:
-    """Claim the vault's single supported API-process slot or fail fast."""
+    """Claim the single full API slot. Stateless replicas never own a vault."""
     path = _lock_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = path.open("a+", encoding="utf-8")

@@ -73,8 +73,8 @@ SQLITE_DATABASE_PATH = "db/printstash.sqlite"
 class ProcessRole(StrEnum):
     """What one process of a deployment does (``VAULT_PROCESS_ROLE``).
 
-    ``all`` serves HTTP and runs every Job; ``api`` is the HTTP process of a
-    deployment with workers; ``worker`` runs Jobs and serves nothing.
+    ``all`` serves HTTP and runs every Job; ``api`` serves HTTP in a split
+    deployment. A ``worker`` runs Jobs and serves nothing.
     """
 
     ALL = "all"
@@ -231,6 +231,7 @@ class Settings(BaseSettings):
     # that has new work, so the interval only bounds how long a lost nudge waits.
     process_role: ProcessRole = ProcessRole.ALL
     api_runs_jobs: bool = True
+    api_surface: Literal["full", "stateless"] = "full"
     analytics_url: SecretStr = SecretStr("")
     analytics_telemetry_enabled: bool = False
     analytics_telemetry_interval: TelemetryInterval = DEFAULT_TELEMETRY_INTERVAL

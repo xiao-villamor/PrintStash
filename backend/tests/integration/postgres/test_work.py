@@ -551,3 +551,40 @@ class TestPriorityAdmission:
         assert execution.submission.attempt == 1
         assert execution.submission.priority is WorkPriority.BACKFILL
         assert execution.status is EngineStatus.QUEUED
+
+
+class TestSharedTicket:
+    def test_concurrent_redemption_succeeds_once(self, pg):
+        from app.modules.identity import ws_tickets
+        from tests.factories.identity import build_user
+
+        user = build_user(pg)
+        ticket = ws_tickets.issue(pg, user, ws_tickets.EVENTS_SCOPE)
+        outcomes = _race(
+            4, lambda _: ws_tickets.consume(ticket, ws_tickets.EVENTS_SCOPE)
+        )
+        assert outcomes.count(user.id) == 1
+        assert outcomes.count(None) == 3
+
+
+class TestReplicaDrain:
+    @pytest.mark.asyncio
+    async def test_restore_waits_until_replica_releases_admission(
+        self, pg, pg_url, monkeypatch
+    ):
+        import app.db.session as database
+        from app.db.models import LibraryRevision
+        from app.runtime import maintenance
+        from tests.factories.library import build_model
+
+        build_model(pg)
+        epoch = pg.get(LibraryRevision, 1).epoch
+        factory = database.create_async_session_factory(pg_url)
+        monkeypatch.setattr(database, "_default_async_factory", factory)
+        try:
+            async with maintenance.replica_admission(epoch) as admitted:
+                assert admitted
+                assert not maintenance._replicas_drained()
+            assert maintenance._replicas_drained()
+        finally:
+            await factory.dispose()

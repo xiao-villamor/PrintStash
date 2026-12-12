@@ -534,6 +534,22 @@ def startup_until_storage_binding(monkeypatch: pytest.MonkeyPatch):
     return run
 
 
+class TestReplicaStartup:
+    def test_refuses_sqlite(self):
+        from app.core.config import ProcessRole
+
+        _overlay.update(
+            process_role=ProcessRole.API, api_runs_jobs=False, db_url="sqlite://"
+        )
+        with pytest.raises(RuntimeError, match="requires PostgreSQL"):
+            lifecycle._prepare_replica()
+
+    def test_refuses_job_execution(self):
+        _overlay.update(api_runs_jobs=True)
+        with pytest.raises(RuntimeError, match="VAULT_API_RUNS_JOBS=false"):
+            lifecycle._prepare_replica()
+
+
 class TestLifespan:
     @pytest.mark.asyncio
     async def test_normal_startup_persists_missing_legacy_s3_root_before_composition(

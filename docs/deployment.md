@@ -469,7 +469,8 @@ to 2% of a core.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `VAULT_PROCESS_ROLE` | `all` | `all` runs HTTP and every background Job; `api` is the one HTTP process of a deployment with [workers](#background-work-and-workers). |
+| `VAULT_PROCESS_ROLE` | `all` | `all` runs HTTP and every background Job; `api` serves HTTP with optional workers and replicas. |
+| `VAULT_API_SURFACE` | `full` | One full owner per vault. The advanced [replica pool](#stateless-api-replicas) sets `stateless` on its database-only HTTP processes. |
 | `VAULT_API_RUNS_JOBS` | `true` | With `api`, whether the API also runs Jobs; `false` leaves them to the workers. |
 | `VAULT_SHARED_STORAGE` | `false` | Declares that every process mounts the same volumes; required with workers. |
 | `VAULT_MAX_RENDER_JOBS` | one per usable CPU, no more than fit the native memory pool (640 MiB each), 1–8 | Native mesh job slots across processes sharing a local data root. Usable CPUs include the container's CPU limit (`--cpus`, `cpus:`), with positive fractional quotas rounded up to whole CPUs; the pool is `VAULT_MESH_MEMORY_BUDGET_FRACTION` of the detected memory limit. Full-pool memory claims run alone; other claims may overlap within the same budget. It is also the default number of similarity pairs verified at once (one slot shortlisting), unless `VAULT_JOBS_SIMILARITY_CONCURRENCY` is set. An explicit value also limits local AI inference in each process, which otherwise runs one per two CPUs (1–4). Set `1` to render strictly one at a time. Settings → Background work → Worker settings → *Models processed at once* overrides it from the UI, up to what the pool fits, and applies at once; separate worker processes apply it when they restart. |
@@ -635,7 +636,7 @@ same `/data` volume, so the worker that commits an upload reads what the API
 staged, and local AI Search models (`/data/ai-models`) are there for workers
 embedding while indexing and for a download wherever its Job runs. A worker
 refuses to start on SQLite or without `VAULT_SHARED_STORAGE=true`, saying why.
-Keep exactly one API container per vault.
+Keep exactly one full API container per vault.
 
 A worker waits until the API has finished first-run setup before it binds the
 vault, so workers can be started together with a fresh API.
@@ -644,6 +645,75 @@ The engine keeps its own state beside the vault database (SQLite) or in the
 `dbos` schema (PostgreSQL). It is disposable, not part of a backup, and rebuilt
 after a restore. Tuning settings are listed in
 [configuration defaults](../backend/app/core/config.py).
+
+## Stateless API replicas
+
+Use the optional `replicas` profile to distribute concurrent sign-ins, Library
+browsing and Model edits within **one vault**. Start with one full API and
+PostgreSQL. The default installation still uses one process and local storage.
+A vault is the administrative and backup boundary. Keep independent customers
+in separately provisioned vaults.
+
+| Destination | Operations |
+| --- | --- |
+| Stateless pool | Login, refresh, logout, current account, events tickets and WebSocket, Job list and detail, collection navigation and lookup, tags, Model list, browse, facets, outliner, detail, provenance reads, metadata edits and stars |
+| Full API | All other requests including setup, OIDC, administration, storage, uploads, downloads, printers, watches, Job commands, backup, restore and MCP |
+
+Each replica uses the existing handlers and permissions. A replica has no
+vault mount, printer connections or Job executor. It will refuse startup
+until the owner has migrated and configured the database. Keep one full API
+because it owns startup recovery and may retire a previous owner's work.
+Workers still share staging with that owner.
+
+### Enable the pool
+
+1. Configure the PostgreSQL URL in the advanced file as described above.
+   Set `VAULT_PROCESS_ROLE=api` on the owner so its events reach every process.
+   Leave `VAULT_API_RUNS_JOBS=true` unless you have separate workers. Leave
+   embedded DuckDB disabled. Use the same image version throughout.
+2. Provide the vault's existing `VAULT_SECRETS_KEY` to all processes. If the
+   installation generated a key file, use its existing contents securely.
+   Replacing that key would make saved credentials unreadable. Keep
+   `VAULT_JWT_SECRET` identical or let every process read the owner's persisted
+   signing key. Complete first-run setup on the full API.
+3. Start the pool with routing disabled. The advanced file sets
+   `VAULT_API_SURFACE=stateless`, `VAULT_PROCESS_ROLE=api` and
+   `VAULT_API_RUNS_JOBS=false` on replicas only.
+
+```bash
+docker compose -f docker-compose.advanced.yml --profile postgres --profile replicas up -d --wait
+```
+
+4. Once healthy, set `PRINTSTASH_ROUTE_REPLICAS=true` in `.env` and repeat
+   the command. `PRINTSTASH_API_REPLICAS` defaults to 2. Include
+   `--profile workers` in both commands when using workers. The bundled
+   advanced proxy resolves the replica service through Docker DNS. No sticky
+   sessions are needed. Keep the proxy's trusted client IP settings consistent
+   across services to avoid grouping all clients into a single rate window.
+
+Use the ETag returned by `GET /api/v1/models/{id}` as `If-Match` on Model
+PATCH requests. Replicas return 428 for a missing version and 412 for a stale
+one. Refetch and reconcile the user's draft before resubmitting. The full
+API retains the optional legacy contract. Upgrade older clients before
+enabling routing.
+
+### Operations
+
+PostgreSQL coordinates the per-IP login and refresh windows, one-use socket
+tickets, and restore admission. A replica holds an additional asynchronous
+database connection per active HTTP request or WebSocket handshake. Account
+for both connection pools, each event listener, the owner and workers when
+sizing PostgreSQL. Monitor latency and connection waits before increasing the
+replica count. An open socket belongs to the accepting process. After a
+disconnect, obtain a fresh ticket and refetch state on resync.
+
+Set `PRINTSTASH_ROUTE_REPLICAS=false` and recreate the frontend before draining
+replicas. Stop replicas before upgrades or restoring a vault. A restore fence
+blocks new traffic and waits for admitted requests. A changed database epoch
+keeps old replicas unavailable. Restart replicas after restore, key rotation
+or configuration changes, verify their internal `GET /api/v1/health` returns
+200, then re-enable routing. The proxy does not replay a failed write on the
+owner. Check the persisted result before retrying.
 
 ## Other Compose files
 

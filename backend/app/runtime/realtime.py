@@ -8,8 +8,8 @@ Events are notices, not state: each carries ids and a hint, delivery may drop
 it, and a client that reconnects is told to ``resync`` and refetch through the
 authorized endpoints. Two transports:
 
-- ``InProcessBus`` for a single process (SQLite always is, and so is any
-  deployment where the API runs its own jobs): publishers and every websocket
+- ``InProcessBus`` for a single process (SQLite or the unified
+  PostgreSQL role): publishers and every websocket
   share the process, so fan-out is a function call.
 - ``PostgresNotifyBus`` for split topologies: a worker has no websockets, so
   it publishes with ``pg_notify``; the API ``LISTEN``s and delivers to its
@@ -227,15 +227,17 @@ class PostgresNotifyBus(InProcessBus):
 def build_event_bus(*, listen: bool = True):
     """The bus this process publishes (and, for the API, delivers) through.
 
-    PostgreSQL gets the NOTIFY bus whenever another process may publish (a
-    worker, or an API that does not run its own jobs); every other deployment
-    is one process and delivers in memory.
+    The PostgreSQL API role can publish to workers and replicas even when
+    it executes Jobs itself. Unified installations deliver in memory.
     """
     from sqlalchemy.engine import make_url
 
     from app.core.config import ProcessRole, settings
 
-    split = settings.process_role is ProcessRole.WORKER or not settings.api_runs_jobs
+    split = (
+        settings.process_role in (ProcessRole.API, ProcessRole.WORKER)
+        or not settings.api_runs_jobs
+    )
     if make_url(settings.db_url).get_backend_name() == "postgresql" and split:
         return PostgresNotifyBus(settings.db_url, listen=listen)
     return InProcessBus()
