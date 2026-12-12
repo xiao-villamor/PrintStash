@@ -7,18 +7,18 @@ its cursor commit together; a crash can replay a page without losing a change.
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import cache
 from itertools import batched
 
 from printstash_core.search.passages import SearchSubject, SubjectType
-from sqlalchemy import Integer, String, and_, bindparam, literal, or_, union, update
+from sqlalchemy import Integer, String, and_, bindparam, literal, or_, union
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.library_revision import lock_library_revision
 from app.db.models import (
     Collection,
@@ -238,10 +238,23 @@ class PreparedRequest:
     """A bounded prefix guarded by its source revision and cursor."""
 
     request_id: int
+    source: ContentSource
+    created_at: datetime
     revision: int
     cursor: tuple[str, int]
     subjects: tuple[SearchSubject, ...]
     exhausted: bool
+
+    def matches(self, request: SearchProjectionRequest) -> bool:
+        # SQLite may reuse a completed request's rowid. The next request can
+        # start at the very same revision and cursor, even for the same source.
+        return (
+            self.source.kind == request.source_kind
+            and self.source.id == request.source_id
+            and self.created_at == ensure_utc(request.created_at)
+            and self.revision == request.revision
+            and self.cursor == (request.cursor_kind, request.cursor_id)
+        )
 
 
 @dataclass(frozen=True)
@@ -270,13 +283,9 @@ def prepare_pending(session: Session, *, limit: int = 8) -> PreparedPage | None:
     for request in requests:
         if request.id is None:
             raise RuntimeError("search_projection_request_missing")
+        source = ContentSource(request.source_kind, request.source_id)
         cursor = (request.cursor_kind, request.cursor_id)
-        rows = _page(
-            session,
-            ContentSource(request.source_kind, request.source_id),
-            cursor,
-            limit,
-        )
+        rows = _page(session, source, cursor, limit)
         prefix: list[SearchSubject] = []
         for kind, id in rows:
             subject = SearchSubject(SubjectType(kind), id)
@@ -293,6 +302,8 @@ def prepare_pending(session: Session, *, limit: int = 8) -> PreparedPage | None:
         pages.append(
             PreparedRequest(
                 request.id,
+                source,
+                ensure_utc(request.created_at),
                 request.revision,
                 cursor,
                 tuple(prefix),
@@ -314,25 +325,23 @@ def apply_prepared(session: Session, page: PreparedPage) -> int | None:
     begin_write(session, immediate=True)
     # Preserve the lock order shared by all PostgreSQL library writers.
     lock_library_revision(session)
+    # Lock the bounded batch in a consistent order, then publish in the
+    # original preparation order only after every request has been checked.
+    locked = session.exec(
+        select(SearchProjectionRequest)
+        .where(
+            col(SearchProjectionRequest.id).in_([r.request_id for r in page.requests])
+        )
+        .order_by(col(SearchProjectionRequest.id))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    by_id = {request.id: request for request in locked}
     requests: list[tuple[PreparedRequest, SearchProjectionRequest]] = []
     for source in page.requests:
-        claimed = session.connection().execute(
-            update(SearchProjectionRequest)
-            .where(
-                SearchProjectionRequest.id == source.request_id,
-                SearchProjectionRequest.revision == source.revision,
-                SearchProjectionRequest.cursor_kind == source.cursor[0],
-                SearchProjectionRequest.cursor_id == source.cursor[1],
-            )
-            .values(revision=SearchProjectionRequest.revision)
-        )
-        if claimed.rowcount != 1:
+        request = by_id.get(source.request_id)
+        if request is None or not source.matches(request):
             return None
-        request = session.get(
-            SearchProjectionRequest, source.request_id, populate_existing=True
-        )
-        if request is None:
-            raise RuntimeError("search_projection_request_missing")
         requests.append((source, request))
 
     prepared = dict(page.subjects)
