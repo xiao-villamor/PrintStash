@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import numpy as np
 import pytest
 import trimesh
@@ -97,9 +95,9 @@ class TestGeometryFromMesh:
     def test_refuses_nonfinite_volume(self, monkeypatch, volume):
         mesh = trimesh.creation.box(extents=[10, 10, 10])
         monkeypatch.setattr(
-            trimesh.triangles,
-            "mass_properties",
-            lambda *a, **kw: SimpleNamespace(volume=volume),
+            mesh_measurements,
+            "signed_batch_volume",
+            lambda *a, **kw: volume,
         )
 
         geometry = mesh_measurements.geometry_from_mesh(mesh).geometry
@@ -112,8 +110,8 @@ class TestGeometryFromMesh:
         mesh = trimesh.creation.box(extents=[1, 1, 1])
         mesh.unmerge_vertices()
         monkeypatch.setattr(
-            trimesh.triangles,
-            "mass_properties",
+            mesh_measurements,
+            "signed_batch_volume",
             lambda *a, **kw: (_ for _ in ()).throw(ValueError("non-watertight")),
         )
         geometry = mesh_measurements.geometry_from_mesh(mesh).geometry
@@ -152,9 +150,9 @@ class TestGeometryFromMesh:
     def test_reports_nonfinite_integral_volume_evidence(self, monkeypatch, volume):
         mesh = trimesh.creation.box(extents=[10, 10, 10])
         monkeypatch.setattr(
-            trimesh.triangles,
-            "mass_properties",
-            lambda *a, **kw: SimpleNamespace(volume=volume),
+            mesh_measurements,
+            "signed_batch_volume",
+            lambda *a, **kw: volume,
         )
 
         result = mesh_measurements.geometry_from_mesh(mesh)
@@ -166,9 +164,9 @@ class TestGeometryFromMesh:
     def test_reports_zero_integral_volume_evidence(self, monkeypatch):
         mesh = trimesh.creation.box(extents=[10, 10, 10])
         monkeypatch.setattr(
-            trimesh.triangles,
-            "mass_properties",
-            lambda *a, **kw: SimpleNamespace(volume=0.0),
+            mesh_measurements,
+            "signed_batch_volume",
+            lambda *a, **kw: 0.0,
         )
 
         result = mesh_measurements.geometry_from_mesh(mesh)
@@ -201,7 +199,7 @@ class TestGeometryFromMesh:
         def fail_volume(*_args, **_kwargs):
             raise RuntimeError("integral kernel failed")
 
-        monkeypatch.setattr(trimesh.triangles, "mass_properties", fail_volume)
+        monkeypatch.setattr(mesh_measurements, "signed_batch_volume", fail_volume)
         result = mesh_measurements.geometry_from_mesh(mesh)
         assert result.volume == VolumeUnavailable(
             VolumeUnavailableCause.MEASUREMENT_FAILED

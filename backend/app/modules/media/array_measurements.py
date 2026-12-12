@@ -19,6 +19,7 @@ from printstash_core.mesh.measurements import (
 )
 
 from app.modules.media.mesh_contracts import MeshMeasurements
+from app.modules.media.mesh_measurements import signed_batch_volume
 
 if TYPE_CHECKING:
     import numpy as np
@@ -88,20 +89,13 @@ def _component_roots(pairs, size):
 
 
 def _integral(vertices, faces, pairs) -> float:
-    import numpy as np
-
     origin_indices = faces[_component_roots(pairs, len(faces)), 0]
     integrals = []
     for offset in range(0, len(faces), _BATCH_FACES):
         end = min(offset + _BATCH_FACES, len(faces))
         triangles = vertices[faces[offset:end]]
         triangles -= vertices[origin_indices[offset:end]][:, None, :]
-        # Keep the canonical edge subtraction and summation order. Only the
-        # volume term of the divergence integral is needed, not inertia/centroid.
-        edges = triangles[:, 1:, :] - triangles[:, :2, :]
-        cross_x = edges[:, 0, 1] * edges[:, 1, 2] - edges[:, 0, 2] * edges[:, 1, 1]
-        sum_x = triangles[:, 0, 0] + triangles[:, 1, 0] + triangles[:, 2, 0]
-        integrals.append(float(np.sum(cross_x * sum_x) / 6.0))
+        integrals.append(signed_batch_volume(triangles))
     return math.fsum(integrals)
 
 
