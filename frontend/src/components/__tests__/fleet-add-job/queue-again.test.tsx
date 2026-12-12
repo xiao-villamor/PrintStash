@@ -603,7 +603,7 @@ describe("Queue again with spools", () => {
     expect(await submittedQueue(app)).not.toHaveProperty("spool_plan");
   });
 
-  it("leaves a spool that left the inventory unset", async () => {
+  it("requires a decision for a missing tool without losing the other choice", async () => {
     const app = setupWithInventory(
       completed,
       spoolRoutes({ "GET /api/v1/spoolman/spools": json([red]) }),
@@ -616,8 +616,63 @@ describe("Queue again with spools", () => {
         "Previous spool PLA Blue (#15) is no longer in the inventory.",
       ),
     ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+    await userEvent.click(within(spools).getByRole("button", { name: /Tool 1/ }));
+    await userEvent.click(await screen.findByRole("option", { name: "No spool" }));
     const body = await submittedQueue(app);
     expect(body.spool_plan).toEqual([previousPlan.planned[0]]);
+  });
+
+  it("requires a decision when the refreshed inventory is empty", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const app = setupWithInventory(
+      completed,
+      spoolRoutes({
+        "GET /api/v1/fleet/queue/10/spools": json({
+          ...previousPlan,
+          planned: [{ ...previousPlan.planned[0], tool_index: null }],
+        }),
+        "GET /api/v1/spoolman/spools": () => pending.promise,
+        "POST /api/v1/fleet/compatibility": json(compatibility),
+      }),
+    );
+    app.client.setQueryData(queryKeys.spools, [red]);
+    await app.client.invalidateQueries({ queryKey: queryKeys.spools });
+    const save = await openDialog();
+    await screen.findByText(/Printer-reported Spoolman numbers/);
+    await waitFor(() =>
+      expect(app.client.getQueryState(queryKeys.spools)?.fetchStatus).toBe("fetching"),
+    );
+    expect(save).toBeDisabled();
+    await act(async () => pending.resolve(json([])));
+    expect(
+      await screen.findByText("Previous spool PLA Red (#12) is no longer in the inventory."),
+    ).toBeVisible();
+    expect(save).toBeDisabled();
+    expect(app.requestsWithMethod("POST").some((r) => r.url.endsWith("/fleet/queue"))).toBe(false);
+    const group = screen.getByRole("group", { name: "Spools" });
+    await userEvent.click(within(group).getByRole("button", { name: /Spool/ }));
+    await userEvent.click(await screen.findByRole("option", { name: "No spool" }));
+    expect(await submittedQueue(app)).not.toHaveProperty("spool_plan");
+  });
+
+  it("offers recovery if the inventory address is removed during review", async () => {
+    const app = setupWithInventory(completed, spoolRoutes());
+    const spools = await openRepeat();
+    await waitFor(() =>
+      expect(within(spools).getByRole("button", { name: /Tool 0/ })).toHaveTextContent("PLA Red"),
+    );
+    app.route({
+      "GET /api/v1/spoolman": json(
+        aSpoolmanStatus({ edit_version: 2, base_url: null, connected: false }),
+      ),
+    });
+    await act(async () => app.client.refetchQueries({ queryKey: queryKeys.spoolmanStatus }));
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Continue without spools" }));
+    expect(app.requestsWithMethod("POST").some((r) => r.url.endsWith("/fleet/queue"))).toBe(false);
+    expect(await submittedQueue(app)).not.toHaveProperty("spool_plan");
   });
 
   const reportOnly: PrintJobSpoolsRead = {

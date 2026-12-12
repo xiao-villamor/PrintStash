@@ -57,7 +57,7 @@ export function PrintSpoolPlanField({
               <SpoolPicker
                 label={rowLabel(row)}
                 value={selection[key] ?? null}
-                selectionChanged={notice?.kind === "selection_changed"}
+                selectionChanged={notice?.kind === "selection_changed" || notice?.requiresDecision}
                 inventory={inventory}
                 onChange={(value) => onChange(key, value)}
               />
@@ -66,7 +66,8 @@ export function PrintSpoolPlanField({
                   role={notice.kind === "previous" ? undefined : "status"}
                   className="text-xs text-muted-foreground"
                 >
-                  {noticeText(notice)}
+                  <span>{noticeText(notice)}</span>
+                  {notice.requiresDecision && ` ${uiText("spoolman.selection.required")}`}
                 </p>
               )}
             </div>

@@ -8,11 +8,15 @@ import { isMessageKey, knownUiText, uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { lazy, Suspense, useId, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleAlert, XCircle } from "lucide-react";
 
 import { createManualPrintJob, getModelPrintJobs, importPrintJobsFromPrinter } from "@/lib/api";
-import { usePrinters, useSpoolmanStatus, useSpools } from "@/lib/queries";
-import { formatCost, formatGrams, timeAgo } from "@/lib/format";
+import { currentPickerStock, usePrinters, useSpoolmanStatus, useSpools } from "@/lib/queries";
+import { useAuth } from "@/lib/auth-context";
+import { formatCost, timeAgo } from "@/lib/format";
+import { chooseSpool, currentSpool, type SpoolChoice } from "@/features/printers/spool-plan";
+import { SpoolPicker } from "@/components/spool-picker";
 import { toast } from "@/lib/toast";
 import type { FailureCategory, FileRead, ModelPrintJobRead } from "@/types";
 import {
@@ -130,7 +134,7 @@ export function PrintHistorySection({
   );
   const selectedRevision = gcodeFiles.find((file) => file.id === selectedFileId);
   const estimatedFilament = selectedRevision?.metadata?.filament_weight_g;
-  const [selectedSpoolId, setSelectedSpoolId] = useState<number | null>(null);
+  const [selectedSpool, setSelectedSpool] = useState<SpoolChoice | null>(null);
   const [jobState, setJobState] = useState<RecordOutcome | null>(initialEntry?.state ?? null);
   const [startedAt, setStartedAt] = useState("");
   const [finishedAt, setFinishedAt] = useState("");
@@ -139,9 +143,13 @@ export function PrintHistorySection({
   const [submitting, setSubmitting] = useState(false);
 
   // Spoolman inventory — only surfaced when the integration is enabled.
-  const spoolmanEnabled = useSpoolmanStatus().data?.enabled ?? false;
+  const client = useQueryClient();
+  const administrator = useAuth().user?.is_superuser === true;
+  const spoolmanStatus = useSpoolmanStatus({ enabled: administrator });
+  const spoolmanEnabled = administrator && spoolmanStatus.data?.enabled === true;
   const spoolsQuery = useSpools({ enabled: spoolmanEnabled });
   const spools = spoolsQuery.data ?? [];
+  const needsSpoolReview = selectedSpool !== null && !currentSpool(selectedSpool, spools);
 
   // Auto mode state
   const [importing, setImporting] = useState(false);
@@ -157,7 +165,7 @@ export function PrintHistorySection({
     setAdhocPrinter(false);
     setAdhocPrinterName("");
     setSelectedFileId(revisionFilter ?? gcodeFiles[0]?.id ?? null);
-    setSelectedSpoolId(null);
+    setSelectedSpool(null);
     setJobState(null);
     setStartedAt("");
     setFinishedAt("");
@@ -180,7 +188,9 @@ export function PrintHistorySection({
         ? uiText("Choose revision")
         : !manualPrinterReady
           ? uiText("Choose the printer that ran it.")
-          : null;
+          : needsSpoolReview
+            ? uiText("spoolman.selection.footer")
+            : null;
 
   function closeRecord() {
     setShowAdd(false);
@@ -189,22 +199,17 @@ export function PrintHistorySection({
 
   async function submitManual() {
     if (submitting || blockedReason !== null || jobState === null || !selectedFileId) return;
+    if (selectedSpool && !currentSpool(selectedSpool, currentPickerStock(client) ?? [])) return;
     setSubmitting(true);
     try {
-      const spool =
-        selectedSpoolId !== null ? spools.find((s) => s.id === selectedSpoolId) : undefined;
       const job = await createManualPrintJob(modelId, {
         printer_id: adhocPrinter ? null : selectedPrinterId,
         printer_name: adhocPrinter ? adhocPrinterName.trim() : null,
         file_id: selectedFileId,
         state: jobState,
-        spool_id: selectedSpoolId,
-        spool_name: spool
-          ? spool.filament_name ||
-            spool.name ||
-            uiText("Spool {value1}", { value1: String(spool.id) })
-          : null,
-        spool_filament_id: spool ? spool.filament_id : null,
+        spool_id: selectedSpool?.spool_id ?? null,
+        spool_name: selectedSpool?.spool_name ?? null,
+        spool_filament_id: selectedSpool?.spool_filament_id ?? null,
         started_at: startedAt || null,
         finished_at: finishedAt || null,
         error: jobState === "completed" ? null : jobError.trim() || null,
@@ -514,32 +519,35 @@ export function PrintHistorySection({
                   />
                 )}
                 {spoolmanEnabled && spools.length > 0 && (
-                  <OptionPicker<number | "none">
+                  <SpoolPicker
                     label={`${uiText("Spool")} ${uiText("(optional)")}`}
-                    value={selectedSpoolId ?? "none"}
-                    onChange={(value) => setSelectedSpoolId(value === "none" ? null : value)}
-                    options={[
-                      { value: "none", label: uiText("No spool") },
-                      ...spools.map((spool) => ({
-                        value: spool.id,
-                        label:
-                          spool.filament_name ||
-                          spool.name ||
-                          uiText("Spool {value1}", { value1: String(spool.id) }),
-                        description: [
-                          spool.vendor_name,
-                          spool.remaining_weight != null
-                            ? uiText(" ({value1} left)", {
-                                value1: formatGrams(spool.remaining_weight),
-                              })
-                            : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" · "),
-                      })),
-                    ]}
+                    inventory={spools}
+                    value={selectedSpool?.spool_id ?? null}
+                    selectionChanged={needsSpoolReview}
+                    onChange={(value) => {
+                      const choice =
+                        value === null ? null : spools.find((spool) => spool.id === value);
+                      if (choice !== undefined)
+                        setSelectedSpool(choice ? chooseSpool(choice) : null);
+                    }}
+                    disabled={submitting}
                   />
                 )}
+                {needsSpoolReview &&
+                  (spools.length ? (
+                    <p role="status" className="text-sm text-muted-foreground">
+                      {uiText("spoolman.selection.required")}
+                    </p>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setSelectedSpool(null)}
+                    >
+                      {uiText("spoolman.selection.clear")}
+                    </Button>
+                  ))}
                 {(jobState === "failed" || jobState === "cancelled") && (
                   <div>
                     <label className="mb-1.5 block text-sm font-medium" htmlFor={`${formId}-8`}>

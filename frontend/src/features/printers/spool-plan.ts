@@ -24,9 +24,11 @@ export interface SpoolPlanRow {
 
 export type SpoolPlanNotice =
   /** The previous spool is not in the current inventory, or is another spool now. */
-  | { kind: "unavailable"; spoolId: number; spoolName: string | null }
-  | { kind: "previous"; spoolId: number; spoolName: string | null }
-  | { kind: "selection_changed"; spoolName: string };
+  (
+    | { kind: "unavailable"; spoolId: number; spoolName: string | null }
+    | { kind: "previous"; spoolId: number; spoolName: string | null }
+    | { kind: "selection_changed"; spoolName: string }
+  ) & { requiresDecision?: true };
 
 export interface SpoolPlanEntry {
   spoolId: number | null;

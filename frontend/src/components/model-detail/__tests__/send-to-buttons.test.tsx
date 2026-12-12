@@ -194,6 +194,7 @@ interface PanelOptions {
   spools?: SpoolRead[];
   /** Spoolman is on but its spool list is read over the (stubbed) network. */
   readSpools?: boolean;
+  queryRetry?: number;
   printerFilesUnavailable?: ComponentProps<typeof SendToButtons>["printerFilesUnavailable"];
   filename?: string;
   plates?: number[];
@@ -210,6 +211,7 @@ function renderPanel({
   metadata = null,
   spools,
   readSpools = false,
+  queryRetry,
   printerFilesUnavailable,
   filename = "cube.gcode",
   plates,
@@ -220,7 +222,9 @@ function renderPanel({
   preselectPrinterId,
 }: PanelOptions = {}) {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
+    defaultOptions: {
+      queries: { retry: queryRetry ?? false, staleTime: Number.POSITIVE_INFINITY },
+    },
   });
   if (plates !== undefined) client.setQueryData(["gcode-plates", 42], { plates });
   client.setQueryData(queryKeys.printers, printers);
@@ -651,6 +655,7 @@ describe("SendToQueue", () => {
         open: true,
         initialDeliveryMode: mode === "send" ? "send" : "queue",
         spools: [choice],
+        queryRetry: 1,
       });
       if (mode !== "send")
         await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
@@ -665,7 +670,12 @@ describe("SendToQueue", () => {
 
       vi.stubGlobal("fetch", () => Promise.resolve(new Response("{}", { status: 503 })));
       try {
-        await act(async () => client.refetchQueries({ queryKey: queryKeys.spools }));
+        // Release preflight after the first failed read, inside the ordinary
+        // query client's retry window.
+        void client.refetchQueries({ queryKey: queryKeys.spools });
+        await waitFor(() =>
+          expect(client.getQueryState(queryKeys.spools)?.fetchFailureCount).toBe(1),
+        );
         await act(async () =>
           pending.resolve({
             file_id: 42,

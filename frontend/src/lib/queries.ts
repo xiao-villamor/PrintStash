@@ -588,6 +588,9 @@ export function useSpools(options?: { enabled?: boolean }) {
   const enabled = options?.enabled ?? true;
   const result = useQuery<PickerStock>({
     queryKey: queryKeys.spools,
+    // A background retry would leave the last rows eligible for submission
+    // after a failed refresh. Wait for a successful read to restore them.
+    retry: false,
     queryFn: async ({ signal }) => {
       const previous = client.getQueryState(queryKeys.spools)?.error;
       try {

@@ -690,7 +690,7 @@ function useSpoolPlan({
   const [withoutSpools, setWithoutSpools] = useState(false);
   const status = useSpoolmanStatus({ enabled: canReadSpools });
   const statusDenied = !canReadSpools || [401, 403].includes(parseApiError(status.error).status);
-  const spoolman = !statusDenied && status.data?.enabled === true;
+  const spoolman = !statusDenied && status.data?.enabled === true && !!status.data.base_url;
   const manual = fileId !== null && printerId !== null;
   const active = spoolman && manual && !withoutSpools;
   const inventory = useSpools({ enabled: active });
@@ -751,7 +751,8 @@ function useSpoolPlan({
     previousPlan?.some((entry) => !rows?.some((row) => row.toolIndex === entry.tool_index)) ===
       true;
   const retryPrevious =
-    reviewRead?.isError && reviewRead.fetchStatus === "idle"
+    reviewRead?.fetchStatus === "idle" &&
+    (reviewRead.isError || (reviewRead === status && !spoolman))
       ? () => void reviewRead.refetch()
       : unmapped
         ? () => void tools.refetch()
@@ -798,6 +799,24 @@ function useSpoolPlan({
   }
   const savedChoices = previousSpools && sameRepeat ? initial?.choices : undefined;
   const selections = { ...savedChoices, ...edits };
+  // A missing entry in a verified plan is not a choice to omit it. Keep
+  // each unresolved tool visible until the operator picks or clears it.
+  const missing = new Map<string, SpoolPlanNotice>();
+  if (reviewPrevious && !inventoryOff && !reviewRead && !unmapped) {
+    for (const entry of previousPlan ?? []) {
+      const key = rowKey({ toolIndex: entry.tool_index });
+      if (!(key in selections)) {
+        missing.set(
+          key,
+          prefill.get(key)?.notice ?? {
+            kind: "previous",
+            spoolId: entry.spool_id,
+            spoolName: entry.spool_name,
+          },
+        );
+      }
+    }
+  }
   const reset = () => {
     setEdits({});
     setInitial(undefined);
@@ -826,7 +845,7 @@ function useSpoolPlan({
   );
   const choicesBlocked =
     manual && (unmappedChoice || choices.some(changed) || proof.kind === "mixed");
-  const blocked = choicesBlocked || reviewRead !== null || unmapped;
+  const blocked = choicesBlocked || reviewRead !== null || unmapped || missing.size > 0;
   const reject = () => {
     if (proof.kind === "bound") {
       setRejectedTarget(proof.target);
@@ -889,7 +908,7 @@ function useSpoolPlan({
     !rows?.length ||
     unmappedChoice ||
     accessDenied ||
-    ((!active || !data.length) && !choices.length)
+    ((!active || !data.length) && !choices.length && !missing.size)
   )
     return { ...base, field: null };
   const selectedIds: Record<string, number | null> = {};
@@ -899,7 +918,9 @@ function useSpoolPlan({
     const choice = selections[key];
     const stale = choice && changed(choice);
     selectedIds[key] = choice && !stale ? choice.spool_id : null;
+    const unresolved = missing.get(key);
     if (stale) notices[key] = { kind: "selection_changed", spoolName: choice.spool_name };
+    else if (unresolved) notices[key] = { ...unresolved, requiresDecision: true };
     else notices[key] = key in selections ? null : (prefill.get(key)?.notice ?? null);
   }
   return {

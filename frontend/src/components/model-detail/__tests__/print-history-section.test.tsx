@@ -19,14 +19,14 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PrintHistorySection } from "@/components/model-detail/print-history-section";
 import { queryKeys } from "@/lib/query-client";
-import { aPrinter, printerCapabilities } from "@/test-support/factories";
-import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
+import { aPrinter, aSpool, aSpoolmanStatus, printerCapabilities } from "@/test-support/factories";
+import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
 import type { FileRead, ModelPrintJobRead } from "@/types";
 
 const FROZEN_NOW = "2026-01-01T00:00:00Z";
@@ -101,7 +101,7 @@ function renderHistory(
     ...rest
   } = options;
   const spoolman: [readonly unknown[], unknown][] = readSpools
-    ? [[queryKeys.spoolmanStatus, { enabled: true, url: "http://spoolman.test", reachable: true }]]
+    ? [[queryKeys.spoolmanStatus, aSpoolmanStatus()]]
     : [
         [queryKeys.spoolmanStatus, { enabled: false, url: null, reachable: false }],
         [queryKeys.spools, []],
@@ -339,6 +339,99 @@ describe("PrintHistorySection", () => {
   });
 
   describe("logging a print by hand", () => {
+    const stock = aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` });
+    it("hides private inventory from a member even with a warm cache", async () => {
+      const app = renderHistory({
+        auth: memberSession(),
+        readSpools: true,
+        seed: [[queryKeys.spools, [stock]]],
+      });
+      await openForm(userEvent.setup());
+      expect(screen.queryByRole("button", { name: /Spool \(optional\)/ })).toBeNull();
+      expect(app.requests().some((request) => request.url.includes("/spoolman"))).toBe(false);
+    });
+
+    async function recordWithSpool() {
+      const user = userEvent.setup();
+      const app = renderHistory({
+        readSpools: true,
+        seed: [[queryKeys.spools, [stock]]],
+        routes: {
+          "GET /api/v1/spoolman/spools": json([stock]),
+          "POST /api/v1/models/1/print-jobs": json(aPrintJob({ id: 31 })),
+        },
+      });
+      await openForm(user);
+      await user.click(screen.getByRole("radio", { name: "Success" }));
+      await chooseVoron(user);
+      await user.click(screen.getByRole("button", { name: /Spool \(optional\)/ }));
+      await user.click(await screen.findByRole("option", { name: /PLA Red/ }));
+      return { user, app, save: screen.getByRole("button", { name: "Save record" }) };
+    }
+
+    it("keeps the selected identity when expired inventory recovers", async () => {
+      const { user, app, save } = await recordWithSpool();
+      try {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(Date.now() + 300_001);
+        await user.click(screen.getByRole("radio", { name: "Failed" }));
+        expect(save).toBeDisabled();
+        expect(app.requestsWithMethod("POST")).toHaveLength(0);
+        await user.click(screen.getByRole("button", { name: "Retry" }));
+        await waitFor(() => expect(save).toBeEnabled());
+        await user.click(save);
+        await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+        expect(JSON.parse(app.requestsWithMethod("POST")[0].body ?? "{}")).toMatchObject({
+          spool_id: 12,
+          spool_filament_id: 4,
+          spool_name: "PLA Red",
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("never substitutes a same-number spool from a replacement inventory", async () => {
+      const { user, app, save } = await recordWithSpool();
+      act(() =>
+        app.client.setQueryData(queryKeys.spools, [
+          {
+            ...stock,
+            selection_target: `spoolman-target-e${"b".repeat(32)}-v3`,
+            filament_name: "Blue",
+          },
+        ]),
+      );
+      await waitFor(() => expect(save).toBeDisabled());
+      await user.click(screen.getByRole("button", { name: /Spool \(optional\)/ }));
+      await user.click(await screen.findByRole("option", { name: "No spool" }));
+      await user.click(save);
+      await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+      expect(JSON.parse(app.requestsWithMethod("POST")[0].body ?? "{}")).toMatchObject({
+        spool_id: null,
+        spool_filament_id: null,
+        spool_name: null,
+      });
+    });
+
+    it("allows explicit clearing after inventory access is refused", async () => {
+      const { user, app, save } = await recordWithSpool();
+      app.route({ "GET /api/v1/spoolman/spools": json({}, 403) });
+      await act(async () => app.client.refetchQueries({ queryKey: queryKeys.spools }));
+      const clear = await screen.findByRole("button", { name: "Clear spool selection" });
+      expect(save).toBeDisabled();
+      expect(screen.queryByText(/PLA Red/)).toBeNull();
+      await user.click(clear);
+      expect(app.requestsWithMethod("POST")).toHaveLength(0);
+      await user.click(save);
+      await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+      expect(JSON.parse(app.requestsWithMethod("POST")[0].body ?? "{}")).toMatchObject({
+        spool_id: null,
+        spool_filament_id: null,
+        spool_name: null,
+      });
+    });
+
     it("POSTs the print the user described", async () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderHistory({
