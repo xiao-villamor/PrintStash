@@ -57,6 +57,28 @@ def state(session: Session) -> SearchLexicalState:
     ).one()
 
 
+def _record_length(session: Session, old: int, new: int) -> str:
+    """Apply a passage's delta and read the native phase under the same lock."""
+    if old == new:
+        return state(session).native_phase
+    change = (
+        update(SearchLexicalState)
+        .where(col(SearchLexicalState.id) == 1)
+        .values(
+            document_count=SearchLexicalState.document_count
+            + (int(new > 0) - int(old > 0)),
+            total_length=SearchLexicalState.total_length + (new - old),
+        )
+        .returning(col(SearchLexicalState.native_phase))
+    )
+    phase = session.execute(change).scalar_one_or_none()
+    if phase is None:
+        # The first document races with other writers to create the singleton.
+        state(session)
+        phase = session.execute(change).scalar_one()
+    return phase
+
+
 def _mark_broken(session: Session) -> None:
     current = state(session)
     current.native_phase = "broken"
@@ -81,10 +103,13 @@ def _fts_replace(
     # docsize is an exact shadow belonging to our registered FTS table. It
     # distinguishes indexed rows from rows only present in external content
     # while the bounded initial build is still in progress.
-    present = session.execute(
-        text("SELECT 1 FROM search_passages_fts_docsize WHERE id=:id"), {"id": id}
-    ).first()
-    if present is not None and old is not None:
+    if (
+        old is not None
+        and session.execute(
+            text("SELECT 1 FROM search_passages_fts_docsize WHERE id=:id"), {"id": id}
+        ).first()
+        is not None
+    ):
         session.execute(
             text(
                 "INSERT INTO search_passages_fts(search_passages_fts,rowid,title,tags_text,text) VALUES ('delete',:id,:title,:tags,:text)"
@@ -108,19 +133,27 @@ def replace(
     deleted: bool = False,
 ) -> None:
     """Stage lexical changes; an optional native failure never rolls back content."""
-    assert row.id is not None
     length, terms = (
         (0, {}) if deleted else frequencies(row.title, row.tags_text, row.text)
     )
-    previous = dict(
-        session.exec(
-            select(SearchLexicalPosting.term, SearchLexicalPosting.frequency).where(
-                SearchLexicalPosting.passage_id == row.id
-            )
-        ).all()
-    )
-    current = state(session)
+    # A new passage has no postings. Give it its final length on the INSERT
+    # that allocates its id, before writing the dependent rows.
+    new_passage = row.id is None
+    row.token_count = length
+    session.add(row)
+    session.flush()
+    assert row.id is not None
+    previous: dict[str, float] = {}
+    if not new_passage:
+        previous = dict(
+            session.exec(
+                select(SearchLexicalPosting.term, SearchLexicalPosting.frequency).where(
+                    SearchLexicalPosting.passage_id == row.id
+                )
+            ).all()
+        )
     old_length = old.token_count if old is not None else 0
+    phase = _record_length(session, old_length, length)
     added = terms.keys() - previous.keys()
     removed = previous.keys() - terms.keys()
     changed = [
@@ -172,21 +205,7 @@ def replace(
             ),
             changed,
         )
-    if length != old_length:
-        session.exec(
-            update(SearchLexicalState)
-            .where(SearchLexicalState.id == 1)
-            .values(
-                document_count=SearchLexicalState.document_count
-                + int(length > 0)
-                - int(old_length > 0),
-                total_length=SearchLexicalState.total_length + length - old_length,
-            )
-        )
-    row.token_count = length
-    session.add(row)
-    session.flush()
-    if dialect != "sqlite" or current.native_phase not in {
+    if dialect != "sqlite" or phase not in {
         "building",
         "ready",
     }:

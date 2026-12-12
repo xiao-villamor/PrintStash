@@ -23,6 +23,7 @@ rejected.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cache
 from itertools import permutations, product
 from typing import TYPE_CHECKING
 
@@ -31,10 +32,20 @@ from .geometry import Surface, sample_surface
 from .point_neighbors import PointNeighbors
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Literal, Protocol
+
     import numpy as np
     from numpy.typing import NDArray
 
     FloatArray = NDArray[np.float64]
+
+    class Index(Protocol):
+        def query(
+            self, samples: FloatArray, *, workers: Literal[1]
+        ) -> tuple[FloatArray, NDArray[np.int64]]: ...
+
+    IndexFactory = Callable[[FloatArray], Index]
 
 CLOUD_RECIPE = "surface-cloud-v1"
 CLOUD_POINTS = 512
@@ -102,16 +113,20 @@ def surface_cloud(surface: Surface) -> SurfaceCloud:
     return SurfaceCloud(kept, surface.frame.astype("<f4").astype(np.float64), spacing)
 
 
-def _hypotheses(left: SurfaceCloud, right: SurfaceCloud) -> list[FloatArray]:
+@cache
+def _signed_axes() -> FloatArray:
+    """The same 48 axis choices, independent of user geometry."""
     import numpy as np
 
-    signed = [
-        np.eye(3)[:, list(order)] * np.array(signs)
-        for order in permutations(range(3))
-        for signs in product((-1.0, 1.0), repeat=3)
-    ]
-    # The original axes: exports that only moved the origin keep them.
-    return [*signed, right.frame.T @ left.frame]
+    axes = np.array(
+        [
+            np.eye(3)[:, list(order)] * np.array(signs)
+            for order in permutations(range(3))
+            for signs in product((-1.0, 1.0), repeat=3)
+        ]
+    )
+    axes.flags.writeable = False
+    return axes
 
 
 def _kabsch(source: FloatArray, target: FloatArray) -> tuple[FloatArray, FloatArray]:
@@ -123,7 +138,12 @@ def _kabsch(source: FloatArray, target: FloatArray) -> tuple[FloatArray, FloatAr
     return rotation, target_center - source_center @ rotation
 
 
-def alignment_score(left: SurfaceCloud, right: SurfaceCloud) -> float:
+def alignment_score(
+    left: SurfaceCloud,
+    right: SurfaceCloud,
+    *,
+    index_factory: IndexFactory | None = None,
+) -> float:
     """Best aligned symmetric distance, in units of the clouds' own spacing."""
     return _align(
         left,
@@ -132,10 +152,16 @@ def alignment_score(left: SurfaceCloud, right: SurfaceCloud) -> float:
         starts=_STARTS_PER_PARITY,
         steps=_ICP_STEPS,
         symmetric=True,
+        index_factory=index_factory,
     )
 
 
-def rank_score(left: SurfaceCloud, right: SurfaceCloud) -> float:
+def rank_score(
+    left: SurfaceCloud,
+    right: SurfaceCloud,
+    *,
+    index_factory: IndexFactory | None = None,
+) -> float:
     """A quarter-cost approximation of ``alignment_score`` that only orders.
 
     Half the right cloud, one refined start per parity and fewer steps. It can
@@ -149,6 +175,7 @@ def rank_score(left: SurfaceCloud, right: SurfaceCloud) -> float:
         starts=1,
         steps=_RANK_ICP_STEPS,
         symmetric=False,
+        index_factory=index_factory,
     )
 
 
@@ -160,29 +187,28 @@ def _align(
     starts: int,
     steps: int,
     symmetric: bool,
+    index_factory: IndexFactory | None,
 ) -> float:
     import numpy as np
     from scipy.spatial import KDTree  # pyright: ignore[reportMissingTypeStubs]
 
-    # A score needs distances only, never tie-exact indices, so the plain index
-    # suffices; one native thread keeps the caller's admission accounting.
-    left_index = KDTree(left.points)
-    right_index = KDTree(right.points) if symmetric else None
-    hypotheses = _hypotheses(left, right)
+    # ICP consumes neighbor indices as well as distances. An accelerated
+    # index must preserve SciPy's choice of neighbor on ties.
+    build = KDTree if index_factory is None else index_factory
+    left_index = build(left.points)
+    right_index = build(right.points) if symmetric else None
+    # Keep the original axes last for exports that only moved the origin.
+    # Query the 49 × 128 probes as one block. The stable order breaks exact
+    # distance ties by the original hypothesis index, including across parities.
+    hypotheses = np.concatenate((_signed_axes(), (right.frame.T @ left.frame)[None]))
     probe = right.points[::_RANK_STRIDE]
     points = right.points[::stride]
-    ranked = sorted(
-        (float(left_index.query(probe @ hypothesis, workers=1)[0].mean()), order)
-        for order, hypothesis in enumerate(hypotheses)
-    )
+    distances = left_index.query(probe @ hypotheses, workers=1)[0]
+    ranked = np.argsort(distances.mean(axis=1), kind="stable")
+    parities = np.sign(np.linalg.det(hypotheses[ranked]))
     best = np.inf
     for parity in (1.0, -1.0):
-        chosen = [
-            hypotheses[order]
-            for _, order in ranked
-            if np.sign(np.linalg.det(hypotheses[order])) == parity
-        ][:starts]
-        for start in chosen:
+        for start in hypotheses[ranked[parities == parity][:starts]]:
             rotation, offset = start, np.zeros(3)
             previous = np.inf
             for _ in range(steps):
@@ -190,12 +216,14 @@ def _align(
                 distances, nearest = left_index.query(moved, workers=1)
                 error = float(distances.mean())
                 if error >= previous * (1 - _CONVERGED):
+                    forward = error
                     break
                 previous = error
                 step, shift = _kabsch(moved, left.points[nearest])
                 rotation, offset = rotation @ step, offset @ step + shift
-            moved = points @ rotation + offset
-            forward = left_index.query(moved, workers=1)[0].mean()
+            else:
+                moved = points @ rotation + offset
+                forward = float(left_index.query(moved, workers=1)[0].mean())
             if right_index is None:
                 best = min(best, float(forward))
                 continue
@@ -207,6 +235,11 @@ def _align(
     return best / ((left.spacing + right.spacing) / 2)
 
 
-def rejects(left: SurfaceCloud, right: SurfaceCloud) -> bool:
+def rejects(
+    left: SurfaceCloud,
+    right: SurfaceCloud,
+    *,
+    index_factory: IndexFactory | None = None,
+) -> bool:
     """Whether the pair is too far apart for any Evidence Class."""
-    return alignment_score(left, right) > REJECT_SCORE
+    return alignment_score(left, right, index_factory=index_factory) > REJECT_SCORE

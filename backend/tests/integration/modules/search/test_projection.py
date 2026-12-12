@@ -7,6 +7,8 @@ database's writer while it reads the library, or a page read before a change
 can overwrite what that change asked for.
 """
 
+from datetime import timedelta
+
 import pytest
 from printstash_core.search.passages import SearchSubject, SubjectType
 from sqlalchemy import event
@@ -429,6 +431,58 @@ class TestPreparePending:
 
 
 class TestApplyPrepared:
+    def test_checks_a_full_batch_of_requests_in_one_read(
+        self, db_session, make_model, make_search_projection_request
+    ):
+        from app.modules.search.projection import SOURCE_BATCH_SIZE
+        from tests._statements import StatementLog
+
+        for index in range(SOURCE_BATCH_SIZE):
+            model = make_model(f"Part {index}")
+            make_search_projection_request(ContentSource("model", model.id))
+        page = prepare_pending(db_session)
+        db_session.commit()
+
+        with StatementLog().recording() as sql:
+            written = apply_prepared(db_session, page)
+
+        assert written == SOURCE_BATCH_SIZE
+        checks = [
+            s.sql
+            for s in sql.statements
+            if "search_projection_requests" in s.sql
+            and s.sql.startswith(("SELECT", "UPDATE"))
+        ]
+        assert len(checks) == 1
+
+    @pytest.mark.parametrize("same_source", [False, True], ids=["different", "same"])
+    def test_rejects_a_reused_request_id(
+        self, db_session, make_model, make_search_projection_request, same_source
+    ):
+        first = make_model("First")
+        replacement = first if same_source else make_model("Second")
+        request = make_search_projection_request(ContentSource("model", first.id))
+        page = prepare_pending(db_session)
+        request_id = request.id
+        later = request.created_at + timedelta(seconds=1)
+        db_session.delete(request)
+        db_session.commit()
+        # SQLite can reuse the last rowid, with the same initial revision
+        # and empty cursor. A new request still owns the work.
+        make_search_projection_request(
+            ContentSource("model", replacement.id), id=request_id, created_at=later
+        )
+
+        written = apply_prepared(db_session, page)
+        db_session.commit()
+
+        assert written is None
+        assert db_session.exec(select(SearchPassage)).all() == []
+        assert (
+            db_session.exec(select(SearchProjectionRequest.source_id)).one()
+            == replacement.id
+        )
+
     def test_writes_the_prepared_page(
         self, db_session, make_model, make_search_projection_request
     ):
@@ -753,6 +807,7 @@ class TestApplyPrepared:
     def test_a_failed_source_leaves_other_sources_progressing(
         self, db_session, make_model, make_search_projection_request, monkeypatch
     ):
+        from app.db.models.search import SearchLexicalState
         from app.db.projections import ContentSource
         from app.modules.search import projection
 
@@ -776,6 +831,12 @@ class TestApplyPrepared:
             db_session.commit()
 
         assert db_session.exec(select(SearchPassage.text)).all() == ["Title: Good"]
+        counts = db_session.get(SearchLexicalState, 1)
+        assert counts.document_count == 1
+        assert (
+            counts.total_length
+            == db_session.exec(select(SearchPassage.token_count)).one()
+        )
         retained = db_session.exec(select(SearchProjectionRequest)).one()
         assert (retained.id, retained.attempts, retained.error_code) == (
             request.id,

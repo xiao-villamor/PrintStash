@@ -183,3 +183,35 @@ class TestProcessRssBytes:
         child.communicate()
 
         assert native_process.process_rss_bytes(child.pid) is None
+
+
+class TestWorkerRSS:
+    @pytest.mark.parametrize(
+        ("spawned", "stat", "initial"),
+        [
+            pytest.param(
+                True, b"42 (new ) worker) S 1 2 3 4 5 4194368", None, id="pre-exec"
+            ),
+            pytest.param(False, b"42 (template) S 1 2 3 4 5 64", 73, id="template"),
+            pytest.param(True, b"42 (worker) S 1 2 3 4 5 4194304", 73, id="running"),
+            pytest.param(True, b"42 (worker) S", 73, id="truncated"),
+            pytest.param(True, b"42 (worker) S 1 2 3 4 5 ?", 73, id="invalid"),
+            pytest.param(True, b"42 (worker) S 1 2 3 4 5 -1", 73, id="negative"),
+            pytest.param(True, None, 73, id="missing"),
+        ],
+    )
+    def test_only_discounts_a_confirmed_pre_exec_snapshot(
+        self, monkeypatch, spawned, stat, initial
+    ):
+        def read(path):
+            assert path == Path("/proc/42/stat")
+            if stat is None:
+                raise FileNotFoundError
+            return stat
+
+        monkeypatch.setattr(Path, "read_bytes", read)
+        monkeypatch.setattr(native_process, "process_tree_rss_bytes", lambda _pid: 73)
+        rss = native_process.WorkerRSS(42, spawned=spawned)
+
+        assert rss.sample() == initial
+        assert rss.sample() == 73

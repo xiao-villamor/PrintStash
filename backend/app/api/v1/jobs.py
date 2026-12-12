@@ -19,7 +19,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
-from sqlmodel import Session
+from sqlmodel import Session, select
 from starlette.websockets import WebSocketState
 
 from app.core.security import (
@@ -31,6 +31,7 @@ from app.core.security import (
     require_user,
 )
 from app.db.models import CollectionRole, JobKind, Model, Printer, PrinterRole, User
+from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.derivatives import records as derivative_records
 from app.modules.identity import printer_rbac, rbac, ws_tickets
@@ -185,13 +186,20 @@ def _may_subscribe(session: Session, user: User, channel: str) -> bool:
         return printer_rbac.role_allows(role, PrinterRole.VIEW)
     prefix, _, value = channel.partition(":")
     if prefix == "model" and value.isdigit():
-        model = session.get(Model, int(value))
-        if model is None or model.deleted_at is not None:
+        # A live Model at the root has a null collection. Keep its identity
+        # distinct from a missing Model without loading tags or related rows.
+        model = session.exec(
+            select(Model.id, Model.collection_id).where(
+                Model.id == int(value), live(Model)
+            )
+        ).one_or_none()
+        if model is None:
             return False
         if user.is_superuser:
             return True
+        _, collection_id = model
         return rbac.role_allows(
-            rbac.effective_collection_role(session, user, model.collection_id),
+            rbac.effective_collection_role(session, user, collection_id),
             CollectionRole.VIEW,
         )
     return False

@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
+    from .proximity import IndexFactory
+
     FloatArray = NDArray[np.float64]
 
 EvidenceClass = Literal[
@@ -78,6 +80,7 @@ def verify_meshes(
     *,
     sample_points: int = 5000,
     partial: bool = False,
+    proximity_index: IndexFactory | None = None,
     deadline: float | None = None,
 ) -> Verification:
     """Compare right to left; scale_factor is right-size / left-size.
@@ -100,7 +103,8 @@ def verify_meshes(
     diagonal = float(np.linalg.norm(np.ptp(left.vertices @ left.frame, axis=0)))
     tolerance = diagonal * 1e-6
     fit_a = sample_surface(left, 512, 154) / diagonal
-    fit_b = sample_surface(right, 512, 154) * scale / diagonal
+    scaled_fit = sample_surface(right, 512, 154) * scale
+    fit_b = scaled_fit / diagonal
     proposals = list(_proposals(left, right, scale))
     check_deadline(deadline)
     fit_index = PointNeighbors(fit_a[:128], deadline=deadline)
@@ -140,8 +144,9 @@ def verify_meshes(
             exact[reflected] = rotation
         if len(exact) == 2:
             break
-    proximity_a = SurfaceProximity(left, deadline=deadline)
-    proximity_b = SurfaceProximity(right, deadline=deadline)
+    proximity_a = SurfaceProximity(
+        left, deadline=deadline, index_factory=proximity_index
+    )
     if exact:
         reflected = False if False in exact else True
         rotation = exact[reflected]
@@ -151,20 +156,13 @@ def verify_meshes(
         # original PCA hypotheses and refine against actual triangle surfaces.
         # This prevents moving a correctly aligned subdivision off its surface.
         aligned: dict[bool, tuple[float, FloatArray, FloatArray, float]] = {}
-        fit = sample_surface(right, 512, 154) * scale
         for parity in (False, True):
             check_deadline(deadline)
-            hypotheses = [
+            rotations = [
                 r for _, _, r in ranked if bool(np.linalg.det(r) < 0) == parity
             ][:4]
-            initial = min(
-                hypotheses,
-                key=lambda r: float(
-                    proximity_a.closest(fit[:256] @ r, deadline=deadline)[0].mean()
-                ),
-            )
             aligned[parity] = _surface_icp(
-                proximity_a, fit, initial, diagonal, deadline=deadline
+                proximity_a, scaled_fit, rotations, diagonal, deadline=deadline
             )
         reflected = aligned[True][0] < aligned[False][0] * 0.8
         _, rotation, offset, convergence = aligned[reflected]
@@ -178,12 +176,19 @@ def verify_meshes(
     )[0]
     hausdorff = float(max(distance_ab.max(), distance_ba.max()))
     chamfer = float((distance_ab.mean() + distance_ba.mean()) / 2)
+    # Finish all queries against the left mesh before indexing the right.
+    # Neither hierarchy needs to stay resident during metrics or voxelization.
+    surface_ba = proximity_a.closest(b, deadline=deadline)[0] / diagonal
+    del proximity_a
+    proximity_b = SurfaceProximity(
+        right, deadline=deadline, index_factory=proximity_index
+    )
     surface_ab = (
         proximity_b.closest((a - offset) @ rotation.T / scale, deadline=deadline)[0]
         * scale
         / diagonal
     )
-    surface_ba = proximity_a.closest(b, deadline=deadline)[0] / diagonal
+    del proximity_b
     surface_chamfer = float((surface_ab.mean() + surface_ba.mean()) / 2)
     surface_hausdorff = float(max(surface_ab.max(), surface_ba.max()))
     metrics_a = measure_surface(left)
@@ -357,13 +362,19 @@ def _triangle_frame(triangle: FloatArray) -> FloatArray:
 def _surface_icp(
     proximity: SurfaceProximity,
     points: FloatArray,
-    rotation: FloatArray,
+    starts: list[FloatArray],
     diagonal: float,
     *,
     deadline: float | None = None,
 ) -> tuple[float, FloatArray, FloatArray, float]:
     import numpy as np
 
+    rotation = min(
+        starts,
+        key=lambda r: float(
+            proximity.closest(points[:256] @ r, deadline=deadline)[0].mean()
+        ),
+    )
     r, offset = rotation.copy(), np.zeros(3)
     distances, target = proximity.closest(points @ r, deadline=deadline)
     best = (float(distances.mean()) / diagonal, r.copy(), offset.copy(), 0.0)

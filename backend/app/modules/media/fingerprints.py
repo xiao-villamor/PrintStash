@@ -6,11 +6,17 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
-from printstash_core.mesh.similarity import GeometryError, fingerprint_mesh
+from printstash_core.mesh.similarity import GeometryError
+from printstash_core.mesh.similarity.fingerprint import analyze_mesh
 
 from .mesh_facts import CompleteGeometry, FingerprintFailureCode, FingerprintResultState
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from numpy.typing import NDArray
+    from printstash_core.mesh.similarity.fingerprint import CornerOrder
+
     from .mesh_resources import PreparedMesh
 
 ALGORITHM_VERSION = "geometry-v7-sh5f4577c4"
@@ -131,15 +137,18 @@ def extract(prepared: PreparedMesh) -> FingerprintResult:
             whole["recipe"]["tessellation"] = prepared.brep["recipe"]
         records.append(FingerprintRecord(0, 1, whole, ()))
         if isinstance(prepared.geometry, CompleteGeometry):
-            for index, resource in enumerate(prepared.scene.resources, 1):
-                instances = tuple(
+            placements: dict[str, list[dict[str, Any]]] = {
+                resource.resource_id: [] for resource in prepared.scene.resources
+            }
+            for instance in prepared.scene.instances:
+                placements[instance.resource_id].append(
                     {
-                        "resource_id": resource.resource_id,
+                        "resource_id": instance.resource_id,
                         "transform": instance.transform.tolist(),
                     }
-                    for instance in prepared.scene.instances
-                    if instance.resource_id == resource.resource_id
                 )
+            for index, resource in enumerate(prepared.scene.resources, 1):
+                instances = tuple(placements.pop(resource.resource_id))
                 # Preserve scale/reflection per instance; resource arrays stay in
                 # their physical source frame and are not flattened or duplicated.
                 described = (
@@ -170,6 +179,25 @@ def extract(prepared: PreparedMesh) -> FingerprintResult:
         )
 
 
+def _corner_order() -> CornerOrder | None:
+    """Keep the NumPy order when the installed extension predates this kernel."""
+    import numpy as np
+
+    from .native_render import kernels
+
+    permute: Callable[[NDArray[np.int64], bool], bytes] | None = getattr(
+        kernels(), "canonical_corner_order", None
+    )
+    if not callable(permute):
+        return None
+
+    def order(cells: NDArray[np.int64], insensitive: bool) -> NDArray[np.uint32]:
+        data = permute(np.ascontiguousarray(cells, dtype=np.int64), insensitive)
+        return np.frombuffer(data, dtype=np.uint32).reshape(cells.shape)
+
+    return order
+
+
 def _describe(vertices: Any, faces: Any, *, partial: bool) -> dict[str, Any]:
     import numpy as np
     from printstash_core.mesh.similarity.cloud import CLOUD_RECIPE, surface_cloud
@@ -178,11 +206,10 @@ def _describe(vertices: Any, faces: Any, *, partial: bool) -> dict[str, Any]:
         VIEW_RECIPE,
         describe_surface,
     )
-    from printstash_core.mesh.similarity.geometry import prepare_surface
     from printstash_core.mesh.similarity.verification import VERIFICATION_VERSION
 
-    core = fingerprint_mesh(vertices, faces)
-    surface = prepare_surface(vertices, faces)
+    analysis = analyze_mesh(vertices, faces, corner_order=_corner_order())
+    core, surface = analysis.fingerprint, analysis.surface
     values = asdict(core.metrics)
     values["radius"] = surface.radius
     values["normalized_area"] = core.metrics.surface_area / surface.radius**2
@@ -219,7 +246,10 @@ def _describe(vertices: Any, faces: Any, *, partial: bool) -> dict[str, Any]:
         values["recipe"]["surface_area_estimated"] = True
         return values
     shape = describe_surface(
-        surface, volume=core.metrics.volume, ambiguous_frame=core.ambiguous_frame
+        surface,
+        volume=core.metrics.volume,
+        ambiguous_frame=core.ambiguous_frame,
+        canonical_mesh=analysis.canonical_mesh,
     )
     if shape.sh_basis_digest is not None and shape.sh_basis_digest != SH_BASIS_DIGEST:
         raise GeometryError("algorithm_basis_mismatch")

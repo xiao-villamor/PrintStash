@@ -32,6 +32,28 @@ class TestCoefficients:
         assert workspace_bytes(640, 480, 2) == 640 * 480 * 16 + 1120 * 60 + 16
 
 
+class TestPostprocessor:
+    def test_uploads_the_canonical_vignette_in_pixel_order(self, monkeypatch):
+        import sys
+
+        from app.modules.media.gpu_postprocess import Postprocessor
+        from tests.fakes.gpu_device import API, Device
+
+        monkeypatch.setitem(sys.modules, "wgpu", API)
+        width, height = 37, 23
+        x, y = np.meshgrid(
+            np.linspace(-1, 1, width, dtype=np.float32),
+            np.linspace(-1, 1, height, dtype=np.float32),
+        )
+        expected = 1.0 - 0.18 * np.clip(x**2 + y**2, 0, 1)
+        owner = Postprocessor(Device())
+        try:
+            owner.prepare(width, height, 2)
+            assert owner.vignette.data == expected.tobytes()
+        finally:
+            owner.close()
+
+
 class TestNativeCanary:
     @pytest.mark.parametrize("valid", [True, False])
     def test_validates_postprocess_readback(self, monkeypatch, valid):

@@ -15,6 +15,12 @@ import pytest
 from printstash_core.mesh import rasterizer as core
 from printstash_core.mesh.floor_grid import paint_reference
 from printstash_core.mesh.preview_profile import ThumbnailSupersample
+from printstash_core.mesh.render_geometry import (
+    PreparedRenderGeometry,
+    face_frame_reference,
+    prepare_mesh_render,
+    weld_positions,
+)
 
 from app.core.config import _overlay
 from app.modules.media import mesh_render, native_render
@@ -75,6 +81,53 @@ def _fake_extension(**attributes: object) -> ModuleType:
 
 
 class TestFallback:
+    @pytest.mark.parametrize(
+        "reason", ["missing", "strided", "unrepresentable", "infinite"]
+    )
+    def test_keeps_numpy_when_positions_cannot_be_packed(
+        self, reason, monkeypatch
+    ) -> None:
+        module = _fake_extension()
+        vertices = np.arange(30, dtype=np.float32).reshape(-1, 3)
+        if reason == "unrepresentable":
+            module.weld_ids = lambda *_: None
+        elif reason != "missing":
+            module.weld_ids = lambda *_: pytest.fail("unusable vertices")
+            if reason == "strided":
+                vertices = vertices[::-1]
+            else:
+                vertices *= np.float32(1e20)
+        monkeypatch.setattr(native_render, "kernels", lambda: module)
+        geometry = PreparedRenderGeometry(vertices, 0, lambda _: iter(()))
+
+        with np.errstate(over="ignore"):
+            expected = weld_positions(geometry)
+            with mesh_render._cpu_kernels(studio=True):
+                actual = weld_positions(geometry)
+
+        np.testing.assert_array_equal(actual, expected)
+        assert not actual.flags.writeable
+
+    @pytest.mark.parametrize("reason", ["missing", "strided", "oversized"])
+    def test_keeps_the_reference_for_unsupported_face_batches(
+        self, reason, monkeypatch
+    ) -> None:
+        module = _fake_extension()
+        points = np.arange(18, dtype=np.float32).reshape(-1, 3, 3)
+        if reason != "missing":
+            module.face_frame = lambda *_: pytest.fail("unusable batch")
+            points = (
+                points[:, ::-1]
+                if reason == "strided"
+                else np.tile(points, (32_001, 1, 1))
+            )
+        monkeypatch.setattr(native_render, "kernels", lambda: module)
+
+        actual = native_render.face_frame(points)
+
+        for result, expected in zip(actual, face_frame_reference(points), strict=True):
+            assert result.tobytes() == expected.tobytes()
+
     def test_a_missing_module_renders_the_reference(self, monkeypatch) -> None:
         monkeypatch.setitem(sys.modules, "printstash_native", None)
         mesh = _torus()
@@ -221,6 +274,136 @@ class TestShaderRecognition:
 
 @pytest.mark.usefixtures("with_native_extension")
 class TestNativeKernels:
+    def test_welds_unaligned_packet_vertices(self) -> None:
+        vertices = np.array([[2, 0, 0], [1, 0, 0], [2, 0, 0]], dtype=np.float32)
+        packet = b"\0" + vertices.tobytes()
+        positions = np.frombuffer(packet, dtype=np.float32, offset=1).reshape(-1, 3)
+
+        result = native_render.weld_ids(positions, 1.0)
+
+        np.testing.assert_array_equal(result, [1, 0, 1])
+
+    def test_unaligned_face_coordinates_preserve_the_reference_frame(self) -> None:
+        triangle = np.eye(3, dtype=np.float32)
+        packet = b"\0" + triangle.tobytes()
+        points = np.frombuffer(packet, dtype=np.float32, offset=1).reshape(1, 3, 3)
+
+        actual = native_render.face_frame(points)
+
+        for result, expected in zip(actual, face_frame_reference(points), strict=True):
+            assert result.tobytes() == expected.tobytes()
+
+    def test_studio_position_ids_match_the_sorted_numpy_groups(
+        self, monkeypatch
+    ) -> None:
+        module = native_render.kernels()
+        assert module is not None
+        original = module.weld_ids
+        sizes = []
+
+        def capture(vertices, step):
+            sizes.append(len(vertices))
+            return original(vertices, step)
+
+        monkeypatch.setattr(module, "weld_ids", capture)
+        vertices = (
+            np.random.default_rng(128).normal(size=(30_000, 3)).astype(np.float32)
+        )
+        vertices[1::3] = vertices[::3]
+        vertices[2::3] = vertices[::3] + 1e-5
+        geometry = PreparedRenderGeometry(vertices, 0, lambda _: iter(()))
+        reference = weld_positions(geometry)
+
+        with mesh_render._cpu_kernels(studio=True):
+            result = weld_positions(geometry)
+
+        assert sizes == [len(vertices)]
+        assert result.dtype == np.int64 and not result.flags.writeable
+        np.testing.assert_array_equal(result, reference)
+
+    def test_respects_the_signed_grid_limits_at_rounding_ties(self) -> None:
+        vertices = np.zeros((8, 3), np.float32)
+        vertices[:, 0] = [1.5, 0.5, -0.5, -1.5, -2.5, 2.5, -(2**20), 2**20 - 1]
+
+        result = native_render.weld_ids(vertices, 1.0)
+
+        np.testing.assert_array_equal(result, [3, 2, 2, 1, 1, 3, 0, 4])
+        vertices[-1, 0] += 1
+        assert native_render.weld_ids(vertices, 1.0) is None
+
+    @pytest.mark.parametrize(
+        ("shape", "step"),
+        [
+            ((0, 3), 1.0),
+            ((2, 4), 1.0),
+            ((6_000_001, 3), 1.0),
+            ((2, 3), 0.0),
+            ((2, 3), np.inf),
+            ((2, 3), np.nan),
+        ],
+    )
+    def test_rejects_invalid_weld_inputs(self, shape, step) -> None:
+        module = native_render.kernels()
+        assert module is not None
+
+        with pytest.raises(ValueError, match="invalid_weld_input"):
+            module.weld_ids(np.empty(shape, np.float32), step)
+
+    def test_face_frames_match_numpy_bits(self) -> None:
+        triangles = (
+            np.random.default_rng(413).normal(size=(64_000, 3, 3)).astype(np.float32)
+        )
+        triangles[0] = 0
+        triangles[1, 1] = triangles[1, 0]
+        triangles[2] = triangles[3, ::-1]
+        triangles[4] = np.eye(3) * np.finfo(np.float32).max
+        triangles[5] = np.eye(3) * np.finfo(np.float32).tiny
+        before = triangles.tobytes()
+        triangles.flags.writeable = False
+
+        actual = native_render.face_frame(triangles)
+
+        for result, expected in zip(
+            actual, face_frame_reference(triangles), strict=True
+        ):
+            assert (result.shape, result.dtype) == (expected.shape, expected.dtype)
+            assert result.tobytes() == expected.tobytes()
+        assert triangles.tobytes() == before
+
+    @pytest.mark.parametrize(
+        "shape", [(0, 3, 3), (2, 9), (3, 3, 2), (64_001, 3, 3), (2, 3, 3)]
+    )
+    def test_rejects_invalid_face_batches(self, shape) -> None:
+        module = native_render.kernels()
+        assert module is not None
+        points = np.zeros(shape, np.float32)
+        if shape == (2, 3, 3):
+            points = points[::-1]
+
+        with pytest.raises(ValueError, match="invalid_face_batch"):
+            module.face_frame(points)
+
+    def test_only_studio_preparation_uses_native_faces(self, monkeypatch) -> None:
+        module = native_render.kernels()
+        assert module is not None
+        original = module.face_frame
+        sizes = []
+
+        def capture(points):
+            sizes.append(len(points))
+            return original(points)
+
+        monkeypatch.setattr(module, "face_frame", capture)
+        mesh = _torus()
+        with mesh_render._cpu_kernels(studio=True):
+            studio = prepare_mesh_render(mesh)
+        with mesh_render._cpu_kernels(studio=False):
+            reference = prepare_mesh_render(mesh)
+
+        assert sizes == [len(mesh.faces)]
+        assert studio is not None and reference is not None
+        assert studio.corner_normals.tobytes() == reference.corner_normals.tobytes()
+
     @pytest.mark.parametrize("supersample", list(ThumbnailSupersample))
     def test_covers_match_the_reference_bytes(self, monkeypatch, supersample) -> None:
         monkeypatch.setitem(_overlay, "model_thumbnail_supersample", supersample)
@@ -328,6 +511,46 @@ class TestNativeKernels:
         assert module is not None
         assert not hasattr(module, "verify_zip_selection")
         assert not hasattr(module, "visit_zip_fixture")
+
+    def test_shades_only_final_depth_winners(self) -> None:
+        module = native_render.kernels()
+        assert module is not None
+        params = native_render._shader_key(*native_render._default_shader())
+        triangles = np.array(
+            [[[0, 0, z], [4, 0, z], [0, 4, z]] for z in (2, 1, 1)], np.float32
+        )
+        # Visit the bottom row first. Pixel 3 improves once, then ties.
+        spans = np.array(
+            [[0, 1, 0, 2], [0, 0, 1, 1], [1, 1, 1, 1], [2, 1, 1, 1]], np.uint32
+        )
+        depth = np.full(4, np.inf)
+        slots = np.full(4, -1, np.int32)
+        image = np.zeros((4, 3), np.uint8)
+        normals = np.repeat(np.eye(3)[:, None], 3, axis=1)
+
+        hits = module.cover_depth_shade(
+            triangles,
+            np.full(3, 16, np.float32),
+            spans,
+            2,
+            depth,
+            slots,
+            normals,
+            4,
+            image,
+            params,
+        )
+
+        colors = np.frombuffer(
+            module.preview_shade(np.eye(3), params), np.uint8
+        ).reshape(3, 3)
+        assert hits == 3
+        assert not np.array_equal(colors[1], colors[2])
+        np.testing.assert_array_equal(
+            image, [[0, 0, 0], colors[0], colors[0], colors[1]]
+        )
+        np.testing.assert_array_equal(depth, [np.inf, 2.0, 2.0, 1.0])
+        np.testing.assert_array_equal(slots, [-1] * 4)
 
     def test_refuses_span_bounds_larger_than_the_output(self) -> None:
         module = native_render.kernels()

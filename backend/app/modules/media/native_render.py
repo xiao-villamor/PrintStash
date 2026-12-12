@@ -1,10 +1,13 @@
 """Optional native CPU kernels for generated studio images.
 
 The image ships ``printstash_native`` (``backend/rust``, PyO3). When it is
-present and speaks this adapter's ``ABI``, CPU renders use its floor-grid pass
-and its cover rasteriser; otherwise they use the NumPy reference in
+present and speaks this adapter's ``ABI``, CPU renders can use native studio
+normals, floor grid and cover rasterisation. The NumPy reference lives in
 ``printstash_core``. Both produce the same bytes:
 
+* vertex groups keep the sorted position IDs of the extent-relative grid;
+* face normals and angle cosines preserve float64 intermediates and the
+  component sum order. NumPy still computes the angles and crease filter;
 * the floor grid evaluates its per-column and per-row vectors with the
   reference expressions (NumPy promotion included) and keeps ``hypot``/``pow``
   in NumPy on the compact candidates;
@@ -20,6 +23,7 @@ module never imports the extension; :func:`kernels` does, once per process.
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import time
@@ -35,6 +39,7 @@ from printstash_core.mesh.floor_grid import (
     GRID_RGB,
     paint_reference,
 )
+from printstash_core.mesh.render_geometry import face_frame_reference
 
 from app.core.logging import get_logger
 from app.modules.media.mesh_telemetry import NativeRenderState, RendererStats
@@ -268,6 +273,47 @@ def _verify_default() -> bool:
 # ---------------------------------------------------------------------------
 # Floor grid
 # ---------------------------------------------------------------------------
+
+
+def weld_ids(vertices: NDArray[np.float32], step: float) -> NDArray[np.int64] | None:
+    """Pack relative studio coordinates only within the native grid's domain."""
+    import numpy as np
+
+    weld = getattr(kernels(), "weld_ids", None)
+    if (
+        weld is None
+        or vertices.dtype != np.float32
+        or not vertices.flags.c_contiguous
+        or not 1 <= len(vertices) <= 6_000_000
+        or not math.isfinite(step)
+        or step <= 0
+    ):
+        return None
+    # A variable-length packet header can leave a contiguous view at an
+    # unaligned offset. PyO3 needs aligned floats even for read-only access.
+    ids = weld(np.require(vertices, requirements=["ALIGNED"]), step)
+    return None if ids is None else np.frombuffer(ids, dtype=np.int64)
+
+
+def face_frame(
+    points: NDArray[np.float32],
+) -> tuple[NDArray[np.float32], NDArray[np.float64]]:
+    """Keep the reference for older extensions and custom batch sizes."""
+    import numpy as np
+
+    frame = getattr(kernels(), "face_frame", None)
+    if (
+        frame is None
+        or points.dtype != np.float32
+        or not points.flags.c_contiguous
+        or not 1 <= len(points) <= 64_000
+    ):
+        return face_frame_reference(points)
+    normals, cosines = frame(np.require(points, requirements=["ALIGNED"]))
+    return (
+        np.frombuffer(normals, dtype=np.float32).reshape(len(points), 3),
+        np.frombuffer(cosines, dtype=np.float64).reshape(len(points), 3),
+    )
 
 
 def paint_floor_grid(

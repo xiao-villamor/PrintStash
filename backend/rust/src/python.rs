@@ -7,7 +7,7 @@ use pyo3::{
     types::PyBytes,
 };
 
-use crate::{cover_normals, cover_spans, floor_grid};
+use crate::{canonical, cover_normals, cover_spans, faces, floor_grid, topology, weld};
 
 /// Python adapters refuse a module whose kernel contract differs from theirs.
 const ABI: u32 = 2;
@@ -443,8 +443,10 @@ fn cover_depth_shade(
                 std::slice::from_raw_parts_mut(img as *mut [u8; 3], pixels_total),
             )
         };
-        let (pixels, unit) = cover_normals::ordered_normals(&winners, &weights, normals);
-        for (pixel, n) in pixels.into_iter().zip(unit) {
+        // Depth has already resolved ties and reduced each pixel to one
+        // winner. Only the NumPy callback needs hits sorted by pixel.
+        for (&[pixel, face], &weight) in winners.iter().zip(&weights) {
+            let n = cover_normals::interpolate(weight, &normals[face as usize]);
             image[pixel as usize] = shader.pixel(n);
         }
         Ok(winners.len())
@@ -740,6 +742,191 @@ fn convert_project(
     }
 }
 
+mod cloud;
+
+mod proximity {
+    use std::time::{Duration, Instant};
+
+    use pyo3::{
+        buffer::PyBuffer,
+        exceptions::{PyTimeoutError, PyValueError},
+        prelude::*,
+        types::PyBytes,
+    };
+
+    use super::{bytes_of, detached};
+    use crate::proximity::{Error, Index};
+
+    fn deadline(remaining: Option<u64>) -> PyResult<Option<Instant>> {
+        if remaining == Some(0) {
+            return Err(failure(Error::Deadline));
+        }
+        remaining
+            .map(|ns| {
+                Instant::now()
+                    .checked_add(Duration::from_nanos(ns))
+                    .ok_or_else(|| PyValueError::new_err("invalid_verification_budget"))
+            })
+            .transpose()
+    }
+
+    fn failure(error: Error) -> PyErr {
+        match error {
+            Error::Deadline => PyTimeoutError::new_err("verification_time_limit"),
+            Error::WorkLimit => PyValueError::new_err("proximity_work_limit"),
+            Error::InvalidGeometry => PyValueError::new_err("numeric_range"),
+        }
+    }
+
+    #[pyclass(frozen)]
+    pub(super) struct SurfaceIndex(Index);
+
+    #[pymethods]
+    impl SurfaceIndex {
+        #[new]
+        fn new(
+            py: Python<'_>,
+            triangles: PyBuffer<f64>,
+            remaining_ns: Option<u64>,
+        ) -> PyResult<Self> {
+            let end = deadline(remaining_ns)?;
+            if !triangles.is_c_contiguous() || !matches!(triangles.shape(), [1..=2_000_000, 3, 3]) {
+                return Err(PyValueError::new_err("invalid_proximity_triangles"));
+            }
+            // Own a snapshot before releasing the GIL. No Python buffer can
+            // mutate the hierarchy between successive ICP iterations.
+            let mut mesh = vec![[[0.0; 3]; 3]; triangles.shape()[0]];
+            triangles.copy_to_slice(py, mesh.as_flattened_mut().as_flattened_mut())?;
+            detached(py, move || Index::build(mesh, end))?
+                .map(Self)
+                .map_err(failure)
+        }
+
+        fn closest<'py>(
+            &self,
+            py: Python<'py>,
+            points: PyBuffer<f64>,
+            max_work: usize,
+            remaining_ns: Option<u64>,
+        ) -> PyResult<[Bound<'py, PyBytes>; 2]> {
+            let end = deadline(remaining_ns)?;
+            if !points.is_c_contiguous() || !matches!(points.shape(), [1..=5000, 3]) {
+                return Err(PyValueError::new_err("invalid_proximity_points"));
+            }
+            if !(1..=32_000_000).contains(&max_work) {
+                return Err(PyValueError::new_err("invalid_proximity_budget"));
+            }
+            let mut samples = vec![[0.0; 3]; points.shape()[0]];
+            points.copy_to_slice(py, samples.as_flattened_mut())?;
+            if !samples.iter().flatten().all(|v| v.is_finite()) {
+                return Err(PyValueError::new_err("invalid_proximity_points"));
+            }
+            let (distances, nearest) =
+                detached(py, || self.0.closest(&samples, max_work, end))?.map_err(failure)?;
+            Ok([
+                PyBytes::new(py, bytes_of(&distances)),
+                PyBytes::new(py, bytes_of(&nearest)),
+            ])
+        }
+    }
+}
+
+/// One key per corner of each admitted triangle. Return offsets into the
+/// original faces, so the sampler can recover the exact vertex coordinates.
+#[pyfunction]
+fn canonical_corner_order<'py>(
+    py: Python<'py>,
+    cells: PyBuffer<i64>,
+    insensitive: bool,
+) -> PyResult<Bound<'py, PyBytes>> {
+    if !cells.is_c_contiguous() || !matches!(cells.shape(), [1..=2_000_000, 3]) {
+        return Err(PyValueError::new_err("invalid_grid_cells"));
+    }
+    let mut keys = vec![[0; 3]; cells.shape()[0]];
+    cells.copy_to_slice(py, keys.as_flattened_mut())?;
+    let order = detached(py, move || canonical::corner_order(keys, insensitive))?;
+    Ok(PyBytes::new(py, bytes_of(&order)))
+}
+
+/// At most three independent positions per admitted studio triangle.
+#[pyfunction]
+fn weld_ids<'py>(
+    py: Python<'py>,
+    vertices: PyBuffer<f32>,
+    step: f32,
+) -> PyResult<Option<Bound<'py, PyBytes>>> {
+    if !vertices.is_c_contiguous()
+        || !matches!(vertices.shape(), [1..=6_000_000, 3])
+        || !step.is_finite()
+        || step <= 0.0
+    {
+        return Err(PyValueError::new_err("invalid_weld_input"));
+    }
+    let mut points = vec![[0.0; 3]; vertices.shape()[0]];
+    vertices.copy_to_slice(py, points.as_flattened_mut())?;
+    let ids = detached(py, move || weld::render_ids(points, step))?;
+    Ok(ids.map(|values| PyBytes::new(py, bytes_of(&values))))
+}
+
+/// One bounded batch of already gathered studio triangles. Never read a
+/// Python-owned buffer without the GIL, or trust indices from a mesh here.
+#[pyfunction]
+fn face_frame<'py>(
+    py: Python<'py>,
+    triangles: PyBuffer<f32>,
+) -> PyResult<[Bound<'py, PyBytes>; 2]> {
+    if !triangles.is_c_contiguous() || !matches!(triangles.shape(), [1..=64_000, 3, 3]) {
+        return Err(PyValueError::new_err("invalid_face_batch"));
+    }
+    let mut owned = vec![[[0.0; 3]; 3]; triangles.shape()[0]];
+    triangles.copy_to_slice(py, owned.as_flattened_mut().as_flattened_mut())?;
+    let (normals, cosines): (Vec<_>, Vec<_>) =
+        detached(py, move || owned.into_iter().map(faces::frame).unzip())?;
+    Ok([
+        PyBytes::new(py, bytes_of(&normals)),
+        PyBytes::new(py, bytes_of(&cosines)),
+    ])
+}
+
+/// The signed volume integral stays in NumPy. Return either an unavailable
+/// cause or the original vertex indices and first face per component it needs.
+#[pyfunction]
+fn facet_topology(
+    py: Python<'_>,
+    vertices: PyBuffer<f64>,
+    faces: PyBuffer<i64>,
+) -> PyResult<Py<PyAny>> {
+    use pyo3::IntoPyObjectExt;
+    use topology::Topology;
+
+    if !faces.is_c_contiguous() || !matches!(faces.shape(), [1..=2_000_000, 3]) {
+        return Err(PyValueError::new_err("invalid_facet_faces"));
+    }
+    let count = faces.shape()[0];
+    if !vertices.is_c_contiguous() || vertices.shape() != [count * 3, 3] {
+        return Err(PyValueError::new_err("invalid_facet_vertices"));
+    }
+    // Never access a Python-owned buffer while running without the GIL.
+    let mut points = vec![[0.0; 3]; count * 3];
+    let mut mapped = vec![[0; 3]; count];
+    vertices.copy_to_slice(py, points.as_flattened_mut())?;
+    faces.copy_to_slice(py, mapped.as_flattened_mut())?;
+    let mut roots = vec![0; count];
+    match detached(py, || {
+        topology::facet_topology(points, &mut mapped, &mut roots)
+    })?
+    .map_err(PyValueError::new_err)?
+    {
+        Topology::NotWatertight => "not_watertight".into_py_any(py),
+        Topology::InconsistentWinding => "inconsistent_winding".into_py_any(py),
+        Topology::Closed => (
+            PyBytes::new(py, bytes_of(&mapped)),
+            PyBytes::new(py, bytes_of(&roots)),
+        )
+            .into_py_any(py),
+    }
+}
+
 /// The bounded ASCII STL reader (`ascii::Reader`) over a descriptor it owns.
 #[pyclass(name = "AsciiStlReader")]
 struct AsciiStlReader {
@@ -819,6 +1006,12 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.py().get_type::<ProjectConversionError>(),
     )?;
     module.add_class::<AsciiStlReader>()?;
+    module.add_function(wrap_pyfunction!(canonical_corner_order, module)?)?;
+    module.add_function(wrap_pyfunction!(face_frame, module)?)?;
+    module.add_function(wrap_pyfunction!(weld_ids, module)?)?;
+    module.add_function(wrap_pyfunction!(facet_topology, module)?)?;
+    module.add_class::<cloud::CloudIndex>()?;
+    module.add_class::<proximity::SurfaceIndex>()?;
     module.add_function(wrap_pyfunction!(cover_block_spans, module)?)?;
     module.add_function(wrap_pyfunction!(cover_depth_normals, module)?)?;
     module.add_function(wrap_pyfunction!(cover_depth_shade, module)?)?;

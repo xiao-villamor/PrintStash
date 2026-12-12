@@ -22,10 +22,38 @@ from app.core.logging import get_logger
 from app.modules.media.mesh_contracts import MeshMeasurements
 
 if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
     from trimesh import Trimesh
 
 logger = get_logger(__name__)
 _VOLUME_INTEGRAL_BATCH_FACES = 4096
+
+
+def triangle_count_permits_closure(face_count: int) -> bool:
+    """Every one of the 3F edge occurrences needs a partner for volume.
+
+    Welding reindexes corners without removing triangles. An odd face count
+    rules out paired edges even after welding. Even counts still need the
+    full topology and winding checks.
+    """
+    return face_count % 2 == 0
+
+
+def signed_batch_volume(triangles: NDArray[np.float64]) -> float:
+    """The volume term of Trimesh's surface integral, in its reduction order.
+
+    The caller has subtracted the component origin. Using consecutive edges
+    and summing each batch before division preserves the source precision
+    without allocating the centroid and inertia terms of mass_properties.
+    """
+    import numpy as np
+
+    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
+    cross_x = (b[:, 1] - a[:, 1]) * (c[:, 2] - b[:, 2]) - (b[:, 2] - a[:, 2]) * (
+        c[:, 1] - b[:, 1]
+    )
+    return float(np.sum(cross_x * (a[:, 0] + b[:, 0] + c[:, 0])) / 6.0)
 
 
 def signed_mesh_integral(mesh: Trimesh) -> float | VolumeUnavailable:
@@ -43,18 +71,15 @@ def signed_mesh_integral(mesh: Trimesh) -> float | VolumeUnavailable:
     # Every face receives a component, including disconnected singleton nodes.
     first = np.full(int(labels.max()) + 1, len(mesh.faces), dtype=np.int64)
     np.minimum.at(first, labels, np.arange(len(mesh.faces)))
-    origins = mesh.vertices[mesh.faces[first, 0]]
+    vertices, faces = np.asarray(mesh.vertices), np.asarray(mesh.faces)
+    origins = vertices[faces[first, 0]]
     integrals: list[float] = []
-    for offset in range(0, len(mesh.faces), _VOLUME_INTEGRAL_BATCH_FACES):
-        end = min(offset + _VOLUME_INTEGRAL_BATCH_FACES, len(mesh.faces))
+    for offset in range(0, len(faces), _VOLUME_INTEGRAL_BATCH_FACES):
+        end = min(offset + _VOLUME_INTEGRAL_BATCH_FACES, len(faces))
         # Gather only this batch; never cache expanded source .triangles.
-        triangles = mesh.vertices[mesh.faces[offset:end]]
+        triangles = vertices[faces[offset:end]]
         triangles -= origins[labels[offset:end]][:, None, :]
-        integral = float(
-            trimesh.triangles.mass_properties(
-                triangles, center_mass=np.zeros(3), skip_inertia=True
-            ).volume
-        )
+        integral = signed_batch_volume(triangles)
         if not math.isfinite(integral):
             return VolumeUnavailable(VolumeUnavailableCause.NONFINITE_INTEGRAL)
         integrals.append(integral)
@@ -117,6 +142,10 @@ def geometry_from_mesh(mesh: Trimesh | None) -> MeshMeasurements:
     validate_geometry_extents(out)
     if out["triangle_count"] is None:
         return MeshMeasurements(out, volume)
+    if not triangle_count_permits_closure(len(mesh.faces)):
+        return MeshMeasurements(
+            out, VolumeUnavailable(VolumeUnavailableCause.NOT_WATERTIGHT)
+        )
 
     try:
         measured = mesh

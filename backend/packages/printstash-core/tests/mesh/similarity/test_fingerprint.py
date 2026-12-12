@@ -22,6 +22,10 @@ from printstash_core.mesh.similarity import (
     GeometryError,
     fingerprint_mesh,
 )
+from printstash_core.mesh.similarity.fingerprint import (
+    canonical_geometry_keys,
+    canonical_sample_triangles,
+)
 
 from ...paths import FIXTURES_DIR
 
@@ -61,6 +65,24 @@ class TestFingerprintMesh:
             "21e9a62e1840b8b48598c4ed740231143bac84e9f47c928f2417e60cb26e6020",
         )
         assert result.d2.seed == 7554692190584237869
+
+    def test_preserves_tied_corners_across_hash_blocks(self):
+        # Distinct vertices 1 and 0 occupy the same cell in both grids. The
+        # canonical sample keeps their input order, including the final row.
+        vertices = np.array(
+            [[0.200011] * 3, [0.200012] * 3, [-0.4, 0.0, 0.1]], dtype=np.float64
+        )
+        faces = np.tile([1, 0, 2], (16_385, 1))
+
+        keys, triangles, _ = canonical_geometry_keys(vertices, faces, 1.0)
+
+        assert keys.normalized[0] == (
+            "8219d3f7b878d9a1fd7cb254d98074fe4766ec3770dde1ea5365e7d4a46cde64"
+        )
+        np.testing.assert_array_equal(triangles, vertices[faces] * [-1, -1, 1])
+        np.testing.assert_array_equal(
+            canonical_sample_triangles(vertices, faces), triangles
+        )
 
     def test_reports_physical_surface_metrics(self, tetra):
         # Analytic cross products of the edge vectors give these four areas.
@@ -183,6 +205,29 @@ class TestFingerprintMesh:
 
         assert cleaned.keys == original.keys
         assert cleaned.metrics == original.metrics
+
+    @pytest.mark.parametrize("dtype", [np.uint32, np.int64], ids=["unsigned", "signed"])
+    def test_keeps_the_canonical_winding_of_opposite_duplicates(self, dtype):
+        vertices = np.array(
+            [[1e9, 0, 0], [1, 0, 0], [0, 0, 0], [0, 2, 0], [1, 0, 0], [0, 0, 1]]
+        )
+        faces = np.array(
+            [[2, 4, 3], [3, 1, 2], [4, 3, 2], [1, 1, 5], [2, 5, 3]], dtype=dtype
+        )
+        expected = fingerprint_mesh(vertices, np.array([[2, 3, 1], [2, 5, 3]]))
+
+        result = fingerprint_mesh(vertices, faces[::-1])
+
+        assert result == expected
+
+    def test_ignores_sparse_unreferenced_vertices(self, tetra):
+        vertices, faces = tetra
+        sparse = np.full((4096, 3), 1e9)
+        sparse[::1024] = vertices
+
+        result = fingerprint_mesh(sparse, faces * 1024)
+
+        assert result == fingerprint_mesh(vertices, faces)
 
     def test_reports_ambiguous_frame(self):
         vertices = np.array(
@@ -314,6 +359,21 @@ class TestFingerprintMesh:
 
         with pytest.raises(GeometryError, match="^numeric_range$"):
             fingerprint_mesh(vertices * 1e200, faces)
+
+    def test_samples_the_same_faces_across_area_blocks(self, tetra, subdivide):
+        # The expanded implementation's D2 result for 65,536 equal subdivisions
+        # of four differently sized faces. Block boundaries cannot reset the CDF.
+        vertices, faces = subdivide(*tetra, levels=7)
+
+        sample = fingerprint_mesh(vertices, faces).d2
+
+        assert sample.seed == 2867229130080858280
+        assert sample.mean_distance == pytest.approx(11.517960165847462)
+        assert hashlib.sha256(
+            np.asarray(sample.histogram, dtype="<f4")
+        ).hexdigest() == (
+            "db1bd17f1b903d0b5f39a416c960fa17b7401646f18f3ba065be21264d85c3f6"
+        )
 
     def test_computes_normalized_d2(self, tetra):
         result = fingerprint_mesh(*tetra)
