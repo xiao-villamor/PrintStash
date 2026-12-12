@@ -1271,6 +1271,91 @@ class TestPlanSources:
         assert result.image is not None
 
 
+def _binary_cover(tmp_path: Path, count: int, *, truncated: bool = False):
+    source = tmp_path / "counted.stl"
+    with source.open("wb") as stream:
+        stream.write(bytes(80) + count.to_bytes(4, "little"))
+        stream.truncate(84 + 50 * count - int(truncated))
+    return (native_budget.MeshSource(source, "stl"),)
+
+
+class TestBinaryCoverBudget:
+    def test_two_counted_stl_covers_share_the_pool_without_changing_worker_limits(
+        self, tmp_path
+    ):
+        sources = _binary_cover(tmp_path, 400_000)
+        capacity = Resources(2, 2 * 1024**3)
+        ceiling = native_budget.estimate_sources(capacity, sources, work=THUMBNAIL_WORK)
+        plan = native_budget.plan_sources(
+            capacity, sources, work=THUMBNAIL_WORK, stl_cover=True
+        )
+        assert 2 * plan.admission.bytes <= capacity.bytes < 2 * ceiling.bytes
+        pool = LocalResourcePool(tmp_path / "ledger")
+        polls = 0
+
+        def bounded_wait():
+            nonlocal polls
+            polls += 1
+            if polls > 50:
+                raise AssertionError("second binary cover waited for the first")
+
+        def reserve():
+            return pool.reserve(
+                plan.admission,
+                capacity,
+                checkpoint=bounded_wait,
+                hard_bytes=plan.hard_bytes,
+            )
+
+        with reserve() as first, reserve() as second:
+            assert first.hard_bytes == second.hard_bytes == ceiling.bytes
+
+    @pytest.mark.parametrize(
+        "count,credits",
+        [
+            (200_000, native_budget.MIN_WEBP_MEMORY),
+            (600_000, 1_600_000_000),
+            (900_000, 2 * 1024**3),
+        ],
+    )
+    def test_keeps_the_webp_floor_and_uncapped_geometry_weight(
+        self, tmp_path, count, credits
+    ):
+        capacity = Resources(2, 2 * 1024**3)
+        sources = _binary_cover(tmp_path, count)
+        plan = native_budget.plan_sources(
+            capacity, sources, work=THUMBNAIL_WORK, stl_cover=True
+        )
+
+        assert plan.admission == Resources(1, credits)
+        assert plan.hard_bytes == min(
+            count * native_budget.WEBP_FACE_BYTES, capacity.bytes
+        )
+
+    @pytest.mark.parametrize("reason", ["truncated", "changed", "wide", "other"])
+    def test_keeps_full_credits_when_the_binary_cover_is_not_qualified(
+        self, tmp_path, monkeypatch, reason
+    ):
+        sources = _binary_cover(tmp_path, 400_000, truncated=reason == "truncated")
+        if reason == "changed":
+            monkeypatch.setattr(
+                native_budget, "_source_triangle_count", lambda *a, **kw: 399_999
+            )
+        work = (
+            native_budget.RasterWork(641, 480, 1, native_budget.RasterCodec.WEBP)
+            if reason == "wide"
+            else THUMBNAIL_WORK
+        )
+        capacity = Resources(2, 2 * 1024**3)
+        expected = native_budget.estimate_sources(capacity, sources, work=work)
+
+        plan = native_budget.plan_sources(
+            capacity, sources, work=work, stl_cover=reason != "other"
+        )
+
+        assert plan == native_budget.NativeBudget.full(expected)
+
+
 class TestStreamingCoverBudget:
     @pytest.mark.parametrize(
         "count,size_delta,work,stl_cover,pool_mib,expected_mib",
