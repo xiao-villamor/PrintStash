@@ -22,6 +22,7 @@
 
 ### Performance
 
+- Large Library grids keep Model cards and thumbnails in place when the sidebar changes the column count. Upload loads when you point to it, focus it or open it.
 - A collapsed sidebar loads the collection tree when you first open it. Settings loads library totals only on Overview.
 - Printer pages keep form fields and job history stable during temperature updates. Configuration and diagnostics load when you open their tabs.
 

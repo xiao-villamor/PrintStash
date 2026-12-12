@@ -235,6 +235,11 @@ import { cn } from "@/lib/utils";
 
 const loadUploadModal = () =>
   import("@/components/upload-modal").then((module) => ({ default: module.UploadModal }));
+// An idle Library should not compete with its own thumbnails for the
+// Upload bundle. A real open owns error recovery through lazyImport.
+function warmUploadModal() {
+  void loadUploadModal().catch(() => undefined);
+}
 const loadModelTagsDialog = () =>
   import("@/components/model-tags-dialog").then((module) => ({ default: module.ModelTagsDialog }));
 const loadNewMultipartModelModal = () =>
@@ -2636,13 +2641,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       }),
     [],
   );
-  // Warm the dialog's code once the Library is usable, so the first Upload
-  // does not wait for its download.
-  useEffect(() => {
-    if (!browseReady || !canUploadToVault) return;
-    const id = window.setTimeout(() => void loadUploadModal(), 1500);
-    return () => window.clearTimeout(id);
-  }, [browseReady, canUploadToVault]);
   function closeUpload() {
     setUploadOpen(false);
     if (uploadRequested) {
@@ -3647,6 +3645,8 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
               {!showNewCollectionCard && newCollectionButton}
               {newMultipartButton}
               <Button
+                onPointerEnter={canUploadToVault ? warmUploadModal : undefined}
+                onFocus={warmUploadModal}
                 onClick={() => {
                   setDropPreload(null);
                   setDropCollection(null);

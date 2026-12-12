@@ -262,6 +262,53 @@ describe("LibraryItems", () => {
     expect(screen.getByText("Card 5").closest("[data-library-key]")).toBe(card);
   });
 
+  it("keeps a visible virtual card mounted when it changes rows", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
+    render(<Grid count={2000} virtualize />);
+    const card = screen.getByText("Card 3");
+
+    // Widening the grid moves the fourth card from row two into row one.
+    width = 1250;
+    act(() => window.dispatchEvent(new Event(PANE_SETTLED_EVENT)));
+
+    expect(screen.getByText("Card 3")).toBe(card);
+  });
+
+  it("keeps the scrolled window mounted while restoring a resized grid", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.hasAttribute("data-index") ? 320 : 900;
+      },
+    );
+    width = 1250;
+    render(<Grid count={2000} virtualize />);
+    const root = grid().parentElement!;
+    const scroller = root.parentElement!;
+    const offset = 30 * (320 + 16) - 10;
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, width, 900));
+    vi.spyOn(root, "getBoundingClientRect").mockReturnValue(new DOMRect(0, -offset, width, 200000));
+    scroller.scrollTop = offset;
+    fireEvent.scroll(scroller);
+
+    // The reading edge is in the gap above card 120. It moves from row
+    // 30 to row 40 while the preceding overscan row stays in the window.
+    const anchor = screen.getByText("Card 120").closest<HTMLElement>("[data-library-key]")!;
+    vi.spyOn(anchor, "getBoundingClientRect").mockImplementation(() => {
+      const row = grid().style.gridTemplateColumns.startsWith("repeat(4,") ? 30 : 40;
+      return new DOMRect(0, row * (320 + 16) - scroller.scrollTop, 300, 320);
+    });
+    const preceding = screen.getByText("Card 108");
+    const last = screen.getByText("Card 128");
+    width = 1000;
+    act(() => window.dispatchEvent(new Event(PANE_SETTLED_EVENT)));
+
+    expect(scroller.scrollTop).toBe(40 * (320 + 16) - 10);
+    expect(screen.getByText("Card 128")).toBe(last);
+    expect(screen.getByText("Card 108")).toBe(preceding);
+    expect(screen.queryByText("Card 90")).toBeNull();
+  });
+
   it("keeps Collections tracks fixed while the workspace is moving", () => {
     render(<Grid />);
     document.documentElement.dataset.paneMoving = "";

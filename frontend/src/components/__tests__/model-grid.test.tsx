@@ -437,6 +437,18 @@ describe("ModelBrowser", () => {
       expect(upload.parentElement).toBe(multipart.parentElement);
       expect(upload).toBeEnabled();
     });
+    it("opens Upload from keyboard focus on the Library header", async () => {
+      const user = userEvent.setup();
+      renderVault({ models: [aModelListItem({ name: "Benchy" })] });
+      const main = within(screen.getByRole("main"));
+      await main.findByText("Benchy");
+      await act(async () => {
+        main.getByRole("button", { name: "Upload" }).focus();
+        await vi.dynamicImportSettled();
+      });
+      await user.keyboard("{Enter}");
+      expect(await screen.findByRole("dialog", { name: "Upload model" })).toBeVisible();
+    });
     it("hides the multipart header button from signed-out readers", async () => {
       renderVault({ auth: signedOutSession(), models: [aModelListItem({ name: "Benchy" })] });
       const main = screen.getByRole("main");
