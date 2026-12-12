@@ -20,6 +20,7 @@ from printstash_core.mesh.measurements import (
 
 from app.modules.media.mesh_contracts import MeshMeasurements
 from app.modules.media.mesh_measurements import signed_batch_volume
+from app.modules.media.native_stl import facet_topology
 
 if TYPE_CHECKING:
     import numpy as np
@@ -88,13 +89,15 @@ def _component_roots(pairs, size):
     return first[labels]
 
 
-def _integral(vertices, faces, pairs) -> float:
-    origin_indices = faces[_component_roots(pairs, len(faces)), 0]
+def _integral(
+    vertices: NDArray[np.float64], faces: NDArray[np.int64], roots: NDArray[np.int64]
+) -> float:
     integrals = []
     for offset in range(0, len(faces), _BATCH_FACES):
         end = min(offset + _BATCH_FACES, len(faces))
         triangles = vertices[faces[offset:end]]
-        triangles -= vertices[origin_indices[offset:end]][:, None, :]
+        origins = faces[roots[offset:end], 0]
+        triangles -= vertices[origins][:, None, :]
         integrals.append(signed_batch_volume(triangles))
     return math.fsum(integrals)
 
@@ -115,8 +118,8 @@ def geometry_from_arrays(source: VisualMesh) -> MeshMeasurements:
         # produces the same sorted vertex IDs without hashing every corner.
         referenced = np.zeros(len(vertices), dtype=np.bool_)
         referenced[faces] = True
-        used = np.flatnonzero(referenced)
-        points = vertices if len(used) == len(vertices) else vertices[used]
+        used = None if np.all(referenced) else np.flatnonzero(referenced)
+        points = vertices if used is None else vertices[used]
         del referenced
     else:
         used = np.unique(faces)
@@ -130,39 +133,68 @@ def geometry_from_arrays(source: VisualMesh) -> MeshMeasurements:
         triangle_count=len(faces),
     )
     validate_geometry_extents(geometry)
-    # Independent source corners cannot share an indexed edge. They need the
-    # position weld below; sorting their three disjoint edges first is wasted.
-    pairs, winding = (None, False) if len(used) == faces.size else _edge_pairs(faces)
-    if pairs is None:
-        # Match the existing merge tolerance and first source representative.
-        # Quantized coordinates are keys only, never measurement coordinates.
-        with np.errstate(invalid="ignore", over="ignore"):
-            quantized = np.round(points * 1e8).astype(np.int64)
-        order = np.lexsort((quantized[:, 2], quantized[:, 1], quantized[:, 0]))
-        sorted_keys = quantized[order]
-        starts = np.r_[True, np.any(sorted_keys[1:] != sorted_keys[:-1], axis=1)]
-        first = order[np.flatnonzero(starts)]
-        inverse = np.empty(len(order), dtype=np.int64)
-        inverse[order] = np.cumsum(starts) - 1
-        mapping = np.zeros(len(vertices), dtype=np.int64)
-        mapping[used] = inverse
-        vertices, faces = points[first], mapping[faces]
-        del quantized, sorted_keys, starts, order, mapping, inverse, points
-        pairs, winding = _edge_pairs(faces)
-    if pairs is None:
-        volume = VolumeUnavailable(VolumeUnavailableCause.NOT_WATERTIGHT)
-    elif not winding:
-        volume = VolumeUnavailable(VolumeUnavailableCause.INCONSISTENT_WINDING)
-    else:
-        try:
-            integral = _integral(vertices, faces, pairs)
-        except OverflowError:
-            integral = math.inf
-        if not math.isfinite(integral):
-            volume = VolumeUnavailable(VolumeUnavailableCause.NONFINITE_INTEGRAL)
-        elif integral <= 0:
-            volume = VolumeUnavailable(VolumeUnavailableCause.NON_POSITIVE_INTEGRAL)
-        else:
-            volume = VolumeMeasured(integral)
+    volume = _volume(source, points, used)
     geometry["volume_mm3"] = volume_value(volume)
     return MeshMeasurements(geometry, volume)
+
+
+def _weld(
+    source: VisualMesh, points: NDArray[np.float64], used: NDArray[np.int64] | None
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    import numpy as np
+
+    # Match the existing merge tolerance and first source representative.
+    # Quantized coordinates are keys only, never measurement coordinates.
+    with np.errstate(invalid="ignore", over="ignore"):
+        quantized = np.round(points * 1e8).astype(np.int64)
+    order = np.lexsort((quantized[:, 2], quantized[:, 1], quantized[:, 0]))
+    sorted_keys = quantized[order]
+    starts = np.r_[True, np.any(sorted_keys[1:] != sorted_keys[:-1], axis=1)]
+    first = order[np.flatnonzero(starts)]
+    inverse = np.empty(len(order), dtype=np.int64)
+    inverse[order] = np.cumsum(starts) - 1
+    if used is None:
+        mapping = inverse
+    else:
+        mapping = np.zeros(len(source.vertices), dtype=np.int64)
+        mapping[used] = inverse
+    return points[first], mapping[source.faces]
+
+
+def _volume(
+    source: VisualMesh, points: NDArray[np.float64], used: NDArray[np.int64] | None
+) -> VolumeMeasured | VolumeUnavailable:
+    vertices, faces = source.vertices, source.faces
+    independent = len(points) == faces.size
+    if independent and used is None:
+        native = facet_topology(vertices, faces)
+        if isinstance(native, VolumeUnavailable):
+            return native
+        if native is not None:
+            mapped, roots = native
+            return _closed_volume(vertices, mapped, roots)
+
+    # Independent corners cannot share an indexed edge before the weld.
+    pairs, winding = (None, False) if independent else _edge_pairs(faces)
+    if pairs is None:
+        vertices, faces = _weld(source, points, used)
+        pairs, winding = _edge_pairs(faces)
+    if pairs is None:
+        return VolumeUnavailable(VolumeUnavailableCause.NOT_WATERTIGHT)
+    if not winding:
+        return VolumeUnavailable(VolumeUnavailableCause.INCONSISTENT_WINDING)
+    return _closed_volume(vertices, faces, _component_roots(pairs, len(faces)))
+
+
+def _closed_volume(
+    vertices: NDArray[np.float64], faces: NDArray[np.int64], roots: NDArray[np.int64]
+) -> VolumeMeasured | VolumeUnavailable:
+    try:
+        integral = _integral(vertices, faces, roots)
+    except OverflowError:
+        integral = math.inf
+    if not math.isfinite(integral):
+        return VolumeUnavailable(VolumeUnavailableCause.NONFINITE_INTEGRAL)
+    if integral <= 0:
+        return VolumeUnavailable(VolumeUnavailableCause.NON_POSITIVE_INTEGRAL)
+    return VolumeMeasured(integral)

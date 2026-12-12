@@ -1,18 +1,19 @@
 # PrintStash native kernels
 
 This crate builds `printstash_native`, the optional CPU kernels the image
-installs as `printstash_native.abi3.so` (CPython 3.11+), and keeps the STL,
-topology and ZIP prototypes that are not part of the application.
+installs as `printstash_native.abi3.so` (CPython 3.11+), and keeps the STL and ZIP
+prototypes separate from the application.
 
 | Feature | Contents |
 | --- | --- |
-| default | The ASCII STL reader, cover spans and depth, ordered normals, the floor grid, the preview shader and the closest-surface index |
+| default | The ASCII STL reader, facet measurement topology, cover spans and depth, ordered normals, the floor grid, the preview shader and the closest-surface index |
 | `python` | The PyO3 module over the default kernels; the image builds `--features python` |
 | `prototypes` | The C entry points `stl_weld`, `stl_group_corners`, `stl_edge_roots`, `stl_face_frame`, `stl_cover_visibility` and `stl_depth_boxes`, `indexed_binary_stl`, and the PyO3 ZIP pilots `visit_zip_fixture` and `verify_zip_selection` |
 
 | Python entry point | Operation |
 | --- | --- |
 | `AsciiStlReader` | ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
+| `facet_topology` | Weld independent corners for measurement, check edge pairing and winding, and find the first face per component |
 | `SurfaceIndex` | Stable median splits and bounded closest-point queries over a snapshot of the cleaned triangles |
 | `floor_grid_candidates` | Per-pixel studio floor-grid pass; `hypot`/`pow` stay in NumPy on the compact candidates |
 | `cover_spans` | Candidate spans of a face block inside its clipped bounds |
@@ -25,6 +26,13 @@ matches. Covers stay byte-identical: the floor grid evaluates its per-axis
 vectors with the reference NumPy expressions, and native shading is used only
 after a load-time comparison with NumPy on the running CPU (OpenBLAS `@` and
 `pow` vary by CPU); otherwise NumPy shades.
+
+STL measurement can use the native facet kernel on admitted float64 corners
+and int64 faces. Quantization groups positions, while each group keeps its
+first source coordinate. The NumPy integral still uses the first face of each
+connected component as its origin. Rendering keeps the original corners.
+Indexed meshes, noncontiguous inputs and earlier extensions keep the NumPy
+topology path. The prototype C entry points stay behind `prototypes`.
 
 Similarity verification uses the native index when it is available and the
 running NumPy build sums three-component products in the same order. Otherwise

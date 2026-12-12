@@ -39,10 +39,11 @@ def signed_batch_volume(triangles: NDArray[np.float64]) -> float:
     """
     import numpy as np
 
-    edges = triangles[:, 1:, 1:] - triangles[:, :2, 1:]
-    cross_x = edges[:, 0, 0] * edges[:, 1, 1] - edges[:, 0, 1] * edges[:, 1, 0]
-    sum_x = triangles[:, 0, 0] + triangles[:, 1, 0] + triangles[:, 2, 0]
-    return float(np.sum(cross_x * sum_x) / 6.0)
+    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
+    cross_x = (b[:, 1] - a[:, 1]) * (c[:, 2] - b[:, 2]) - (b[:, 2] - a[:, 2]) * (
+        c[:, 1] - b[:, 1]
+    )
+    return float(np.sum(cross_x * (a[:, 0] + b[:, 0] + c[:, 0])) / 6.0)
 
 
 def signed_mesh_integral(mesh: Trimesh) -> float | VolumeUnavailable:

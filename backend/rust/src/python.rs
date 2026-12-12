@@ -7,7 +7,7 @@ use pyo3::{
     types::PyBytes,
 };
 
-use crate::{cover_normals, cover_spans, floor_grid};
+use crate::{cover_normals, cover_spans, floor_grid, topology};
 
 /// Python adapters refuse a module whose kernel contract differs from theirs.
 const ABI: u32 = 2;
@@ -827,6 +827,45 @@ mod proximity {
     }
 }
 
+/// The signed volume integral stays in NumPy. Return either an unavailable
+/// cause or the original vertex indices and first face per component it needs.
+#[pyfunction]
+fn facet_topology(
+    py: Python<'_>,
+    vertices: PyBuffer<f64>,
+    faces: PyBuffer<i64>,
+) -> PyResult<Py<PyAny>> {
+    use pyo3::IntoPyObjectExt;
+    use topology::Topology;
+
+    if !faces.is_c_contiguous() || !matches!(faces.shape(), [1..=2_000_000, 3]) {
+        return Err(PyValueError::new_err("invalid_facet_faces"));
+    }
+    let count = faces.shape()[0];
+    if !vertices.is_c_contiguous() || vertices.shape() != [count * 3, 3] {
+        return Err(PyValueError::new_err("invalid_facet_vertices"));
+    }
+    // Never access a Python-owned buffer while running without the GIL.
+    let mut points = vec![[0.0; 3]; count * 3];
+    let mut mapped = vec![[0; 3]; count];
+    vertices.copy_to_slice(py, points.as_flattened_mut())?;
+    faces.copy_to_slice(py, mapped.as_flattened_mut())?;
+    let mut roots = vec![0; count];
+    match detached(py, || {
+        topology::facet_topology(points, &mut mapped, &mut roots)
+    })?
+    .map_err(PyValueError::new_err)?
+    {
+        Topology::NotWatertight => "not_watertight".into_py_any(py),
+        Topology::InconsistentWinding => "inconsistent_winding".into_py_any(py),
+        Topology::Closed => (
+            PyBytes::new(py, bytes_of(&mapped)),
+            PyBytes::new(py, bytes_of(&roots)),
+        )
+            .into_py_any(py),
+    }
+}
+
 /// The bounded ASCII STL reader (`ascii::Reader`) over a descriptor it owns.
 #[pyclass(name = "AsciiStlReader")]
 struct AsciiStlReader {
@@ -906,6 +945,7 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.py().get_type::<ProjectConversionError>(),
     )?;
     module.add_class::<AsciiStlReader>()?;
+    module.add_function(wrap_pyfunction!(facet_topology, module)?)?;
     module.add_class::<proximity::SurfaceIndex>()?;
     module.add_function(wrap_pyfunction!(cover_block_spans, module)?)?;
     module.add_function(wrap_pyfunction!(cover_depth_normals, module)?)?;
