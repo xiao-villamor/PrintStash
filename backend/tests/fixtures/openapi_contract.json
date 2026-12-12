@@ -9352,6 +9352,57 @@
         "title": "FileType",
         "type": "string"
       },
+      "FleetAttentionKind": {
+        "enum": [
+          "dispatch_outcome_unknown",
+          "paused",
+          "error",
+          "pending_release",
+          "blocked"
+        ],
+        "title": "FleetAttentionKind",
+        "type": "string"
+      },
+      "FleetAttentionRead": {
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleetOverviewJob"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FleetAttentionKind"
+          },
+          "printer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleetOverviewPrinter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "updated_at",
+          "printer",
+          "job"
+        ],
+        "title": "FleetAttentionRead",
+        "type": "object"
+      },
       "FleetHistory": {
         "properties": {
           "ends_at": {
@@ -9453,6 +9504,111 @@
           "color_hex"
         ],
         "title": "FleetLoadedSlot",
+        "type": "object"
+      },
+      "FleetOverviewJob": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleetOverviewModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/PrintJobState"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "model"
+        ],
+        "title": "FleetOverviewJob",
+        "type": "object"
+      },
+      "FleetOverviewModel": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "thumbnail_url"
+        ],
+        "title": "FleetOverviewModel",
+        "type": "object"
+      },
+      "FleetOverviewPrinter": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "FleetOverviewPrinter",
+        "type": "object"
+      },
+      "FleetOverviewRead": {
+        "properties": {
+          "attention": {
+            "items": {
+              "$ref": "#/components/schemas/FleetAttentionRead"
+            },
+            "title": "Attention",
+            "type": "array"
+          },
+          "has_printers": {
+            "title": "Has Printers",
+            "type": "boolean"
+          },
+          "running": {
+            "items": {
+              "$ref": "#/components/schemas/FleetRunningRead"
+            },
+            "title": "Running",
+            "type": "array"
+          }
+        },
+        "required": [
+          "has_printers",
+          "attention",
+          "running"
+        ],
+        "title": "FleetOverviewRead",
         "type": "object"
       },
       "FleetPanel": {
@@ -9763,6 +9919,84 @@
           }
         },
         "title": "FleetPrinterTelemetry",
+        "type": "object"
+      },
+      "FleetRunningRead": {
+        "properties": {
+          "current_job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleetOverviewJob"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estimated_finish_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Finish At"
+          },
+          "next_job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleetOverviewJob"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "printer": {
+            "$ref": "#/components/schemas/FleetOverviewPrinter"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PrinterStatus"
+          }
+        },
+        "required": [
+          "printer",
+          "status",
+          "progress",
+          "observed_at",
+          "estimated_finish_at",
+          "current_job",
+          "next_job"
+        ],
+        "title": "FleetRunningRead",
         "type": "object"
       },
       "FleetSummary": {
@@ -10800,6 +11034,46 @@
           "state"
         ],
         "title": "InactiveBedMesh",
+        "type": "object"
+      },
+      "InboxAttentionRead": {
+        "properties": {
+          "display_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Title"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "review",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_title",
+          "state",
+          "updated_at"
+        ],
+        "title": "InboxAttentionRead",
         "type": "object"
       },
       "InboxBatchRequest": {
@@ -41948,6 +42222,32 @@
         ]
       }
     },
+    "/api/v1/fleet/overview": {
+      "get": {
+        "operationId": "get_fleet_overview_api_v1_fleet_overview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetOverviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get Fleet Overview",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
     "/api/v1/fleet/printers/{printer_id}/maintenance-log": {
       "get": {
         "operationId": "get_maintenance_log_api_v1_fleet_printers__printer_id__maintenance_log_get",
@@ -42468,6 +42768,24 @@
               "minimum": 0,
               "title": "History Offset",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "focus_job_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 2147483647,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Focus Job Id"
             }
           }
         ],
@@ -43250,6 +43568,36 @@
           }
         ],
         "summary": "Capture",
+        "tags": [
+          "pending imports"
+        ]
+      }
+    },
+    "/api/v1/inbox/attention": {
+      "get": {
+        "operationId": "list_attention_api_v1_inbox_attention_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InboxAttentionRead"
+                  },
+                  "title": "Response List Attention Api V1 Inbox Attention Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List Attention",
         "tags": [
           "pending imports"
         ]

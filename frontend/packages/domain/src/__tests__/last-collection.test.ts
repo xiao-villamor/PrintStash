@@ -201,3 +201,35 @@ describe("lastVaultHref", () => {
     });
   });
 });
+
+describe("account-scoped Library context", () => {
+  afterEach(() => {
+    for (const id of [1, 2]) {
+      window.localStorage.removeItem(`${LAST_COLLECTION_STORAGE_KEY}.${id}`);
+      window.localStorage.removeItem(`${LAST_VIEW_STORAGE_KEY}.${id}`);
+    }
+  });
+
+  it("restores each account's own location after switching accounts", () => {
+    rememberLastCollection("Calibration/Boats", 1);
+    rememberLastView("docs", 1);
+    expect(lastVaultHref(2)).toBe("/");
+    rememberLastCollection("Brackets", 2);
+    expect(lastVaultHref(2)).toBe("/?c=Brackets");
+    expect(lastVaultHref(1)).toBe("/?c=Calibration%2FBoats&v=docs");
+  });
+
+  it("does not adopt an unowned collection or view", () => {
+    rememberLastCollection("Previous account");
+    rememberLastView("docs");
+    expect(lastVaultHref(1)).toBe("/");
+  });
+
+  it("falls back to Library root when scoped storage is unavailable", () => {
+    withUnreachableStorage(() => {
+      expect(() => rememberLastCollection("Calibration/Boats", 1)).not.toThrow();
+      expect(() => rememberLastView("docs", 1)).not.toThrow();
+      expect(lastVaultHref(1)).toBe("/");
+    });
+  });
+});

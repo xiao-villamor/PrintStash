@@ -169,7 +169,7 @@ class DispatchOutcomeUnknownError(PrinterJobError):
     """Provider I/O began, so retrying could duplicate a physical print."""
 
     def __init__(self) -> None:
-        super().__init__("dispatch_outcome_unknown")
+        super().__init__(dispatch_leases.OUTCOME_UNKNOWN)
 
 
 @dataclass(frozen=True)

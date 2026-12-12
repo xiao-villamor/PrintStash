@@ -90,7 +90,8 @@ import {
 } from "@/features/printers/artifact-identity";
 import { cn } from "@/lib/utils";
 import { Localized } from "@/components/ui/localized";
-import { HeaterChart, PartCoolingFan, PrinterProgress } from "@/components/printer-telemetry";
+import { HeaterChart, PartCoolingFan } from "@/components/printer-telemetry";
+import { PrinterProgress } from "@/components/printer-progress";
 import { PrinterTelemetryHistory } from "@/components/printer-telemetry-history";
 import {
   CommandReceipt,

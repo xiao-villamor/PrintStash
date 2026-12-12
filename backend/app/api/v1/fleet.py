@@ -32,6 +32,7 @@ from app.modules.identity import printer_rbac, rbac
 from app.modules.printing import (
     feed_assignments,
     fleet,
+    fleet_overview,
     materials,
     print_options,
     print_spools,
@@ -44,6 +45,7 @@ from app.schemas.fleet import (
     ActiveJobResolution,
     BatchCreate,
     DispatchOutcomeResolution,
+    FleetOverviewRead,
     FleetSummary,
     MaintenanceLogCreate,
     MaintenanceLogRead,
@@ -101,6 +103,17 @@ def _job_item(
                 else None
             ),
         ),
+    )
+
+
+@router.get("/overview", response_model=FleetOverviewRead)
+def get_fleet_overview(
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+    hub: PrinterHub = Depends(get_hub),
+) -> FleetOverviewRead:
+    return fleet_overview.read_overview(
+        session, current_user, hub.live_print_observations.copy()
     )
 
 
@@ -194,9 +207,13 @@ def queue_advice(
 def get_queue(
     history_limit: int = Query(default=20, ge=0, le=100),
     history_offset: int = Query(default=0, ge=0),
+    focus_job_id: int | None = Query(default=None, gt=0, le=2**31 - 1),
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> list[PrintJobRead]:
+    if focus_job_id is not None:
+        job = fleet_overview.focused_job(session, current_user, focus_job_id)
+        return [] if job is None else [_print_job_read(session, job)]
     visible_ids = printer_rbac.accessible_printer_ids(session, current_user)
     rows = fleet.list_queue_page(
         session,

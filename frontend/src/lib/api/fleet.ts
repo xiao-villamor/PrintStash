@@ -1,3 +1,4 @@
+import type { WorkshopFleet } from "@/types/fleet-overview";
 import {
   getJson,
   requestApi,
@@ -20,6 +21,10 @@ import type {
   PrintJobSpoolsRead,
 } from "@/types";
 
+export function getFleetOverview(options: GetJsonOptions): Promise<WorkshopFleet> {
+  return getJson<WorkshopFleet>("/api/v1/fleet/overview", options);
+}
+
 export function getFleetSummary(options: GetJsonOptions = {}): Promise<FleetSummary> {
   return getJson<FleetSummary>("/api/v1/fleet/summary", options);
 }
@@ -34,6 +39,13 @@ export function listFleetQueue(
     history_offset: String(historyOffset),
   });
   return getJson<PrintJobRead[]>(`/api/v1/fleet/queue?${params}`, options);
+}
+
+export function getFocusedFleetJob(
+  jobId: number,
+  options: GetJsonOptions,
+): Promise<PrintJobRead[]> {
+  return getJson<PrintJobRead[]>(`/api/v1/fleet/queue?focus_job_id=${jobId}`, options);
 }
 
 /** The planned and printer-reported spools of one attempt, to repeat it from. */
