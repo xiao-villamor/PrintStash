@@ -14,15 +14,14 @@ import { useSpoolmanCommands } from "@/lib/queries/settings-spoolman";
 import { captureEditingBase } from "@/lib/api/editing";
 import { onAuthChange } from "@/lib/auth-store";
 import type { EditingBase } from "@/types/editing";
-import { useSpoolmanStatus, useSpools } from "@/lib/queries";
+import { useSpoolmanStatus } from "@/lib/queries";
 import { getSessionVersion } from "@/lib/session-transport";
-import { formatGrams } from "@/lib/format";
+import { Link } from "@/lib/link";
 import { parseApiError, userMessage } from "@/lib/errors";
-import { spoolmanErrorMessage, spoolmanFailureMessage } from "@/lib/spoolman-failures";
-import { ErrorState } from "@/components/ui/error-state";
+import { spoolmanFailureMessage } from "@/lib/spoolman-failures";
 import type { SpoolmanStatus } from "@/types";
 import { Localized } from "@/components/ui/localized";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 
 const INPUT_CLASS = SETTINGS_FIELD;
 
@@ -47,9 +46,6 @@ export function SpoolmanConnectCard({
   const status = denied ? undefined : query.data;
   const isLoading = query.isLoading;
   const enabled = !!status?.enabled;
-  const spoolsQuery = useSpools({ enabled: enabled && canEdit });
-  const inventoryDenied = [401, 403].includes(parseApiError(spoolsQuery.error).status);
-  const spools = inventoryDenied ? undefined : spoolsQuery.data;
 
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -482,64 +478,14 @@ export function SpoolmanConnectCard({
                 )}
               </ConfirmModal>
 
-              {/* Inventory */}
-              {enabled && connected && spoolsQuery.isError && (
-                <div className="pt-3 border-t border-border">
-                  <ErrorState
-                    title={uiText("Couldn't load the Spoolman inventory.")}
-                    message={spoolmanErrorMessage(spoolsQuery.error)}
-                    retryLabel={uiText("Retry")}
-                    onRetry={() => void spoolsQuery.refetch()}
-                    retrying={spoolsQuery.isFetching}
-                  />
-                </div>
-              )}
-              {enabled && connected && spools && spools.length > 0 && (
-                <div className="pt-1 border-t border-border">
-                  <h4
-                    id={formId + "-inventory"}
-                    className="pb-2 pt-3 text-field font-medium text-foreground"
-                  >
-                    {uiText("Inventory")}
-                  </h4>
-                  <ul
-                    aria-labelledby={formId + "-inventory"}
-                    tabIndex={spools.length > 6 ? 0 : undefined}
-                    className="max-h-48 space-y-1 overflow-y-auto pe-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                  >
-                    {spools.map((s) => (
-                      <li
-                        key={s.id}
-                        className="flex items-center justify-between gap-3 text-sm py-1"
-                      >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="h-2.5 w-2.5 rounded-full flex-shrink-0 border border-border"
-                            style={{
-                              backgroundColor: s.color_hex
-                                ? `#${s.color_hex.replace(/^#/, "")}`
-                                : "transparent",
-                            }}
-                          />
-                          <span className="truncate text-foreground">
-                            {s.filament_name ||
-                              s.name ||
-                              uiText("Spool {value1}", { value1: String(s.id) })}
-                            {s.vendor_name ? (
-                              <span className="text-muted-foreground"> · {s.vendor_name}</span>
-                            ) : null}
-                          </span>
-                        </span>
-                        <span className="font-mono text-xs text-muted-foreground flex-shrink-0">
-                          {uiText("{value1} left", {
-                            value1: String(formatGrams(s.remaining_weight) ?? ""),
-                          })}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+              <div className="border-t border-border pt-3">
+                <Link
+                  href="/materials"
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
+                >
+                  {uiText("materials.open")}
+                </Link>
+              </div>
 
               {error && <p className="text-xs text-destructive">{error}</p>}
               {notice && !error && (

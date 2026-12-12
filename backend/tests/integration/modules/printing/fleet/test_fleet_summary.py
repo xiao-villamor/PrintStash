@@ -21,6 +21,7 @@ from app.core.time import utcnow
 from app.db.models import (
     File,
     JobPriority,
+    MaterialSource,
     Model,
     OperatorGateState,
     Printer,
@@ -28,7 +29,12 @@ from app.db.models import (
     PrintJobState,
 )
 from app.modules.printing import fleet
-from tests.factories import a_gcode_artifact, build_print_job, build_printer
+from tests.factories import (
+    a_gcode_artifact,
+    build_material_slot,
+    build_print_job,
+    build_printer,
+)
 from tests.factories.library_scale import build_library_at_scale
 from tests.factories.print_history_scale import build_print_history_at_scale
 from tests.fakes.sqlite_work import sqlite_work
@@ -41,6 +47,23 @@ def _row(summary: dict[str, object], printer: Printer) -> dict[str, object]:
 
 
 class TestFleetSummaryAttention:
+    def test_omits_moonraker_reference_from_loaded_slots(
+        self, db_session: Session, printer: Printer
+    ) -> None:
+        build_material_slot(
+            db_session,
+            printer,
+            source=MaterialSource.MOONRAKER_SPOOLMAN,
+            spool_id=7,
+            spool_filament_id=70,
+            color_hex="#FF0000",
+        )
+
+        row = _row(fleet.fleet_summary(db_session, {printer.id}), printer)
+
+        assert row["loaded_slots"] == []
+        assert row["loaded_material_slots"] == []
+
     def test_counts_a_failed_print_from_history_as_needing_attention(
         self, db_session: Session, printer: Printer, artifact: File
     ) -> None:

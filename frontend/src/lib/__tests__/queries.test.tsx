@@ -26,7 +26,7 @@
  * different order than the one it displays.
  */
 import { NO_PREVIEWS } from "@/types/previews";
-import { anEditingBase } from "@/test-support/factories";
+import { anEditingBase, aSpool, aSpoolmanStatus } from "@/test-support/factories";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
@@ -36,6 +36,7 @@ import { queryKeys } from "@/lib/query-client";
 
 import {
   QueryApiProvider,
+  currentPickerStock,
   defaultQueryApi,
   useCollectionChildren,
   useCollectionLookup,
@@ -67,6 +68,75 @@ import type {
   VaultStatsRead,
 } from "@/types";
 import { aOutlinerModel, aCollectionNode, aPrinter, aVaultConfig } from "@/test-support/factories";
+
+describe("currentPickerStock", () => {
+  const updatedAt = Date.parse("2026-10-04T10:00:00Z");
+  const rows = [aSpool()];
+
+  it("distinguishes confirmed empty stock from unavailable stock", () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.spoolmanStatus, aSpoolmanStatus());
+    expect(currentPickerStock(client)).toBeUndefined();
+    client.setQueryData(queryKeys.spools, []);
+    expect(currentPickerStock(client)).toEqual([]);
+  });
+
+  it("expires stock at the deadline without an observer", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(updatedAt + 5 * 60_000 - 1);
+      const client = new QueryClient();
+      client.setQueryData(queryKeys.spoolmanStatus, aSpoolmanStatus());
+      client.setQueryData(queryKeys.spools, rows, { updatedAt });
+      expect(currentPickerStock(client)).toEqual(rows);
+
+      vi.setSystemTime(updatedAt + 5 * 60_000);
+      expect(currentPickerStock(client)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([401, 403, 412])("withholds warm rows after settings HTTP %i", async (status) => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.spoolmanStatus, aSpoolmanStatus());
+    client.setQueryData(queryKeys.spools, rows);
+    await expect(
+      client.fetchQuery({
+        queryKey: queryKeys.spoolmanStatus,
+        queryFn: () => Promise.reject(new Error(`HTTP ${status}: refused`)),
+      }),
+    ).rejects.toThrow("refused");
+    expect(currentPickerStock(client)).toBeUndefined();
+  });
+
+  it("withholds stock after its own list revalidation fails", async () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.spoolmanStatus, aSpoolmanStatus());
+    client.setQueryData(queryKeys.spools, rows);
+    await expect(
+      client.fetchQuery({
+        queryKey: queryKeys.spools,
+        queryFn: () => Promise.reject(new Error("HTTP 503: unavailable")),
+      }),
+    ).rejects.toThrow("unavailable");
+    expect(currentPickerStock(client)).toBeUndefined();
+  });
+
+  it("withholds stock marked unavailable by a status read", () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.spoolmanStatus, aSpoolmanStatus());
+    client.setQueryData(queryKeys.spools, { kind: "unavailable", error: new Error("unavailable") });
+    expect(currentPickerStock(client)).toBeUndefined();
+  });
+
+  it("withholds stock when settings disable the connection", () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.spoolmanStatus, aSpoolmanStatus({ enabled: false }));
+    client.setQueryData(queryKeys.spools, rows);
+    expect(currentPickerStock(client)).toBeUndefined();
+  });
+});
 
 // The hooks are thin, but they encode two real contracts worth locking down:
 // (1) shared reads preserve their endpoint parameters and Query ownership, and

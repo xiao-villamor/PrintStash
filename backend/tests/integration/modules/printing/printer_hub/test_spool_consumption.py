@@ -710,7 +710,6 @@ class TestSpoolConsumption:
                             filament_used_mm=1000.0,
                         )
                     ],
-                    spoolman={},
                 )
 
         _finish(printer_id, job_id, import_run)
@@ -1442,9 +1441,7 @@ class TestSpoolConsumption:
         )
         for _ in range(2):
             with get_session_factory().session() as session:
-                job_import.import_runs(
-                    session, printer_id=printer_id, runs=[report], spoolman={}
-                )
+                job_import.import_runs(session, printer_id=printer_id, runs=[report])
 
         response = client.get(
             "/api/v1/spoolman/consumption-receipts", headers=auth_headers
@@ -1976,9 +1973,7 @@ class TestSpoolConsumption:
                 finished_at=original_start + timedelta(seconds=30),
                 filament_used_mm=600,
             )
-            job_import.import_runs(
-                db_session, printer_id=printer_id, runs=[report], spoolman={}
-            )
+            job_import.import_runs(db_session, printer_id=printer_id, runs=[report])
             db_session.refresh(job)
             assert job.state is PrintJobState.COMPLETED
             assert (
@@ -2155,9 +2150,7 @@ class TestSpoolConsumption:
             filament_used_mm=1000.0,
         )
         with get_session_factory().session() as session:
-            job_import.import_runs(
-                session, printer_id=printer_id, runs=[report], spoolman={}
-            )
+            job_import.import_runs(session, printer_id=printer_id, runs=[report])
 
         page = client.get("/api/v1/spoolman/consumption-receipts", headers=auth_headers)
         [held] = page.json()["items"]

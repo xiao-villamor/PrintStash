@@ -33,6 +33,7 @@ from app.modules.printing import spoolman_editing
 # One spool per G-code tool, and printers report a short flat list. The bound
 # keeps a malformed request or history entry from writing unbounded rows.
 MAX_SPOOLS = 64
+_SPOOLMAN_PROVIDER = "spoolman"
 
 
 class SpoolPlanError(OperationError):
@@ -69,6 +70,14 @@ class ReportedSpool:
 
     provider: str
     spool: SpoolSnapshot
+
+
+def _reported_snapshot(provider: str, spool: SpoolSnapshot) -> SpoolSnapshot:
+    # Spoolman history carries no inventory identity. Legacy labels may
+    # describe a different spool with the same number on another server.
+    if provider == _SPOOLMAN_PROVIDER:
+        return SpoolSnapshot(spool.spool_id, None, None)
+    return spool
 
 
 @dataclass(frozen=True)
@@ -250,7 +259,8 @@ def stage_reports(
     absent from it keeps its stored rows: a history entry that no longer
     carries a provider's field is not evidence those spools were not used.
     For each provider present, rows not reported any more are removed and new
-    ones added; a kept row gains a label it lacked. The plan is not touched.
+    ones added. Metadata from other providers may fill a missing label.
+    Existing Spoolman metadata stays on disk and is omitted from the read.
     """
     if not reports:
         return
@@ -268,7 +278,10 @@ def stage_reports(
             by_provider[entry.provider].append(entry)
         for provider, entries in by_provider.items():
             current = stored.get((job_id, provider), {})
-            wanted = {entry.spool.spool_id: entry.spool for entry in entries}
+            wanted = {
+                entry.spool.spool_id: _reported_snapshot(provider, entry.spool)
+                for entry in entries
+            }
             for spool_id, row in current.items():
                 if spool_id not in wanted:
                     session.delete(row)
@@ -321,7 +334,9 @@ def spools_for_jobs(
             planned[row.print_job_id].append(PlannedSpool(row.tool_index, spool))
         else:
             assert row.provider is not None
-            reported[row.print_job_id].append(ReportedSpool(row.provider, spool))
+            reported[row.print_job_id].append(
+                ReportedSpool(row.provider, _reported_snapshot(row.provider, spool))
+            )
     return {
         job_id: AttemptSpools(
             planned=tuple(planned.get(job_id, ())),

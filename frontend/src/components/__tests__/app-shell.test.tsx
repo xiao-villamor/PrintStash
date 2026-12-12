@@ -19,7 +19,7 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { StrictMode, useState } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createTask, listTasks, resetTasksForNewSetup } from "@/lib/task-center";
 import { storeLogin } from "@/lib/auth-store";
 import { act, screen, waitFor } from "@testing-library/react";
@@ -114,6 +114,45 @@ describe("AppShell", () => {
       },
     );
     expect(await screen.findByText(resume)).toBeInTheDocument();
+  });
+
+  it("retains the Materials deep link for sign-in", async () => {
+    function SignInReturn() {
+      const resume = useLocation({ select: ({ state }) => state.signInReturn });
+      return <output>{resume}</output>;
+    }
+    renderApp(
+      <AppShell>
+        <SignInReturn />
+      </AppShell>,
+      { at: "/materials", auth: adminSession({ user: null }) },
+    );
+
+    expect(await screen.findByText("/materials")).toBeInTheDocument();
+  });
+
+  it("redirects a member before the direct Materials route can mount", async () => {
+    const mountedMaterials = vi.fn<() => void>();
+    function PrivateContent() {
+      const { pathname } = useLocation();
+      useEffect(() => {
+        if (pathname === "/materials") mountedMaterials();
+      }, [pathname]);
+      return <p>at {pathname}</p>;
+    }
+    renderApp(
+      <AppShell>
+        <PrivateContent />
+      </AppShell>,
+      {
+        at: "/materials",
+        auth: memberSession({ verified: true }),
+        routes: { "GET /api/v1/printers": json([]) },
+      },
+    );
+
+    expect(await screen.findByText("at /")).toBeInTheDocument();
+    expect(mountedMaterials).not.toHaveBeenCalled();
   });
 
   it("offers external session recovery without mounting private content", async () => {

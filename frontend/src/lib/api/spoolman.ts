@@ -1,6 +1,13 @@
 import { editHeaders, requireEditingBase, requireEditingReceipt } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
-import { getJson, sendJson, requestApi, jsonHeaders, type GetJsonOptions } from "@/lib/api/request";
+import {
+  authHeaders,
+  getJson,
+  sendJson,
+  requestApi,
+  jsonHeaders,
+  type GetJsonOptions,
+} from "@/lib/api/request";
 import { SpoolmanStatus, SpoolmanTestResult, SpoolmanUpdate, SpoolRead } from "@/types";
 import type {
   SpoolmanConsumptionFilter,
@@ -12,6 +19,14 @@ import type {
 
 const consumptionPath = "/api/v1/spoolman/consumption-receipts";
 
+function spoolmanSettingsHeaders(base: EditingBase) {
+  requireEditingBase(base);
+  return {
+    "If-Match": `"spoolman-settings-e${base.edit_epoch}-v${base.edit_version}"`,
+    "X-PrintStash-Edit-Contract": "conditional-v1",
+  };
+}
+
 export function getSpoolmanStatus(options: GetJsonOptions = {}): Promise<SpoolmanStatus> {
   return getJson<SpoolmanStatus>("/api/v1/spoolman", options);
 }
@@ -20,15 +35,13 @@ export async function updateSpoolman(
   body: SpoolmanUpdate,
   options: { base: EditingBase; signal?: AbortSignal },
 ): Promise<SpoolmanStatus> {
-  requireEditingBase(options.base);
   const row = await requestApi<SpoolmanStatus>("/api/v1/spoolman", {
     method: "PUT",
     body: JSON.stringify(body),
     signal: options.signal,
     headers: {
       ...jsonHeaders(),
-      "If-Match": `"spoolman-settings-e${options.base.edit_epoch}-v${options.base.edit_version}"`,
-      "X-PrintStash-Edit-Contract": "conditional-v1",
+      ...spoolmanSettingsHeaders(options.base),
     },
   });
   requireEditingReceipt(row, options.base);
@@ -52,10 +65,14 @@ export function testSpoolman(
 
 export function listSpools(
   includeArchived = false,
-  options: GetJsonOptions = {},
+  options: GetJsonOptions & { base?: EditingBase } = {},
 ): Promise<SpoolRead[]> {
   const q = includeArchived ? "?include_archived=true" : "";
-  return getJson<SpoolRead[]>(`/api/v1/spoolman/spools${q}`, options);
+  return requestApi<SpoolRead[]>(`/api/v1/spoolman/spools${q}`, {
+    signal: options.signal,
+    cache: "no-store",
+    headers: options.base && { ...authHeaders(), ...spoolmanSettingsHeaders(options.base) },
+  });
 }
 
 export interface SpoolmanSyncResult {

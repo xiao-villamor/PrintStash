@@ -27,6 +27,7 @@ describe("PrintJobSpools", () => {
 
     expect(screen.getByText("计划使用的料盘：")).toBeVisible();
     expect(screen.getByText("耗材通道 0：PLA (#1) · #2")).toBeVisible();
-    expect(screen.getByText("由 Spoolman 报告：")).toBeVisible();
+    expect(screen.getByText("打印机报告的 Spoolman 料盘编号（未经验证）：")).toBeVisible();
+    expect(screen.getByText("#1")).toBeVisible();
   });
 });

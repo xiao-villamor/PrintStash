@@ -66,6 +66,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const focusedQueue = printerSearch?.get("tab") === "queue" && printerSearch.has("job");
   const printerRoute =
     !focusedQueue && (pathname === "/printers" || pathname.startsWith("/printers/"));
+  const materialsRoute = pathname === "/materials" || pathname === "/materials/";
   const printerMatch = /^\/printers\/(\d+)\/?$/.exec(pathname);
   const printerId = printerMatch ? Number(printerMatch[1]) : null;
   const printers = usePrinters({ enabled: member && !isHome && !openHome && !focusedQueue });
@@ -89,6 +90,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const deniedRoute =
     member &&
     (pathname.startsWith("/statistics") ||
+      materialsRoute ||
       (printerRoute && !pendingPrinterAccess && !hasPrinterGrant && !hasCameraGrant));
 
   const [archiveJobId, setArchiveJobId] = useState<string | null>(null);
@@ -145,19 +147,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             ? "nav.printer"
                             : pathname.startsWith("/printers")
                               ? "nav.printers"
-                              : pathname.startsWith("/statistics")
-                                ? "nav.statistics"
-                                : pathname.startsWith("/settings")
-                                  ? "nav.settings"
-                                  : pathname.startsWith("/profiles")
-                                    ? "nav.profiles"
-                                    : pathname.startsWith("/login")
-                                      ? "nav.signIn"
-                                      : pathname.startsWith("/setup")
-                                        ? "nav.setup"
-                                        : null;
+                              : materialsRoute
+                                ? "nav.materials"
+                                : pathname.startsWith("/statistics")
+                                  ? "nav.statistics"
+                                  : pathname.startsWith("/settings")
+                                    ? "nav.settings"
+                                    : pathname.startsWith("/profiles")
+                                      ? "nav.profiles"
+                                      : pathname.startsWith("/login")
+                                        ? "nav.signIn"
+                                        : pathname.startsWith("/setup")
+                                          ? "nav.setup"
+                                          : null;
     document.title = titleKey ? `${t(titleKey)} · PrintStash` : "PrintStash";
-  }, [isHome, pathname, t]);
+  }, [isHome, materialsRoute, pathname, t]);
 
   useEffect(() => {
     if (loading || sessionRecovery) return;

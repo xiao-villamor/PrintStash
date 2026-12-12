@@ -536,6 +536,10 @@ class TestSpoolmanMaterialSlots:
             pytest.param(None, id="absent"),
             pytest.param(True, id="boolean"),
             pytest.param("not-a-number", id="unparseable-string"),
+            pytest.param(7.5, id="fraction"),
+            pytest.param(0, id="zero"),
+            pytest.param("-7", id="negative"),
+            pytest.param(float("inf"), id="infinite"),
             pytest.param({"spool_id": 1}, id="object"),
         ],
     )

@@ -29,7 +29,7 @@ from app.db.models import (
     PrintSpoolRole,
 )
 from app.modules.administration import runtime_config
-from app.modules.printing import spoolman_editing
+from app.modules.printing import print_spools, spoolman_editing
 from tests.factories import (
     build_collection,
     build_material_requirement,
@@ -592,3 +592,135 @@ class TestAttemptSpoolsRead:
         response = client.get("/api/v1/fleet/queue/999999/spools", headers=auth_headers)
 
         assert response.status_code == 404
+
+    @pytest.mark.parametrize("surface", ["activity", "queue"])
+    def test_hides_unverified_metadata_from_legacy_spoolman_reports(
+        self, client, db_session, auth_headers, model, two_tool_gcode, printer, surface
+    ):
+        job = build_print_job(
+            db_session, two_tool_gcode, printer=printer, state=PrintJobState.COMPLETED
+        )
+        legacy = PrintJobSpool(
+            print_job_id=job.id,
+            role=PrintSpoolRole.REPORTED,
+            provider="spoolman",
+            **RED,
+        )
+        other = PrintJobSpool(
+            print_job_id=job.id,
+            role=PrintSpoolRole.REPORTED,
+            provider="filaman",
+            **BLUE,
+        )
+        db_session.add_all([legacy, other])
+        db_session.commit()
+
+        if surface == "activity":
+            [entry] = _history(client, auth_headers, model)
+            reported = entry["reported_spools"]
+        else:
+            response = client.get(
+                f"/api/v1/fleet/queue/{job.id}/spools", headers=auth_headers
+            )
+            assert response.status_code == 200, response.text
+            reported = response.json()["reported"]
+
+        assert reported == [
+            {"provider": "filaman", **BLUE},
+            {
+                "provider": "spoolman",
+                "spool_id": RED["spool_id"],
+                "spool_name": None,
+                "spool_filament_id": None,
+            },
+        ]
+        db_session.refresh(legacy)
+        assert (legacy.spool_name, legacy.spool_filament_id) == (
+            RED["spool_name"],
+            RED["spool_filament_id"],
+        )
+
+    def test_report_read_preserves_verified_plan_metadata(
+        self,
+        client,
+        db_session,
+        auth_headers,
+        two_tool_gcode,
+        printer,
+        selection_target,
+    ):
+        queued = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={
+                "file_id": two_tool_gcode.id,
+                "printer_id": printer.id,
+                "compatibility_policy": "allow_mismatch",
+                "spool_plan": [_planned(0, BLUE)],
+                "spool_selection_target": selection_target,
+            },
+        )
+        assert queued.status_code == 201, queued.text
+        job_id = queued.json()["id"]
+        db_session.add(
+            PrintJobSpool(
+                print_job_id=job_id,
+                role=PrintSpoolRole.REPORTED,
+                provider="spoolman",
+                spool_id=BLUE["spool_id"],
+                spool_name=RED["spool_name"],
+                spool_filament_id=RED["spool_filament_id"],
+            )
+        )
+        db_session.commit()
+
+        response = client.get(
+            f"/api/v1/fleet/queue/{job_id}/spools", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["planned"] == [_planned(0, BLUE)]
+        assert response.json()["selection_target"] == selection_target
+
+
+class TestReportReconciliation:
+    @pytest.mark.parametrize(
+        ("provider", "expected_metadata"),
+        [("spoolman", (None, None)), ("filaman", ("PLA Blue", 5))],
+    )
+    def test_reconciles_report_metadata_by_provider(
+        self, db_session, two_tool_gcode, printer, provider, expected_metadata
+    ):
+        job = build_print_job(
+            db_session, two_tool_gcode, printer=printer, state=PrintJobState.COMPLETED
+        )
+        assert job.id is not None
+        job_id = job.id
+        print_spools.stage_reports(
+            db_session,
+            {
+                job_id: [
+                    print_spools.ReportedSpool(
+                        provider, print_spools.SpoolSnapshot(15, None, None)
+                    )
+                ]
+            },
+        )
+        db_session.commit()
+
+        print_spools.stage_reports(
+            db_session,
+            {
+                job_id: [
+                    print_spools.ReportedSpool(
+                        provider, print_spools.SpoolSnapshot(**BLUE)
+                    )
+                ]
+            },
+        )
+        db_session.commit()
+
+        row = db_session.exec(
+            select(PrintJobSpool).where(PrintJobSpool.print_job_id == job_id)
+        ).one()
+        assert (row.spool_name, row.spool_filament_id) == expected_metadata

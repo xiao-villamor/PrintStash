@@ -3,10 +3,8 @@ import { uiText } from "@/lib/locale";
 import type { PlannedSpoolRead, ReportedSpoolRead } from "@/types";
 
 // Product names for providers known to report spools; any other is shown as reported.
-const PROVIDER_LABELS = new Map([
-  ["spoolman", "Spoolman"],
-  ["filaman", "FilaMan"],
-]);
+const SPOOLMAN_PROVIDER = "spoolman";
+const PROVIDER_LABELS = new Map([["filaman", "FilaMan"]]);
 
 function spoolText(spool: { spool_id: number; spool_name: string | null }): string {
   return spool.spool_name ? `${spool.spool_name} (#${spool.spool_id})` : `#${spool.spool_id}`;
@@ -16,6 +14,24 @@ function plannedText(spool: PlannedSpoolRead): string {
   return spool.tool_index === null
     ? spoolText(spool)
     : uiText("printJob.toolSpool", { tool: spool.tool_index, spool: spoolText(spool) });
+}
+
+function reportedSpoolmanNumbers(reported: readonly ReportedSpoolRead[]): string {
+  const numbers = new Set(
+    reported.filter((spool) => spool.provider === SPOOLMAN_PROVIDER).map((spool) => spool.spool_id),
+  );
+  return [...numbers].map((number) => `#${number}`).join(" · ");
+}
+
+export function ReportedSpoolmanHint({ reported }: { reported: readonly ReportedSpoolRead[] }) {
+  useUiLocale();
+  const numbers = reportedSpoolmanNumbers(reported);
+  if (!numbers) return null;
+  return (
+    <p className="wrap-anywhere text-xs text-muted-foreground">
+      {uiText("printJob.unverifiedSpoolmanNumbers")} {numbers}
+    </p>
+  );
 }
 
 /**
@@ -44,15 +60,19 @@ export function PrintJobSpools({
       {providers.map((provider) => (
         <div key={provider} className="flex flex-wrap gap-x-1.5">
           <dt>
-            {uiText("printJob.reportedSpoolsLabel", {
-              provider: PROVIDER_LABELS.get(provider) ?? provider,
-            })}
+            {provider === SPOOLMAN_PROVIDER
+              ? uiText("printJob.unverifiedSpoolmanNumbers")
+              : uiText("printJob.reportedSpoolsLabel", {
+                  provider: PROVIDER_LABELS.get(provider) ?? provider,
+                })}
           </dt>
           <dd className="break-words">
-            {reported
-              .filter((spool) => spool.provider === provider)
-              .map(spoolText)
-              .join(" · ")}
+            {provider === SPOOLMAN_PROVIDER
+              ? reportedSpoolmanNumbers(reported)
+              : reported
+                  .filter((spool) => spool.provider === provider)
+                  .map(spoolText)
+                  .join(" · ")}
           </dd>
         </div>
       ))}

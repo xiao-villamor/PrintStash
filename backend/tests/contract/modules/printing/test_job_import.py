@@ -1,9 +1,8 @@
 """Moonraker history import against the Moonraker + Spoolman emulator.
 
-The integration suite feeds hand-built history entries to the importer. This
-drives the emulator over real HTTP instead: a spool is made active through
-Moonraker's ``spoolman`` component, a print runs to completion, and the
-importer reads the run's ``spool_ids`` report and labels it from Spoolman.
+Activate a spool through Moonraker over HTTP and import the completed run.
+The history payload identifies a provider and a number. Even a reachable
+catalog entry with that number cannot prove which inventory supplied it.
 """
 
 from __future__ import annotations
@@ -80,13 +79,16 @@ def _import(db_session: Session, running: RunningServer) -> PrintJob:
 
 def _reported(
     db_session: Session, job: PrintJob
-) -> list[tuple[str | None, int, str | None]]:
+) -> list[tuple[str | None, int, str | None, int | None]]:
     rows = db_session.exec(
         select(PrintJobSpool)
         .where(PrintJobSpool.print_job_id == job.id)
         .where(PrintJobSpool.role == PrintSpoolRole.REPORTED)
     ).all()
-    return [(row.provider, row.spool_id, row.spool_name) for row in rows]
+    return [
+        (row.provider, row.spool_id, row.spool_name, row.spool_filament_id)
+        for row in rows
+    ]
 
 
 class TestReportedSpools:
@@ -99,10 +101,14 @@ class TestReportedSpools:
         )
         assert chosen.status_code == 200
         _print_to_completion(running.base_url)
+        catalog = httpx.get(f"{running.base_url}/spoolman/api/v1/spool/1")
+        assert catalog.status_code == 200
+        filament = catalog.json()["filament"]
+        assert (filament["id"], filament["name"]) == (1, "Mock PLA Black")
 
         job = _import(db_session, running)
 
-        assert _reported(db_session, job) == [("spoolman", 1, "Mock PLA Black")]
+        assert _reported(db_session, job) == [("spoolman", 1, None, None)]
 
     def test_a_run_without_an_active_spool_reports_none(
         self, db_session: Session, emulator

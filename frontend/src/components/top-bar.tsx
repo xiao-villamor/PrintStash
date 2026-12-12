@@ -48,6 +48,7 @@ function pageTitle(pathname: string): MessageKey | null {
   if (pathname === "/home") return "workshop.home";
   if (pathname.startsWith("/inbox")) return "inbox.title";
   if (pathname.startsWith("/printers")) return "nav.printers";
+  if (pathname === "/materials" || pathname === "/materials/") return "nav.materials";
   if (pathname.startsWith("/profiles")) return "nav.profiles";
   if (pathname.startsWith("/statistics")) return "nav.statistics";
   if (pathname.startsWith("/settings")) return "nav.settings";
