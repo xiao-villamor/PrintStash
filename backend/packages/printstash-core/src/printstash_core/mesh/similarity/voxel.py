@@ -19,6 +19,11 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 
+# Each projected column expands into three 3D points plus barycentric
+# scratch. Bound that allocation independently of the grid resolution.
+_MAX_BATCH_COLUMNS = 16_384
+
+
 def voxelize(
     vertices: NDArray[np.float64],
     faces: NDArray[np.int64],
@@ -69,10 +74,10 @@ def _projection_batches(
 ) -> Iterator[
     tuple[NDArray[np.float64], NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]
 ]:
-    """Group small facets without exceeding 64 full planes of temporary work."""
+    """Group facets by the number of columns in their clipped bounding boxes."""
     import numpy as np
 
-    capacity = 64 * resolution**2
+    capacity = max(_MAX_BATCH_COLUMNS, resolution**2)
     for start in range(0, len(triangles), 4096):
         check_deadline(deadline)
         tri = triangles[start : start + 4096, :, axes]
@@ -99,6 +104,41 @@ def _projection_batches(
             first = last
 
 
+def _intersections(
+    tri: NDArray[np.float64],
+    low: NDArray[np.int64],
+    sizes: NDArray[np.int64],
+    counts: NDArray[np.int64],
+    resolution: int,
+) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+    """Retain only crossings between batches, releasing projection scratch."""
+    import numpy as np
+
+    owners = np.repeat(np.arange(len(tri)), counts)
+    local = np.arange(int(counts.sum())) - np.repeat(np.cumsum(counts) - counts, counts)
+    # Empty projected faces generate no owners and cannot divide by zero.
+    xy = low[owners] + np.column_stack(
+        (local % sizes[owners, 0], local // sizes[owners, 0])
+    )
+    a, b, c = tri[owners, 0], tri[owners, 1], tri[owners, 2]
+    x, y = xy[:, 0] + 0.5, xy[:, 1] + 0.5
+    denominator = (b[:, 1] - c[:, 1]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (
+        a[:, 1] - c[:, 1]
+    )
+    valid = np.abs(denominator) > 1e-12
+    safe = np.where(valid, denominator, 1)
+    u = (
+        (b[:, 1] - c[:, 1]) * (x - c[:, 0]) + (c[:, 0] - b[:, 0]) * (y - c[:, 1])
+    ) / safe
+    v = (
+        (c[:, 1] - a[:, 1]) * (x - c[:, 0]) + (a[:, 0] - c[:, 0]) * (y - c[:, 1])
+    ) / safe
+    inside = valid & (u >= -1e-10) & (v >= -1e-10) & (u + v <= 1 + 1e-10)
+    z = (u * a[:, 2] + v * b[:, 2] + (1 - u - v) * c[:, 2])[inside]
+    ids = (xy[:, 0] * resolution + xy[:, 1])[inside]
+    return ids, z
+
+
 def _project(
     triangles: NDArray[np.float64],
     *,
@@ -116,30 +156,7 @@ def _project(
     for tri, low, sizes, counts in _projection_batches(
         triangles, axes, resolution, deadline
     ):
-        owners = np.repeat(np.arange(len(tri)), counts)
-        local = np.arange(int(counts.sum())) - np.repeat(
-            np.cumsum(counts) - counts, counts
-        )
-        # Empty projected faces generate no owners and cannot divide by zero.
-        xy = low[owners] + np.column_stack(
-            (local % sizes[owners, 0], local // sizes[owners, 0])
-        )
-        a, b, c = tri[owners, 0], tri[owners, 1], tri[owners, 2]
-        x, y = xy[:, 0] + 0.5, xy[:, 1] + 0.5
-        denominator = (b[:, 1] - c[:, 1]) * (a[:, 0] - c[:, 0]) + (
-            c[:, 0] - b[:, 0]
-        ) * (a[:, 1] - c[:, 1])
-        valid = np.abs(denominator) > 1e-12
-        safe = np.where(valid, denominator, 1)
-        u = (
-            (b[:, 1] - c[:, 1]) * (x - c[:, 0]) + (c[:, 0] - b[:, 0]) * (y - c[:, 1])
-        ) / safe
-        v = (
-            (c[:, 1] - a[:, 1]) * (x - c[:, 0]) + (a[:, 0] - c[:, 0]) * (y - c[:, 1])
-        ) / safe
-        inside = valid & (u >= -1e-10) & (v >= -1e-10) & (u + v <= 1 + 1e-10)
-        z = (u * a[:, 2] + v * b[:, 2] + (1 - u - v) * c[:, 2])[inside]
-        ids = (xy[:, 0] * resolution + xy[:, 1])[inside]
+        ids, z = _intersections(tri, low, sizes, counts, resolution)
         total += len(z)
         if total > 2_000_000:
             raise GeometryError("voxel_resource_limit")
@@ -148,6 +165,7 @@ def _project(
     grid = np.zeros((resolution * resolution, resolution), dtype=np.bool_)
     if total:
         ids, z = np.concatenate(columns), np.concatenate(depths)
+        del columns, depths
         order = np.lexsort((z, ids))
         ids, z = ids[order], z[order]
         unique = np.r_[True, (np.diff(ids) != 0) | (np.abs(np.diff(z)) > 1e-7)]

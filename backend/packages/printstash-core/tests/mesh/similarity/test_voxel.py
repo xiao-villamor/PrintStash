@@ -6,10 +6,21 @@ import numpy as np
 import pytest
 
 from printstash_core.mesh.similarity.fingerprint import GeometryError
-from printstash_core.mesh.similarity.voxel import voxelize
+from printstash_core.mesh.similarity.voxel import _projection_batches, voxelize
 
 
 class TestVoxelize:
+    def test_bounds_column_work_for_broad_facets(self):
+        triangles = np.tile([[0.0, 0, 0], [64, 0, 1], [0, 64, 1]], (65, 1, 1))
+
+        work = [
+            int(counts.sum())
+            for _, _, _, counts in _projection_batches(triangles, [0, 1, 2], 64, None)
+        ]
+
+        assert sum(work) == 65 * 64**2
+        assert max(work) <= 16_384
+
     def test_stops_after_verification_deadline(self, cube):
         with pytest.raises(GeometryError, match="verification_time_limit"):
             voxelize(*cube, half_width=2, deadline=0.0)
