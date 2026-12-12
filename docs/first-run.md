@@ -73,6 +73,28 @@ and resume it from Settings or an empty library. Printer connection and backups
 are optional next steps. Passwords stay in memory; only non-sensitive preferences
 and guide progress are saved in the browser.
 
+## Choose where to start
+
+PrintStash opens the **Library** by default. To start with a short workshop
+summary, choose **Settings → Appearance → On startup → Home**. This choice
+belongs to your account in this browser. You can change it back at any time.
+Direct links still open their destination.
+
+On a shared browser, PrintStash remembers the Library tab and collection
+separately for each account. After upgrading, open your preferred collection
+and tab once. Earlier versions saved these choices without an account name.
+
+Open **Home** in the navigation rail to review a paused print, a bed waiting
+for release, a queue problem, or an import that needs a decision. Select a row
+to inspect it. You decide what to do on the destination page. Opening Home
+never starts or resumes a print.
+
+**In progress** shows the progress and finish time when the printer reports
+them. The next assigned job can still be waiting for material or an operator.
+**Continue** leads with your last accessible collection and recently updated
+Models when you have no visible printers. Use **Library** in the rail to
+browse the full collection.
+
 ## Share your collections
 
 Open **Settings → Access → Collection access** and choose a user and a role.

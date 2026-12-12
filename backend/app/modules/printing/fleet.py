@@ -627,11 +627,13 @@ def enqueue_job(
     key = fingerprint = None
     if request_id is not None:
         key = sha256(f"{current_user.id}:{request_id}".encode()).hexdigest()
-        fingerprint = sha256(
-            payload.model_dump_json(
-                exclude={"feed_assignment"} if not payload.feed_assignment else None
-            ).encode()
-        ).hexdigest()
+        # Preserve fingerprints written by clients that supplied no target.
+        omit = set()
+        if not payload.feed_assignment:
+            omit.add("feed_assignment")
+        if payload.spool_selection_target is None:
+            omit.add("spool_selection_target")
+        fingerprint = sha256(payload.model_dump_json(exclude=omit).encode()).hexdigest()
         existing = _queued_request(session, key, fingerprint)
         if existing is not None:
             return existing
@@ -673,6 +675,13 @@ def enqueue_job(
             live(PrintJob),
         )
     ).all()
+    selection = (
+        print_spools.verify_selection_target(
+            session, current_user, payload.spool_selection_target
+        )
+        if plan
+        else None
+    )
     job = PrintJob(
         printer_id=printer.id if printer else None,
         printer_name=printer.name if printer else None,
@@ -714,7 +723,7 @@ def enqueue_job(
     session.add(job)
     try:
         session.flush()
-        print_spools.stage_plan(session, job, plan)
+        print_spools.stage_plan(session, job, plan, selection_target=selection)
         if payload.feed_assignment:
             assert current_user.id is not None
             feed_assignments.replace(
@@ -749,6 +758,13 @@ def create_batch(
     plate_index = selected_plate(artifact, payload.plate_index)
     requested_plan = print_spools.plan_from_legacy(
         payload.spool_id, payload.spool_name, payload.spool_filament_id
+    )
+    selection = (
+        print_spools.verify_selection_target(
+            session, current_user, payload.spool_selection_target
+        )
+        if payload.strategy is RoutingStrategy.MANUAL and requested_plan
+        else None
     )
     now = utcnow()
     batch = PrintBatch(
@@ -849,7 +865,7 @@ def create_batch(
         )
         session.add(job)
         session.flush()
-        print_spools.stage_plan(session, job, plan)
+        print_spools.stage_plan(session, job, plan, selection_target=selection)
         if payload.feed_assignment:
             assert current_user.id is not None
             feed_assignments.replace(
@@ -927,6 +943,20 @@ def _visible_jobs(
     return assigned
 
 
+def queue_order():
+    """Fleet display order within the assigned queue and ordinary list."""
+    return (
+        case(
+            (col(PrintJob.priority) == JobPriority.RUSH, 0),
+            (col(PrintJob.priority) == JobPriority.NORMAL, 1),
+            else_=2,
+        ),
+        col(PrintJob.queue_position),
+        col(PrintJob.created_at),
+        col(PrintJob.id),
+    )
+
+
 def list_queue_page(
     session: Session,
     *,
@@ -946,16 +976,7 @@ def list_queue_page(
         session.exec(
             select(PrintJob)
             .where(ACTIVE_PRINT_STATE_PREDICATE, live(PrintJob), visibility)
-            .order_by(
-                case(
-                    (PrintJob.priority == JobPriority.RUSH, 0),
-                    (PrintJob.priority == JobPriority.NORMAL, 1),
-                    else_=2,
-                ),
-                PrintJob.queue_position,
-                PrintJob.created_at,
-                PrintJob.id,
-            )
+            .order_by(*queue_order())
         ).all()
     )
     terminal = list(
@@ -1224,6 +1245,8 @@ def retry_queue_job(session: Session, job_id: int, current_user: User) -> PrintJ
     job.production_rates = None
     job.production_cost = None
     job.dispatch_claimed_at = None
+    job.start_requested_at = None
+    job.start_confirmed_at = None
     job.updated_by = current_user.id
     job.updated_at = utcnow()
     session.add(job)

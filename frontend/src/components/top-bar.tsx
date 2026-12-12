@@ -4,7 +4,7 @@ import { SETTINGS_SECTION_LABELS, settingsSection } from "@/lib/settings-section
 import { requestUpload } from "@/lib/upload-requests";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import { useRouter, usePathname, useSearchParams } from "@/lib/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@/lib/link";
@@ -26,7 +26,7 @@ import { LibraryBackLink } from "@/features/library/navigation";
 import { uiText } from "@/lib/locale";
 import { displayModelName } from "@/lib/display-name";
 import { userMessage } from "@/lib/errors";
-import { lastVaultHref } from "@/lib/last-collection";
+import { useWorkshopLibraryReturn } from "@/features/workshop-home/library-navigation";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { TaskList } from "@/components/task-list";
 import { subscribeArchiveReviewRequests } from "@/lib/archive-review-events";
@@ -45,6 +45,7 @@ import {
 
 function pageTitle(pathname: string): MessageKey | null {
   if (pathname === "/") return "nav.vault";
+  if (pathname === "/home") return "workshop.home";
   if (pathname.startsWith("/inbox")) return "inbox.title";
   if (pathname.startsWith("/printers")) return "nav.printers";
   if (pathname.startsWith("/profiles")) return "nav.profiles";
@@ -58,14 +59,6 @@ function pageTitle(pathname: string): MessageKey | null {
   if (pathname.startsWith("/builds")) return "build.history";
   if (pathname.startsWith("/models/")) return "nav.model";
   return null;
-}
-
-// `lastVaultHref` reads the remembered collection out of localStorage — an
-// external store. Same-tab writes are picked up on the next render (a route
-// change re-renders the bar); the `storage` event covers other tabs.
-function subscribeLastVaultHref(onStoreChange: () => void): () => void {
-  window.addEventListener("storage", onStoreChange);
-  return () => window.removeEventListener("storage", onStoreChange);
 }
 
 export function TopBar() {
@@ -140,15 +133,15 @@ export function TopBar() {
   // Library already owns this exact probe. Off-library the header keeps one
   // observer active so members do not get an upload action without edit access.
   const writableProbe = useCollectionSearch("", "edit", {
-    enabled: !!user && !user.is_superuser && pathname !== "/",
+    enabled: !!user && !user.is_superuser && pathname !== "/" && pathname !== "/home",
   });
   const canUpload =
     !!user &&
     (user.is_superuser ||
       (!writableProbe.isError && (writableProbe.data?.pages[0]?.items.length ?? 0) > 0));
-  const activityEnabled = startup.canLoad("activity");
   const [tasks, setTasks] = useState<TaskItem[]>(() => listTasks());
   const [tasksOpen, setTasksOpen] = useState(false);
+  const activityEnabled = (pathname !== "/home" || tasksOpen) && startup.canLoad("activity");
   const activeTaskCount = tasks.filter(
     (task) => task.status === "pending" || task.status === "running" || needsArchiveReview(task),
   ).length;
@@ -168,7 +161,7 @@ export function TopBar() {
     return () => window.removeEventListener("printstash:library-inspector-state", update);
   }, []);
   // Restore the last collection when returning to the Library from another section.
-  const homeHref = useSyncExternalStore(subscribeLastVaultHref, lastVaultHref);
+  const homeHref = useWorkshopLibraryReturn();
   const modelBackHref = record?.collection
     ? `/?c=${encodeURIComponent(record.collection)}`
     : record
@@ -327,7 +320,7 @@ export function TopBar() {
 
       {/* Right Actions & Profile */}
       <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-        {!desktop && pathname !== "/search" && (
+        {!desktop && pathname !== "/search" && pathname !== "/home" && (
           <Button
             variant="ghost"
             size="icon"
@@ -339,7 +332,7 @@ export function TopBar() {
           </Button>
         )}
         {/* The Library keeps Upload beside its other creation actions. */}
-        {pathname !== "/" && (
+        {pathname !== "/" && pathname !== "/home" && (
           <Button
             type="button"
             size="sm"

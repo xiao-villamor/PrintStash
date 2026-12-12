@@ -37,6 +37,7 @@ describe("router", () => {
 
   it.each([
     { path: "/", route: "/_app/" },
+    { path: "/home", route: "/_app/home" },
     { path: "/search", route: "/_app/search" },
     { path: "/models/42", route: "/_app/models/$id" },
     { path: "/library/similar", route: "/_app/library/similar" },

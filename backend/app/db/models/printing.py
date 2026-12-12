@@ -28,6 +28,7 @@ from app.db.enum_columns import EnumText, enum_check
 from .base import SQLModel
 from .library import LibraryRevision
 from .types import (
+    DISPATCH_OUTCOME_UNKNOWN,
     CompatibilityPolicy,
     DispatchResolution,
     FailureCategory,
@@ -375,6 +376,11 @@ LIVE_FAILURE_PREDICATE = text(
     f"{FAILED_PRINT_STATE_PREDICATE.text} AND deleted_at IS NULL "
     "AND dedupe_absorbed_at IS NULL"
 )
+# Keep the error as a predicate: the Home poll needs unknown dispatches,
+# while the full failure index serves the separate Fleet count.
+LIVE_UNKNOWN_DISPATCH_PREDICATE = text(
+    f"{LIVE_FAILURE_PREDICATE.text} AND error = '{DISPATCH_OUTCOME_UNKNOWN}'"
+)
 
 
 class PrintJob(SQLModel, table=True):
@@ -440,6 +446,15 @@ class PrintJob(SQLModel, table=True):
             "printer_id",
             sqlite_where=LIVE_FAILURE_PREDICATE,
             postgresql_where=LIVE_FAILURE_PREDICATE,
+        ),
+        Index(
+            "ix_print_jobs_live_unknown_dispatch",
+            "state",
+            "deleted_at",
+            "dedupe_absorbed_at",
+            "id",
+            sqlite_where=LIVE_UNKNOWN_DISPATCH_PREDICATE,
+            postgresql_where=LIVE_UNKNOWN_DISPATCH_PREDICATE,
         ),
         UniqueConstraint("batch_id", "copy_index", name="uq_print_jobs_batch_copy"),
         Index("uq_print_jobs_enqueue_request_key", "enqueue_request_key", unique=True),
@@ -513,6 +528,9 @@ class PrintJob(SQLModel, table=True):
         default=None, sa_column=Column(EnumText(FeedHoldReason), nullable=True)
     )
     dispatch_claimed_at: Optional[NaiveDatetime] = Field(default=None, index=True)
+    # Durable command boundary survives lease release and worker reconnects.
+    start_requested_at: NaiveDatetime | None = None
+    start_confirmed_at: NaiveDatetime | None = None
     dispatch_attempts: int = Field(
         default=0, sa_column=Column(Integer, nullable=False, server_default="0")
     )
@@ -588,6 +606,9 @@ class PrintJob(SQLModel, table=True):
     # cached label keeps history readable if the spool is later renamed/archived
     # in Spoolman. On measured completion, this spool is decremented by
     # filament_used_g (when Spoolman write-back is enabled).
+    # Verified inventory generation captured with the plan. Historical and
+    # automatically inferred numeric IDs can remain useful without one.
+    spool_selection_target: str | None = Field(default=None, max_length=70)
     spool_id: Optional[int] = Field(default=None, index=True)
     spool_name: Optional[str] = Field(default=None, max_length=256)
     # The Spoolman filament (type) the selected spool belongs to. Lets a print

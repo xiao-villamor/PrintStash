@@ -9,7 +9,7 @@ import {
 } from "@/lib/collections-pane-context";
 import { useAuth } from "@/lib/auth-context";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { lastVaultHref } from "@/lib/last-collection";
+import { useLastVaultHref } from "@/lib/last-collection";
 import { readLibraryLocation } from "@/features/library/url";
 import { readLibraryFilters } from "@/features/library/filters";
 import { collectionIdentity, treeModelFolderHref } from "@/features/library/collection-navigation";
@@ -70,6 +70,7 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
   const [preference, setPreference] = useState(() => storedPreference(storageKey));
   const [host, attach] = useState<HTMLDivElement | null>(null);
   const [breadcrumbHost, attachBreadcrumbs] = useState<HTMLDivElement | null>(null);
+  const home = pathname === "/home";
   const settings = pathname === "/settings" && searchParams.get("section") !== "trash";
   const routeScope = `${pathname}:${settings}`;
   const [requestedMode, setRequestedMode] = useState<{
@@ -90,7 +91,8 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
       : pathname === "/search"
         ? "search"
         : "collections";
-  const open = (!settings || requestedMode?.scope === routeScope) && (preference ?? true);
+  const requestedHere = requestedMode?.scope === routeScope;
+  const open = home ? requestedHere : (!settings || requestedHere) && (preference ?? true);
   useEffect(() => {
     if (preference === null) return;
     try {
@@ -109,16 +111,24 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
       width,
       setWidth,
       toggle: () => {
+        if (home) {
+          setRequestedMode(open ? null : { scope: routeScope, mode: "collections" });
+          return;
+        }
         if (!open && settings && requestedMode?.scope !== routeScope)
           setRequestedMode({ scope: routeScope, mode: "collections" });
         setPreference(!open);
       },
       mode,
       showCollections: () => {
-        setPreference(true);
+        if (!home) setPreference(true);
         setRequestedMode({ scope: routeScope, mode: "collections" });
       },
       showSearch: () => {
+        if (home) {
+          router.push("/search");
+          return;
+        }
         setPreference(true);
         setRequestedMode({ scope: routeScope, mode: "search" });
         // Opening the tool keeps the displayed Library: the current collection
@@ -129,18 +139,19 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
         router.push(`/?${next}`);
       },
       showPending: () => {
-        setPreference(true);
+        if (!home) setPreference(true);
         setRequestedMode({ scope: routeScope, mode: "pending" });
       },
       dismissTool: () => setRequestedMode(null),
       showSavedViews: () => {
-        setPreference(true);
+        if (!home) setPreference(true);
         setRequestedMode({ scope: routeScope, mode: "views" });
       },
     }),
     [
       host,
       breadcrumbHost,
+      home,
       open,
       mode,
       routeScope,
@@ -182,10 +193,11 @@ export function LibraryBreadcrumbs({ children }: { children: ReactNode }) {
   return pane.breadcrumbHost ? createPortal(children, pane.breadcrumbHost) : null;
 }
 
-function NavigationCollections() {
+function NavigationCollections({ fromRoot }: { fromRoot: boolean }) {
   const { user } = useAuth();
   const router = useRouter();
-  const source = new URL(lastVaultHref(), window.location.origin);
+  const lastVaultHref = useLastVaultHref();
+  const source = new URL(fromRoot ? "/" : lastVaultHref, window.location.origin);
   const location = readLibraryLocation(source.searchParams);
   const parsed = readLibraryFilters(source.searchParams, location, user?.is_superuser === true);
   const { filters, baseFilters, params } = parsed;
@@ -275,7 +287,9 @@ export function CollectionsPaneHost() {
             ref={attach}
             className={`flex h-full w-full min-h-0 ${mode !== "collections" ? "hidden" : ""}`}
           >
-            {pathname !== "/" && mode === "collections" ? <NavigationCollections /> : null}
+            {pathname !== "/" && mode === "collections" && (pathname !== "/home" || open) ? (
+              <NavigationCollections fromRoot={pathname === "/home"} />
+            ) : null}
           </div>
           {mode === "search" ? <SearchSidebar /> : null}
           {mode === "pending" ? <PendingSidebar /> : null}

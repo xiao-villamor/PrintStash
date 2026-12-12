@@ -15,9 +15,15 @@ export interface AuthApi {
   getMe: typeof getMe;
 }
 
+export type ExternalSessionCheck =
+  | { phase: "checking" }
+  | { phase: "unavailable"; retry: () => void };
+
 export interface AuthState {
   user: StoredUser | null;
   loading: boolean;
+  verified?: boolean;
+  externalSessionCheck?: ExternalSessionCheck;
   login: (
     username: string,
     password: string,

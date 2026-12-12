@@ -1050,10 +1050,7 @@ def set_spoolman_enabled(
 
 
 def spoolman_write_enabled(session: Session) -> bool:
-    """Whether measured consumption is written back to Spoolman. Off by default;
-    the write path additionally skips the decrement at runtime when Moonraker's
-    native hook is already counting the active spool (unless write-force is set —
-    see ``spoolman_write_force``)."""
+    """Whether PrintStash may claim usage with confirmed ownership."""
     config = session.get(SystemConfig, 1)
     return False if config is None else bool(config.spoolman_write_enabled)
 
@@ -1074,9 +1071,7 @@ def set_spoolman_write_enabled(
 
 
 def spoolman_write_force(session: Session) -> bool:
-    """Whether to write consumption back even when Spoolman reports an active
-    spool (Moonraker's native hook). Off by default so the double-count guard
-    holds for users who never open the Spoolman settings card."""
+    """Read the legacy setting retained for historical compatibility."""
     config = session.get(SystemConfig, 1)
     return False if config is None else bool(config.spoolman_write_force)
 
@@ -1120,7 +1115,11 @@ def set_spoolman_config(
     if base_url is not _UNSET:
         config.spoolman_base_url = (base_url or "").strip().rstrip("/") or None
     if api_key is not _UNSET:
-        config.spoolman_api_key = api_key or None
+        key = api_key or None
+        # The encrypted column intentionally uses randomized ciphertext. Keep
+        # its current stored value when the actual credential has not changed.
+        if key != config.spoolman_api_key:
+            config.spoolman_api_key = key
     config.updated_at = utcnow()
     session.add(config)
     if commit:

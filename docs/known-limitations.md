@@ -429,6 +429,9 @@ for published builds. Anything marked beta here remains beta.
 - Bambu AMS state depends on the fields exposed by the installed firmware.
   Moonraker's active Spoolman spool is tracked configuration, not physical
   detection. Other providers require manual feed state.
+- Automatic Spoolman write-back needs a live, identified Moonraker run.
+  Reconnects, incomplete controller information or a lost response may require
+  [manual reconciliation](provider-support.md#review-a-consumption-record).
 - Color differences are advisory. PrintStash does not slice files, purchase
   material, or account for consumption across multiple spools in one print.
 - A multi-material G-code needs a distinct loaded feed per material it uses.

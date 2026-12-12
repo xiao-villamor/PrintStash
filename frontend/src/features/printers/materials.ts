@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getPrinterMaterialState, updatePrinterManualMaterialState } from "@/lib/api/printers";
+import { inspectSpoolmanOwnership } from "@/lib/api/spoolman";
 import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion, withSessionRequest } from "@/lib/session-transport";
 import type { ManualMaterialStateUpdate, PrinterMaterialStateRead } from "@/types";
@@ -76,4 +77,17 @@ export function useMachineSetup(printerId: number, enabled: boolean) {
     (tool) => !tool.stale && tool.nozzle_diameter_mm !== null,
   )?.nozzle_diameter_mm;
   return { nozzle, slots: data?.slots ?? [], isPending, isError };
+}
+
+export function useSpoolmanOwnership(printerId: number, session: number) {
+  return useQuery({
+    queryKey: ["printers", printerId, "spoolman-ownership", session],
+    queryFn: async ({ signal }) => {
+      const observation = await inspectSpoolmanOwnership(printerId, { signal });
+      if (observation.printer_id !== printerId) throw new Error("Unexpected ownership response");
+      return observation;
+    },
+    enabled: false,
+    retry: false,
+  });
 }

@@ -191,13 +191,28 @@ describe("SidebarNav", () => {
     });
 
     it("returns the brand link to the remembered collection", () => {
-      localStorage.setItem("printstash.last.collection", "Calibration/Boats");
-      renderNav({ at: "/settings" });
+      localStorage.setItem("printstash.last.collection.1", "Calibration/Boats");
+      renderNav({ at: "/settings", auth: adminSession({ verified: true }) });
 
       expect(screen.getByRole("link", { name: "PrintStash" })).toHaveAttribute(
         "href",
         "/?c=Calibration%2FBoats",
       );
+    });
+
+    it("does not expose another account's saved collection or an unowned legacy hint", () => {
+      localStorage.setItem("printstash.last.collection.1", "Calibration/Boats");
+      localStorage.setItem("printstash.last.collection", "Old private folder");
+      renderNav({ at: "/settings", auth: memberSession({ verified: true }) });
+
+      expect(screen.getByRole("link", { name: "PrintStash" })).toHaveAttribute("href", "/");
+    });
+
+    it("does not expose a stored path for an unverified account", () => {
+      localStorage.setItem("printstash.last.collection.1", "Calibration/Boats");
+      renderNav({ at: "/settings", auth: adminSession({ verified: false }) });
+
+      expect(screen.getByRole("link", { name: "PrintStash" })).toHaveAttribute("href", "/");
     });
 
     it("returns focus to the account button after Escape", async () => {

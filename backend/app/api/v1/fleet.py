@@ -11,6 +11,8 @@ from app.bootstrap.dependencies import get_hub
 from app.core.security import (
     McpPrinterOperation,
     allow_mcp_printer_operation,
+    get_token_payload,
+    is_library_credential,
     require_user,
 )
 from app.db.models import (
@@ -32,6 +34,7 @@ from app.modules.identity import printer_rbac, rbac
 from app.modules.printing import (
     feed_assignments,
     fleet,
+    fleet_overview,
     materials,
     print_options,
     print_spools,
@@ -44,6 +47,7 @@ from app.schemas.fleet import (
     ActiveJobResolution,
     BatchCreate,
     DispatchOutcomeResolution,
+    FleetOverviewRead,
     FleetSummary,
     MaintenanceLogCreate,
     MaintenanceLogRead,
@@ -101,6 +105,17 @@ def _job_item(
                 else None
             ),
         ),
+    )
+
+
+@router.get("/overview", response_model=FleetOverviewRead)
+def get_fleet_overview(
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+    hub: PrinterHub = Depends(get_hub),
+) -> FleetOverviewRead:
+    return fleet_overview.read_overview(
+        session, current_user, hub.live_print_observations.copy()
     )
 
 
@@ -194,9 +209,13 @@ def queue_advice(
 def get_queue(
     history_limit: int = Query(default=20, ge=0, le=100),
     history_offset: int = Query(default=0, ge=0),
+    focus_job_id: int | None = Query(default=None, gt=0, le=2**31 - 1),
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> list[PrintJobRead]:
+    if focus_job_id is not None:
+        job = fleet_overview.focused_job(session, current_user, focus_job_id)
+        return [] if job is None else [_print_job_read(session, job)]
     visible_ids = printer_rbac.accessible_printer_ids(session, current_user)
     rows = fleet.list_queue_page(
         session,
@@ -232,6 +251,7 @@ async def create_queue_job(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
     request_id: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
+    authorization: dict | None = Depends(get_token_payload),
 ) -> PrintJobRead:
     if not current_user.is_superuser:
         if payload.strategy != RoutingStrategy.MANUAL or payload.printer_id is None:
@@ -250,6 +270,10 @@ async def create_queue_job(
             rbac.require_model_collection_role(
                 session, current_user, model.collection_id, CollectionRole.EDIT
             )
+    if payload.spool_selection_target is not None and is_library_credential(
+        authorization
+    ):
+        payload = payload.model_copy(update={"spool_selection_target": None})
     try:
         job = fleet.enqueue_job(session, payload, current_user, request_id=request_id)
     except fleet.FleetError as exc:
@@ -382,11 +406,17 @@ def get_job_spools(
     job_id: int,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    authorization: dict | None = Depends(get_token_payload),
 ) -> PrintJobSpoolsRead:
     """The previous selection a repeat of this attempt starts from."""
-    _require_queue_job_role(session, current_user, job_id, PrinterRole.VIEW)
+    job = _require_queue_job_role(session, current_user, job_id, PrinterRole.VIEW)
     spools = print_spools.spools_for_jobs(session, [job_id])
-    return PrintJobSpoolsRead.of(spools.get(job_id, print_spools.EMPTY))
+    return PrintJobSpoolsRead.of(
+        spools.get(job_id, print_spools.EMPTY),
+        selection_target=job.spool_selection_target
+        if current_user.is_superuser and not is_library_credential(authorization)
+        else None,
+    )
 
 
 @router.patch("/queue/{job_id}", response_model=PrintJobRead)

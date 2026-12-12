@@ -37,6 +37,12 @@ account deletion across reloads, and the API key receipt.
 
 `print-spools.spec.ts` prints a revision on the Moonraker emulator with a Spoolman spool active, imports the run, checks the reported spool in Model Activity, and queues a repeat whose confirmed spool plan is stored on a new attempt.
 
+`spoolman-consumption.spec.ts` starts a dedicated loopback emulator on an
+OS-assigned port. It applies the deduction once and drops the success
+acknowledgement. The test checks the balance before and after the operator
+reconciles the record, reloads Settings, and verifies that a printer grant
+alone cannot expose vault administration controls.
+
 `settings.spec.ts` verifies that shortening printer telemetry retention requires confirmation and that the confirmed policy survives reload.
 
 `batch.spec.ts` reveals a Model checkbox on hover before starting selection and applying real tags, deletes and moves, including undo and viewer permission checks.
@@ -281,6 +287,9 @@ AI Search settings: the Settings browser flow waits for loaded AI data, visits g
 `provenance.spec.ts` imports an actual browser capture, edits its Source metadata,
 creates a competing conditional edit, and verifies that the retained draft is
 persisted only after reviewing the current source version and explicitly retrying.
+
+`workshop-home.spec.ts` exercises the per-account startup choice, direct Library
+links, keyboard navigation to an emulated printer and visibility across sign-ins.
 
 `library-navigation.spec.ts` returns from real Model detail to a paginated Library,
 checking entry identity and scroll geometry in desktop grid and mobile list layouts,

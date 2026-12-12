@@ -2,9 +2,9 @@
  * Repeating a print with the spool it used, through the real backend.
  *
  * The Moonraker emulator reports the active Spoolman spool in its print
- * history, the import records it on the attempt, Activity shows it, and Queue
- * again offers it. Only the confirmed submit creates a new attempt, and the
- * earlier attempt keeps what the printer reported.
+ * history and Activity shows what was recorded. Queue again suggests that
+ * spool for an explicit current inventory pick. The new attempt stores the
+ * verified plan and the prior attempt keeps the historical report.
  */
 import type { PrinterRead, PrintJobRead, PrintJobSpoolsRead, SpoolmanStatus } from "@/types";
 import { expect, test } from "./helpers";
@@ -140,14 +140,19 @@ test.describe("print spools", () => {
       await attempt.getByRole("button", { name: "Queue again" }).click();
       const dialog = page.getByRole("dialog");
       const spools = dialog.getByRole("group", { name: "Spools" });
-      await expect(spools.getByRole("button", { name: /^Spool/ })).toContainText(SPOOL_NAME);
+      const spoolChoice = spools.getByRole("button", { name: /^Spool/ });
+      await expect(spoolChoice).toContainText("No spool");
       await expect(
-        spools.getByText("Suggested from the spool the printer reported last time."),
+        spools.getByText(
+          `Last reported spool: ${SPOOL_NAME}. Choose a spool from the current inventory to use it.`,
+        ),
       ).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("queue-again-spools.png") });
 
       // Opening the dialog alone records nothing.
       expect(await jobIds()).toEqual(beforeDialog);
+      await spoolChoice.click();
+      await page.getByRole("option", { name: new RegExp(SPOOL_NAME) }).click();
 
       const queued = page.waitForResponse(
         (response) =>
@@ -162,6 +167,7 @@ test.describe("print spools", () => {
       // ── The repeat is a new attempt with the confirmed plan ──
       expect(beforeDialog).not.toContain(repeat.id);
       expect(await spoolsOf(repeat.id)).toMatchObject({
+        selection_target: expect.stringMatching(/^spoolman-target-/),
         planned: [
           { tool_index: null, spool_id: SPOOL_ID, spool_name: expect.stringContaining(SPOOL_NAME) },
         ],

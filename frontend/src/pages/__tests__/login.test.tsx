@@ -26,11 +26,15 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import LoginPage from "@/pages/login";
-import { Outlet } from "@tanstack/react-router";
+import { Outlet, useLocation } from "@tanstack/react-router";
 import { Link } from "@/lib/link";
 import { adminSession, json, renderApp, type RenderAppOptions } from "@/test-support/render";
-import type { AuthState } from "@/lib/auth-context";
-import type { AuthProvidersRead } from "@/types";
+import { AppShell } from "@/components/app-shell";
+import { RouteOutlet } from "@/lib/route-outlet";
+import { AuthProvider } from "@/lib/auth-provider";
+import type { AuthApi, AuthState } from "@/lib/auth-context";
+import { ApiError } from "@/lib/errors";
+import type { AuthProvidersRead, UserRead } from "@/types";
 
 const NO_SSO: AuthProvidersRead = { oidc_enabled: false, oidc_display_name: "" };
 const WITH_SSO: AuthProvidersRead = { oidc_enabled: true, oidc_display_name: "Authentik" };
@@ -422,6 +426,107 @@ describe("Login entry lifetime", () => {
     expect(screen.getByText("Another entry")).toBeVisible();
     expect(screen.queryByText("Private destination")).not.toBeInTheDocument();
   });
+
+  it("retires the history hint after the login form captures it", async () => {
+    const user = userEvent.setup();
+    function LoginWithLocation() {
+      const returnHref = useLocation({ select: ({ state }) => state.signInReturn });
+      return (
+        <>
+          <output>{returnHref ?? "No pending return"}</output>
+          <LoginPage />
+        </>
+      );
+    }
+    renderApp(
+      <>
+        <Link href="/login" state={{ signInReturn: "/models/42?return=%2F%3Fsort%3Ddate-desc" }}>
+          Open sign-in
+        </Link>
+        <Outlet />
+      </>,
+      {
+        at: "/leave",
+        routerRoutes: [
+          { path: "/login", element: <LoginWithLocation /> },
+          { path: "/leave", element: <p>Another entry</p> },
+        ],
+        auth: signedOut(),
+        routes: { "GET /api/v1/auth/providers": json(NO_SSO) },
+      },
+    );
+    await user.click(screen.getByRole("link", { name: "Open sign-in" }));
+    expect(await screen.findByText("No pending return")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeVisible();
+  });
+
+  it.each(["verification", "verification retry"] as const)(
+    "resumes the captured model after cross-tab %s",
+    async (flow) => {
+      const account: UserRead = {
+        id: 8,
+        username: "maker",
+        email: null,
+        is_superuser: false,
+        is_active: true,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      };
+      const verified = Promise.withResolvers<UserRead>();
+      const getMe = vi.fn<AuthApi["getMe"]>(() => verified.promise);
+      if (flow === "verification retry") {
+        getMe.mockRejectedValueOnce(new ApiError(503, "unavailable", "unavailable"));
+      }
+      const api: AuthApi = {
+        getMe,
+        login: vi.fn<AuthApi["login"]>(),
+        logout: vi.fn<AuthApi["logout"]>(),
+      };
+
+      function EntryApp() {
+        const { pathname, state } = useLocation();
+        return (
+          <AuthProvider api={api} boundary={pathname === "/login" ? "entry" : "private"}>
+            <AppShell>
+              {pathname === "/login" && (
+                <output>{state.signInReturn ?? "No pending return"}</output>
+              )}
+              <RouteOutlet />
+            </AppShell>
+          </AuthProvider>
+        );
+      }
+
+      renderApp(<EntryApp />, {
+        at: "/models/5",
+        routerRoutes: [
+          { path: "/login", element: <LoginPage /> },
+          { path: "/models/5", element: <p>Model 5 opened</p> },
+          { path: "/", element: <p>Library opened</p> },
+        ],
+        auth: signedOut(),
+        routes: { "GET /api/v1/auth/providers": json(NO_SSO) },
+      });
+
+      await screen.findByText("Welcome back");
+      expect(await screen.findByText("No pending return")).toBeVisible();
+      act(() => {
+        localStorage.setItem("printstash.user", JSON.stringify(account));
+        window.dispatchEvent(new StorageEvent("storage", { key: "printstash.user" }));
+      });
+
+      if (flow === "verification retry") {
+        await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+      }
+      await waitFor(() =>
+        expect(getMe).toHaveBeenCalledTimes(flow === "verification retry" ? 2 : 1),
+      );
+      await act(async () => verified.resolve(account));
+
+      expect(await screen.findByText("Model 5 opened")).toBeVisible();
+      expect(screen.queryByText("Library opened")).not.toBeInTheDocument();
+    },
+  );
 
   it("aborts sign-in when the entry route leaves", async () => {
     const login = Promise.withResolvers<void>();

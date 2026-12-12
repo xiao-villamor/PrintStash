@@ -7,7 +7,7 @@ import json
 import logging
 import math
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, AsyncContextManager, Protocol, cast
 from urllib.parse import quote
@@ -34,10 +34,39 @@ from .models import (
     TuningControl,
 )
 from .moonraker_runs import HistoryEntryError, RunTracker, run_from_history_job
+from .moonraker_spoolman import (
+    InvalidSpoolmanResponse,
+    SpoolmanComponentAbsent,
+    SpoolmanComponentState,
+    SpoolmanObservation,
+    SpoolmanUnavailable,
+    SpoolmanUnavailableReason,
+    moonraker_instance_id,
+    native_spoolman_status,
+    spoolman_component,
+)
 
 
 class MoonrakerError(RuntimeError):
     """Raised when a Moonraker request fails."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        invalid_response: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.invalid_response = invalid_response
+
+
+class _StartOutcomeUnknown(MoonrakerError):
+    code = "dispatch_outcome_unknown"
+
+    def __init__(self) -> None:
+        super().__init__(self.code)
 
 
 SUBSCRIPTIONS: dict[str, list[str] | None] = {
@@ -75,6 +104,7 @@ _BED_MEASUREMENT_OBJECTS = {
 _MEASURE_BED_COMMAND = "BED_MESH_CALIBRATE"
 _BED_MEASUREMENT_TIMEOUT = 105.0  # Probe grids commonly outlast an ordinary request.
 _BED_MEASUREMENT_READ_TIMEOUT = 5.0
+_SPOOLMAN_READ_TIMEOUT = 5.0
 _IDLE_PRINT_STATES = frozenset({"standby", "complete", "cancelled"})
 _LIVE_PRINT_STATES = _IDLE_PRINT_STATES | {"printing", "paused"}
 
@@ -174,7 +204,8 @@ class MoonrakerClient:
             raise MoonrakerError(f"transport error: {exc}") from exc
         if not 200 <= response.status_code < 300:
             raise MoonrakerError(
-                f"moonraker {response.status_code}: {response.text[:200]}"
+                f"moonraker {response.status_code}: {response.text[:200]}",
+                status_code=response.status_code,
             )
         try:
             payload: object = response.json()
@@ -183,7 +214,10 @@ class MoonrakerClient:
                 raise MoonrakerError("no G-code receipt") from None
             return {"raw": response.text}
         if not isinstance(payload, dict):
-            raise MoonrakerError("invalid Moonraker response: expected a JSON object")
+            raise MoonrakerError(
+                "invalid Moonraker response: expected a JSON object",
+                invalid_response=True,
+            )
         if require_gcode_receipt and (
             payload.get("result") != "ok" or "error" in payload
         ):
@@ -198,6 +232,78 @@ class MoonrakerClient:
 
     async def server_config(self) -> dict[str, Any]:
         return await self._request("GET", "/server/config")
+
+    async def inspect_spoolman(self) -> SpoolmanObservation:
+        """Read current tracking evidence for this controller within one deadline."""
+        try:
+            async with asyncio.timeout(min(self.timeout, _SPOOLMAN_READ_TIMEOUT)):
+                return await self._inspect_spoolman()
+        except TimeoutError:
+            reason = SpoolmanUnavailableReason.TIMEOUT
+        except httpx.InvalidURL:
+            reason = SpoolmanUnavailableReason.TRANSPORT_ERROR
+        except (InvalidSpoolmanResponse, MoonrakerError) as error:
+            if isinstance(error, InvalidSpoolmanResponse) or error.invalid_response:
+                reason = SpoolmanUnavailableReason.INVALID_RESPONSE
+            elif error.status_code in (401, 403):
+                reason = SpoolmanUnavailableReason.ACCESS_DENIED
+            elif error.status_code is not None:
+                reason = SpoolmanUnavailableReason.HTTP_ERROR
+            elif isinstance(error.__cause__, httpx.TimeoutException):
+                reason = SpoolmanUnavailableReason.TIMEOUT
+            else:
+                reason = SpoolmanUnavailableReason.TRANSPORT_ERROR
+        return SpoolmanUnavailable(datetime.now(UTC), reason)
+
+    async def _inspect_spoolman(self) -> SpoolmanObservation:
+        inventory = await self._request("GET", "/server/info", follow_redirects=False)
+        component = spoolman_component(inventory)
+        if component is SpoolmanComponentState.FAILED:
+            return SpoolmanUnavailable(
+                datetime.now(UTC), SpoolmanUnavailableReason.COMPONENT_FAILED
+            )
+        if component is SpoolmanComponentState.INCONSISTENT:
+            return SpoolmanUnavailable(
+                datetime.now(UTC), SpoolmanUnavailableReason.INCONSISTENT_COMPONENT
+            )
+        listed = component is SpoolmanComponentState.LOADED
+        try:
+            status = await self._request(
+                "GET", "/server/spoolman/status", follow_redirects=False
+            )
+        except MoonrakerError as error:
+            if error.status_code != 404:
+                raise
+            if listed:
+                return SpoolmanUnavailable(
+                    datetime.now(UTC), SpoolmanUnavailableReason.INCONSISTENT_COMPONENT
+                )
+        else:
+            if not listed:
+                return SpoolmanUnavailable(
+                    datetime.now(UTC), SpoolmanUnavailableReason.INCONSISTENT_COMPONENT
+                )
+            # An empty queue can also mean Moonraker has started a delivery.
+            return native_spoolman_status(status, datetime.now(UTC))
+
+        # A missing status route only corroborates a validated component inventory.
+        try:
+            identity = await self._request(
+                "GET",
+                "/server/database/item",
+                params={"namespace": "moonraker", "key": "instance_id"},
+                follow_redirects=False,
+            )
+        except MoonrakerError as error:
+            if error.status_code != 404:
+                raise
+            return SpoolmanUnavailable(
+                datetime.now(UTC),
+                SpoolmanUnavailableReason.INSTANCE_IDENTITY_UNAVAILABLE,
+            )
+        return SpoolmanComponentAbsent(
+            datetime.now(UTC), moonraker_instance_id(identity)
+        )
 
     async def _query_objects(
         self, objects: dict[str, list[str] | None]
@@ -333,9 +439,18 @@ class MoonrakerClient:
 
     async def start_print(self, remote_filename: str) -> dict[str, Any]:
         async with self._command_lock():
-            return await self._request(
-                "POST", "/printer/print/start", params={"filename": remote_filename}
-            )
+            try:
+                receipt = await self._request(
+                    "POST", "/printer/print/start", params={"filename": remote_filename}
+                )
+            except MoonrakerError as error:
+                if not error.invalid_response:
+                    raise
+                raise _StartOutcomeUnknown() from error
+            # An ambiguous reply can arrive after Klipper accepted the start.
+            if receipt.get("result") != "ok" or "error" in receipt:
+                raise _StartOutcomeUnknown()
+            return receipt
 
     async def start(self, remote_filename: str) -> dict[str, Any]:
         return await self.start_print(remote_filename)

@@ -7,7 +7,14 @@ import { useUiLocale } from "@/lib/i18n";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { loginProvidersOptions } from "@/features/auth/entry";
-import { Navigate } from "@tanstack/react-router";
+import { useLocation } from "@tanstack/react-router";
+import {
+  clearOidcReturn,
+  landingAfterSignIn,
+  readOidcReturn,
+  signInReturn,
+  stageOidcReturn,
+} from "@/features/auth/return-destination";
 import { useRouter } from "@/lib/navigation";
 import { Info } from "lucide-react";
 import { PasswordToggle } from "@/components/ui/password-toggle";
@@ -17,6 +24,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/lib/auth-context";
 import { AuthFrame } from "@/components/auth-frame";
+import { ExternalSessionRecovery } from "@/components/external-session-recovery";
 import { authFieldInput, authFieldLabel } from "@/components/auth-field-classes";
 import { consumeSessionExpired } from "@/lib/auth";
 import { oidcLoginUrl } from "@/lib/api";
@@ -50,9 +58,11 @@ function readMcpRequest(): string | null {
 
 export default function LoginPage() {
   useUiLocale();
-  const { login, refresh, user } = useAuth();
+  const { login, refresh, user, verified, externalSessionCheck } = useAuth();
   const { t } = useI18n();
   const router = useRouter();
+  const location = useLocation();
+  const historyReturn = location.state.signInReturn;
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -60,7 +70,10 @@ export default function LoginPage() {
   const [remember_me, setremember_me] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [missing, setMissing] = useState({ username: false, password: false });
-  const providerRead = useQuery(loginProvidersOptions());
+  const providerRead = useQuery({
+    ...loginProvidersOptions(),
+    enabled: !user && !externalSessionCheck,
+  });
   const providers = providerRead.data;
   const view = useRef<AbortController | null>(null);
   const submitting = useRef(false);
@@ -69,6 +82,9 @@ export default function LoginPage() {
   // rather than re-derived (router.replace below rewrites the query string).
   const [oidcCallback] = useState(readOidcCallback);
   const [mcpRequest] = useState(readMcpRequest);
+  const [returnHref] = useState(
+    () => signInReturn(historyReturn ?? null) ?? readOidcReturn(oidcCallback !== "none"),
+  );
   const [ssoFailed, setSsoFailed] = useState(oidcCallback === "failed");
   // A "?oidc=success" landing is already mid-exchange: the session refresh below
   // starts on mount, so the form is busy from the very first paint.
@@ -84,8 +100,17 @@ export default function LoginPage() {
   useEffect(() => {
     const controller = new AbortController();
     view.current = controller;
+    clearOidcReturn();
     return () => controller.abort(new DOMException("login_entry_disposed", "AbortError"));
   }, []);
+
+  useEffect(() => {
+    if (!user && historyReturn) {
+      // The active form captured the return. Going Back and Forward to this
+      // login entry cannot revive an abandoned request.
+      router.replace(location.href, { state: { signInReturn: undefined }, resetScroll: false });
+    }
+  }, [historyReturn, location.href, router, user]);
 
   useEffect(() => {
     if (mcpRequest) sessionStorage.setItem(MCP_REQUEST_KEY, mcpRequest);
@@ -99,9 +124,6 @@ export default function LoginPage() {
     if (oidcCallback !== "success") return;
     const controller = new AbortController();
     void refresh(controller.signal)
-      .then(() => {
-        if (!controller.signal.aborted && !mcpRequest) router.replace("/");
-      })
       .catch(() => {
         if (!controller.signal.aborted) setSsoFailed(true);
       })
@@ -109,11 +131,17 @@ export default function LoginPage() {
         if (!controller.signal.aborted) setBusy(false);
       });
     return () => controller.abort(new DOMException("oidc_entry_disposed", "AbortError"));
-  }, [mcpRequest, oidcCallback, refresh, router]);
+  }, [oidcCallback, refresh]);
 
-  if (user) {
-    return mcpRequest ? null : <Navigate to="/" replace />;
-  }
+  useEffect(() => {
+    if (user && !mcpRequest)
+      router.replace(verified === false ? "/" : landingAfterSignIn(user.id, returnHref));
+  }, [mcpRequest, returnHref, router, user, verified]);
+
+  // Keep the entry mounted while its session changes. It owns the one-shot
+  // destination captured from history, as well as an outstanding MCP or OIDC flow.
+  if (externalSessionCheck) return <ExternalSessionRecovery check={externalSessionCheck} />;
+  if (user) return null;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -133,7 +161,6 @@ export default function LoginPage() {
     setBusy(true);
     try {
       await login(username, password, remember_me, controller.signal);
-      if (!controller.signal.aborted && !mcpRequest) router.replace("/");
     } catch (err) {
       if (controller.signal.aborted) return;
       if (err instanceof Error && err.message.includes("401")) {
@@ -302,7 +329,10 @@ export default function LoginPage() {
             variant="outline"
             className="w-full"
             disabled={busy}
-            onClick={() => window.location.assign(oidcLoginUrl())}
+            onClick={() => {
+              if (!mcpRequest) stageOidcReturn(returnHref);
+              window.location.assign(oidcLoginUrl());
+            }}
           >
             {t("auth.signInWith", { provider: providers.oidc_display_name })}
           </Button>

@@ -2094,6 +2094,7 @@ describe("ModelBrowser", () => {
   describe("recent folders", () => {
     it("remembers a visited folder by its names", async () => {
       renderVault({
+        auth: adminSession({ verified: true }),
         at: "/?c=parts%2Fbrackets",
         collections: [
           aCollection({ id: 1, name: "Parts", path: "parts" }),
@@ -2102,7 +2103,7 @@ describe("ModelBrowser", () => {
       });
 
       await waitFor(() =>
-        expect(window.localStorage.getItem("ps-recent-folders-identified")).toBe(
+        expect(window.localStorage.getItem("ps-recent-folders-identified.1")).toBe(
           JSON.stringify([[2, "parts/brackets", "Parts/Brackets"]]),
         ),
       );
@@ -2112,12 +2113,18 @@ describe("ModelBrowser", () => {
       // Those were stored as bare paths, before labels were kept (#295).
       const user = userEvent.setup();
       window.localStorage.setItem("ps-recent-folders", JSON.stringify(["parts"]));
-      renderVault({ models: [aModelListItem({ name: "Benchy" })], collections: [aCollection()] });
+      renderVault({
+        auth: adminSession({ verified: true }),
+        models: [aModelListItem({ name: "Benchy" })],
+        collections: [aCollection()],
+      });
       await within(screen.getByRole("main")).findByText("Benchy");
 
       await user.click(screen.getAllByRole("button", { name: /Recent/ }).at(-1)!);
 
-      expect(await screen.findByRole("menuitem", { name: "Parts" })).toBeInTheDocument();
+      expect(
+        await screen.findByRole("menuitem", { name: "Parts" }, { timeout: 5000 }),
+      ).toBeInTheDocument();
     });
 
     it("ignores a stored list that is not an array", async () => {
@@ -2125,7 +2132,10 @@ describe("ModelBrowser", () => {
       // edit it — a crash here would take the whole vault page down.
       window.localStorage.setItem("ps-recent-folders", '{"not":"an array"}');
 
-      renderVault({ models: [aModelListItem({ name: "Benchy" })] });
+      renderVault({
+        auth: adminSession({ verified: true }),
+        models: [aModelListItem({ name: "Benchy" })],
+      });
 
       expect(await within(screen.getByRole("main")).findByText("Benchy")).toBeInTheDocument();
     });
@@ -2133,7 +2143,10 @@ describe("ModelBrowser", () => {
     it("ignores a stored list that is not JSON", async () => {
       window.localStorage.setItem("ps-recent-folders", "broken");
 
-      renderVault({ models: [aModelListItem({ name: "Benchy" })] });
+      renderVault({
+        auth: adminSession({ verified: true }),
+        models: [aModelListItem({ name: "Benchy" })],
+      });
 
       expect(await within(screen.getByRole("main")).findByText("Benchy")).toBeInTheDocument();
     });
@@ -2588,6 +2601,7 @@ describe("ModelBrowser", () => {
         JSON.stringify([[2, "parts/brackets", "Parts/Brackets"]]),
       );
       renderVault({
+        auth: adminSession({ verified: true }),
         at: "/?c=parts",
         collections: [parent, child],
         routes: {
@@ -2607,11 +2621,13 @@ describe("ModelBrowser", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
       await user.click(screen.getByRole("button", { name: "Recent" }));
-      await user.click(screen.getByRole("menuitem", { name: "Spares/Brackets" }));
+      await user.click(
+        await screen.findByRole("menuitem", { name: "Spares/Brackets" }, { timeout: 5000 }),
+      );
 
       expect(await screen.findByRole("heading", { name: "Brackets", level: 1 })).toBeVisible();
       expect(
-        JSON.parse(window.localStorage.getItem("ps-recent-folders-identified") ?? "[]"),
+        JSON.parse(window.localStorage.getItem("ps-recent-folders-identified.1") ?? "[]"),
       ).toContainEqual([2, "spares/brackets", "Spares/Brackets"]);
     });
 
@@ -3632,13 +3648,16 @@ describe("ModelBrowser", () => {
 
     it("remembers the tab for the next visit", async () => {
       const user = userEvent.setup();
-      renderVault({ models: [aModelListItem({ name: "Benchy" })] });
+      renderVault({
+        auth: adminSession({ verified: true }),
+        models: [aModelListItem({ name: "Benchy" })],
+      });
       await within(screen.getByRole("main")).findByText("Benchy");
 
       await user.click(screen.getAllByRole("button", { name: "More" }).at(-1)!);
       await user.click(screen.getByRole("menuitem", { name: "Documents" }));
 
-      expect(window.localStorage.getItem("printstash.last.view")).toBe("docs");
+      expect(window.localStorage.getItem("printstash.last.view.1")).toBe("docs");
     });
   });
 
@@ -5280,15 +5299,16 @@ describe("ModelBrowser", () => {
       const user = userEvent.setup();
       localStorage.setItem("ps-recent-folders-identified", JSON.stringify([[9, "old", "Old"]]));
       renderVault({
+        auth: adminSession({ verified: true }),
         historyProbe: true,
         collections: [aCollectionNode({ id: 9, name: "Current", path: "current" })],
       });
       await user.click(await screen.findByRole("button", { name: "Recent" }));
-      await user.click(await screen.findByRole("menuitem", { name: "Current" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Current" }, { timeout: 5000 }));
       expect(await screen.findByRole("heading", { name: "Current", level: 1 })).toBeVisible();
       expect(screen.getByTestId("vault-location")).toHaveTextContent("cid=9");
       expect(
-        JSON.parse(localStorage.getItem("ps-recent-folders-identified") ?? "[]"),
+        JSON.parse(localStorage.getItem("ps-recent-folders-identified.1") ?? "[]"),
       ).toContainEqual([9, "current", "Current"]);
     });
 
@@ -5299,23 +5319,36 @@ describe("ModelBrowser", () => {
         JSON.stringify([[10, "parts", "Replacement"]]),
       );
       renderVault({
+        auth: adminSession({ verified: true }),
         at: "/?c=parts&cid=9",
         historyProbe: true,
         collections: [aCollectionNode({ id: 10, name: "Replacement", path: "parts" })],
       });
       await screen.findByRole("heading", { name: "Collection unavailable", level: 1 });
       await user.click(screen.getByRole("button", { name: "Recent" }));
-      await user.click(await screen.findByRole("menuitem", { name: "Replacement" }));
+      await user.click(
+        await screen.findByRole("menuitem", { name: "Replacement" }, { timeout: 5000 }),
+      );
       expect(await screen.findByRole("heading", { name: "Replacement", level: 1 })).toBeVisible();
       expect(screen.getByTestId("vault-location")).toHaveTextContent("cid=10");
     });
 
-    it("retires an unavailable Recent destination", async () => {
+    it("keeps an unavailable legacy Recent folder's label private", async () => {
       const user = userEvent.setup();
-      localStorage.setItem("ps-recent-folders-identified", JSON.stringify([[9, "gone", "Gone"]]));
-      renderVault();
+      const denied = Promise.withResolvers<Response>();
+      localStorage.setItem(
+        "ps-recent-folders-identified",
+        JSON.stringify([[9, "gone", "Prior account private folder"]]),
+      );
+      renderVault({
+        auth: adminSession({ verified: true }),
+        routes: { "GET /api/v1/collections/lookup": () => denied.promise },
+      });
       await user.click(await screen.findByRole("button", { name: "Recent" }));
-      expect(await screen.findByRole("menuitem", { name: "Gone — Unavailable" })).toBeDisabled();
+      expect(screen.queryByText(/Prior account private folder/)).not.toBeInTheDocument();
+      await act(async () => denied.resolve(json({}, 403)));
+      expect(await screen.findByText("Unavailable")).toBeVisible();
+      expect(screen.queryByText(/Prior account private folder/)).not.toBeInTheDocument();
       expect(screen.getByRole("menuitem", { name: "Clear recent folders" })).toBeEnabled();
     });
 
