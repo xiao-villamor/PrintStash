@@ -6,11 +6,12 @@ from sqlmodel import Session, create_engine, select
 
 from alembic import command
 from app.db.migrate import _alembic_config, run_migrations
-from app.db.models import PrintJob, PrintJobState
+from app.db.models import Printer, PrintJob, PrintJobState
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN
 from app.db.url import normalize_database_url
 from tests.containers import fresh_postgres_database
 from tests.factories import build_file, build_model, build_print_job, build_printer
+from tests.factories.migration_rows import orm_writable
 
 _BEFORE = "607732bccdaa"
 _INDEX = "ix_print_jobs_live_unknown_dispatch"
@@ -31,7 +32,7 @@ class TestDispatchIndexUpgrade:
         command.downgrade(config, _BEFORE)
         engine = create_engine(normalize_database_url(url))
         try:
-            with Session(engine) as session:
+            with orm_writable(engine), Session(engine) as session:
                 printer = build_printer(session)
                 artifact = build_file(session, build_model(session))
                 unknown = build_print_job(
@@ -61,6 +62,13 @@ class TestDispatchIndexUpgrade:
                 assert (_INDEX in indexes) == (revision == "head")
                 assert "ix_print_jobs_live_failures" in indexes
                 with Session(engine) as session:
+                    if revision == "head":
+                        assert session.exec(select(Printer.connect_binding)).all() == [
+                            None
+                        ]
+                        assert session.exec(
+                            select(PrintJob.connect_operation)
+                        ).all() == [None, None]
                     assert (
                         session.exec(
                             select(PrintJob.id, PrintJob.error)

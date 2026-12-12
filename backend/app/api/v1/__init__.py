@@ -10,6 +10,7 @@ from app.api.v1 import (
     auth,
     backup,
     config,
+    connect,
     documents,
     external_libraries,
     filaments,
@@ -87,6 +88,7 @@ api_router.include_router(slicer_profiles.router)
 api_router.include_router(taxonomy.router)
 api_router.include_router(documents.router)
 api_router.include_router(printer_cameras.router)
+api_router.include_router(connect.router)
 api_router.include_router(printers.router)
 api_router.include_router(printer_config_files.router)
 api_router.include_router(printer_inspection.router)

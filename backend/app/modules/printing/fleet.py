@@ -263,6 +263,8 @@ def _eligible(
     printer: Printer,
     snapshot: RoutingSnapshot | None = None,
 ) -> bool:
+    if printer.connect_binding is not None:
+        return False
     caps = capabilities_for_provider(printer.provider)
     maintained = (
         int(printer.id or 0) in snapshot.active_maintenance_ids
@@ -547,6 +549,8 @@ def choose_printer(
         )
         if printer is None:
             raise FleetError("printer_not_found")
+        if printer.connect_binding is not None:
+            raise FleetError("connect_explicit_start_required")
         if not _accepts_artifact(printer, artifact_format):
             raise FleetError("artifact_format_not_supported")
         if _eligible(session, printer, snapshot) and (reason := feed_reason(printer)):
@@ -1248,6 +1252,8 @@ def update_routing(
     printer = session.get(Printer, printer_id)
     if printer is None or printer.deleted_at is not None:
         raise FleetError("printer_not_found")
+    if printer.connect_binding is not None and payload.is_default:
+        raise FleetError("connect_explicit_start_required")
     if payload.is_default is not None:
         if payload.is_default:
             for row in session.exec(

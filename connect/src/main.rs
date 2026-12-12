@@ -2,8 +2,16 @@
 
 #[cfg(test)]
 mod contracts;
+mod enrollment;
+#[cfg(unix)]
+mod gateway;
 mod identity;
+mod lab;
+mod link;
+mod providers;
 mod relay;
+#[cfg(windows)]
+mod windows;
 mod wire;
 
 use std::{net::SocketAddr, path::PathBuf, time::Duration};
@@ -19,7 +27,7 @@ use tokio::{
 use tokio_tungstenite::client_async_with_config;
 
 #[derive(Parser)]
-#[command(about = "Test an outbound-only link between a PrintStash gateway and a lab")]
+#[command(about = "Connect a remote print lab to PrintStash")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -27,6 +35,70 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Provision a new site. Copy only its relay folder to a public relay.
+    #[cfg(unix)]
+    Setup {
+        directory: PathBuf,
+        #[arg(long, required_unless_present = "direct", conflicts_with = "direct")]
+        relay: Option<String>,
+        #[arg(long)]
+        direct: Option<String>,
+    },
+    /// Replace server keypairs using a stopped site's existing CA.
+    #[cfg(unix)]
+    Rotate {
+        gateway: PathBuf,
+        destination: PathBuf,
+    },
+    /// Keep a gateway online and expose its private PrintStash control socket.
+    #[cfg(unix)]
+    Serve {
+        credentials: PathBuf,
+        #[arg(long)]
+        socket: PathBuf,
+        #[arg(long)]
+        listen: Option<SocketAddr>,
+    },
+    /// Initialize private state on an unpaired lab without contacting a gateway.
+    Prepare { directory: PathBuf },
+    /// List uncertain starts or resolve a specific one after physical verification.
+    Reconcile {
+        directory: PathBuf,
+        #[arg(long)]
+        printer: Option<String>,
+        #[arg(long)]
+        operation: Option<String>,
+        #[arg(long)]
+        verified: bool,
+    },
+    /// Enroll a lab with a one-use invitation on stdin or in a protected file.
+    Pair {
+        directory: PathBuf,
+        #[arg(long)]
+        invitation: Option<PathBuf>,
+    },
+    /// Run under the Windows Service Control Manager.
+    #[cfg(windows)]
+    Service {
+        directory: PathBuf,
+        #[arg(long)]
+        config: PathBuf,
+    },
+    /// Run the paired agent using a local printer allowlist.
+    Run {
+        directory: PathBuf,
+        #[arg(long)]
+        config: PathBuf,
+    },
+    /// Check local printer configuration without contacting the vault.
+    Doctor {
+        #[arg(long)]
+        config: PathBuf,
+    },
+    /// Show the device fingerprint and certificate validity.
+    Status { directory: PathBuf },
+    /// Remove device credentials from a stopped agent. Retain the receipt journal.
+    Unpair { directory: PathBuf },
     /// Create three separate credential directories valid for 24 hours.
     Init { directory: PathBuf },
     /// Listen for one pair at a time until stopped.
@@ -43,6 +115,91 @@ enum Command {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let (path, address, role) = match Cli::parse().command {
+        #[cfg(unix)]
+        Command::Setup {
+            directory,
+            relay,
+            direct,
+        } => {
+            let route = match (relay, direct) {
+                (Some(host), None) => link::Route::Relay(host),
+                (None, Some(host)) => link::Route::Direct(host),
+                _ => anyhow::bail!("choose either --direct or --relay"),
+            };
+            return gateway::setup(&directory, route);
+        }
+        #[cfg(unix)]
+        Command::Rotate {
+            gateway,
+            destination,
+        } => return identity::rotate(&gateway, &destination),
+        #[cfg(unix)]
+        Command::Serve {
+            credentials,
+            socket,
+            listen,
+        } => return gateway::serve(&credentials, &socket, listen).await,
+        Command::Prepare { directory } => {
+            if !directory.try_exists()? {
+                identity::private_dir(&directory)?;
+            }
+            let _guard = link::lock(&directory)?;
+            ensure!(
+                !directory.join("device.json").try_exists()?,
+                "already paired"
+            );
+            return lab::initialize(&directory);
+        }
+        Command::Reconcile {
+            directory,
+            printer,
+            operation,
+            verified,
+        } => return lab::reconcile(&directory, printer, operation, verified),
+        Command::Pair {
+            directory,
+            invitation,
+        } => {
+            use std::io::{BufRead, IsTerminal, Read};
+            let text = zeroize::Zeroizing::new(match invitation {
+                Some(path) => {
+                    link::private(&path)?;
+                    ensure!(path.metadata()?.len() <= 16385, "invitation too long");
+                    std::fs::read_to_string(path)?
+                }
+                None if std::io::stdin().is_terminal() => {
+                    rpassword::prompt_password("Enter invitation: ")?
+                }
+                None => {
+                    let mut line = String::new();
+                    std::io::stdin().lock().take(16385).read_line(&mut line)?;
+                    line
+                }
+            });
+            return enrollment::pair(&directory, text.trim()).await;
+        }
+        #[cfg(windows)]
+        Command::Service { directory, config } => return windows::serve(directory, config),
+        Command::Run { directory, config } => return lab::run(&directory, &config).await,
+        Command::Doctor { config } => return lab::check(&config),
+        Command::Status { directory } => {
+            let device = enrollment::Device::load(&directory)?;
+            let bytes = link::decode(&device.credentials.cert)?;
+            let (_, cert) = x509_parser::parse_x509_certificate(&bytes)
+                .map_err(|_| anyhow::anyhow!("invalid certificate"))?;
+            println!(
+                "Device {} valid until {}",
+                device.fingerprint(),
+                cert.validity().not_after
+            );
+            return Ok(());
+        }
+        Command::Unpair { directory } => {
+            let _guard = link::lock(&directory)?;
+            std::fs::remove_file(directory.join("device.json"))?;
+            std::fs::remove_file(directory.join("device.connect-key"))?;
+            return Ok(());
+        }
         Command::Init { directory } => return identity::provision(&directory),
         Command::Relay {
             credentials,

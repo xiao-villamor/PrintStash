@@ -28,6 +28,7 @@ import { useFleetSummary, usePrinters } from "@/lib/queries";
 import { toast } from "@/lib/toast";
 import { useAuth } from "@/lib/auth-context";
 import {
+  canQueueTo,
   PRINTER_MODEL_OPTIONS,
   PRINTER_SETUP_OPTIONS,
   providerLabel,
@@ -174,7 +175,9 @@ export function PrintersPage() {
   const canSeeQueue = Boolean(
     user?.is_superuser || printers.some((printer) => printer.access.can_print),
   );
-  const manageablePrinters = printers.filter((printer) => printer.access.can_admin);
+  const manageablePrinters = printers.filter(
+    (printer) => !printer.connect_site && printer.access.can_admin,
+  );
   const canManagePrinters = Boolean(user?.is_superuser || manageablePrinters.length);
   const activeView = requestedView === "analytics" && !user?.is_superuser ? "fleet" : requestedView;
   const summaryQuery = useFleetSummary({
@@ -240,7 +243,9 @@ export function PrintersPage() {
         grouped={grouped}
         onSettings={setSettingsTarget}
         onCamera={
-          cameraPrinters.data?.includes(printer.id) ? () => setCameraTarget(printer) : undefined
+          !printer.connect_site && cameraPrinters.data?.includes(printer.id)
+            ? () => setCameraTarget(printer)
+            : undefined
         }
         onRemove={setDeleteTarget}
         onEditModel={setModelTarget}
@@ -321,9 +326,7 @@ export function PrintersPage() {
                     setAddOpen(true);
                   }}
                   disabled={
-                    activeView === "queue"
-                      ? !printers.some((printer) => printer.access.can_print)
-                      : !user?.is_superuser
+                    activeView === "queue" ? !printers.some(canQueueTo) : !user?.is_superuser
                   }
                 >
                   <Plus className="h-4 w-4" aria-hidden />
@@ -517,7 +520,7 @@ export function PrintersPage() {
           {activeView === "queue" && (
             <FleetQueuePanel
               initialView={queueView}
-              onAdd={() => setAddJobOpen(true)}
+              onAdd={printers.some(canQueueTo) ? () => setAddJobOpen(true) : undefined}
               printers={printers.filter((printer) => printer.access.can_print)}
             />
           )}
@@ -772,6 +775,8 @@ function FleetPrinterCard({
                   </Heading>
                   <p className="mt-1 truncate text-xs text-muted-foreground">
                     {providerLabel(printer)}
+                    {printer.connect_site &&
+                      ` · ${uiText("connect.site", { site: printer.connect_site })}`}
                     {printer.capabilities.support_level === "beta" ? ` · ${uiText("Beta")}` : ""}
                     {!grouped && printer.group ? ` · ${printer.group}` : ""}
                   </p>
@@ -891,30 +896,34 @@ function FleetPrinterCard({
       </Link>
       {printer.access.can_admin && (
         <>
-          <button
-            type="button"
-            role="menuitem"
-            className={itemClass}
-            onClick={() => {
-              setMenuOpen(false);
-              onSettings(printer);
-            }}
-          >
-            <Settings className="size-4 text-muted-foreground" aria-hidden />
-            {uiText("Edit connection")}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className={itemClass}
-            onClick={() => {
-              setMenuOpen(false);
-              onEditModel(printer);
-            }}
-          >
-            <Pencil className="size-4 text-muted-foreground" aria-hidden />
-            {uiText("Set model")}
-          </button>
+          {!printer.connect_site && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className={itemClass}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onSettings(printer);
+                }}
+              >
+                <Settings className="size-4 text-muted-foreground" aria-hidden />
+                {uiText("Edit connection")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={itemClass}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onEditModel(printer);
+                }}
+              >
+                <Pencil className="size-4 text-muted-foreground" aria-hidden />
+                {uiText("Set model")}
+              </button>
+            </>
+          )}
           <div role="separator" className="my-1 border-t border-border" />
           <button
             type="button"

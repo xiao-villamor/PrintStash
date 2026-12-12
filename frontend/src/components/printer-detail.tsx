@@ -15,7 +15,8 @@ import { usePrinterSettingsCommand } from "@/features/printers/settings-edit";
 import { PrinterSettingsReview } from "@/features/printers/settings-review";
 
 import { knownUiText, uiMessage, uiText, type MessageDescriptor } from "@/lib/locale";
-import { formatNumber } from "@/lib/format";
+import { canStartLabReceipt, startOperationId } from "@/features/printers/connect-receipts";
+import { formatNumber, parseApiInstant } from "@/lib/format";
 import { printerProfilesOptions, subscribeToPrinterProfileChanges } from "@/lib/queries/profiles";
 import { useUiLocale } from "@/lib/i18n";
 
@@ -121,7 +122,12 @@ import {
 import "./printer-detail-content.css";
 import "./printer-detail.css";
 import "./printer-sections.css";
-import { PRINTER_MODEL_OPTIONS, providerAddress, providerLabel } from "@/lib/printer-providers";
+import {
+  PRINTER_MODEL_OPTIONS,
+  labPermission,
+  providerAddress,
+  providerLabel,
+} from "@/lib/printer-providers";
 import { ListOrdered, OctagonAlert, Pause, Play, RefreshCw, Square } from "lucide-react";
 
 const FleetAddJobDialog = lazy(() =>
@@ -180,6 +186,12 @@ function allowedPrinterTab(
   canManageCameras: boolean,
 ): PrinterTab {
   const requested = PRINTER_TABS.find((candidate) => candidate === tab);
+  if (
+    printer?.connect_site &&
+    requested &&
+    !["status", "files", "jobs", "telemetry"].includes(requested)
+  )
+    return "status";
   switch (requested) {
     case "materials":
       return printer?.access.can_print || printer?.access.can_admin ? requested : "status";
@@ -262,7 +274,7 @@ function PrinterDetailView({
   printerId: number;
   initialPrinter?: PrinterRead;
 }) {
-  useUiLocale();
+  const locale = useUiLocale();
   const auth = useRequireAuth();
   const resources = usePrinterResources(printerId, initialPrinter);
   const fileMutation = usePrinterFileMutation();
@@ -295,8 +307,13 @@ function PrinterDetailView({
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
-  const cameraQuery = useCameraCatalog(printerId, auth.isAuthenticated);
-  const cameraCatalog = cameraAccessDenied(cameraQuery.error) ? undefined : cameraQuery.data;
+  const remote = !!printer?.connect_site;
+  const cameraQuery = useCameraCatalog(
+    printerId,
+    auth.isAuthenticated && !remote && (!!printer || accessDenied),
+  );
+  const cameraCatalog =
+    remote || cameraAccessDenied(cameraQuery.error) ? undefined : cameraQuery.data;
   const canManageCameras = cameraCatalog?.role === "manage";
   const canViewCameras = Boolean(cameraCatalog?.cameras.some((camera) => camera.enabled));
   const [cameraSettingsOpen, setCameraSettingsOpen] = useState(
@@ -316,7 +333,8 @@ function PrinterDetailView({
     printer?.provider === "bambu_lan" || Boolean(printer?.capabilities.can_report_material_state);
   const machineSetup = useMachineSetup(
     printerId,
-    activeTab === "status" &&
+    !remote &&
+      activeTab === "status" &&
       printer?.access.can_view === true &&
       (printer.provider === "moonraker" || reportsMaterials),
   );
@@ -335,11 +353,21 @@ function PrinterDetailView({
     router.push(tabUrl(tab), { resetScroll: false });
   }
 
-  const [startTarget, setStartTarget] = useState<PrinterFileRead | null>(null);
-  const targetPlates = useQuery(gcodePlatesOptions(startTarget?.file_id ?? null));
+  const [startIntent, setStartIntent] = useState<{
+    file: PrinterFileRead;
+    operationId?: string;
+  } | null>(null);
+  const startTarget = startIntent?.file ?? null;
+  const needsFeeds =
+    startTarget !== null &&
+    (!remote ||
+      (printer?.provider === "bambu_lan" &&
+        startTarget.plate_index != null &&
+        printer.capabilities.can_report_material_state === true));
+  const targetPlates = useQuery(gcodePlatesOptions(needsFeeds ? startTarget.file_id : null));
   const remoteFeeds = useProjectFeeds(
     String(startTarget?.id ?? ""),
-    startTarget && printer ? [printer] : [],
+    needsFeeds && printer ? [printer] : [],
     startTarget?.plate_index == null
       ? []
       : (targetPlates.data?.filaments_by_plate?.[startTarget.plate_index] ?? []),
@@ -617,7 +645,26 @@ function PrinterDetailView({
     }
   }
 
+  // Recheck the approved receipt at confirmation. A refreshed inventory may
+  // have removed or replaced the file while the dialog was open.
+  const currentReceipt = printerFiles.find(
+    (file) =>
+      file.id === startTarget?.id &&
+      file.sha256 === startTarget.sha256 &&
+      file.remote_filename === startTarget.remote_filename &&
+      file.file_id === startTarget.file_id &&
+      file.plate_index === startTarget.plate_index,
+  );
+  const remoteStartAllowed = !!(
+    printer &&
+    startIntent?.operationId &&
+    currentReceipt &&
+    !resources.error &&
+    canStartLabReceipt(printer, currentReceipt)
+  );
+
   async function startRemoteFile(file: PrinterFileRead, feedAssignment?: FeedSelection[]) {
+    if (startingFileId !== null || (remote && !remoteStartAllowed)) return;
     if (!auth.isAuthenticated) {
       auth.showAuthRequiredToast();
       return;
@@ -631,6 +678,7 @@ function PrinterDetailView({
         printerId,
         signal: viewRequests.current.signal,
         payload: {
+          operation_id: remote ? startIntent?.operationId : undefined,
           remote_filename: file.remote_filename,
           file_id: file.file_id,
           feed_assignment: feedAssignment?.length ? feedAssignment : undefined,
@@ -639,7 +687,7 @@ function PrinterDetailView({
       if (version !== lifetime.current || !job) return;
       toast.success(uiText("Print started (job #{value1})", { value1: String(job.id) }));
       setActiveTab("status");
-      setStartTarget(null);
+      setStartIntent(null);
     } catch (e) {
       if (version === lifetime.current) toast.error(e);
     } finally {
@@ -822,14 +870,15 @@ function PrinterDetailView({
             </>
           ) : (
             <>
-              {printer.access.can_print &&
+              {!remote &&
+                printer.access.can_print &&
                 printer.capabilities.can_upload &&
                 printer.capabilities.can_start && (
                   <Button size="xs" onClick={() => setAddJobOpen(true)}>
                     {uiText("Add to queue")}
                   </Button>
                 )}
-              {printer.capabilities.can_list_files && (
+              {(remote || printer.capabilities.can_list_files) && (
                 <Button variant="outline" size="xs" onClick={() => setActiveTab("files")}>
                   {uiText("Browse files")}
                 </Button>
@@ -876,19 +925,24 @@ function PrinterDetailView({
       )}
       <div className="printer-current-work-row flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
         <p className="min-w-0 break-words text-xs text-muted-foreground">
-          {nextJob
-            ? uiText("Up next: {value1}", {
-                value1: identifyPrintJob(nextJob, artifactInventory).title,
-              })
-            : uiText("No queued job for this printer")}
+          {remote
+            ? labPermission(
+                printer.capabilities.can_upload && printer.access.can_print,
+                printer.capabilities.can_start && printer.access.can_print,
+              )
+            : nextJob
+              ? uiText("Up next: {value1}", {
+                  value1: identifyPrintJob(nextJob, artifactInventory).title,
+                })
+              : uiText("No queued job for this printer")}
         </p>
         <div className="flex flex-wrap items-center gap-2">
-          {activeState && printer.capabilities.can_list_files && (
+          {activeState && (remote || printer.capabilities.can_list_files) && (
             <Button variant="outline" size="xs" onClick={() => setActiveTab("files")}>
               {uiText("Browse files")}
             </Button>
           )}
-          {printer.access.can_print && (
+          {!remote && printer.access.can_print && (
             <Link
               href="/printers?tab=queue"
               className={buttonVariants({ variant: "outline", size: "xs" })}
@@ -919,7 +973,7 @@ function PrinterDetailView({
       openMaterials={() => setActiveTab("materials")}
       openSettings={() => setActiveTab("settings")}
       inspection={
-        printer.provider === "moonraker" ? (
+        !remote && printer.provider === "moonraker" ? (
           <>
             <PrinterBedSurface
               printerId={printer.id}
@@ -953,7 +1007,7 @@ function PrinterDetailView({
   return (
     <Localized>
       <>
-        {addJobOpen && printer.access.can_print && (
+        {!remote && addJobOpen && printer.access.can_print && (
           <Suspense fallback={null}>
             <FleetAddJobDialog
               open
@@ -965,9 +1019,16 @@ function PrinterDetailView({
         )}
         <Modal
           open={startTarget !== null}
-          onClose={() => setStartTarget(null)}
+          onClose={() => setStartIntent(null)}
           title={uiText("Start printer file")}
-          description={startTarget?.remote_filename}
+          description={
+            printer.connect_site
+              ? uiText("connect.confirmStart", {
+                  site: printer.connect_site,
+                  printer: printer.name,
+                })
+              : startTarget?.remote_filename
+          }
           dismissible={startingFileId === null}
           footer={
             startTarget && (
@@ -975,12 +1036,17 @@ function PrinterDetailView({
                 <Button
                   variant="outline"
                   disabled={startingFileId !== null}
-                  onClick={() => setStartTarget(null)}
+                  data-autofocus=""
+                  onClick={() => setStartIntent(null)}
                 >
                   {uiText("Cancel")}
                 </Button>
                 <Button
-                  disabled={remoteFeeds.invalid || targetPlates.isPending || targetPlates.isError}
+                  disabled={
+                    (remote && !remoteStartAllowed) ||
+                    (needsFeeds &&
+                      (remoteFeeds.invalid || targetPlates.isPending || targetPlates.isError))
+                  }
                   loading={startingFileId === startTarget.id}
                   onClick={() =>
                     void startRemoteFile(startTarget, remoteFeeds.assignments[printerId])
@@ -992,26 +1058,43 @@ function PrinterDetailView({
             )
           }
         >
-          {targetPlates.isPending ? (
-            <div className="grid gap-2" role="status" aria-label={uiText("Loading sliced plates…")}>
-              <Skeleton className="h-5 w-40" />
-              <Skeleton className="h-9 w-full" />
-              <Skeleton className="h-9 w-full" />
+          {remote && startTarget && (
+            <div className="space-y-2 text-sm">
+              <p className="break-all font-medium">{startTarget.original_filename}</p>
+              {startTarget.plate_index != null && (
+                <p>{uiText("Plate {plate}", { plate: formatNumber(startTarget.plate_index) })}</p>
+              )}
+              <code className="block break-all text-xs text-muted-foreground">
+                {startTarget.remote_filename}
+              </code>
+              {!remoteStartAllowed && <p role="alert">{uiText("connect_stale")}</p>}
             </div>
-          ) : targetPlates.isError ? (
-            <ErrorState
-              title={uiText("Couldn’t load sliced plates")}
-              message={uiText("Feed choices need the file’s plate details.")}
-              onRetry={() => void targetPlates.refetch()}
-              retrying={targetPlates.isFetching}
-            />
-          ) : (
-            (remoteFeeds.fields ?? (
-              <p className="text-sm text-muted-foreground">
-                {uiText("The printer uses the filament it has loaded.")}
-              </p>
-            ))
           )}
+          {needsFeeds &&
+            (targetPlates.isPending ? (
+              <div
+                className="grid gap-2"
+                role="status"
+                aria-label={uiText("Loading sliced plates…")}
+              >
+                <Skeleton className="h-5 w-40" />
+                <Skeleton className="h-9 w-full" />
+                <Skeleton className="h-9 w-full" />
+              </div>
+            ) : targetPlates.isError ? (
+              <ErrorState
+                title={uiText("Couldn’t load sliced plates")}
+                message={uiText("Feed choices need the file’s plate details.")}
+                onRetry={() => void targetPlates.refetch()}
+                retrying={targetPlates.isFetching}
+              />
+            ) : (
+              (remoteFeeds.fields ?? (
+                <p className="text-sm text-muted-foreground">
+                  {uiText("The printer uses the filament it has loaded.")}
+                </p>
+              ))
+            ))}
         </Modal>
         <ConfirmModal
           open={confirmCancelPrint}
@@ -1062,6 +1145,15 @@ function PrinterDetailView({
                   <span className="inline-flex flex-wrap items-center gap-2">
                     <PrinterStatusBadge status={printer.status} />
                     {providerLabel(printer)} · {connectionLabel}
+                    {printer.connect_site && (
+                      <span>{uiText("connect.site", { site: printer.connect_site })}</span>
+                    )}
+                    {remote && printer.last_seen_at && (
+                      <span>
+                        {uiText("Last seen")} ·{" "}
+                        {parseApiInstant(printer.last_seen_at)?.toLocaleString(locale)}
+                      </span>
+                    )}
                     {printer.capabilities.support_level === "beta" && (
                       <span className="inline-flex rounded-full bg-foreground/10 px-2 py-0.5 text-2xs font-medium text-foreground/80">
                         {uiText("Beta")}
@@ -1150,7 +1242,7 @@ function PrinterDetailView({
                     return uiText("Jobs");
                   },
                 },
-                ...(printer.access.can_print || printer.access.can_admin
+                ...(!remote && (printer.access.can_print || printer.access.can_admin)
                   ? [
                       {
                         key: "materials" as const,
@@ -1160,7 +1252,7 @@ function PrinterDetailView({
                       },
                     ]
                   : []),
-                ...(printer.provider === "moonraker" && printer.access.can_admin
+                ...(!remote && printer.provider === "moonraker" && printer.access.can_admin
                   ? [
                       {
                         key: "config" as const,
@@ -1171,7 +1263,7 @@ function PrinterDetailView({
                     ]
                   : []),
                 ...(canViewCameras ? [{ key: "cameras" as const, label: uiText("Cameras") }] : []),
-                ...(printer.access.can_admin
+                ...(!remote && printer.access.can_admin
                   ? [
                       {
                         key: "diagnostics" as const,
@@ -1181,7 +1273,7 @@ function PrinterDetailView({
                       },
                     ]
                   : []),
-                ...(printer.access.can_admin || canManageCameras
+                ...(!remote && (printer.access.can_admin || canManageCameras)
                   ? [{ key: "settings" as const, label: uiText("Settings") }]
                   : []),
               ]}
@@ -1207,7 +1299,9 @@ function PrinterDetailView({
                   {telemetry !== "live" && printer.status === "offline" && (
                     <p className="text-xs text-muted-foreground">
                       {uiText(
-                        "Printer is offline. Check its address and connection before sending commands.",
+                        remote
+                          ? "connect_offline"
+                          : "Printer is offline. Check its address and connection before sending commands.",
                       )}
                     </p>
                   )}
@@ -1308,12 +1402,14 @@ function PrinterDetailView({
               syncing={syncingFiles}
               onSync={syncFiles}
               onStart={(file) => {
-                if (
+                if (remote) {
+                  setStartIntent({ file, operationId: startOperationId() });
+                } else if (
                   bambu &&
                   file.plate_index != null &&
                   file.remote_filename.toLowerCase().endsWith(".3mf")
                 ) {
-                  setStartTarget(file);
+                  setStartIntent({ file });
                 } else {
                   void startRemoteFile(file);
                 }
@@ -1321,6 +1417,7 @@ function PrinterDetailView({
               onDelete={deleteRemoteFile}
               onOpenJobs={() => setActiveTab("jobs")}
               notes={
+                !remote &&
                 ((!bambu && printer.capabilities.support_notes.length > 0) ||
                   (printer.last_error && printer.status === "offline")) && (
                   <div className="printer-explorer-provider-notes">
@@ -1344,7 +1441,7 @@ function PrinterDetailView({
             </div>
           )}
 
-          {(settingsVisited || activeTab === "settings") && printer.access.can_admin && (
+          {!remote && (settingsVisited || activeTab === "settings") && printer.access.can_admin && (
             <div hidden={activeTab !== "settings"}>
               <PrinterSettings
                 printer={printer}
@@ -2240,19 +2337,22 @@ function PrinterStatusRail({
           chamber,
           cardPresent,
           live,
-          openSettings: printer.access.can_admin ? openSettings : undefined,
+          openSettings:
+            !printer.connect_site && printer.access.can_admin ? openSettings : undefined,
         }}
       />
       {inspection}
-      {printer.provider !== "moonraker" && (reportsMaterials || printer.access.can_print) && (
-        <MachineMaterials
-          setup={setup}
-          reportsMaterials={reportsMaterials}
-          openMaterials={
-            printer.access.can_print || printer.access.can_admin ? openMaterials : undefined
-          }
-        />
-      )}
+      {!printer.connect_site &&
+        printer.provider !== "moonraker" &&
+        (reportsMaterials || printer.access.can_print) && (
+          <MachineMaterials
+            setup={setup}
+            reportsMaterials={reportsMaterials}
+            openMaterials={
+              printer.access.can_print || printer.access.can_admin ? openMaterials : undefined
+            }
+          />
+        )}
       {fan && <div className="printer-desk-section">{fan}</div>}
     </aside>
   );

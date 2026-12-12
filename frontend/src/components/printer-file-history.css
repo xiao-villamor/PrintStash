@@ -63,6 +63,10 @@
   grid-template-columns: clamp(160px, 15%, 224px) minmax(0, 1fr) clamp(320px, 25%, 420px);
 }
 
+.printer-explorer-files[data-receipts] {
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 25%, 420px);
+}
+
 .printer-explorer-jobs {
   grid-template-columns: minmax(0, 2.2fr) minmax(236px, 0.8fr);
 }
@@ -234,6 +238,10 @@
 }
 
 @media (max-width: 1050px) {
+  .printer-explorer-files[data-receipts] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .printer-explorer-files {
     grid-template-columns: minmax(120px, 0.55fr) minmax(0, 2.2fr);
   }

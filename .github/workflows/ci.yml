@@ -152,12 +152,13 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets --features python,prototypes -- -D warnings
       - run: cargo test --locked --features prototypes
-      - name: Check the standalone Connect probe
+      - name: Check the Connect agent, relay and gateway
         working-directory: connect
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+          python tests/service.py
       - name: Check the canonical 3MF crate
         working-directory: backend/packages/printstash-3mf
         run: |
@@ -174,6 +175,9 @@ jobs:
       - name: Install the backend environment
         working-directory: backend
         run: uv sync --extra dev --extra full --frozen
+      - name: Send a print through the API and Connect relay
+        working-directory: connect
+        run: '"$GITHUB_WORKSPACE/backend/.venv/bin/python" tests/stack.py'
       - name: Prove byte parity with the NumPy references
         working-directory: backend
         run: uv run python rust/tests/render_parity.py rust/target/release/libprintstash_native.so

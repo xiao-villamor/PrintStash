@@ -223,6 +223,7 @@ export function usePrinterResources(id: number, initialPrinter?: PrinterRead) {
   const client = useQueryClient();
   const detail = useQuery({
     ...printerDetailOptions(id),
+    refetchInterval: (query) => (query.state.data?.connect_site ? FLEET_LIVE_REFRESH_MS : false),
     enabled,
     initialData:
       session === initialSession && initialPrinter?.id === id ? initialPrinter : undefined,
@@ -235,7 +236,7 @@ export function usePrinterResources(id: number, initialPrinter?: PrinterRead) {
   const printer = allowed ? (detail.data ?? null) : null;
   const jobs = useQuery({ ...printerJobsOptions(id), enabled: allowed });
   const files = useQuery({ ...printerFilesOptions(id), enabled: allowed });
-  const canAdmin = allowed && Boolean(printer?.access.can_admin);
+  const canAdmin = allowed && !printer?.connect_site && Boolean(printer?.access.can_admin);
   const diagnostics = useQuery({ ...printerDiagnosticsOptions(id), enabled: canAdmin });
   const canConfigure = canAdmin && printer?.provider === "moonraker";
   const config = useQuery({ ...printerConfigOptions(id), enabled: canConfigure });
@@ -293,6 +294,9 @@ type PrinterFileChange =
 export function usePrinterFileMutation() {
   const client = useQueryClient();
   return useMutation({
+    // Never let an offline click start a print later when connectivity returns.
+    networkMode: "always",
+    retry: false,
     mutationFn: (change: PrinterFileChange) =>
       withSessionRequest(async (request) => {
         if (change.kind === "start") {

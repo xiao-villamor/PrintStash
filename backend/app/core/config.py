@@ -100,6 +100,8 @@ class Settings(BaseSettings):
     # under it, and a field validator only sees fields declared before it.
     data_root: Path = Path("/data")
 
+    # An operator-owned directory containing local gateway sockets only.
+    connect_dir: str = ""
     storage_backend: str = "local"
     storage_provider: str = ""
     storage_provider_config: str = ""

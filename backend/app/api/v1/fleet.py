@@ -5,12 +5,14 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from printstash_core.printers import ProviderError
 from sqlmodel import Session, col, select
 
 from app.bootstrap.dependencies import get_hub
 from app.core.security import (
     McpPrinterOperation,
     allow_mcp_printer_operation,
+    require_auth,
     require_user,
 )
 from app.db.models import (
@@ -23,9 +25,11 @@ from app.db.models import (
     PrinterRole,
     PrintJob,
     PrintJobFeedAssignment,
+    PrintJobState,
     RoutingStrategy,
     User,
 )
+from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN
 from app.db.session import get_session
 from app.modules.analytics.queue_advice import QueueAdvice, read_queue_advice
 from app.modules.identity import printer_rbac, rbac
@@ -37,6 +41,7 @@ from app.modules.printing import (
     print_options,
     print_spools,
 )
+from app.modules.printing.connect.bindings import resolve_operation
 from app.modules.printing.jobs import wake_dispatch
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import reproducibility_payload
@@ -338,6 +343,7 @@ async def create_batch(
         )
         if (
             exc.code.startswith("feed_")
+            or exc.code == "connect_explicit_start_required"
             or exc.code == "material_mismatch_confirmation_required"
         ):
             status_code = 409
@@ -363,6 +369,7 @@ def _queue_error(exc: fleet.FleetError) -> HTTPException:
     if exc.code in {"queue_job_not_found", "file_not_found", "printer_not_found"}:
         return HTTPException(status_code=404, detail=exc.code)
     if exc.code.startswith("feed_") or exc.code in {
+        "connect_explicit_start_required",
         "queue_job_not_editable",
         "enqueue_request_conflict",
         "queue_job_changed",
@@ -463,14 +470,44 @@ def resolve_active_job(
     return _print_job_read(session, job)
 
 
-@router.post("/queue/{job_id}/resolve-dispatch", response_model=PrintJobRead)
-def resolve_dispatch_outcome(
+@router.post(
+    "/queue/{job_id}/resolve-dispatch",
+    response_model=PrintJobRead,
+    dependencies=[Depends(require_auth)],
+)
+async def resolve_dispatch_outcome(
     job_id: int,
     payload: DispatchOutcomeResolution,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> PrintJobRead:
     job = _require_queue_job_role(session, current_user, job_id, PrinterRole.CONTROL)
+    if job.connect_operation is not None:
+        if (
+            job.state != PrintJobState.FAILED
+            or job.error != DISPATCH_OUTCOME_UNKNOWN
+            or job.printer_id is None
+        ):
+            raise HTTPException(409, detail="queue_job_not_resolvable")
+        printer = session.get(Printer, job.printer_id)
+        if (
+            printer is None
+            or printer.deleted_at is not None
+            or printer.connect_binding is None
+        ):
+            raise HTTPException(409, detail="connect_binding_changed")
+        # Clear the idempotent farm fence first. On interruption the database
+        # lease still blocks further dispatch until the operator retries.
+        try:
+            await resolve_operation(
+                session,
+                printer,
+                job.connect_operation,
+                decision=payload.resolution,
+                superuser=current_user.is_superuser,
+            )
+        except ProviderError as exc:
+            raise HTTPException(409, detail=exc.code) from exc
     try:
         job = fleet.resolve_dispatch(
             session, job, DispatchResolution(payload.resolution), current_user

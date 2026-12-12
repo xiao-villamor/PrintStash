@@ -72,6 +72,60 @@ function fileProps(files: readonly PrinterFileRead[] = [file, nested]) {
 }
 
 describe("Printer files", () => {
+  it("shows only lab upload receipts without sync or delete", () => {
+    const remote = aPrinter({
+      id: 4,
+      connect_site: "Studio",
+      capabilities: printerCapabilities({ can_list_files: false }),
+    });
+    const receipts = [
+      { ...file, matched_by: "upload_history" },
+      aPrinterFile({ id: 42, remote_filename: "forged.gcode" }),
+      aPrinterFile({
+        id: 43,
+        matched_by: "upload_history",
+        sha256: null,
+        remote_filename: "incomplete.gcode",
+      }),
+    ];
+    renderApp(<PrinterFiles {...fileProps(receipts)} printer={remote} />);
+    expect(screen.getByRole("region", { name: "Lab uploads" })).toBeVisible();
+    expect(screen.queryByRole("navigation", { name: "Folders" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Printer file path" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Upload from library" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Start" })).toBeEnabled();
+    expect(screen.queryByText(/forged.gcode|incomplete.gcode/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sync printer files" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  });
+
+  it("withholds start for an upload-only lab printer", () => {
+    const remote = aPrinter({
+      id: 4,
+      connect_site: "Studio",
+      capabilities: printerCapabilities({ can_list_files: false, can_start: false }),
+    });
+    renderApp(
+      <PrinterFiles {...fileProps([{ ...file, matched_by: "upload_history" }])} printer={remote} />,
+    );
+    expect(screen.getByRole("button", { name: "Upload from library" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+  });
+
+  it("disables lab file commands while offline", () => {
+    const remote = aPrinter({
+      id: 4,
+      connect_site: "Studio",
+      status: "offline",
+      capabilities: printerCapabilities({ can_list_files: false }),
+    });
+    renderApp(
+      <PrinterFiles {...fileProps([{ ...file, matched_by: "upload_history" }])} printer={remote} />,
+    );
+    expect(screen.getByRole("button", { name: "Upload from library" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
+  });
+
   it("keeps the four columns for one file", () => {
     renderApp(<PrinterFiles {...fileProps([file])} />);
     const table = screen.getByRole("table", { name: "Printer files" });

@@ -24,19 +24,32 @@ async fn admit(id: &Identity, acceptor: &TlsAcceptor, tcp: TcpStream) -> Result<
 
 // Flush a complete frame before reading another. In particular, EOF from
 // the gateway must not discard the final receipt buffered for the agent.
-async fn forward(mut a: Socket, mut b: Socket) -> Result<()> {
-    let mut budget = 128 * 1024;
+async fn forward(mut a: Socket, mut b: Socket, service: bool) -> Result<()> {
+    let mut budget: u64 = if service { 64 << 30 } else { 128 * 1024 };
+    // Approval can remain silent for the full ten-minute invitation.
+    // Once paired, the inner session has its own 30-second heartbeat deadline.
+    let idle = Duration::from_secs(if service { 610 } else { 60 });
     loop {
-        let (frame, recipient) = tokio::select! {
-            frame = a.next() => (frame, &mut b),
-            frame = b.next() => (frame, &mut a),
-        };
+        let (frame, recipient) = timeout(idle, async {
+            tokio::select! {
+                frame = a.next() => (frame, &mut b),
+                frame = b.next() => (frame, &mut a),
+            }
+        })
+        .await?;
         let Some(Ok(Message::Binary(data))) = frame else {
             return Ok(());
         };
-        ensure!(!data.is_empty() && data.len() <= budget, "probe limit");
-        budget -= data.len();
-        recipient.send(Message::Binary(data)).await?;
+        ensure!(
+            !data.is_empty() && data.len() as u64 <= budget,
+            "session limit"
+        );
+        budget -= data.len() as u64;
+        timeout(
+            Duration::from_secs(30),
+            recipient.send(Message::Binary(data)),
+        )
+        .await??;
     }
 }
 
@@ -69,8 +82,8 @@ pub async fn run(id: Identity, listener: TcpListener) -> Result<()> {
                         waiting = Some((previous, first));
                     }
                     Some((_, first)) => {
-                        // Only one short diagnostic exchange is allowed per pair.
-                        let _ = timeout(Duration::from_secs(10), forward(first, socket)).await;
+                        let limit = if id.service() { 7 * 3600 } else { 10 };
+                        let _ = timeout(Duration::from_secs(limit), forward(first, socket, id.service())).await;
                     }
                 }
             }

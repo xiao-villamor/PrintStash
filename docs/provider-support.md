@@ -7,6 +7,14 @@ certification claim.
 PrintStash is Moonraker/Klipper-first. Other printer providers can exist, but
 they must make unsupported actions explicit in the API and UI.
 
+## Remote labs
+
+[PrintStash Connect](../connect/README.md) is a beta transport for Moonraker
+and Bambu LAN. Connected printers support monitoring, optional uploads and
+separately confirmed starts of verified PrintStash uploads. Local permissions
+and PrintStash access rules both apply. The broader direct LAN capabilities
+below apply only to printers configured directly in PrintStash.
+
 ## Sliced G-code archives (since 0.16.0)
 
 Files named `.gcode.3mf` can be stored as one Revision with several sliced plates.

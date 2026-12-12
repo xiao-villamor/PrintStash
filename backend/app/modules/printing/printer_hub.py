@@ -1306,6 +1306,19 @@ class PrinterHub:
                     .where(PrintJob.printer_id == printer_id, live(PrintJob))
                     .order_by(PrintJob.created_at.desc())  # type: ignore[attr-defined]
                 ).all()
+                # Live telemetry can beat the start acknowledgement. The
+                # dispatch fence and agent ledger own that result. A poll
+                # cannot settle uncertainty or create a duplicate run for it.
+                if any(
+                    row.connect_operation is not None
+                    and row.remote_filename == filename
+                    and (
+                        row.state == PrintJobState.UPLOADING
+                        or row.error == dispatch_leases.OUTCOME_UNKNOWN
+                    )
+                    for row in rows
+                ):
+                    return None
                 # Identity matching is set-based rather than provider_job_id
                 # matching: any task/subtask/project overlap is one job.
                 for candidate in rows:
@@ -1344,6 +1357,7 @@ class PrinterHub:
                             for row in rows
                             if row.provider_job_id == subtask
                             and row.state == PrintJobState.FAILED
+                            and row.connect_operation is None
                             and row.error == dispatch_leases.OUTCOME_UNKNOWN
                             and timedelta(0)
                             <= now

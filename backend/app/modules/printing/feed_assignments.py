@@ -84,7 +84,10 @@ def validate(
         or printer is None
         or printer.provider != PrinterProvider.BAMBU_LAN
         or plate_index is None
-        or not supported_printer(printer.bambu_serial or "")
+        or (
+            printer.connect_binding is None
+            and not supported_printer(printer.bambu_serial or "")
+        )
     ):
         raise _conflict(FeedHoldReason.UNSUPPORTED)
     if (

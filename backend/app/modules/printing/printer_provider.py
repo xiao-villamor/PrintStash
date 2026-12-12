@@ -37,10 +37,14 @@ from printstash_core.printers import (
     PrusaLinkConfig,
     TuningControl,
 )
+from printstash_core.printers.bambu_feeds import ProjectFeeds
 from printstash_core.printers.catalog import PROVIDER_DEFINITIONS
 
 from app.db.models import Printer, PrinterProvider
 from app.modules.printing.bambu_adapter import BambuLanProvider
+from app.modules.printing.connect import transport
+from app.modules.printing.connect.bindings import binding_for
+from app.modules.printing.connect.commands import feed_mapping, telemetry
 from app.modules.printing.elegoo_centauri import (
     ElegooCentauriClient,
     ElegooCentauriError,
@@ -199,6 +203,89 @@ class BaseProvider:
         stop_event: asyncio.Event | None = None,
     ) -> None:
         raise NotImplementedError
+
+
+class ConnectProvider(BaseProvider):
+    """Only explicit calls with an authorized receipt may issue remote commands."""
+
+    def __init__(self, printer: Printer) -> None:
+        self.provider = printer.provider
+        self.binding = binding_for(printer)
+        if self.binding.epoch != printer.edit_epoch:
+            raise transport.failure("connect_binding_changed")
+        self.capabilities = self.binding.capabilities(printer)
+
+    async def info(self) -> dict[str, Any]:
+        return await self.query_status()
+
+    async def query_status(self) -> dict[str, Any]:
+        snapshot = await transport.call(
+            self.binding.site, "status", **self.binding.target()
+        )
+        return {"result": {"status": telemetry(snapshot)}}
+
+    async def subscribe_status(
+        self,
+        on_status: Callable[[dict[str, Any]], Awaitable[None]],
+        *,
+        stop_event: asyncio.Event | None = None,
+    ) -> None:
+        while stop_event is None or not stop_event.is_set():
+            snapshot = await self.query_status()
+            await on_status(snapshot["result"]["status"])
+            if stop_event is None:
+                await asyncio.sleep(4)
+            else:
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=4)
+                except TimeoutError:
+                    continue
+
+    async def upload(self, local_path: Path, remote_filename: str) -> dict[str, Any]:
+        raise transport.failure("connect_receipt_required")
+
+    async def start(self, remote_filename: str) -> dict[str, Any]:
+        raise transport.failure("connect_explicit_start_required")
+
+    async def publish(
+        self,
+        path: Path,
+        name: str,
+        size: int,
+        sha256: str,
+        before_publish: Callable[[], Awaitable[None]],
+    ) -> None:
+        self._check("upload")
+        manifest = {
+            **self.binding.target(),
+            "name": name,
+            "size": size,
+            "sha256": sha256,
+        }
+        await transport.publish(self.binding.site, manifest, path, before_publish)
+
+    async def start_confirmed(
+        self,
+        name: str,
+        sha256: str,
+        operation: str,
+        *,
+        plate: int | None,
+        subtask: str | None,
+        feeds: ProjectFeeds | None,
+    ) -> None:
+        self._check("start")
+        await transport.call(
+            self.binding.site,
+            "start",
+            **self.binding.target(),
+            name=name,
+            sha256=sha256,
+            operation=operation,
+            plate=plate,
+            subtask=subtask,
+            feeds=feed_mapping(feeds),
+        )
 
 
 class DelegatingProvider(BaseProvider):
@@ -478,9 +565,17 @@ def capabilities_for_provider(provider: PrinterProvider) -> ProviderCapabilities
     return PROVIDERS[provider].capabilities
 
 
+def capabilities_for_printer(printer: Printer) -> ProviderCapabilities:
+    if printer.connect_binding is not None:
+        return binding_for(printer).capabilities(printer)
+    return capabilities_for_provider(printer.provider)
+
+
 def printer_config_from_model(printer: Printer) -> PrinterConfig:
     """Copy one ORM record into an immutable, persistence-neutral config."""
 
+    if printer.connect_binding is not None:
+        raise transport.failure("connect_remote_only")
     adapter = PROVIDERS.get(printer.provider)
     if adapter is None:
         raise ProviderError("unknown_provider", code="unknown_provider")
@@ -531,8 +626,10 @@ def detect_printer_model(printer: Printer) -> Optional[str]:
     return None
 
 
-def provider_diagnostic_summary(provider: PrinterProvider) -> dict[str, object]:
-    capabilities = capabilities_for_provider(provider)
+def provider_diagnostic_summary(
+    provider: PrinterProvider, *, capabilities: ProviderCapabilities | None = None
+) -> dict[str, object]:
+    capabilities = capabilities or capabilities_for_provider(provider)
     return {
         "provider": provider.value,
         "support_level": capabilities.support_level,
@@ -552,6 +649,8 @@ def get_provider_client(
     isolated per application instance and makes alternate compositions
     straightforward in tests and embedded deployments.
     """
+    if printer.connect_binding is not None:
+        return ConnectProvider(printer)
     config = printer_config_from_model(printer)
     client = registry.build(config.provider_id, config)
     return cast(PrinterProviderClient, client)

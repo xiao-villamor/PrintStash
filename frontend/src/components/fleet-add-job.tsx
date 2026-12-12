@@ -27,7 +27,7 @@ import {
   QueueRoutingField,
   QueueTargetGroupField,
 } from "@/components/queue-composer";
-import { providerLabel } from "@/lib/printer-providers";
+import { canQueueTo, providerLabel } from "@/lib/printer-providers";
 import { knownUiText } from "@/lib/locale";
 import { Modal } from "@/components/ui/modal";
 import { modelPrintJobsOptions } from "@/features/library/model-detail";
@@ -90,7 +90,7 @@ const FINISHED_STATES = new Set<PrintJobState>(["completed", "failed", "cancelle
 
 function canQueueAgain(job: RepeatableAttempt, printer: PrinterRead): boolean {
   return (
-    printer.access.can_print &&
+    canQueueTo(printer) &&
     job.printer_id === printer.id &&
     FINISHED_STATES.has(job.state) &&
     // Upload-only transfers also report completed, without a print start.
@@ -239,7 +239,7 @@ function AddJobForm({
   const [policy, setPolicy] = useState<CompatibilityPolicy>("safe");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const printable = printers.filter((printer) => printer.access.can_print);
+  const printable = printers.filter(canQueueTo);
   const groups = Array.from(
     new Set(printable.flatMap((printer) => (printer.group ? [printer.group] : []))),
   ).sort();
@@ -285,6 +285,7 @@ function AddJobForm({
     if (!submitting.current) onClose();
   }
   const canSubmit =
+    printable.length > 0 &&
     file !== undefined &&
     plateReady &&
     !feeds.invalid &&
