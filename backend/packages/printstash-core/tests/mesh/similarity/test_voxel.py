@@ -59,6 +59,23 @@ class TestVoxelize:
         expected = voxelize(vertices, faces, half_width=2, fill=fill)
         np.testing.assert_array_equal(result, expected)
 
+    def test_ignores_distant_faces_beyond_the_index_range(self):
+        vertices = np.array([[1e16, 0, 0], [1e19, 0, 0], [1e16, 1, 0]])
+
+        with np.errstate(over="raise", invalid="raise"):
+            grid = voxelize(vertices, np.array([[0, 1, 2]]), half_width=1)
+
+        assert not grid.any()
+
+    def test_clips_extreme_depths_to_the_last_surface_layer(self):
+        vertices = np.array([[-1, -1, 1e19], [1, -1, 1e19], [-1, 1, 1e19]])
+
+        with np.errstate(over="raise", invalid="raise"):
+            grid = voxelize(vertices, np.array([[0, 1, 2]]), half_width=1)
+
+        assert grid[:, :, -1].any()
+        assert not grid[:, :, :-1].any()
+
     def test_handles_empty_projection(self):
         grid = voxelize(np.zeros((3, 3)), np.array([[0, 1, 2]]), half_width=1)
 

@@ -76,10 +76,14 @@ def _projection_batches(
     for start in range(0, len(triangles), 4096):
         check_deadline(deadline)
         tri = triangles[start : start + 4096, :, axes]
-        low = np.maximum(np.ceil(tri[:, :, :2].min(axis=1) - 0.5).astype(np.int64), 0)
-        high = np.minimum(
-            np.floor(tri[:, :, :2].max(axis=1) - 0.5).astype(np.int64), resolution - 1
+        # Clip before the integer cast. Even a facet far outside the grid
+        # must have a bounded, possibly empty, range of columns.
+        low = np.clip(np.ceil(tri[:, :, :2].min(axis=1) - 0.5), 0, resolution).astype(
+            np.int64
         )
+        high = np.clip(
+            np.floor(tri[:, :, :2].max(axis=1) - 0.5), -1, resolution - 1
+        ).astype(np.int64)
         sizes = np.maximum(high - low + 1, 0)
         counts = sizes[:, 0] * sizes[:, 1]
         ends = np.cumsum(counts)
@@ -150,9 +154,9 @@ def _project(
         ids, z = ids[unique], z[unique]
         if fill:
             events = np.zeros((resolution * resolution, resolution + 1), dtype=np.int32)
-            boundary = np.clip(np.ceil(z - 0.5).astype(np.int64), 0, resolution)
+            boundary = np.clip(np.ceil(z - 0.5), 0, resolution).astype(np.int64)
             np.add.at(events, (ids, boundary), 1)
             grid |= np.cumsum(events[:, :resolution], axis=1) % 2 == 1
-        surface = np.clip(np.floor(z).astype(np.int64), 0, resolution - 1)
+        surface = np.clip(np.floor(z), 0, resolution - 1).astype(np.int64)
         grid[ids, surface] = True
     return grid.reshape((resolution,) * 3).transpose(np.argsort(axes))
