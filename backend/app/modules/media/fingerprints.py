@@ -12,6 +12,8 @@ from printstash_core.mesh.similarity.fingerprint import analyze_mesh
 from .mesh_facts import CompleteGeometry, FingerprintFailureCode, FingerprintResultState
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from numpy.typing import NDArray
     from printstash_core.mesh.similarity.fingerprint import CornerOrder
 
@@ -179,13 +181,15 @@ def extract(prepared: PreparedMesh) -> FingerprintResult:
 
 def _corner_order() -> CornerOrder | None:
     """Keep the NumPy order when the installed extension predates this kernel."""
+    import numpy as np
+
     from .native_render import kernels
 
-    permute = getattr(kernels(), "canonical_corner_order", None)
+    permute: Callable[[NDArray[np.int64], bool], bytes] | None = getattr(
+        kernels(), "canonical_corner_order", None
+    )
     if not callable(permute):
         return None
-
-    import numpy as np
 
     def order(cells: NDArray[np.int64], insensitive: bool) -> NDArray[np.uint32]:
         data = permute(np.ascontiguousarray(cells, dtype=np.int64), insensitive)

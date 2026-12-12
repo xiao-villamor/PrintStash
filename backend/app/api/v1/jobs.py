@@ -197,8 +197,9 @@ def _may_subscribe(session: Session, user: User, channel: str) -> bool:
             return False
         if user.is_superuser:
             return True
+        _, collection_id = model
         return rbac.role_allows(
-            rbac.effective_collection_role(session, user, model.collection_id),
+            rbac.effective_collection_role(session, user, collection_id),
             CollectionRole.VIEW,
         )
     return False
