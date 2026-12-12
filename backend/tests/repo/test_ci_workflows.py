@@ -29,21 +29,6 @@ def _commands(job: dict) -> str:
     return "\n".join(str(step.get("run", "")) for step in job["steps"])
 
 
-def _selected_test_files(rows: list[dict]) -> set[Path]:
-    backend = REPO_ROOT / "backend"
-    paths = [path for row in rows for path in row["paths"].split()]
-    return {
-        file.relative_to(backend)
-        for file in (backend / "tests").rglob("test_*.py")
-        if any(
-            fnmatch(str(file.relative_to(backend)), path)
-            if "*" in path
-            else file.relative_to(backend).is_relative_to(path)
-            for path in paths
-        )
-    }
-
-
 def _verifier_module():
     path = REPO_ROOT / "scripts/verify-ci-run.py"
     spec = importlib.util.spec_from_file_location("verify_ci_run", path)
@@ -473,9 +458,9 @@ class TestDeepSuite:
         quick_rows = _workflow("ci.yml")["jobs"]["backend"]["strategy"]["matrix"][
             "include"
         ]
-        assert len(ordinary) == 12
-        # PR jobs may use smaller partitions without changing the covered tree.
-        assert _selected_test_files(ordinary) == _selected_test_files(quick_rows)
+        assert {row["suite"]: row["paths"] for row in ordinary} == {
+            row["suite"]: row["paths"] for row in quick_rows
+        }
         assert len({row["suite"] for row in rows}) == len(rows)
         resources = [row for row in rows if row["lane"] == "full-resources"]
         assert {row["suite"] for row in resources} == {

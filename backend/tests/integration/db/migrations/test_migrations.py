@@ -1344,15 +1344,11 @@ _POSTGRES_URL = "postgresql+psycopg://user:pass@localhost/db"
 class TestWholeChain:
     """The chain runs forwards and backwards, end to end.
 
-    Seven migrations have a test that downgrades them one step; the other sixty do not,
-    so a `downgrade()` that was never run could sit in the chain indefinitely. It would
-    surface at the worst time — an operator rolling back a bad release, which is the one
-    moment a downgrade is load-bearing.
-
-    Cheap enough to be unconditional: the round trip is under two seconds on SQLite.
+    A leftover index or constraint can surface only when the operator
+    upgrades again after rolling back to base.
     """
 
-    def test_the_chain_downgrades_all_the_way_to_base(self, tmp_path: Path) -> None:
+    def test_the_chain_round_trips_through_an_empty_base(self, tmp_path: Path) -> None:
         url = _url(tmp_path, "round-trip.sqlite")
         cfg = migrate_mod._alembic_config(url)  # noqa: SLF001
         command.upgrade(cfg, "head")
@@ -1365,16 +1361,6 @@ class TestWholeChain:
             "downgrading to base left tables behind, so at least one `downgrade()` "
             f"does not undo its `upgrade()`: {sorted(remaining)}"
         )
-
-    def test_the_chain_upgrades_again_after_a_full_downgrade(
-        self, tmp_path: Path
-    ) -> None:
-        # Forwards, backwards, forwards. A `downgrade()` that leaves a stray index or
-        # constraint behind passes the test above and fails here, on the re-upgrade.
-        url = _url(tmp_path, "re-upgrade.sqlite")
-        cfg = migrate_mod._alembic_config(url)  # noqa: SLF001
-        command.upgrade(cfg, "head")
-        command.downgrade(cfg, "base")
 
         command.upgrade(cfg, "head")
 
