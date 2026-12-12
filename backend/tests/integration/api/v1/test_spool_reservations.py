@@ -2017,3 +2017,286 @@ class TestRoleDecisions:
 
         assert len(rows) == 4
         assert 0 < one == many
+
+
+def _feed_choices(slots):
+    return [
+        {
+            "filament_index": tool,
+            "slot_key": slot,
+            "expected_material": "PLA",
+            "expected_color": "#FF0000",
+        }
+        for tool, slot in zip((2, 5), slots, strict=True)
+    ]
+
+
+@pytest.fixture
+def ams_mapping_setup(db_session, make_printer, seed_sliced_hold, inventory):
+    from app.core.time import utcnow
+    from app.db.models import (
+        File,
+        FilePlate,
+        MaterialSlotState,
+        MaterialSource,
+        PrinterMaterialSlot,
+        PrinterProvider,
+        PrintJob,
+        PrintJobFeedAssignment,
+        SpoolReservationPlan,
+    )
+    from app.modules.storage.storage_backend.runtime import get_backend
+    from tests.fixtures.three_mf_projects import build_sliced_project
+
+    target, remaining = inventory
+
+    def setup(rolls=(3, 4), slots=("ams:0:0", "ams:0:1"), *, held=True):
+        printer = make_printer(
+            provider=PrinterProvider.BAMBU_LAN,
+            bambu_serial="00M000000000001",
+            provider_material_sync_enabled=True,
+        )
+        job_id = seed_sliced_hold(
+            {2: 30, 5: 30},
+            assignments=tuple(zip((2, 5), rolls, strict=False)),
+            printer=printer,
+        )
+        job = db_session.get_one(PrintJob, job_id)
+        artifact = db_session.get_one(File, job.file_id)
+        get_backend().write_bytes(
+            build_sliced_project(plate_numbers=(1, 7)), artifact.path
+        )
+        plate = db_session.exec(
+            select(FilePlate).where(
+                FilePlate.file_id == job.file_id, FilePlate.number == 7
+            )
+        ).one()
+        plate.project_filament_count = 6
+        db_session.add(plate)
+        db_session.add_all(
+            PrinterMaterialSlot(
+                printer_id=printer.id,
+                label=f"Tray {index}",
+                slot_key=f"ams:0:{index}",
+                source=MaterialSource.BAMBU_AMS,
+                state=MaterialSlotState.LOADED,
+                material_type="PLA",
+                color_hex="#FF0000",
+                observed_at=utcnow(),
+            )
+            for index in range(2)
+        )
+        db_session.add_all(
+            PrintJobFeedAssignment(
+                job_id=job_id, assigned_by=job.requested_by, **choice
+            )
+            for choice in _feed_choices(slots)
+            if choice["slot_key"]
+        )
+        if not held:
+            db_session.get_one(SpoolReservationPlan, job_id).hold_reason = None
+        db_session.commit()
+        return job_id, {
+            "file_id": artifact.id,
+            "printer_id": printer.id,
+            "plate_index": 7,
+            "spool_selection_target": target,
+            "spool_plan": [
+                {"tool_index": tool, "spool_id": roll, "spool_filament_id": 8}
+                for tool, roll in zip((2, 5), rolls, strict=False)
+            ],
+            "feed_assignment": _feed_choices(slots),
+        }
+
+    return setup, remaining
+
+
+class TestAmsStockMapping:
+    @pytest.mark.parametrize(
+        ("rolls", "slots"),
+        [
+            ((3, 4), ("ams:0:0", "ams:0:0")),
+            ((3, 3), ("ams:0:0", "ams:0:1")),
+        ],
+    )
+    def test_flags_contradictory_physical_assignments(
+        self, client, auth_headers, ams_mapping_setup, rolls, slots
+    ):
+        setup, remaining = ams_mapping_setup
+        _, draft = setup(rolls, slots)
+        remaining.update({3: 40 if rolls[0] != rolls[1] else 60, 4: 40})
+
+        result = client.post(
+            ROOT + "/preview", headers=auth_headers, json={**draft, "mode": "send"}
+        )
+
+        assert result.status_code == 200, result.text
+        assert (result.json()["state"], result.json()["reason"]) == (
+            "needs_review",
+            "selection_changed",
+        )
+
+    @pytest.mark.parametrize("mode", ["queue", "send", "upload"])
+    def test_refuses_contradictory_admission(
+        self, client, auth_headers, ams_mapping_setup, db_session, monkeypatch, mode
+    ):
+        from app.db.models import PrintJob
+
+        setup, remaining = ams_mapping_setup
+        job_id, draft = setup((3, 4), ("ams:0:0", "ams:0:0"))
+        remaining.update({3: 40, 4: 40})
+        uploads = []
+        if mode != "queue":
+            from app.modules.printing.printer_provider import (
+                BambuLanProvider,
+                ProviderError,
+            )
+
+            async def record_upload(_provider, _local, remote):
+                uploads.append(remote)
+                raise ProviderError("test upload", code="provider_transport_error")
+
+            async def ready(_provider):
+                return {"result": {"status": {"print_stats": {"state": "idle"}}}}
+
+            monkeypatch.setattr(BambuLanProvider, "query_status", ready)
+            monkeypatch.setattr(BambuLanProvider, "upload", record_upload)
+            printer_id = draft.pop("printer_id")
+            path = f"/api/v1/printers/{printer_id}/send"
+            draft["start_print"] = mode == "send"
+        else:
+            path = "/api/v1/fleet/queue"
+
+        result = client.post(path, headers=auth_headers, json=draft)
+
+        assert uploads == []
+        assert result.status_code == 409, result.text
+        assert result.json()["detail"] == "feed_spool_mapping_conflict"
+        assert db_session.exec(select(PrintJob.id)).all() == [job_id]
+
+    def test_sums_demand_of_a_shared_pair(
+        self, client, auth_headers, ams_mapping_setup
+    ):
+        setup, remaining = ams_mapping_setup
+        _, draft = setup((3, 3), ("ams:0:0", "ams:0:0"))
+        remaining[3] = 40
+
+        result = client.post(
+            ROOT + "/preview", headers=auth_headers, json={**draft, "mode": "send"}
+        )
+
+        assert result.status_code == 200, result.text
+        assert result.json()["state"] == "shortage"
+        (roll,) = result.json()["rolls"]
+        assert (roll["demand_g"], roll["shortage_g"]) == ("60", "20")
+
+    @pytest.mark.parametrize("replace_spool", [False, True])
+    def test_refuses_contradictory_edit(
+        self, client, auth_headers, ams_mapping_setup, replace_spool
+    ):
+        setup, _ = ams_mapping_setup
+        job_id, _ = setup()
+        row = _role_review(client, auth_headers, job_id)
+        if replace_spool:
+            result = _replace_tools(client, auth_headers, row, [(2, 3), (5, 3)])
+        else:
+            result = client.patch(
+                f"/api/v1/fleet/queue/{job_id}",
+                headers=auth_headers,
+                json={"feed_assignment": _feed_choices(("ams:0:0", "ams:0:0"))},
+            )
+
+        assert result.status_code == 409, result.text
+        assert result.json()["detail"] == "feed_spool_mapping_conflict"
+        assert _role_review(client, auth_headers, job_id) == row
+
+    def test_repairs_partial_held_plan(self, client, auth_headers, ams_mapping_setup):
+        setup, _ = ams_mapping_setup
+        job_id, _ = setup((3,), ("ams:0:0", ""))
+        row = _role_review(client, auth_headers, job_id)
+
+        result = _replace_tools(client, auth_headers, row, [(2, 3), (5, 4)])
+
+        assert result.status_code == 200, result.text
+        repaired = _role_review(client, auth_headers, job_id)
+        assert repaired["held"]
+        assert [entry["spool_id"] for entry in repaired["planned"]] == [3, 4]
+
+    def test_refuses_release_of_contradictory_plan(
+        self, client, auth_headers, ams_mapping_setup
+    ):
+        setup, _ = ams_mapping_setup
+        job_id, _ = setup((3, 4), ("ams:0:0", "ams:0:0"))
+        row = _role_review(client, auth_headers, job_id)
+
+        result = _decide(client, auth_headers, row, {"action": "release"})
+
+        assert result.status_code == 409, result.text
+        assert result.json()["detail"] == "feed_spool_mapping_conflict"
+        assert _role_review(client, auth_headers, job_id) == row
+        assert row["actions"] == ["reselect"]
+
+    def test_preserves_unbound_explicit_feeds(
+        self, client, auth_headers, ams_mapping_setup
+    ):
+        setup, _ = ams_mapping_setup
+        _, draft = setup((3, 4), ("ams:0:0", "ams:0:0"))
+        del draft["spool_selection_target"]
+
+        result = client.post("/api/v1/fleet/queue", headers=auth_headers, json=draft)
+
+        assert result.status_code == 201, result.text
+
+    def test_skips_conflicting_replacement(
+        self, client, auth_headers, ams_mapping_setup
+    ):
+        setup, remaining = ams_mapping_setup
+        _, draft = setup()
+        remaining.update({3: 20, 4: 100})
+
+        result = client.post(
+            ROOT + "/preview", headers=auth_headers, json={**draft, "mode": "send"}
+        )
+
+        assert result.status_code == 200, result.text
+        assert result.json()["state"] == "shortage"
+        assert result.json()["rolls"][0]["replacements"] == []
+
+    def test_skips_allocation_for_contradictory_waiter(
+        self, client, auth_headers, ams_mapping_setup
+    ):
+        setup, remaining = ams_mapping_setup
+        _, draft = setup((3, 4), ("ams:0:0", "ams:0:0"), held=False)
+        remaining.update({3: 40, 4: 40})
+        draft["feed_assignment"] = _feed_choices(("ams:0:0", "ams:0:1"))
+
+        result = client.post(
+            ROOT + "/preview", headers=auth_headers, json={**draft, "mode": "queue"}
+        )
+
+        assert result.status_code == 200, result.text
+        assert result.json()["state"] == "fits"
+
+    @pytest.mark.parametrize("replace_spool", [False, True])
+    def test_releases_corrected_physical_mapping(
+        self, client, auth_headers, ams_mapping_setup, replace_spool
+    ):
+        setup, _ = ams_mapping_setup
+        job_id, _ = setup((3, 4), ("ams:0:0", "ams:0:0"))
+        if replace_spool:
+            row = _role_review(client, auth_headers, job_id)
+            response = _replace_tools(client, auth_headers, row, [(2, 3), (5, 3)])
+        else:
+            response = client.patch(
+                f"/api/v1/fleet/queue/{job_id}",
+                headers=auth_headers,
+                json={"feed_assignment": _feed_choices(("ams:0:0", "ams:0:1"))},
+            )
+        assert response.status_code == 200, response.text
+
+        repaired = _role_review(client, auth_headers, job_id)
+        assert "release" in repaired["actions"]
+        response = _decide(client, auth_headers, repaired, {"action": "release"})
+
+        assert response.status_code == 200, response.text
+        assert response.json()["held"] is False

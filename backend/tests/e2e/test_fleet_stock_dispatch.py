@@ -244,6 +244,39 @@ def _change_nozzle(session, tool_id):
 
 class TestFleetStockDispatch:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("mode", ["queue", "send"])
+    async def test_previews_stock_independently_of_nozzle_confirmation(
+        self, api, superuser_headers, stock_fleet, e2e_db, mode
+    ):
+        printer, plan, _ = await _nozzle_confirmation(
+            api, superuser_headers, stock_fleet, e2e_db
+        )
+        del plan["compatibility_policy"], plan["compatibility_confirmation"]
+        draft = {**plan, "printer_id": printer, "strategy": "manual"}
+        response = await api.post(
+            "/api/v1/spoolman/reservations/preview",
+            headers=superuser_headers,
+            json={**draft, "mode": mode},
+        )
+        assert response.status_code == 200, response.text
+        forecast = response.json()
+        assert forecast["state"] == "fits", forecast
+        assert forecast["reason"] is None
+        assert forecast["rolls"][0]["demand_g"] == "60"
+        assert forecast["rolls"][0]["stock"]["free_g"] == "100"
+
+        rejected = await api.post(
+            "/api/v1/fleet/queue"
+            if mode == "queue"
+            else f"/api/v1/printers/{printer}/send",
+            headers=superuser_headers,
+            json=draft if mode == "queue" else {**plan, "start_print": True},
+        )
+        assert rejected.status_code == 409, rejected.text
+        assert rejected.json()["detail"] == "material_mismatch_confirmation_required"
+        assert not stock_fleet.starts
+
+    @pytest.mark.asyncio
     async def test_starts_confirmed_direct_nozzle_mismatch(
         self, api, superuser_headers, stock_fleet, e2e_db
     ):

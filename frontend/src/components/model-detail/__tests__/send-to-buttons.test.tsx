@@ -883,79 +883,81 @@ describe("SendToQueue", () => {
     }
   });
 
-  it.each(["stock_shortage", "printer_not_ready", "dispatch_interrupted_before_start"])(
-    "keeps a %s refusal as the only retry after a partial verified start",
-    async (refusal) => {
-      const target = `spoolman-target-e${"a".repeat(32)}-v2`;
-      const destinations = [
-        printer,
-        aPrinter({ id: 9, name: "Spare printer" }),
-        aPrinter({ id: 10, name: "Third printer" }),
-      ];
-      renderPanel({
-        open: true,
-        printers: destinations,
-        spools: [aSpool({ selection_target: target })],
-      });
-      sendToPrinter.mockImplementation(async (id) => {
-        if (id === 9) throw new ApiError(409, refusal, "");
-        if (id === 10) throw new ApiError(502, "dispatch_outcome_unknown", "");
-        return queuedJob;
-      });
-      vi.stubGlobal(
-        "fetch",
-        vi.fn<typeof fetch>(
-          async (url) =>
-            new Response(
-              JSON.stringify(
-                String(url).endsWith("/api/v1/printers")
-                  ? destinations
-                  : {
-                      state: "no_plan",
-                      reason: null,
-                      file_id: 42,
-                      plate_index: null,
-                      printer_id: 9,
-                      quantity: 1,
-                      first_short_copy: null,
-                      observation: { state: "not_required", observed_at: null, fresh_until: null },
-                      rolls: [],
-                    },
-              ),
-              { headers: { "content-type": "application/json" } },
+  it.each([
+    "stock_shortage",
+    "printer_not_ready",
+    "dispatch_interrupted_before_start",
+    "feed_spool_mapping_conflict",
+  ])("keeps a %s refusal as the only retry after a partial verified start", async (refusal) => {
+    const target = `spoolman-target-e${"a".repeat(32)}-v2`;
+    const destinations = [
+      printer,
+      aPrinter({ id: 9, name: "Spare printer" }),
+      aPrinter({ id: 10, name: "Third printer" }),
+    ];
+    renderPanel({
+      open: true,
+      printers: destinations,
+      spools: [aSpool({ selection_target: target })],
+    });
+    sendToPrinter.mockImplementation(async (id) => {
+      if (id === 9) throw new ApiError(409, refusal, "");
+      if (id === 10) throw new ApiError(502, "dispatch_outcome_unknown", "");
+      return queuedJob;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(
+        async (url) =>
+          new Response(
+            JSON.stringify(
+              String(url).endsWith("/api/v1/printers")
+                ? destinations
+                : {
+                    state: "no_plan",
+                    reason: null,
+                    file_id: 42,
+                    plate_index: null,
+                    printer_id: 9,
+                    quantity: 1,
+                    first_short_copy: null,
+                    observation: { state: "not_required", observed_at: null, fresh_until: null },
+                    rolls: [],
+                  },
             ),
-        ),
+            { headers: { "content-type": "application/json" } },
+          ),
+      ),
+    );
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Destination" }));
+      fireEvent.click(await screen.findByRole("option", { name: /^Spare printer/ }));
+      fireEvent.click(await screen.findByRole("option", { name: /^Third printer/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Done" }));
+      await pickSpool(/PLA Red/, fireEvent.click);
+      fireEvent.click(screen.getByRole("checkbox", { name: "Start print immediately" }));
+
+      const button = screen.getByRole("button", { name: "Send & start print" });
+      fireEvent.click(button);
+      await waitFor(() => expect(button).toBeEnabled());
+      expect(screen.getByRole("button", { name: "Destination" })).toHaveTextContent(
+        "Spare printer",
       );
-      try {
-        fireEvent.click(screen.getByRole("button", { name: "Destination" }));
-        fireEvent.click(await screen.findByRole("option", { name: /^Spare printer/ }));
-        fireEvent.click(await screen.findByRole("option", { name: /^Third printer/ }));
-        fireEvent.click(screen.getByRole("button", { name: "Done" }));
-        await pickSpool(/PLA Red/, fireEvent.click);
-        fireEvent.click(screen.getByRole("checkbox", { name: "Start print immediately" }));
+      expect(screen.getByRole("button", { name: "Destination" })).not.toHaveTextContent(
+        /Farm printer|Third printer/,
+      );
+      expect(screen.getByRole("button", { name: "Spool" })).toHaveTextContent("PLA Red");
+      expect(sendToPrinter).toHaveBeenCalledTimes(3);
 
-        const button = screen.getByRole("button", { name: "Send & start print" });
-        fireEvent.click(button);
-        await waitFor(() => expect(button).toBeEnabled());
-        expect(screen.getByRole("button", { name: "Destination" })).toHaveTextContent(
-          "Spare printer",
-        );
-        expect(screen.getByRole("button", { name: "Destination" })).not.toHaveTextContent(
-          /Farm printer|Third printer/,
-        );
-        expect(screen.getByRole("button", { name: "Spool" })).toHaveTextContent("PLA Red");
-        expect(sendToPrinter).toHaveBeenCalledTimes(3);
-
-        sendToPrinter.mockResolvedValue(queuedJob);
-        fireEvent.click(button);
-        await waitFor(() =>
-          expect(sendToPrinter.mock.calls.map(([id]) => id)).toEqual([7, 9, 10, 9]),
-        );
-      } finally {
-        vi.unstubAllGlobals();
-      }
-    },
-  );
+      sendToPrinter.mockResolvedValue(queuedJob);
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(sendToPrinter.mock.calls.map(([id]) => id)).toEqual([7, 9, 10, 9]),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("uses each direct recipient’s own reviewed mismatch proof", async () => {
     const destinations = [
@@ -1047,6 +1049,11 @@ describe("SendToQueue", () => {
       await userEvent.click(await screen.findByRole("button", { name: "Print anyway" }));
       await waitFor(() => expect(sendToPrinter).toHaveBeenCalledTimes(1));
 
+      const advice =
+        code === "material_mismatch_confirmation_required"
+          ? /review the material or nozzle mismatch/i
+          : /the printer is not ready/i;
+      expect(await screen.findByText(advice)).toBeVisible();
       proof = nextProof.repeat(64);
       await waitFor(() => expect(send).toBeEnabled());
       await userEvent.click(send);

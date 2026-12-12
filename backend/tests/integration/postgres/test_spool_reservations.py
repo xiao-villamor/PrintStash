@@ -17,15 +17,23 @@ from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session, col, create_engine, select
 
 from app.core.errors import ErrorKind, OperationError
+from app.core.time import utcnow
 from app.db.migrate import run_migrations
 from app.db.models import (
     DispatchResolution,
+    FeedHoldReason,
+    File,
     FileType,
+    JobPriority,
+    Printer,
     PrinterDispatchLease,
+    PrinterProvider,
     PrintJob,
+    PrintJobState,
     RoutingStrategy,
     SpoolReservationAttempt,
     SpoolReservationPlan,
+    StockAttemptState,
     StockReason,
     User,
 )
@@ -39,17 +47,19 @@ from app.modules.printing import (
     dispatch,
     dispatch_leases,
     fleet,
+    printer_jobs,
     reservation_review,
     spoolman,
     spoolman_editing,
 )
 from app.modules.printing import spool_reservations as stock
+from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import TransferReceipt
 from app.modules.printing.printer_provider import MoonrakerProvider
 from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.schemas.editing import EditPrecondition
-from app.schemas.fleet import BatchCreate, QueueJobCreate
+from app.schemas.fleet import BatchCreate, QueueJobCreate, QueueJobUpdate
 from app.schemas.printers import SendToPrinter
 from app.schemas.spool_reservations import (
     ReselectHeldPlan,
@@ -61,6 +71,7 @@ from tests.factories import (
     build_material_slot,
     build_metadata,
     build_model,
+    build_print_job,
     build_printer,
     build_stored_file,
     build_system_config,
@@ -230,6 +241,16 @@ def admission(local_storage, monkeypatch) -> Iterator[Admission]:
         engine.dispose()
 
 
+class _WriterFactory(SQLiteSessionFactory):
+    """Keep the internal dispatch sessions on the PID observed by the third connection."""
+
+    def __init__(self, owner: Session):
+        self.owner = owner
+
+    def session(self) -> Session:
+        return Session(self.owner.get_bind())
+
+
 class Gate:
     def __init__(self, matches: Callable[[str, Any], bool]):
         self.matches = matches
@@ -392,6 +413,60 @@ def _spool_revisions(session: Session) -> dict[int, int]:
 
 
 class TestStockTransitionOrdering:
+    def test_priority_edit_during_batched_routing(self, admission: Admission):
+        with Session(admission.engine) as setup:
+            printer = setup.get_one(Printer, admission.printers[0])
+            printer.drain_mode = True
+            setup.commit()
+            ids: list[int] = []
+            for position in (1, 2):
+                job = build_print_job(
+                    setup,
+                    setup.get_one(File, admission.file_id),
+                    printer=printer,
+                    queue_position=position,
+                    routing_strategy="manual",
+                    requested_by=admission.admins[0].user_id,
+                )
+                assert job.id is not None
+                ids.append(job.id)
+
+        def edit(session: Session):
+            return fleet.update_queue_job(
+                session,
+                ids[1],
+                QueueJobUpdate(priority=JobPriority.RUSH),
+                session.get_one(User, admission.admins[0].user_id),
+            ).id
+
+        def route(session: Session):
+            override_session_factory(_WriterFactory(session))
+            return printer_jobs._claim_next_sync()
+
+        gate = Gate(lambda sql, _: "FROM print_jobs" in sql and "FOR UPDATE" in sql)
+        with _race(admission) as (workers, observer):
+            editor = _start(workers, admission, edit, gate)
+            try:
+                assert gate.reached.wait(8)
+                scheduler = _start(workers, admission, route)
+                waited = _blocked(observer, scheduler, editor)
+                gate.resume.set()
+                assert waited is not None
+                if waited.startswith("UPDATE print_jobs"):
+                    reverse = _blocked(observer, editor, scheduler)
+                    assert reverse and reverse.startswith("UPDATE print_jobs")
+                    _deadlock(editor, scheduler, (reverse, waited))
+                assert "FROM print_jobs" in waited and "FOR UPDATE" in waited
+                assert editor.result.result(timeout=18) == ids[1]
+                assert scheduler.result.result(timeout=18) is None
+            finally:
+                gate.resume.set()
+        with Session(admission.engine) as check:
+            assert (
+                check.get_one(PrintJob, ids[0]).blocked_reason == "printer_unavailable"
+            )
+            assert check.get_one(PrintJob, ids[1]).priority is JobPriority.RUSH
+
     def test_automatic_batch_finishes_before_reselection(self, admission: Admission):
         with Session(admission.engine) as setup:
             job_id = admission.enqueue(setup, 1, admission.printers[0])
@@ -548,8 +623,22 @@ class TestStockTransitionOrdering:
 
     @pytest.mark.parametrize(
         ("contender_index", "resolution"),
-        [(0, "rejected"), (1, "rejected"), (1, "cancelled"), (1, "did_not_print")],
-        ids=["same-printer", "other-printer", "cancelled", "did-not-print"],
+        [
+            (0, "rejected"),
+            (1, "rejected"),
+            (1, "cancelled"),
+            (1, "did_not_print"),
+            (1, "feed"),
+            (1, "rebound"),
+        ],
+        ids=[
+            "same-printer",
+            "other-printer",
+            "cancelled",
+            "did-not-print",
+            "feed",
+            "rebound",
+        ],
     )
     def test_failed_lease_settles_before_contending_send(
         self, admission: Admission, contender_index: int, resolution: str
@@ -559,13 +648,55 @@ class TestStockTransitionOrdering:
         with Session(admission.engine) as setup:
             existing_id = admission.send(setup, printer)
             assert isinstance(existing_id, int)
-            if resolution == "did_not_print":
+            device = setup.get_one(Printer, printer)
+            if resolution in {"feed", "rebound"}:
+                device.provider = PrinterProvider.BAMBU_LAN
+                previous = setup.get_one(PrintJob, existing_id)
+                previous.dispatch_attempts = 1
+                previous.dispatch_claimed_at = utcnow()
+                previous.plate_index = 2
+                previous.provider_job_id = "425809"
+                attempt = setup.exec(select(SpoolReservationAttempt)).one()
+                attempt.plate_index = 2
+                if resolution == "rebound":
+                    previous.start_requested_at = utcnow()
+                    attempt.dispatch_number = previous.dispatch_attempts
+                    attempt.state = StockAttemptState.COMMAND_PENDING
+                setup.commit()
+            version = device.edit_version
+            if resolution in {"did_not_print", "rebound"}:
                 assert dispatch_leases.fail(
                     setup, existing_id, dispatch_leases.OUTCOME_UNKNOWN
                 )
                 setup.commit()
 
         def settle(session: Session):
+            if resolution == "feed":
+                override_session_factory(_WriterFactory(session))
+                return printer_jobs._mark_dispatch_failed(
+                    existing_id,
+                    FeedHoldReason.SLOT_EMPTY.value,
+                    claim=dispatch_leases.FleetStockClaim(
+                        existing_id,
+                        printer,
+                        1,
+                        admission.target,
+                        admission.admins[0],
+                        version,
+                    ),
+                )
+            if resolution == "rebound":
+                filename = session.get_one(PrintJob, existing_id).remote_filename
+                session.rollback()
+                return PrinterHub(
+                    session_factory=_WriterFactory(session)
+                )._sync_active_job_db(
+                    printer,
+                    "complete",
+                    filename,
+                    1.0,
+                    {"external_subtask_id": "425809"},
+                )
             actor = session.get_one(User, admission.admins[0].user_id)
             if resolution == "cancelled":
                 return fleet.resolve_active_job(
@@ -593,9 +724,13 @@ class TestStockTransitionOrdering:
             retiring = _start(workers, admission, settle, gate)
             try:
                 assert gate.reached.wait(8), "old failure did not delete the lease"
-                contender = _start(
-                    workers, admission, lambda s: admission.send(s, contender_printer)
-                )
+
+                def admit(s):
+                    if resolution in {"feed", "rebound"}:
+                        return admission.enqueue(s, 1, contender_printer)
+                    return admission.send(s, contender_printer)
+
+                contender = _start(workers, admission, admit)
                 statement = _blocked(
                     observer, contender, retiring, allow_completion=True
                 )
@@ -617,6 +752,20 @@ class TestStockTransitionOrdering:
 
         with Session(admission.engine) as check:
             retired = check.get_one(PrintJob, existing_id)
+            if resolution in {"feed", "rebound"}:
+                assert check.get(PrinterDispatchLease, printer) is None
+                assert check.get_one(PrintJob, winner).state == PrintJobState.QUEUED
+                if resolution == "feed":
+                    assert retired.state == PrintJobState.QUEUED
+                    assert retired.hold_reason == FeedHoldReason.SLOT_EMPTY
+                    assert check.exec(select(SpoolReservationAttempt)).all() == []
+                else:
+                    assert retired.state == PrintJobState.COMPLETED
+                    attempt = check.exec(select(SpoolReservationAttempt)).one()
+                    assert attempt.state == StockAttemptState.TERMINAL
+                    assert attempt.production_attempt_id is not None
+                    assert stock.is_held(check, winner)
+                return
             assert (
                 retired.error
                 == {

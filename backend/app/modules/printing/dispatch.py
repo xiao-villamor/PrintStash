@@ -42,6 +42,7 @@ from app.modules.printing import (
     print_spools,
     production_attempts,
     production_costing,
+    spool_reservations,
 )
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
@@ -224,6 +225,11 @@ async def send_to_printer(
             )
             if plan
             else None
+        )
+
+    if selection is not None and stock is None and payload.feed_assignment:
+        spool_reservations.require_feed_mapping(
+            plan, spool_reservations.feed_slots(payload.feed_assignment)
         )
 
     override = confirmation is not None or (

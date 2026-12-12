@@ -188,7 +188,9 @@ test.describe("Spool reservations", () => {
       await expect(review).toHaveJSProperty("clientHeight", reviewHeight);
       const decision = `${inventory}/reservations/queue/${second.id}/decision`;
       const saved = page.waitForResponse((response) => response.url().endsWith(decision));
-      await review.getByRole("button", { name: "Save replacement" }).click();
+      const save = review.getByRole("button", { name: "Save replacement" });
+      await expect(save).toBeInViewport({ ratio: 1 });
+      await save.click();
       expect(await (await saved).json()).toMatchObject({ job_id: second.id, held: true });
       await page.reload();
       await collapseNavigationSidebar(page);

@@ -1413,6 +1413,12 @@ def update_queue_job(
             )
         except OperationError as exc:
             raise FleetError(exc.code) from exc
+        if bound and payload.feed_assignment:
+            plans = print_spools.spools_for_jobs(session, [job_id])
+            spool_reservations.require_feed_mapping(
+                plans.get(job_id, print_spools.EMPTY).planned,
+                spool_reservations.feed_slots(payload.feed_assignment),
+            )
         feed_assignments.replace(session, job, payload.feed_assignment, current_user.id)
     elif original_route != (
         job.routing_strategy,

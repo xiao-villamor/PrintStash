@@ -142,6 +142,8 @@ jobs by priority and queue position across the workshop. Canceling a job
 or changing its priority or routing can change the next forecast.
 **Send now** also respects earlier allocations. Each tool needs one roll
 that can cover its entire run. Tools on the same roll count together.
+When assigning Bambu feeds, pair each tray with one spool and each spool
+with one tray. Tools sharing a tray must also share its spool.
 If any roll falls short, the plate waits. Prints without a verified spool
 selection and transfers that only upload a file leave these allocations alone.
 

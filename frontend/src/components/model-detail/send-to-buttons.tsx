@@ -765,6 +765,7 @@ export function SendToButtons({
               reservationRefusalReason(error) ||
               (error.status === 409 &&
                 (error.code === "printer_not_ready" ||
+                  error.code === "feed_spool_mapping_conflict" ||
                   error.code === "dispatch_interrupted_before_start"));
             if (!definitelyRefused) retired.push(printer.id);
             const proof = proofs.get(printer.id);

@@ -166,7 +166,7 @@ def _preview_candidate(
         )
     snapshot = fleet.build_routing_snapshot(session, {draft.file_id})
     try:
-        printer, routing_reason = fleet.choose_printer(
+        printer, _ = fleet.choose_printer(
             session,
             draft.strategy,
             draft.printer_id,
@@ -175,6 +175,9 @@ def _preview_candidate(
             plate_index=plate,
             target_group=draft.target_group,
             compatibility_policy=draft.compatibility_policy,
+            # Preview only forecasts filament. Physical compatibility is
+            # reviewed separately and checked again at admission and start.
+            check_manual_compatibility=False,
         )
     except fleet.FleetError as exc:
         kind = (
@@ -199,8 +202,6 @@ def _preview_candidate(
         if exc.kind != ErrorKind.CONFLICT:
             raise
         return file, plate, printer, ReservationReason.FEED_CHANGED
-    if routing_reason == "material_mismatch_confirmation_required":
-        return file, plate, printer, ReservationReason.MATERIAL_CHANGED
     return file, plate, printer, None
 
 
@@ -392,6 +393,7 @@ async def preview(
                 printer_id=printer_id,
                 printer_name=printer.name if printer else None,
                 priority=draft.priority,
+                feed_slots=stock.feed_slots(draft.feed_assignment),
             )
             if reason is not None:
                 assessment = _without_stock(reason)

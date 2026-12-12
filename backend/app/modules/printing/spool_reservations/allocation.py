@@ -1,7 +1,7 @@
 """Exact plate demand and ordered allocation over current SQL facts."""
 
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from itertools import batched
@@ -18,6 +18,7 @@ from app.db.models import (
     FileType,
     JobPriority,
     Metadata,
+    Printer,
     PrintJob,
     PrintJobSpool,
     PrintJobState,
@@ -35,8 +36,9 @@ from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN
 from app.db.scopes import live
 from app.modules.derivatives import gcode_demand
 from app.modules.media.sliced_gcode import is_container
-from app.modules.printing import print_spools
+from app.modules.printing import feed_assignments, print_spools
 
+from .feed_mapping import feed_mapping_conflicts, feed_slots, has_explicit_feed_context
 from .inventory import normalize_color, normalize_material
 from .types import (
     StockAlternative,
@@ -227,7 +229,10 @@ def load_evidence(
 
 
 def candidate_for_job(
-    job: PrintJob, plan: tuple[print_spools.PlannedSpool, ...]
+    job: PrintJob,
+    plan: tuple[print_spools.PlannedSpool, ...],
+    *,
+    slots: Mapping[int, str] | None = None,
 ) -> StockCandidate:
     assert job.spool_selection_target is not None
     return StockCandidate(
@@ -239,12 +244,14 @@ def candidate_for_job(
         job.printer_name,
         job.id,
         job.priority,
+        feed_slots=slots if slots is not None else {},
     )
 
 
 def queue_plans(session: Session, target: str) -> list[QueuedPlan]:
     rows = session.exec(
-        select(PrintJob, SpoolReservationPlan)
+        select(PrintJob, SpoolReservationPlan, col(Printer.provider))
+        .outerjoin(Printer, col(Printer.id) == col(PrintJob.printer_id))
         .outerjoin(
             SpoolReservationPlan, col(SpoolReservationPlan.job_id) == col(PrintJob.id)
         )
@@ -256,16 +263,32 @@ def queue_plans(session: Session, target: str) -> list[QueuedPlan]:
         )
         .execution_options(populate_existing=True)
     ).all()
-    ids = sorted(job.id for job, _ in rows if job.id is not None)
+    ids = sorted(job.id for job, _, _ in rows if job.id is not None)
     plans = {
         job_id: spools.planned
         for group in batched(ids, 500, strict=False)
         for job_id, spools in print_spools.spools_for_jobs(session, group).items()
     }
+    explicit_ids = sorted(
+        job.id
+        for job, _, provider in rows
+        if job.id is not None and has_explicit_feed_context(job, provider)
+    )
+    feeds = {
+        job_id: feed_slots(assignments)
+        for group in batched(explicit_ids, 500, strict=False)
+        for job_id, assignments in feed_assignments.selections_for_jobs(
+            session, set(group)
+        ).items()
+    }
     return sorted(
         (
-            QueuedPlan(job, candidate_for_job(job, plans.get(job.id, ())), stored)
-            for job, stored in rows
+            QueuedPlan(
+                job,
+                candidate_for_job(job, plans.get(job.id, ()), slots=feeds.get(job.id)),
+                stored,
+            )
+            for job, stored, _ in rows
             if job.id is not None
         ),
         key=lambda plan: (
@@ -489,6 +512,8 @@ class Allocation:
         spool_ids = sorted({entry.spool.spool_id for entry in candidate.plan})
         self.involved.update(spool_ids)
         balances = tuple(self.balance(spool_id) for spool_id in spool_ids)
+        if feed_mapping_conflicts(candidate.plan, candidate.feed_slots):
+            return StockDecision(StockReason.SELECTION_CHANGED, balances)
         demand = (
             resolve_demand(evidence, candidate.plan)
             if evidence
@@ -544,7 +569,9 @@ class Allocation:
         for spool_id, grams in decision.required_g.items():
             self.pending[spool_id] += grams
 
-    def alternatives(self, decision: StockDecision) -> StockDecision:
+    def alternatives(
+        self, candidate: StockCandidate, decision: StockDecision
+    ) -> StockDecision:
         if len(decision.shortages) != 1:
             return decision
         shortage = decision.shortages[0]
@@ -567,6 +594,12 @@ class Allocation:
                         and roll.filament_id != original.filament_id
                     )
                 )
+            ):
+                continue
+            if feed_mapping_conflicts(
+                candidate.plan,
+                candidate.feed_slots,
+                replacement=(original_id, spool_id),
             ):
                 continue
             needs = {

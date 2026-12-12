@@ -296,7 +296,14 @@ async def transfer_artifact(
                         def fence() -> None:
                             nonlocal requested_at
                             requested_at = dispatch_leases.begin_start(
-                                job_id, stock=managed_start, observation=observation
+                                job_id,
+                                stock=managed_start,
+                                observation=observation,
+                                command_feed_slots=(
+                                    spool_reservations.feed_slots(feeds.assignments)
+                                    if feeds is not None
+                                    else None
+                                ),
                             )
 
                         if prusalink is not None or isinstance(provider, BambuClient):
@@ -634,6 +641,21 @@ def _claim_next_sync(
             # One bounded batch. A concurrent queue edit can supersede an
             # advisory routing decision, including one that would set a hold.
             jobs = PrintJob.__table__
+            if (
+                len(pending_updates) > 1
+                and session.get_bind().dialect.name == "postgresql"
+            ):
+                # The first update takes the shared library revision. Lock
+                # all rows in the lane editor's order before that trigger can
+                # run, so an editor holding a later job can finish its write.
+                session.exec(
+                    select(col(PrintJob.id))
+                    .where(
+                        col(PrintJob.id).in_(row["job_id"] for row in pending_updates)
+                    )
+                    .order_by(col(PrintJob.id))
+                    .with_for_update()
+                ).all()
             session.connection().execute(
                 jobs.update()
                 .where(
@@ -1061,6 +1083,7 @@ def _mark_dispatch_failed(
                 job = production_attempts.lock_job(session, job_id)
             if job is None:
                 return
+            dispatch_leases.lock_stock_settlement(session, [job])
             changed = (
                 session.execute(
                     update(PrintJob)

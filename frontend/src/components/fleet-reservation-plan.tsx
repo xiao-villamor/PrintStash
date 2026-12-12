@@ -179,18 +179,18 @@ export function FleetReservationPlan({
   }
 
   const inventory = !isFetchedAfterMount || isFetching || denied ? [] : (stock.data ?? []);
+  const loading = (!isFetchedAfterMount || isFetching) && !stock.isError;
   const ready = replacementPlan(job, roles, choices, inventory);
 
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">{uiText("fleet.reservations.chooseAgain")}</p>
+      <p className="text-sm text-muted-foreground" role={loading ? "status" : undefined}>
+        {loading ? uiText("Loading…") : uiText("fleet.reservations.chooseAgain")}
+      </p>
       {!requirements?.demand_ready && job.reason !== "demand_unverified" && (
         <p className="text-sm text-muted-foreground">
           {uiText("reservations.reason.demandUnverified")}
         </p>
-      )}
-      {(!isFetchedAfterMount || isFetching) && !stock.isError && (
-        <p role="status">{uiText("Loading…")}</p>
       )}
       {stock.isError && (
         <ErrorState
@@ -209,7 +209,8 @@ export function FleetReservationPlan({
           const previous = savedChoice(job, tool);
           const roll = job.rolls.find(({ stock }) => stock.spool_id === previous?.spool_id);
           return (
-            <li key={tool === null ? "whole" : tool} className="space-y-1">
+            // Leave room for the location and decision while the catalog loads.
+            <li key={tool === null ? "whole" : tool} className="min-h-26 space-y-1">
               <SpoolPicker
                 inventory={inventory}
                 label={

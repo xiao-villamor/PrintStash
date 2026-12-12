@@ -1,6 +1,6 @@
 """Spoolman stock decisions shared by queue commands and execution."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from decimal import Decimal
 
@@ -10,6 +10,7 @@ from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import (
     CompatibilityPolicy,
+    Printer,
     PrintJob,
     RoutingStrategy,
     SpoolReservationAttempt,
@@ -17,7 +18,7 @@ from app.db.models import (
     StockAttemptState,
     StockReason,
 )
-from app.modules.printing import materials, print_spools
+from app.modules.printing import feed_assignments, materials, print_spools
 
 from .accounting import (
     accounting_resolved,
@@ -38,6 +39,12 @@ from .allocation import (
     queue_plans,
     resolve_demand,
     verified_identities,
+)
+from .feed_mapping import (
+    FEED_MAPPING_CONFLICT,
+    feed_slots,
+    has_explicit_feed_context,
+    require_feed_mapping,
 )
 from .inventory import (
     eligible_requesters,
@@ -63,6 +70,7 @@ from .types import (
 )
 
 __all__ = [
+    "FEED_MAPPING_CONFLICT",
     "ObservedSpool",
     "PlateDemand",
     "PlateEvidence",
@@ -79,6 +87,7 @@ __all__ = [
     "accounting_resolved",
     "evaluate",
     "evaluate_batch",
+    "feed_slots",
     "held_jobs",
     "is_held",
     "eligible_requesters",
@@ -88,6 +97,7 @@ __all__ = [
     "queue_balances",
     "read_accounting",
     "read_margin",
+    "require_feed_mapping",
     "read_queue",
     "read_queue_projection",
     "require_saved_compatibility",
@@ -174,11 +184,13 @@ def _project(
     direct: bool = False,
     lock: bool = False,
     use_saved: bool = False,
-) -> tuple[Allocation, dict[int, StockDecision], list[StockDecision]]:
+) -> tuple[
+    Allocation, dict[int, tuple[StockCandidate, StockDecision]], list[StockDecision]
+]:
     allocation, plans, evidence = _projection_inputs(
         session, actor, observation, candidate, lock=lock
     )
-    queue: dict[int, StockDecision] = {}
+    queue: dict[int, tuple[StockCandidate, StockDecision]] = {}
     copies: list[StockDecision] = []
 
     for plan in plans:
@@ -208,7 +220,7 @@ def _project(
         if candidate is not None and candidate.job_id == job_id:
             continue
         result = _stored_decision(allocation, plan, evidence.get(_key(plan.candidate)))
-        queue[job_id] = result
+        queue[job_id] = (plan.candidate, result)
         if result.granted:
             allocation.grant(result)
     if candidate is not None and not copies:
@@ -256,7 +268,7 @@ def evaluate(
     allocation, _, decisions = _project(
         session, actor, observation, candidate=candidate, quantity=1, direct=direct
     )
-    return allocation.alternatives(decisions[0])
+    return allocation.alternatives(candidate, decisions[0])
 
 
 def evaluate_batch(
@@ -272,7 +284,7 @@ def evaluate_batch(
     allocation, _, decisions = _project(
         session, actor, observation, candidate=candidate, quantity=quantity
     )
-    return tuple(allocation.alternatives(decision) for decision in decisions)
+    return tuple(allocation.alternatives(candidate, decision) for decision in decisions)
 
 
 def read_queue(
@@ -284,7 +296,7 @@ def read_queue(
 ) -> dict[int, StockDecision]:
     allocation, decisions, _ = _project(session, actor, observation)
     return {
-        job_id: allocation.alternatives(decisions[job_id])
+        job_id: allocation.alternatives(*decisions[job_id])
         for job_id in job_ids
         if job_id in decisions
     }
@@ -314,7 +326,9 @@ def read_queue_projection(
     """Return authorized queue decisions and the final balance from one pass."""
     allocation, decisions, _ = _project(session, actor, observation)
     visible = {
-        job_id: decision for job_id, decision in decisions.items() if job_id in job_ids
+        job_id: decision
+        for job_id, (_, decision) in decisions.items()
+        if job_id in job_ids
     }
     detailed = set(detail_job_ids)
     # The summary can display the first shortage outside the requested page.
@@ -329,7 +343,7 @@ def read_queue_projection(
     if first_shortage is not None:
         detailed.add(first_shortage)
     for job_id in visible.keys() & detailed:
-        visible[job_id] = allocation.alternatives(visible[job_id])
+        visible[job_id] = allocation.alternatives(*decisions[job_id])
     return visible, _balances(allocation)
 
 
@@ -398,7 +412,15 @@ def _for_job(session: Session, job: PrintJob) -> StockCandidate:
     assert job.id is not None
     session.flush()
     plans = print_spools.spools_for_jobs(session, [job.id])
-    return candidate_for_job(job, plans.get(job.id, print_spools.EMPTY).planned)
+    slots = None
+    if job.printer_id is not None and job.plate_index is not None:
+        printer = session.get(Printer, job.printer_id)
+        if printer is not None and has_explicit_feed_context(job, printer.provider):
+            rows = feed_assignments.selections_for_jobs(session, {job.id})
+            slots = feed_slots(rows.get(job.id, ()))
+    return candidate_for_job(
+        job, plans.get(job.id, print_spools.EMPTY).planned, slots=slots
+    )
 
 
 def stage_admission(
@@ -415,6 +437,7 @@ def stage_admission(
     lock_stock(session)
     current = _for_job(session, job)
     _require_staged_candidate(candidate, current)
+    require_feed_mapping(current.plan, current.feed_slots)
     allocation, _, decisions = _project(
         session,
         actor,
@@ -424,7 +447,7 @@ def stage_admission(
         direct=direct,
         lock=True,
     )
-    decision = allocation.alternatives(decisions[0])
+    decision = allocation.alternatives(current, decisions[0])
     if require_review and decision.granted:
         decision = replace(decision, reason=StockReason.REVIEW_REQUIRED)
     assert job.id is not None
@@ -521,6 +544,7 @@ def stage_batch_admission(
         raise OperationError("edit_conflict", kind=ErrorKind.PRECONDITION_FAILED)
     for plan in staged.values():
         _require_staged_candidate(candidate, plan.candidate)
+        require_feed_mapping(plan.candidate.plan, plan.candidate.feed_slots)
         if plan.stored is not None or plan.candidate.priority != candidate.priority:
             raise OperationError("edit_conflict", kind=ErrorKind.PRECONDITION_FAILED)
 
@@ -598,7 +622,7 @@ def stage_claim(
         lock=True,
         use_saved=True,
     )
-    decision = allocation.alternatives(decisions[0])
+    decision = allocation.alternatives(candidate, decisions[0])
     stored = session.get(SpoolReservationPlan, job.id)
     if (
         stored is None
@@ -619,7 +643,12 @@ def stage_claim(
 
 
 def stage_start(
-    session: Session, actor: StockActor, job: PrintJob, observation: StockObservation
+    session: Session,
+    actor: StockActor,
+    job: PrintJob,
+    observation: StockObservation,
+    *,
+    command_feed_slots: Mapping[int, str] | None = None,
 ) -> StockDecision:
     lock_stock(session)
     candidate = _for_job(session, job)
@@ -627,6 +656,10 @@ def stage_start(
     attempt = open_attempt(session, job.id)
     row = require_observation(session, actor, observation, lock=True)
     _matches(candidate, observation)
+    require_feed_mapping(candidate.plan, candidate.feed_slots)
+    # The provider has already prepared the command from its earlier snapshot.
+    if command_feed_slots is not None and candidate.feed_slots != command_feed_slots:
+        raise OperationError(FEED_MAPPING_CONFLICT, kind=ErrorKind.CONFLICT)
     identities = session.get(SpoolReservationPlan, job.id)
     if (
         attempt is None
@@ -660,6 +693,7 @@ def stage_release(
 ) -> StockDecision:
     lock_stock(session)
     candidate = _for_job(session, job)
+    require_feed_mapping(candidate.plan, candidate.feed_slots)
     assert job.id is not None
     allocation, _, decisions = _project(
         session,
@@ -670,7 +704,7 @@ def stage_release(
         lock=True,
         use_saved=True,
     )
-    decision = allocation.alternatives(decisions[0])
+    decision = allocation.alternatives(candidate, decisions[0])
     stored = session.get(SpoolReservationPlan, job.id)
     if stored is None or not stored.identities:
         return replace(decision, reason=StockReason.REVIEW_REQUIRED)

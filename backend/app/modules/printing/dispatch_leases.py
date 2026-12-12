@@ -350,6 +350,7 @@ def begin_start(
     *,
     stock: StockStart | None = None,
     observation: spool_reservations.StockObservation | None = None,
+    command_feed_slots: dict[int, str] | None = None,
 ) -> datetime:
     """Fence the command before issuing it, including after a long transfer."""
     with get_session_factory().scoped_session() as session:
@@ -399,14 +400,22 @@ def begin_start(
                 spool_reservations.lock_stock(session)
                 _check_stock_start(session, job, stock)
                 decision = spool_reservations.stage_start(
-                    session, stock.actor, job, observation
+                    session,
+                    stock.actor,
+                    job,
+                    observation,
+                    command_feed_slots=command_feed_slots,
                 )
                 if decision.reason is not None:
                     refusal = decision.reason.value
                     reason = decision.reason
             except (OperationError, StockStartRefused) as exc:
                 refusal = exc.code
-                reason = stock_refusal_reason(refusal)
+                reason = (
+                    StockReason.SELECTION_CHANGED
+                    if refusal == spool_reservations.FEED_MAPPING_CONFLICT
+                    else stock_refusal_reason(refusal)
+                )
             if refusal is not None:
                 if claim is not None and reason is not None:
                     try:
@@ -615,10 +624,9 @@ def settle_unknown(
 ) -> bool:
     """Compare and set so an operator decision and an MQTT report cannot both win."""
     assert job.id is not None
-    if (
-        job.spool_selection_target is not None
-        and resolution is not DispatchResolution.REBOUND
-    ):
+    # A matching terminal frame can rebind and finish the run in this
+    # transaction. Take stock before even the first, intermediate state write.
+    if job.spool_selection_target is not None:
         current = production_attempts.lock_job(session, job.id)
         if current is None:
             return False

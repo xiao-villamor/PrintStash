@@ -602,23 +602,29 @@ describe("FleetReservationReview", () => {
     expect(await screen.findByText("Replacement saved. The job is still held.")).toBeVisible();
   });
 
-  it("keeps the explicit draft editable after a definite material refusal", async () => {
-    const user = userEvent.setup();
-    renderReview({
-      jobId: 41,
-      routes: {
-        [`POST ${path}/queue/41/decision`]: json({ detail: "material_changed" }, 409),
-      },
-    });
-    await user.click(await screen.findByRole("button", { name: "Reselect spools" }));
-    await pickReplacement(user, "Spool for the whole print", "Replacement PLA");
-    await user.click(screen.getByRole("button", { name: "Save replacement" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/choose a spool that matches/i);
-    expect(screen.getByRole("button", { name: "Spool for the whole print" })).toBeEnabled();
-    expect(screen.getByRole("list", { name: "Replacement plan" })).toHaveTextContent(
-      "Replacement PLA",
-    );
-  });
+  it.each([
+    ["material_changed", /choose a spool that matches/i],
+    ["feed_spool_mapping_conflict", /one spool per feed/i],
+  ] as const)(
+    "keeps the explicit draft editable after a definite %s refusal",
+    async (code, advice) => {
+      const user = userEvent.setup();
+      renderReview({
+        jobId: 41,
+        routes: {
+          [`POST ${path}/queue/41/decision`]: json({ detail: code }, 409),
+        },
+      });
+      await user.click(await screen.findByRole("button", { name: "Reselect spools" }));
+      await pickReplacement(user, "Spool for the whole print", "Replacement PLA");
+      await user.click(screen.getByRole("button", { name: "Save replacement" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(advice);
+      expect(screen.getByRole("button", { name: "Spool for the whole print" })).toBeEnabled();
+      expect(screen.getByRole("list", { name: "Replacement plan" })).toHaveTextContent(
+        "Replacement PLA",
+      );
+    },
+  );
 
   it("preserves unknown weights", async () => {
     renderReview({

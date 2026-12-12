@@ -1,5 +1,6 @@
 """Inputs and decisions shared by reservation callers."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -24,6 +25,7 @@ class StockCandidate:
     printer_name: str | None = None
     job_id: int | None = None
     priority: JobPriority = JobPriority.NORMAL
+    feed_slots: Mapping[int, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

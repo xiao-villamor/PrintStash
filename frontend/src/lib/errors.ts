@@ -157,6 +157,7 @@ const ERROR_MESSAGES = {
   feed_assignment_required: "Assign a feed for each filament.",
   feed_assignment_incomplete: "Assign a feed for each filament.",
   feed_slot_empty: "An assigned feed is empty.",
+  feed_spool_mapping_conflict: "fleet.reservations.feedSpoolConflict",
   feed_material_changed: "An assigned feed has a different material.",
   feed_color_changed: "An assigned feed has a different color.",
   feed_unit_missing: "An assigned AMS unit is missing.",

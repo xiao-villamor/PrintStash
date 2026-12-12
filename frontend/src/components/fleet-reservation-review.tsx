@@ -49,6 +49,7 @@ type Notice =
   | "recheckWrite"
   | "recordChanged"
   | "replacementMaterial"
+  | "replacementFeed"
   | "replacementSelection"
   | "replacementInventory"
   | "replacementDemand"
@@ -62,6 +63,7 @@ const notices = {
   recheckWrite: "fleet.reservations.recheckWrite",
   recordChanged: "fleet.reservations.recordChanged",
   replacementMaterial: "fleet.reservations.chooseMatchingMaterial",
+  replacementFeed: "fleet.reservations.feedSpoolConflict",
   replacementSelection: "reservations.reason.selectionChanged",
   replacementInventory: "fleet.reservations.recheckReplacementInventory",
   replacementDemand: "reservations.reason.demandUnverified",
@@ -80,6 +82,8 @@ function replacementRefusal(code: string): Notice {
   switch (code) {
     case "material_changed":
       return "replacementMaterial";
+    case "feed_spool_mapping_conflict":
+      return "replacementFeed";
     case "stock_selection_changed":
       return "replacementSelection";
     case "spool_selection_target_changed":
@@ -296,6 +300,7 @@ function ReservationReviewDialog({
   const refusal =
     blocked ||
     visibleNotice === "replacementMaterial" ||
+    visibleNotice === "replacementFeed" ||
     visibleNotice === "replacementSelection" ||
     visibleNotice === "replacementAccounting";
   const observed = observation?.observed_at ? parseApiInstant(observation.observed_at) : null;
@@ -521,7 +526,7 @@ function ReservationReviewDialog({
           else closeReview();
         }}
         dismissible={!releaseOpen}
-        className="h-160"
+        className="h-192"
         bodyClassName="space-y-4"
       >
         {denied ? (
@@ -535,7 +540,17 @@ function ReservationReviewDialog({
               ref={headingFocus}
               tabIndex={-1}
             >
-              <div className="text-sm text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                {jobId !== undefined && initialJobId === undefined && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy || expired || edit !== null}
+                    onClick={() => showJob(undefined)}
+                  >
+                    {uiText("fleet.reservations.back")}
+                  </Button>
+                )}
                 {observation?.state === "unavailable" &&
                   uiText("fleet.reservations.stockUnavailable")}
                 {observation?.state === "disabled" && uiText("fleet.reservations.stockDisabled")}
@@ -548,16 +563,6 @@ function ReservationReviewDialog({
                       }).format(observed),
                     })}
                   </time>
-                )}
-                {jobId !== undefined && initialJobId === undefined && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={busy || expired || edit !== null}
-                    onClick={() => showJob(undefined)}
-                  >
-                    {uiText("fleet.reservations.back")}
-                  </Button>
                 )}
               </div>
               {!releaseOpen && recheckControl()}
