@@ -5,6 +5,7 @@ from enum import StrEnum
 
 from printstash_core.mesh.preview_profile import DEFAULT_APPEARANCE, PreviewAppearance
 from sqlalchemy import and_, delete, or_
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 
 from app.core.config import settings
@@ -52,6 +53,13 @@ SETTINGS = {
     JobKind.DERIVATIVES_TOOLPATH: SettingName.TOOLPATH,
 }
 
+# Several producers share one switch. Resolve the switches once without
+# hydrating unrelated installation settings on every discovery or read.
+_SWITCHES = tuple(dict.fromkeys(SETTINGS.values()))
+_READ_SWITCHES = sa_select(*(getattr(SystemConfig, name) for name in _SWITCHES)).where(
+    col(SystemConfig.id) == 1
+)
+
 
 @dataclass(frozen=True)
 class GroupPolicy:
@@ -73,10 +81,8 @@ def _forget(session: Session) -> None:
     session.info.pop(_RESOLVED, None)
 
 
-def _group_policy(config: SystemConfig | None, definition: JobKind) -> GroupPolicy:
-    name = SETTINGS[definition]
+def _group_policy(name: SettingName, override: bool | None) -> GroupPolicy:
     default = getattr(settings.frozen, name)
-    override = getattr(config, name) if config is not None else None
     return GroupPolicy(
         enabled=default if override is None else override,
         default_enabled=default,
@@ -95,14 +101,12 @@ def resolve(session: Session) -> dict[JobKind, GroupPolicy]:
     cached = session.info.get(_RESOLVED)
     if scope is not None and cached is not None and cached[0] is scope:
         return dict(cached[1])
-    config = session.exec(
-        select(SystemConfig)
-        .where(SystemConfig.id == 1)
-        .execution_options(populate_existing=True)
-    ).first()
-    controls = {
-        definition: _group_policy(config, definition) for definition in SETTINGS
+    overrides = session.execute(_READ_SWITCHES).mappings().one_or_none()
+    switches = {
+        name: _group_policy(name, overrides[name] if overrides is not None else None)
+        for name in _SWITCHES
     }
+    controls = {definition: switches[name] for definition, name in SETTINGS.items()}
     session.info[_RESOLVED] = (_scope(session), controls)
     return dict(controls)
 
@@ -182,7 +186,8 @@ def require_enabled(session: Session, definition: JobKind) -> None:
 
 def lock_enabled(session: Session, definition: JobKind) -> None:
     """Check admission from the row already locked for the producer's claim."""
-    _require_enabled(_group_policy(lock(session), definition))
+    name = SETTINGS[definition]
+    _require_enabled(_group_policy(name, getattr(lock(session), name)))
 
 
 def _invalidate_embedded_covers(session: Session) -> None:
