@@ -42,6 +42,7 @@ class EnergyError(Exception):
 class EnergyProvider(StrEnum):
     HOME_ASSISTANT = "home_assistant"
     SHELLY = "shelly"
+    TASMOTA = "tasmota"
 
 
 class SensorSemantics(StrEnum):
