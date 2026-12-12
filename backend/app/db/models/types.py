@@ -88,6 +88,9 @@ class FeedHoldReason(StrEnum):
     UNSUPPORTED = "feed_mapping_unsupported"
 
 
+DISPATCH_OUTCOME_UNKNOWN = "dispatch_outcome_unknown"
+
+
 class DispatchResolution(StrEnum):
     REBOUND = "rebound"
     PRINTED = "printed"

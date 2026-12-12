@@ -1,4 +1,6 @@
 "use client";
+
+import { StartupSetting } from "@/features/workshop-home/startup-setting";
 import { CameraGrantField } from "@/features/printers/cameras";
 import {
   SETTINGS_SECTION_LABELS,
@@ -5612,6 +5614,7 @@ export function SettingsPanel() {
                   </div>
                 </SettingsCard>
 
+                <StartupSetting />
                 <SettingsCard
                   title={uiText("Printers and prints")}
                   description={uiText(

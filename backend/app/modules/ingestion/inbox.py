@@ -119,6 +119,7 @@ from app.schemas.inbox import (
     CaptureUploadFileDeclaration,
     CaptureUploadSlotRead,
     CaptureUploadSlotsCreate,
+    InboxAttentionRead,
     InboxItemCreate,
     InboxItemRead,
     InboxItemResultRead,
@@ -363,6 +364,49 @@ def capture_thumbnail(session: Session, row: InboxItem) -> tuple[bytes, str] | N
         return get_backend().read_bytes(cover.storage_key), cover.media_type
     except FileNotFoundError:
         return None
+
+
+def list_attention(session: Session, user: User) -> list[InboxAttentionRead]:
+    # Resolve attention states through their index before ordering by age.
+    # Otherwise SQLite can walk later terminal rows seeking six decisions.
+    projection = select(
+        col(InboxItem.id),
+        InboxItem.display_title,
+        InboxItem.state,
+        InboxItem.updated_at,
+    )
+    if not user.is_superuser:
+        # Keep the owner check in each state lane as a boolean predicate.
+        # An owner-index plan can otherwise scan every completed capture of
+        # an unusually active account when the average owner history is small.
+        owned = col(InboxItem.owner_user_id) == user.id
+        projection = projection.where(owned.is_(True))
+    attention = (
+        projection.where(col(InboxItem.state) == InboxItemState.REVIEW)
+        .union(projection.where(col(InboxItem.state) == InboxItemState.FAILED))
+        .subquery()
+    )
+    rows = session.execute(
+        select(
+            attention.c.id,
+            attention.c.display_title,
+            attention.c.state,
+            attention.c.updated_at,
+        )
+        .order_by(attention.c.updated_at.desc(), attention.c.id.desc())
+        .limit(6)
+    )
+    return [
+        InboxAttentionRead.model_validate(
+            {
+                "id": item_id,
+                "display_title": title,
+                "state": state,
+                "updated_at": updated_at,
+            }
+        )
+        for item_id, title, state, updated_at in rows
+    ]
 
 
 def list_visible(

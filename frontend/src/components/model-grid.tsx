@@ -1,5 +1,6 @@
 "use client";
 
+import { rememberCollectionId } from "@/features/workshop-home/entry";
 import { LibraryStatusFilters } from "@/components/library-status-filters";
 import { CollectionHeaderTags } from "@/components/collection-header-tags";
 import "./library-header.css";
@@ -217,7 +218,12 @@ import { toast } from "@/lib/toast";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { useAuth } from "@/lib/auth-context";
 import { Link } from "@/lib/link";
-import { rememberLastCollection, readLastView, rememberLastView } from "@/lib/last-collection";
+import {
+  discardRejectedVaultCollection,
+  readVaultView,
+  rememberVaultCollection,
+  rememberVaultView,
+} from "@/lib/last-collection";
 import {
   LibraryCardFill,
   LibraryCardDetailsPlaceholder,
@@ -443,7 +449,8 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const { savedViewsHost, setSavedViewsAvailable } = useNavigationShell();
   const searchParams = useSearchParams();
   const auth = useRequireAuth();
-  const { user, refresh: refreshAuth } = useAuth();
+  const { user, verified, refresh: refreshAuth } = useAuth();
+  const vaultUserId = verified === true ? (user?.id ?? null) : null;
   useLayoutEffect(() => {
     if (!savedViewsHost || !auth.isAuthenticated) return;
     setSavedViewsAvailable(true);
@@ -544,9 +551,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     view: readVaultPreference(LIBRARY_VIEW_KEY),
     sort: readVaultPreference("ps-vault-sort"),
   }));
-  const [initialLibrarySection] = useState<"models" | "docs">(() =>
-    readLastView() === "docs" ? "docs" : "models",
-  );
+  const [initialLibrarySection] = useState(() => readVaultView(vaultUserId));
   const libraryLocation = useMemo(() => {
     const params = new URLSearchParams(filterQuery);
     if (params.get("favorites") === "true") params.set("v", "models");
@@ -569,6 +574,17 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const selectedLookup = useCollectionDestination(selectedCollection, selectedCollectionId);
   const destinationSettled = !selectedLookup.isFetching && !selectedLookup.error;
   const destinationCollection = destinationSettled ? selectedLookup.data?.collection : undefined;
+  const lookupStatus = selectedLookup.error ? parseApiError(selectedLookup.error).status : null;
+  useEffect(() => {
+    if (vaultUserId === null) return;
+    if (selectedCollection === null) rememberVaultCollection(vaultUserId, null);
+    else if (destinationCollection) {
+      rememberVaultCollection(vaultUserId, destinationCollection.path);
+      rememberCollectionId(vaultUserId, destinationCollection.id);
+    } else if (lookupStatus === 403 || lookupStatus === 404) {
+      discardRejectedVaultCollection(vaultUserId, selectedCollection);
+    }
+  }, [destinationCollection, lookupStatus, selectedCollection, vaultUserId]);
   const selectedTags = currentFilters.tag;
   const selectedPrinterId = currentFilters.printer_id;
   const selectedPrinterPresence = currentFilters.printer_presence;
@@ -712,23 +728,10 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   }, [createCollectionRequested, searchParams, router]);
   const { open: filterDrawerOpen, closeDrawer } = useMobileFilterDrawer();
 
-  // Collection selection lives in the URL (`?c=<path>`) so it resets when the
-  // user navigates away (e.g. to Settings) and clicks "Vault" again — that link
-  // points at "/" with no param. Deriving it straight from the param (instead of
-  // mirroring into state) means a folder switch just re-keys the model query;
-  // `keepPreviousData` holds the old cards on screen until the new page lands, so
-  // there's no manual clearing or loading flash.
+  // The Library shell restores this tab together with its verified collection.
   useEffect(() => {
-    // Remember the folder we're in so the logo / post-delete nav can return
-    // here instead of resetting to the root once the `?c=` param is dropped.
-    rememberLastCollection(selectedCollection);
-  }, [selectedCollection]);
-
-  // Remember the active tab so the logo / Back return to it (e.g. opening a
-  // document from the Documents tab and coming back).
-  useEffect(() => {
-    rememberLastView(docView);
-  }, [docView]);
+    if (vaultUserId !== null) rememberVaultView(vaultUserId, docView);
+  }, [docView, vaultUserId]);
 
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [selectedMultipartRows, setSelectedMultipartRows] = useState<
@@ -945,6 +948,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const recent = useRecentFolders(
     destinationSettled ? selectedLookup.data : undefined,
     recentFoldersOpen,
+    vaultUserId,
   );
   const recentFolders = recent.folders;
   const selectedCollectionRow =
@@ -1089,7 +1093,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     modelQuery.data,
   ]);
   const [settledSnapshot, setSettledSnapshot] = useState(nextSnapshot);
-  const lookupStatus = selectedLookup.error ? parseApiError(selectedLookup.error).status : null;
   const unavailableCollection =
     selectedCollection !== null &&
     selectedLookup.isError &&
@@ -3495,7 +3498,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           {/* Breadcrumb */}
           <LibraryBreadcrumbs>
             <CollectionBreadcrumbs items={breadcrumbs} onNavigate={handleCollectionChange}>
-              {availableRecentFolders.length > 0 && (
+              {(recent.hasFolders || recentFoldersOpen) && (
                 <DropdownMenu
                   className="ml-2 shrink-0 border-l border-border pl-2"
                   open={recentFoldersOpen}
@@ -3522,11 +3525,25 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                   <p className="px-2.5 py-1.5 font-mono text-3xs uppercase tracking-wider text-muted-foreground">
                     {uiText("Recent folders")}
                   </p>
+                  {recent.pending && (
+                    <p role="status" className="px-2.5 py-2 text-xs text-muted-foreground">
+                      {uiText("Loading…")}
+                    </p>
+                  )}
+                  {!recent.pending && recent.unavailable && (
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-2 text-xs">
+                      <span role="status">{uiText("Unavailable")}</span>
+                      {recent.canRetry && (
+                        <Button type="button" variant="ghost" size="xs" onClick={recent.retry}>
+                          {uiText("Retry")}
+                        </Button>
+                      )}
+                    </div>
+                  )}
                   {availableRecentFolders.map((folder) => (
                     <button
                       key={folder.id ?? folder.path}
                       title={folder.label}
-                      disabled={folder.unavailable}
                       role="menuitem"
                       type="button"
                       onClick={() => {
@@ -3536,10 +3553,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                       className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs transition-colors hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 truncate">
-                        {folder.label}
-                        {folder.unavailable ? ` — ${uiText("Unavailable")}` : ""}
-                      </span>
+                      <span className="min-w-0 truncate">{folder.label}</span>
                     </button>
                   ))}
                   <button

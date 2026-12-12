@@ -933,6 +933,20 @@ def _visible_jobs(
     return assigned
 
 
+def queue_order():
+    """Fleet display order within the assigned queue and ordinary list."""
+    return (
+        case(
+            (col(PrintJob.priority) == JobPriority.RUSH, 0),
+            (col(PrintJob.priority) == JobPriority.NORMAL, 1),
+            else_=2,
+        ),
+        col(PrintJob.queue_position),
+        col(PrintJob.created_at),
+        col(PrintJob.id),
+    )
+
+
 def list_queue_page(
     session: Session,
     *,
@@ -952,16 +966,7 @@ def list_queue_page(
         session.exec(
             select(PrintJob)
             .where(ACTIVE_PRINT_STATE_PREDICATE, live(PrintJob), visibility)
-            .order_by(
-                case(
-                    (PrintJob.priority == JobPriority.RUSH, 0),
-                    (PrintJob.priority == JobPriority.NORMAL, 1),
-                    else_=2,
-                ),
-                PrintJob.queue_position,
-                PrintJob.created_at,
-                PrintJob.id,
-            )
+            .order_by(*queue_order())
         ).all()
     )
     terminal = list(

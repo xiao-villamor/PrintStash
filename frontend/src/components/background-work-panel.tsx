@@ -538,7 +538,10 @@ function BackgroundWorkView({
             title={uiText("Checking a model's preview?")}
             description={uiText("This page shows totals for the whole vault.")}
             action={
-              <Link href="/" className={buttonVariants({ variant: "outline", size: "sm" })}>
+              <Link
+                href="/?type=all"
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
                 {uiText("Browse models")}
               </Link>
             }

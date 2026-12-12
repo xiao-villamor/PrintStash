@@ -47,6 +47,11 @@ export const MIGRATION_EXCEPTIONS: readonly MigrationException[] = [];
 /** Existing public modules, not a blanket exemption for future feature internals. */
 export const FEATURE_PUBLIC_MODULES = new Set([
   "src/features/auth/entry.ts",
+  "src/features/auth/return-destination.ts",
+  "src/features/workshop-home/entry.ts",
+  "src/features/workshop-home/library-navigation.ts",
+  "src/features/workshop-home/reads.ts",
+  "src/features/workshop-home/startup-setting.tsx",
   "src/features/setup/entry.ts",
   "src/features/setup/guide.ts",
   "src/features/work/queries.ts",

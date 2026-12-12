@@ -285,9 +285,9 @@ describe("TopBar", () => {
     });
 
     it("returns to the collection the user was last in", () => {
-      localStorage.setItem("printstash.last.collection", "Calibration/Boats");
+      localStorage.setItem("printstash.last.collection.1", "Calibration/Boats");
 
-      renderTopBar({ at: "/settings" });
+      renderTopBar({ at: "/settings", auth: session({ verified: true }) });
 
       expect(
         within(screen.getByRole("navigation", { name: "Breadcrumbs" })).getByRole("link", {

@@ -8,11 +8,14 @@ import NotFound from "@/pages/not-found";
 import { RouteError } from "@/components/route-error";
 
 describe("PageFailure", () => {
-  it("offers document navigation when a URL is missing", () => {
+  it("offers explicit document navigation when a URL is missing", () => {
     render(<NotFound />);
     expect(screen.getByRole("alert", { name: "Page not found" })).toBeVisible();
     expect(screen.getByText("404")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Back to Library" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Back to Library" })).toHaveAttribute(
+      "href",
+      "/?type=all",
+    );
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
   it("offers sign-in for a missing session", () => {
@@ -51,6 +54,9 @@ describe("PageFailure", () => {
     render(<RouteError />);
     expect(screen.getByRole("heading", { name: "Page unavailable" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Reload page" })).toBeEnabled();
-    expect(screen.getByRole("link", { name: "Back to Library" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Back to Library" })).toHaveAttribute(
+      "href",
+      "/?type=all",
+    );
   });
 });

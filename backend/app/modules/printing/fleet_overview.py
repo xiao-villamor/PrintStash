@@ -1,0 +1,390 @@
+"""Bounded views for the workshop's printer state and actionable queue entries."""
+
+from collections.abc import Mapping, Sequence
+from typing import cast
+
+from sqlalchemy import and_, case, false, func, or_, true
+from sqlalchemy import select as sql_select
+from sqlalchemy.orm import QueryableAttribute, lazyload, load_only
+from sqlmodel import Session, col, select
+
+from app.db.models import (
+    File,
+    Model,
+    OperatorGateState,
+    Printer,
+    PrinterPermission,
+    PrinterRole,
+    PrinterStatus,
+    PrintJob,
+    PrintJobState,
+    User,
+)
+from app.db.models.printing import (
+    ACTIVE_PRINT_STATE_PREDICATE,
+    LIVE_UNKNOWN_DISPATCH_PREDICATE,
+    PENDING_RELEASE_PREDICATE,
+)
+from app.db.scopes import live
+from app.modules.identity.printer_rbac import role_allows
+from app.modules.library.model_views.access import accessible_live_model_ids_stmt
+from app.modules.library.model_views.thumbnails import thumb_url
+from app.modules.printing.fleet import queue_order
+from app.modules.printing.printer_hub import LivePrintObservation
+from app.schemas.fleet import (
+    FleetAttentionKind,
+    FleetAttentionRead,
+    FleetOverviewJob,
+    FleetOverviewModel,
+    FleetOverviewPrinter,
+    FleetOverviewRead,
+    FleetRunningRead,
+)
+
+_LIMIT = 6
+_RUNNING_STATES = (PrinterStatus.PRINTING, PrinterStatus.PAUSED)
+_BLOCKED_QUEUE = and_(
+    col(PrintJob.state) == PrintJobState.QUEUED,
+    or_(
+        col(PrintJob.blocked_reason).is_not(None),
+        col(PrintJob.hold_reason).is_not(None),
+    ),
+)
+_ATTENTION_ORDER = {
+    FleetAttentionKind.DISPATCH_OUTCOME_UNKNOWN: 0,
+    FleetAttentionKind.ERROR: 1,
+    FleetAttentionKind.PAUSED: 2,
+    FleetAttentionKind.PENDING_RELEASE: 3,
+    FleetAttentionKind.BLOCKED: 4,
+}
+
+
+def _printer_scope(user: User):
+    statement = select(
+        col(Printer.id), Printer.name, Printer.status, Printer.updated_at
+    )
+    if user.is_superuser:
+        return (
+            statement.add_columns(
+                true().label("can_print"), true().label("can_control")
+            )
+            .where(live(Printer))
+            .cte("overview_printers")
+        )
+    role = col(PrinterPermission.role)
+    return (
+        statement.add_columns(
+            role.in_(
+                [r for r in PrinterRole if role_allows(r, PrinterRole.PRINT)]
+            ).label("can_print"),
+            role.in_(
+                [r for r in PrinterRole if role_allows(r, PrinterRole.CONTROL)]
+            ).label("can_control"),
+        )
+        .join(PrinterPermission, col(PrinterPermission.printer_id) == col(Printer.id))
+        .where(col(PrinterPermission.user_id) == user.id, live(Printer))
+        .cte("overview_printers")
+    )
+
+
+def _attention_jobs(user: User):
+    printers = _printer_scope(user)
+    # Match the requirements of operator decision, queue edit and dispatch
+    # resolution so a direct focus cannot enumerate non-actionable history.
+    kind = case(
+        (
+            and_(printers.c.can_control, LIVE_UNKNOWN_DISPATCH_PREDICATE),
+            FleetAttentionKind.DISPATCH_OUTCOME_UNKNOWN.value,
+        ),
+        (
+            and_(
+                printers.c.can_print,
+                col(PrintJob.operator_gate_state) == OperatorGateState.PENDING,
+            ),
+            FleetAttentionKind.PENDING_RELEASE.value,
+        ),
+        (
+            and_(
+                or_(
+                    printers.c.can_print,
+                    and_(
+                        true() if user.is_superuser else false(),
+                        col(PrintJob.printer_id).is_(None),
+                    ),
+                ),
+                _BLOCKED_QUEUE,
+                # The scheduler marks a manually assigned job unavailable
+                # while the printer finishes its current attempt.
+                ~and_(
+                    col(PrintJob.hold_reason).is_(None),
+                    col(PrintJob.blocked_reason).in_(
+                        ("printer_unavailable", "default_printer_unavailable")
+                    ),
+                    func.coalesce(printers.c.status.in_(_RUNNING_STATES), false()),
+                ),
+            ),
+            FleetAttentionKind.BLOCKED.value,
+        ),
+    )
+    return (
+        select(PrintJob, printers.c.name, kind)
+        .outerjoin(printers, printers.c.id == col(PrintJob.printer_id))
+        .where(live(PrintJob), kind.is_not(None)),
+        kind,
+    )
+
+
+def _attention_candidates():
+    # Keep the three lanes separate so each can use its own partial index.
+    # Applying just the attention CASE to PrintJob would scan ordinary history.
+    ids = sql_select(col(PrintJob.id))
+    return ids.where(live(PrintJob), PENDING_RELEASE_PREDICATE).union(
+        ids.where(
+            live(PrintJob),
+            ACTIVE_PRINT_STATE_PREDICATE,
+            _BLOCKED_QUEUE,
+        ),
+        ids.where(LIVE_UNKNOWN_DISPATCH_PREDICATE),
+    )
+
+
+def _authorized_job_models(
+    session: Session, user: User, jobs: Sequence[PrintJob]
+) -> dict[int, FleetOverviewModel]:
+    if not jobs:
+        return {}
+    model_scope = accessible_live_model_ids_stmt(session, user).where(
+        col(Model.id).in_({job.model_id for job in jobs})
+    )
+    rows = session.exec(
+        select(col(File.id), Model)
+        .join(Model, col(File.model_id) == col(Model.id))
+        .where(
+            col(File.id).in_({job.file_id for job in jobs}),
+            live(File),
+            col(Model.id).in_(model_scope),
+        )
+        .options(
+            lazyload("*"),
+            load_only(
+                cast("QueryableAttribute[int]", Model.id),
+                cast("QueryableAttribute[str]", Model.name),
+                Model.cover_filename,
+                cast("QueryableAttribute[int | None]", Model.thumbnail_file_id),
+                cast("QueryableAttribute[str | None]", Model.thumbnail_path),
+            ),
+        )
+    )
+    return {
+        file_id: FleetOverviewModel(
+            id=model.id, name=model.name, thumbnail_url=thumb_url(model)
+        )
+        for file_id, model in rows
+        if file_id is not None and model.id is not None
+    }
+
+
+def focused_job(session: Session, user: User, job_id: int) -> PrintJob | None:
+    statement, _ = _attention_jobs(user)
+    row = session.execute(statement.where(PrintJob.id == job_id)).one_or_none()
+    if row is None:
+        return None
+    job = row[0]
+    model = _authorized_job_models(session, user, [job]).get(job.file_id)
+    return job if model is not None and model.id == job.model_id else None
+
+
+def read_overview(
+    session: Session, user: User, observations: Mapping[int, LivePrintObservation]
+) -> FleetOverviewRead:
+    printers = _printer_scope(user)
+    running = session.execute(
+        sql_select(printers)
+        .where(printers.c.status.in_(_RUNNING_STATES))
+        .order_by(
+            case((printers.c.status == PrinterStatus.PRINTING, 0), else_=1),
+            printers.c.id,
+        )
+        .limit(_LIMIT)
+    ).all()
+    has_printers = (
+        bool(running)
+        or session.execute(select(printers.c.id).limit(1)).first() is not None
+    )
+
+    incident_printers = session.execute(
+        sql_select(printers)
+        .where(printers.c.status.in_((PrinterStatus.ERROR, PrinterStatus.PAUSED)))
+        .order_by(
+            case((printers.c.status == PrinterStatus.ERROR, 0), else_=1),
+            printers.c.updated_at.desc(),
+            printers.c.id.desc(),
+        )
+        .limit(_LIMIT)
+    ).all()
+    statement, kind = _attention_jobs(user)
+    incident_jobs = session.execute(
+        statement.where(col(PrintJob.id).in_(_attention_candidates()))
+        .order_by(
+            case(_ATTENTION_ORDER_BY_VALUE, value=kind),
+            col(PrintJob.updated_at).desc(),
+            col(PrintJob.id).desc(),
+        )
+        .limit(_LIMIT)
+    ).all()
+
+    eligible = {row.id for row in running if row.can_print}
+    observed = {
+        row.id: observation
+        for row in running
+        if (observation := observations.get(row.id)) is not None
+        and observation.status == row.status
+    }
+    active_ids = {
+        observation.job_id
+        for printer_id, observation in observed.items()
+        if printer_id in eligible and observation.job_id is not None
+    }
+    current = (
+        {
+            row.printer_id: row
+            for row in session.exec(
+                select(PrintJob).where(
+                    live(PrintJob),
+                    col(PrintJob.id).in_(active_ids),
+                    col(PrintJob.state).in_(
+                        (PrintJobState.PRINTING, PrintJobState.PAUSED)
+                    ),
+                )
+            )
+            if row.printer_id in eligible
+            and (observation := observed.get(row.printer_id)) is not None
+            and row.id == observation.job_id
+        }
+        if active_ids
+        else {}
+    )
+    upcoming = _next_jobs(session, eligible)
+    models = _authorized_job_models(
+        session,
+        user,
+        [*(row[0] for row in incident_jobs), *current.values(), *upcoming.values()],
+    )
+
+    attention = [
+        FleetAttentionRead(
+            kind=FleetAttentionKind(row.status.value),
+            updated_at=row.updated_at,
+            printer=FleetOverviewPrinter(id=row.id, name=row.name),
+            job=None,
+        )
+        for row in incident_printers
+    ]
+    attention.extend(
+        FleetAttentionRead(
+            kind=FleetAttentionKind(reason),
+            updated_at=job.updated_at,
+            printer=FleetOverviewPrinter(id=job.printer_id, name=name)
+            if job.printer_id is not None
+            else None,
+            job=_job(job, models),
+        )
+        for job, name, reason in incident_jobs
+    )
+    # Each source contributes at most the response limit. The final merge uses
+    # the same priority, recency and source identity order as its SQL readers.
+    attention.sort(
+        key=lambda item: (
+            -_ATTENTION_ORDER[item.kind],
+            item.updated_at,
+            item.job.id if item.job else item.printer.id if item.printer else 0,
+        ),
+        reverse=True,
+    )
+    return FleetOverviewRead(
+        has_printers=has_printers,
+        attention=attention[:_LIMIT],
+        running=[
+            _running(
+                row.id,
+                row.name,
+                row.status,
+                observed.get(row.id),
+                current.get(row.id),
+                upcoming.get(row.id),
+                models,
+            )
+            for row in running
+        ],
+    )
+
+
+_ATTENTION_ORDER_BY_VALUE = {
+    kind.value: rank for kind, rank in _ATTENTION_ORDER.items()
+}
+
+
+def _next_jobs(session: Session, printer_ids: set[int]) -> dict[int, PrintJob]:
+    if not printer_ids:
+        return {}
+    ranked = (
+        select(
+            col(PrintJob.id),
+            func.row_number()
+            .over(
+                partition_by=col(PrintJob.printer_id),
+                order_by=queue_order(),
+            )
+            .label("position"),
+        )
+        .where(
+            live(PrintJob),
+            ACTIVE_PRINT_STATE_PREDICATE,
+            col(PrintJob.state) == PrintJobState.QUEUED,
+            col(PrintJob.printer_id).in_(printer_ids),
+        )
+        .subquery()
+    )
+    return {
+        job.printer_id: job
+        for job in session.exec(
+            select(PrintJob)
+            .join(ranked, ranked.c.id == col(PrintJob.id))
+            .where(ranked.c.position == 1)
+        )
+        if job.printer_id is not None
+    }
+
+
+def _job(
+    job: PrintJob | None, models: dict[int, FleetOverviewModel]
+) -> FleetOverviewJob | None:
+    if job is None:
+        return None
+    assert job.id is not None
+    model = models.get(job.file_id)
+    return FleetOverviewJob(
+        id=job.id,
+        state=job.state,
+        model=model if model and model.id == job.model_id else None,
+    )
+
+
+def _running(
+    printer_id: int,
+    name: str,
+    status: PrinterStatus,
+    observation: LivePrintObservation | None,
+    current: PrintJob | None,
+    upcoming: PrintJob | None,
+    models: dict[int, FleetOverviewModel],
+) -> FleetRunningRead:
+    return FleetRunningRead(
+        printer=FleetOverviewPrinter(id=printer_id, name=name),
+        status=status,
+        observed_at=observation.observed_at if observation else None,
+        progress=observation.progress if observation else None,
+        estimated_finish_at=observation.estimated_finish_at if observation else None,
+        current_job=_job(current, models),
+        next_job=_job(upcoming, models),
+    )
