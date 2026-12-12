@@ -14,11 +14,13 @@ library re-rendered from scratch — or, on PostgreSQL, cannot upgrade at all.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 import pytest
+from alembic.config import Config
 from sqlalchemy import Engine, create_engine, inspect, text
 
 from alembic import command
@@ -59,7 +61,7 @@ LEGACY_KINDS = {
 @dataclass
 class Upgraded:
     engine: Engine
-    config: object
+    config: Config
 
     def rows(self, sql: str, **params: object) -> list[tuple]:
         with self.engine.connect() as connection:
@@ -234,13 +236,13 @@ def _seed(engine: Engine) -> None:
         )
 
 
-@pytest.fixture(
-    params=["sqlite", pytest.param("postgres", marks=pytest.mark.postgres)],
-    ids=str,
-)
-def upgraded(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Upgraded]:
+DIALECTS = ["sqlite", pytest.param("postgres", marks=pytest.mark.postgres)]
+
+
+@contextmanager
+def _upgrade(dialect: str, tmp_path: Path) -> Iterator[Upgraded]:
     """A populated pre-engine database, then upgraded to head."""
-    if request.param == "postgres":
+    if dialect == "postgres":
         from tests.containers import fresh_postgres_database
 
         # A database of its own: a downgrade below a merge revision leaves two
@@ -251,7 +253,7 @@ def upgraded(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Upgrade
     engine = create_engine(normalize_database_url(url))
     config = _alembic_config(url)
     try:
-        if request.param == "postgres":
+        if dialect == "postgres":
             with engine.begin() as connection:
                 create_released_v0121_postgres_schema(connection)
             command.stamp(config, RELEASED_V0121_REVISION)
@@ -261,6 +263,16 @@ def upgraded(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Upgrade
         yield Upgraded(engine=engine, config=config)
     finally:
         engine.dispose()
+
+
+@pytest.fixture(scope="module", params=DIALECTS)
+def upgraded(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[Upgraded]:
+    # The upgrade assertions only read the committed database. Downgrades get
+    # a separate vault so their DDL cannot leak into a later read on this worker.
+    with _upgrade(request.param, tmp_path_factory.mktemp("job-upgrade")) as database:
+        yield database
 
 
 class TestRenameBackgroundJobs:
@@ -416,14 +428,14 @@ class TestJobEngineSchema:
 
 
 class TestDowngrade:
-    def test_restores_the_background_jobs_table(self, upgraded: Upgraded) -> None:
-        command.downgrade(upgraded.config, BEFORE)
+    @pytest.mark.parametrize("dialect", DIALECTS)
+    def test_restores_the_inbox_reference_to_background_jobs(
+        self, dialect: str, tmp_path: Path
+    ) -> None:
+        with _upgrade(dialect, tmp_path) as database:
+            command.downgrade(database.config, BEFORE)
 
-        tables = set(inspect(upgraded.engine).get_table_names())
-        assert "background_jobs" in tables
-
-    def test_restores_the_background_job_reference(self, upgraded: Upgraded) -> None:
-        command.downgrade(upgraded.config, BEFORE)
-
-        rows = upgraded.rows("SELECT background_job_id FROM inbox_items WHERE id = 1")
-        assert rows == [("completed-job",)]
+            assert "background_jobs" in inspect(database.engine).get_table_names()
+            assert database.rows(
+                "SELECT background_job_id FROM inbox_items WHERE id = 1"
+            ) == [("completed-job",)]

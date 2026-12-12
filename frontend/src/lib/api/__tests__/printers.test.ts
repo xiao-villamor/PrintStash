@@ -217,6 +217,7 @@ describe("sending work to a printer", () => {
 
     // A different endpoint from `send`: nothing is uploaded here.
     expectRequest("/api/v1/printers/3/start", "POST");
+    expect(lastBody()).toEqual({ remote_filename: "part.gcode" });
   });
 });
 

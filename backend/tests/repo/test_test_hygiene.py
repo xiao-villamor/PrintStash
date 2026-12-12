@@ -27,7 +27,8 @@ turned into something that fails loudly instead:
   module from one whose tests live under a name they did not think of.
 
 Each rule names the fix in its failure message, because the person who trips it is
-usually not the person who read the guidance.
+usually not the person who read the guidance. Scan the files within each rule
+so the per-test database and storage setup runs once for the whole scan.
 """
 
 from __future__ import annotations
@@ -35,8 +36,6 @@ from __future__ import annotations
 import ast
 import re
 from pathlib import Path
-
-import pytest
 
 TESTS_ROOT = Path(__file__).resolve().parents[1]
 
@@ -295,68 +294,49 @@ class TestSuiteHygiene:
             == TESTS_ROOT.parent / "scripts/bench_thumbnails.py"
         )
 
-    @pytest.mark.parametrize("module", _all_test_modules(), ids=_relative)
-    def test_every_test_belongs_to_a_group(self, module: Path) -> None:
-        """No test is defined at module level. Every one lives in a `class Test*`.
-
-        The group names the production unit its tests exercise, which is what
-        turns "what covers `scan_library`?" from a grep into a lookup — and it is
-        the only reason a 900-line file is navigable at all. A test at module
-        level belongs to nothing, so it accumulates in whatever order it was
-        written and drifts away from the code it defends.
-
-        This is absolute rather than a ratchet: the whole suite was converted, so
-        the first module-level test to reappear is the regression.
-        """
+    def test_every_test_belongs_to_a_group(self) -> None:
+        """A class groups tests by production unit so its coverage is easy to find."""
         offenders = [
-            node.name
-            for node in ast.parse(module.read_text(encoding="utf-8")).body
+            f"{_relative(module)}::{node.name}"
+            for module in _all_test_modules()
+            for node in ast.parse(
+                module.read_text(encoding="utf-8"), filename=str(module)
+            ).body
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             and node.name.startswith("test_")
         ]
 
         assert not offenders, (
-            f"{_relative(module)} defines {len(offenders)} test(s) at module "
-            f"level: {', '.join(offenders[:5])}. Move each into the "
-            "`class Test<Unit>` for the production unit it exercises, in that "
-            "module's own order. See .agents/skills/create-tests/references/testing.md"
+            f"Module-level tests: {offenders}. Move each into the "
+            "`class Test<Unit>` for the production unit it exercises. See "
+            ".agents/skills/create-tests/references/testing.md"
         )
 
-    @pytest.mark.parametrize("module", _all_test_modules(), ids=_relative)
-    def test_every_file_opens_with_a_contract_header(self, module: Path) -> None:
-        """A test file says what it defends, in prose, before its first import.
+    def test_every_file_opens_with_a_contract_header(self) -> None:
+        missing = [
+            _relative(module)
+            for module in _all_test_modules()
+            if not ast.get_docstring(
+                ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
+            )
+        ]
 
-        Not a restatement of the filename. The header is where the *reason* a rule
-        exists lives — and that reason is the thing a reader needs when the file goes
-        red six months from now and the obvious fix is to delete the assertion.
-        """
-        header = ast.get_docstring(ast.parse(module.read_text(encoding="utf-8")))
-
-        assert header, (
-            f"{_relative(module)} has no module docstring. Open it with a few lines "
-            "on what this file defends and why it matters when it goes red — see "
+        assert not missing, (
+            f"Missing module docstrings: {missing}. Open each file with a few lines "
+            "on what it defends and why it matters when it goes red — see "
             "Inside a test file in .agents/skills/create-tests/references/testing.md"
         )
 
-    @pytest.mark.parametrize("module", _mirror_checked_modules(), ids=_relative)
-    def test_every_module_is_named_for_the_module_it_defends(
-        self, module: Path
-    ) -> None:
-        """A test file is found by translating a production path, never by guessing.
+    def test_every_module_is_named_for_the_module_it_defends(self) -> None:
+        missing = [
+            _relative(module)
+            for module in _mirror_checked_modules()
+            if _mirror_of(module) is None
+        ]
 
-        `test_staging_lease_ownership.py`, `test_provenance_helpers.py` and
-        `test_storage_ownership_quarantine.py` each defended a real service and none
-        of them could be found from it. That is the failure this catches: an audit of
-        `app/modules/library/trash.py` has to be an audit of one file, and "does this module
-        have tests?" has to be one `ls`, or the coverage matrix is guesswork.
-
-        When one file would be too long, the answer is a *folder* named for the
-        module — `integration/modules/storage/storage_backend/{test_objects,test_ownership}.py`
-        — not a second file named for a topic.
-        """
-        assert _mirror_of(module) is not None, (
-            f"{_relative(module)} names no production module. Rename it after the "
-            "module it defends, or move it into a folder named for that module "
+        assert not missing, (
+            f"These tests name no production module: {missing}. Rename each after "
+            "the module it defends, or move it into a folder named for that module "
             "when one file would be too long. If it defends the repository rather "
             "than a module, it belongs in tests/repo/ — see "
             "Where tests live in .agents/skills/create-tests/references/testing.md"
@@ -382,28 +362,28 @@ class TestSuiteHygiene:
             "PENDING_UNMIRRORED_MODULES so the list keeps meaning something."
         )
 
-    @pytest.mark.parametrize("module", _test_modules(), ids=_relative)
-    def test_no_test_module_imports_another_test_module(self, module: Path) -> None:
-        tree = ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
-        offenders = [
-            node.module
-            for node in ast.walk(tree)
-            if isinstance(node, ast.ImportFrom)
-            and node.module
-            and node.module.startswith("tests.")
-            and ".test_" in f".{node.module.rsplit('.', 1)[-1]}"
-        ]
+    def test_no_test_module_imports_another_test_module(self) -> None:
+        offenders = []
+        for module in _test_modules():
+            tree = ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
+            offenders.extend(
+                f"{_relative(module)} imports {node.module}"
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom)
+                and node.module
+                and node.module.startswith("tests.")
+                and ".test_" in f".{node.module.rsplit('.', 1)[-1]}"
+            )
 
         assert not offenders, (
-            f"{_relative(module)} imports from another test module: {offenders}. "
+            f"Imports from other test modules: {offenders}. "
             "A test module is not an API. Move the shared thing into "
             "tests/factories/ (rows), tests/_env.py (environment), or the nearest "
             "conftest.py (fixtures) — deleting a helper must not break collection "
             "in another directory."
         )
 
-    @pytest.mark.parametrize("module", _factory_checked_modules(), ids=_relative)
-    def test_rows_are_built_through_the_factories(self, module: Path) -> None:
+    def test_rows_are_built_through_the_factories(self) -> None:
         """No test file builds a factory-owned row by hand. Every file, no exemptions.
 
         This used to carry a per-file exemption list while the migration ran; it does
@@ -418,25 +398,25 @@ class TestSuiteHygiene:
         exactly that — or an entry in `CONSTRUCTION_ALLOWED` with a reason, which
         removes the file from `_factory_checked_modules()` rather than skipping it.
         """
-        tree = ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
         offenders: set[str] = set()
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Name)
-                and node.func.id in FACTORY_OWNED_MODELS
-                # A bare `Model()` with no arguments is a sentinel or a type probe,
-                # not a row somebody meant to persist.
-                and (node.args or node.keywords)
-            ):
-                offenders.add(node.func.id)
+        for module in _factory_checked_modules():
+            tree = ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id in FACTORY_OWNED_MODELS
+                    # A bare `Model()` with no arguments is a sentinel or a type probe,
+                    # not a row somebody meant to persist.
+                    and (node.args or node.keywords)
+                ):
+                    name = node.func.id
+                    offenders.add(
+                        f"{_relative(module)} constructs {name}() (use {FACTORY_OWNED_MODELS[name]})"
+                    )
 
         assert not offenders, (
-            f"{_relative(module)} constructs "
-            + ", ".join(
-                f"{name}() (use {FACTORY_OWNED_MODELS[name]})"
-                for name in sorted(offenders)
-            )
+            ", ".join(sorted(offenders))
             + ". The builders encode which columns silently mislead — `trashed=` "
             "rather than `deleted_at`, `provider=` rather than four credential "
             "fields — and a row that gets one wrong is invisible to the code under "
@@ -452,27 +432,6 @@ class TestSuiteHygiene:
         remaining pairs are listed in `PENDING_DUPLICATE_BUILDERS` and that list may
         only shrink — a *new* duplicate name fails here immediately.
         """
-        definitions: dict[str, list[str]] = {}
-        for module in _test_modules():
-            if _is_allowed(module):
-                continue
-            tree = ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
-            for node in tree.body:
-                if isinstance(node, ast.FunctionDef) and BUILDER_NAME.match(node.name):
-                    definitions.setdefault(node.name, []).append(_relative(module))
-
-        duplicated = {
-            name for name, files in definitions.items() if len(files) > 1
-        } - PENDING_DUPLICATE_BUILDERS
-
-        assert not duplicated, (
-            f"new duplicate row-builder name(s): {sorted(duplicated)}. Promote the "
-            "builder to tests/factories/ rather than defining it a second time — see "
-            ".agents/skills/create-tests/references/tests/fixtures.md"
-        )
-
-    def test_the_duplicate_builder_list_has_no_stale_entries(self) -> None:
-        """A name that is no longer duplicated must leave the list in the same commit."""
         definitions: dict[str, int] = {}
         for module in _test_modules():
             if _is_allowed(module):
@@ -482,13 +441,10 @@ class TestSuiteHygiene:
                 if isinstance(node, ast.FunctionDef) and BUILDER_NAME.match(node.name):
                     definitions[node.name] = definitions.get(node.name, 0) + 1
 
-        resolved = sorted(
-            name for name in PENDING_DUPLICATE_BUILDERS if definitions.get(name, 0) <= 1
-        )
-
-        assert not resolved, (
-            f"no longer duplicated: {resolved}. Remove them from "
-            "PENDING_DUPLICATE_BUILDERS so the list keeps meaning something."
+        duplicated = {name for name, count in definitions.items() if count > 1}
+        assert duplicated == PENDING_DUPLICATE_BUILDERS, (
+            "Promote new duplicate builders to tests/factories/ and remove resolved "
+            "names from PENDING_DUPLICATE_BUILDERS."
         )
 
     def test_no_test_name_joins_two_behaviours(self) -> None:
@@ -561,14 +517,13 @@ class TestSkips:
     verifies.
     """
 
-    @pytest.mark.parametrize("module", _all_test_modules(), ids=_relative)
-    def test_no_module_skips_or_xfails(self, module: Path) -> None:
-        source = module.read_text(encoding="utf-8")
-        if module.name == Path(__file__).name:
-            return
-
-        markers = sorted(
-            {
+    def test_no_module_skips_or_xfails(self) -> None:
+        offenders = {}
+        for module in _all_test_modules():
+            if module == Path(__file__).resolve():
+                continue
+            source = module.read_text(encoding="utf-8")
+            markers = [
                 marker
                 for marker in (
                     "pytest.skip(",
@@ -577,11 +532,12 @@ class TestSkips:
                     "mark.xfail",
                 )
                 if marker in source
-            }
-        )
+            ]
+            if markers:
+                offenders[_relative(module)] = markers
 
-        assert not markers, (
-            f"{_relative(module)} uses {', '.join(markers)}. If a resource is missing, "
+        assert not offenders, (
+            f"Unexpected skip or xfail: {offenders}. If a resource is missing, "
             "fail with a message that names it — see tests/containers.py. If the case "
             "does not apply, do not generate it: filter the parametrize list instead."
         )

@@ -38,16 +38,17 @@ def _read(
     path: str,
     params: dict[str, Any],
     headers: dict[str, str],
-) -> StatementLog:
+) -> tuple[int, int]:
     with log.recording():
         response = read_library(client, path, params, headers)
     assert response.status_code == 200, response.text
-    return log
+    # recording() clears the log on the next read. Snapshot both metrics now.
+    return log.count, log.max_bound_parameters
 
 
 class TestLibraryReads:
     @pytest.mark.parametrize(("path", "params"), LIBRARY_READS)
-    def test_runs_as_many_statements_at_ten_times_the_size(
+    def test_keeps_the_query_shape_at_ten_times_the_size(
         self,
         client: TestClient,
         db_session: Session,
@@ -61,43 +62,20 @@ class TestLibraryReads:
         if path == "/api/v1/outliner/entries":
             params = params | {"collection_id": seeded.collection_ids[0]}
         read_library(client, path, params, headers)  # warm per-process caches
-        small = _read(client, sql_statements, path, params, headers).count
+        small_count, small_bound = _read(client, sql_statements, path, params, headers)
         build_library_at_scale(db_session, under=root, **TEN_TIMES_MORE)
 
-        large = _read(client, sql_statements, path, params, headers).count
+        large_count, large_bound = _read(client, sql_statements, path, params, headers)
 
-        assert large == small, "a read issues a statement per row it returns"
-
-    @pytest.mark.parametrize(("path", "params"), LIBRARY_READS)
-    def test_binds_as_many_parameters_at_ten_times_the_size(
-        self,
-        client: TestClient,
-        db_session: Session,
-        sql_statements: StatementLog,
-        reader: tuple[dict[str, str], Collection],
-        path: str,
-        params: dict[str, Any],
-    ) -> None:
-        headers, root = reader
-        seeded = build_library_at_scale(db_session, under=root, **SMALL)
-        if path == "/api/v1/outliner/entries":
-            params = params | {"collection_id": seeded.collection_ids[0]}
-        read_library(client, path, params, headers)
-        small = _read(client, sql_statements, path, params, headers)
-        small_bound = small.max_bound_parameters
-        build_library_at_scale(db_session, under=root, **TEN_TIMES_MORE)
-
-        large = _read(client, sql_statements, path, params, headers)
-
-        assert large.max_bound_parameters == small_bound, (
+        assert large_count == small_count, (
+            "a read issues a statement per row it returns"
+        )
+        assert large_bound == small_bound, (
             "a read binds a parameter per visible row; filter by a subquery"
         )
 
-    @pytest.mark.parametrize(
-        "metric", ["count", "max_bound_parameters"], ids=["statements", "binds"]
-    )
     def test_keeps_multipart_projection_bounded(
-        self, client, db_session, sql_statements, reader, metric
+        self, client, db_session, sql_statements, reader
     ):
         headers, root = reader
         build_library_at_scale(
@@ -105,17 +83,11 @@ class TestLibraryReads:
         )
         params = {"view": "multipart", "limit": 10}
         client.get("/api/v1/models/browse", params=params, headers=headers)
-        small = getattr(
-            _read(client, sql_statements, "/api/v1/models/browse", params, headers),
-            metric,
-        )
+        small = _read(client, sql_statements, "/api/v1/models/browse", params, headers)
         build_library_at_scale(
             db_session, under=root, collections=90, models=270, multipart_models=90
         )
 
-        large = getattr(
-            _read(client, sql_statements, "/api/v1/models/browse", params, headers),
-            metric,
-        )
+        large = _read(client, sql_statements, "/api/v1/models/browse", params, headers)
 
         assert large == small
