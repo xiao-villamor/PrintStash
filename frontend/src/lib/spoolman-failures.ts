@@ -7,6 +7,46 @@
 import { parseApiError, userMessage } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import type { SpoolmanFailure } from "@/types";
+import type { SpoolmanConsumptionReason, SpoolmanOwnership } from "@/types/spoolman";
+import type { MessageKey } from "@/lib/locale";
+
+const consumptionReasons = {
+  integration_disabled: "spoolman.reason.integrationDisabled",
+  write_disabled: "spoolman.reason.writeDisabled",
+  component_absent: "spoolman.reason.componentAbsent",
+  native_active: "spoolman.reason.nativeActive",
+  native_pending: "spoolman.reason.nativePending",
+  not_configured: "spoolman.reason.notConfigured",
+  provider_unsupported: "spoolman.reason.providerUnsupported",
+  provider_unavailable: "spoolman.reason.providerUnavailable",
+  provider_permission_denied: "spoolman.reason.providerPermission",
+  provider_timeout: "spoolman.reason.providerTimeout",
+  evidence_incomplete: "spoolman.reason.incompleteEvidence",
+  controller_identity_unavailable: "spoolman.reason.controllerUnverified",
+  native_inactive: "spoolman.reason.nativeInactive",
+  native_offline: "spoolman.reason.nativeOffline",
+  configuration_changed: "spoolman.reason.configurationChanged",
+  native_target_unverified: "spoolman.reason.nativeTargetUnverified",
+  spool_mismatch: "spoolman.reason.spoolMismatch",
+  attempt_unverified: "spoolman.reason.attemptUnverified",
+  attempt_identity_collision: "spoolman.reason.attemptCollision",
+  interrupted_before_dispatch: "spoolman.reason.interrupted",
+  dispatch_outcome_unknown: "spoolman.reason.outcomeUnknown",
+  spool_selection_unverified: "spoolman.reason.spoolSelectionUnverified",
+  spool_selection_target_changed: "spoolman.reason.spoolSelectionTargetChanged",
+  applied: "spoolman.reason.applied",
+} satisfies Record<SpoolmanConsumptionReason | SpoolmanOwnership["reason"], MessageKey>;
+
+export function spoolmanConsumptionReason(
+  reason: SpoolmanConsumptionReason | SpoolmanOwnership["reason"],
+): string {
+  return uiText(consumptionReasons[reason]);
+}
+
+export function isSpoolSelectionTargetChanged(cause: unknown): boolean {
+  const error = parseApiError(cause);
+  return error.status === 412 && error.code === "spool_selection_target_changed";
+}
 
 const FAILURES: readonly SpoolmanFailure[] = [
   "disabled",

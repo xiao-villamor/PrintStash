@@ -360,6 +360,7 @@ export interface SendToPrinter {
   spool_id?: number | null;
   spool_name?: string | null;
   spool_filament_id?: number | null;
+  spool_selection_target?: string;
   compatibility_policy?: CompatibilityPolicy;
 }
 
@@ -482,6 +483,7 @@ export interface QueueJobCreate {
   spool_filament_id?: number | null;
   /** Per-tool plan; sent instead of the single `spool_*` fields. */
   spool_plan?: PlannedSpoolWrite[];
+  spool_selection_target?: string;
   priority?: JobPriority;
   target_group?: string | null;
   compatibility_policy?: CompatibilityPolicy;

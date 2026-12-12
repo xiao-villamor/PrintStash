@@ -1,14 +1,14 @@
 "use client";
 
 import { SettingsSwitch } from "@/components/settings-card";
-import { Checkbox } from "@/components/ui/checkbox";
+import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { SETTINGS_FIELD } from "@/components/settings-controls";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, CheckCircle2, Plug, Save, RefreshCw } from "lucide-react";
+import { CheckCircle2, Plug, Save, RefreshCw } from "lucide-react";
 
 import { useSpoolmanCommands } from "@/lib/queries/settings-spoolman";
 import { captureEditingBase } from "@/lib/api/editing";
@@ -48,7 +48,8 @@ export function SpoolmanConnectCard({
   const isLoading = query.isLoading;
   const enabled = !!status?.enabled;
   const spoolsQuery = useSpools({ enabled: enabled && canEdit });
-  const spools = spoolsQuery.data;
+  const inventoryDenied = [401, 403].includes(parseApiError(spoolsQuery.error).status);
+  const spools = inventoryDenied ? undefined : spoolsQuery.data;
 
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -64,6 +65,11 @@ export function SpoolmanConnectCard({
   const [failedToggle, setFailedToggle] = useState<Parameters<typeof commands.save>[0] | null>(
     null,
   );
+  const [writeConsent, setWriteConsent] = useState<{
+    base: EditingBase;
+    savedUrl: string;
+    revised?: SpoolmanStatus;
+  } | null>(null);
   const live = useRef(true);
   const connectionForm = useRef<HTMLFormElement>(null);
   useEffect(() => {
@@ -75,6 +81,7 @@ export function SpoolmanConnectCard({
       setHydratedFrom(undefined);
       setReview({ phase: "idle" });
       setFailedToggle(null);
+      setWriteConsent(null);
       setError("");
       setNotice("");
       setBusy(false);
@@ -106,6 +113,7 @@ export function SpoolmanConnectCard({
     body: Parameters<typeof commands.save>[0],
     ok?: string,
     revised?: SpoolmanStatus,
+    consentBase?: EditingBase,
   ) {
     if (
       !canEdit ||
@@ -120,7 +128,8 @@ export function SpoolmanConnectCard({
     setError("");
     setNotice("");
     try {
-      const updated = await commands.save(body, revised ?? draftBase ?? status, session);
+      const base = revised ?? consentBase ?? draftBase ?? status;
+      const updated = await commands.save(body, base, session);
       if (!current(session)) return;
       if (ok) {
         setDraftBase(null);
@@ -128,13 +137,23 @@ export function SpoolmanConnectCard({
         setApiKey(updated.has_api_key ? SECRET_MASK : "");
         setNotice(ok);
       }
+      if (consentBase) {
+        // This receipt only changed the opt-in. A draft based on that exact
+        // snapshot can keep its unsaved fields against the acknowledged version.
+        setDraftBase((previous) =>
+          previous?.edit_epoch === consentBase.edit_epoch &&
+          previous.edit_version === consentBase.edit_version
+            ? captureEditingBase(updated)
+            : previous,
+        );
+      }
       setReview({ phase: "idle" });
     } catch (e) {
       if (!current(session)) return;
       setError(userMessage(e));
       const code = parseApiError(e).status;
       if ([412, 428].includes(code) || code === 0 || code >= 500) {
-        setDraftBase((base) => base ?? captureEditingBase(status));
+        setDraftBase((base) => base ?? consentBase ?? captureEditingBase(status));
         setFailedToggle(ok ? null : body);
         setReview({ phase: "required" });
       }
@@ -151,8 +170,17 @@ export function SpoolmanConnectCard({
     );
   };
   const toggleEnabled = (next: boolean) => mutate({ enabled: next });
-  const toggleWrite = (next: boolean) => mutate({ write_enabled: next });
-  const toggleWriteForce = (next: boolean) => mutate({ write_force: next });
+  function toggleWrite(next: boolean) {
+    if (!next) return void mutate({ write_enabled: false });
+    if (status?.base_url)
+      setWriteConsent({ base: captureEditingBase(status), savedUrl: status.base_url });
+  }
+  async function confirmWriteBack() {
+    if (!writeConsent) return;
+    const session = getSessionVersion();
+    await mutate({ write_enabled: true }, undefined, writeConsent.revised, writeConsent.base);
+    if (current(session)) setWriteConsent(null);
+  }
   async function reviewLatest() {
     const session = getSessionVersion();
     setBusy(true);
@@ -165,6 +193,16 @@ export function SpoolmanConnectCard({
     } finally {
       if (current(session)) setBusy(false);
     }
+  }
+  function retryDraft(snapshot: SpoolmanStatus) {
+    if (!failedToggle) return void saveConnection(snapshot);
+    if (!failedToggle.write_enabled) return void mutate(failedToggle, undefined, snapshot);
+    if (snapshot.base_url)
+      setWriteConsent({
+        base: captureEditingBase(snapshot),
+        savedUrl: snapshot.base_url,
+        revised: snapshot,
+      });
   }
   async function adoptLatest() {
     const session = getSessionVersion();
@@ -286,17 +324,15 @@ export function SpoolmanConnectCard({
                         <dd>{uiText(review.snapshot.enabled ? "Enabled" : "Disabled")}</dd>
                         <dt>{uiText("Write consumption back to Spoolman")}</dt>
                         <dd>{uiText(review.snapshot.write_enabled ? "Enabled" : "Disabled")}</dd>
-                        <dt>{uiText("Write back anyway (I disabled Moonraker's hook)")}</dt>
-                        <dd>{uiText(review.snapshot.write_force ? "Enabled" : "Disabled")}</dd>
                       </dl>
                       <button
                         type="button"
-                        disabled={busy || historyChanged}
-                        onClick={() =>
-                          void (failedToggle
-                            ? mutate(failedToggle, undefined, review.snapshot)
-                            : saveConnection(review.snapshot))
+                        disabled={
+                          busy ||
+                          historyChanged ||
+                          (!!failedToggle?.write_enabled && !review.snapshot.base_url)
                         }
+                        onClick={() => retryDraft(review.snapshot)}
                       >
                         {uiText("library.retryDraft")}
                       </button>
@@ -396,7 +432,7 @@ export function SpoolmanConnectCard({
                 )}
               </form>
 
-              {/* Write-back + double-count warning */}
+              {/* Write-back is an explicit opt-in for the saved connection. */}
               {enabled && (
                 <div className="space-y-2">
                   <div className="settings-preference-row">
@@ -406,42 +442,45 @@ export function SpoolmanConnectCard({
                         id={formId + "-write-back-help"}
                         className="block text-2xs text-muted-foreground"
                       >
-                        {uiText(
-                          "Decrements the selected spool by measured filament when a print completes (Moonraker-measured prints only).",
-                        )}
+                        {uiText("spoolman.write.help")}
+                        {!status.base_url && ` ${uiText("spoolman.write.requiresSaved")}`}
                       </span>
                     </span>
                     <SettingsSwitch
                       checked={!!status?.write_enabled}
-                      disabled={busy || review.phase !== "idle"}
+                      disabled={
+                        busy ||
+                        review.phase !== "idle" ||
+                        (!status.write_enabled && !status.base_url)
+                      }
                       onChange={toggleWrite}
                       label={uiText("Write consumption back to Spoolman")}
                       descriptionId={formId + "-write-back-help"}
                     />
                   </div>
-                  {status?.native_hook_detected && (
-                    <div className="space-y-2 rounded-lg border border-border p-3 text-xs text-foreground">
-                      <div className="flex items-start gap-2">
-                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-warning" />
-                        <span>
-                          {uiText(
-                            "Moonraker's native Spoolman integration is already decrementing the active spool, so PrintStash automatically skips its own write-back to avoid double-counting. Only override this if you have disabled Moonraker's hook and want PrintStash to count consumption.",
-                          )}
-                        </span>
-                      </div>
-                      <label className="flex items-center gap-2 cursor-action pl-5">
-                        <Checkbox
-                          checked={!!status?.write_force}
-                          disabled={busy || review.phase !== "idle"}
-                          onChange={toggleWriteForce}
-                          className="shrink-0"
-                        />
-                        <span>{uiText("Write back anyway (I disabled Moonraker's hook)")}</span>
-                      </label>
-                    </div>
-                  )}
                 </div>
               )}
+              <ConfirmModal
+                open={writeConsent !== null}
+                onClose={() => setWriteConsent(null)}
+                onConfirm={() => void confirmWriteBack()}
+                title={uiText("spoolman.write.confirmTitle")}
+                description={uiText("spoolman.write.confirmDescription")}
+                confirmLabel={uiText("spoolman.write.confirmAction")}
+                busy={busy}
+                variant="default"
+              >
+                {writeConsent && (
+                  <div className="space-y-2 text-sm">
+                    <p className="wrap-anywhere">
+                      {uiText("spoolman.write.savedTarget", { target: writeConsent.savedUrl })}
+                    </p>
+                    {draftBase && (
+                      <p className="text-muted-foreground">{uiText("spoolman.write.unsaved")}</p>
+                    )}
+                  </div>
+                )}
+              </ConfirmModal>
 
               {/* Inventory */}
               {enabled && connected && spoolsQuery.isError && (
@@ -457,10 +496,17 @@ export function SpoolmanConnectCard({
               )}
               {enabled && connected && spools && spools.length > 0 && (
                 <div className="pt-1 border-t border-border">
-                  <h4 className="pb-2 pt-3 text-field font-medium text-foreground">
+                  <h4
+                    id={formId + "-inventory"}
+                    className="pb-2 pt-3 text-field font-medium text-foreground"
+                  >
                     {uiText("Inventory")}
                   </h4>
-                  <ul className="space-y-1">
+                  <ul
+                    aria-labelledby={formId + "-inventory"}
+                    tabIndex={spools.length > 6 ? 0 : undefined}
+                    className="max-h-48 space-y-1 overflow-y-auto pe-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  >
                     {spools.map((s) => (
                       <li
                         key={s.id}

@@ -25,9 +25,10 @@ from dataclasses import dataclass
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
-from app.db.models import ArtifactMaterialRequirement, PrintJob, PrintJobSpool
+from app.db.models import ArtifactMaterialRequirement, PrintJob, PrintJobSpool, User
 from app.db.models import PrintSpoolRole as Role
 from app.modules.media.sliced_gcode import plate_requirements
+from app.modules.printing import spoolman_editing
 
 # One spool per G-code tool, and printers report a short flat list. The bound
 # keeps a malformed request or history entry from writing unbounded rows.
@@ -162,7 +163,55 @@ def consumption_spool(plan: Sequence[PlannedSpool]) -> SpoolSnapshot | None:
     return next(iter(distinct.values()))
 
 
-def stage_plan(session: Session, job: PrintJob, plan: Sequence[PlannedSpool]) -> None:
+@dataclass(frozen=True)
+class VerifiedSpoolTarget:
+    token: str
+
+
+def verify_selection_target(
+    session: Session,
+    actor: User,
+    supplied: str | None,
+) -> VerifiedSpoolTarget | None:
+    if supplied is None or actor.id is None:
+        return None
+    authority = session.execute(
+        select(
+            col(User.is_active),
+            col(User.is_superuser),
+            col(User.auth_version),
+            col(User.deleted_at),
+        )
+        .where(col(User.id) == actor.id)
+        .with_for_update()
+    ).one_or_none()
+    if (
+        authority is None
+        or not authority.is_active
+        or not authority.is_superuser
+        or authority.auth_version != actor.auth_version
+        or authority.deleted_at is not None
+    ):
+        return None
+    edit, config = spoolman_editing.read(session)
+    if (
+        config is None
+        or not config.spoolman_enabled
+        or supplied != spoolman_editing.inventory_target(edit, config)
+    ):
+        raise OperationError(
+            "spool_selection_target_changed", kind=ErrorKind.PRECONDITION_FAILED
+        )
+    return VerifiedSpoolTarget(supplied)
+
+
+def stage_plan(
+    session: Session,
+    job: PrintJob,
+    plan: Sequence[PlannedSpool],
+    *,
+    selection_target: VerifiedSpoolTarget | None = None,
+) -> None:
     """Record a new attempt's validated plan and its consumption spool.
 
     The caller validated ``plan`` for the attempt's Artifact and owns the
@@ -170,6 +219,11 @@ def stage_plan(session: Session, job: PrintJob, plan: Sequence[PlannedSpool]) ->
     """
     assert job.id is not None
     spool = consumption_spool(plan)
+    # A repeat can reuse verified assignments for several spools. Only the
+    # single-spool projection below can authorize charging the measured total.
+    job.spool_selection_target = (
+        selection_target.token if plan and selection_target is not None else None
+    )
     job.spool_id = spool.spool_id if spool else None
     job.spool_name = spool.spool_name if spool else None
     job.spool_filament_id = spool.spool_filament_id if spool else None

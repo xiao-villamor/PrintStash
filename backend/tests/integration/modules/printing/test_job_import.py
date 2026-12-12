@@ -32,6 +32,11 @@ from app.db.models import (
     PrintJobSpool,
     PrintJobState,
     PrintSpoolRole,
+    SpoolConsumptionReceipt,
+)
+from app.db.models.spool_consumption import (
+    SpoolConsumptionReason,
+    SpoolConsumptionState,
 )
 from app.db.session import (
     SQLiteSessionFactory,
@@ -45,7 +50,9 @@ from app.modules.printing import failure_categories, job_import, print_spools
 from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
 from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
 from app.modules.printing.unattributed import ensure_unattributed_artifact
+from app.schemas.production_costing import JobCostRates
 from tests.containers import fresh_postgres_database
+from tests.factories import build_filament_profile
 
 FIRST_START = 1_700_000_000.25
 FIRST_END = FIRST_START + 600
@@ -539,6 +546,7 @@ def _provider_run(
     run_id: str | None = None,
     energy_kwh: float | None = None,
     print_duration_s: float | None = None,
+    filament_used_mm: float | None = None,
     spools: tuple[RunSpools, ...] = (),
 ) -> ProviderRun:
     return ProviderRun(
@@ -550,6 +558,7 @@ def _provider_run(
         run_id=run_id,
         energy_kwh=energy_kwh,
         print_duration_s=print_duration_s,
+        filament_used_mm=filament_used_mm,
         spools=spools,
     )
 
@@ -805,6 +814,518 @@ class TestRecordedRunCompletion:
         assert db_session.get_one(PrintJob, cancelled.id).state is (
             PrintJobState.CANCELLED
         )
+
+
+class TestSelectedDispatchHistory:
+    @pytest.mark.parametrize(
+        "state, requested, acknowledged, report_offset, filename, run_id",
+        [
+            pytest.param(
+                PrintJobState.STARTED,
+                True,
+                True,
+                3600,
+                "Benchy.gcode",
+                "manual",
+                id="stale",
+            ),
+            pytest.param(
+                PrintJobState.STARTED,
+                True,
+                True,
+                -30,
+                "Benchy.gcode",
+                "manual",
+                id="pre-command",
+            ),
+            pytest.param(
+                PrintJobState.STARTED,
+                False,
+                False,
+                10,
+                "Benchy.gcode",
+                "manual",
+                id="legacy-no-request",
+            ),
+            pytest.param(
+                PrintJobState.STARTED,
+                True,
+                False,
+                10,
+                "Benchy.gcode",
+                "manual",
+                id="unacknowledged",
+            ),
+            pytest.param(
+                PrintJobState.UPLOADING,
+                False,
+                False,
+                10,
+                "Benchy.gcode",
+                "manual",
+                id="upload-before-command",
+            ),
+            pytest.param(
+                PrintJobState.UPLOADING,
+                True,
+                False,
+                10,
+                "Benchy.gcode",
+                "manual",
+                id="upload-after-command",
+            ),
+            pytest.param(
+                PrintJobState.QUEUED,
+                False,
+                False,
+                10,
+                "Benchy.gcode",
+                "manual",
+                id="queued",
+            ),
+            pytest.param(
+                PrintJobState.STARTED,
+                True,
+                True,
+                10,
+                "benchy.gcode",
+                "manual",
+                id="different-case",
+            ),
+            pytest.param(
+                PrintJobState.STARTED,
+                True,
+                True,
+                10,
+                "Benchy.gcode",
+                None,
+                id="missing-run-id",
+            ),
+        ],
+    )
+    def test_import_leaves_unverified_selected_dispatch_untouched(
+        self,
+        db_session,
+        gcode,
+        printer,
+        make_print_job,
+        state,
+        requested,
+        acknowledged,
+        report_offset,
+        filename,
+        run_id,
+    ):
+        original = make_print_job(
+            gcode,
+            printer=printer,
+            state=state,
+            source="vault",
+            spool_id=23,
+            spool_selection_target="original",
+            started_at=_instant(FIRST_START)
+            if state is PrintJobState.STARTED
+            else None,
+            start_requested_at=_instant(FIRST_START) if requested else None,
+            start_confirmed_at=_instant(FIRST_START + 1) if acknowledged else None,
+        )
+        report_start = FIRST_START + report_offset
+        run = _provider_run(
+            report_start, report_start + 600, filename=filename, run_id=run_id
+        )
+
+        [result] = _sync(db_session, printer, [run])
+
+        assert (result.imported, result.updated) == (True, False)
+        assert (
+            original.state,
+            original.provider_job_id,
+            original.provider_started_at,
+        ) == (
+            state,
+            None,
+            None,
+        )
+        [independent] = [
+            attempt
+            for attempt in _printer_attempts(db_session, printer)
+            if attempt.id != original.id
+        ]
+        assert (
+            independent.source,
+            independent.provider_job_id,
+            independent.spool_id,
+        ) == (
+            "printer_history",
+            run_id,
+            None,
+        )
+
+    def test_import_settles_the_delayed_original_selected_dispatch(
+        self, db_session, gcode, printer, make_print_job
+    ):
+        original = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.STARTED,
+            source="vault",
+            spool_id=23,
+            spool_selection_target="original",
+            started_at=_instant(FIRST_START + 1),
+            start_requested_at=_instant(FIRST_START),
+            start_confirmed_at=_instant(FIRST_START + 1),
+        )
+        start, end = FIRST_START + 10, FIRST_START + 36000
+        run = _provider_run(start, end, run_id="original")
+
+        [result] = _sync(db_session, printer, [run])
+
+        assert (result.imported, result.updated) == (False, True)
+        assert (
+            original.state,
+            original.provider_job_id,
+            original.provider_started_at,
+        ) == (
+            PrintJobState.COMPLETED,
+            "original",
+            _instant(start),
+        )
+        assert original.finished_at == _instant(end)
+
+        [replayed] = _sync(db_session, printer, [run])
+
+        assert (replayed.imported, replayed.updated) == (False, False)
+        assert _printer_attempts(db_session, printer) == [original]
+
+    def test_import_keeps_a_reset_selected_run_id_separate(
+        self, db_session, gcode, printer, make_print_job
+    ):
+        original = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            source="vault",
+            spool_id=23,
+            spool_selection_target="original",
+            provider_job_id="reused",
+            provider_started_at=_instant(FIRST_START),
+            started_at=_instant(FIRST_START),
+            finished_at=_instant(FIRST_START + 0.1),
+        )
+        start = FIRST_START + 0.5
+
+        [result] = _sync(db_session, printer, [_provider_run(start, run_id="reused")])
+
+        assert (result.imported, result.updated) == (True, False)
+        [_, repeat] = _printer_attempts(db_session, printer)
+        assert (repeat.source, repeat.provider_started_at, repeat.spool_id) == (
+            "printer_history",
+            _instant(start),
+            None,
+        )
+        assert original.provider_started_at == _instant(FIRST_START)
+
+    def test_import_recovers_a_disappeared_selected_dispatch(
+        self, db_session, gcode, printer, make_print_job
+    ):
+        original = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.FAILED,
+            source="vault",
+            spool_id=23,
+            spool_selection_target="original",
+            started_at=_instant(FIRST_START + 1),
+            finished_at=_instant(FIRST_START + 60),
+            start_requested_at=_instant(FIRST_START),
+            start_confirmed_at=_instant(FIRST_START + 1),
+            error="provider_job_disappeared",
+        )
+        start = FIRST_START + 10
+
+        [result] = _sync(db_session, printer, [_provider_run(start, run_id="original")])
+
+        assert (result.imported, result.updated) == (False, True)
+        assert (original.state, original.error, original.provider_started_at) == (
+            PrintJobState.COMPLETED,
+            None,
+            _instant(start),
+        )
+        assert original.finished_at == _instant(FIRST_START + 60)
+
+    @pytest.mark.parametrize(
+        "state, outcome, status, error",
+        [
+            (PrintJobState.COMPLETED, RunOutcome.COMPLETED, "completed", None),
+            (PrintJobState.CANCELLED, RunOutcome.CANCELLED, "cancelled", None),
+            (PrintJobState.FAILED, RunOutcome.FAILED, "klippy_shutdown", None),
+            (
+                PrintJobState.FAILED,
+                RunOutcome.FAILED,
+                "klippy_shutdown",
+                "Thermal runaway",
+            ),
+        ],
+    )
+    def test_import_identifies_a_selected_terminal_attempt(
+        self, db_session, gcode, printer, make_print_job, state, outcome, status, error
+    ):
+        original = make_print_job(
+            gcode,
+            printer=printer,
+            state=state,
+            source="vault",
+            spool_id=23,
+            spool_selection_target="original",
+            started_at=_instant(FIRST_START + 1),
+            finished_at=_instant(FIRST_END + 1),
+            start_requested_at=_instant(FIRST_START),
+            start_confirmed_at=_instant(FIRST_START + 1),
+            filament_used_mm=0.0,
+            filament_used_g=0.0,
+            cost=0.25,
+            error=error,
+        )
+        if state is PrintJobState.FAILED:
+            failure_categories.set_failure_category(
+                db_session, original.id, FailureCategory.UNKNOWN
+            )
+            db_session.commit()
+        start = FIRST_START + 10
+        run = _provider_run(
+            start,
+            run_id="original",
+            outcome=outcome,
+            status=status,
+            filament_used_mm=1000.0,
+        )
+
+        [result] = _sync(db_session, printer, [run])
+        [replayed] = _sync(db_session, printer, [run])
+
+        assert (result.imported, result.updated) == (False, True)
+        assert (replayed.imported, replayed.updated) == (False, False)
+        assert _printer_attempts(db_session, printer) == [original]
+        assert (
+            original.state,
+            original.provider_job_id,
+            original.provider_started_at,
+        ) == (
+            state,
+            "original",
+            _instant(start),
+        )
+        assert (original.finished_at, original.filament_used_g, original.cost) == (
+            _instant(FIRST_END + 1),
+            0.0,
+            0.25,
+        )
+        assert db_session.exec(select(SpoolConsumptionReceipt)).first() is None
+        assert original.error == error
+
+    @pytest.mark.parametrize(
+        "acknowledged, error, observed_failure",
+        [
+            (False, None, True),
+            (True, "dispatch_outcome_unknown", True),
+            (True, "operator_confirmed_not_printed", True),
+            (True, "operator_marked_failed", True),
+            (False, "start_failed", False),
+        ],
+        ids=[
+            "no-acknowledgement",
+            "unresolved-dispatch",
+            "operator-not-printed",
+            "operator-marked-failed",
+            "start-failed",
+        ],
+    )
+    def test_import_keeps_nonphysical_failed_dispatch_separate(
+        self,
+        db_session,
+        gcode,
+        printer,
+        make_print_job,
+        acknowledged,
+        error,
+        observed_failure,
+    ):
+        original = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.FAILED,
+            source="vault",
+            spool_id=23,
+            spool_selection_target="original",
+            started_at=_instant(FIRST_START + 1),
+            finished_at=_instant(FIRST_END),
+            start_requested_at=_instant(FIRST_START),
+            error=error,
+            start_confirmed_at=_instant(FIRST_START + 1) if acknowledged else None,
+        )
+        if observed_failure:
+            failure_categories.set_failure_category(
+                db_session, original.id, FailureCategory.UNKNOWN
+            )
+            db_session.commit()
+        run = _provider_run(
+            FIRST_START + 10,
+            run_id="external",
+            outcome=RunOutcome.FAILED,
+            status="klippy_shutdown",
+        )
+
+        [result] = _sync(db_session, printer, [run])
+
+        assert (result.imported, result.updated) == (True, False)
+        assert (original.provider_job_id, original.error) == (None, error)
+        assert len(_printer_attempts(db_session, printer)) == 2
+
+    @pytest.mark.parametrize(
+        "end, outcome, status",
+        [
+            (FIRST_END + 60, RunOutcome.COMPLETED, "completed"),
+            (None, RunOutcome.COMPLETED, "completed"),
+            (FIRST_END, RunOutcome.CANCELLED, "cancelled"),
+        ],
+        ids=["different-end", "no-end", "different-outcome"],
+    )
+    def test_import_keeps_conflicting_terminal_history_separate(
+        self, db_session, gcode, printer, make_print_job, end, outcome, status
+    ):
+        original = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            source="vault",
+            spool_id=23,
+            spool_selection_target="original",
+            started_at=_instant(FIRST_START + 1),
+            finished_at=_instant(FIRST_END),
+            start_requested_at=_instant(FIRST_START),
+            start_confirmed_at=_instant(FIRST_START + 1),
+        )
+        run = _provider_run(
+            FIRST_START + 10, end, run_id="external", outcome=outcome, status=status
+        )
+
+        [result] = _sync(db_session, printer, [run])
+
+        assert (result.imported, result.updated) == (True, False)
+        assert original.provider_job_id is None
+        assert len(_printer_attempts(db_session, printer)) == 2
+
+
+class TestObservedRunMeasurement:
+    @pytest.mark.parametrize(
+        "initial_mm", [None, 0.0], ids=["missing", "preliminary-zero"]
+    )
+    def test_history_updates_the_saved_measurement(
+        self, db_session, gcode, printer, make_print_job, initial_mm
+    ):
+        build_filament_profile(
+            db_session, spoolman_filament_id=17, diameter_mm=1.75, density_g_cm3=1.24
+        )
+        rates = JobCostRates(
+            currency="USD",
+            machine_per_hour=12,
+            material_per_kg=30,
+            slicer_seconds=600,
+            slicer_grams=20,
+        ).model_dump()
+        job = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            source="vault",
+            provider_job_id="17",
+            provider_started_at=_instant(FIRST_START),
+            started_at=_instant(FIRST_START),
+            finished_at=_instant(FIRST_END),
+            actual_duration_s=600,
+            spool_id=23,
+            spool_filament_id=17,
+            spool_selection_target="original",
+            filament_used_mm=initial_mm,
+            filament_used_g=initial_mm,
+            filament_g_effective=initial_mm,
+            cost=0.25,
+            production_rates=rates,
+        )
+        receipt = SpoolConsumptionReceipt(
+            print_job_ref=job.id,
+            print_job_id=job.id,
+            printer_id=printer.id,
+            printer_name=printer.name,
+            spool_id=23,
+            spool_selection_target="original",
+            settings_epoch="original",
+            settings_version=1,
+            observed_diameter_mm=2.85,
+            observed_density_g_cm3=1.5,
+            state=SpoolConsumptionState.OBSERVING,
+            reason=SpoolConsumptionReason.ATTEMPT_UNVERIFIED,
+        )
+        db_session.add(receipt)
+        db_session.commit()
+        job_id, receipt_id = job.id, receipt.id
+        run = _provider_run(run_id="17", filament_used_mm=1000.0)
+
+        [result] = _sync(db_session, printer, [run])
+
+        job = db_session.get_one(PrintJob, job_id)
+        receipt = db_session.get_one(SpoolConsumptionReceipt, receipt_id)
+        assert (
+            job.filament_used_mm,
+            job.filament_used_g,
+            job.filament_g_effective,
+        ) == (
+            1000.0,
+            9.57,
+            9.57,
+        )
+        assert job.cost == 0.25
+        assert job.production_rates == rates
+        assert job.production_cost["material"] == 0.2871
+        assert not job.production_cost["estimated"]
+        assert (receipt.state, receipt.grams, receipt.physical_key) == (
+            SpoolConsumptionState.NEEDS_REVIEW,
+            9.57,
+            None,
+        )
+        assert (result.imported, result.updated) == (False, True)
+
+        [replayed] = _sync(db_session, printer, [run])
+
+        assert (replayed.imported, replayed.updated) == (False, False)
+        assert db_session.get_one(SpoolConsumptionReceipt, receipt_id).edit_version == 2
+
+    def test_history_does_not_replace_a_final_zero(
+        self, db_session, gcode, printer, make_print_job
+    ):
+        job = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            source="vault",
+            provider_job_id="17",
+            provider_started_at=_instant(FIRST_START),
+            started_at=_instant(FIRST_START),
+            finished_at=_instant(FIRST_END),
+            spool_id=23,
+            spool_selection_target="original",
+            filament_used_mm=0.0,
+            filament_used_g=0.0,
+            filament_g_effective=0.0,
+        )
+
+        [result] = _sync(
+            db_session, printer, [_provider_run(run_id="17", filament_used_mm=1000.0)]
+        )
+
+        assert (job.filament_used_mm, job.filament_used_g) == (0.0, 0.0)
+        assert (result.imported, result.updated) == (False, False)
+        assert db_session.exec(select(SpoolConsumptionReceipt)).first() is None
 
 
 def _spools(session: Session, job_id: int | None, role: PrintSpoolRole) -> list[tuple]:

@@ -6,20 +6,16 @@ what it really used wins over the slicer's guess, and a spool's own linked filam
 profile wins over a fuzzy material-name match, because a fuzzy match on "PLA" will happily
 price a print with somebody else's spool.
 
-The two side effects are both allowed to fail without taking the print with them. A
-revision is promoted to `known_good` only from an unset or `needs_test` status — a human's
-`failed` verdict is never overwritten by a lucky print. And the Spoolman write-back
-refuses in five distinct situations, one of which is the subtle one: if Moonraker's own
-Spoolman hook is already decrementing the active spool, writing again would double-count,
-so PrintStash stands down unless explicitly told to force it.
+A revision is promoted to `known_good` only from an unset or `needs_test`
+status. A human's failed verdict remains authoritative.
 """
 
 from __future__ import annotations
 
 from sqlmodel import Session
 
-from app.db.models import FilamentProfile, File, FileType, Metadata, PrintJob
-from app.modules.printing import print_results, spoolman
+from app.db.models import FilamentProfile, File, FileType, Metadata
+from app.modules.printing import print_results
 from tests.factories import (
     build_file,
     build_model,
@@ -215,126 +211,6 @@ class TestMarkKnownGoodIfEligible:
         db_session.commit()
 
         assert print_results.mark_known_good_if_eligible(db_session, row.id) is False
-
-
-class TestRecordSpoolUsage:
-    def _job(self, db_session: Session, **overrides) -> PrintJob:
-        row = _seed_file(db_session, sha=overrides.pop("sha", "e"))
-        job = print_job_config(
-            row, **{"spool_id": 5, "filament_used_g": 12.0, **overrides}
-        )
-        db_session.add(job)
-        db_session.commit()
-        db_session.refresh(job)
-        return job
-
-    def _enable(self, db_session: Session, **flags: object) -> None:
-        from app.modules.administration import runtime_config
-
-        runtime_config.set_spoolman_enabled(db_session, True)
-        runtime_config.set_spoolman_config(db_session, base_url="http://spoolman.local")
-        for name, value in flags.items():
-            getattr(runtime_config, f"set_{name}")(db_session, value)
-
-    def test_declines_a_job_that_names_no_spool(self, db_session: Session) -> None:
-        job = self._job(db_session, spool_id=None, sha="f")
-
-        assert print_results.record_spool_usage(db_session, job) is False
-
-    def test_declines_a_job_that_used_no_filament(self, db_session: Session) -> None:
-        job = self._job(db_session, filament_used_g=0.0, sha="0")
-
-        assert print_results.record_spool_usage(db_session, job) is False
-
-    def test_declines_when_spoolman_is_switched_off(self, db_session: Session) -> None:
-        job = self._job(db_session, sha="1")
-
-        assert print_results.record_spool_usage(db_session, job) is False
-
-    def test_declines_when_writes_to_spoolman_are_switched_off(
-        self, db_session: Session
-    ) -> None:
-        from app.modules.administration import runtime_config
-
-        job = self._job(db_session, sha="2")
-        runtime_config.set_spoolman_enabled(db_session, True)
-        runtime_config.set_spoolman_write_enabled(db_session, False)
-
-        # Reading a fleet's spools is not the same permission as changing them.
-        assert print_results.record_spool_usage(db_session, job) is False
-
-    def test_declines_when_moonrakers_own_hook_is_already_counting(
-        self, db_session: Session, monkeypatch
-    ) -> None:
-        from app.modules.administration import runtime_config
-
-        job = self._job(db_session, sha="3")
-        self._enable(db_session, spoolman_write_enabled=True)
-        runtime_config.set_spoolman_write_force(db_session, False)
-        monkeypatch.setattr(spoolman, "active_spool_sync", lambda *_a: 5)
-
-        # Writing again would decrement the same spool twice for one print.
-        assert print_results.record_spool_usage(db_session, job) is False
-
-    def test_writes_anyway_when_the_operator_forces_it(
-        self, db_session: Session, monkeypatch
-    ) -> None:
-        from app.modules.administration import runtime_config
-
-        job = self._job(db_session, sha="4")
-        self._enable(db_session, spoolman_write_enabled=True)
-        runtime_config.set_spoolman_write_force(db_session, True)
-        monkeypatch.setattr(spoolman, "active_spool_sync", lambda *_a: 5)
-        written: list[tuple] = []
-        monkeypatch.setattr(
-            spoolman, "use_spool_weight_sync", lambda *args: written.append(args)
-        )
-
-        assert print_results.record_spool_usage(db_session, job) is True
-        assert written
-
-    def test_reports_a_spoolman_that_refuses_the_write(
-        self, db_session: Session, monkeypatch
-    ) -> None:
-        from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
-
-        job = self._job(db_session, sha="5")
-        self._enable(db_session, spoolman_write_enabled=True, spoolman_write_force=True)
-
-        def refused(*_args: object, **_kwargs: object):
-            raise SpoolmanError(
-                "spool not found", code=SpoolmanFailure.HTTP, http_status=404
-            )
-
-        monkeypatch.setattr(spoolman, "use_spool_weight_sync", refused)
-
-        assert print_results.record_spool_usage(db_session, job) is False
-
-    def test_never_lets_an_unexpected_spoolman_failure_reach_the_print(
-        self, db_session: Session, monkeypatch
-    ) -> None:
-        job = self._job(db_session, sha="6")
-        self._enable(db_session, spoolman_write_enabled=True, spoolman_write_force=True)
-
-        def exploding(*_args: object, **_kwargs: object):
-            raise RuntimeError("spoolman exploded")
-
-        monkeypatch.setattr(spoolman, "use_spool_weight_sync", exploding)
-
-        # A bookkeeping hiccup must not fail a print that already succeeded.
-        assert print_results.record_spool_usage(db_session, job) is False
-
-    def test_declines_when_spoolman_has_no_address_configured(
-        self, db_session: Session
-    ) -> None:
-        from app.modules.administration import runtime_config
-
-        job = self._job(db_session, sha="7")
-        runtime_config.set_spoolman_enabled(db_session, True)
-        runtime_config.set_spoolman_write_enabled(db_session, True)
-
-        # Enabled but unconfigured is a half-set-up deployment, not an error.
-        assert print_results.record_spool_usage(db_session, job) is False
 
 
 class TestMaterialTypeForFile:
