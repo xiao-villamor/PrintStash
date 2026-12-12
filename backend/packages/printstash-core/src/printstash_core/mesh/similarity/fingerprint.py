@@ -174,26 +174,53 @@ def _unique_rows(values: NDArray[Any]) -> tuple[NDArray[Any], IntArray]:
     return ordered[first], inverse
 
 
-def clean_mesh(
+def _weld_referenced(
     vertices: NDArray[Any], faces: NDArray[Any]
 ) -> tuple[FloatArray, IntArray]:
     import numpy as np
 
-    # Work only on referenced vertices: a stray unused coordinate must not
-    # change cleanup tolerances, centering, PCA, or any surface descriptor.
-    used, remap = np.unique(faces, return_inverse=True)
-    verts, welded = _unique_rows(vertices[used].astype(np.float64))
-    tris = welded[remap].reshape((-1, 3))
-    # Canonical cyclic order keeps winding, including when duplicate faces
-    # arrive with opposite winding. Lexical order makes that choice repeatable.
+    # Validated indices are bounded by the vertex budget. Mark and scatter
+    # directly instead of sorting all three corners of every face for an inverse.
+    used = np.zeros(len(vertices), dtype=np.bool_)
+    used[faces] = True
+    verts, welded = _unique_rows(vertices[used].astype(np.float64, copy=False))
+    remap = np.empty(len(vertices), dtype=np.int64)
+    remap[used] = welded
+    return verts, remap[faces]
+
+
+def _unique_faces(tris: IntArray) -> IntArray:
+    import numpy as np
+
+    # Compare both windings for duplicates, keeping the lexically first
+    # rotation. Equal unoriented keys stay in that order under stable lexsort.
     tris = np.take_along_axis(
         tris, (tris.argmin(axis=1)[:, None] + np.arange(3)) % 3, axis=1
     )
     tris = tris[np.lexsort(tris.T[::-1])]
-    _, unique = np.unique(np.sort(tris, axis=1), axis=0, return_index=True)
-    tris = tris[np.sort(unique)]
-    # Translation before products avoids avoidable precision loss at an offset.
-    verts = verts - verts[0]
+    unoriented = np.sort(tris, axis=1)
+    order = np.lexsort(unoriented.T[::-1])
+    ordered = unoriented[order]
+    duplicate = np.all(ordered[1:] == ordered[:-1], axis=1)
+    if not duplicate.any():
+        return tris
+    keep = np.ones(len(tris), dtype=np.bool_)
+    keep[order[1:][duplicate]] = False
+    return tris[keep]
+
+
+def clean_mesh(
+    vertices: NDArray[Any], faces: NDArray[Any]
+) -> tuple[FloatArray, IntArray, FloatArray]:
+    """Weld a validated mesh, retaining its translation even if a face collapses."""
+    import numpy as np
+
+    verts, tris = _weld_referenced(vertices, faces)
+    tris = _unique_faces(tris)
+    # The first welded position is the smallest referenced point. An unused
+    # coordinate cannot change the origin, area tolerance or any descriptor.
+    origin = verts[0].copy()
+    verts -= origin
     tri = verts[tris]
     twice_area = np.linalg.norm(
         np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1
@@ -202,14 +229,18 @@ def clean_mesh(
     tris = tris[twice_area > diagonal_squared * _AREA_RELATIVE]
     if not len(tris):
         raise GeometryError("degenerate_surface")
-    used, remap = np.unique(tris, return_inverse=True)
-    return verts[used], remap.reshape((-1, 3))
+    used = np.zeros(len(verts), dtype=np.bool_)
+    used[tris] = True
+    if used.all():
+        return verts, tris, origin
+    remap = np.cumsum(used, dtype=np.int64) - 1
+    return verts[used], remap[tris], origin
 
 
 def _fingerprint(vertices: NDArray[Any], faces: NDArray[Any]) -> MeshFingerprint:
     import numpy as np
 
-    verts, tris = clean_mesh(vertices, faces)
+    verts, tris, _ = clean_mesh(vertices, faces)
     tri = verts[tris]
     areas = (
         np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1)

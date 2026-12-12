@@ -184,6 +184,20 @@ class TestFingerprintMesh:
         assert cleaned.keys == original.keys
         assert cleaned.metrics == original.metrics
 
+    @pytest.mark.parametrize("dtype", [np.uint32, np.int64], ids=["unsigned", "signed"])
+    def test_keeps_the_canonical_winding_of_opposite_duplicates(self, dtype):
+        vertices = np.array(
+            [[1e9, 0, 0], [1, 0, 0], [0, 0, 0], [0, 2, 0], [1, 0, 0], [0, 0, 1]]
+        )
+        faces = np.array(
+            [[2, 4, 3], [3, 1, 2], [4, 3, 2], [1, 1, 5], [2, 5, 3]], dtype=dtype
+        )
+        expected = fingerprint_mesh(vertices, np.array([[2, 3, 1], [2, 5, 3]]))
+
+        result = fingerprint_mesh(vertices, faces[::-1])
+
+        assert result == expected
+
     def test_reports_ambiguous_frame(self):
         vertices = np.array(
             [

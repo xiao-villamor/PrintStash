@@ -109,11 +109,7 @@ def split_components(
     if type(max_components) is not int or not 1 <= max_components <= 2048:
         raise GeometryError("invalid_component_budget")
     validate_mesh_arrays(vertices, faces, FingerprintBudget())
-    # _clean translates relative to the smallest referenced point; restore it so
-    # component instance coordinates remain in the original physical frame.
-    used = vertices[np.unique(faces)]
-    origin = used[np.lexsort(used.T[::-1])[0]]
-    verts, tris = clean_mesh(vertices, faces)
+    verts, tris, origin = clean_mesh(vertices, faces)
     verts += origin
     labels = face_components(tris)
     groups, counts = np.unique(labels, return_counts=True)

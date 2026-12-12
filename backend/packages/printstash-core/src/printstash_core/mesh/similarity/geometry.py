@@ -48,9 +48,7 @@ def prepare_surface(vertices: NDArray[Any], faces: NDArray[Any]) -> Surface:
     validate_mesh_arrays(vertices, faces, FingerprintBudget())
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise"):
-            used = vertices[np.unique(faces)]
-            origin = used[np.lexsort(used.T[::-1])[0]].astype(np.float64)
-            verts, tris = clean_mesh(vertices, faces)
+            verts, tris, origin = clean_mesh(vertices, faces)
             triangles = verts[tris]
             areas = (
                 np.linalg.norm(
