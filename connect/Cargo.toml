@@ -25,7 +25,7 @@ fs2 = "0.4"
 rumqttc = { version = "0.25", default-features = false }
 bytes = "1"
 base64 = "0.22"
-rusqlite = { version = "0.38", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 tempfile = "3"
 zeroize = "1"
 rpassword = "7"
