@@ -274,6 +274,28 @@ describe("LibraryItems", () => {
     expect(screen.getByText("Card 3")).toBe(card);
   });
 
+  it("keeps retained card positions untouched when scrolling the grid", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.hasAttribute("data-index") ? 320 : 900;
+      },
+    );
+    render(<Grid count={2000} virtualize />);
+    const scroller = grid().parentElement!.parentElement!;
+    const retained = screen.getByText("Card 15").closest("[data-library-key]")!;
+    const observer = new MutationObserver(() => {});
+    observer.observe(retained, { attributeFilter: ["style"] });
+
+    scroller.scrollTop = 5 * (320 + 16);
+    fireEvent.scroll(scroller);
+
+    expect(screen.queryByText("Card 0")).toBeNull();
+    expect(screen.getByText("Card 15").closest("[data-library-key]")).toBe(retained);
+    expect(observer.takeRecords()).toHaveLength(0);
+    observer.disconnect();
+  });
+
   it("keeps the scrolled window mounted while restoring a resized grid", () => {
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(

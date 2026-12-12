@@ -1945,6 +1945,23 @@ describe("ModelBrowser", () => {
       expect(screen.getByRole("checkbox", { name: "Select Dragon figure" })).toBeChecked();
     });
 
+    it("selects a Model range from the most recent toggle", async () => {
+      const user = userEvent.setup();
+      renderVault({
+        models: ["First", "Second", "Third", "Fourth", "Last"].map((name, index) =>
+          aModelListItem({ id: index + 1, name }),
+        ),
+      });
+      await user.click(await screen.findByRole("checkbox", { name: "Select First" }));
+      await user.click(screen.getByRole("checkbox", { name: "Select Third" }));
+      await user.keyboard("{Shift>}");
+      await user.click(screen.getByRole("link", { name: "Last" }));
+      await user.keyboard("{/Shift}");
+      expect(screen.getByRole("checkbox", { name: "Select Second" })).not.toBeChecked();
+      for (const name of ["First", "Third", "Fourth", "Last"])
+        expect(screen.getByRole("checkbox", { name: `Select ${name}` })).toBeChecked();
+    });
+
     it("selects a range of multipart sets", async () => {
       const user = userEvent.setup();
       renderVault({

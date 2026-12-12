@@ -802,13 +802,12 @@ export function LibraryItems<T>({
       return built.get(index);
     };
   }, [displayedItems, renderItem]);
-  const child = (index: number, gridRow?: number) => (
+  const child = (index: number) => (
     <div
       key={keys[index]}
       data-library-key={keys[index]}
       data-entry-slot={Math.min(index, 4)}
       className="min-w-0"
-      style={gridRow ? { gridRow, gridColumn: (index % columns) + 1 } : undefined}
     >
       {content(index)}
     </div>
@@ -818,8 +817,9 @@ export function LibraryItems<T>({
   const renderedRows = virtual ? virtualizer.getVirtualItems() : [];
   function renderWindow() {
     // All cards share a parent so rewrapping them preserves their DOM, decoded
-    // images and focus. An empty stretched cell measures each actual grid row
-    // for Virtual without owning the cards or intercepting pointer events.
+    // images and focus. Let CSS place the cards in order so scrolling never
+    // rewrites their positions. Absolute probes measure the explicit tracks
+    // without taking up space in the grid's auto-placement order.
     const tracks: string[] = [];
     const measures: ReactNode[] = [];
     const cells: ReactNode[] = [];
@@ -829,6 +829,9 @@ export function LibraryItems<T>({
         // Focus, dragging or anchor restoration can pin a disjoint range.
         // The grid itself supplies a gap on each side of the omitted rows.
         tracks.push(`${Math.max(0, row.start - previous.end - 2 * gap)}px`);
+        cells.push(
+          <div key={`gap:${row.index}`} aria-hidden="true" style={{ gridColumn: "1 / -1" }} />,
+        );
       }
       const gridRow = tracks.push("auto");
       measures.push(
@@ -839,12 +842,17 @@ export function LibraryItems<T>({
           data-columns={columns}
           aria-hidden="true"
           className="pointer-events-none"
-          style={{ gridRow, gridColumn: "1 / -1" }}
+          style={{
+            position: "absolute",
+            inset: 0,
+            gridRow: `${gridRow} / ${gridRow + 1}`,
+            gridColumn: "1 / -1",
+          }}
         />,
       );
       const start = row.index * columns;
       const end = Math.min(start + columns, displayedItems.length);
-      for (let index = start; index < end; index++) cells.push(child(index, gridRow));
+      for (let index = start; index < end; index++) cells.push(child(index));
     }
     return (
       <div

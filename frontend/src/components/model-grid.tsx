@@ -1240,12 +1240,38 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   // An access change or a refresh replacing the pages does.
   const continuationBlocked =
     modelQuery.refreshRequired || currentRefresh !== null || authority.authorizationChanged;
-  const libraryItems = snapshot?.items ?? [];
-  const visibleModels = libraryItems.flatMap((item) => (item.kind === "model" ? [item.value] : []));
-  const visibleMultipartModels = libraryItems.flatMap((item) =>
-    item.kind === "multipart" ? [item.value] : [],
-  );
-  const visibleCollections = snapshot?.collections ?? [];
+  // Keep the loaded order and positions with the browse result. Toggling a
+  // card or opening a menu must not rebuild them for every page loaded so far.
+  const {
+    libraryItems,
+    visibleCollections,
+    visibleModels,
+    visibleMultipartModels,
+    modelPositions,
+    shownKeys,
+  } = useMemo(() => {
+    const libraryItems = snapshot?.items ?? [];
+    const visibleCollections = snapshot?.collections ?? [];
+    const visibleModels: ModelListItem[] = [];
+    const visibleMultipartModels: MultipartModelListItem[] = [];
+    const modelPositions = new Map<number, number>();
+    for (const item of libraryItems) {
+      if (item.kind === "model") {
+        modelPositions.set(item.value.id, visibleModels.length);
+        visibleModels.push(item.value);
+      } else {
+        visibleMultipartModels.push(item.value);
+      }
+    }
+    return {
+      libraryItems,
+      visibleCollections,
+      visibleModels,
+      visibleMultipartModels,
+      modelPositions,
+      shownKeys: entryKeys(visibleCollections, libraryItems),
+    };
+  }, [snapshot]);
   const [collectionCardTarget, setCollectionCardTarget] = useState<{
     entry: LibraryEntry;
     id: number;
@@ -1450,13 +1476,12 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   // What turned up since this view was last read eases in once; everything
   // already on screen keeps its place. A different folder, filter or sort
   // starts a new reading: its results settle in together instead.
-  const shownKeys = entryKeys(visibleCollections, libraryItems);
   const displayedHref = snapshot?.entry.href ?? null;
   const [arrival, setArrival] = useState<{
     href: string | null;
     keys: ReadonlySet<string>;
     arriving: ReadonlySet<string> | null;
-  }>({ href: displayedHref, keys: new Set(shownKeys), arriving: null });
+  }>(() => ({ href: displayedHref, keys: new Set(shownKeys), arriving: null }));
   if (displayedHref !== null) {
     if (arrival.href !== displayedHref) {
       setArrival({ href: displayedHref, keys: new Set(shownKeys), arriving: null });
@@ -1691,64 +1716,72 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     [setTagTarget, setTagDialogOpen],
   );
 
-  const selectionOrder = useRef(sortedModels);
+  // Keep the gesture callback stable across toggles. Each gesture reads the
+  // order and selection from the same commit, even during a pending render.
+  const selectionInputs = useRef({
+    sortedModels,
+    modelPositions,
+    selectedIds,
+    selectedCollectionRows,
+  });
   useLayoutEffect(() => {
-    selectionOrder.current = sortedModels;
-  }, [sortedModels]);
-  const toggleSelect = useCallback(
-    (id: number, range = false) => {
-      // Capture this gesture once; React may replay the state updater.
-      const sortedModels = Array.from(
-        new Map(selectionOrder.current.map((model) => [model.id, model])).values(),
-      );
-      const clicked = sortedModels.find((model) => model.id === id);
-      const selection = clicked
-        ? modelSelection(clicked, selectedIds, selectedCollectionRows.values())
-        : ({ kind: "none" } as const);
-      if (selection.kind === "implied") {
-        lastSelectedModelId.current = id;
-        const remaining = new Map(selectedCollectionRows);
-        for (const collection of selection.collections) remaining.delete(collection.id);
-        setSelectedCollectionRows(remaining);
-        const explicit = new Set(selectedIds);
-        explicit.delete(id);
-        for (const model of sortedModels) {
-          if (
-            model.id !== id &&
-            modelSelection(model, selectedIds, selection.collections).kind === "implied" &&
-            modelSelection(model, selectedIds, remaining.values()).kind !== "implied"
-          ) {
-            explicit.add(model.id);
-            selectedModelSnapshot.current.set(model.id, model);
-          }
-        }
-        setSelectedIds(explicit);
-        return;
-      }
-      const anchor = lastSelectedModelId.current;
-      const selectingRange = range && anchor !== null;
-      const from = selectingRange ? sortedModels.findIndex((model) => model.id === anchor) : -1;
-      const to = sortedModels.findIndex((model) => model.id === id);
-      const rangeModels =
-        from >= 0 && to >= 0 ? sortedModels.slice(Math.min(from, to), Math.max(from, to) + 1) : [];
+    selectionInputs.current = { sortedModels, modelPositions, selectedIds, selectedCollectionRows };
+  }, [sortedModels, modelPositions, selectedIds, selectedCollectionRows]);
+  const toggleSelect = useCallback((id: number, range = false) => {
+    const { sortedModels, modelPositions, selectedIds, selectedCollectionRows } =
+      selectionInputs.current;
+    const to = modelPositions.get(id);
+    const clicked = to === undefined ? undefined : sortedModels[to];
+    const selection = clicked
+      ? modelSelection(clicked, selectedIds, selectedCollectionRows.values())
+      : ({ kind: "none" } as const);
+    if (selection.kind === "implied") {
       lastSelectedModelId.current = id;
-      const explicitRange = rangeModels.filter(
-        (model) =>
-          modelSelection(model, selectedIds, selectedCollectionRows.values()).kind !== "implied",
-      );
-      for (const model of explicitRange) selectedModelSnapshot.current.set(model.id, model);
-      if (clicked) selectedModelSnapshot.current.set(id, clicked);
-      setSelectedIds((prev) => {
-        const next = new Set(prev);
-        if (selectingRange && rangeModels.length > 0)
-          explicitRange.forEach((model) => next.add(model.id));
-        else if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-      });
-    },
-    [selectedIds, selectedCollectionRows],
-  );
+      const remaining = new Map(selectedCollectionRows);
+      for (const collection of selection.collections) remaining.delete(collection.id);
+      setSelectedCollectionRows(remaining);
+      const explicit = new Set(selectedIds);
+      explicit.delete(id);
+      for (const model of sortedModels) {
+        if (
+          model.id !== id &&
+          modelSelection(model, selectedIds, selection.collections).kind === "implied" &&
+          modelSelection(model, selectedIds, remaining.values()).kind !== "implied"
+        ) {
+          explicit.add(model.id);
+          selectedModelSnapshot.current.set(model.id, model);
+        }
+      }
+      setSelectedIds(explicit);
+      return;
+    }
+    const anchor = lastSelectedModelId.current;
+    const selectingRange = range && anchor !== null;
+    const from = selectingRange ? modelPositions.get(anchor) : undefined;
+    const rangeModels =
+      from !== undefined && to !== undefined
+        ? sortedModels.slice(Math.min(from, to), Math.max(from, to) + 1)
+        : [];
+    lastSelectedModelId.current = id;
+    const explicitRange =
+      selectedCollectionRows.size === 0
+        ? rangeModels
+        : rangeModels.filter(
+            (model) =>
+              modelSelection(model, selectedIds, selectedCollectionRows.values()).kind !==
+              "implied",
+          );
+    for (const model of explicitRange) selectedModelSnapshot.current.set(model.id, model);
+    if (clicked) selectedModelSnapshot.current.set(id, clicked);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (selectingRange && rangeModels.length > 0)
+        explicitRange.forEach((model) => next.add(model.id));
+      else if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
 
   const lastSelectedMultipartId = useRef<number | null>(null);
   function toggleMultipartSelect(id: number, range = false) {
@@ -4162,11 +4195,13 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                               }
                               selectable={selectMode}
                               selected={
-                                modelSelection(
-                                  item.value,
-                                  selectedIds,
-                                  selectedCollectionRows.values(),
-                                ).kind !== "none"
+                                selectedCollectionRows.size === 0
+                                  ? selectedIds.has(item.value.id)
+                                  : modelSelection(
+                                      item.value,
+                                      selectedIds,
+                                      selectedCollectionRows.values(),
+                                    ).kind !== "none"
                               }
                               onToggleSelect={auth.isAuthenticated ? toggleSelect : undefined}
                               draggable={canUploadToVault && !selectMode}
