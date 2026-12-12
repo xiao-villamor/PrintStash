@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { StatisticsDashboards } from "@/components/statistics/statistics-dashboards";
 import type { Dashboard, DashboardPanel } from "@/lib/api/dashboards";
+import { costDashboardText as t, costMetricLabel } from "@/lib/dashboard-panels";
 import { aPrinter } from "@/test-support/factories";
 import { json, memberSession, renderApp, type RouteTable } from "@/test-support/render";
 
@@ -469,5 +470,89 @@ describe("StatisticsDashboards", () => {
     expect(dialog.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual([
       "Printer utilization",
     ]);
+  });
+
+  it("adds a cost panel from its settings-only template", async () => {
+    const user = userEvent.setup();
+    const base = dashboard(1, "Costs");
+    const { requests } = renderDashboards([base], {
+      [`PATCH ${BASE}/1`]: patched(base),
+      "GET /api/v1/cost-reports": json({ detail: "not_authenticated" }, 403),
+    });
+
+    await user.click(
+      await screen.findAllByRole("button", { name: "Add panels" }).then(([first]) => first),
+    );
+    const dialog = within(await screen.findByRole("dialog", { name: "Add panels" }));
+    await user.click(dialog.getByRole("button", { name: /^Cost/ }));
+    await user.click(dialog.getByRole("checkbox", { name: costMetricLabel("period_expenses") }));
+    expect(requests().filter(({ url }) => url.startsWith("/api/v1/cost-reports"))).toEqual([]);
+    await user.click(dialog.getByRole("button", { name: "Add 1 panel" }));
+
+    await waitFor(() =>
+      expect(patches(requests)).toEqual([
+        {
+          panels: [
+            {
+              id: expect.any(String),
+              kind: "cost_report",
+              metric: "period_expenses",
+              scope: "global",
+              days: 30,
+              width: 1,
+              currency: "EUR",
+              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+            },
+          ],
+        },
+      ]),
+    );
+  });
+
+  it("edits the report configuration as one replacement", async () => {
+    const user = userEvent.setup();
+    const panel = {
+      id: "delivery",
+      kind: "cost_report",
+      metric: "delivery",
+      scope: "global",
+      days: 30,
+      width: 1,
+      currency: "EUR",
+      timezone: "UTC",
+    } as const;
+    const base = dashboard(1, "Costs", [panel]);
+    const { requests } = renderDashboards([base], {
+      [`PATCH ${BASE}/1`]: patched(base),
+      "GET /api/v1/cost-reports": json({ detail: "report_unavailable" }, 500),
+    });
+
+    await user.click(
+      await screen.findByRole("button", { name: `Edit ${costMetricLabel("delivery")}` }),
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: t("costDashboards.metric") }),
+      "loss",
+    );
+    const days = screen.getByRole("spinbutton", { name: t("costDashboards.days") });
+    await user.clear(days);
+    await user.type(days, "12");
+    const currency = screen.getByRole("textbox", { name: t("costDashboards.currency") });
+    await user.clear(currency);
+    await user.type(currency, "kwd");
+    const timezone = screen.getByRole("textbox", { name: t("costDashboards.timezone") });
+    await user.clear(timezone);
+    await user.type(timezone, "Asia/Kuwait");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(patches(requests)).toEqual([
+        {
+          panels: [
+            { ...panel, metric: "loss", days: 12, currency: "KWD", timezone: "Asia/Kuwait" },
+          ],
+        },
+      ]),
+    );
   });
 });

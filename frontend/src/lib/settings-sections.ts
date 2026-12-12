@@ -14,6 +14,7 @@ export const SETTINGS_SECTION_LABELS = {
   libraries: "settings.libraries",
   notifications: "settings.notifications",
   sso: "settings.sso",
+  energy: "energy.title",
   spoolman: "settings.spoolman",
   design: "settings.design",
   previews: "settings.previews",

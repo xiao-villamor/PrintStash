@@ -1,0 +1,403 @@
+/** Attempt history owns lazy, authorized reads and receipt command recovery. */
+import { fireEvent, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import type { AttemptReceipt, ProductionAttempt } from "@/lib/api/attempt-receipts";
+import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
+import { AttemptHistoryAction } from "..";
+
+const jobPath = "/api/v1/print-jobs/12/attempts";
+const attemptPath = "/api/v1/production-attempts/41";
+
+const attempt: ProductionAttempt = {
+  id: 41,
+  job_id: 12,
+  ordinal: 1,
+  printer_id: 5,
+  state: "failed",
+  started_at: "2026-06-03T10:00:00Z",
+  finished_at: "2026-06-03T10:15:00Z",
+  actual_duration_s: 900,
+  plate_index: null,
+};
+
+const receipt: AttemptReceipt = {
+  attempt_id: 41,
+  version: 0,
+  receipt_id: null,
+  previous_id: null,
+  state: "provisional",
+  currency: "EUR",
+  total: null,
+  estimated: true,
+  missing: ["electricity", "energy_review"],
+  breakdown: { material: "0", machine: "1.25", subtotal: "1.25", expenses: "0" },
+  energy: {
+    source: "power",
+    energy_mwh: 0,
+    estimated: true,
+    requires_review: true,
+    counter_mwh: null,
+    power_mwh: 0,
+    counter_coverage: null,
+    power_coverage: 0.6,
+    alternatives: { provider: 200_000 },
+    diagnostics: ["power_gap"],
+    evidence: {},
+    tariff_version: null,
+    tariff_currency: null,
+    tariff_amount: null,
+  },
+  manual: { currency: null, material: null, machine: null, electricity: null },
+  lines: [],
+  reason: null,
+  preview_hash: "a".repeat(64),
+  created_at: null,
+};
+
+function setup(options: RenderAppOptions = {}) {
+  const app = renderApp(<AttemptHistoryAction jobId={12} />, {
+    ...options,
+    routes: {
+      [`GET ${jobPath}`]: () => json({ items: [attempt], next_cursor: null }),
+      [`GET ${attemptPath}/cost`]: () => json(receipt),
+      [`GET ${attemptPath}/proposal`]: () => json(null),
+      [`GET ${attemptPath}/energy`]: () => json(receipt.energy),
+      ...options.routes,
+    },
+  });
+  const user = userEvent.setup({ delay: null });
+  return {
+    ...app,
+    user,
+    async open() {
+      await user.click(screen.getByRole("button", { name: "Attempt history" }));
+      return within(await screen.findByRole("dialog", { name: "Attempt history" }));
+    },
+    async selectAttempt() {
+      await user.click(await screen.findByRole("button", { name: /^Attempt 1 · Failed/ }));
+    },
+  };
+}
+
+describe("AttemptHistoryAction", () => {
+  it("reads job pages on demand before fetching a selected receipt", async () => {
+    const app = setup({
+      routes: {
+        [`GET ${jobPath}?cursor=0`]: () => json({ items: [attempt], next_cursor: 41 }),
+        [`GET ${jobPath}?cursor=41`]: () =>
+          json({
+            items: [{ ...attempt, id: 42, ordinal: 2, state: "completed" }],
+            next_cursor: null,
+          }),
+      },
+    });
+    expect(app.requests()).toEqual([]);
+    const dialog = await app.open();
+    await dialog.findByRole("button", { name: /^Attempt 1 · Failed/ });
+    fireEvent.click(dialog.getByRole("button", { name: "Load more" }));
+    await dialog.findByRole("button", { name: /^Attempt 2 · Completed/ });
+    expect(app.requests().map(({ url }) => url)).toEqual([
+      `${jobPath}?cursor=0`,
+      `${jobPath}?cursor=41`,
+    ]);
+
+    await app.selectAttempt();
+    expect(await dialog.findByText("Known subtotal")).toBeVisible();
+    expect(dialog.getByText("Missing or unresolved").parentElement).toHaveTextContent(
+      "Electricity · Energy review",
+    );
+    expect(dialog.getAllByText("0 kWh")[0]).toBeVisible();
+    expect(dialog.getByText("60%")).toBeVisible();
+    fireEvent.click(dialog.getByText("Alternative readings and diagnostics"));
+    expect(dialog.getByText("0.2 kWh")).toBeVisible();
+    expect(dialog.getByText("Gap in power readings")).toBeVisible();
+    expect(
+      app
+        .requests()
+        .map(({ url }) => url)
+        .at(-1),
+    ).toBe(`${attemptPath}/cost`);
+  });
+
+  it("exposes energy alone to members", async () => {
+    const app = setup({ auth: memberSession() });
+    const dialog = await app.open();
+    await app.selectAttempt();
+    expect(await dialog.findByText("Energy evidence")).toBeVisible();
+    expect(dialog.queryByText("Cost breakdown")).not.toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: "Reconcile attempt" })).not.toBeInTheDocument();
+    expect(app.requests().map(({ url }) => url)).toEqual([
+      `${jobPath}?cursor=0`,
+      `${attemptPath}/energy`,
+    ]);
+  });
+
+  it("retries a failed list without reporting it as empty", async () => {
+    const app = setup({
+      routes: { [`GET ${jobPath}`]: () => json({ detail: "unavailable" }, 503) },
+    });
+    const dialog = await app.open();
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Could not load this print record.");
+    app.route({ [`GET ${jobPath}`]: () => json({ items: [], next_cursor: null }) });
+    await app.user.click(dialog.getByRole("button", { name: "Retry" }));
+    expect(await dialog.findByText("No physical attempts recorded for this job.")).toBeVisible();
+  });
+
+  it("closes a receipt from a manual correction draft", async () => {
+    const closed: AttemptReceipt = {
+      ...receipt,
+      version: 1,
+      receipt_id: 31,
+      state: "closed",
+      total: "1.30",
+      missing: [],
+      reason: "Meter log",
+      energy: { ...receipt.energy, source: "manual", evidence: { original: receipt.energy } },
+    };
+    const app = setup({
+      routes: {
+        [`POST ${attemptPath}/reconcile`]: () => {
+          app.route({ [`GET ${attemptPath}/cost`]: () => json(closed) });
+          return json(closed);
+        },
+      },
+    });
+    const dialog = await app.open();
+    await app.selectAttempt();
+    fireEvent.click(await dialog.findByRole("button", { name: "Reconcile attempt" }));
+    fireEvent.change(dialog.getByRole("textbox", { name: "Manual energy (kWh)" }), {
+      target: { value: "0,125001" },
+    });
+    fireEvent.change(dialog.getByRole("textbox", { name: "Electricity cost override" }), {
+      target: { value: "0.05" },
+    });
+    fireEvent.change(dialog.getByRole("combobox", { name: "Receipt action" }), {
+      target: { value: "closed" },
+    });
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Accept estimated amounts if present" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Close receipt" }));
+    expect(app.requestsWithMethod("POST")).toHaveLength(0);
+    fireEvent.change(dialog.getByRole("textbox", { name: "Reason (required)" }), {
+      target: { value: "Meter log" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "Close receipt" }));
+
+    expect(await dialog.findByText("Saved receipt revision 1.")).toBeVisible();
+    expect(dialog.getByText("Previous energy reading")).toBeVisible();
+    expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toEqual({
+      version: 0,
+      preview_hash: "a".repeat(64),
+      manual: { electricity: "0.05" },
+      energy_kwh: "0.125001",
+      reason: "Meter log",
+      close: true,
+      archive: false,
+      accept_estimates: true,
+    });
+  });
+
+  it("requires a reason to archive an incomplete receipt", async () => {
+    const archived: AttemptReceipt = {
+      ...receipt,
+      version: 1,
+      receipt_id: 31,
+      state: "incomplete",
+      reason: "Meter offline",
+    };
+    const app = setup({
+      routes: {
+        [`POST ${attemptPath}/reconcile`]: () => {
+          app.route({ [`GET ${attemptPath}/cost`]: () => json(archived) });
+          return json(archived);
+        },
+      },
+    });
+    const dialog = await app.open();
+    await app.selectAttempt();
+    fireEvent.click(await dialog.findByRole("button", { name: "Reconcile attempt" }));
+    fireEvent.change(dialog.getByRole("combobox", { name: "Receipt action" }), {
+      target: { value: "incomplete" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "Archive as incomplete" }));
+    expect(app.requestsWithMethod("POST")).toHaveLength(0);
+    fireEvent.change(dialog.getByRole("textbox", { name: "Reason (required)" }), {
+      target: { value: "Meter offline" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "Archive as incomplete" }));
+    expect(await dialog.findByText("Archived incomplete")).toBeVisible();
+    expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toMatchObject({
+      close: false,
+      archive: true,
+      reason: "Meter offline",
+    });
+  });
+
+  it("replays the exact command after an uncertain save", async () => {
+    const commands: { url: string; key: string | null; body: string }[] = [];
+    const app = setup({
+      routes: {
+        [`POST ${attemptPath}/reconcile`]: (url, init) => {
+          commands.push({
+            url,
+            key: new Headers(init?.headers).get("Idempotency-Key"),
+            body: String(init?.body),
+          });
+          return commands.length === 1
+            ? json(null, 503)
+            : json({ ...receipt, version: 1, receipt_id: 31 });
+        },
+      },
+    });
+    const dialog = await app.open();
+    await app.selectAttempt();
+    await app.user.click(await dialog.findByRole("button", { name: "Reconcile attempt" }));
+    await app.user.click(dialog.getByRole("button", { name: "Save reconciliation" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("The save result is unknown.");
+    await app.user.click(dialog.getByRole("button", { name: "Retry save" }));
+    expect(await dialog.findByText("Saved receipt revision 1.")).toBeVisible();
+    expect(commands).toHaveLength(2);
+    expect(commands[0].key).toBeTruthy();
+    expect(commands[1]).toEqual(commands[0]);
+  });
+
+  it("uses only the selected per-job field with its reason", async () => {
+    const field = {
+      key: "b".repeat(64),
+      provider: "moonraker",
+      name: "plug",
+      unit: "Wh",
+      energy_mwh: 340,
+    };
+    const app = setup({
+      routes: {
+        [`GET ${attemptPath}/cost`]: () => json({ ...receipt, energy_fields: [field] }),
+        [`POST ${attemptPath}/reconcile`]: () => json({ ...receipt, version: 1 }),
+      },
+    });
+    const dialog = await app.open();
+    await app.selectAttempt();
+    await app.user.click(await dialog.findByRole("button", { name: "Reconcile attempt" }));
+    await app.user.selectOptions(
+      dialog.getByRole("combobox", { name: "Printer energy field" }),
+      field.key,
+    );
+    expect(dialog.queryByLabelText("Manual energy (kWh)")).toBeNull();
+    await app.user.type(
+      dialog.getByRole("textbox", { name: "Reason (required)" }),
+      "Plug verified",
+    );
+    await app.user.click(dialog.getByRole("button", { name: "Save reconciliation" }));
+    expect(await dialog.findByText("Saved receipt revision 1.")).toBeVisible();
+    const input = JSON.parse(app.requestsWithMethod("POST")[0].body);
+    expect(input).toMatchObject({ energy_field: field.key, reason: "Plug verified" });
+    expect(input).not.toHaveProperty("energy_kwh");
+  });
+
+  it("accepts a reviewed proposal by its own hash on a correction", async () => {
+    const closed = { ...receipt, receipt_id: 31, version: 1, state: "closed" };
+    const proposed = { ...closed, preview_hash: "d".repeat(64) };
+    const app = setup({
+      routes: {
+        [`GET ${attemptPath}/cost`]: () => json(closed),
+        [`GET ${attemptPath}/proposal`]: () => json(proposed),
+        "POST /api/v1/cost-receipts/31/corrections": () => json({ ...closed, version: 2 }),
+      },
+    });
+    const dialog = await app.open();
+    await app.selectAttempt();
+    await app.user.click(await dialog.findByRole("button", { name: "Correct receipt" }));
+    await app.user.click(await dialog.findByText("Review new evidence"));
+    await app.user.click(dialog.getByRole("checkbox", { name: "Use the reviewed update" }));
+    await app.user.type(
+      dialog.getByRole("textbox", { name: "Reason (required)" }),
+      "Late readings",
+    );
+    await app.user.click(dialog.getByRole("button", { name: "Save corrected receipt" }));
+    expect(await dialog.findByText("Saved receipt revision 2.")).toBeVisible();
+    expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toMatchObject({
+      preview_hash: closed.preview_hash,
+      proposal_hash: proposed.preview_hash,
+    });
+  });
+
+  it("keeps a correction draft while reviewing a stale version", async () => {
+    const old: AttemptReceipt = { ...receipt, receipt_id: 31, version: 1, state: "closed" };
+    const newer: AttemptReceipt = {
+      ...old,
+      receipt_id: 32,
+      version: 2,
+      preview_hash: "b".repeat(64),
+      reason: "Another operator",
+    };
+    const app = setup({
+      routes: {
+        [`GET ${attemptPath}/cost`]: () => json(old),
+        "POST /api/v1/cost-receipts/31/corrections": () =>
+          json({ detail: "attempt_cost_changed" }, 409),
+        "POST /api/v1/cost-receipts/32/corrections": () =>
+          json({ ...newer, version: 3, receipt_id: 33 }),
+      },
+    });
+    const dialog = await app.open();
+    await app.selectAttempt();
+    await app.user.click(await dialog.findByRole("button", { name: "Correct receipt" }));
+    await app.user.type(
+      dialog.getByRole("textbox", { name: "Reason (required)" }),
+      "Operator correction",
+    );
+    await app.user.click(dialog.getByRole("button", { name: "Save corrected receipt" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("The receipt changed.");
+    app.route({ [`GET ${attemptPath}/cost`]: () => json(newer) });
+    await app.user.click(dialog.getByRole("button", { name: "Review latest receipt" }));
+    expect(await dialog.findByText("Another operator")).toBeVisible();
+    expect(dialog.getByRole("textbox", { name: "Reason (required)" })).toHaveValue(
+      "Operator correction",
+    );
+    await app.user.click(dialog.getByRole("button", { name: "Save corrected receipt" }));
+    expect(await dialog.findByText("Saved receipt revision 3.")).toBeVisible();
+    const [first, second] = app.requestsWithMethod("POST");
+    expect(first.url).toBe("/api/v1/cost-receipts/31/corrections");
+    expect(second.url).toBe("/api/v1/cost-receipts/32/corrections");
+    expect(JSON.parse(second.body)).toMatchObject({
+      version: 2,
+      preview_hash: "b".repeat(64),
+      reason: "Operator correction",
+      close: true,
+    });
+  });
+
+  it("opens a paginated saved revision on demand", async () => {
+    const older: AttemptReceipt = {
+      ...receipt,
+      version: 1,
+      receipt_id: 31,
+      reason: "Original meter log",
+    };
+    const current: AttemptReceipt = {
+      ...older,
+      version: 2,
+      receipt_id: 32,
+      reason: "Updated meter log",
+    };
+    const app = setup({
+      routes: {
+        [`GET ${attemptPath}/cost`]: () => json(current),
+        "GET /api/v1/cost-receipts/32/history": () => json({ items: [current], next_cursor: 32 }),
+        "GET /api/v1/cost-receipts/32/history?cursor=32": () =>
+          json({ items: [older], next_cursor: null }),
+      },
+    });
+    const dialog = await app.open();
+    await app.selectAttempt();
+    const history = await dialog.findByRole("button", { name: "Receipt history" });
+    expect(app.requests().map(({ url }) => url)).toEqual([
+      `${jobPath}?cursor=0`,
+      `${attemptPath}/cost`,
+    ]);
+    await app.user.click(history);
+    await app.user.click(await dialog.findByRole("button", { name: "Load more" }));
+    await app.user.click(await dialog.findByRole("button", { name: /^Revision 1 ·/ }));
+    expect(dialog.getByText("Original meter log")).toBeVisible();
+  });
+});

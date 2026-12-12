@@ -1,0 +1,574 @@
+/** Drives the administrative report through its form, receipt disclosures and authenticated ZIP read. */
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AttemptReceipt } from "@/lib/api/attempt-receipts";
+import type {
+  AttemptReport,
+  AttemptTotals,
+  CostReport,
+  EnergyTotal,
+  ReportTotals,
+} from "@/lib/api/cost-reports";
+import { retirePrivateSessionScope } from "@/lib/auth-store";
+import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
+import { CostReportsPanel } from "..";
+
+const path = "/api/v1/cost-reports";
+const cutoff = "2026-03-15T13:00:00.123456Z";
+const finished = "2026-03-08T19:00:00Z";
+const coverage = { n: 1, eligible: 2 };
+const energy: EnergyTotal = {
+  known_kwh: "0.000000000137",
+  complete_kwh: null,
+  measured_kwh: "0.000000000137",
+  estimated_kwh: null,
+  manual_kwh: null,
+  coverage,
+  pending_review: 1,
+  by_source: { provider: "0.000000000137" },
+};
+
+const attempts: AttemptTotals = {
+  energy,
+  cost_coverage: coverage,
+  counter_coverage: { observed_seconds: "28.1", possible_seconds: "60", attempts: coverage },
+  power_coverage: {
+    observed_seconds: null,
+    possible_seconds: null,
+    attempts: { n: 0, eligible: 0 },
+  },
+  known_cost: "0.000000",
+};
+
+const ledger = {
+  entry_count: 1,
+  technical_amount: "4.123456",
+  posted_amount: null,
+  unknown_entries: 0,
+};
+
+const totals: ReportTotals = {
+  attempts,
+  by_outcome: {
+    completed: attempts,
+    failed: { ...attempts, known_cost: null },
+    cancelled: { ...attempts, known_cost: null },
+  },
+  manufacturing: {
+    lot_count: 2,
+    produced_units: "3",
+    accepted_units: "2",
+    rejected_units: "1",
+    technical_cost: "8.123456",
+    loss_lot_count: 1,
+    loss_lot_cost: "2.123456",
+    failed_attempt_count: 1,
+    failed_attempt_cost: "2.123456",
+    energy,
+    kwh_per_accepted_unit: null,
+    by_category: { material: "8.123456" },
+  },
+  delivered: {
+    shipments: 1,
+    units: "2",
+    posted_cost: "12.01",
+    by_category: { shipping: "5.01", manufacturing: "7.00" },
+  },
+  adjustments: { ...ledger, technical_amount: null, posted_amount: "-1.01" },
+  returned_units: "1",
+  restocked_units: "0",
+  period_expenses: ledger,
+  ledger: { period: ledger },
+};
+
+const attempt: AttemptReport = {
+  attempt_id: 3,
+  historical_job_id: 12,
+  job_id: 12,
+  receipt_id: 91,
+  receipt_version: 2,
+  finished_at: finished,
+  started_at: null,
+  printer_id: null,
+  state: "completed",
+  receipt_state: "closed",
+  currency: "EUR",
+  known_cost: "0.000000",
+  complete_cost: "0.000000",
+  estimated_cost: false,
+  missing: [],
+  energy_kwh: "0.000000000137",
+  energy_source: "provider",
+  energy_estimated: false,
+  energy_requires_review: false,
+  possible_seconds: "60",
+  counter_seconds: "28.1",
+  power_seconds: null,
+  tariff_version: 3,
+};
+
+const receipt: AttemptReceipt = {
+  attempt_id: 3,
+  receipt_id: 91,
+  version: 2,
+  previous_id: 90,
+  state: "closed",
+  currency: "EUR",
+  total: "9.000001",
+  estimated: false,
+  missing: [],
+  reason: null,
+  breakdown: {},
+  lines: [],
+  preview_hash: "hash",
+  created_at: finished,
+  manual: { currency: null, material: null, machine: null, electricity: null },
+  energy: {
+    source: "provider",
+    energy_mwh: 100,
+    estimated: false,
+    requires_review: false,
+    counter_mwh: null,
+    power_mwh: null,
+    counter_coverage: null,
+    power_coverage: null,
+    alternatives: {},
+    diagnostics: [],
+    evidence: {},
+    tariff_version: null,
+    tariff_currency: null,
+    tariff_amount: null,
+  },
+};
+
+function payload(url: string): CostReport {
+  const values = new URL(url, "http://localhost").searchParams;
+  return {
+    schema_version: 1,
+    cut: {
+      currency: values.get("currency") ?? "EUR",
+      timezone: values.get("timezone") ?? "UTC",
+      start: values.get("start") ?? finished,
+      end: values.get("end") ?? cutoff,
+      as_of: cutoff,
+    },
+    limits: {
+      max_days: 93,
+      max_source_rows: 1000,
+      max_detail_rows: 10000,
+      max_readings: 10000,
+      max_export_bytes: 8388608,
+    },
+    totals,
+    days: [
+      { ...totals, day: "2026-03-08" },
+      { ...totals, day: "2026-03-10", attempts: { ...attempts, known_cost: null } },
+    ],
+    attempts: [attempt],
+    lots: [
+      {
+        lot_id: 20,
+        receipt_version: 3,
+        closed_at: finished,
+        attempts: [attempt],
+        totals: totals.manufacturing,
+      },
+    ],
+    shipments: [
+      {
+        shipment_id: 4,
+        dispatch_version: 4,
+        allocation_version: 1,
+        issued_version: 1,
+        dispatched_at: finished,
+        totals: totals.delivered,
+        lots: [
+          {
+            lot_id: 20,
+            receipt_version: 3,
+            units: "2",
+            posted_cost: "12.01",
+            by_category: totals.delivered.by_category,
+          },
+        ],
+      },
+    ],
+    adjustments: [
+      {
+        shipment_id: 4,
+        revision: 5,
+        kind: "credit",
+        effective_at: cutoff,
+        posted_amount: "-1.01",
+        returned_units: "0",
+        restocked_units: "0",
+      },
+    ],
+    periods: [{ period_id: 8, effective_at: finished, technical_amount: "4.123456" }],
+  };
+}
+
+function renderCostReportsPanel(options: RenderAppOptions = {}, currency: string | null = "EUR") {
+  const app = renderApp(
+    <StrictMode>
+      <CostReportsPanel currency={currency} />
+    </StrictMode>,
+    {
+      ...options,
+      routes: { [`GET ${path}?`]: (url) => json(payload(url)), ...options.routes },
+    },
+  );
+  const user = userEvent.setup();
+  return {
+    ...app,
+    user,
+    async ready() {
+      return screen.findByRole("button", { name: "Download CSV ZIP" });
+    },
+    async filter(start: string, through: string, code: string) {
+      fireEvent.change(screen.getByLabelText("From"), { target: { value: start } });
+      fireEvent.change(screen.getByLabelText("Through (inclusive)"), {
+        target: { value: through },
+      });
+      const field = screen.getByLabelText("Currency code");
+      await user.clear(field);
+      await user.type(field, code);
+      await user.click(screen.getByRole("button", { name: "Apply filters" }));
+    },
+  };
+}
+
+function downloadSink() {
+  const names: string[] = [];
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = vi.fn<typeof URL.createObjectURL>().mockReturnValue("blob:report");
+      static revokeObjectURL = vi.fn<typeof URL.revokeObjectURL>();
+    },
+  );
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+    function (this: HTMLAnchorElement) {
+      names.push(this.download);
+    },
+  );
+  return names;
+}
+
+describe("CostReportsPanel", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("preserves exact values for each report population", async () => {
+    const app = renderCostReportsPanel();
+    await app.ready();
+    expect(
+      within(screen.getByRole("region", { name: "Manufacturing cost" })).getAllByText(
+        "8.123456 EUR",
+      )[0],
+    ).toBeVisible();
+    expect(
+      within(screen.getByRole("region", { name: "Manufacturing cost" })).getAllByText(
+        "2.123456 EUR",
+      ),
+    ).toHaveLength(2);
+    expect(
+      within(screen.getByRole("region", { name: "Deliveries" })).getByText("12.01 EUR"),
+    ).toBeVisible();
+    expect(
+      within(screen.getByRole("region", { name: "Adjustments" })).getByText("-1.01 EUR"),
+    ).toBeVisible();
+    expect(
+      within(screen.getByRole("region", { name: "Period expenses" })).getByText("4.123456 EUR"),
+    ).toBeVisible();
+    expect(
+      within(screen.getByRole("table", { name: /^Known attempt energy/ })).getAllByText(
+        "0.000000000137 kWh",
+      ),
+    ).toHaveLength(2);
+    await app.user.selectOptions(screen.getByLabelText("Indicator"), "attemptCost");
+    const table = within(screen.getByRole("table", { name: /^Known attempt cost/ }));
+    expect(table.getByRole("cell", { name: "0.000000 EUR" })).toBeVisible();
+    expect(table.getByRole("cell", { name: "Unknown" })).toBeVisible();
+    expect(table.getAllByRole("cell", { name: "1/2" })).toHaveLength(2);
+    expect(table.getAllByRole("row")).toHaveLength(3);
+  });
+
+  it("applies the local filter scope", async () => {
+    const app = renderCostReportsPanel({}, null);
+    expect(app.requests()).toEqual([]);
+    await app.filter("2026-03-07", "2026-03-08", "jpy");
+    await app.ready();
+    const params = new URL(app.requests()[0].url, "http://localhost").searchParams;
+    expect(Object.fromEntries(params)).toEqual({
+      currency: "JPY",
+      start: new Date(2026, 2, 7).toISOString(),
+      end: new Date(2026, 2, 9).toISOString(),
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+  });
+
+  it.each([
+    ["2026-03-09", "2026-03-08", /Choose valid dates/],
+    ["2026-01-01", "2026-04-04", /93 elapsed days/],
+  ])("validates elapsed range from %s to %s", async (start, end, error) => {
+    const app = renderCostReportsPanel({}, null);
+    await app.filter(start, end, "EUR");
+    expect(screen.getByRole("alert")).toHaveTextContent(error);
+    expect(app.requests()).toEqual([]);
+  });
+
+  it("exports the displayed cut", async () => {
+    const names = downloadSink();
+    const app = renderCostReportsPanel({
+      routes: {
+        [`GET ${path}/export`]: () =>
+          new Response("zip", { headers: { "Content-Type": "application/zip" } }),
+      },
+    });
+    await app.user.click(await app.ready());
+    await waitFor(() => expect(names).toEqual(["cost-report.zip"]));
+    const [read, exported] = app.requests().map(({ url }) => new URL(url, "http://localhost"));
+    expect(exported.pathname).toBe(`${path}/export`);
+    expect(Object.fromEntries(exported.searchParams)).toEqual({
+      ...Object.fromEntries(read.searchParams),
+      as_of: cutoff,
+    });
+  });
+
+  it("aborts a superseded export", async () => {
+    const names = downloadSink();
+    const delayed = Promise.withResolvers<Response>();
+    let signal: AbortSignal | null | undefined;
+    const app = renderCostReportsPanel({
+      routes: {
+        [`GET ${path}/export`]: (_url, init) => {
+          signal = init?.signal;
+          return delayed.promise;
+        },
+      },
+    });
+    await app.user.click(await app.ready());
+    await app.filter("2026-03-07", "2026-03-08", "JPY");
+    await app.ready();
+    await act(async () => delayed.resolve(new Response("zip")));
+    expect(signal?.aborted).toBe(true);
+    expect(names).toEqual([]);
+  });
+
+  it("aborts a superseded report read", async () => {
+    const delayed = Promise.withResolvers<Response>();
+    let signal: AbortSignal | null | undefined;
+    const app = renderCostReportsPanel({
+      routes: {
+        [`GET ${path}?`]: (url, init) => {
+          if (url.includes("currency=EUR")) {
+            signal = init?.signal;
+            return delayed.promise;
+          }
+          return json(payload(url));
+        },
+      },
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Loading");
+    await app.filter("2026-03-07", "2026-03-08", "JPY");
+    await app.ready();
+    await act(async () => delayed.resolve(json(payload(`${path}?currency=EUR`))));
+    expect(signal?.aborted).toBe(true);
+    expect(
+      within(screen.getByRole("region", { name: "Deliveries" })).getByText("12.01 JPY"),
+    ).toBeVisible();
+  });
+
+  it.each([
+    ["cost_report_source_limit", 1000, "1,000 source records", false],
+    ["cost_report_detail_limit", 10000, "10,000 detail records", false],
+    ["cost_report_reading_limit", 10000, "10,000 meter readings", true],
+    ["cost_report_export_bytes", 8388608, "8,388,608 bytes", true],
+  ])("handles capacity limit %s", async (detail, limit, message, exportLimit) => {
+    const error = () => json({ detail, capacity: { limit } }, 413);
+    const app = renderCostReportsPanel({
+      routes: {
+        [`GET ${path}${exportLimit ? "/export" : "?"}`]: error,
+      },
+    });
+    if (exportLimit) await app.user.click(await app.ready());
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByRole("alert")).toHaveTextContent("Shorten the date range");
+    expect(screen.queryAllByRole("region", { name: "Deliveries" })).toHaveLength(
+      Number(exportLimit),
+    );
+  });
+
+  it("withholds the report from members", () => {
+    const app = renderCostReportsPanel({ auth: memberSession() });
+    expect(screen.getByRole("alert")).toHaveTextContent("Administrator access is required");
+    expect(app.requests()).toEqual([]);
+  });
+
+  it.each([401, 403])("purges denied reads after HTTP %s", async (status) => {
+    const app = renderCostReportsPanel();
+    await app.ready();
+    app.route({ [`GET ${path}?`]: () => json({ detail: "access_revoked" }, status) });
+    await app.user.click(screen.getByRole("button", { name: "Refresh report" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Administrator access is required");
+    expect(screen.queryByRole("region", { name: "Deliveries" })).not.toBeInTheDocument();
+    expect(app.client.getQueriesData({ queryKey: ["cost-reports"] })).toEqual([]);
+  });
+
+  it("purges the report when export is denied", async () => {
+    const app = renderCostReportsPanel({
+      routes: { [`GET ${path}/export`]: () => json({ detail: "forbidden" }, 403) },
+    });
+    await app.user.click(await app.ready());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Administrator access is required");
+    expect(app.client.getQueriesData({ queryKey: ["cost-reports"] })).toEqual([]);
+  });
+
+  it("discards late ZIP bytes when the session retires", async () => {
+    const names = downloadSink();
+    const delayed = Promise.withResolvers<Response>();
+    let signal: AbortSignal | null | undefined;
+    const app = renderCostReportsPanel({
+      routes: {
+        [`GET ${path}/export`]: (_url, init) => {
+          signal = init?.signal;
+          return delayed.promise;
+        },
+      },
+    });
+    await app.user.click(await app.ready());
+    act(() => retirePrivateSessionScope());
+    await act(async () => delayed.resolve(new Response("zip")));
+    expect(signal?.aborted).toBe(true);
+    expect(names).toEqual([]);
+  });
+
+  it("opens the referenced historical revision", async () => {
+    const historyPath = "/api/v1/cost-receipts/91/history?cursor=92";
+    const app = renderCostReportsPanel({
+      routes: {
+        [`GET ${historyPath}`]: () =>
+          json({
+            items: [{ ...receipt, version: 3, receipt_id: 92, total: "99" }, receipt],
+            next_cursor: null,
+          }),
+      },
+    });
+    await app.ready();
+    await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
+    await app.user.click(await screen.findByText("Receipt #91 at cutoff · Revision 2"));
+    expect(await screen.findByText("9.000001 EUR")).toBeVisible();
+    expect(screen.queryByText("99 EUR")).not.toBeInTheDocument();
+    expect(app.requests().at(-1)?.url).toBe(historyPath);
+  });
+
+  it("opens the original shipment revision from an adjustment", async () => {
+    const app = renderCostReportsPanel({
+      routes: {
+        "GET /api/v1/shipments/4/history?cursor=4": () =>
+          json({
+            items: [
+              {
+                id: 4,
+                version: 5,
+                reference: "Workshop dispatch",
+                receipt: null,
+                change: { operation: "credit", reason: "Reimbursement" },
+              },
+            ],
+            next_cursor: null,
+          }),
+      },
+    });
+    await app.ready();
+    await app.user.selectOptions(screen.getByLabelText("Record type"), "adjustments");
+    expect(screen.getByRole("link", { name: "Open shipments workspace" })).toHaveAttribute(
+      "href",
+      "/statistics?tab=costs&view=shipments",
+    );
+    await app.user.click(screen.getByText(/^Credit · Shipment #4 · Revision 5/));
+    await app.user.click(await screen.findByText("Original adjustment revision"));
+    expect(await screen.findByText("Reimbursement")).toBeVisible();
+  });
+
+  it("opens a frozen lot receipt", async () => {
+    const app = renderCostReportsPanel({
+      routes: {
+        "GET /api/v1/cost-lots/20": () =>
+          json({
+            receipt: {
+              version: 2,
+              reference: "Workshop lot",
+              currency: "EUR",
+              total: "8.123456",
+              posted_minor_units: "812",
+              cost_per_unit: "4.061728",
+              lot_lines: [],
+              piece_lines: [],
+            },
+          }),
+      },
+    });
+    await app.ready();
+    await app.user.selectOptions(screen.getByLabelText("Record type"), "lots");
+    expect(screen.getByRole("link", { name: "Open lots workspace" })).toHaveAttribute(
+      "href",
+      "/statistics?tab=costs&view=lots",
+    );
+    await app.user.click(screen.getByText(/^Lot #20 · Revision 3/));
+    await app.user.click(await screen.findByText("Frozen lot receipt"));
+    expect(await screen.findByText("Workshop lot")).toBeVisible();
+    expect(screen.getByText("4.061728 EUR")).toBeVisible();
+  });
+
+  it("opens an expense period without folding it into deliveries", async () => {
+    const app = renderCostReportsPanel({
+      routes: {
+        "GET /api/v1/expense-periods/8": () =>
+          json({
+            reference: "Rent for March",
+            currency: "EUR",
+            starts_at: finished,
+            ends_at: cutoff,
+            total: "4.123456",
+            lines: [],
+          }),
+      },
+    });
+    await app.ready();
+    await app.user.selectOptions(screen.getByLabelText("Record type"), "periods");
+    await app.user.click(screen.getByText(/^Expense period #8/));
+    expect(await screen.findByText("Rent for March")).toBeVisible();
+    expect(
+      within(screen.getByRole("region", { name: "Deliveries" })).getByText("12.01 EUR"),
+    ).toBeVisible();
+  });
+
+  it("recovers from an unavailable read to a confirmed empty report", async () => {
+    const app = renderCostReportsPanel({
+      routes: { [`GET ${path}?`]: () => json({ detail: "unavailable" }, 503) },
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the cost report");
+    app.route({
+      [`GET ${path}?`]: (url) =>
+        json({
+          ...payload(url),
+          days: [],
+          attempts: [],
+          lots: [],
+          shipments: [],
+          adjustments: [],
+          periods: [],
+        }),
+    });
+    await app.user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByText("No report records for these dates and currency."),
+    ).toBeVisible();
+  });
+});
