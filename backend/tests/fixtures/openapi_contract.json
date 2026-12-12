@@ -30690,7 +30690,7 @@
         "type": "object"
       },
       "ProcessRole": {
-        "description": "What one process of a deployment does (``VAULT_PROCESS_ROLE``).\n\n``all`` serves HTTP and runs every Job; ``api`` is the HTTP process of a\ndeployment with workers; ``worker`` runs Jobs and serves nothing.",
+        "description": "What one process of a deployment does (``VAULT_PROCESS_ROLE``).\n\n``all`` serves HTTP and runs every Job; ``api`` serves HTTP in a split\ndeployment. A ``worker`` runs Jobs and serves nothing.",
         "enum": [
           "all",
           "api",
@@ -44667,7 +44667,7 @@
     },
     "/api/v1/auth/logout": {
       "post": {
-        "description": "Invalidate access token and optionally revoke refresh token.",
+        "description": "Sign out of all sessions for this account.",
         "operationId": "logout_api_v1_auth_logout_post",
         "requestBody": {
           "content": {

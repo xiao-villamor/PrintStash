@@ -34,7 +34,6 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlmodel import Session, select
@@ -60,7 +59,7 @@ from app.db.models import (
 )
 from app.modules.identity.auth import create_access_token
 from app.modules.printing import fleet
-from app.modules.printing.printer_hub import LivePrintObservation, PrinterHub
+from app.modules.printing.observations import LivePrintObservation
 from app.modules.printing.printer_provider import PrinterProviderClient
 from tests._statements import StatementLog
 from tests.factories import (
@@ -81,6 +80,7 @@ from tests.factories import (
     grant_printer_role,
     printer_config,
 )
+from tests.factories.printers import record_observation
 from tests.factories.protocols import HeadersFor, MakePrinter, MakeUser
 
 
@@ -2017,7 +2017,6 @@ class TestFleet:
 
     def test_summary_names_a_live_print_from_the_granted_printer_cache(
         self,
-        app: FastAPI,
         client: TestClient,
         db_session: Session,
         make_printer: MakePrinter,
@@ -2029,18 +2028,23 @@ class TestFleet:
         assert visible.id is not None and hidden.id is not None
         viewer = make_user()
         grant_printer_role(db_session, viewer, visible, PrinterRole.VIEW)
-        hub: PrinterHub = app.state.printer_hub
-        hub.snapshots[visible.id] = {
-            "print_stats": {
-                "state": "printing",
-                "filename": "Calibration/bed.gcode",
-                "remaining_minutes": 3,
+        record_observation(
+            db_session,
+            visible,
+            {
+                "print_stats": {
+                    "state": "printing",
+                    "filename": "Calibration/bed.gcode",
+                    "remaining_minutes": 3,
+                },
+                "virtual_sdcard": {"progress": 0.45},
             },
-            "virtual_sdcard": {"progress": 0.45},
-        }
-        hub.snapshots[hidden.id] = {
-            "print_stats": {"state": "printing", "filename": "private.gcode"}
-        }
+        )
+        record_observation(
+            db_session,
+            hidden,
+            {"print_stats": {"state": "printing", "filename": "private.gcode"}},
+        )
 
         response = client.get(
             "/api/v1/fleet/summary", headers=headers_for(viewer, scope="read")
@@ -2056,7 +2060,6 @@ class TestFleet:
 
     def test_summary_projects_only_granted_printer_readings_from_the_cache(
         self,
-        app: FastAPI,
         client: TestClient,
         db_session: Session,
         make_printer: MakePrinter,
@@ -2070,14 +2073,17 @@ class TestFleet:
         viewer = make_user()
         grant_printer_role(db_session, viewer, visible, PrinterRole.VIEW)
         headers = headers_for(viewer, scope="read")
-        hub: PrinterHub = app.state.printer_hub
-        hub.snapshots[visible.id] = {
-            "extruder": {"temperature": 72.5, "target": 0},
-            "heater_bed": {"temperature": 0, "target": 60},
-            "fan": {"speed": 0},
-            "print_stats": {"filename": "private-provider-file.gcode"},
-        }
-        hub.snapshots[hidden.id] = {"extruder": {"temperature": 257}}
+        record_observation(
+            db_session,
+            visible,
+            {
+                "extruder": {"temperature": 72.5, "target": 0},
+                "heater_bed": {"temperature": 0, "target": 60},
+                "fan": {"speed": 0},
+                "print_stats": {"filename": "private-provider-file.gcode"},
+            },
+        )
+        record_observation(db_session, hidden, {"extruder": {"temperature": 257}})
 
         with sql_statements.recording():
             response = client.get("/api/v1/fleet/summary", headers=headers)
@@ -2095,13 +2101,13 @@ class TestFleet:
             query.sql.startswith("SELECT") for query in sql_statements.statements
         )
 
-        hub.snapshots[visible.id]["fan"]["speed"] = 0.6
+        record_observation(db_session, visible, {"fan": {"speed": 0.6}})
         refreshed = client.get("/api/v1/fleet/summary", headers=headers)
         assert refreshed.json()["printers"][0]["telemetry"]["part_fan_speed"] == 0.6
 
     def test_summary_omits_unavailable_readings(
         self,
-        app: FastAPI,
+        db_session: Session,
         client: TestClient,
         auth_headers: dict[str, str],
         make_printer: MakePrinter,
@@ -2113,21 +2119,32 @@ class TestFleet:
         uncached = make_printer("Uncached")
         assert sparse.id is not None and offline.id is not None
         assert shutdown.id is not None and no_readings.id is not None
-        hub: PrinterHub = app.state.printer_hub
-        hub.snapshots[sparse.id] = {
-            "extruder": {"target": 210},
-            "heater_bed": {"temperature": 45},
-            "fan": {"speed": -0.1},
-        }
-        hub.snapshots[offline.id] = {"extruder": {"temperature": 25}}
-        hub.snapshots[shutdown.id] = {
-            "webhooks": {"state": "shutdown"},
-            "extruder": {"temperature": 35},
-        }
-        hub.snapshots[no_readings.id] = {
-            "extruder": {"temperature": float("nan")},
-            "heater_bed": {"temperature": False},
-        }
+        record_observation(
+            db_session,
+            sparse,
+            {
+                "extruder": {"target": 210},
+                "heater_bed": {"temperature": 45},
+                "fan": {"speed": -0.1},
+            },
+        )
+        record_observation(db_session, offline, {"extruder": {"temperature": 25}})
+        record_observation(
+            db_session,
+            shutdown,
+            {
+                "webhooks": {"state": "shutdown"},
+                "extruder": {"temperature": 35},
+            },
+        )
+        record_observation(
+            db_session,
+            no_readings,
+            {
+                "extruder": {"temperature": float("nan")},
+                "heater_bed": {"temperature": False},
+            },
+        )
 
         response = client.get("/api/v1/fleet/summary", headers=auth_headers)
 
@@ -2644,20 +2661,24 @@ class TestFleetOverview:
 
     def test_overview_keeps_unobserved_telemetry_null(
         self,
-        app,
+        db_session,
         client,
         make_printer,
         auth_headers,
     ):
         printer = make_printer(status=PrinterStatus.PRINTING)
-        app.state.printer_hub.snapshots[printer.id] = {
-            "print_stats": {
-                "state": "printing",
-                "filename": "old.gcode",
-                "remaining_minutes": 5,
+        record_observation(
+            db_session,
+            printer,
+            {
+                "print_stats": {
+                    "state": "printing",
+                    "filename": "old.gcode",
+                    "remaining_minutes": 5,
+                },
+                "virtual_sdcard": {"progress": 0.32},
             },
-            "virtual_sdcard": {"progress": 0.32},
-        }
+        )
         row = client.get("/api/v1/fleet/overview", headers=auth_headers).json()[
             "running"
         ][0]
@@ -3092,7 +3113,7 @@ class TestFleetOverview:
         assert row["current_job"] is None
 
     def test_overview_rejects_an_observed_job_owned_by_another_printer(
-        self, app, client, db_session, make_printer, auth_headers
+        self, client, db_session, make_printer, auth_headers
     ):
         old = make_printer(status=PrinterStatus.PRINTING)
         current = make_printer(status=PrinterStatus.PRINTING)
@@ -3100,12 +3121,17 @@ class TestFleetOverview:
         job = build_print_job(
             db_session, artifact, printer=current, state=PrintJobState.PRINTING
         )
-        app.state.printer_hub.live_print_observations[old.id] = LivePrintObservation(
-            status=PrinterStatus.PRINTING,
-            job_id=job.id,
-            observed_at=utcnow(),
-            progress=0.25,
-            estimated_finish_at=None,
+        record_observation(
+            db_session,
+            old,
+            {},
+            active=LivePrintObservation(
+                status=PrinterStatus.PRINTING,
+                job_id=job.id,
+                observed_at=utcnow(),
+                progress=0.25,
+                estimated_finish_at=None,
+            ),
         )
 
         response = client.get("/api/v1/fleet/overview", headers=auth_headers)

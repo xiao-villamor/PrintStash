@@ -5,9 +5,9 @@ binds the vault's configuration and storage, launches the job engine on every
 lane, heartbeats, and exits cleanly on SIGTERM/SIGINT. The API owns the schema
 and first-run setup: a worker waits until the database is migrated to the
 version it was built for, then until setup has given the vault its storage and
-identity, so workers can start before or alongside the API. A worker reads the
-vault's configuration once; one that bound it before setup would keep running
-Jobs against the defaults it found (#633).
+identity, so workers can start before or alongside the API. After initial
+binding the worker checks the vault revision before mutations. Waiting for
+setup keeps the first Job from running with unconfigured defaults (#633).
 
 Split topologies need PostgreSQL and storage every process can reach; see
 ``docs/deployment.md``.

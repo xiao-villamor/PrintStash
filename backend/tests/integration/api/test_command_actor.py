@@ -101,24 +101,6 @@ class TestCommandActor:
             "not_authenticated",
         )
 
-    def test_rejects_blocklisted_jwt_authority(
-        self, make_user, headers_for, monkeypatch
-    ):
-        owner = make_user()
-        token = headers_for(owner)["Authorization"].removeprefix("Bearer ")
-        payload = auth.verify_access_token(token)
-        actor = command_actor.require_command_user(payload=payload)
-        monkeypatch.setattr(auth, "ACCESS_BLOCKLIST", {payload["jti"]})
-
-        with pytest.raises(HTTPException) as error:
-            with command_actor.command_session(actor):
-                pytest.fail("blocked authority reached the command")
-
-        assert (error.value.status_code, error.value.detail) == (
-            401,
-            "not_authenticated",
-        )
-
     @pytest.mark.parametrize(
         ("attribute", "value"),
         [("is_active", False), ("auth_version", 1)],

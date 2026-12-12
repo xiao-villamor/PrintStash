@@ -3,8 +3,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlmodel import Session, select
 
+from app.api.admission import RequestLimit
 from app.api.edit_preconditions import edit_precondition
-from app.core.ratelimit import rate_limit
 from app.core.security import require_auth, require_user
 from app.core.time import utcnow
 from app.db.models import BrowserDevice, CaptureProvider, ProviderConnection, User
@@ -26,7 +26,7 @@ from app.schemas.provider_connections import (
 
 router = APIRouter(prefix="/provider-connections", tags=["provider-connections"])
 pairing_router = APIRouter(prefix="/browser-pairings", tags=["browser-pairings"])
-_claim_limit = rate_limit(10, 60.0)
+_claim_limit = RequestLimit("pairing.claim", 10)
 
 
 def _device(row: BrowserDevice) -> BrowserDeviceRead:

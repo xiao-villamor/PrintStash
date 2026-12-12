@@ -123,6 +123,7 @@ from .expense_catalog import ExpenseVersion as ExpenseVersion
 from .identity import (
     ApiKey as ApiKey,
 )
+from .identity import AuthAdmission as AuthAdmission
 from .identity import (
     BrowserDevice as BrowserDevice,
 )
@@ -152,6 +153,7 @@ from .identity import (
 from .identity import (
     User as User,
 )
+from .identity import WebSocketTicket as WebSocketTicket
 from .inference import EmbeddingSpace as EmbeddingSpace
 from .inference import IndexGeneration as IndexGeneration
 from .inference import InferenceEndpoint as InferenceEndpoint
@@ -296,6 +298,9 @@ from .printing import (
 )
 from .printing import (
     PrinterMaterialSlot as PrinterMaterialSlot,
+)
+from .printing import (
+    PrinterObservation as PrinterObservation,
 )
 from .printing import (
     PrinterProfile as PrinterProfile,

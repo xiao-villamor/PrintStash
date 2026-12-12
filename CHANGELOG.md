@@ -4,6 +4,7 @@
 
 ### Added
 
+- **[Stateless backend](docs/deployment.md#stateless-backend).** The full API uses durable sessions, request limits, printer observations and upload state. PostgreSQL deployments with shared storage can continue requests across process changes. SQLite keeps its single-process default.
 - **Materials.** Administrators can search the connected Spoolman inventory by spool number, material, color, manufacturer or location. Check remaining weight and the last successful read, then find the same spool in Prepare print. Recorded printer feeds appear separately. [Find a spool](docs/provider-support.md#find-a-spool)
 - **Printer electricity.** Link Home Assistant sensors to printers, review measured and estimated energy for each print attempt, and set local tariff schedules and optional alerts. Direct Shelly Gen2 and Tasmota MQTT connections are experimental.
 - **Production and delivery costs.** Save expense templates, track workshop expenses, and close production lots. Add packaging and postage once per shipment and see the share assigned to each piece. Administrators can review receipts, save dashboard panels and export the breakdown as CSV.

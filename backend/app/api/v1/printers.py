@@ -72,6 +72,7 @@ from app.modules.printing import (
     dispatch_leases,
     feed_assignments,
     materials,
+    observations,
     printer_address,
     printer_edits,
     production_attempts,
@@ -1446,7 +1447,6 @@ def printer_status(
     printer_id: int,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
-    hub: PrinterHub = Depends(get_hub),
 ) -> dict:
     role = printer_rbac.require_printer_role(
         session, current_user, printer_id, PrinterRole.VIEW
@@ -1454,7 +1454,7 @@ def printer_status(
     p = get_or_404(session, Printer, printer_id, "printer_not_found")
     return {
         "printer": _to_read(p, role).model_dump(mode="json"),
-        "snapshot": hub.snapshots.get(printer_id, {}),
+        "snapshot": observations.snapshots(session, {printer_id}).get(printer_id, {}),
     }
 
 
@@ -1637,7 +1637,7 @@ def create_ws_ticket(
     )
     return {
         "ticket": ws_tickets.issue(
-            current_user.id, ws_tickets.printer_scope(printer_id)
+            session, current_user, ws_tickets.printer_scope(printer_id)
         ),
         "expires_in": ws_tickets.TTL_SECONDS,
     }
@@ -1665,7 +1665,9 @@ async def printer_ws(
     if auth_header and auth_header.lower().startswith("bearer "):
         token = auth_header.split(" ", 1)[1].strip()
     user_id = (
-        ws_tickets.consume(ticket, ws_tickets.printer_scope(printer_id))
+        await asyncio.to_thread(
+            ws_tickets.consume, ticket, ws_tickets.printer_scope(printer_id)
+        )
         if ticket
         else None
     )

@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 from sqlmodel import Session
 
-from app.core.ratelimit import rate_limit
+from app.api.admission import RequestLimit
 from app.core.security import require_auth, require_superuser, require_user
 from app.db.models import User
 from app.db.session import get_session
@@ -68,7 +68,7 @@ def edit_connection(
 @router.post(
     DETAIL + "/probe",
     status_code=202,
-    dependencies=[*Writes, Depends(rate_limit(20, 60))],
+    dependencies=[*Writes, Depends(RequestLimit("energy", 20))],
 )
 def test_connection(
     session: Database, actor: Admin, connection_id: int, payload: ProbeRequest
