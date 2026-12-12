@@ -1,5 +1,6 @@
 """Fingerprint generation preserves canonical evidence and valid terminal states."""
 
+import hashlib
 from types import ModuleType
 from unittest.mock import Mock
 
@@ -166,46 +167,81 @@ class TestFingerprintRecord:
             FingerprintRecord(1, 2, {"recipe": {}}, ({"resource_id": "1"},))
 
 
-class TestPortableCornerOrder:
+class TestPortableCanonicalHash:
     @pytest.mark.parametrize("module", [None, ModuleType("printstash_native")])
-    def test_keeps_portable_hashes_without_corner_order(self, module, monkeypatch):
+    def test_keeps_portable_hashes_without_the_native_kernel(self, module, monkeypatch):
         monkeypatch.setattr(native_render, "kernels", lambda: module)
         mesh = tetrahedron()
         expected = fingerprint.fingerprint_mesh(mesh.vertices, mesh.faces)
 
         values = fingerprints._describe(mesh.vertices, mesh.faces, partial=False)
 
-        assert fingerprints._corner_order() is None
+        assert fingerprints._canonical_kernel() is None
         assert expected.keys is not None
         assert values["keys"]["physical"] == expected.keys.physical
         assert values["keys"]["normalized"] == expected.keys.normalized
         assert values["recipe"]["d2_seed"] == expected.d2.seed
 
+    def test_leaves_ambiguous_frames_without_retrieval_keys(self):
+        import trimesh
+
+        mesh = trimesh.creation.box()
+        kernel = Mock(side_effect=AssertionError("unexpected canonical frame"))
+
+        result = fingerprint.analyze_mesh(
+            mesh.vertices, mesh.faces, canonical_kernel=kernel
+        )
+
+        kernel.assert_not_called()
+        assert result.fingerprint.ambiguous_frame
+        assert result.fingerprint.keys is None
+        assert result.canonical_mesh is None
+
 
 @pytest.mark.usefixtures("with_native_extension")
-class TestNativeCornerOrder:
-    @pytest.mark.parametrize("insensitive", [False, True])
-    def test_preserves_the_original_order_of_grid_ties(self, insensitive):
-        cells = np.random.default_rng(16).integers(-4, 5, (65_537, 3), dtype=np.int64)
-        cells[0] = [np.iinfo(np.int64).max, 0, np.iinfo(np.int64).min]
-        cells[1:4] = [[2, 1, 1], [1, 1, 2], [1, 2, 1]]
-        cells.flags.writeable = False
-        corners = np.arange(cells.size).reshape(cells.shape)
-        expected = fingerprint._ordered_faces(cells, corners, insensitive=insensitive)
-        order = fingerprints._corner_order()
-        assert order is not None
+class TestNativeCanonicalHash:
+    def _assert_matches(self, vertices, faces, diagonal):
+        expected, triangles, data = fingerprint.canonical_geometry_keys(
+            vertices, faces, diagonal
+        )
+        kernel = fingerprints._canonical_kernel()
+        assert kernel is not None
 
-        actual = order(cells, insensitive)
+        keys, mesh, seed = fingerprint._canonical_geometry_keys(
+            vertices, faces, diagonal, kernel=kernel
+        )
 
-        np.testing.assert_array_equal(actual, expected)
+        assert keys == expected
+        assert seed == int.from_bytes(hashlib.sha256(data).digest()[:8], "little")
+        assert mesh.triangles().tobytes() == triangles.tobytes()
+
+    def test_preserves_the_original_order_of_grid_ties(self):
+        # Distinct exact corners coincide in both grids. Input order breaks
+        # face ties even when the last partial hash block starts mid-pattern.
+        vertices = np.array(
+            [[0.200011] * 3, [0.200012] * 3, [-0.4, -0.0, 0.1], [0.0, 0.0, -0.3]]
+        )
+        faces = np.tile([[1, 0, 2], [0, 1, 2], [2, 0, 1], [1, 2, 3]], (4097, 1))
+        faces.flags.writeable = vertices.flags.writeable = False
+
+        self._assert_matches(vertices, faces, 1.0)
+
+    @pytest.mark.parametrize("direction", [-np.inf, np.inf])
+    def test_matches_both_signed_grid_boundaries(self, direction):
+        boundary = np.arange(-12, 12, dtype=np.float64).reshape(-1, 3) * 0.00005
+        vertices = np.vstack([boundary, np.nextafter(boundary, direction)])
+        faces = np.random.default_rng(16).integers(0, len(vertices), (513, 3))
+        self._assert_matches(vertices[::-1], faces[::-1], 1.234567e-12)
 
     def test_preserves_the_canonical_fingerprint(self, monkeypatch):
         mesh = tetrahedron()
         expected = fingerprint.analyze_mesh(mesh.vertices, mesh.faces)
-        order = fingerprints._corner_order()
-        assert order is not None
+        kernel = fingerprints._canonical_kernel()
+        assert kernel is not None
 
-        actual = fingerprint.analyze_mesh(mesh.vertices, mesh.faces, corner_order=order)
+        actual = fingerprint.analyze_mesh(
+            mesh.vertices, mesh.faces, canonical_kernel=kernel
+        )
 
         assert actual.fingerprint == expected.fingerprint
         assert actual.canonical_mesh is not None
@@ -217,12 +253,11 @@ class TestNativeCornerOrder:
 
         module = native_render.kernels()
         assert module is not None
-        permute = Mock(wraps=module.canonical_corner_order)
-        monkeypatch.setattr(module, "canonical_corner_order", permute)
+        compute = Mock(wraps=module.canonical_geometry)
+        monkeypatch.setattr(module, "canonical_geometry", compute)
         values = fingerprints._describe(mesh.vertices, mesh.faces, partial=False)
 
-        # Four frames, each with two grid offsets and both winding policies.
-        assert [call.args[1] for call in permute.call_args_list] == [False, True] * 8
+        compute.assert_called_once()
         assert expected.fingerprint.keys is not None
         assert values["keys"]["physical"] == expected.fingerprint.keys.physical
         assert values["keys"]["normalized"] == expected.fingerprint.keys.normalized
@@ -232,9 +267,32 @@ class TestNativeCornerOrder:
     def test_refuses_unsupported_grid_buffers(self, shape):
         module = native_render.kernels()
         assert module is not None
-        cells = np.empty(shape, np.int64)
+        vertices = np.zeros((3, 3), np.float64)
+        faces = np.empty(shape, np.int64)
         if shape == (4, 3):
-            cells = cells[::-1]
+            faces = faces[::-1]
 
-        with pytest.raises(ValueError, match="invalid_grid_cells"):
-            module.canonical_corner_order(cells, False)
+        with pytest.raises(ValueError, match="invalid_canonical_geometry"):
+            module.canonical_geometry(vertices, faces, 1e-4, b"version", b"1")
+
+    @pytest.mark.parametrize(
+        ("value", "index", "step"),
+        [
+            (0.0, -1, 1e-4),
+            (0.0, 3, 1e-4),
+            (0.0, 2**32, 1e-4),
+            (np.nan, 0, 1e-4),
+            (np.inf, 0, 1e-4),
+            (4.0, 0, 1e-4),
+            (0.1, 0, 0.0),
+            (0.1, 0, np.nan),
+        ],
+    )
+    def test_refuses_invalid_canonical_geometry(self, value, index, step):
+        module = native_render.kernels()
+        assert module is not None
+        vertices = np.full((3, 3), value, np.float64)
+        faces = np.array([[index, 1, 2]], dtype=np.int64)
+
+        with pytest.raises(ValueError, match="invalid_canonical_geometry"):
+            module.canonical_geometry(vertices, faces, step, b"version", b"1")

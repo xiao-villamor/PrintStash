@@ -29,9 +29,6 @@ if TYPE_CHECKING:
 
     FloatArray = NDArray[np.float64]
     IntArray = NDArray[np.int64]
-    # Given the three grid keys of every face and the winding policy, return
-    # offsets into the flattened original faces in stable canonical order.
-    CornerOrder = Callable[[IntArray, bool], NDArray[np.uint32]]
 
 # Includes cleanup, surface PCA, both grids, serialization and D2 recipe.
 # This is not a calibrated classifier version. Never silently replace its golden.
@@ -126,6 +123,15 @@ class SampleMesh:
         return self.vertices[self.faces]
 
 
+if TYPE_CHECKING:
+    # One invocation owns the grid scratch across frames. The portable
+    # recipe supplies the grid step, version and exact physical scale token.
+    CanonicalKernel = Callable[
+        [FloatArray, IntArray, float, bytes, bytes],
+        tuple[CanonicalKeys, SampleMesh, int],
+    ]
+
+
 @dataclass(frozen=True)
 class MeshAnalysis:
     """Transient inputs for additional descriptors. Only the fingerprint persists."""
@@ -156,7 +162,7 @@ def analyze_mesh(
     faces: NDArray[Any],
     *,
     budget: FingerprintBudget = _DEFAULT_BUDGET,
-    corner_order: CornerOrder | None = None,
+    canonical_kernel: CanonicalKernel | None = None,
 ) -> MeshAnalysis:
     """Compute keys and retain the exact surface and view order used by D2."""
     import numpy as np
@@ -165,7 +171,7 @@ def analyze_mesh(
     validate_mesh_arrays(vertices, faces, budget)
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise"):
-            return _fingerprint(vertices, faces, corner_order)
+            return _fingerprint(vertices, faces, canonical_kernel)
     except (FloatingPointError, np.linalg.LinAlgError) as exc:
         raise GeometryError("numeric_range") from exc
 
@@ -283,7 +289,9 @@ def clean_mesh(
 
 
 def _fingerprint(
-    vertices: NDArray[Any], faces: NDArray[Any], corner_order: CornerOrder | None
+    vertices: NDArray[Any],
+    faces: NDArray[Any],
+    canonical_kernel: CanonicalKernel | None,
 ) -> MeshAnalysis:
     import numpy as np
 
@@ -314,14 +322,15 @@ def _fingerprint(
             .astype("<f8")
             .tobytes()
         )
+        seed = _sampling_seed(seed_data)
+        del seed_data
         sample = SampleMesh(verts / diagonal, tris)
     else:
-        keys, sample, seed_data = _canonical_geometry_keys(
-            oriented / diagonal, tris, diagonal, corner_order=corner_order
+        keys, sample, seed = _canonical_geometry_keys(
+            oriented / diagonal, tris, diagonal, kernel=canonical_kernel
         )
 
-    seed = int.from_bytes(hashlib.sha256(seed_data).digest()[:8], "little")
-    del seed_data, oriented
+    del oriented
     d2 = _d2(sample, seed, diagonal)
     metrics = measure_triangles(verts, tris, area, diagonal, eigenvalues)
     fingerprint = MeshFingerprint(
@@ -426,10 +435,18 @@ def canonical_geometry_keys(
     vertices: FloatArray, faces: IntArray, diagonal: float
 ) -> tuple[CanonicalKeys, FloatArray, bytes]:
     """Return the expanded sample for callers of the array interface."""
-    keys, mesh, seed_data = _canonical_geometry_keys(
-        vertices, faces, diagonal, corner_order=None
-    )
+    keys, mesh, seed_data = _canonical_rows(vertices, faces, _scale_token(diagonal))
     return keys, mesh.triangles(), seed_data
+
+
+def _scale_token(diagonal: float) -> bytes:
+    # Six significant digits tolerate common ASCII STL precision without
+    # dropping scale. This is a retrieval key, not an equality tolerance.
+    return format(diagonal, ".6g").encode("ascii")
+
+
+def _sampling_seed(data: bytes) -> int:
+    return int.from_bytes(hashlib.sha256(data).digest()[:8], "little")
 
 
 def _canonical_geometry_keys(
@@ -437,14 +454,22 @@ def _canonical_geometry_keys(
     faces: IntArray,
     diagonal: float,
     *,
-    corner_order: CornerOrder | None,
+    kernel: CanonicalKernel | None,
+) -> tuple[CanonicalKeys, SampleMesh, int]:
+    scale = _scale_token(diagonal)
+    if kernel is not None:
+        return kernel(
+            vertices, faces, _GRID_RELATIVE, ALGORITHM_VERSION.encode("ascii"), scale
+        )
+    keys, mesh, data = _canonical_rows(vertices, faces, scale)
+    return keys, mesh, _sampling_seed(data)
+
+
+def _canonical_rows(
+    vertices: FloatArray, faces: IntArray, scale: bytes
 ) -> tuple[CanonicalKeys, SampleMesh, bytes]:
     import numpy as np
 
-    # Relative grid + absolute diagonal token retains physical scale. Six
-    # significant digits tolerate common ASCII STL precision without dropping
-    # the scale entirely. This is a retrieval key, not an equality tolerance.
-    scale = format(diagonal, ".6g").encode("ascii")
     physical: list[list[str]] = [[], [], [], []]
     normalized: list[list[str]] = [[], [], [], []]
     sample_data: bytes | None = None
@@ -455,11 +480,7 @@ def _canonical_geometry_keys(
             quantized = np.floor(oriented / _GRID_RELATIVE + offset).astype("<i8")
             ids = _grid_keys(quantized)[faces]
             for insensitive in (False, True):
-                ordered = (
-                    _ordered_faces(ids, faces, insensitive=insensitive)
-                    if corner_order is None
-                    else faces.ravel()[corner_order(ids, insensitive)]
-                )
+                ordered = _ordered_faces(ids, faces, insensitive=insensitive)
                 slot = 2 * int(insensitive) + int(offset != 0)
                 prefix = f"{ALGORITHM_VERSION}:{slot}:".encode("ascii")
                 normalized_hash = hashlib.sha256(prefix)

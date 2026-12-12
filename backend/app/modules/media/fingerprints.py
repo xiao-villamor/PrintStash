@@ -7,15 +7,20 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
 from printstash_core.mesh.similarity import GeometryError
-from printstash_core.mesh.similarity.fingerprint import analyze_mesh
+from printstash_core.mesh.similarity.fingerprint import (
+    CanonicalKeys,
+    SampleMesh,
+    analyze_mesh,
+)
 
 from .mesh_facts import CompleteGeometry, FingerprintFailureCode, FingerprintResultState
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from numpy.typing import NDArray
-    from printstash_core.mesh.similarity.fingerprint import CornerOrder
+    from printstash_core.mesh.similarity.fingerprint import (
+        CanonicalKernel,
+        FloatArray,
+        IntArray,
+    )
 
     from .mesh_resources import PreparedMesh
 
@@ -179,23 +184,34 @@ def extract(prepared: PreparedMesh) -> FingerprintResult:
         )
 
 
-def _corner_order() -> CornerOrder | None:
-    """Keep the NumPy order when the installed extension predates this kernel."""
+def _canonical_kernel() -> CanonicalKernel | None:
+    """Keep the portable recipe when the extension predates fused hashing."""
     import numpy as np
 
     from .native_render import kernels
 
-    permute: Callable[[NDArray[np.int64], bool], bytes] | None = getattr(
-        kernels(), "canonical_corner_order", None
-    )
-    if not callable(permute):
+    compute = getattr(kernels(), "canonical_geometry", None)
+    if compute is None:
         return None
 
-    def order(cells: NDArray[np.int64], insensitive: bool) -> NDArray[np.uint32]:
-        data = permute(np.ascontiguousarray(cells, dtype=np.int64), insensitive)
-        return np.frombuffer(data, dtype=np.uint32).reshape(cells.shape)
+    def canonical(
+        vertices: FloatArray, faces: IntArray, step: float, version: bytes, scale: bytes
+    ) -> tuple[CanonicalKeys, SampleMesh, int]:
+        physical, normalized, signs, data, seed = compute(
+            np.require(vertices, dtype=np.float64, requirements=["C", "A"]),
+            np.require(faces, dtype=np.int64, requirements=["C", "A"]),
+            step,
+            version,
+            scale,
+        )
+        keys = CanonicalKeys(
+            tuple(d.hex() for d in physical), tuple(d.hex() for d in normalized)
+        )
+        # Grid ties still point at the original unquantized positions.
+        ordered = np.frombuffer(data, np.uint32).reshape(faces.shape).astype(np.int64)
+        return keys, SampleMesh(vertices * signs, ordered), seed
 
-    return order
+    return canonical
 
 
 def _describe(vertices: Any, faces: Any, *, partial: bool) -> dict[str, Any]:
@@ -208,7 +224,7 @@ def _describe(vertices: Any, faces: Any, *, partial: bool) -> dict[str, Any]:
     )
     from printstash_core.mesh.similarity.verification import VERIFICATION_VERSION
 
-    analysis = analyze_mesh(vertices, faces, corner_order=_corner_order())
+    analysis = analyze_mesh(vertices, faces, canonical_kernel=_canonical_kernel())
     core, surface = analysis.fingerprint, analysis.surface
     values = asdict(core.metrics)
     values["radius"] = surface.radius

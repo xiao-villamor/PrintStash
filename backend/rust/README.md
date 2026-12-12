@@ -6,7 +6,7 @@ prototypes separate from the application.
 
 | Feature | Contents |
 | --- | --- |
-| default | The ASCII STL reader, facet measurement topology, cover spans and depth, ordered normals, the floor grid, the preview shader and the closest-surface index |
+| default | The ASCII STL reader, facet measurement topology, canonical geometry keys, cover spans and depth, ordered normals, the floor grid, the preview shader and the closest-surface index |
 | `python` | The PyO3 module over the default kernels; the image builds `--features python` |
 | `prototypes` | The C entry points `stl_weld`, `stl_group_corners`, `stl_edge_roots`, `stl_face_frame`, `stl_cover_visibility` and `stl_depth_boxes`, `indexed_binary_stl`, and the PyO3 ZIP pilots `visit_zip_fixture` and `verify_zip_selection` |
 
@@ -14,7 +14,7 @@ prototypes separate from the application.
 | --- | --- |
 | `AsciiStlReader` | ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
 | `facet_topology` | Weld independent corners for measurement, check edge pairing and winding, and find the first face per component |
-| `canonical_corner_order` | Stable corner offsets for a quantized fingerprint grid, retaining input face and corner order on ties |
+| `canonical_geometry` | Physical and normalized geometry keys, the exact indexed sample and the D2 seed for a normalized fingerprint mesh |
 | `face_frame` | Studio unit normals and angle cosines for a bounded batch of float32 triangles, with float64 intermediate arithmetic |
 | `weld_ids` | Sorted studio position IDs with float32 ties-to-even rounding on the render grid |
 | `SurfaceIndex` | Stable median splits and bounded closest-point queries over a snapshot of the cleaned triangles |
@@ -36,6 +36,13 @@ first source coordinate. The NumPy integral still uses the first face of each
 connected component as its origin. Rendering keeps the original corners.
 Indexed meshes, noncontiguous inputs and earlier extensions keep the NumPy
 topology path. The prototype C entry points stay behind `prototypes`.
+
+The fingerprint adapter supplies the recipe version and formatted physical
+scale. Rust sorts the quantized cells with original indices as tie breakers
+and streams their little-endian bytes through SHA-256 in small blocks.
+The same byte ordering selects the frame for sampling. Only its permutation
+of the original faces and the axis signs are needed to recover the exact
+positions in Python. Older extensions use the portable recipe.
 
 Similarity verification uses the native index when it is available and the
 running NumPy build sums three-component products in the same order. Otherwise
