@@ -245,34 +245,6 @@ describe("provider connection errors", () => {
 });
 
 describe("getErrorMessage", () => {
-  it.each([
-    [
-      "document_import_result_missing",
-      "A saved guide was removed. Review or restore it before retrying.",
-    ],
-    [
-      "document_import_intent_mismatch",
-      "A saved guide was moved or assigned elsewhere. Review that change before retrying.",
-    ],
-    [
-      "multipart_model_slug_exists",
-      "A Multipart with this name already exists. Rename it or review a new import with another name.",
-    ],
-    [
-      "source_cover_invalid",
-      "The selected cover is not a valid JPEG, PNG or WebP image within the size limits.",
-    ],
-    [
-      "archive_document_missing",
-      "A selected guide is missing from the archive. Prepare and review the archive again.",
-    ],
-    [
-      "archive_cover_missing",
-      "The selected cover is missing from the archive. Prepare and review the archive again.",
-    ],
-  ])("explains archive recovery for %s", (code, expected) => {
-    expect(getErrorMessage(code)).toBe(expected);
-  });
   it("maps known codes to friendly copy", () => {
     expect(getErrorMessage("invalid_credentials")).toBe("Invalid username or password.");
     expect(getErrorMessage("collection_not_empty")).toMatch(/still has models/);

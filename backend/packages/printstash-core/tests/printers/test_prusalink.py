@@ -1062,7 +1062,7 @@ class TestActiveJobId:
 
         await make_client(recording(seen, **{"/api/v1/job": {"id": 7}})).pause()
 
-        assert ("PUT", "/api/v1/job/7/pause") in seen
+        assert seen == [("GET", "/api/v1/job"), ("PUT", "/api/v1/job/7/pause")]
 
     @pytest.mark.asyncio
     async def test_reads_the_id_from_a_nested_job_response(self) -> None:
@@ -1094,16 +1094,6 @@ class TestActiveJobId:
         # Naming the cause matters: "no active job" is a state the operator
         # understands, where a 404 from a guessed URL is not.
         assert error.value.code == "provider_no_active_job"
-
-
-class TestPause:
-    @pytest.mark.asyncio
-    async def test_puts_to_the_jobs_pause_action(self) -> None:
-        seen: list[tuple[str, str]] = []
-
-        await make_client(recording(seen, **{"/api/v1/job": {"id": 7}})).pause()
-
-        assert ("PUT", "/api/v1/job/7/pause") in seen
 
 
 class TestResume:

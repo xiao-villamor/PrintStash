@@ -285,10 +285,11 @@ class TestDerivativeDefaults:
             assert getattr(configured, name) is (name != "derivatives_previews_enabled")
         assert configured.derivatives_previews_include_poles is False
 
-    @pytest.mark.parametrize("name", list(SETTINGS.values()))
-    def test_reads_a_disabled_environment_default(self, monkeypatch, name):
-        monkeypatch.setenv(f"VAULT_{name.upper()}", "false")
-        assert getattr(FrozenSettings(_env_file=None), name) is False
+    @pytest.mark.parametrize("name", sorted(set(SETTINGS.values())))
+    def test_environment_overrides_the_derivative_default(self, monkeypatch, name):
+        enabled = name == "derivatives_previews_enabled"
+        monkeypatch.setenv(f"VAULT_{name.upper()}", str(enabled).lower())
+        assert getattr(FrozenSettings(_env_file=None), name) is enabled
 
 
 class TestInferenceResidencySettings:
