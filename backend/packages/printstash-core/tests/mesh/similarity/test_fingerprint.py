@@ -22,7 +22,10 @@ from printstash_core.mesh.similarity import (
     GeometryError,
     fingerprint_mesh,
 )
-from printstash_core.mesh.similarity.fingerprint import canonical_geometry_keys
+from printstash_core.mesh.similarity.fingerprint import (
+    canonical_geometry_keys,
+    canonical_sample_triangles,
+)
 
 from ...paths import FIXTURES_DIR
 
@@ -77,6 +80,9 @@ class TestFingerprintMesh:
             "8219d3f7b878d9a1fd7cb254d98074fe4766ec3770dde1ea5365e7d4a46cde64"
         )
         np.testing.assert_array_equal(triangles, vertices[faces] * [-1, -1, 1])
+        np.testing.assert_array_equal(
+            canonical_sample_triangles(vertices, faces), triangles
+        )
 
     def test_reports_physical_surface_metrics(self, tetra):
         # Analytic cross products of the edge vectors give these four areas.
@@ -353,6 +359,21 @@ class TestFingerprintMesh:
 
         with pytest.raises(GeometryError, match="^numeric_range$"):
             fingerprint_mesh(vertices * 1e200, faces)
+
+    def test_samples_the_same_faces_across_area_blocks(self, tetra, subdivide):
+        # The expanded implementation's D2 result for 65,536 equal subdivisions
+        # of four differently sized faces. Block boundaries cannot reset the CDF.
+        vertices, faces = subdivide(*tetra, levels=7)
+
+        sample = fingerprint_mesh(vertices, faces).d2
+
+        assert sample.seed == 2867229130080858280
+        assert sample.mean_distance == pytest.approx(11.517960165847462)
+        assert hashlib.sha256(
+            np.asarray(sample.histogram, dtype="<f4")
+        ).hexdigest() == (
+            "db1bd17f1b903d0b5f39a416c960fa17b7401646f18f3ba065be21264d85c3f6"
+        )
 
     def test_computes_normalized_d2(self, tetra):
         result = fingerprint_mesh(*tetra)

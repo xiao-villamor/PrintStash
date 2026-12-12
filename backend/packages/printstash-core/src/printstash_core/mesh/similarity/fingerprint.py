@@ -116,12 +116,23 @@ class MeshFingerprint:
 
 
 @dataclass(frozen=True)
+class SampleMesh:
+    """Oriented positions and exact face order shared by sampling and views."""
+
+    vertices: FloatArray
+    faces: IntArray
+
+    def triangles(self) -> FloatArray:
+        return self.vertices[self.faces]
+
+
+@dataclass(frozen=True)
 class MeshAnalysis:
     """Transient inputs for additional descriptors. Only the fingerprint persists."""
 
     fingerprint: MeshFingerprint
     surface: Surface
-    canonical_triangles: FloatArray | None
+    canonical_mesh: SampleMesh | None
 
 
 def fingerprint_mesh(
@@ -303,15 +314,15 @@ def _fingerprint(
             .astype("<f8")
             .tobytes()
         )
-        sample_tri = verts[tris] / diagonal
+        sample = SampleMesh(verts / diagonal, tris)
     else:
-        keys, sample_tri, seed_data = canonical_geometry_keys(
+        keys, sample, seed_data = _canonical_geometry_keys(
             oriented / diagonal, tris, diagonal, corner_order=corner_order
         )
 
     seed = int.from_bytes(hashlib.sha256(seed_data).digest()[:8], "little")
     del seed_data, oriented
-    d2 = _d2(sample_tri, seed, diagonal)
+    d2 = _d2(sample, seed, diagonal)
     metrics = measure_triangles(verts, tris, area, diagonal, eigenvalues)
     fingerprint = MeshFingerprint(
         ALGORITHM_VERSION,
@@ -324,7 +335,7 @@ def _fingerprint(
     )
     # With an ambiguous frame D2 samples unrotated triangles. Views must
     # still use the PCA projection, so they cannot reuse those samples.
-    return MeshAnalysis(fingerprint, surface, None if ambiguous else sample_tri)
+    return MeshAnalysis(fingerprint, surface, None if ambiguous else sample)
 
 
 def measure_triangles(
@@ -412,12 +423,22 @@ def _ordered_faces(ids: IntArray, faces: IntArray, *, insensitive: bool) -> IntA
 
 
 def canonical_geometry_keys(
+    vertices: FloatArray, faces: IntArray, diagonal: float
+) -> tuple[CanonicalKeys, FloatArray, bytes]:
+    """Return the expanded sample for callers of the array interface."""
+    keys, mesh, seed_data = _canonical_geometry_keys(
+        vertices, faces, diagonal, corner_order=None
+    )
+    return keys, mesh.triangles(), seed_data
+
+
+def _canonical_geometry_keys(
     vertices: FloatArray,
     faces: IntArray,
     diagonal: float,
     *,
-    corner_order: CornerOrder | None = None,
-) -> tuple[CanonicalKeys, FloatArray, bytes]:
+    corner_order: CornerOrder | None,
+) -> tuple[CanonicalKeys, SampleMesh, bytes]:
     import numpy as np
 
     # Relative grid + absolute diagonal token retains physical scale. Six
@@ -427,7 +448,7 @@ def canonical_geometry_keys(
     physical: list[list[str]] = [[], [], [], []]
     normalized: list[list[str]] = [[], [], [], []]
     sample_data: bytes | None = None
-    sample_tri: FloatArray | None = None
+    sample: SampleMesh | None = None
     for signs in ((1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1)):
         oriented = vertices * signs
         for offset in (0.0, 0.5):
@@ -451,7 +472,7 @@ def canonical_geometry_keys(
                     physical_hash.update(data)
                     if sample_data is None or data < sample_data:
                         sample_data = data
-                        sample_tri = oriented[ordered]
+                        sample = SampleMesh(oriented, ordered)
                     del data
                 else:
                     for start in range(0, len(ordered), 16_384):
@@ -460,22 +481,27 @@ def canonical_geometry_keys(
                         physical_hash.update(block)
                 normalized[slot].append(normalized_hash.hexdigest())
                 physical[slot].append(physical_hash.hexdigest())
-    assert sample_data is not None and sample_tri is not None
+    assert sample_data is not None and sample is not None
     return (
         CanonicalKeys(
             tuple(min(x) for x in physical), tuple(min(x) for x in normalized)
         ),
-        sample_tri,
+        sample,
         sample_data,
     )
 
 
 def canonical_sample_triangles(vertices: FloatArray, faces: IntArray) -> FloatArray:
+    """Return the canonical view frame as an expanded triangle array."""
+    return canonical_sample_mesh(vertices, faces).triangles()
+
+
+def canonical_sample_mesh(vertices: FloatArray, faces: IntArray) -> SampleMesh:
     """Choose the canonical view frame without computing the retrieval hashes."""
     import numpy as np
 
     chosen: bytes | None = None
-    triangles: FloatArray | None = None
+    sample: SampleMesh | None = None
     for signs in ((1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1)):
         oriented = vertices * signs
         quantized = np.floor(oriented / _GRID_RELATIVE).astype("<i8")
@@ -483,22 +509,35 @@ def canonical_sample_triangles(vertices: FloatArray, faces: IntArray) -> FloatAr
         data = quantized[ordered].tobytes()
         if chosen is None or data < chosen:
             chosen = data
-            triangles = oriented[ordered]
-    assert triangles is not None
-    return triangles
+            sample = SampleMesh(oriented, ordered)
+    assert sample is not None
+    return sample
 
 
-def _d2(triangles: FloatArray, seed: int, diagonal: float) -> D2Descriptor:
+def _d2(mesh: SampleMesh, seed: int, diagonal: float) -> D2Descriptor:
     import numpy as np
 
-    areas = np.linalg.norm(
-        np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]),
-        axis=1,
-    )
+    # Keep one scalar per face. The CDF must still be accumulated globally
+    # in the canonical order, with exactly the original normalized weights.
+    areas = np.empty(len(mesh.faces), dtype=np.float64)
+    block_size = 32_768
+    for start in range(0, len(mesh.faces), block_size):
+        block = slice(start, start + block_size)
+        triangles = mesh.vertices[mesh.faces[block]]
+        areas[block] = np.linalg.norm(
+            np.cross(
+                triangles[:, 1] - triangles[:, 0],
+                triangles[:, 2] - triangles[:, 0],
+            ),
+            axis=1,
+        )
+        del triangles
     cdf = np.cumsum(areas / areas.sum())
     cdf[-1] = 1.0
     rng = np.random.Generator(np.random.PCG64(seed))
-    selected = triangles[np.searchsorted(cdf, rng.random(_D2_PAIRS * 2))]
+    selected = mesh.vertices[
+        mesh.faces[np.searchsorted(cdf, rng.random(_D2_PAIRS * 2))]
+    ]
     uv = rng.random((_D2_PAIRS * 2, 2))
     root = np.sqrt(uv[:, 0])
     weights = np.asarray(

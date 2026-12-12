@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from ..rasterizer import RGBBackground, render_prepared_pixels
 from ..render_geometry import prepare_frozen_mesh_render
-from .fingerprint import GeometryError, canonical_sample_triangles
+from .fingerprint import GeometryError, SampleMesh, canonical_sample_mesh
 from .geometry import Surface
 from .hull import hull_volume
 from .voxel import voxelize
@@ -26,16 +26,9 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     FloatArray = NDArray[np.float64]
-    IntArray = NDArray[np.int64]
 
 SH_RECIPE = "occupancy64-shells32-degree16-pca64-v1"
 VIEW_RECIPE = "pca-six-orthographic64-matte-dct8-v2"
-
-
-@dataclass(frozen=True)
-class _ViewMesh:
-    vertices: FloatArray
-    faces: IntArray
 
 
 @dataclass(frozen=True)
@@ -54,7 +47,7 @@ def describe_surface(
     *,
     volume: float | None,
     ambiguous_frame: bool,
-    canonical_triangles: FloatArray | None = None,
+    canonical_mesh: SampleMesh | None = None,
 ) -> ShapeDescriptors:
     import numpy as np
 
@@ -73,7 +66,7 @@ def describe_surface(
         views = view_hashes(
             surface,
             ambiguous_frame=ambiguous_frame,
-            canonical_triangles=canonical_triangles,
+            canonical_mesh=canonical_mesh,
         )
     except GeometryError as exc:
         missing.append(("view_hashes", exc.code))
@@ -214,25 +207,20 @@ def view_hashes(
     surface: Surface,
     *,
     ambiguous_frame: bool,
-    canonical_triangles: FloatArray | None = None,
+    canonical_mesh: SampleMesh | None = None,
 ) -> bytes:
     import numpy as np
     from PIL import Image  # pyright: ignore[reportMissingTypeStubs]
 
-    if canonical_triangles is None:
+    mesh = canonical_mesh
+    if mesh is None:
         oriented = surface.vertices @ surface.frame
         normalized = oriented / np.linalg.norm(np.ptp(oriented, axis=0))
-        triangles = (
-            normalized[surface.faces]
+        mesh = (
+            SampleMesh(normalized, surface.faces)
             if ambiguous_frame
-            else canonical_sample_triangles(normalized, surface.faces)
+            else canonical_sample_mesh(normalized, surface.faces)
         )
-    else:
-        triangles = canonical_triangles
-    mesh = _ViewMesh(
-        vertices=triangles.reshape((-1, 3)),
-        faces=np.arange(triangles.size // 3).reshape((-1, 3)),
-    )
     prepared = prepare_frozen_mesh_render(mesh)
     if prepared is None:
         raise GeometryError("view_render_unavailable")

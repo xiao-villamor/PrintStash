@@ -26,6 +26,29 @@ TETRA_CANONICAL_VIEW_HASH = bytes.fromhex(
 
 class TestPhysicalDescriptors:
     @pytest.mark.parametrize("symmetric", [False, True], ids=["tetra", "cube"])
+    def test_shares_referenced_positions_across_the_six_views(
+        self, tetra, cube, symmetric, monkeypatch
+    ):
+        vertices, faces = cube if symmetric else tetra
+        analysis = analyze_mesh(vertices, faces)
+        shapes = []
+        prepare = descriptors.prepare_frozen_mesh_render
+
+        def capture(mesh):
+            shapes.append((len(mesh.vertices), len(mesh.faces)))
+            return prepare(mesh)
+
+        monkeypatch.setattr(descriptors, "prepare_frozen_mesh_render", capture)
+        result = descriptors.view_hashes(
+            analysis.surface,
+            ambiguous_frame=analysis.fingerprint.ambiguous_frame,
+            canonical_mesh=analysis.canonical_mesh,
+        )
+
+        assert len(result) == 6 * 8
+        assert shapes == [(len(vertices), len(faces))]
+
+    @pytest.mark.parametrize("symmetric", [False, True], ids=["tetra", "cube"])
     def test_preserves_views_from_the_shared_analysis(self, tetra, cube, symmetric):
         vertices, faces = cube if symmetric else tetra
         vertices = vertices * 2 + [7, 11, -2]
@@ -38,7 +61,7 @@ class TestPhysicalDescriptors:
             analysis.surface,
             volume=analysis.fingerprint.metrics.volume,
             ambiguous_frame=analysis.fingerprint.ambiguous_frame,
-            canonical_triangles=analysis.canonical_triangles,
+            canonical_mesh=analysis.canonical_mesh,
         )
 
         assert result.view_hashes == reference

@@ -249,7 +249,7 @@ def _describe(vertices: Any, faces: Any, *, partial: bool) -> dict[str, Any]:
         surface,
         volume=core.metrics.volume,
         ambiguous_frame=core.ambiguous_frame,
-        canonical_triangles=analysis.canonical_triangles,
+        canonical_mesh=analysis.canonical_mesh,
     )
     if shape.sh_basis_digest is not None and shape.sh_basis_digest != SH_BASIS_DIGEST:
         raise GeometryError("algorithm_basis_mismatch")
