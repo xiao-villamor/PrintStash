@@ -25,6 +25,7 @@
   "connect.emptyReceipts": "Noch keine Dateien auf diesen Drucker hochgeladen.",
   "connect.confirmStart": "Druck jetzt auf {printer} in {site} starten? Prüfe, ob das Druckbett frei ist.",
   "connect.uploadOnlyHint": "Das Labor erlaubt Uploads. Starte Drucke am Drucker.",
+  "connect.localChecks": "Prüfe vor dem Start die ausgewählte Datei, das eingelegte Material und den Drucker vor Ort im Labor.",
   "connect.startHint": "Hier erscheinen nur über PrintStash hochgeladene Dateien. Wähle eine Datei aus, um sie zu prüfen und den Druck zu starten.",
   "connect.uploadHint": "Nur Upload. Falls das Labor es erlaubt, starte den Druck auf der Druckerseite unter Dateien.",
   "connect_offline": "Das Labor ist offline. Prüfe Agent und Gateway.",

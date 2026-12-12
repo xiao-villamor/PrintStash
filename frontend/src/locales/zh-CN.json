@@ -25,6 +25,7 @@
   "connect.emptyReceipts": "尚未向此打印机上传文件。",
   "connect.confirmStart": "立即在 {site} 的 {printer} 上开始打印？请确认热床已清空。",
   "connect.uploadOnlyHint": "实验室允许上传。请在打印机上启动打印。",
+  "connect.localChecks": "开始打印前，请在实验室现场检查所选文件、已装载的材料和打印机。",
   "connect.startHint": "这里只显示通过 PrintStash 上传的文件。请选择文件以检查并开始打印。",
   "connect.uploadHint": "仅上传。若实验室允许，可在打印机页面的“文件”中远程启动打印。",
   "connect_offline": "实验室离线。请检查代理和网关。",

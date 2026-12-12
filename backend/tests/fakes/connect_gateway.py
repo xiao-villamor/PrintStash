@@ -42,7 +42,10 @@ class Gateway:
             await send({"ok": True, "data": data})
 
         try:
-            request = json.loads(await reader.readline())
+            line = await reader.readline()
+            if not line:
+                return
+            request = json.loads(line)
             self.calls.append(request)
             op = request["op"]
             if op == "site":

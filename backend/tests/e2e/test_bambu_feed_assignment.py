@@ -273,18 +273,17 @@ class TestBambuFeedAssignment:
         denied = await api.post(resolve, json={"resolution": "did_not_print"})
         assert denied.status_code == 401
         from app.db.models import PrinterRole
-        from app.modules.identity.auth import create_access_token
-        from tests.factories import build_user, grant_printer_role
+        from tests.factories import bearer, build_user, grant_printer_role
 
         viewer = build_user(e2e_db, username="dispatch-viewer")
         grant_printer_role(e2e_db, viewer, printer, PrinterRole.VIEW)
-        token = create_access_token(viewer.id, viewer.username, scope="user")
         denied = await api.post(
             resolve,
             json={"resolution": "did_not_print"},
-            headers={"Authorization": f"Bearer {token}"},
+            headers=bearer(viewer),
         )
         assert denied.status_code == 403
+        assert denied.json()["detail"] == "printer_permission_denied"
 
         resolution = await api.post(
             resolve, json={"resolution": "did_not_print"}, headers=superuser_headers

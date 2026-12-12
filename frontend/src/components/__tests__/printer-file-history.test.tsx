@@ -72,6 +72,32 @@ function fileProps(files: readonly PrinterFileRead[] = [file, nested]) {
 }
 
 describe("Printer files", () => {
+  it.each(["moonraker", "bambu_lan"] as const)(
+    "asks for local checks before a remote %s start",
+    (provider) => {
+      const remote = aPrinter({
+        id: 4,
+        provider,
+        connect_site: "Studio",
+        capabilities: printerCapabilities({ can_list_files: false }),
+      });
+      renderApp(
+        <PrinterFiles
+          {...fileProps([{ ...file, matched_by: "upload_history" }])}
+          printer={remote}
+        />,
+      );
+      expect(
+        screen.getByText(
+          "Before starting, check the selected file, loaded material and printer at the lab.",
+        ),
+      ).toBeVisible();
+      expect(
+        screen.queryByText(/Start checks the loaded material|choose its plate when sending/),
+      ).toBeNull();
+    },
+  );
+
   it("shows only lab upload receipts without sync or delete", () => {
     const remote = aPrinter({
       id: 4,
@@ -128,6 +154,7 @@ describe("Printer files", () => {
 
   it("keeps the four columns for one file", () => {
     renderApp(<PrinterFiles {...fileProps([file])} />);
+    expect(screen.getByText(/Start checks the loaded material/)).toBeVisible();
     const table = screen.getByRole("table", { name: "Printer files" });
     expect(
       within(table)

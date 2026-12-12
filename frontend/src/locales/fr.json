@@ -25,6 +25,7 @@
   "connect.emptyReceipts": "Aucun fichier envoyé à cette imprimante.",
   "connect.confirmStart": "Démarrer l’impression sur {printer} à {site} ? Vérifiez que le plateau est dégagé.",
   "connect.uploadOnlyHint": "Le laboratoire autorise les envois. Démarrez les impressions sur l’imprimante.",
+  "connect.localChecks": "Avant de lancer l’impression, vérifiez sur place le fichier sélectionné, le matériau chargé et l’imprimante.",
   "connect.startHint": "Seuls les fichiers envoyés via PrintStash apparaissent ici. Sélectionnez-en un pour le vérifier et lancer l’impression.",
   "connect.uploadHint": "Envoi uniquement. Si le laboratoire l’autorise, démarrez l’impression depuis Fichiers sur la page de l’imprimante.",
   "connect_offline": "Le laboratoire est hors ligne. Vérifiez l’agent et la passerelle.",

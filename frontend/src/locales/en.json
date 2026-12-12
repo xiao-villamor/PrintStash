@@ -25,6 +25,7 @@
   "connect.emptyReceipts": "No files uploaded to this printer yet.",
   "connect.confirmStart": "Start this print now on {printer} at {site}? Check that the bed is clear.",
   "connect.uploadOnlyHint": "The lab allows uploads. Start prints at the printer.",
+  "connect.localChecks": "Before starting, check the selected file, loaded material and printer at the lab.",
   "connect.startHint": "Only files uploaded through PrintStash appear here. Select a file to review and start it.",
   "connect.uploadHint": "Upload only. To start a print remotely, open Files on the printer page if the lab permits it.",
   "connect_offline": "The lab is offline. Check the agent and gateway.",

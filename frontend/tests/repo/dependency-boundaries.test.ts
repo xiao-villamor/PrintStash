@@ -68,6 +68,8 @@ describe("inspectDependencies", () => {
   it.each([
     "src/features/printers/cameras.ts",
     "src/features/printers/config-workspace.tsx",
+    "src/features/printers/connect-receipts.ts",
+    "src/features/printers/remote-labs.ts",
     "src/features/printers/settings-edit.ts",
     "src/features/printers/settings-review.tsx",
     "src/features/library/builds.ts",

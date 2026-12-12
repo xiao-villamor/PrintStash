@@ -25,6 +25,7 @@
   "connect.emptyReceipts": "このプリンターへのアップロードはまだありません。",
   "connect.confirmStart": "{site} の {printer} で今すぐ印刷を開始しますか？ベッドに何もないことを確認してください。",
   "connect.uploadOnlyHint": "ラボではアップロードが許可されています。印刷はプリンターで開始してください。",
+  "connect.localChecks": "開始前に、ラボで選択したファイル、装填済みの材料、プリンターを確認してください。",
   "connect.startHint": "PrintStash でアップロードしたファイルだけが表示されます。ファイルを選択して確認し、印刷を開始します。",
   "connect.uploadHint": "アップロードのみです。ラボが許可していれば、プリンターの「ファイル」からリモート印刷を開始できます。",
   "connect_offline": "ラボはオフラインです。エージェントとゲートウェイを確認してください。",

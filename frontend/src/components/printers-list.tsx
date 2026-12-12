@@ -175,6 +175,7 @@ export function PrintersPage() {
   const canSeeQueue = Boolean(
     user?.is_superuser || printers.some((printer) => printer.access.can_print),
   );
+  const hasQueueDestination = printers.some(canQueueTo);
   const manageablePrinters = printers.filter(
     (printer) => !printer.connect_site && printer.access.can_admin,
   );
@@ -325,9 +326,7 @@ export function PrintersPage() {
                     if (!user?.is_superuser) return;
                     setAddOpen(true);
                   }}
-                  disabled={
-                    activeView === "queue" ? !printers.some(canQueueTo) : !user?.is_superuser
-                  }
+                  disabled={activeView === "queue" ? !hasQueueDestination : !user?.is_superuser}
                 >
                   <Plus className="h-4 w-4" aria-hidden />
                   {activeView === "queue"
@@ -520,7 +519,9 @@ export function PrintersPage() {
           {activeView === "queue" && (
             <FleetQueuePanel
               initialView={queueView}
-              onAdd={printers.some(canQueueTo) ? () => setAddJobOpen(true) : undefined}
+              onAdd={
+                printers.length === 0 || hasQueueDestination ? () => setAddJobOpen(true) : undefined
+              }
               printers={printers.filter((printer) => printer.access.can_print)}
             />
           )}

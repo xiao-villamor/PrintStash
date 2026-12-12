@@ -25,6 +25,7 @@
   "connect.emptyReceipts": "Todavía no se han subido archivos a esta impresora.",
   "connect.confirmStart": "¿Iniciar la impresión ahora en {printer} de {site}? Comprueba que la cama está despejada.",
   "connect.uploadOnlyHint": "El laboratorio permite las subidas. Inicia las impresiones desde la impresora.",
+  "connect.localChecks": "Antes de empezar, comprueba en el laboratorio el archivo seleccionado, el material cargado y la impresora.",
   "connect.startHint": "Aquí solo aparecen los archivos enviados con PrintStash. Selecciona uno para revisarlo e iniciar la impresión.",
   "connect.uploadHint": "Solo subida. Si el laboratorio lo permite, inicia la impresión desde Archivos en la página de la impresora.",
   "connect_offline": "El laboratorio está desconectado. Comprueba el agente y la pasarela.",

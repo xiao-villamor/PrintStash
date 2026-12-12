@@ -380,6 +380,23 @@ describe("PrinterCard", () => {
     expect(queue.getByRole("button", { name: "Add to queue" })).toBeEnabled();
   });
 
+  it("offers no queue destination for a remote-only fleet", async () => {
+    renderPrintersPage({ printers: [makePrinter({ connect_site: "Studio" })] });
+    await userEvent.click(screen.getByRole("tab", { name: "Queue" }));
+    const queue = within(screen.getByRole("region", { name: "Queued print jobs" }));
+    expect(queue.queryByRole("button", { name: "Add to queue" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+  });
+
+  it("keeps the local queue available in a mixed fleet", async () => {
+    renderPrintersPage({
+      printers: [makePrinter({ connect_site: "Studio" }), makePrinter({ id: 2, name: "Local" })],
+    });
+    await userEvent.click(screen.getByRole("tab", { name: "Queue" }));
+    const queue = within(screen.getByRole("region", { name: "Queued print jobs" }));
+    expect(queue.getByRole("button", { name: "Add to queue" })).toBeEnabled();
+  });
+
   it("summarizes fleet health and filters by printer group", async () => {
     renderPrintersPage({
       printers: [

@@ -619,13 +619,15 @@ export function PrinterFiles({
             </aside>
           </div>
           <p className="printer-explorer-footnote text-xs text-muted-foreground">
-            {printer.provider === "bambu_lan"
-              ? uiText(
-                  "To print a sliced 3MF from the Library, choose its plate when sending the Revision.",
-                )
-              : uiText(
-                  "An active print file cannot be deleted. Start checks the loaded material; it does not check that the G-code is safe for this printer.",
-                )}
+            {remote
+              ? uiText("connect.localChecks")
+              : printer.provider === "bambu_lan"
+                ? uiText(
+                    "To print a sliced 3MF from the Library, choose its plate when sending the Revision.",
+                  )
+                : uiText(
+                    "An active print file cannot be deleted. Start checks the loaded material; it does not check that the G-code is safe for this printer.",
+                  )}
           </p>
         </>
       )}
