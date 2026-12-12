@@ -271,13 +271,14 @@ class TestNativeTopology:
         if kind == "inverted":
             triangles = triangles[:, ::-1]
         elif kind == "open":
-            triangles = triangles[:-1]
+            # Even counts still need the native edge checks.
+            triangles = triangles[:-2]
         elif kind == "inconsistent":
             triangles[0] = triangles[0, ::-1]
         elif kind == "collapsed":
             triangles[:, :, 0] += 1e15
         elif kind == "nonmanifold":
-            triangles = np.vstack([triangles, triangles[:1]])
+            triangles = np.vstack([triangles, triangles[:2]])
         elif kind == "cavity":
             inner = triangles[:, ::-1] * 0.1 + [2, 4, 5]
             triangles = np.vstack([triangles, inner]) + [1e9, -1e9, 1e9]

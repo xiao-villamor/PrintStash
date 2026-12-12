@@ -128,13 +128,34 @@ class TestGeometryFromMesh:
             VolumeUnavailableCause.INCONSISTENT_WINDING
         )
 
-    def test_reports_open_surface_volume_evidence(self):
+    @pytest.mark.parametrize("removed", [1, 2])
+    def test_reports_open_surface_volume_evidence(self, removed):
         mesh = trimesh.creation.box(extents=[10, 10, 10])
-        mesh.faces = mesh.faces[:-1]
+        mesh.faces = mesh.faces[:-removed]
 
         result = mesh_measurements.geometry_from_mesh(mesh)
 
         assert result.volume == VolumeUnavailable(VolumeUnavailableCause.NOT_WATERTIGHT)
+
+    def test_skips_topology_for_an_odd_triangle_count(self, monkeypatch):
+        mesh = trimesh.creation.box(extents=[10, 25, 50])
+        mesh.faces = mesh.faces[:-1]
+
+        def unexpected(_mesh):
+            pytest.fail("an odd number of edges cannot form pairs")
+
+        monkeypatch.setattr(trimesh.Trimesh, "is_watertight", property(unexpected))
+
+        result = mesh_measurements.geometry_from_mesh(mesh)
+
+        assert result.volume == VolumeUnavailable(VolumeUnavailableCause.NOT_WATERTIGHT)
+        assert result.geometry == {
+            "bbox_x_mm": 10.0,
+            "bbox_y_mm": 25.0,
+            "bbox_z_mm": 50.0,
+            "volume_mm3": None,
+            "triangle_count": 11,
+        }
 
     def test_reports_negative_integral_volume_evidence(self):
         mesh = trimesh.creation.box(extents=[10, 10, 10])

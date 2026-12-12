@@ -3,8 +3,13 @@
 import numpy as np
 import pytest
 import trimesh
-from printstash_core.mesh.measurements import VolumeMeasured
+from printstash_core.mesh.measurements import (
+    VolumeMeasured,
+    VolumeUnavailable,
+    VolumeUnavailableCause,
+)
 
+from app.modules.media import array_measurements
 from app.modules.media.array_measurements import _component_roots, geometry_from_arrays
 from app.modules.media.mesh_measurements import geometry_from_mesh
 from app.modules.media.visual_loading import VisualMesh
@@ -44,6 +49,28 @@ class TestGeometryFromArrays:
         assert actual == expected
         np.testing.assert_array_equal(vertices, mesh.vertices)
         np.testing.assert_array_equal(faces, mesh.faces)
+
+    @pytest.mark.parametrize("independent", [False, True], ids=["indexed", "facets"])
+    def test_skips_welding_when_edge_pairs_are_impossible(
+        self, monkeypatch, independent
+    ):
+        mesh = trimesh.creation.box(extents=[10, 25, 50])
+        mesh.faces = mesh.faces[:-1]
+        if independent:
+            mesh.unmerge_vertices()
+        source = VisualMesh(np.asarray(mesh.vertices), np.asarray(mesh.faces))
+
+        def unexpected(*args):
+            pytest.fail("an odd number of edges cannot form pairs")
+
+        monkeypatch.setattr(array_measurements, "facet_topology", unexpected)
+        monkeypatch.setattr(array_measurements, "_edge_pairs", unexpected)
+
+        result = geometry_from_arrays(source)
+
+        assert result.volume == VolumeUnavailable(VolumeUnavailableCause.NOT_WATERTIGHT)
+        assert result.geometry["triangle_count"] == 11
+        assert result.geometry["volume_mm3"] is None
 
     def test_ignores_unreferenced_vertices(self):
         mesh = trimesh.creation.box(extents=[10, 25, 50])

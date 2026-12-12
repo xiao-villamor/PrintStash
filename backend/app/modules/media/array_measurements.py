@@ -19,7 +19,10 @@ from printstash_core.mesh.measurements import (
 )
 
 from app.modules.media.mesh_contracts import MeshMeasurements
-from app.modules.media.mesh_measurements import signed_batch_volume
+from app.modules.media.mesh_measurements import (
+    signed_batch_volume,
+    triangle_count_permits_closure,
+)
 from app.modules.media.native_stl import facet_topology
 
 if TYPE_CHECKING:
@@ -165,6 +168,8 @@ def _volume(
     source: VisualMesh, points: NDArray[np.float64], used: NDArray[np.int64] | None
 ) -> VolumeMeasured | VolumeUnavailable:
     vertices, faces = source.vertices, source.faces
+    if not triangle_count_permits_closure(len(faces)):
+        return VolumeUnavailable(VolumeUnavailableCause.NOT_WATERTIGHT)
     independent = len(points) == faces.size
     if independent and used is None:
         native = facet_topology(vertices, faces)

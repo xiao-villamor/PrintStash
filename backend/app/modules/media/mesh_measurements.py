@@ -30,6 +30,16 @@ logger = get_logger(__name__)
 _VOLUME_INTEGRAL_BATCH_FACES = 4096
 
 
+def triangle_count_permits_closure(face_count: int) -> bool:
+    """Every one of the 3F edge occurrences needs a partner for volume.
+
+    Welding reindexes corners without removing triangles. An odd face count
+    rules out paired edges even after welding. Even counts still need the
+    full topology and winding checks.
+    """
+    return face_count % 2 == 0
+
+
 def signed_batch_volume(triangles: NDArray[np.float64]) -> float:
     """The volume term of Trimesh's surface integral, in its reduction order.
 
@@ -132,6 +142,10 @@ def geometry_from_mesh(mesh: Trimesh | None) -> MeshMeasurements:
     validate_geometry_extents(out)
     if out["triangle_count"] is None:
         return MeshMeasurements(out, volume)
+    if not triangle_count_permits_closure(len(mesh.faces)):
+        return MeshMeasurements(
+            out, VolumeUnavailable(VolumeUnavailableCause.NOT_WATERTIGHT)
+        )
 
     try:
         measured = mesh
