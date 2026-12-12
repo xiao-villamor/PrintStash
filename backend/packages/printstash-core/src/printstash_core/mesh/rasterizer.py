@@ -580,13 +580,6 @@ def render_prepared_pixels(
             visible_total = start = 0
             for fc in geometry.face_chunks(chunk):
                 end = start + len(fc)
-                corner_n = (
-                    geometry.normals_for(fc)
-                    if isinstance(geometry, FrozenRender)
-                    else geometry.corner_normals[start:end]
-                )
-                start = end
-                tri = screen[fc]  # (c, 3, 3) screen-space
                 view_tri = view[fc]  # (c, 3, 3) view-space
 
                 edge1 = view_tri[:, 1] - view_tri[:, 0]
@@ -596,6 +589,19 @@ def render_prepared_pixels(
                 raw_normals = np.cross(edge1, edge2)  # (c, 3)
                 norm_len = np.linalg.norm(raw_normals, axis=1)  # (c,)
 
+                front = (raw_normals[:, 2] * view_handedness) < 0.0
+                valid = front & (norm_len > 1e-8)
+                del view_tri, edge1, edge2, raw_normals, norm_len, front
+                # Cull before gathering screen positions or evaluating any
+                # corner normals. Keep the original face offsets across chunks.
+                visible = fc[valid]
+                corner_n = (
+                    geometry.normals_for(visible)
+                    if isinstance(geometry, FrozenRender)
+                    else geometry.corner_normals[start:end][valid]
+                )
+                start = end
+                tri = screen[visible]
                 # The depth camera looks along +Z. Orient normals toward it,
                 # then reflect only Z into the lighting frame (camera at +Z).
                 # Negating the whole vector here reverses left/right and up/down
@@ -608,10 +614,6 @@ def render_prepared_pixels(
                 if studio:
                     cvn[..., :2] *= -1
 
-                front = (raw_normals[:, 2] * view_handedness) < 0.0
-                valid = front & (norm_len > 1e-8)
-                tri = tri[valid]
-                cvn = cvn[valid]
                 visible_total += int(tri.shape[0])
 
                 rasterise(img, zbuf, tri, cvn, shade, base_color, ss_width, ss_height)
@@ -619,8 +621,7 @@ def render_prepared_pixels(
                 # chunk's worth of per-face arrays is ever live. No gc.collect() here:
                 # there are no reference cycles in the hot loop, and the per-file
                 # The application mesh policy returns retired arenas to the OS.
-                del view_tri, edge1, edge2, raw_normals, norm_len
-                del corner_n, cvn, tri, valid
+                del corner_n, cvn, tri, valid, visible
 
             if visible_total == 0:
                 # Degenerate / fully back-facing mesh: paint every face flat so the

@@ -1339,6 +1339,26 @@ class TestRenderPreparedPixels:
         assert (actual.width, actual.height) == (80, 60)
         assert actual.rgba == pixels(reference).tobytes()
 
+    @pytest.mark.parametrize("matte", [False, True], ids=["studio", "matte"])
+    def test_preserves_visibility_across_empty_face_chunks(self, prepared_box, matte):
+        view = np.eye(3)
+        expected = render_prepared_pixels(
+            prepared_box, "box", 80, 60, view_rotation=view, matte=matte
+        )
+
+        actual = render_prepared_pixels(
+            prepared_box,
+            "box",
+            80,
+            60,
+            face_chunk_size=1,
+            view_rotation=view,
+            matte=matte,
+        )
+
+        assert expected is not None
+        assert actual == expected
+
     def test_preserves_cached_geometry_across_views(self, prepared_box):
         original = (
             prepared_box.vertices.tobytes(),
