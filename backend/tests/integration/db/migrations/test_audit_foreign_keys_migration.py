@@ -51,7 +51,15 @@ REVISION = "eb8435c9400e"
 
 # One per table the migration rebuilds, so every rebuild is covered by a row that has
 # to come out the other side.
-SEEDED_TABLES = ("collections", "files", "models", "print_jobs", "printers", "tags")
+SEEDED_TABLES = (
+    "collections",
+    "files",
+    "models",
+    "print_jobs",
+    "printers",
+    "tags",
+    "users",
+)
 
 
 def _seed(conn, table: str, **values: object) -> None:
@@ -155,67 +163,74 @@ def _migration_module():
     return module
 
 
-def _foreign_keys(url: str, table: str) -> set[tuple[str, ...]]:
+def _foreign_keys(url: str) -> set[tuple[str, tuple[str, ...], str, tuple[str, ...]]]:
     engine = create_engine(url)
     try:
+        schema = inspect(engine)
         return {
-            tuple(key["constrained_columns"])
-            for key in inspect(engine).get_foreign_keys(table)
+            (
+                table,
+                tuple(key["constrained_columns"]),
+                key["referred_table"],
+                tuple(key["referred_columns"]),
+            )
+            for table in SEEDED_TABLES
+            for key in schema.get_foreign_keys(table)
         }
     finally:
         engine.dispose()
 
 
-def _count(url: str, table: str) -> int:
+def _linked_rows(url: str) -> dict[str, list[dict]]:
     engine = create_engine(url)
     try:
         with engine.connect() as conn:
-            return conn.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar_one()  # noqa: S608
+            return {
+                table: [
+                    dict(row)
+                    for row in conn.exec_driver_sql(
+                        f"SELECT * FROM {table} ORDER BY id"  # noqa: S608
+                    ).mappings()
+                ]
+                for table in SEEDED_TABLES
+            }
     finally:
         engine.dispose()
 
 
 class TestUpgrade:
-    @pytest.mark.parametrize(
-        ("table", "column"),
-        [
-            ("collections", "created_by"),
-            ("collections", "deleted_by"),
-            ("collections", "updated_by"),
-            ("files", "deleted_by"),
-            ("files", "external_library_id"),
-            ("models", "created_by"),
-            ("models", "deleted_by"),
-            ("models", "updated_by"),
-            ("print_jobs", "created_by"),
-            ("print_jobs", "deleted_by"),
-            ("print_jobs", "updated_by"),
-            ("printers", "created_by"),
-            ("printers", "deleted_by"),
-            ("printers", "updated_by"),
-            ("tags", "created_by"),
-            ("tags", "deleted_by"),
-            ("tags", "updated_by"),
-            ("users", "deleted_by"),
-        ],
-        ids=lambda value: value,
-    )
-    def test_creates_the_foreign_key(
-        self, seeded_chain: str, table: str, column: str
+    def test_round_trips_the_missing_foreign_keys(self, seeded_chain: str) -> None:
+        cfg = migrate_mod._alembic_config(seeded_chain)  # noqa: SLF001
+        added = {
+            (table, (column,), "users", ("id",))
+            for table in ("collections", "models", "print_jobs", "printers", "tags")
+            for column in ("created_by", "deleted_by", "updated_by")
+        } | {
+            ("users", ("deleted_by",), "users", ("id",)),
+            ("files", ("deleted_by",), "users", ("id",)),
+            ("files", ("external_library_id",), "external_libraries", ("id",)),
+        }
+        before = _foreign_keys(seeded_chain)
+        assert before.isdisjoint(added)
+
+        command.upgrade(cfg, REVISION)
+        assert _foreign_keys(seeded_chain) == before | added
+
+        command.downgrade(cfg, PREVIOUS)
+        assert _foreign_keys(seeded_chain) == before
+
+    def test_preserves_linked_rows_through_both_rebuilds(
+        self, seeded_chain: str
     ) -> None:
-        assert (column,) not in _foreign_keys(seeded_chain, table)
+        cfg = migrate_mod._alembic_config(seeded_chain)  # noqa: SLF001
+        before = _linked_rows(seeded_chain)
+        assert all(before.values())
 
-        command.upgrade(migrate_mod._alembic_config(seeded_chain), REVISION)  # noqa: SLF001
+        command.upgrade(cfg, REVISION)
+        assert _linked_rows(seeded_chain) == before
 
-        assert (column,) in _foreign_keys(seeded_chain, table)
-
-    @pytest.mark.parametrize("table", SEEDED_TABLES)
-    def test_the_rebuild_keeps_every_row(self, seeded_chain: str, table: str) -> None:
-        before = _count(seeded_chain, table)
-
-        command.upgrade(migrate_mod._alembic_config(seeded_chain), REVISION)  # noqa: SLF001
-
-        assert _count(seeded_chain, table) == before
+        command.downgrade(cfg, PREVIOUS)
+        assert _linked_rows(seeded_chain) == before
 
     def test_an_orphaned_audit_reference_is_detached_rather_than_fatal(
         self, seeded_chain: str
@@ -269,27 +284,3 @@ class TestUpgrade:
                         module._assert_safe_to_rebuild()  # noqa: SLF001
         finally:
             engine.dispose()
-
-
-class TestDowngrade:
-    @pytest.mark.parametrize("table", SEEDED_TABLES)
-    def test_the_downgrade_rebuild_keeps_every_row(
-        self, seeded_chain: str, table: str
-    ) -> None:
-        cfg = migrate_mod._alembic_config(seeded_chain)  # noqa: SLF001
-        command.upgrade(cfg, REVISION)
-        before = _count(seeded_chain, table)
-
-        command.downgrade(cfg, PREVIOUS)
-
-        assert _count(seeded_chain, table) == before
-
-    def test_the_downgrade_removes_the_foreign_keys_it_added(
-        self, seeded_chain: str
-    ) -> None:
-        cfg = migrate_mod._alembic_config(seeded_chain)  # noqa: SLF001
-        command.upgrade(cfg, REVISION)
-
-        command.downgrade(cfg, PREVIOUS)
-
-        assert ("created_by",) not in _foreign_keys(seeded_chain, "models")

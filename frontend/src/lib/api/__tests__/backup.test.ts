@@ -154,12 +154,13 @@ describe("listBackups", () => {
 
 describe("listBackupSources", () => {
   it("reads every exact source without collapsing collisions", async () => {
-    respondWith([
+    const sources = [
       { backup_id: "same-id", source_ref: "local-source", canonical: true },
       { backup_id: "same-id", source_ref: "remote-source", canonical: false },
-    ]);
+    ];
+    respondWith(sources);
 
-    await listBackupSources();
+    expect(await listBackupSources()).toEqual(sources);
 
     expectRequest("/api/v1/backups/sources");
   });

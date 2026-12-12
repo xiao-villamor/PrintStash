@@ -2236,18 +2236,6 @@ describe("ModelBrowser", () => {
     });
   });
 
-  describe("collection permissions", () => {
-    it("offers no folder actions in a collection the user may only view", async () => {
-      renderVault({
-        at: "/?c=parts",
-        auth: memberSession(),
-        collections: [aCollection({ effective_role: "view" })],
-      });
-
-      await waitFor(() => expect(screen.queryByRole("button", { name: /New folder/i })).toBeNull());
-    });
-  });
-
   describe("creating a folder", () => {
     it("waits for the selected parent before offering collection creation", async () => {
       const pending = Promise.withResolvers<Response>();

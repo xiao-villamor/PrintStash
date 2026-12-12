@@ -42,6 +42,7 @@ class TestSettledObservation:
                     thumbnail_path=previous_thumbnail,
                 )
                 factories.build_derivative(session, file, DerivativeKind.METADATA)
+                factories.build_derivative(session, file, DerivativeKind.PREVIEWS)
                 factories.build_derivative(
                     session,
                     file,
@@ -81,7 +82,12 @@ class TestSettledObservation:
                 event.remove(Session, "loaded_as_persistent", complete_thumbnail)
 
             assert published
-            assert observed["states"] == {"metadata": "ready", "thumbnail": "ready"}
+            assert "diagnostics" not in observed, observed
+            assert observed["states"] == {
+                "metadata": "ready",
+                "thumbnail": "ready",
+                "previews": "ready",
+            }
             assert observed["thumbnail"] == published_thumbnail
         finally:
             override_session_factory(previous_factory)

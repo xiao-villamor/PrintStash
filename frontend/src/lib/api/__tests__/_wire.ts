@@ -66,8 +66,9 @@ export function lastForm(): FormData {
   return init.body;
 }
 
-/** Assert the last request's path and verb in one line. */
+/** Some cache tests read twice. Each write here represents one user action. */
 export function expectRequest(url: string, method = "GET"): void {
+  if (method !== "GET") expect(fetchMock).toHaveBeenCalledOnce();
   const call = lastCall();
   expect(call.url).toBe(url);
   expect((call.init.method ?? "GET").toUpperCase()).toBe(method);

@@ -181,14 +181,7 @@ describe("translationCoverage", () => {
       ),
     ).toEqual([]);
   });
-  it("has no unwrapped authored JSX copy", () => {
-    expect(
-      sourceFiles("src").flatMap((file) =>
-        unlocalizedCopy(readFileSync(file, "utf8")).map((text) => `${file}: ${text}`),
-      ),
-    ).toEqual([]);
-  });
-  it("has no hardcoded imperative presentation copy", () => {
+  it("has no unlocalized presentation copy", () => {
     expect(
       sourceFiles("src").flatMap((file) =>
         unlocalizedCopy(readFileSync(file, "utf8")).map((text) => `${file}: ${text}`),
