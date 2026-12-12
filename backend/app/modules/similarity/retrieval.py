@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass
+from itertools import permutations
 
 from sqlalchemy import false, true, union
 from sqlalchemy.orm import load_only
@@ -266,23 +268,36 @@ def descriptor_distance(
         and right.view_blob is not None
         and len(left.view_blob) == len(right.view_blob) == 48
     ):
-        # Axis permutations/sign choices preserve opposite-view pairs. DCT is
-        # a retrieval hint; it cannot assert a reflection or exact equivalence.
-        from itertools import permutations, product
-
-        a = np.frombuffer(left.view_blob, np.uint8).reshape(3, 2, 8)
-        b = np.frombuffer(right.view_blob, np.uint8).reshape(3, 2, 8)
-        best = 384
-        for order in permutations(range(3)):
-            for flips in product((False, True), repeat=3):
-                arranged = b[list(order)].copy()
-                for axis, flip in enumerate(flips):
-                    if flip:
-                        arranged[axis] = arranged[axis, ::-1]
-                best = min(best, int(np.unpackbits(a ^ arranged).sum()))
-        distances.append((0.1, best / 384))
+        distances.append((0.1, _view_distance(left.view_blob, right.view_blob)))
     if not distances:
         return None
     return sum(weight * score for weight, score in distances) / sum(
         weight for weight, _ in distances
+    )
+
+
+def _view_distance(left: bytes, right: bytes) -> float:
+    """Minimum Hamming distance over the six axis orders and eight sign choices.
+
+    Each axis has two opposite 64-bit views. Once it is paired with an axis
+    on the other mesh, swapping its views cannot affect the other two pairs.
+    Choose each cheaper orientation once, then match the axes one-to-one.
+    """
+    targets = tuple(struct.iter_unpack("<QQ", right))
+    costs = [
+        [
+            min(
+                (front ^ a).bit_count() + (back ^ b).bit_count(),
+                (front ^ b).bit_count() + (back ^ a).bit_count(),
+            )
+            for a, b in targets
+        ]
+        for front, back in struct.iter_unpack("<QQ", left)
+    ]
+    return (
+        min(
+            costs[0][i] + costs[1][j] + costs[2][k]
+            for i, j, k in permutations(range(3))
+        )
+        / 384
     )

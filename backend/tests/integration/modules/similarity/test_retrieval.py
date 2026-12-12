@@ -238,6 +238,38 @@ class TestRetrieval:
         ).fingerprint_ids == (matching.id,)
 
 
+class TestViewDistance:
+    @pytest.fixture
+    def views(self, make_geometry_fingerprint, make_file, make_model):
+        return make_geometry_fingerprint(
+            make_file(make_model()),
+            state="ready",
+            view_blob=struct.pack("<6Q", 1, 2, 4, 8, 16, 32),
+        )
+
+    def test_matches_flipped_views_after_axis_permutation(self, views, cloud_target):
+        target = cloud_target(None, 0, view_blob=struct.pack("<6Q", 32, 16, 1, 2, 8, 4))
+
+        assert retrieval.descriptor_distance(views, target) == 0
+
+    def test_assigns_each_opposite_pair_only_once(self, views, cloud_target):
+        views.view_blob = bytes(48)
+        target = cloud_target(None, 0, view_blob=bytes(32) + bytes([255]) * 16)
+
+        assert retrieval.descriptor_distance(views, target) == pytest.approx(1 / 3)
+
+    def test_preserves_each_mismatched_bit(self, views, cloud_target):
+        target = cloud_target(None, 0, view_blob=struct.pack("<6Q", 33, 16, 1, 2, 8, 4))
+
+        assert retrieval.descriptor_distance(views, target) == pytest.approx(1 / 384)
+
+    @pytest.mark.parametrize("blob", [None, bytes(47)], ids=["absent", "truncated"])
+    def test_ignores_unavailable_views(self, views, cloud_target, blob):
+        target = cloud_target(None, 0, view_blob=blob)
+
+        assert retrieval.descriptor_distance(views, target) is None
+
+
 class TestSingleBodyComponents:
     """A single-body file's Component 1 repeats its whole row."""
 
