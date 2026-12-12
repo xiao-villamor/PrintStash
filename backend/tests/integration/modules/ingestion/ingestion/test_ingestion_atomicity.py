@@ -63,6 +63,8 @@ from tests.factories import (
     build_model,
     build_user,
 )
+from tests.factories.library_scale import build_library_at_scale
+from tests.fakes.sqlite_work import sqlite_work
 
 
 @pytest.fixture
@@ -184,28 +186,24 @@ class TestPersistArtifact:
         assert Path(file_row.path).read_bytes() == b"solid bracket\nendsolid\n"
 
     def test_concurrent_same_hash_upload_dedups_instead_of_crashing(
-        self, db_session: Session, monkeypatch: pytest.MonkeyPatch
+        self, db_session: Session
     ) -> None:
         """Model.hash is UNIQUE. Two uploads of the same bytes race between the
         lookup and the insert; the loser must dedup onto the winner's model, not
         500 with an IntegrityError."""
-        from app.db.session import get_session_factory
-        from app.modules.storage import storage as storage_mod
-
         dedup_hash = "c" * 64
-        real_ensure = storage_mod.ensure_unique_slug
 
-        def _insert_the_winner(base_slug, exists, **options):
+        def resolve_home() -> None:
             # Runs after resolve_or_create_model's SELECT found nothing and before
             # its INSERT lands — exactly the window the race lives in.
             with get_session_factory().session() as other:
                 build_model(other, name="Winner", slug="winner", hash=dedup_hash)
-            return real_ensure(base_slug, exists, **options)
-
-        monkeypatch.setattr(ingestion.storage, "ensure_unique_slug", _insert_the_winner)
 
         model, created = ingestion.resolve_or_create_model(
-            db_session, dedup_hash=dedup_hash, model_name="Loser"
+            db_session,
+            dedup_hash=dedup_hash,
+            model_name="Loser",
+            collection=resolve_home,
         )
 
         assert created is False
@@ -371,6 +369,44 @@ class TestModelSlugs:
             build_model(db_session, name="Base", slug=slug)
 
         assert ingestion.unique_model_slug(db_session, "Base") == "base-3"
+
+    @pytest.mark.parametrize(
+        ("name", "expected"), [("Scale Model", "scale-model"), ("Base", "base-3")]
+    )
+    def test_slug_lookup_does_not_scan_unrelated_names(
+        self, db_session, make_model, name, expected
+    ) -> None:
+        make_model(slug="base")
+        make_model(slug="base-2")
+        make_model(slug="base-4")
+        build_library_at_scale(db_session, collections=8, models=1_000)
+
+        with sqlite_work(db_session) as work:
+            assert ingestion.unique_model_slug(db_session, name) == expected
+
+        assert work.instructions < 1_000
+
+    def test_a_trashed_model_still_reserves_its_slug(
+        self, db_session, make_model
+    ) -> None:
+        make_model(slug="base", trashed=True)
+
+        assert ingestion.unique_model_slug(db_session, "Base") == "base-2"
+
+    def test_shortens_a_long_slug_again_at_the_first_two_digit_suffix(
+        self, db_session, make_model
+    ) -> None:
+        name = "n" * 255
+        digest = hashlib.sha256(name.encode()).hexdigest()[:8]
+        make_model(slug=name)
+        for number in range(2, 10):
+            make_model(slug=f"{'n' * 244}-{digest}-{number}")
+
+        with StatementLog().recording() as log:
+            slug = ingestion.unique_model_slug(db_session, name)
+
+        assert slug == f"{'n' * 243}-{digest}-10"
+        assert log.count <= 2
 
     def test_ignores_a_longer_slug_that_shares_the_prefix(
         self, db_session: Session
