@@ -17,6 +17,7 @@ import asyncio
 from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
@@ -26,6 +27,11 @@ from app.db.models import (
 )
 from app.modules.printing.printer_jobs import TransferReceipt
 from tests.factories import build_file, build_model, build_printer
+
+
+@pytest.fixture(autouse=True)
+def _use_threaded_db(threaded_hub_db: None) -> None:
+    """Printer creation starts real polling before the request session closes."""
 
 
 class TestBambuPrinter:
@@ -490,7 +496,7 @@ class TestOctoPrintPrinter:
 
 class TestElegooCentauriPrinter:
     def test_create_original_carbon_without_access_code(
-        self, client: TestClient, auth_headers
+        self, client: TestClient, auth_headers, db_session: Session
     ):
         resp = client.post(
             "/api/v1/printers",
@@ -509,6 +515,9 @@ class TestElegooCentauriPrinter:
         assert body["provider_variant"] == "elegoo_centauri_carbon"
         assert body["elegoo_centauri_host"] == "192.168.1.50"
         assert body["elegoo_centauri_mainboard_id"] == "mainboard-123"
+        saved = db_session.get_one(Printer, body["id"])
+        assert saved.elegoo_centauri_mainboard_id == "mainboard-123"
+        assert not saved.elegoo_centauri_access_code
         assert body["capabilities"]["can_live_status"] is True
         assert body["capabilities"]["can_upload"] is True
 
