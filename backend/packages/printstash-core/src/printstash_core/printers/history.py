@@ -73,6 +73,17 @@ def _finite_or_none(value: float | None, name: str) -> None:
 
 
 @dataclass(frozen=True)
+class RunEnergyField:
+    """An auxiliary energy reading with its original meaning and unit."""
+
+    provider: str
+    name: str
+    unit: str
+    energy_kwh: float
+    per_job: bool
+
+
+@dataclass(frozen=True)
 class ProviderRun:
     """One finished run from a printer's history.
 
@@ -99,6 +110,7 @@ class ProviderRun:
     energy_kwh: float | None = None
     # The spools each inventory provider tracked, at most one entry each.
     spools: tuple[RunSpools, ...] = ()
+    energy_fields: tuple[RunEnergyField, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.filename.strip():
