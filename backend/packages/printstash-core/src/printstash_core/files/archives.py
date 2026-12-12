@@ -15,6 +15,10 @@ from typing import BinaryIO, cast
 
 from .storage import StreamDigest, stream_to_path
 
+# The review only counts and checks bytes. ZipExtFile can hold compressed,
+# inflated and unconsumed data for each read at the same time.
+_REVIEW_BLOCK_BYTES = 256 * 1024
+
 
 class ArchivePolicyError(ValueError):
     """A stable archive validation failure suitable for adapter translation."""
@@ -165,7 +169,7 @@ def verify_archive_contents(
             for index, entry in enumerate(importable, start=1):
                 size = 0
                 with archive.open(entry.name) as source:
-                    while chunk := source.read(1024 * 1024):
+                    while chunk := source.read(_REVIEW_BLOCK_BYTES):
                         on_chunk()
                         size += len(chunk)
                         if size > max_entry_bytes or size > entry.size_bytes:
