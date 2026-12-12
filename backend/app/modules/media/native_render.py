@@ -289,7 +289,9 @@ def weld_ids(vertices: NDArray[np.float32], step: float) -> NDArray[np.int64] | 
         or step <= 0
     ):
         return None
-    ids = weld(vertices, step)
+    # A variable-length packet header can leave a contiguous view at an
+    # unaligned offset. PyO3 needs aligned floats even for read-only access.
+    ids = weld(np.require(vertices, requirements=["ALIGNED"]), step)
     return None if ids is None else np.frombuffer(ids, dtype=np.int64)
 
 
@@ -307,7 +309,7 @@ def face_frame(
         or not 1 <= len(points) <= 64_000
     ):
         return face_frame_reference(points)
-    normals, cosines = frame(points)
+    normals, cosines = frame(np.require(points, requirements=["ALIGNED"]))
     return (
         np.frombuffer(normals, dtype=np.float32).reshape(len(points), 3),
         np.frombuffer(cosines, dtype=np.float64).reshape(len(points), 3),

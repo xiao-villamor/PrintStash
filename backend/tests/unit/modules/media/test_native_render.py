@@ -274,6 +274,25 @@ class TestShaderRecognition:
 
 @pytest.mark.usefixtures("with_native_extension")
 class TestNativeKernels:
+    def test_welds_unaligned_packet_vertices(self) -> None:
+        vertices = np.array([[2, 0, 0], [1, 0, 0], [2, 0, 0]], dtype=np.float32)
+        packet = b"\0" + vertices.tobytes()
+        positions = np.frombuffer(packet, dtype=np.float32, offset=1).reshape(-1, 3)
+
+        result = native_render.weld_ids(positions, 1.0)
+
+        np.testing.assert_array_equal(result, [1, 0, 1])
+
+    def test_unaligned_face_coordinates_preserve_the_reference_frame(self) -> None:
+        triangle = np.eye(3, dtype=np.float32)
+        packet = b"\0" + triangle.tobytes()
+        points = np.frombuffer(packet, dtype=np.float32, offset=1).reshape(1, 3, 3)
+
+        actual = native_render.face_frame(points)
+
+        for result, expected in zip(actual, face_frame_reference(points), strict=True):
+            assert result.tobytes() == expected.tobytes()
+
     def test_studio_position_ids_match_the_sorted_numpy_groups(
         self, monkeypatch
     ) -> None:
