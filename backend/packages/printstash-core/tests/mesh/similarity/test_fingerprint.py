@@ -22,6 +22,7 @@ from printstash_core.mesh.similarity import (
     GeometryError,
     fingerprint_mesh,
 )
+from printstash_core.mesh.similarity.fingerprint import canonical_geometry_keys
 
 from ...paths import FIXTURES_DIR
 
@@ -61,6 +62,21 @@ class TestFingerprintMesh:
             "21e9a62e1840b8b48598c4ed740231143bac84e9f47c928f2417e60cb26e6020",
         )
         assert result.d2.seed == 7554692190584237869
+
+    def test_preserves_tied_corners_across_hash_blocks(self):
+        # Distinct vertices 1 and 0 occupy the same cell in both grids. The
+        # canonical sample keeps their input order, including the final row.
+        vertices = np.array(
+            [[0.200011] * 3, [0.200012] * 3, [-0.4, 0.0, 0.1]], dtype=np.float64
+        )
+        faces = np.tile([1, 0, 2], (16_385, 1))
+
+        keys, triangles, _ = canonical_geometry_keys(vertices, faces, 1.0)
+
+        assert keys.normalized[0] == (
+            "8219d3f7b878d9a1fd7cb254d98074fe4766ec3770dde1ea5365e7d4a46cde64"
+        )
+        np.testing.assert_array_equal(triangles, vertices[faces] * [-1, -1, 1])
 
     def test_reports_physical_surface_metrics(self, tetra):
         # Analytic cross products of the edge vectors give these four areas.

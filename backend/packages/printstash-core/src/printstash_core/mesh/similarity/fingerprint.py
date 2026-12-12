@@ -302,6 +302,7 @@ def _fingerprint(vertices: NDArray[Any], faces: NDArray[Any]) -> MeshAnalysis:
         )
 
     seed = int.from_bytes(hashlib.sha256(seed_data).digest()[:8], "little")
+    del seed_data, oriented
     d2 = _d2(sample_tri, seed, diagonal)
     metrics = measure_triangles(verts, tris, area, diagonal, eigenvalues)
     fingerprint = MeshFingerprint(
@@ -332,7 +333,6 @@ def measure_triangles(
     """
     import numpy as np
 
-    tri = verts[tris]
     edges = tris[:, ((0, 1), (1, 2), (2, 0))].reshape((-1, 2))
     unique_edges, inverse = _unique_rows(np.sort(edges, axis=1))
     counts = np.bincount(inverse)
@@ -350,6 +350,7 @@ def measure_triangles(
     elif not winding_consistent:
         volume_reason = "inconsistent_winding"
     else:
+        tri = verts[tris]
         estimate = abs(
             float(
                 np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum()
@@ -377,6 +378,31 @@ def measure_triangles(
     )
 
 
+def _grid_keys(quantized: IntArray) -> IntArray:
+    """Map quantized positions to exact lexicographic keys.
+
+    The normalized mesh has a unit diagonal. Each axis therefore spans at most
+    10,001 grid steps including rounding. With a larger radix, signed x/y/z
+    keys sort exactly like the triples and preserve ties without welding again.
+    """
+    radix = int(1 / _GRID_RELATIVE) + 2
+    x, y, z = quantized.T
+    return (x * radix + y) * radix + z
+
+
+def _ordered_faces(ids: IntArray, faces: IntArray, *, insensitive: bool) -> IntArray:
+    """Order by grid cells but keep the exact vertex indices for sampling."""
+    import numpy as np
+
+    if insensitive:
+        corners = np.argsort(ids, axis=1, kind="stable")
+    else:
+        corners = (ids.argmin(axis=1)[:, None] + np.arange(3)) % 3
+    ordered = np.take_along_axis(ids, corners, axis=1)
+    order = np.lexsort(ordered.T[::-1])
+    return np.take_along_axis(faces, corners, axis=1)[order]
+
+
 def canonical_geometry_keys(
     vertices: FloatArray, faces: IntArray, diagonal: float
 ) -> tuple[CanonicalKeys, FloatArray, bytes]:
@@ -393,36 +419,31 @@ def canonical_geometry_keys(
     for signs in ((1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1)):
         oriented = vertices * signs
         for offset in (0.0, 0.5):
-            quantized = np.floor(oriented / _GRID_RELATIVE + offset).astype(np.int64)
-            # Winding changes corner ordering, never the welded positions. Reuse
-            # that sort for both keys instead of sorting all vertices twice.
-            positions, ids = _unique_rows(quantized)
-            face_ids = ids[faces]
+            quantized = np.floor(oriented / _GRID_RELATIVE + offset).astype("<i8")
+            ids = _grid_keys(quantized)[faces]
             for insensitive in (False, True):
-                if insensitive:
-                    corners = np.argsort(face_ids, axis=1, kind="stable")
-                else:
-                    corners = (face_ids.argmin(axis=1)[:, None] + np.arange(3)) % 3
-                ordered = np.take_along_axis(face_ids, corners, axis=1)
-                order = np.lexsort(ordered.T[::-1])
-                data = positions[ordered[order]].astype("<i8").tobytes()
+                ordered = _ordered_faces(ids, faces, insensitive=insensitive)
                 slot = 2 * int(insensitive) + int(offset != 0)
                 prefix = f"{ALGORITHM_VERSION}:{slot}:".encode("ascii")
                 normalized_hash = hashlib.sha256(prefix)
-                normalized_hash.update(data)
-                normalized[slot].append(normalized_hash.hexdigest())
                 physical_hash = hashlib.sha256(prefix + scale + b":")
-                physical_hash.update(data)
+                # Only the base unoriented slot needs a bytewise comparison
+                # for D2. Stream all other rows in bounded, contiguous chunks.
+                if insensitive and offset == 0:
+                    data = quantized[ordered].tobytes()
+                    normalized_hash.update(data)
+                    physical_hash.update(data)
+                    if sample_data is None or data < sample_data:
+                        sample_data = data
+                        sample_tri = oriented[ordered]
+                    del data
+                else:
+                    for start in range(0, len(ordered), 16_384):
+                        block = quantized[ordered[start : start + 16_384]]
+                        normalized_hash.update(block)
+                        physical_hash.update(block)
+                normalized[slot].append(normalized_hash.hexdigest())
                 physical[slot].append(physical_hash.hexdigest())
-                if (
-                    insensitive
-                    and offset == 0
-                    and (sample_data is None or data < sample_data)
-                ):
-                    sample_data = data
-                    sample_tri = np.take_along_axis(
-                        oriented[faces], corners[:, :, None], axis=1
-                    )[order]
     assert sample_data is not None and sample_tri is not None
     return (
         CanonicalKeys(
@@ -434,30 +455,19 @@ def canonical_geometry_keys(
 
 
 def canonical_sample_triangles(vertices: FloatArray, faces: IntArray) -> FloatArray:
-    """The canonical view frame without computing 32 unused retrieval hashes.
-
-    Use exactly the same unoriented base-grid ordering as canonical_geometry_keys.
-    Keep only the best candidate's arrays, so four orientation hypotheses do not
-    retain four full copies of a dense mesh.
-    """
+    """Choose the canonical view frame without computing the retrieval hashes."""
     import numpy as np
 
     chosen: bytes | None = None
     triangles: FloatArray | None = None
     for signs in ((1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1)):
         oriented = vertices * signs
-        quantized = np.floor(oriented / _GRID_RELATIVE).astype(np.int64)
-        positions, ids = _unique_rows(quantized)
-        face_ids = ids[faces]
-        corners = np.argsort(face_ids, axis=1, kind="stable")
-        ordered = np.take_along_axis(face_ids, corners, axis=1)
-        order = np.lexsort(ordered.T[::-1])
-        data = positions[ordered[order]].astype("<i8").tobytes()
+        quantized = np.floor(oriented / _GRID_RELATIVE).astype("<i8")
+        ordered = _ordered_faces(_grid_keys(quantized)[faces], faces, insensitive=True)
+        data = quantized[ordered].tobytes()
         if chosen is None or data < chosen:
             chosen = data
-            triangles = np.take_along_axis(
-                oriented[faces], corners[:, :, None], axis=1
-            )[order]
+            triangles = oriented[ordered]
     assert triangles is not None
     return triangles
 
