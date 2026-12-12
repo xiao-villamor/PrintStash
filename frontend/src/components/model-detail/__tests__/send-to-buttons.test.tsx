@@ -637,6 +637,66 @@ describe("SendToQueue", () => {
     );
   });
 
+  it.each(["send", "queue", "batch"] as const)(
+    "holds the %s write when picker stock fails during compatibility",
+    async (mode) => {
+      const choice = aSpool({
+        selection_target: `spoolman-target-e${"a".repeat(32)}-v2`,
+      });
+      const pending =
+        Promise.withResolvers<Awaited<ReturnType<SendToCommands["checkFleetCompatibility"]>>>();
+      checkFleetCompatibility.mockReturnValueOnce(pending.promise);
+      sendToPrinter.mockResolvedValue(queuedJob);
+      const { client } = renderPanel({
+        open: true,
+        initialDeliveryMode: mode === "send" ? "send" : "queue",
+        spools: [choice],
+      });
+      if (mode !== "send")
+        await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
+      if (mode === "batch")
+        await userEvent.click(screen.getByRole("button", { name: "More copies" }));
+      await pickSpool(/PLA Red/);
+      const submit = screen.getByRole("button", {
+        name: mode === "send" ? "Send to printer" : "Add to queue",
+      });
+      await userEvent.click(submit);
+      expect(checkFleetCompatibility).toHaveBeenCalledOnce();
+
+      vi.stubGlobal("fetch", () => Promise.resolve(new Response("{}", { status: 503 })));
+      try {
+        await act(async () => client.refetchQueries({ queryKey: queryKeys.spools }));
+        await act(async () =>
+          pending.resolve({
+            file_id: 42,
+            requirements: [],
+            nozzle_diameter_mm: null,
+            printers: [],
+          }),
+        );
+        expect(sendToPrinter).not.toHaveBeenCalled();
+        expect(enqueueFleetJob).not.toHaveBeenCalled();
+        expect(createFleetBatch).not.toHaveBeenCalled();
+        expect(screen.getByRole("dialog")).toBeVisible();
+
+        act(() => client.setQueryData(queryKeys.spools, [choice]));
+        await waitFor(() => expect(submit).toBeEnabled());
+        expect(screen.queryByText(/The selected spools need to be checked again/)).toBeNull();
+        await userEvent.click(submit);
+        const command =
+          mode === "send" ? sendToPrinter : mode === "queue" ? enqueueFleetJob : createFleetBatch;
+        await waitFor(() =>
+          expect(command.mock.lastCall?.at(-1)).toMatchObject({
+            spool_id: choice.id,
+            spool_selection_target: choice.selection_target,
+          }),
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("omits a spool selection from an automatically routed batch", async () => {
     const target = `spoolman-target-e${"a".repeat(32)}-v2`;
     renderPanel({

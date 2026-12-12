@@ -18,6 +18,7 @@ from app.db.models import (
     MaterialSource,
     Printer,
     PrinterPermission,
+    PrinterProvider,
     PrinterRole,
     PrinterStatus,
 )
@@ -321,8 +322,9 @@ class TestReplaceManualMaterialState:
         assert by_key["second"]["material_type"] == "ABS"
 
     def test_rejects_a_manual_save_after_provider_material_changes(
-        self, client: TestClient, auth_headers, printer: Printer, monkeypatch
+        self, client: TestClient, auth_headers, db_session: Session, monkeypatch
     ) -> None:
+        printer = build_printer(db_session, provider=PrinterProvider.BAMBU_LAN)
         url = f"/api/v1/printers/{printer.id}/material-state/manual"
         initial = (
             client.put(
@@ -357,6 +359,7 @@ class TestReplaceManualMaterialState:
         state = _state(client, printer, auth_headers)
         by_key = {slot["slot_key"]: slot for slot in state["slots"]}
         assert by_key["feed"] == initial["slots"][0]
+        assert by_key["tracked"]["source"] == "bambu_ams"
         assert by_key["tracked"]["material_type"] == "PETG"
 
     def test_saves_a_current_tracked_selection(

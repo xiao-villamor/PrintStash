@@ -894,7 +894,7 @@ describe("DropdownMenu", () => {
 });
 
 describe("DropdownMenu portals", () => {
-  function Picker() {
+  function Picker({ roving = false }: { roving?: boolean }) {
     const [open, setOpen] = useState(true);
     const [chosen, setChosen] = useState(false);
     return (
@@ -911,7 +911,7 @@ describe("DropdownMenu portals", () => {
           }
         >
           <input aria-label="Find choice" />
-          <button onClick={() => setChosen(true)}>
+          <button tabIndex={roving ? -1 : undefined} onClick={() => setChosen(true)}>
             {chosen ? "Selected choice" : "Select choice"}
           </button>
         </DropdownMenu>
@@ -1011,6 +1011,19 @@ describe("DropdownMenu portals", () => {
     const user = userEvent.setup();
     render(<Picker />);
     screen.getByRole("button", { name: "Select choice" }).focus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Following control" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Choose" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+
+  it("tabs past roving choices after the last portaled input", async () => {
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    render(<Picker roving />);
+    screen.getByRole("textbox", { name: "Find choice" }).focus();
     await user.tab();
     expect(screen.getByRole("button", { name: "Following control" })).toHaveFocus();
     expect(screen.getByRole("button", { name: "Choose" })).toHaveAttribute(

@@ -1,9 +1,9 @@
 /**
  * The spool plan an operator confirms when queueing a print.
  *
- * Rows come from the G-code's declared tools: one row per tool, or a single
- * whole-print row when the revision declares at most one. A repeat starts
- * from the previous attempt's plan. Only a matching inventory target proves
+ * Rows come from the G-code's declared tools. A repeat uses the same
+ * whole-print or per-tool plan as the verified previous attempt.
+ * Only a matching inventory target proves
  * that a prior selection can carry over. Spool IDs alone are history hints.
  */
 import { uiText } from "@/lib/locale";
@@ -82,9 +82,13 @@ export function spoolPlanTarget(
 }
 
 /** The plan rows a revision's declared tools call for. */
-export function planRows(requirements: CompatibilityRead["requirements"]): SpoolPlanRow[] {
-  if (requirements.length <= 1) {
-    const [only] = requirements;
+export function planRows(
+  requirements: CompatibilityRead["requirements"],
+  verifiedPlan?: readonly PlannedSpoolRead[],
+): SpoolPlanRow[] {
+  const previousTool = verifiedPlan?.[0]?.tool_index;
+  if (previousTool === null || (previousTool === undefined && requirements.length <= 1)) {
+    const only = requirements.length === 1 ? requirements[0] : undefined;
     return [
       {
         toolIndex: null,

@@ -31,7 +31,7 @@ import {
   enqueueFleetJob,
   sendToPrinter,
 } from "@/lib/api";
-import { usePrinters, useSpoolmanStatus, useSpools } from "@/lib/queries";
+import { currentPickerStock, usePrinters, useSpoolmanStatus, useSpools } from "@/lib/queries";
 import { formatGrams } from "@/lib/format";
 import { displayModelName } from "@/lib/display-name";
 import { createTask, updateTask } from "@/lib/task-center";
@@ -409,6 +409,7 @@ export function SendToButtons({
   async function deliver(allowMismatch: boolean) {
     const session = getSessionVersion();
     if (!selectedFile || !plateReady || (deliveryMode === "queue" && !validQuantity)) return;
+    const choice = usesSpoolChoice ? spoolChoice : null;
     const targetPrinterIds =
       deliveryMode === "send"
         ? selectedPrinters.map((printer) => printer.id)
@@ -436,6 +437,12 @@ export function SendToButtons({
         return;
       }
     }
+    if (choice) {
+      const stock = currentPickerStock(commandClient);
+      // The picker already explains why this draft is blocked. Its warning
+      // follows the next successful read, unlike a sticky send error.
+      if (!stock || !currentSpool(choice, stock)) return;
+    }
     if (deliveryMode === "queue") {
       if (missingGroup || (routingStrategy === "manual" && !queuePrinter)) return;
       setSending(true);
@@ -446,13 +453,11 @@ export function SendToButtons({
           plate_index: sliced ? plateIndex : undefined,
           strategy: routingStrategy,
           printer_id: routingStrategy === "manual" ? queuePrinter?.id : undefined,
-          ...(usesSpoolChoice && spoolChoice
-            ? spoolChoice
-            : {
-                spool_id: null,
-                spool_name: null,
-                spool_filament_id: null,
-              }),
+          ...(choice ?? {
+            spool_id: null,
+            spool_name: null,
+            spool_filament_id: null,
+          }),
           feed_assignment:
             queuePrinter && feeds.assignments[queuePrinter.id]?.length
               ? feeds.assignments[queuePrinter.id]
@@ -475,7 +480,7 @@ export function SendToButtons({
         );
       } catch (e: any) {
         if (session !== getSessionVersion()) return;
-        if (isSpoolSelectionTargetChanged(e)) rejectSpoolTarget(spoolChoice);
+        if (isSpoolSelectionTargetChanged(e)) rejectSpoolTarget(choice);
         else setError(userMessage(e));
       } finally {
         if (session === getSessionVersion()) setSending(false);
@@ -514,7 +519,7 @@ export function SendToButtons({
             feed_assignment: feeds.assignments[printer.id]?.length
               ? feeds.assignments[printer.id]
               : undefined,
-            ...(spoolChoice ?? { spool_id: null, spool_name: null, spool_filament_id: null }),
+            ...(choice ?? { spool_id: null, spool_name: null, spool_filament_id: null }),
             compatibility_policy: allowMismatch ? "allow_mismatch" : "safe",
           });
           requireSessionVersion(session);
@@ -550,7 +555,7 @@ export function SendToButtons({
           isSpoolSelectionTargetChanged(result.reason),
         );
         if (staleRecipients.length) {
-          rejectSpoolTarget(spoolChoice);
+          rejectSpoolTarget(choice);
           // A stale admission refused before dispatch. Preserve only those
           // destinations for retry, never a success or an ambiguous delivery.
           setSelectedPrinterIds(staleRecipients.map(({ printer }) => printer.id));

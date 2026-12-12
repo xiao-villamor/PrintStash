@@ -42,10 +42,10 @@ class TestSpoolmanClient:
         rows = [
             {"id": 1, "archived": False, "filament": {"id": 1}, "used_weight": 0.0},
             {
-                "id": 2**53 - 1,
+                "id": 2**31 - 1,
                 "archived": False,
                 "filament": {
-                    "id": 3,
+                    "id": 2**31 - 1,
                     "name": "Azul profundo",
                     "color_hex": "294FAA",
                     "vendor": {"name": "Estuario", "extra": {}},
@@ -97,6 +97,10 @@ class TestSpoolmanClient:
             pytest.param([{"id": 1}, {"id": 0}], id="zero-id"),
             pytest.param([{"id": 1}, {"id": -1}], id="negative-id"),
             pytest.param([{"id": 1}, {"id": 2**53}], id="unsafe-js-id"),
+            pytest.param([{"id": 1}, {"id": 2**31}], id="oversized-spool-id"),
+            pytest.param(
+                [{"id": 7, "filament": {"id": 2**31}}], id="oversized-filament-id"
+            ),
             pytest.param([{"id": 1}, {"id": 1}], id="duplicate-id"),
             pytest.param(
                 [{"id": 1}, {"id": 2, "archived": "false"}], id="invalid-archive"

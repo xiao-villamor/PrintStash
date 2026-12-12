@@ -1,11 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { useId, useState } from "react";
-import { MoonrakerSpoolReference } from "@/components/moonraker-spool-reference";
+import {
+  MoonrakerSpoolReference,
+  SlotObservationTime,
+} from "@/components/printer-material-observation";
 import { Button } from "@/components/ui/button";
 import { printerMaterialsOptions } from "@/features/printers/materials";
 import { spoolIdentityLabel } from "@/features/printers/spool-display";
-import { parseApiInstant } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import type { MaterialSlotRead } from "@/types";
@@ -37,7 +39,7 @@ function recordedSpool(slot: MaterialSlotRead): string | null {
 
 /** Observations about this printer carry no proof of the current inventory identity. */
 export function PrinterRecordedSlots({ printerId }: { printerId: number }) {
-  const locale = useUiLocale();
+  useUiLocale();
   const sectionId = useId();
   const [expanded, setExpanded] = useState(false);
   const state = useQuery(printerMaterialsOptions(printerId));
@@ -71,7 +73,6 @@ export function PrinterRecordedSlots({ printerId }: { printerId: number }) {
                 <MoonrakerSpoolReference slot={slot} />
               </li>
             );
-          const observedAt = parseApiInstant(slot.observed_at);
           return (
             <li key={key} className="wrap-anywhere">
               <p className="font-medium text-foreground">{slot.label}</p>
@@ -80,13 +81,7 @@ export function PrinterRecordedSlots({ printerId }: { printerId: number }) {
                   .filter(Boolean)
                   .join(" · ")}
                 {" · "}
-                {observedAt ? (
-                  <time dateTime={observedAt.toISOString()}>
-                    {observedAt.toLocaleString(locale)}
-                  </time>
-                ) : (
-                  uiText("materials.slotObservationUnknown")
-                )}
+                <SlotObservationTime value={slot.observed_at} />
               </p>
             </li>
           );

@@ -1,4 +1,3 @@
-import { spoolmanStatusOptions } from "./queries/settings-spoolman";
 import { multipartDetailOptions } from "@/features/library/multipart";
 import { vaultConfigOptions } from "@/lib/queries/settings-config";
 import { filamentProfilesOptions, printerProfilesOptions } from "@/lib/queries/profiles";
@@ -12,7 +11,7 @@ import {
   restoreOutliner,
 } from "@/lib/api/outliner";
 import type { OutlinerParams, OutlinerRestoreParams, OutlinerRestoreRead } from "@/types/outliner";
-import { createContext, useContext, useMemo } from "react";
+import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 import {
   infiniteQueryOptions,
   keepPreviousData,
@@ -51,7 +50,7 @@ import {
   type StatsPeriod,
 } from "@/lib/api";
 import { queryKeys } from "@/lib/query-client";
-import { parseApiError } from "@/lib/errors";
+import { ApiError, parseApiError } from "@/lib/errors";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import type { EditingBase } from "@/types/editing";
 import type {
@@ -68,6 +67,7 @@ import type {
   OutlinerModelRead,
   PrintJobRead,
   SpoolRead,
+  SpoolmanStatus,
   TagRead,
   VaultStatsRead,
 } from "@/types";
@@ -440,6 +440,30 @@ export function useSpoolmanStatus(options?: { enabled?: boolean }) {
 // Query write also replaces the state an in-flight read reverts to on cancel.
 type PickerStock = SpoolRead[] | { kind: "unavailable"; error: Error };
 const prepareStock = { queryKey: queryKeys.spools, exact: true } as const;
+export const SPOOL_STOCK_MAX_AGE_MS = 5 * 60_000;
+const expiredPickerStock = new ApiError(0, "materials.stale", "");
+
+function pickerStockExpiresAt(updatedAt: number) {
+  return updatedAt + SPOOL_STOCK_MAX_AGE_MS;
+}
+
+function pickerStockHasExpired(deadline: number) {
+  return Date.now() >= deadline;
+}
+
+/** Read the eligible stock from the current session cache without starting a request. */
+export function currentPickerStock(client: QueryClient): readonly SpoolRead[] | undefined {
+  const settings = client.getQueryState<SpoolmanStatus>(queryKeys.spoolmanStatus);
+  if (!settings?.data?.enabled || stockRefusal(settings.error)) return undefined;
+  const stock = client.getQueryState<PickerStock>(queryKeys.spools);
+  if (
+    stock?.status === "success" &&
+    Array.isArray(stock.data) &&
+    !pickerStockHasExpired(pickerStockExpiresAt(stock.dataUpdatedAt))
+  )
+    return stock.data;
+  return undefined;
+}
 
 function capturePickerRead(client: QueryClient) {
   const query = client.getQueryCache().find<PickerStock>(prepareStock);
@@ -467,13 +491,13 @@ function withholdPickerStock(
     client.setQueryData<PickerStock>(queryKeys.spools, () => ({ kind: "unavailable", error }));
 }
 
-function clearPrepareStock(client: QueryClient) {
+function clearPrepareStock(client: QueryClient, keepInactive = false) {
   const cache = client.getQueryCache();
   const stock = cache.find(prepareStock);
   if (!stock) return;
-  // Drop an unobserved entry outright. Reset an observed entry in place so
-  // its observers lose old data without fetching while disabled.
-  if (stock.getObserversCount() === 0) cache.remove(stock);
+  // Reset observed entries in place so they lose old data without fetching
+  // while disabled. A settings save keeps inactive entries for invalidation.
+  if (!keepInactive && stock.getObserversCount() === 0) cache.remove(stock);
   else stock.reset();
 }
 
@@ -490,27 +514,41 @@ function useSpoolmanSettings(enabled: boolean, materialsSession?: number) {
   const api = useQueryApi();
   const client = useQueryClient();
   return useQuery({
-    ...spoolmanStatusOptions(async ({ signal } = {}) => {
+    ...spoolmanStatusOptions(client, api.getSpoolmanStatus, materialsSession),
+    enabled,
+    ...(materialsSession !== undefined && { refetchOnMount: "always" as const }),
+  });
+}
+
+export function spoolmanStatusOptions(
+  client: QueryClient,
+  read = getSpoolmanStatus,
+  materialsSession?: number,
+) {
+  return queryOptions({
+    queryKey: queryKeys.spoolmanStatus,
+    retry: false,
+    queryFn: async ({ signal }) => {
       const session = materialsSession ?? getSessionVersion();
       requireSessionVersion(session);
-      const previous = client.getQueryState<Awaited<ReturnType<typeof api.getSpoolmanStatus>>>(
-        queryKeys.spoolmanStatus,
-      );
+      const previous = client.getQueryState<SpoolmanStatus>(queryKeys.spoolmanStatus);
       const earlier = capturePickerRead(client);
       try {
-        const current = await api.getSpoolmanStatus({ signal });
-        signal?.throwIfAborted();
+        const current = await read({ signal });
+        signal.throwIfAborted();
         requireSessionVersion(session);
-        if (
-          materialsSession !== undefined &&
-          (!current.enabled ||
-            !current.base_url ||
-            (previous?.data && !sameSpoolmanSettings(current, previous.data)))
-        )
+        const configured = current.enabled && Boolean(current.base_url);
+        const changed = previous?.data && !sameSpoolmanSettings(current, previous.data);
+        if (!configured || changed) {
           clearPrepareStock(client);
+          // The ordinary list is unconditional. Replace it once for active
+          // pickers after confirming the change. Materials confirms its own list.
+          if (configured && materialsSession === undefined)
+            void client.refetchQueries({ ...prepareStock, type: "active" });
+        }
         return current;
       } catch (error) {
-        signal?.throwIfAborted();
+        signal.throwIfAborted();
         requireSessionVersion(session);
         const failure = parseApiError(error);
         if (stockRefusal(failure)) {
@@ -522,9 +560,24 @@ function useSpoolmanSettings(enabled: boolean, materialsSession?: number) {
         }
         throw error;
       }
-    }),
-    enabled,
-    ...(materialsSession !== undefined && { refetchOnMount: "always" as const }),
+    },
+  });
+}
+
+export function publishSpoolmanSettingsReceipt(client: QueryClient, row: SpoolmanStatus) {
+  const previous = client.getQueryData<SpoolmanStatus>(queryKeys.spoolmanStatus);
+  const publish =
+    previous && previous.edit_epoch === row.edit_epoch && previous.edit_version <= row.edit_version;
+  const configured = row.enabled && Boolean(row.base_url);
+  if (publish) {
+    if (!configured || !sameSpoolmanSettings(row, previous)) clearPrepareStock(client, true);
+    client.setQueryData(queryKeys.spoolmanStatus, row);
+  }
+  // Keep the ordinary list invalidation for inactive pickers. Materials
+  // follows the published revision through its own conditional query key.
+  void client.invalidateQueries({
+    ...prepareStock,
+    refetchType: publish && !configured ? "none" : "active",
   });
 }
 
@@ -532,6 +585,7 @@ function useSpoolmanSettings(enabled: boolean, materialsSession?: number) {
 export function useSpools(options?: { enabled?: boolean }) {
   const api = useQueryApi();
   const client = useQueryClient();
+  const enabled = options?.enabled ?? true;
   const result = useQuery<PickerStock>({
     queryKey: queryKeys.spools,
     queryFn: async ({ signal }) => {
@@ -545,23 +599,47 @@ export function useSpools(options?: { enabled?: boolean }) {
         throw error;
       }
     },
-    enabled: options?.enabled ?? true,
+    enabled,
     refetchOnMount: (query) =>
       query.state.data && !Array.isArray(query.state.data) ? "always" : true,
   });
+  const deadline =
+    enabled && result.isSuccess && Array.isArray(result.data)
+      ? pickerStockExpiresAt(result.dataUpdatedAt)
+      : null;
+  const subscribeToExpiry = useCallback(
+    (notify: () => void) => {
+      if (deadline === null || pickerStockHasExpired(deadline)) return () => {};
+      const timer = window.setTimeout(notify, Math.max(0, deadline - Date.now()));
+      return () => window.clearTimeout(timer);
+    },
+    [deadline],
+  );
+  const expired = useSyncExternalStore(
+    subscribeToExpiry,
+    () => deadline !== null && pickerStockHasExpired(deadline),
+    () => false,
+  );
+
   if (result.isError) return { ...result, data: undefined };
-  if (result.data && !Array.isArray(result.data)) {
+  const unavailable =
+    result.data && !Array.isArray(result.data)
+      ? result.data.error
+      : expired
+        ? expiredPickerStock
+        : undefined;
+  if (unavailable) {
     return {
       ...result,
       data: undefined,
-      error: result.data.error,
+      error: unavailable,
       isSuccess: false,
       isError: true,
       isLoadingError: true,
       status: "error" as const,
     };
   }
-  return { ...result, data: result.data };
+  return { ...result, data: enabled ? currentPickerStock(client) : undefined };
 }
 
 type ConfirmedSpools =

@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { MoonrakerSpoolReference } from "@/components/moonraker-spool-reference";
+import { MoonrakerSpoolReference } from "@/components/printer-material-observation";
 import { Button } from "@/components/ui/button";
 import type { useMachineSetup } from "@/features/printers/materials";
 import { formatNumber } from "@/lib/format";

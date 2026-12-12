@@ -1,6 +1,5 @@
 "use client";
 
-import { currentLocale } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
@@ -16,7 +15,6 @@ import { spoolDisplayColor, spoolIdentityLabel } from "@/features/printers/spool
 import { chooseSpool, currentSpool, type SpoolChoice } from "@/features/printers/spool-plan";
 import { useAuth } from "@/lib/auth-context";
 import { parseApiError } from "@/lib/errors";
-import { parseApiInstant } from "@/lib/format";
 import { isSpoolSelectionTargetChanged, spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import { ErrorState } from "@/components/ui/error-state";
 import { useSpoolmanStatus, useSpools } from "@/lib/queries";
@@ -24,7 +22,10 @@ import { toast } from "@/lib/toast";
 import type { MaterialSlotRead, PrinterMaterialStateRead, PrinterRead } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input, inputClasses } from "@/components/ui/input";
-import { MoonrakerSpoolReference } from "@/components/moonraker-spool-reference";
+import {
+  MoonrakerSpoolReference,
+  SlotObservationTime,
+} from "@/components/printer-material-observation";
 import { MachineMaterials } from "@/components/printer-machine";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -364,6 +365,13 @@ function MaterialEditor({
       </div>
     );
 
+  // A background read can contain newer facts than the manual draft. Keep its
+  // dates tied to the same adopted version, even if a provider uses the same key.
+  const manualObservations = new Map(
+    state.slots
+      .filter((slot) => slot.source === "manual")
+      .map((slot) => [slot.slot_key, slot.observed_at]),
+  );
   const providerSlots = (owner.query.data ?? state).slots.filter(
     (slot) =>
       slot.source !== "manual" &&
@@ -537,8 +545,12 @@ function MaterialEditor({
                           uiText("Unknown")
                         : slotStateLabel(slot.state)}
                       {slot.state === "loaded" ? ` · ${slotStateLabel(slot.state)}` : ""}
-                      {slot.observed_at &&
-                        ` · ${parseApiInstant(slot.observed_at)?.toLocaleString(currentLocale()) ?? uiText("materials.slotObservationUnknown")}`}
+                      {slot.observed_at && (
+                        <>
+                          {" · "}
+                          <SlotObservationTime value={slot.observed_at} />
+                        </>
+                      )}
                     </p>
                   </>
                 )}
@@ -567,6 +579,8 @@ function MaterialEditor({
                 {slot.material_brand ? ` · ${slot.material_brand}` : ""}
                 {slot.spool_id !== null &&
                   ` · ${spoolIdentityLabel(slot.spool_id, slot.spool_name)}`}
+                {" · "}
+                <SlotObservationTime value={manualObservations.get(slot.slot_key)} />
               </p>
             </div>
             <div className="printer-reference-actions">

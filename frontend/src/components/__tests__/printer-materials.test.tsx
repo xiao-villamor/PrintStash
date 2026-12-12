@@ -157,6 +157,38 @@ describe("PrinterMaterials", () => {
       expect(await screen.findByText(/Manual feed · Loaded · PLA/)).toBeInTheDocument();
     });
 
+    it("keeps the manual observation time visible after a label edit", async () => {
+      const observed_at = "2026-01-01T04:30:00";
+      const state = materialState({ slots: [aSlot({ observed_at })] });
+      const saved = materialState({
+        updated_at: "2026-01-02T05:30:00",
+        slots: [aSlot({ label: "Side", observed_at })],
+      });
+      renderMaterials({
+        state,
+        routes: { "PUT /api/v1/printers/4/material-state/manual": json(saved) },
+      });
+      const stamp = new Date(observed_at + "Z");
+      const time = () => screen.getByText(stamp.toLocaleString("en"), { selector: "time" });
+      await editFeed();
+      expect(time()).toHaveAttribute("datetime", stamp.toISOString());
+      const label = screen.getByRole("textbox", { name: "Feed label" });
+      await userEvent.clear(label);
+      await userEvent.type(label, "Side");
+      await saveFeed();
+      expect(await screen.findByRole("heading", { name: "Side" })).toBeVisible();
+      expect(time()).toHaveAttribute("datetime", stamp.toISOString());
+    });
+
+    it.each([null, "invalid"])(
+      "marks the manual observation time unknown for %s",
+      async (observed_at) => {
+        renderMaterials({ state: materialState({ slots: [aSlot({ observed_at })] }) });
+        const row = await screen.findByText(/Manual feed · Loaded · PLA/);
+        expect(row).toHaveTextContent("Observation time unknown");
+      },
+    );
+
     it("shows the tool's nozzle diameter", async () => {
       renderMaterials();
 

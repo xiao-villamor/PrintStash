@@ -3,8 +3,14 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { storeLogin } from "@/lib/auth-store";
+import { getSessionVersion } from "@/lib/session-transport";
+import { ErrorState } from "@/components/ui/error-state";
+import { listSpools } from "@/lib/api/spoolman";
+import { useI18n } from "@/lib/i18n";
 import { useSpoolmanStatus, useSpools } from "@/lib/queries";
+import { useSpoolmanCommands } from "@/lib/queries/settings-spoolman";
 import { queryKeys } from "@/lib/query-client";
+import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import type { SpoolRead } from "@/types";
 import MaterialsPage from "@/pages/materials";
 import { aSpool, aSpoolmanStatus } from "@/test-support/factories";
@@ -34,7 +40,8 @@ function renderMaterials(options: RenderAppOptions = {}) {
   });
 }
 
-function PrepareStock() {
+function PrepareStock({ localizedRetry = false }: { localizedRetry?: boolean }) {
+  const { t } = useI18n();
   const status = useSpoolmanStatus();
   const stock = useSpools({ enabled: status.data?.enabled ?? false });
   return (
@@ -44,11 +51,41 @@ function PrepareStock() {
           <li key={id}>{location}</li>
         ))}
       </ul>
-      {stock.isError && <p role="status">Couldn't load picker stock</p>}
+      {stock.isError &&
+        (localizedRetry ? (
+          <ErrorState
+            title="Couldn't load picker stock"
+            message={spoolmanErrorMessage(stock.error)}
+            retryLabel={t("Retry")}
+            onRetry={() => void stock.refetch()}
+            retrying={stock.isFetching}
+          />
+        ) : (
+          <p role="status">Couldn't load picker stock</p>
+        ))}
       <button type="button" onClick={() => void stock.refetch()}>
         Retry picker
       </button>
     </>
+  );
+}
+
+function RefreshPickerSettings({ source }: { source?: "refresh" | "adopt" | "save" }) {
+  const status = useSpoolmanStatus();
+  const commands = useSpoolmanCommands(true);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        const session = getSessionVersion();
+        if (source === "adopt") void commands.adopt(session);
+        else if (source === "save" && status.data)
+          void commands.save({ base_url: "http://replacement.test" }, status.data, session);
+        else void status.refetch();
+      }}
+    >
+      Refresh picker settings
+    </button>
   );
 }
 
@@ -95,6 +132,174 @@ async function startOverlappingPickerRead() {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("Ordinary picker stock", () => {
+  const replacement = aSpoolmanStatus({ edit_version: 2, base_url: "http://replacement.test" });
+
+  it.each(["refresh", "adopt", "save"] as const)(
+    "retires warm stock when %s publishes a settings revision",
+    async (source) => {
+      const current = Promise.withResolvers<Response>();
+      const app = renderMaterials({
+        seed: [
+          [queryKeys.spoolmanStatus, aSpoolmanStatus()],
+          [queryKeys.spools, [aSpool({ location: "Old shelf" })]],
+        ],
+        routes: {
+          [`GET ${statusPath}`]: json(replacement),
+          [`PUT ${statusPath}`]: json(replacement),
+          [`GET ${spoolPath}`]: () => current.promise,
+        },
+      });
+      app.rerender(
+        <>
+          <RefreshPickerSettings source={source} />
+          <PrepareStock />
+        </>,
+      );
+      expect(pickerStock().getByText("Old shelf")).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Refresh picker settings" }));
+      await waitFor(() =>
+        expect(app.client.getQueryData(queryKeys.spoolmanStatus)).toEqual(replacement),
+      );
+      expect(pickerStock().queryByText("Old shelf")).toBeNull();
+      current.resolve(json([aSpool({ location: "Replacement shelf" })]));
+      expect(await pickerStock().findByText("Replacement shelf")).toBeVisible();
+    },
+  );
+
+  it.each([0, 2])("cancels the old list with %i picker observers", async (observers) => {
+    const old = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<AbortSignal>();
+    const app = renderMaterials({
+      seed: [
+        [queryKeys.spoolmanStatus, aSpoolmanStatus()],
+        [queryKeys.spools, [aSpool({ location: "Old shelf" })]],
+      ],
+      routes: {
+        [`GET ${statusPath}`]: json(replacement),
+        [`GET ${spoolPath}`]: (_url, init) => {
+          if (!init?.signal) throw new Error("Missing picker signal");
+          started.resolve(init.signal);
+          return old.promise;
+        },
+      },
+    });
+    app.rerender(
+      <>
+        <RefreshPickerSettings />
+        {observers > 0 && <PrepareStock />}
+        {observers > 1 && <PrepareStock />}
+      </>,
+    );
+    const oldRead =
+      observers === 0
+        ? app.client
+            .fetchQuery({
+              queryKey: queryKeys.spools,
+              staleTime: 0,
+              queryFn: ({ signal }) => listSpools(false, { signal }),
+            })
+            .catch(() => undefined)
+        : userEvent.click(screen.getAllByRole("button", { name: "Retry picker" })[0]);
+    if (observers > 0) await oldRead;
+    const signal = await started.promise;
+    const newRows = [aSpool({ location: "Replacement shelf" })];
+    app.route({ [`GET ${spoolPath}`]: json(newRows) });
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh picker settings" }));
+    await waitFor(() =>
+      expect(app.client.getQueryData(queryKeys.spoolmanStatus)).toEqual(replacement),
+    );
+    await act(async () => {
+      old.resolve(json([aSpool({ location: "Late old shelf" })]));
+      await oldRead;
+    });
+
+    expect(signal.aborted).toBe(true);
+    expect(screen.queryAllByText("Late old shelf")).toHaveLength(0);
+    await waitFor(() =>
+      expect(app.client.getQueryData(queryKeys.spools)).toEqual(
+        observers > 0 ? newRows : undefined,
+      ),
+    );
+    expect(screen.queryAllByText("Replacement shelf")).toHaveLength(observers);
+    expect(app.requests().filter(({ url }) => url === spoolPath)).toHaveLength(
+      observers > 0 ? 2 : 1,
+    );
+  });
+
+  it("requests one replacement list per settings revision", async () => {
+    const app = renderMaterials({
+      seed: [
+        [queryKeys.spoolmanStatus, aSpoolmanStatus()],
+        [queryKeys.spools, [aSpool({ location: "Old shelf" })]],
+      ],
+      routes: {
+        [`GET ${statusPath}`]: json(replacement),
+        [`GET ${spoolPath}`]: json([aSpool({ location: "Replacement shelf" })]),
+      },
+    });
+    app.rerender(
+      <>
+        <RefreshPickerSettings />
+        <PrepareStock />
+      </>,
+    );
+    const refresh = screen.getByRole("button", { name: "Refresh picker settings" });
+    await userEvent.click(refresh);
+    expect(await pickerStock().findByText("Replacement shelf")).toBeVisible();
+    await userEvent.click(refresh);
+    await waitFor(() =>
+      expect(app.client.getQueryState(queryKeys.spoolmanStatus)?.fetchStatus).toBe("idle"),
+    );
+    expect(pickerStock().getByText("Replacement shelf")).toBeVisible();
+    expect(app.requests().filter(({ url }) => url === spoolPath)).toHaveLength(1);
+  });
+
+  it("expires an open picker five minutes after the list succeeds", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
+    const pending = Promise.withResolvers<Response>();
+    const app = renderMaterials({
+      seed: [[queryKeys.spoolmanStatus, aSpoolmanStatus()]],
+      routes: { [`GET ${spoolPath}`]: () => pending.promise },
+    });
+    app.rerender(<PrepareStock />);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    await act(async () => pending.resolve(json([aSpool({ location: "Original shelf" })])));
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000 - 1));
+    expect(pickerStock().getByText("Original shelf")).toBeVisible();
+
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(pickerStock().queryByText("Original shelf")).toBeNull();
+    expect(app.requests().filter(({ url }) => url === spoolPath)).toHaveLength(1);
+  });
+
+  it("recovers expired stock through the localized Retry action", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
+    const app = renderMaterials({
+      locale: "es",
+      seed: [
+        [queryKeys.spoolmanStatus, aSpoolmanStatus()],
+        [queryKeys.spools, [aSpool({ location: "Original shelf" })]],
+      ],
+      routes: { [`GET ${spoolPath}`]: json([aSpool({ location: "Fresh shelf" })]) },
+    });
+    app.rerender(<PrepareStock localizedRetry />);
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+    expect(screen.getByText("Sin actualizar")).toBeVisible();
+    const retry = screen.getByRole("button", { name: "Reintentar" });
+    expect(retry).toBeEnabled();
+    fireEvent.click(retry);
+    await act(() => vi.advanceTimersByTimeAsync(5));
+    expect(pickerStock().getByText("Fresh shelf")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(4 * 60_000));
+    expect(pickerStock().getByText("Fresh shelf")).toBeVisible();
+  });
 });
 
 describe("Materials", () => {

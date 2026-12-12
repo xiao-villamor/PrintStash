@@ -20,14 +20,17 @@ import { parseApiError } from "@/lib/errors";
 import { formatCost, formatNumber, timeAgo } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { Link } from "@/lib/link";
-import { useConfirmedSpools, useMaterialsSpoolmanStatus } from "@/lib/queries";
+import {
+  SPOOL_STOCK_MAX_AGE_MS,
+  useConfirmedSpools,
+  useMaterialsSpoolmanStatus,
+} from "@/lib/queries";
 import { useSpoolmanAdministrator } from "@/lib/queries/settings-spoolman";
 import { getSessionVersion } from "@/lib/session-transport";
 import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import type { SpoolRead } from "@/types";
 
 const PAGE_SIZE = 50;
-const STALE_AFTER_MS = 5 * 60_000;
 
 function SpoolRow({ spool }: { spool: SpoolRead }) {
   const { t, locale } = useI18n();
@@ -244,7 +247,7 @@ function Observation({ readAt, failed }: { readAt: number; failed: boolean }) {
   const stamp = read.toISOString();
   const age = timeAgo(stamp);
   // An old empty response is just as stale as an old populated response.
-  const stale = failed || now - readAt >= STALE_AFTER_MS;
+  const stale = failed || now - readAt >= SPOOL_STOCK_MAX_AGE_MS;
   return (
     <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
       <span>{t("materials.source")}</span>

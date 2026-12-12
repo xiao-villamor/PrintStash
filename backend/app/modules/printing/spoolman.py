@@ -110,9 +110,9 @@ def _require_utf8(value: str) -> str:
     return value
 
 
-# Spool and filament IDs travel through JSON to JavaScript. An integer outside
-# this range can round to another row's ID when the operator makes a selection.
-_InventoryId = Annotated[int, Field(strict=True, gt=0, le=2**53 - 1)]
+# Both IDs must fit the INTEGER columns in saved feeds and print plans.
+# Enforce the PostgreSQL range on SQLite too so every selection can be saved.
+_InventoryId = Annotated[int, Field(strict=True, gt=0, le=2**31 - 1)]
 _InventoryAmount = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 _InventoryText = Annotated[StrictStr, AfterValidator(_require_utf8)]
 

@@ -86,13 +86,17 @@ weighing or archiving a spool in Spoolman. If a refresh fails, the page
 can keep the previous list for that connection with an **Out of date** warning.
 An unavailable inventory or an invalid response gives no evidence that a
 particular spool is gone. Check access and refresh after a connection change.
-After a failed read, the picker waits for a successful read before offering
-that stock again. Existing choices stay in the draft.
+If a read fails or the list is five minutes old, the picker stops offering
+that stock. Use **Retry** to check it again. Your draft keeps the selection.
+PrintStash checks the selection again after the compatibility check, before
+sending or queueing the print.
 
 API clients can pass the `ETag` from `GET /api/v1/spoolman` as `If-Match` on
 `GET /api/v1/spoolman/spools`. If the settings change before the inventory
 read finishes, the request returns HTTP 412. Read the current settings
-before requesting the new catalog.
+before requesting the new catalog. Spool and filament IDs in the catalog
+must be positive integers up to 2,147,483,647 so that a selection can be
+saved on either database engine.
 
 **Profiles** holds reusable material presets. Several physical spools can
 share a preset. **Materials & maintenance** on a printer records its feeds.
@@ -233,7 +237,9 @@ For an eligible finished Vault print (completed, failed or cancelled), **Queue
 again** in the printer's Jobs or the Model's Activity preselects the same
 Revision, plate and printer for review before submission. With Spoolman
 enabled, the dialog can preselect each tool's prior choice from the same
-inventory. It flags a missing or changed selection. A number reported by
+inventory for that plate. It flags a missing or changed selection. If
+PrintStash cannot verify the prior plan, use **Retry** or **Continue without
+spools**. Both leave the dialog open for confirmation. A number reported by
 the printer is a hint. Check the physical feed and choose the matching
 spool in the current inventory yourself.
 Nothing is recorded until the new attempt is submitted.

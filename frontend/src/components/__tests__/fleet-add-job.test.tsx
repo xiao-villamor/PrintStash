@@ -10,6 +10,8 @@ import {
   aPrinter,
   aPrintJob,
   aRevision,
+  aSpool,
+  aSpoolmanStatus,
   printerAccess,
   printerCapabilities,
 } from "@/test-support/factories";
@@ -241,6 +243,52 @@ describe("Fleet Add to queue", () => {
     expect(
       app.requestsWithMethod("POST").filter((request) => request.url.endsWith("/fleet/queue")),
     ).toHaveLength(1);
+  });
+
+  it("holds the Fleet enqueue when picker stock fails during compatibility", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const spool = aSpool();
+    let checks = 0;
+    let available = true;
+    const app = setup({
+      "GET /api/v1/spoolman": json(aSpoolmanStatus()),
+      "GET /api/v1/spoolman/spools": () => (available ? json([spool]) : json({}, 503)),
+      "POST /api/v1/fleet/compatibility": () => (++checks === 2 ? pending.promise : json(report())),
+    });
+    await selectRevision();
+    await userEvent.click(await screen.findByRole("button", { name: /^Spool$/ }));
+    await userEvent.click(await screen.findByRole("option", { name: /PLA Red/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    await waitFor(() => expect(checks).toBe(2));
+    available = false;
+    await act(async () => app.client.refetchQueries({ queryKey: queryKeys.spools }));
+    await act(async () => pending.resolve(json(report())));
+
+    expect(
+      app.requestsWithMethod("POST").filter((request) => request.url.endsWith("/fleet/queue")),
+    ).toEqual([]);
+    expect(screen.getByRole("dialog", { name: "Add to queue" })).toBeVisible();
+
+    available = true;
+    const retry = screen.getByRole("button", { name: "Retry" });
+    await waitFor(() => expect(retry).toBeEnabled());
+    await userEvent.click(retry);
+    const save = screen.getByRole("button", { name: "Add to queue" });
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(screen.queryByText(/The selected spools need to be checked again/)).toBeNull();
+    await userEvent.click(save);
+    await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
+    const queued = app
+      .requestsWithMethod("POST")
+      .find((request) => request.url.endsWith("/fleet/queue"));
+    expect(JSON.parse(queued?.body ?? "{}").spool_plan).toEqual([
+      {
+        tool_index: null,
+        spool_id: spool.id,
+        spool_name: "PLA Red",
+        spool_filament_id: spool.filament_id,
+      },
+    ]);
   });
 
   it("creates the selected real revision without requiring upload capability", async () => {

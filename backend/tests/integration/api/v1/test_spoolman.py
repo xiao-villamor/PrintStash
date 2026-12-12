@@ -424,6 +424,10 @@ class TestListSpools:
             pytest.param(b"token=private", id="non-json"),
             pytest.param(b'{"token":"private"}', id="wrong-envelope"),
             pytest.param(b'[{"id":7},{"name":"private"}]', id="partial-inventory"),
+            pytest.param(b'[{"id":7},{"id":2147483648}]', id="oversized-spool-id"),
+            pytest.param(
+                b'[{"id":7,"filament":{"id":2147483648}}]', id="oversized-filament-id"
+            ),
         ],
     )
     def test_inventory_rejects_malformed_results(
