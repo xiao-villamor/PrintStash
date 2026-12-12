@@ -264,10 +264,8 @@ describe("SettingsPanel", () => {
 
     it("keeps the active receipt filter above the delayed Spoolman reads", async () => {
       const connection = Promise.withResolvers<Response>();
-      const inventory = Promise.withResolvers<Response>();
-      renderConsumption({
+      const app = renderConsumption({
         "GET /api/v1/spoolman": () => connection.promise,
-        "GET /api/v1/spoolman/spools": () => inventory.promise,
       });
       const filter = await screen.findByRole("combobox", { name: "Receipt filter" });
       await screen.findByRole("button", { name: "Review print #321" });
@@ -288,11 +286,14 @@ describe("SettingsPanel", () => {
         filter.compareDocumentPosition(connectionField) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
 
-      await act(async () =>
-        inventory.resolve(json([{ id: 45, filament_name: "Delayed PLA", remaining_weight: 500 }])),
+      const materials = await screen.findByRole("link", { name: "Open Materials" });
+      expect(materials).toHaveAttribute("href", "/materials");
+      expect(
+        filter.compareDocumentPosition(materials) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(app.requests().some(({ url }) => url.startsWith("/api/v1/spoolman/spools"))).toBe(
+        false,
       );
-      const spool = await screen.findByText("Delayed PLA");
-      expect(filter.compareDocumentPosition(spool) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(filter).toHaveFocus();
     });
 
@@ -384,13 +385,13 @@ describe("SettingsPanel", () => {
           connected: true,
           base_url: "http://spoolman.test:7912",
         }),
-        "GET /api/v1/spoolman/spools": json([
-          { id: 45, filament_name: "Refresh PLA", remaining_weight: 500 },
-        ]),
         [`GET ${listPath}`]: json({ items: [], next_cursor: null }),
       });
       await screen.findByText("No consumption needs review.");
-      await screen.findByText("Refresh PLA");
+      await screen.findByDisplayValue("http://spoolman.test:7912");
+      expect(app.requests().some(({ url }) => url.startsWith("/api/v1/spoolman/spools"))).toBe(
+        false,
+      );
       const refresh = screen.getByRole("button", { name: "Refresh receipts" });
       refresh.focus();
       app.route({ [`GET ${pageUrl}`]: () => read.promise });
