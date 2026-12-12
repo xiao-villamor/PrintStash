@@ -10,6 +10,7 @@ from uuid import UUID
 
 import httpx
 
+from app.core.topology import shared_runtime, try_lease
 from app.db.models.cameras import CameraKind
 from app.modules.printing.camera_media import sources
 from app.modules.printing.camera_media.frames import Frame
@@ -84,6 +85,14 @@ class CameraCapture:
             or (live and (camera_id in self._live or len(self._live) >= LIVE_LIMIT))
         ):
             raise CameraUnavailable("camera_busy")
+        # A camera permits one snapshot alongside one live stream. The
+        # corresponding gateway registrations have separate lifetimes.
+        lease = None
+        if shared_runtime():
+            kind = "live" if live else "frame"
+            lease = try_lease(f"camera-{camera_id.hex}-{kind}")
+            if lease is None:
+                raise CameraUnavailable("camera_busy")
         self._count += 1
         self._active[camera_id] = running + 1
         if live:
@@ -91,6 +100,8 @@ class CameraCapture:
         try:
             yield
         finally:
+            if lease is not None:
+                lease.close()
             self._count -= 1
             if live:
                 self._live.remove(camera_id)
@@ -155,7 +166,7 @@ class CameraCapture:
                         target.source,
                         networks=target.networks,
                         gateway_url=target.gateway_url,
-                        name=target.name,
+                        name=f"{target.name}-live" if shared_runtime() else target.name,
                         registry=self._gateway,
                     )
                 ) as frames:

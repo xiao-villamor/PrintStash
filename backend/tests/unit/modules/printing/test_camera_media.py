@@ -170,3 +170,27 @@ class TestCameraMedia:
             await bambu_chamber.read_frame(target, "serial", "abcdef12", max_bytes=1024)
         writer.write.assert_not_called()
         writer.transport.abort.assert_called_once()
+
+
+class TestCameraSlots:
+    def test_shared_camera_slots_are_released_after_disconnect(
+        self, tmp_path, monkeypatch
+    ):
+        from app.core.config import ProcessRole, _overlay
+
+        monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
+        monkeypatch.setitem(_overlay, "db_url", "postgresql://localhost/test")
+        monkeypatch.setitem(_overlay, "process_role", ProcessRole.API)
+        monkeypatch.setitem(_overlay, "shared_storage", True)
+        first, second = capture.CameraCapture(), capture.CameraCapture()
+        camera = uuid4()
+        with first._slot(camera, live=True):
+            with pytest.raises(network.CameraUnavailable, match="camera_busy"):
+                with second._slot(camera, live=True):
+                    pytest.fail("two live connections for one camera")
+            with second._slot(camera):
+                with pytest.raises(network.CameraUnavailable, match="camera_busy"):
+                    with first._slot(camera):
+                        pytest.fail("two concurrent snapshots for one camera")
+        with second._slot(camera, live=True):
+            assert camera in second._live

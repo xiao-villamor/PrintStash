@@ -1,15 +1,4 @@
-"""Two API processes on one vault would corrupt it, so the second must not start.
-
-PrintStash assumes a single writer: SQLite, the storage backend and the job
-registry are all written without cross-process coordination. A second API process
-pointed at the same vault is silent, gradual corruption rather than an error, so
-it is refused at startup by a process lock.
-
-The second row is the one that matters more than it looks. Taking the lock must
-**never truncate** a pre-existing file — a lock implementation that opens for
-writing would destroy the very data it is protecting, in the exact case it exists
-to handle.
-"""
+"""Local databases exclude a second API. Shared vaults guard individual resources."""
 
 from __future__ import annotations
 
@@ -46,3 +35,29 @@ class TestProcessLock:
             release_process_lock(handle)
 
         assert lock_path.read_bytes() == original
+
+
+class TestResourceOwnership:
+    def test_process_exit_releases_the_printer(self, tmp_path):
+        from app.core.topology import try_lease
+
+        _overlay["staging_dir"] = tmp_path
+        _overlay["db_url"] = "postgresql://localhost/test"
+        with try_lease("printer-1"):
+            assert try_lease("printer-1") is None
+            with try_lease("printer-2") as other:
+                assert not other.closed
+        with try_lease("printer-1") as successor:
+            assert not successor.closed
+
+    def test_generation_waits_for_every_reader(self, tmp_path):
+        from app.core.topology import try_lease
+
+        _overlay["staging_dir"] = tmp_path
+        _overlay["db_url"] = "postgresql://localhost/test"
+        with try_lease("generation", shared=True):
+            with try_lease("generation", shared=True):
+                assert try_lease("generation") is None
+            assert try_lease("generation") is None
+        with try_lease("generation"):
+            assert try_lease("generation", shared=True) is None

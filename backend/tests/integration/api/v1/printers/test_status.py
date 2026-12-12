@@ -379,3 +379,33 @@ class TestPrinterDiagnostics:
 
         assert response.status_code == 404, response.text
         assert response.json()["detail"] == "printer_not_found"
+
+
+class TestStoredSnapshot:
+    def test_reconfiguration_hides_old_frames(self, client, auth_headers, db_session):
+        from tests.factories.printers import record_observation
+
+        printer = build_printer(db_session)
+        path = f"/api/v1/printers/{printer.id}/status"
+        frame = {"extruder": {"temperature": 42}}
+        record_observation(db_session, printer, frame)
+        assert client.get(path, headers=auth_headers).json()["snapshot"] == frame
+        printer.edit_version += 1
+        db_session.commit()
+        assert client.get(path, headers=auth_headers).json()["snapshot"] == {}
+
+    def test_abandoned_connection_expires(self, client, auth_headers, db_session):
+        from datetime import timedelta
+
+        from app.core.time import utcnow
+        from tests.factories.printers import record_observation
+
+        printer = build_printer(db_session)
+        record_observation(
+            db_session,
+            printer,
+            {"fan": {"speed": 0.9}},
+            received=utcnow() - timedelta(minutes=3),
+        )
+        path = f"/api/v1/printers/{printer.id}/status"
+        assert client.get(path, headers=auth_headers).json()["snapshot"] == {}

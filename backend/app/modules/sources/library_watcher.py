@@ -26,6 +26,7 @@ from sqlmodel import select
 
 import app.modules.sources.root_binding as source_root_binding
 from app.core.logging import get_logger
+from app.core.topology import shared_runtime, try_lease
 from app.db.models import ExternalLibrary, JobKind, LibrarySourceKind
 from app.db.session import get_session_factory
 from app.modules.administration.runtime_config import external_libraries_enabled
@@ -118,7 +119,9 @@ class LibraryWatcher:
             await self._stop_watcher(lib_id)
 
         for lib_id, (root, force_polling) in desired.items():
-            if lib_id in self.tasks and self.watched_roots.get(lib_id) != root:
+            if lib_id in self.tasks and (
+                self.tasks[lib_id].done() or self.watched_roots.get(lib_id) != root
+            ):
                 await self._stop_watcher(lib_id)  # root changed → restart
             if lib_id not in self.tasks:
                 await self._start_watcher(lib_id, root, force_polling)
@@ -164,6 +167,9 @@ class LibraryWatcher:
         async with self._lock:
             if library_id in self.tasks:
                 return
+            lease = try_lease(f"library-{library_id}") if shared_runtime() else None
+            if shared_runtime() and lease is None:
+                return
             stop = asyncio.Event()
             self.stop_events[library_id] = stop
             self.watched_roots[library_id] = root
@@ -171,6 +177,8 @@ class LibraryWatcher:
                 self._run_watcher(library_id, root, force_polling, stop),
                 name=f"library-watch-{library_id}",
             )
+            if lease is not None:
+                self.tasks[library_id].add_done_callback(lambda _: lease.close())
         logger.info(
             "watching external library %s at %s (polling=%s)",
             library_id,

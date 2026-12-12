@@ -1299,7 +1299,7 @@ class TestCommandOwnership:
 
     @pytest.mark.asyncio
     async def test_revoked_token_cannot_publish_received_chunk(
-        self, app, db_session, auth_headers, monkeypatch
+        self, app, db_session, auth_headers
     ):
         from app.modules.identity import auth
 
@@ -1315,7 +1315,11 @@ class TestCommandOwnership:
             upload_id = created.json()["id"]
 
             async def body():
-                monkeypatch.setattr(auth, "ACCESS_BLOCKLIST", {claims["jti"]})
+                from app.db.models import User
+
+                user = db_session.get(User, int(claims["sub"]))
+                auth.invalidate_user_sessions(db_session, user)
+                db_session.commit()
                 yield payload
 
             response = await client.put(

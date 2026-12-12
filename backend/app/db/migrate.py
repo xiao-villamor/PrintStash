@@ -363,8 +363,11 @@ def main() -> None:  # pragma: no cover - thin CLI wrapper, exercised via entryp
     # This is the first step of every boot (the container entrypoint runs it
     # before the server), so it prepares the VAULT_DATA_ROOT layout the way the
     # server would: a fresh root has no db/ for the default SQLite file yet.
+    from app.core.topology import serialized_startup
+
     ensure_dirs()
-    run_migrations()
+    with serialized_startup():
+        run_migrations()
 
 
 if __name__ == "__main__":  # pragma: no cover

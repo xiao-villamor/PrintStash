@@ -10,6 +10,7 @@ This starts it for real via Starlette's TestClient context-manager protocol.
 from __future__ import annotations
 
 import hashlib
+import io
 import logging
 from io import BytesIO
 from pathlib import Path
@@ -520,7 +521,7 @@ def startup_until_storage_binding(monkeypatch: pytest.MonkeyPatch):
         raise StopAtStorageBinding
 
     monkeypatch.setattr(storage_paths, "validate_runtime_storage_paths", lambda: None)
-    monkeypatch.setattr(lifecycle, "acquire_process_lock", lambda: object())
+    monkeypatch.setattr(lifecycle, "acquire_process_lock", io.StringIO)
     monkeypatch.setattr(lifecycle, "init_db", lambda: None)
     monkeypatch.setattr(lifecycle, "_prepare_storage_for_startup", stop)
 
@@ -564,7 +565,7 @@ class TestLifespan:
         monkeypatch.setattr(
             storage_paths, "validate_runtime_storage_paths", lambda: None
         )
-        monkeypatch.setattr(lifecycle, "acquire_process_lock", lambda: object())
+        monkeypatch.setattr(lifecycle, "acquire_process_lock", io.StringIO)
         monkeypatch.setattr(lifecycle, "init_db", lambda: None)
         monkeypatch.setattr(lifecycle, "inspect_restore_recovery", lambda: False)
         monkeypatch.setattr(
@@ -610,7 +611,7 @@ class TestLifespan:
         monkeypatch.setattr(
             storage_paths, "validate_runtime_storage_paths", lambda: None
         )
-        monkeypatch.setattr(lifecycle, "acquire_process_lock", lambda: object())
+        monkeypatch.setattr(lifecycle, "acquire_process_lock", io.StringIO)
         monkeypatch.setattr(lifecycle, "init_db", lambda: None)
         monkeypatch.setattr(lifecycle, "inspect_restore_recovery", lambda: True)
         monkeypatch.setattr(

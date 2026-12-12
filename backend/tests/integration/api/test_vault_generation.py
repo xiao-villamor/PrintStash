@@ -180,3 +180,41 @@ class TestVaultGenerationMiddleware:
                 AsyncMock(),
             )
         application.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_cancelled_write_releases_late_admission(self, monkeypatch):
+        from app.api import vault_generation
+
+        entered, release, closed = Event(), Event(), Event()
+
+        def begin(*, foreground):
+            assert foreground
+            entered.set()
+            assert release.wait(5)
+            return True
+
+        def end(*, foreground):
+            assert foreground
+            closed.set()
+
+        monkeypatch.setattr(vault_generation, "begin_mutating_operation", begin)
+        monkeypatch.setattr(vault_generation, "end_mutating_operation", end)
+        application = AsyncMock()
+        task = asyncio.create_task(
+            VaultGenerationMiddleware(application)(
+                {"type": "http", "path": "/api/v1/models", "method": "POST"},
+                AsyncMock(),
+                AsyncMock(),
+            )
+        )
+        try:
+            assert await asyncio.to_thread(entered.wait, 2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            release.set()
+            assert await asyncio.to_thread(closed.wait, 2)
+            application.assert_not_awaited()
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)

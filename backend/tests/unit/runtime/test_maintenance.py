@@ -35,13 +35,20 @@ class TestForegroundMutations:
         finally:
             maintenance.end_mutating_operation()
 
-    def test_releases_priority_after_failed_admission(self, monkeypatch):
-        def reject():
+    @pytest.mark.parametrize("foreground", [True, False], ids=["http", "background"])
+    def test_releases_priority_after_failed_admission(self, foreground):
+        def reject(is_foreground: bool) -> None:
+            assert is_foreground is foreground
             raise RuntimeError("observer refused")
 
-        monkeypatch.setattr(maintenance, "_mutation_observer", reject)
-        with pytest.raises(RuntimeError, match="observer refused"):
-            maintenance.begin_mutating_operation(foreground=True)
+        maintenance.observe_mutations(reject)
+        try:
+            with pytest.raises(RuntimeError, match="observer refused"):
+                maintenance.begin_mutating_operation(foreground=foreground)
+        finally:
+            maintenance.observe_mutations(None)
+
+        assert maintenance.active_mutations() == 0
         assert not maintenance.foreground_mutations_pending()
         maintenance.begin_restore_maintenance()
         maintenance.end_restore_maintenance()
