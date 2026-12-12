@@ -302,7 +302,7 @@ class TestNativeKernels:
         assert result.dtype == np.int64 and not result.flags.writeable
         np.testing.assert_array_equal(result, reference)
 
-    def test_packs_even_ties_and_reports_unrepresentable_coordinates(self) -> None:
+    def test_respects_the_signed_grid_limits_at_rounding_ties(self) -> None:
         vertices = np.zeros((8, 3), np.float32)
         vertices[:, 0] = [1.5, 0.5, -0.5, -1.5, -2.5, 2.5, -(2**20), 2**20 - 1]
 

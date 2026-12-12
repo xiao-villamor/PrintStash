@@ -1318,7 +1318,7 @@ class TestBinaryCoverBudget:
             (900_000, 2 * 1024**3),
         ],
     )
-    def test_keeps_the_webp_floor_and_uncapped_geometry_weight(
+    def test_bounds_resident_credits_from_the_uncapped_geometry_weight(
         self, tmp_path, count, credits
     ):
         capacity = Resources(2, 2 * 1024**3)

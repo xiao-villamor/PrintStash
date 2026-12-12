@@ -2011,7 +2011,7 @@ class TestMeshCancellation:
 
 
 class TestBegin:
-    def test_mesh_claims_share_one_read_of_rows_and_generations(self, stored):
+    def test_mesh_claims_share_one_snapshot(self, stored):
         from tests._statements import StatementLog
 
         artifact = stored("mesh.stl", content.binary_stl())
