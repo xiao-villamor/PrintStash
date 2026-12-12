@@ -38,6 +38,7 @@ from app.db import (
 from app.db import (
     spoolman_edit_contracts_v1 as _spoolman_edit_contracts_v1,  # noqa: F401, E402
 )
+from app.db import spoolman_target_contract as _spoolman_target_contract  # noqa: F401, E402
 
 from .administration import (
     AuditLog as AuditLog,
@@ -354,6 +355,7 @@ from .sources import (
 from .sources import (
     SourceArchive as SourceArchive,
 )
+from .spool_consumption import SpoolConsumptionReceipt as SpoolConsumptionReceipt
 from .storage import (
     OwnedStorageObject as OwnedStorageObject,
 )

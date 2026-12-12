@@ -83,3 +83,9 @@ def read(session: Session) -> tuple[EditingBase, SystemConfig | None]:
         edit_epoch=epoch,
         edit_version=1 if config is None else config.spoolman_edit_version,
     ), config
+
+
+def inventory_target(edit: EditingBase, config: SystemConfig | None) -> str | None:
+    if config is None or not config.spoolman_base_url:
+        return None
+    return f"spoolman-target-e{edit.edit_epoch}-v{config.spoolman_target_version}"

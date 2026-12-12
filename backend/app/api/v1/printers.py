@@ -27,7 +27,6 @@ from printstash_core.printers import (
     ProviderRegistry,
 )
 from printstash_core.printers.contracts import ProjectPrintClient
-from sqlalchemy import update
 from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, select
 
@@ -1085,7 +1084,7 @@ async def start_printer_file(
         raise
 
     try:
-        await asyncio.to_thread(dispatch_leases.begin_start, job_id)
+        requested_at = await asyncio.to_thread(dispatch_leases.begin_start, job_id)
         if (
             native_project
             and isinstance(provider, ProjectPrintClient)
@@ -1112,13 +1111,7 @@ async def start_printer_file(
             detail=code,
         ) from exc
 
-    now = utcnow()
-    session.exec(
-        update(PrintJob)
-        .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
-        .values(state=PrintJobState.STARTED, started_at=now, updated_at=now)
-    )
-    dispatch_leases.release(session, job_id)
+    dispatch_leases.confirm_start(session, job_id, requested_at)
     session.commit()
     session.refresh(job)
 

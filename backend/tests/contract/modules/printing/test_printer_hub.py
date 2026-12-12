@@ -18,6 +18,7 @@ from sqlmodel import Session, select
 from app.db.models import FileType, PrintJob, PrintJobState
 from app.db.session import get_session_factory
 from app.modules.administration import runtime_config
+from app.modules.printing import dispatch_leases, print_spools, spoolman_editing
 from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import (
@@ -25,7 +26,13 @@ from app.modules.printing.printer_provider import (
     build_provider_registry,
     get_provider_client,
 )
-from tests.factories import build_file, build_model, build_print_job, build_printer
+from tests.factories import (
+    build_file,
+    build_model,
+    build_print_job,
+    build_printer,
+    build_user,
+)
 from tests.fakes.mock_printer import create_app
 from tests.fakes.server import start_server
 
@@ -110,7 +117,9 @@ class TestMoonrakerEmulator:
             running.stop()
 
 
-def _seed(db_session: Session, base_url: str) -> tuple[int, int]:
+def _seed(
+    db_session: Session, base_url: str, *, selected_plan: bool = False
+) -> tuple[int, int]:
     model = build_model(db_session, name="Mock", slug="mock-model", hash="z" * 64)
 
     f = build_file(
@@ -131,7 +140,7 @@ def _seed(db_session: Session, base_url: str) -> tuple[int, int]:
         f,
         printer_id=printer.id,
         remote_filename=REMOTE,
-        state=PrintJobState.STARTED,
+        state=PrintJobState.UPLOADING if selected_plan else PrintJobState.STARTED,
         spool_id=1,
     )
 
@@ -140,10 +149,34 @@ def _seed(db_session: Session, base_url: str) -> tuple[int, int]:
     runtime_config.set_spoolman_write_enabled(db_session, True)
     runtime_config.set_spoolman_config(db_session, base_url=f"{base_url}/spoolman")
 
+    if selected_plan:
+        assert dispatch_leases.acquire(db_session, printer.id, job.id)
+        actor = build_user(db_session, superuser=True)
+        edit, config = spoolman_editing.read(db_session)
+        target = spoolman_editing.inventory_target(edit, config)
+        proof = print_spools.verify_selection_target(db_session, actor, target)
+        assert proof is not None
+        print_spools.stage_plan(
+            db_session,
+            job,
+            print_spools.plan_from_legacy(1, None, None),
+            selection_target=proof,
+        )
+    db_session.commit()
+
     return printer.id, job.id
 
 
-async def _run_hub(printer_id: int, body) -> None:
+async def _start_selected_print(client: httpx.AsyncClient, job_id: int) -> None:
+    requested_at = await asyncio.to_thread(dispatch_leases.begin_start, job_id)
+    response = await client.post("/printer/print/start", params={"filename": REMOTE})
+    response.raise_for_status()
+    with get_session_factory().scoped_session() as session:
+        assert dispatch_leases.confirm_start(session, job_id, requested_at)
+        session.commit()
+
+
+async def _run_hub(printer_id: int, body, *, wait_for_live_idle: bool = False) -> None:
     """Run the real ``PrinterHub`` WS loop for one printer while ``body`` drives it.
 
     ``body`` is an async callback that issues HTTP commands against the mock and
@@ -153,9 +186,23 @@ async def _run_hub(printer_id: int, body) -> None:
     hub = PrinterHub(
         provider_builder=lambda printer: get_provider_client(printer, registry=registry)
     )
+    live_idle = asyncio.Event()
+    idle_reports = 0
+
+    async def observe(message):
+        nonlocal idle_reports
+        if message.get("data", {}).get("print_stats", {}).get("state") == "standby":
+            idle_reports += 1
+            if idle_reports >= 2:
+                live_idle.set()
+
+    if wait_for_live_idle:
+        await hub.bus.subscribe(hub._channel(printer_id), observe)
     stop = asyncio.Event()
     task = asyncio.create_task(hub._run_printer(printer_id, stop))
     try:
+        if wait_for_live_idle:
+            await asyncio.wait_for(live_idle.wait(), timeout=6)
         await body()
     finally:
         stop.set()
@@ -188,33 +235,41 @@ class TestStart:
     def test_a_completed_print_draws_down_the_linked_spool(
         self, db_session: Session
     ) -> None:
-        app, state = create_app(total_mm=1000.0, total_seconds=10.0, print_seconds=1.5)
+        app, state = create_app(
+            total_mm=1000.0,
+            total_seconds=10.0,
+            print_seconds=1.5,
+            native_spoolman=False,
+            moonraker_instance_id="2" * 32,
+            announce_history_start=True,
+        )
         running = start_server(app)
         try:
-            printer_id, job_id = _seed(db_session, running.base_url)
+            printer_id, job_id = _seed(db_session, running.base_url, selected_plan=True)
             start_weight = state.spools[1]["remaining_weight"]
 
-            # Kick off the simulated print on the printer.
-            resp = httpx.post(
-                f"{running.base_url}/printer/print/start", params={"filename": REMOTE}
-            )
-            assert resp.status_code == 200
+            async def drive() -> None:
+                async def print_from_idle() -> None:
+                    async with httpx.AsyncClient(base_url=running.base_url) as printer:
+                        await _start_selected_print(printer, job_id)
+                    await _wait_job_state(job_id, PrintJobState.COMPLETED)
+                    async with asyncio.timeout(5):
+                        while state.spoolman_use_count == 0:
+                            await asyncio.sleep(0.01)
 
-            async def _drive() -> None:
-                await _run_hub(
-                    printer_id,
-                    lambda: _wait_job_state(job_id, PrintJobState.COMPLETED),
-                )
+                await _run_hub(printer_id, print_from_idle, wait_for_live_idle=True)
 
-            asyncio.run(_drive())
+            asyncio.run(drive())
 
-            with get_session_factory().session() as s:
-                job = s.exec(select(PrintJob).where(PrintJob.id == job_id)).one()
+            with get_session_factory().session() as session:
+                job = session.get_one(PrintJob, job_id)
                 assert job.state == PrintJobState.COMPLETED
                 assert job.filament_used_mm == 1000.0
                 assert job.filament_used_g and job.filament_used_g > 0
-
-            assert state.spools[1]["remaining_weight"] < start_weight
+                assert state.spools[1]["remaining_weight"] == pytest.approx(
+                    start_weight - job.filament_used_g
+                )
+            assert state.spoolman_use_count == 1
         finally:
             running.stop()
 
@@ -287,23 +342,28 @@ class TestCancel:
         self, db_session: Session
     ) -> None:
         """A cancelled print finishes as CANCELLED and writes no usage to Spoolman."""
-        app, state = create_app(total_mm=1000.0, total_seconds=10.0, print_seconds=5.0)
+        app, state = create_app(
+            total_mm=1000.0,
+            total_seconds=10.0,
+            print_seconds=5.0,
+            announce_history_start=True,
+        )
         running = start_server(app)
         try:
-            printer_id, job_id = _seed(db_session, running.base_url)
+            printer_id, job_id = _seed(db_session, running.base_url, selected_plan=True)
             start_weight = state.spools[1]["remaining_weight"]
 
             async def _drive() -> None:
                 async with httpx.AsyncClient(base_url=running.base_url) as http:
-                    await http.post("/printer/print/start", params={"filename": REMOTE})
 
                     async def body() -> None:
+                        await _start_selected_print(http, job_id)
                         # Let it actually start printing, then cancel mid-run.
                         await _wait_job_state(job_id, PrintJobState.PRINTING)
                         await http.post("/printer/print/cancel")
                         await _wait_job_state(job_id, PrintJobState.CANCELLED)
 
-                    await _run_hub(printer_id, body)
+                    await _run_hub(printer_id, body, wait_for_live_idle=True)
 
             asyncio.run(_drive())
 

@@ -13,7 +13,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   getSpoolmanStatus,
+  getSpoolmanConsumptionReceipt,
   listSpools,
+  reconcileSpoolmanConsumption,
   syncSpoolmanFilaments,
   testSpoolman,
   updateSpoolman,
@@ -126,5 +128,53 @@ describe("syncSpoolmanFilaments", () => {
     const { url, init } = lastCall();
     expect(url).toBe("/api/v1/spoolman/sync-filaments");
     expect(init).toMatchObject({ method: "POST" });
+  });
+});
+
+describe("reconcileSpoolmanConsumption", () => {
+  const base = { edit_epoch: "d".repeat(32), edit_version: 6 };
+  const receipt = {
+    ...base,
+    id: 45,
+    edit_version: 7,
+    state: "reconciled",
+    resolution: "adjusted_externally",
+  };
+
+  it("uses a receipt-scoped conditional edit tag", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(receipt));
+
+    await expect(
+      reconcileSpoolmanConsumption(45, "adjusted_externally", { base }),
+    ).resolves.toEqual(receipt);
+
+    const request = lastCall();
+    expect(request.url).toBe("/api/v1/spoolman/consumption-receipts/45/reconcile");
+    const headers = new Headers(request.init.headers);
+    expect(headers.get("If-Match")).toBe(`"spoolman-consumption-45-e${base.edit_epoch}-v6"`);
+    expect(headers.get("X-PrintStash-Edit-Contract")).toBe("conditional-v1");
+    expect(request.init.body).toBe('{"resolution":"adjusted_externally"}');
+  });
+
+  it.each([
+    [{ edit_epoch: "a".repeat(32) }, "Invalid editing acknowledgement"],
+    [{ edit_version: 6 }, "Invalid editing acknowledgement"],
+    [{ id: 46 }, "Unexpected Spoolman consumption acknowledgement"],
+    [{ state: "needs_review" }, "Unexpected Spoolman consumption acknowledgement"],
+    [{ resolution: "already_accounted" }, "Unexpected Spoolman consumption acknowledgement"],
+  ] as const)("rejects an acknowledgement changed by %j", async (mismatch, error) => {
+    fetchMock.mockResolvedValue(jsonResponse({ ...receipt, ...mismatch }));
+
+    await expect(reconcileSpoolmanConsumption(45, "adjusted_externally", { base })).rejects.toThrow(
+      error,
+    );
+  });
+
+  it("rejects a detail response for a different receipt", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(receipt));
+
+    await expect(getSpoolmanConsumptionReceipt(46)).rejects.toThrow(
+      "Unexpected Spoolman consumption receipt",
+    );
   });
 });

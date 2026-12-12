@@ -176,6 +176,7 @@ class DispatchOutcomeUnknownError(PrinterJobError):
 class TransferReceipt:
     size_bytes: int
     sha256: str
+    start_requested_at: datetime | None = None
 
 
 def project_subtask_id(session: Session, printer_id: int) -> str:
@@ -202,11 +203,10 @@ def project_subtask_id(session: Session, printer_id: int) -> str:
 def start_failure_code(exc: Exception) -> str:
     """The job error for a failed start command.
 
-    A provider reports ``dispatch_outcome_unknown`` once a start may have
-    reached the printer (Bambu raises it for any failure after publishing).
-    Every other provider error happened before the command could take effect.
-    Moonraker cannot tell a refused connection from a lost reply, but Klipper
-    refuses a second start while printing, so a retry cannot duplicate one.
+    Providers report ``dispatch_outcome_unknown`` when they cannot confirm a
+    command that may have reached the printer. This includes Bambu failures
+    after publishing and Moonraker success statuses with malformed
+    acknowledgements. Moonraker transport errors keep their provider code.
     """
     if isinstance(exc, ProviderError):
         return exc.code
@@ -257,15 +257,16 @@ async def transfer_artifact(
                     raise PrinterJobError("project_subtask_required")
                 if not project:
                     local = toolpath
-                receipt = TransferReceipt(
-                    size_bytes=local.stat().st_size,
-                    sha256=await asyncio.to_thread(sha256_file, local),
-                )
+                size_bytes = local.stat().st_size
+                sha256 = await asyncio.to_thread(sha256_file, local)
+                requested_at = None
                 # An upload alone never starts a print, so its failure is definite.
                 await provider.upload(local, remote_filename)
                 if start_print:
                     if job_id is not None:
-                        await asyncio.to_thread(dispatch_leases.begin_start, job_id)
+                        requested_at = await asyncio.to_thread(
+                            dispatch_leases.begin_start, job_id
+                        )
                     try:
                         if (
                             project
@@ -296,7 +297,7 @@ async def transfer_artifact(
                         ):
                             raise DispatchOutcomeUnknownError() from exc
                         raise
-                return receipt
+                return TransferReceipt(size_bytes, sha256, requested_at)
         except ArtifactContentMissingError as exc:
             raise PrinterJobError("file_blob_missing") from exc
         except ArtifactContentError as exc:
@@ -537,6 +538,8 @@ def _claim_next_sync() -> int | None:
                 production_rates=rates,
                 production_cost=estimate,
                 dispatch_claimed_at=claimed_at,
+                start_requested_at=None,
+                start_confirmed_at=None,
                 dispatch_attempts=PrintJob.dispatch_attempts + 1,
                 updated_at=claimed_at,
             )
@@ -634,6 +637,8 @@ def _mark_dispatch_failed(job_id: int, code: str) -> None:
                         hold_reason=FeedHoldReason(code),
                         provider_job_id=None,
                         dispatch_claimed_at=None,
+                        start_requested_at=None,
+                        start_confirmed_at=None,
                         production_cost=None,
                         production_rates=None,
                         updated_at=utcnow(),
@@ -652,21 +657,25 @@ def _mark_dispatch_started(
     job_id: int, context: DispatchContext, receipt: TransferReceipt
 ) -> None:
     with get_session_factory().scoped_session() as session:
-        now = utcnow()
-        # MQTT progress or completion can arrive before the start acknowledgement.
-        session.exec(
-            update(PrintJob)
-            .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
-            .values(
-                state=PrintJobState.STARTED,
-                started_at=now,
-                error=None,
-                retryable=False,
-                blocked_reason=None,
-                updated_at=now,
+        if receipt.start_requested_at is not None:
+            dispatch_leases.confirm_start(session, job_id, receipt.start_requested_at)
+        else:
+            # Older locally claimed work can finish its transfer without new proof.
+            now = utcnow()
+            # MQTT progress or completion can arrive before the start acknowledgement.
+            session.exec(
+                update(PrintJob)
+                .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
+                .values(
+                    state=PrintJobState.STARTED,
+                    started_at=now,
+                    error=None,
+                    retryable=False,
+                    blocked_reason=None,
+                    updated_at=now,
+                )
             )
-        )
-        dispatch_leases.release(session, job_id)
+            dispatch_leases.release(session, job_id)
         session.commit()
         upsert_printer_file(
             session,
