@@ -1,3 +1,4 @@
+/** Home presents independently authorized workshop reads through the normal application links. */
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { rememberVaultView } from "@/lib/last-collection";

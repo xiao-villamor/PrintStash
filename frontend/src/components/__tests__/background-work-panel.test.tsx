@@ -404,7 +404,10 @@ describe("BackgroundWorkPanel", () => {
     expect(
       await screen.findByRole("heading", { name: "¿Buscas la vista previa de un modelo?" }),
     ).toBeVisible();
-    expect(screen.getByRole("link", { name: "Explorar modelos" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Explorar modelos" })).toHaveAttribute(
+      "href",
+      "/?type=all",
+    );
   });
 
   it("explains when nothing is in progress", async () => {

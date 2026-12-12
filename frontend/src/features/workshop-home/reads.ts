@@ -3,7 +3,7 @@ import { getFleetOverview } from "@/lib/api/fleet";
 import { listInboxAttention } from "@/lib/api/inbox";
 import { listLibraryPage } from "@/lib/api/library-browse";
 import { useAuth } from "@/lib/auth-context";
-import { useWorkshopCollection } from "./library-navigation";
+import { useWorkshopCollection } from "./collection-read";
 
 export function useWorkshopFleet(enabled = true) {
   const { user, verified } = useAuth();

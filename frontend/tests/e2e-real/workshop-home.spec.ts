@@ -181,223 +181,225 @@ function scopedLibrary(collection: LibraryFixture["collection"]) {
   return `/?${params}`;
 }
 
-test("keeps Library as the default until Home is selected", async ({ interactivePage: page }) => {
-  await page.goto("/login");
-  await signIn(page);
-  await expect(page).toHaveURL((url) => url.pathname === "/");
-  await collapseNavigationSidebar(page);
-
-  await page.getByRole("link", { name: "Home", exact: true }).click();
-  await expectHome(page);
-  await optIntoHome(page);
-  await page.goto("/");
-  await expect(page).toHaveURL(/\/home$/);
-  await expectHome(page);
-  await page.reload();
-  await expectHome(page);
-
-  const libraryShortcut = page
-    .getByRole("main")
-    .getByRole("link", { name: "Library", exact: true });
-  const [libraryTab] = await Promise.all([
-    page.context().waitForEvent("page"),
-    libraryShortcut.click({ button: "middle" }),
-  ]);
-  try {
-    const upload = libraryTab.getByRole("button", { name: "Upload", exact: true });
-    await expect(libraryTab).toHaveURL((url) => url.pathname === "/");
-    await collapseNavigationSidebar(libraryTab);
-    await expect(upload).toBeVisible();
-    await libraryTab.reload();
-    await expect(libraryTab).toHaveURL((url) => url.pathname === "/");
-    await expect(upload).toBeVisible();
-    await expect(page).toHaveURL(/\/home$/);
-  } finally {
-    await libraryTab.close();
-  }
-
-  await discardBrowserSession(page);
-  await page.goto("/login");
-  await signIn(page);
-  await expect(page).toHaveURL(/\/home$/);
-  await expectHome(page);
-  await page.goto(designSettings);
-  await expect(startupPicker(page)).toHaveValue("/home");
-});
-
-test("preserves explicit Library navigation with Home selected", async ({
-  page: seededPage,
-  interactivePage: page,
-  adminApi,
-  baseURL,
-}) => {
-  if (!baseURL) throw new Error("The real browser suite must provide a baseURL");
-  await seedInteractiveSession(seededPage, page, baseURL);
-  await optIntoHome(page);
-
-  await withPrivateModel(page, adminApi, async ({ collection, model }) => {
-    await discardBrowserSession(page);
-    await page.goto(scopedLibrary(collection));
-    await expect(page.getByRole("heading", { name: "Welcome back", exact: true })).toBeVisible();
-    await signIn(page);
-    await collapseNavigationSidebar(page);
-    await expect(page).toHaveURL(
-      (url) =>
-        url.pathname === "/" &&
-        url.searchParams.get("c") === collection.path &&
-        url.searchParams.get("sort") === "name-asc" &&
-        url.searchParams.get("scope") === "here",
-    );
-    await expect(modelCard(page, model.name)).toBeVisible();
-    const libraryUrl = page.url();
-    await openModelPage(page, model.name);
-    await expect(page.getByRole("heading", { name: model.name, exact: true })).toBeVisible();
-    await page.getByRole("link", { name: "Back", exact: true }).click();
-    await expect(page).toHaveURL(libraryUrl);
-    await expect(modelCard(page, model.name)).toBeVisible();
-
-    await page.goto("/home");
-    await expectHome(page);
-    const main = page.getByRole("main");
-    const modelLink = main.getByRole("link", { name: model.name });
-    await modelLink.click();
-    await expect(page).toHaveURL((url) => url.pathname === `/models/${model.id}`);
-    await page.goBack();
-    await expectHome(page);
-    await main.getByRole("link", { name: collection.name }).click();
-    await expect(page).toHaveURL(
-      (url) => url.pathname === "/" && url.searchParams.get("c") === collection.path,
-    );
-    await expect(modelCard(page, model.name)).toBeVisible();
-
-    await page.goBack();
-    await expectHome(page);
-    await main.getByRole("link", { name: "Library", exact: true }).click();
-    await expect(page).toHaveURL((url) => url.pathname === "/");
-    await page.reload();
-    await expect(page).toHaveURL((url) => url.pathname === "/");
-    await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeVisible();
-
-    await discardBrowserSession(page);
-    await page.goto(`/models/${model.id}`);
-    await signIn(page);
-    await expect(page).toHaveURL((url) => url.pathname === `/models/${model.id}`);
-    await expect(page.getByRole("heading", { name: model.name, exact: true })).toBeVisible();
-  });
-});
-
-test.describe("with a current session", () => {
-  test("opens a paused printer with the keyboard without sending commands", async ({
-    page,
-    pausedPrinter,
-  }) => {
-    const attemptedWrites: string[] = [];
-    await page.route("**/api/v1/**", async (route) => {
-      const request = route.request();
-      const method = request.method();
-      const path = new URL(request.url()).pathname;
-      // These POSTs issue short-lived credentials for read-only telemetry streams.
-      const readTicket =
-        method === "POST" &&
-        (path === "/api/v1/events/ticket" ||
-          path === `/api/v1/printers/${pausedPrinter.id}/ws-ticket`);
-      if (["GET", "HEAD", "OPTIONS"].includes(method) || readTicket) {
-        await route.fallback();
-        return;
-      }
-      attemptedWrites.push(`${method} ${path}`);
-      await route.abort();
-    });
-    await page.goto("/home");
-    await expectHome(page);
-    const attention = page.getByRole("region", { name: "Requires attention", exact: true });
-    const row = attention.getByRole("link", { name: new RegExp(pausedPrinter.name) });
-    await row.focus();
-    await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("Tab");
-    await expect(row).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(page).toHaveURL((url) => url.pathname === `/printers/${pausedPrinter.id}`);
-    await expect(
-      page.getByRole("heading", { name: pausedPrinter.name, exact: true }),
-    ).toBeVisible();
-    expect(attemptedWrites).toEqual([]);
-  });
-});
-
-test("isolates Home between accounts sharing a browser", async ({
-  interactivePage: page,
-  adminApi,
-  pausedPrinter,
-}) => {
-  const stamp = Date.now();
-  const username = `home-member-${stamp}`;
-  const switchingAdmin = { username: `home-admin-${stamp}`, password: memberPassword };
-  const created = await adminApi.post("/api/v1/admin/users", {
-    data: { username, password: memberPassword },
-  });
-  expect(created.status()).toBe(201);
-  const { id }: { id: number } = await created.json();
-  let switchingAdminId: number | undefined;
-  try {
-    const createdAdmin = await adminApi.post("/api/v1/admin/users", { data: switchingAdmin });
-    expect(createdAdmin.status()).toBe(201);
-    const { id: disposableId }: { id: number } = await createdAdmin.json();
-    switchingAdminId = disposableId;
-    const promoted = await adminApi.patch(`/api/v1/admin/users/${switchingAdminId}`, {
-      data: { is_superuser: true },
-    });
-    expect(promoted.ok()).toBe(true);
+test.describe("Workshop Home", () => {
+  test("keeps Library as the default until Home is selected", async ({ interactivePage: page }) => {
     await page.goto("/login");
-    await signIn(page, switchingAdmin);
+    await signIn(page);
+    await expect(page).toHaveURL((url) => url.pathname === "/");
+    await collapseNavigationSidebar(page);
+
+    await page.getByRole("link", { name: "Home", exact: true }).click();
+    await expectHome(page);
     await optIntoHome(page);
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/home$/);
+    await expectHome(page);
+    await page.reload();
+    await expectHome(page);
+
+    const libraryShortcut = page
+      .getByRole("main")
+      .getByRole("link", { name: "Library", exact: true });
+    const [libraryTab] = await Promise.all([
+      page.context().waitForEvent("page"),
+      libraryShortcut.click({ button: "middle" }),
+    ]);
+    try {
+      const upload = libraryTab.getByRole("button", { name: "Upload", exact: true });
+      await expect(libraryTab).toHaveURL((url) => url.pathname === "/");
+      await collapseNavigationSidebar(libraryTab);
+      await expect(upload).toBeVisible();
+      await libraryTab.reload();
+      await expect(libraryTab).toHaveURL((url) => url.pathname === "/");
+      await expect(upload).toBeVisible();
+      await expect(page).toHaveURL(/\/home$/);
+    } finally {
+      await libraryTab.close();
+    }
+
+    await discardBrowserSession(page);
+    await page.goto("/login");
+    await signIn(page);
+    await expect(page).toHaveURL(/\/home$/);
+    await expectHome(page);
+    await page.goto(designSettings);
+    await expect(startupPicker(page)).toHaveValue("/home");
+  });
+
+  test("preserves explicit Library navigation with Home selected", async ({
+    page: seededPage,
+    interactivePage: page,
+    adminApi,
+    baseURL,
+  }) => {
+    if (!baseURL) throw new Error("The real browser suite must provide a baseURL");
+    await seedInteractiveSession(seededPage, page, baseURL);
+    await optIntoHome(page);
+
     await withPrivateModel(page, adminApi, async ({ collection, model }) => {
+      await discardBrowserSession(page);
       await page.goto(scopedLibrary(collection));
+      await expect(page.getByRole("heading", { name: "Welcome back", exact: true })).toBeVisible();
+      await signIn(page);
       await collapseNavigationSidebar(page);
+      await expect(page).toHaveURL(
+        (url) =>
+          url.pathname === "/" &&
+          url.searchParams.get("c") === collection.path &&
+          url.searchParams.get("sort") === "name-asc" &&
+          url.searchParams.get("scope") === "here",
+      );
       await expect(modelCard(page, model.name)).toBeVisible();
+      const libraryUrl = page.url();
+      await openModelPage(page, model.name);
+      await expect(page.getByRole("heading", { name: model.name, exact: true })).toBeVisible();
+      await page.getByRole("link", { name: "Back", exact: true }).click();
+      await expect(page).toHaveURL(libraryUrl);
+      await expect(modelCard(page, model.name)).toBeVisible();
+
       await page.goto("/home");
       await expectHome(page);
       const main = page.getByRole("main");
-      await expect(main.getByRole("link", { name: collection.name })).toBeVisible();
-      await expect(main.getByRole("link", { name: model.name })).toBeVisible();
-      await expect(
-        main
-          .getByRole("region", { name: "Requires attention", exact: true })
-          .getByRole("link", { name: new RegExp(pausedPrinter.name) }),
-      ).toBeVisible();
-
-      await signOut(page);
-      await signIn(page, { username, password: memberPassword });
-      await expect(page).toHaveURL((url) => url.pathname === "/");
-      await collapseNavigationSidebar(page);
-      await page.getByRole("link", { name: "Home", exact: true }).click();
+      const modelLink = main.getByRole("link", { name: model.name });
+      await modelLink.click();
+      await expect(page).toHaveURL((url) => url.pathname === `/models/${model.id}`);
+      await page.goBack();
       await expectHome(page);
-      await expect(main.getByText("No recent models.", { exact: true })).toBeVisible();
-      await expect(main.getByText("No items need attention.", { exact: true })).toBeVisible();
-      for (const hidden of [collection.name, model.name, pausedPrinter.name]) {
-        await expect(page.getByText(hidden, { exact: false })).toHaveCount(0);
-      }
-      await expect(main.getByRole("link", { name: "Library", exact: true })).toBeVisible();
-      await page.goto(designSettings);
-      await collapseNavigationSidebar(page);
-      await expect(startupPicker(page)).toHaveValue("/");
-      const brand = page
-        .getByRole("navigation", { name: "Navigation", exact: true })
-        .getByRole("link", { name: "PrintStash", exact: true });
-      await expect(brand).toBeVisible();
-      await expect(brand).not.toHaveAttribute("href", new RegExp(collection.path));
-      await expect(page.locator(`a[href*="${collection.path}"]`)).toHaveCount(0);
-      await expect(page.getByText(collection.name, { exact: false })).toHaveCount(0);
-      await expect(page).not.toHaveTitle(new RegExp(collection.name));
+      await main.getByRole("link", { name: collection.name }).click();
+      await expect(page).toHaveURL(
+        (url) => url.pathname === "/" && url.searchParams.get("c") === collection.path,
+      );
+      await expect(modelCard(page, model.name)).toBeVisible();
+
+      await page.goBack();
+      await expectHome(page);
+      await main.getByRole("link", { name: "Library", exact: true }).click();
+      await expect(page).toHaveURL((url) => url.pathname === "/");
+      await page.reload();
+      await expect(page).toHaveURL((url) => url.pathname === "/");
+      await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeVisible();
+
+      await discardBrowserSession(page);
+      await page.goto(`/models/${model.id}`);
+      await signIn(page);
+      await expect(page).toHaveURL((url) => url.pathname === `/models/${model.id}`);
+      await expect(page.getByRole("heading", { name: model.name, exact: true })).toBeVisible();
     });
-  } finally {
+  });
+
+  test.describe("with a current session", () => {
+    test("opens a paused printer with the keyboard without sending commands", async ({
+      page,
+      pausedPrinter,
+    }) => {
+      const attemptedWrites: string[] = [];
+      await page.route("**/api/v1/**", async (route) => {
+        const request = route.request();
+        const method = request.method();
+        const path = new URL(request.url()).pathname;
+        // These POSTs issue short-lived credentials for read-only telemetry streams.
+        const readTicket =
+          method === "POST" &&
+          (path === "/api/v1/events/ticket" ||
+            path === `/api/v1/printers/${pausedPrinter.id}/ws-ticket`);
+        if (["GET", "HEAD", "OPTIONS"].includes(method) || readTicket) {
+          await route.fallback();
+          return;
+        }
+        attemptedWrites.push(`${method} ${path}`);
+        await route.abort();
+      });
+      await page.goto("/home");
+      await expectHome(page);
+      const attention = page.getByRole("region", { name: "Requires attention", exact: true });
+      const row = attention.getByRole("link", { name: new RegExp(pausedPrinter.name) });
+      await row.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(row).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL((url) => url.pathname === `/printers/${pausedPrinter.id}`);
+      await expect(
+        page.getByRole("heading", { name: pausedPrinter.name, exact: true }),
+      ).toBeVisible();
+      expect(attemptedWrites).toEqual([]);
+    });
+  });
+
+  test("isolates Home between accounts sharing a browser", async ({
+    interactivePage: page,
+    adminApi,
+    pausedPrinter,
+  }) => {
+    const stamp = Date.now();
+    const username = `home-member-${stamp}`;
+    const switchingAdmin = { username: `home-admin-${stamp}`, password: memberPassword };
+    const created = await adminApi.post("/api/v1/admin/users", {
+      data: { username, password: memberPassword },
+    });
+    expect(created.status()).toBe(201);
+    const { id }: { id: number } = await created.json();
+    let switchingAdminId: number | undefined;
     try {
-      if (switchingAdminId !== undefined)
-        expect(
-          (await adminApi.delete(`/api/v1/admin/users/${switchingAdminId}?remove=true`)).status(),
-        ).toBe(204);
+      const createdAdmin = await adminApi.post("/api/v1/admin/users", { data: switchingAdmin });
+      expect(createdAdmin.status()).toBe(201);
+      const { id: disposableId }: { id: number } = await createdAdmin.json();
+      switchingAdminId = disposableId;
+      const promoted = await adminApi.patch(`/api/v1/admin/users/${switchingAdminId}`, {
+        data: { is_superuser: true },
+      });
+      expect(promoted.ok()).toBe(true);
+      await page.goto("/login");
+      await signIn(page, switchingAdmin);
+      await optIntoHome(page);
+      await withPrivateModel(page, adminApi, async ({ collection, model }) => {
+        await page.goto(scopedLibrary(collection));
+        await collapseNavigationSidebar(page);
+        await expect(modelCard(page, model.name)).toBeVisible();
+        await page.goto("/home");
+        await expectHome(page);
+        const main = page.getByRole("main");
+        await expect(main.getByRole("link", { name: collection.name })).toBeVisible();
+        await expect(main.getByRole("link", { name: model.name })).toBeVisible();
+        await expect(
+          main
+            .getByRole("region", { name: "Requires attention", exact: true })
+            .getByRole("link", { name: new RegExp(pausedPrinter.name) }),
+        ).toBeVisible();
+
+        await signOut(page);
+        await signIn(page, { username, password: memberPassword });
+        await expect(page).toHaveURL((url) => url.pathname === "/");
+        await collapseNavigationSidebar(page);
+        await page.getByRole("link", { name: "Home", exact: true }).click();
+        await expectHome(page);
+        await expect(main.getByText("No recent models.", { exact: true })).toBeVisible();
+        await expect(main.getByText("No items need attention.", { exact: true })).toBeVisible();
+        for (const hidden of [collection.name, model.name, pausedPrinter.name]) {
+          await expect(page.getByText(hidden, { exact: false })).toHaveCount(0);
+        }
+        await expect(main.getByRole("link", { name: "Library", exact: true })).toBeVisible();
+        await page.goto(designSettings);
+        await collapseNavigationSidebar(page);
+        await expect(startupPicker(page)).toHaveValue("/");
+        const brand = page
+          .getByRole("navigation", { name: "Navigation", exact: true })
+          .getByRole("link", { name: "PrintStash", exact: true });
+        await expect(brand).toBeVisible();
+        await expect(brand).not.toHaveAttribute("href", new RegExp(collection.path));
+        await expect(page.locator(`a[href*="${collection.path}"]`)).toHaveCount(0);
+        await expect(page.getByText(collection.name, { exact: false })).toHaveCount(0);
+        await expect(page).not.toHaveTitle(new RegExp(collection.name));
+      });
     } finally {
-      expect((await adminApi.delete(`/api/v1/admin/users/${id}?remove=true`)).status()).toBe(204);
+      try {
+        if (switchingAdminId !== undefined)
+          expect(
+            (await adminApi.delete(`/api/v1/admin/users/${switchingAdminId}?remove=true`)).status(),
+          ).toBe(204);
+      } finally {
+        expect((await adminApi.delete(`/api/v1/admin/users/${id}?remove=true`)).status()).toBe(204);
+      }
     }
-  }
+  });
 });

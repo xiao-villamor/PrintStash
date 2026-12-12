@@ -1,3 +1,4 @@
+/** The focused Printers route exposes only the selected job and verified actions. */
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { queryKeys } from "@/lib/query-client";

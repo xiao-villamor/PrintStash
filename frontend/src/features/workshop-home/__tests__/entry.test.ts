@@ -1,3 +1,4 @@
+/** Startup intent and remembered collection identity stay scoped to the current account. */
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   cleanLibraryEntry,
