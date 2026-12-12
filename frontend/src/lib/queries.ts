@@ -52,7 +52,7 @@ import {
 } from "@/lib/api";
 import { queryKeys } from "@/lib/query-client";
 import { parseApiError } from "@/lib/errors";
-import { requireSessionVersion } from "@/lib/session-transport";
+import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import type { EditingBase } from "@/types/editing";
 import type {
   CollectionLookupRead,
@@ -431,16 +431,41 @@ export function useVaultConfig(options?: { enabled?: boolean; retry?: false }) {
 }
 
 export function useSpoolmanStatus(options?: { enabled?: boolean }) {
-  const api = useQueryApi();
-  const result = useQuery({
-    ...spoolmanStatusOptions(api.getSpoolmanStatus),
-    enabled: options?.enabled ?? true,
-  });
+  const result = useSpoolmanSettings(options?.enabled ?? true);
   // Refused settings cannot authorize the dependent inventory read.
   return stockRefusal(result.error) ? { ...result, data: undefined } : result;
 }
 
+// This state replaces old picker rows in their own cache entry. A manual
+// Query write also replaces the state an in-flight read reverts to on cancel.
+type PickerStock = SpoolRead[] | { kind: "unavailable"; error: Error };
 const prepareStock = { queryKey: queryKeys.spools, exact: true } as const;
+
+function capturePickerRead(client: QueryClient) {
+  const query = client.getQueryCache().find<PickerStock>(prepareStock);
+  return {
+    query,
+    promise: query?.promise,
+    pending: query !== undefined && query.state.fetchStatus !== "idle",
+    version: query?.state.dataUpdateCount,
+  };
+}
+
+function withholdPickerStock(
+  client: QueryClient,
+  earlier: ReturnType<typeof capturePickerRead>,
+  error: Error,
+) {
+  const current = capturePickerRead(client);
+  if (!current.query || current.query !== earlier.query) return;
+  const sameRequest = current.promise === earlier.promise;
+  // A read already pending when Materials started can publish old rows
+  // during confirmation. A newer read may still publish its own result.
+  if (current.version !== earlier.version && !(sameRequest && earlier.pending)) return;
+  if (sameRequest && current.pending) void client.cancelQueries(prepareStock);
+  if (current.query.state.status !== "error" && current.query.state.data !== undefined)
+    client.setQueryData<PickerStock>(queryKeys.spools, () => ({ kind: "unavailable", error }));
+}
 
 function clearPrepareStock(client: QueryClient) {
   const cache = client.getQueryCache();
@@ -452,57 +477,105 @@ function clearPrepareStock(client: QueryClient) {
   else stock.reset();
 }
 
-function stockRefusal(error: unknown): 401 | 403 | 412 | null {
+function stockRefusal(error: Error | null | undefined): 401 | 403 | 412 | null {
   const { status } = parseApiError(error);
   return status === 401 || status === 403 || status === 412 ? status : null;
 }
 
 export function useMaterialsSpoolmanStatus(session: number) {
+  return useSpoolmanSettings(true, session);
+}
+
+function useSpoolmanSettings(enabled: boolean, materialsSession?: number) {
   const api = useQueryApi();
   const client = useQueryClient();
   return useQuery({
     ...spoolmanStatusOptions(async ({ signal } = {}) => {
+      const session = materialsSession ?? getSessionVersion();
       requireSessionVersion(session);
       const previous = client.getQueryState<Awaited<ReturnType<typeof api.getSpoolmanStatus>>>(
         queryKeys.spoolmanStatus,
-      )?.data;
+      );
+      const earlier = capturePickerRead(client);
       try {
         const current = await api.getSpoolmanStatus({ signal });
         signal?.throwIfAborted();
         requireSessionVersion(session);
         if (
-          !current.enabled ||
-          !current.base_url ||
-          (previous &&
-            (current.edit_epoch !== previous.edit_epoch ||
-              current.edit_version !== previous.edit_version))
+          materialsSession !== undefined &&
+          (!current.enabled ||
+            !current.base_url ||
+            (previous?.data && !sameSpoolmanSettings(current, previous.data)))
         )
           clearPrepareStock(client);
         return current;
       } catch (error) {
         signal?.throwIfAborted();
         requireSessionVersion(session);
-        if (stockRefusal(error)) clearPrepareStock(client);
+        const failure = parseApiError(error);
+        if (stockRefusal(failure)) {
+          clearPrepareStock(client);
+        } else {
+          if (previous?.error && stockRefusal(previous.error)) throw previous.error;
+          if (previous?.data?.enabled && previous.data.base_url)
+            withholdPickerStock(client, earlier, failure);
+        }
         throw error;
       }
     }),
-    refetchOnMount: "always",
+    enabled,
+    ...(materialsSession !== undefined && { refetchOnMount: "always" as const }),
   });
 }
 
 /** Spoolman inventory. Only fetched when the integration is enabled. */
 export function useSpools(options?: { enabled?: boolean }) {
   const api = useQueryApi();
-  return useQuery<SpoolRead[]>({
+  const client = useQueryClient();
+  const result = useQuery<PickerStock>({
     queryKey: queryKeys.spools,
-    queryFn: ({ signal }) => api.listSpools(false, { signal }),
+    queryFn: async ({ signal }) => {
+      const previous = client.getQueryState(queryKeys.spools)?.error;
+      try {
+        return await api.listSpools(false, { signal });
+      } catch (error) {
+        signal.throwIfAborted();
+        if (previous && stockRefusal(previous) && !stockRefusal(parseApiError(error)))
+          throw previous;
+        throw error;
+      }
+    },
     enabled: options?.enabled ?? true,
+    refetchOnMount: (query) =>
+      query.state.data && !Array.isArray(query.state.data) ? "always" : true,
   });
+  if (result.isError) return { ...result, data: undefined };
+  if (result.data && !Array.isArray(result.data)) {
+    return {
+      ...result,
+      data: undefined,
+      error: result.data.error,
+      isSuccess: false,
+      isError: true,
+      isLoadingError: true,
+      status: "error" as const,
+    };
+  }
+  return { ...result, data: result.data };
 }
 
 type ConfirmedSpools =
   | { kind: "available"; rows: SpoolRead[]; readAt: number }
   | { kind: "refused"; status: 401 | 403 | 412 };
+
+function sameSpoolmanSettings(current: EditingBase | undefined, base: EditingBase) {
+  return current?.edit_epoch === base.edit_epoch && current.edit_version === base.edit_version;
+}
+
+function isCurrentSpoolmanSettings(client: QueryClient, base: EditingBase) {
+  const settings = client.getQueryState<EditingBase>(queryKeys.spoolmanStatus);
+  return !stockRefusal(settings?.error) && sameSpoolmanSettings(settings?.data, base);
+}
 
 export function useConfirmedSpools(session: number, base: EditingBase | null) {
   const api = useQueryApi();
@@ -512,22 +585,21 @@ export function useConfirmedSpools(session: number, base: EditingBase | null) {
     queryFn: base
       ? async ({ signal }) => {
           requireSessionVersion(session);
-          const picker = client.getQueryCache().find(prepareStock);
-          const pickerRequest = picker?.promise;
-          const pickerWasPending = picker?.state.fetchStatus !== "idle";
-          const pickerVersion = picker?.state.dataUpdateCount;
+          const earlier = capturePickerRead(client);
           try {
             const rows = await api.listSpools(false, { base, signal });
             signal.throwIfAborted();
             requireSessionVersion(session);
-            const currentPicker = client.getQueryCache().find(prepareStock);
+            const current = capturePickerRead(client);
             // A read already in flight can finish after confirmation starts
             // and still carry older stock. Leave a newer request alone.
             if (
-              currentPicker &&
-              currentPicker === picker &&
-              currentPicker.promise === pickerRequest &&
-              (pickerWasPending || currentPicker.state.dataUpdateCount === pickerVersion)
+              current.query &&
+              current.query === earlier.query &&
+              !stockRefusal(current.query.state.error) &&
+              isCurrentSpoolmanSettings(client, base) &&
+              current.promise === earlier.promise &&
+              (earlier.pending || current.version === earlier.version)
             ) {
               clearPrepareStock(client);
               void client.refetchQueries({ ...prepareStock, type: "active" });
@@ -536,13 +608,16 @@ export function useConfirmedSpools(session: number, base: EditingBase | null) {
           } catch (error) {
             signal.throwIfAborted();
             requireSessionVersion(session);
-            const status = stockRefusal(error);
+            const failure = parseApiError(error);
+            const status = stockRefusal(failure);
             // Refusal replaces the previous snapshot. Operational failures can
             // keep it for this same session and confirmed settings revision.
             if (status) {
               clearPrepareStock(client);
               return { kind: "refused", status };
             }
+            if (isCurrentSpoolmanSettings(client, base))
+              withholdPickerStock(client, earlier, failure);
             throw error;
           }
         }

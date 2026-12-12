@@ -2,11 +2,17 @@
  * Choosing a spool for a new print or a repeat, through the real backend.
  *
  * The Moonraker emulator reports the active Spoolman spool in its print
- * history and Activity shows what was recorded. Queue again suggests that
- * spool for an explicit current inventory pick. The new attempt stores the
+ * history. Activity and Queue again show its unverified number separately
+ * from any explicit current inventory pick. The new attempt stores the
  * verified plan and the prior attempt keeps the historical report.
  */
-import type { PrinterRead, PrintJobRead, PrintJobSpoolsRead, SpoolmanStatus } from "@/types";
+import type {
+  PrinterMaterialStateRead,
+  PrinterRead,
+  PrintJobRead,
+  PrintJobSpoolsRead,
+  SpoolmanStatus,
+} from "@/types";
 import { expect, test } from "./helpers";
 import { collapseNavigationSidebar, completedJob, gcodeFor } from "./util";
 
@@ -137,7 +143,7 @@ test.describe("print spools", () => {
     }
   });
 
-  test("queues a repeat with the spool the printer reported", async ({
+  test("persists an explicit repeat choice beside a printer-reported number", async ({
     page,
     request,
   }, testInfo) => {
@@ -223,6 +229,24 @@ test.describe("print spools", () => {
       const printer: PrinterRead = await registered.json();
       api = `/api/v1/printers/${printer.id}`;
 
+      await expect
+        .poll(async () => {
+          const response = await page.request.get(`${api}/material-state`);
+          if (!response.ok()) return null;
+          const setup: PrinterMaterialStateRead = await response.json();
+          return setup.slots.find((slot) => slot.source === "moonraker_spoolman")
+            ?.external_spool_id;
+        })
+        .toBe(SPOOL_ID);
+      await page.goto(`/printers/${printer.id}`);
+      await collapseNavigationSidebar(page);
+      const filament = page.getByRole("region", { name: "Filament" });
+      await expect(
+        filament.getByText(`Moonraker reported Spoolman #${SPOOL_ID} (unverified)`),
+      ).toBeVisible();
+      await expect(filament.locator("time[datetime]")).toBeVisible();
+      await expect(filament.getByText(SPOOL_NAME)).toHaveCount(0);
+
       // ── Importing the printer's history records the reported spool ──
       const imported = await page.request.post(
         `/api/v1/models/${modelId}/print-jobs/import-printer/${printer.id}`,
@@ -238,19 +262,23 @@ test.describe("print spools", () => {
         {
           provider: "spoolman",
           spool_id: SPOOL_ID,
-          spool_name: SPOOL_NAME,
-          spool_filament_id: expect.any(Number),
+          spool_name: null,
+          spool_filament_id: null,
         },
       ];
       expect(await spoolsOf(first.id)).toEqual({ planned: [], reported });
 
-      // ── Activity shows the report, and Queue again offers that spool ──
+      // ── Activity and Queue again show the unverified report ──
       await page.goto(`/models/${modelId}?tab=history`);
       await collapseNavigationSidebar(page);
-      const attempt = page.getByRole("article").filter({ hasText: "Reported by Spoolman:" });
+      const attempt = page
+        .getByRole("article")
+        .filter({ hasText: "Printer-reported Spoolman numbers (unverified):" });
       await expect(attempt).toHaveCount(1);
-      await expect(attempt.getByRole("term")).toHaveText(["Reported by Spoolman:"]);
-      await expect(attempt.getByRole("definition")).toHaveText([`${SPOOL_NAME} (#${SPOOL_ID})`]);
+      await expect(attempt.getByRole("term")).toHaveText([
+        "Printer-reported Spoolman numbers (unverified):",
+      ]);
+      await expect(attempt.getByRole("definition")).toHaveText([`#${SPOOL_ID}`]);
       await expect(attempt.getByRole("button", { name: "Queue again" })).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("activity-reported-spool.png") });
 
@@ -265,9 +293,7 @@ test.describe("print spools", () => {
       const spoolChoice = spools.getByRole("button", { name: /^Spool/ });
       await expect(spoolChoice).toContainText("No spool");
       await expect(
-        spools.getByText(
-          `Last reported spool: ${SPOOL_NAME}. Choose a spool from the current inventory to use it.`,
-        ),
+        dialog.getByText(`Printer-reported Spoolman numbers (unverified): #${SPOOL_ID}`),
       ).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("queue-again-spools.png") });
 
@@ -295,6 +321,7 @@ test.describe("print spools", () => {
         ],
       });
       expect(await spoolsOf(first.id)).toEqual({ planned: [], reported });
+      await page.reload();
       const repeated = page.getByRole("article").filter({ hasText: "Planned spools:" });
       await expect(repeated).toHaveCount(1);
       await expect(repeated.getByRole("definition")).toContainText(`(#${SPOOL_ID})`);

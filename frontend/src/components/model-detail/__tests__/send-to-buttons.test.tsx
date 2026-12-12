@@ -663,7 +663,7 @@ describe("SendToQueue", () => {
   it("retries only the printer with a definite stale admission refusal", async () => {
     const target = `spoolman-target-e${"a".repeat(32)}-v2`;
     const latest = `spoolman-target-e${"b".repeat(32)}-v1`;
-    const { client } = renderPanel({
+    renderPanel({
       open: true,
       printers: [
         printer,
@@ -682,23 +682,38 @@ describe("SendToQueue", () => {
     await userEvent.click(await screen.findByRole("option", { name: /^Third printer/ }));
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
     await pickSpool(/PLA Red/);
-    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
-    expect(await screen.findByText(/The selection for PLA Red is no longer current/)).toBeVisible();
+    const fetchRepairedInventory = vi.fn<typeof fetch>(async (input) => {
+      if (!String(input).endsWith("/api/v1/spoolman/spools"))
+        throw new Error(`Unexpected request: ${String(input)}`);
+      return new Response(JSON.stringify([aSpool({ selection_target: latest })]), {
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchRepairedInventory);
+    try {
+      await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+      expect(
+        await screen.findByText(/The selection for PLA Red is no longer current/),
+      ).toBeVisible();
 
-    act(() => client.setQueryData(queryKeys.spools, [aSpool({ selection_target: latest })]));
-    expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
-    expect(sendToPrinter).toHaveBeenCalledTimes(3);
-    await pickSpool(/PLA Red/);
-    sendToPrinter.mockResolvedValue(queuedJob);
-    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+      await waitFor(() => expect(fetchRepairedInventory).toHaveBeenCalled());
+      expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
+      expect(sendToPrinter).toHaveBeenCalledTimes(3);
+      await userEvent.click(await screen.findByRole("button", { name: "Spool" }));
+      await userEvent.click(await screen.findByRole("option", { name: /PLA Red/ }));
+      sendToPrinter.mockResolvedValue(queuedJob);
+      await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
 
-    await waitFor(() =>
-      expect(sendToPrinter).toHaveBeenLastCalledWith(
-        9,
-        expect.objectContaining({ spool_selection_target: latest }),
-      ),
-    );
-    expect(sendToPrinter.mock.calls.map(([id]) => id)).toEqual([7, 9, 10, 9]);
+      await waitFor(() =>
+        expect(sendToPrinter).toHaveBeenLastCalledWith(
+          9,
+          expect.objectContaining({ spool_selection_target: latest }),
+        ),
+      );
+      expect(sendToPrinter.mock.calls.map(([id]) => id)).toEqual([7, 9, 10, 9]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("lets the operator clear a stale spool when inventory goes away", async () => {
@@ -876,6 +891,49 @@ describe("SendToQueue", () => {
 });
 
 describe("SendToButtons sliced archives", () => {
+  it("shows recorded Moonraker slots when inventory is off", async () => {
+    const { client } = renderPanel({
+      open: true,
+      initialDeliveryMode: "queue",
+      onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+      printers: [aPrinter({ id: 7, name: "Farm printer", provider: "moonraker" })],
+    });
+    client.setQueryData(["printers", 7, "material-state"], {
+      printer_id: 7,
+      updated_at: "2026-01-01T04:30:00Z",
+      provider_sync_enabled: true,
+      slots: [
+        {
+          label: "Moonraker active spool",
+          slot_key: "tool0",
+          source: "moonraker_spoolman",
+          confidence: "externally_tracked",
+          observed_at: "2026-01-01T04:30:00Z",
+          stale: true,
+          state: "unknown",
+          material_type: null,
+          material_brand: null,
+          color_hex: null,
+          spool_id: null,
+          spool_name: null,
+          spool_filament_id: null,
+          tool_key: "tool0",
+          external_spool_id: 7,
+        },
+      ],
+      tools: [],
+    } satisfies PrinterMaterialStateRead);
+    await userEvent.click(screen.getByRole("button", { name: "Printer" }));
+    await userEvent.click(await screen.findByRole("option", { name: /Farm printer/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Recorded printer slots" }));
+    expect(screen.getByText("Moonraker reported Spoolman #7 (unverified)")).toBeVisible();
+
+    await userEvent.click(screen.getByRole("radio", { name: "Target group" }));
+    expect(
+      screen.queryByRole("button", { name: "Recorded printer slots" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("keeps recorded AMS slots visible beside feed choices", async () => {
     const { client } = renderPanel({
       open: true,

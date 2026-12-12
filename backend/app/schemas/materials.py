@@ -3,7 +3,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.db.models import MaterialSlotState, MaterialSource
 from app.schemas.print_spools import SpoolSelectionTarget
@@ -21,6 +28,15 @@ class MaterialToolWrite(BaseModel):
     tool_key: MaterialKey
     label: str = Field(min_length=1, max_length=128)
     nozzle_diameter_mm: float | None = Field(default=None, gt=0, le=5)
+
+
+class MaterialNozzleWrite(BaseModel):
+    """Update tool0's diameter in merge mode without changing its manual label."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tool_key: Literal["tool0"]
+    nozzle_diameter_mm: float | None = Field(gt=0, le=5)
 
 
 class MaterialSlotWrite(BaseModel):
@@ -58,7 +74,7 @@ class ManualMaterialStateUpdate(BaseModel):
 
     expected_updated_at: datetime | None = None
     mode: Literal["replace", "merge"] = "replace"
-    tools: list[MaterialToolWrite] = Field(
+    tools: list[MaterialToolWrite | MaterialNozzleWrite] = Field(
         default_factory=list, max_length=MAX_MANUAL_TOOLS
     )
     slots: list[MaterialSlotWrite] = Field(
@@ -67,6 +83,14 @@ class ManualMaterialStateUpdate(BaseModel):
     removed_slot_keys: list[MaterialKey] = Field(
         default_factory=list, max_length=MAX_MANUAL_SLOTS
     )
+
+    @model_validator(mode="after")
+    def _nozzle_write_requires_merge(self) -> ManualMaterialStateUpdate:
+        if self.mode != "merge" and any(
+            isinstance(tool, MaterialNozzleWrite) for tool in self.tools
+        ):
+            raise ValueError("material_nozzle_write_requires_merge")
+        return self
 
 
 class MaterialToolRead(BaseModel):
@@ -94,6 +118,10 @@ class MaterialSlotRead(BaseModel):
     spool_id: int | None = None
     spool_name: str | None = None
     spool_filament_id: int | None = None
+    external_spool_id: int | None = Field(
+        default=None,
+        description="Spool number reported by Moonraker. Inventory is unverified.",
+    )
     observed_at: datetime | None = None
     stale: bool = False
 

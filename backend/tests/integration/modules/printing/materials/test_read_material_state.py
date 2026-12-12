@@ -255,6 +255,63 @@ class TestReadMaterialState:
         state = materials.read_material_state(db_session, int(printer.id))
         assert state.slots[0].stale is False
 
+    @pytest.mark.parametrize("status", [PrinterStatus.READY, PrinterStatus.OFFLINE])
+    @pytest.mark.parametrize("number", [None, 7])
+    def test_projects_legacy_moonraker_reference(
+        self,
+        db_session: Session,
+        printer: Printer,
+        status: PrinterStatus,
+        number: int | None,
+    ) -> None:
+        printer.status = status
+        db_session.add(printer)
+        legacy = build_material_slot(
+            db_session,
+            printer,
+            source=MaterialSource.MOONRAKER_SPOOLMAN,
+            slot_key="tool0",
+            tool_key="tool0",
+            label="Moonraker active spool",
+            spool_id=number,
+            spool_name="A catalog label",
+            spool_filament_id=70,
+            material_type="PLA",
+            material_brand="A catalog vendor",
+            color_hex="#FF0000",
+        )
+
+        [slot] = materials.read_material_state(db_session, int(printer.id)).slots
+
+        assert slot.observed_at == legacy.observed_at
+        assert slot.stale is (status == PrinterStatus.OFFLINE)
+        assert slot.source == MaterialSource.MOONRAKER_SPOOLMAN
+        assert slot.confidence == "externally_tracked"
+        assert (slot.slot_key, slot.tool_key, slot.label) == (
+            "tool0",
+            "tool0",
+            legacy.label,
+        )
+        assert slot.state == "unknown"
+        assert slot.external_spool_id == number
+        assert (slot.spool_id, slot.spool_name, slot.spool_filament_id) == (None,) * 3
+        assert (slot.material_type, slot.material_brand, slot.color_hex) == (None,) * 3
+
+    def test_preserves_same_key_manual_feed_with_moonraker_reference(
+        self, db_session: Session, printer: Printer, operator: User
+    ) -> None:
+        load_manual_state(db_session, printer, operator, material="ABS")
+        build_material_slot(
+            db_session, printer, source=MaterialSource.MOONRAKER_SPOOLMAN, spool_id=7
+        )
+
+        slots = materials.read_material_state(db_session, int(printer.id)).slots
+
+        assert {(slot.source, slot.material_type) for slot in slots} == {
+            (MaterialSource.MANUAL, "ABS"),
+            (MaterialSource.MOONRAKER_SPOOLMAN, None),
+        }
+
     def test_reports_a_printer_that_does_not_exist(self, db_session: Session) -> None:
         with pytest.raises(materials.MaterialStateError, match="printer_not_found"):
             materials.read_material_state(db_session, 999_999)

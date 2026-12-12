@@ -11,13 +11,19 @@ from datetime import datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.core.time import utcnow
-from app.db.models import Printer, PrinterRole, PrinterStatus
+from app.db.models import (
+    MaterialSource,
+    Printer,
+    PrinterPermission,
+    PrinterRole,
+    PrinterStatus,
+)
 from app.modules.administration import runtime_config
 from app.modules.printing import materials, printer_hub, spoolman_editing
-from tests.factories import build_printer
+from tests.factories import build_printer, build_printer_tool
 from tests.integration.api.v1.printers._helpers import grant_printer, user_headers
 
 TOOL = {"tool_key": "tool0", "label": "Tool 0", "nozzle_diameter_mm": 0.4}
@@ -136,6 +142,146 @@ class TestGetPrinterMaterialState:
 
 
 class TestReplaceManualMaterialState:
+    @pytest.mark.usefixtures("threaded_hub_db")
+    @pytest.mark.parametrize("mode", ["merge", "replace"])
+    def test_refuses_a_grant_revoked_after_route_preflight(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session: Session,
+        printer: Printer,
+        monkeypatch,
+        mode: str,
+    ) -> None:
+        headers = user_headers(db_session, "revoked-material-operator")
+        grant_printer(
+            db_session, "revoked-material-operator", printer, PrinterRole.PRINT
+        )
+        permission = db_session.exec(
+            select(PrinterPermission).where(PrinterPermission.printer_id == printer.id)
+        ).one()
+        initial = _state(client, printer, auth_headers)
+        save = materials.replace_manual_state
+
+        def revoke_then_save(session, printer_id, payload, actor):
+            db_session.delete(permission)
+            db_session.commit()
+            try:
+                return save(session, printer_id, payload, actor)
+            finally:
+                assert not session.in_transaction()
+
+        monkeypatch.setattr(materials, "replace_manual_state", revoke_then_save)
+        response = client.put(
+            f"/api/v1/printers/{printer.id}/material-state/manual",
+            headers=headers,
+            json={
+                "mode": mode,
+                "expected_updated_at": initial["updated_at"]
+                if mode == "merge"
+                else None,
+                "slots": [dict(LOADED_SLOT, tool_key=None)],
+            },
+        )
+        assert (response.status_code, response.json()) == (
+            403,
+            {"detail": "printer_permission_denied"},
+        )
+        assert _state(client, printer, auth_headers) == initial
+
+    def test_saves_only_the_nozzle_of_a_hidden_manual_tool(
+        self, client: TestClient, auth_headers, db_session: Session, printer: Printer
+    ) -> None:
+        url = f"/api/v1/printers/{printer.id}/material-state/manual"
+        client.put(
+            url, headers=auth_headers, json={"tools": [dict(TOOL, label="Left nozzle")]}
+        ).raise_for_status()
+        build_printer_tool(
+            db_session,
+            printer,
+            source=MaterialSource.MOONRAKER_SPOOLMAN,
+            label="Provider tool",
+        )
+        initial = _state(client, printer, auth_headers)
+        assert [row["label"] for row in initial["tools"]] == ["Provider tool"]
+        response = client.put(
+            url,
+            headers=auth_headers,
+            json={
+                "mode": "merge",
+                "expected_updated_at": initial["updated_at"],
+                "tools": [{"tool_key": "tool0", "nozzle_diameter_mm": 0.6}],
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert [row["label"] for row in response.json()["tools"]] == ["Provider tool"]
+
+        printer.provider_material_sync_enabled = False
+        db_session.commit()
+        revealed = _state(client, printer, auth_headers)
+        assert [
+            (row["label"], row["nozzle_diameter_mm"])
+            for row in revealed["tools"]
+            if row["source"] == "manual"
+        ] == [("Left nozzle", 0.6)]
+
+    @pytest.mark.parametrize(
+        ("existing", "merge", "entry", "expected"),
+        [
+            pytest.param(
+                False,
+                True,
+                {"tool_key": "tool0", "nozzle_diameter_mm": 0.6},
+                ("Tool 0", 0.6),
+                id="create",
+            ),
+            pytest.param(
+                True,
+                True,
+                dict(TOOL, label="Renamed", nozzle_diameter_mm=0.6),
+                ("Renamed", 0.6),
+                id="rename",
+            ),
+            pytest.param(
+                True,
+                True,
+                {"tool_key": "tool0", "nozzle_diameter_mm": None},
+                ("Original", None),
+                id="clear-diameter",
+            ),
+            pytest.param(True, False, TOOL, ("Tool 0", 0.4), id="legacy-replace"),
+        ],
+    )
+    def test_granted_operator_updates_the_primary_tool(
+        self,
+        client: TestClient,
+        db_session: Session,
+        printer: Printer,
+        existing: bool,
+        merge: bool,
+        entry: dict,
+        expected: tuple[str, float | None],
+    ) -> None:
+        headers = user_headers(db_session, "current-material-operator")
+        grant_printer(
+            db_session, "current-material-operator", printer, PrinterRole.PRINT
+        )
+        if existing:
+            build_printer_tool(db_session, printer, label="Original")
+        payload: dict = {"tools": [entry]}
+        if merge:
+            current = _state(client, printer, headers)
+            payload.update(mode="merge", expected_updated_at=current["updated_at"])
+        response = client.put(
+            f"/api/v1/printers/{printer.id}/material-state/manual",
+            headers=headers,
+            json=payload,
+        )
+        saved = response.raise_for_status().json()
+        assert _state(client, printer, headers) == saved
+        tool = saved["tools"][0]
+        assert (tool["label"], tool["nozzle_diameter_mm"]) == expected
+
     def test_accepts_manual_save_after_an_unchanged_heartbeat(
         self, client: TestClient, auth_headers, printer: Printer, monkeypatch
     ) -> None:
@@ -616,6 +762,11 @@ class TestReplaceManualMaterialState:
             ),
             (
                 {"removed_slot_keys": ["feed"], "slots": [LOADED_SLOT]},
+                400,
+                "material_slot_duplicate",
+            ),
+            (
+                {"tools": [TOOL, {"tool_key": "tool0", "nozzle_diameter_mm": 0.6}]},
                 400,
                 "material_slot_duplicate",
             ),

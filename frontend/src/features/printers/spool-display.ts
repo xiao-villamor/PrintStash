@@ -66,7 +66,7 @@ function fold(text: string, locale: Locale): string {
 
 type SpoolSearchRow = {
   text: string;
-  locationNumbers: readonly string[];
+  numbers: readonly string[];
   colorHex: string | null;
 };
 
@@ -77,24 +77,19 @@ export function buildSpoolSearchIndex(
   return new Map(
     rows.map((spool) => {
       const color = spoolDisplayColor(spool.color_hex, locale);
+      const description = fold(
+        [spool.name, spool.filament_name, spool.material, spool.vendor_name, spool.location]
+          .filter(Boolean)
+          .join(" "),
+        locale,
+      );
       return [
         spool.id,
         {
-          text: fold(
-            [
-              spool.name,
-              spool.filament_name,
-              spool.material,
-              spool.vendor_name,
-              color?.hex,
-              color?.label,
-              spool.location,
-            ]
-              .filter(Boolean)
-              .join(" "),
-            locale,
-          ),
-          locationNumbers: fold(spool.location ?? "", locale).match(/\d+/g) ?? [],
+          text: color
+            ? `${description} ${fold(`${color.hex} ${color.label}`, locale)}`
+            : description,
+          numbers: description.match(/\d+/g) ?? [],
           colorHex: color?.hex.toLowerCase() ?? null,
         },
       ];
@@ -120,9 +115,9 @@ export function spoolMatcher(
         const numericId = Number(digits);
         const isId = String(numericId) === digits && index.has(numericId);
         const isHex = row.colorHex === `#${digits}`;
-        // A prefixed catalog ID stays unambiguous. Bare digits can also name a shelf or RGB color.
+        // A prefixed ID wins over an RGB code. Bare numbers can also be grades or shelf labels.
         if (term.startsWith("#")) return isId ? id === numericId : isHex;
-        return (isId && id === numericId) || isHex || row.locationNumbers.includes(digits);
+        return (isId && id === numericId) || isHex || row.numbers.includes(digits);
       }
       return row.text.includes(term);
     });

@@ -232,7 +232,7 @@ describe("PrintHistorySection", () => {
       expect(planned).toHaveTextContent("Tool 0: PLA Red (#12) · Tool 1: #15");
     });
 
-    it("shows what the printer reported apart from the plan", async () => {
+    it("shows numeric Spoolman history beside a named plan", async () => {
       renderHistory({
         jobs: [
           aPrintJob({
@@ -240,7 +240,12 @@ describe("PrintHistorySection", () => {
               { tool_index: null, spool_id: 12, spool_name: "PLA Red", spool_filament_id: 4 },
             ],
             reported_spools: [
-              { provider: "spoolman", spool_id: 12, spool_name: "PLA Red", spool_filament_id: 4 },
+              {
+                provider: "spoolman",
+                spool_id: 12,
+                spool_name: "Untrusted PETG",
+                spool_filament_id: 4,
+              },
               { provider: "spoolman", spool_id: 15, spool_name: null, spool_filament_id: null },
               { provider: "acme-feeder", spool_id: 3, spool_name: null, spool_filament_id: null },
             ],
@@ -248,9 +253,10 @@ describe("PrintHistorySection", () => {
         ],
       });
 
-      expect((await screen.findByText("Reported by Spoolman:")).closest("div")).toHaveTextContent(
-        "PLA Red (#12) · #15",
-      );
+      expect(
+        (await screen.findByText("Printer-reported Spoolman numbers (unverified):")).closest("div"),
+      ).toHaveTextContent("#12 · #15");
+      expect(screen.queryByText(/Untrusted PETG/)).not.toBeInTheDocument();
       expect(screen.getByText("Reported by acme-feeder:").closest("div")).toHaveTextContent("#3");
       expect(screen.getByText("Planned spools:").closest("div")).toHaveTextContent("PLA Red (#12)");
     });

@@ -84,6 +84,21 @@ describe("Fleet Add to queue", () => {
     );
   });
 
+  it("keeps automatic routing free of printer observation reads", async () => {
+    const app = setup();
+    await userEvent.click(screen.getByRole("radio", { name: "Least busy" }));
+    await selectRevision();
+
+    expect(
+      screen.queryByRole("button", { name: "Recorded printer slots" }),
+    ).not.toBeInTheDocument();
+    expect(
+      app
+        .requestsWithMethod("GET")
+        .filter(({ url }) => /\/material-state$|\/fleet\/queue\/[^/]+\/spools$/.test(url)),
+    ).toEqual([]);
+  });
+
   it("requires an explicit plate for a newly selected sliced Revision", async () => {
     const app = setup({
       "GET /api/v1/models/1": json({

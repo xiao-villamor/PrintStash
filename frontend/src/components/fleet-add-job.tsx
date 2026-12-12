@@ -4,6 +4,7 @@ import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/reac
 import { RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
+import { ReportedSpoolmanHint } from "@/components/print-job-spools";
 import { PrintSpoolPlanField } from "@/components/print-spool-plan";
 import { PrinterRecordedSlots } from "@/components/printer-recorded-slots";
 import { QueueHistoryAdvice } from "@/components/queue-advice";
@@ -60,6 +61,7 @@ import type {
   CompatibilityPolicy,
   JobPriority,
   PrinterRead,
+  PrintJobSpoolsRead,
   PrintJobState,
   QueueJobCreate,
   RoutingStrategy,
@@ -262,11 +264,33 @@ function AddJobForm({
       : [],
     repeatedPlate == null ? [] : (plates.data?.filaments_by_plate?.[repeatedPlate] ?? []),
   );
+  const manualTarget = effectiveStrategy === "manual" ? target : undefined;
+  const sourceJobId = repeatRevision?.sourceJobId ?? null;
+  const previousSpoolsKey = ["fleet", "queue", sourceJobId, "spools", session, manualTarget?.id];
+  const canReadPrevious = administrator && manualTarget?.access.can_view === true;
+  const previous = useQuery({
+    queryKey: previousSpoolsKey,
+    // This endpoint includes private plan labels as well as the printer report.
+    queryFn:
+      canReadPrevious && sourceJobId !== null
+        ? ({ signal }) => {
+            requireSessionVersion(session);
+            return getPrintJobSpools(sourceJobId, { signal });
+          }
+        : skipToken,
+    refetchOnMount: "always",
+    retry: false,
+  });
+  const previousSpools =
+    canReadPrevious && previous.isSuccess && previous.isFetchedAfterMount
+      ? previous.data
+      : undefined;
   const spoolPlan = useSpoolPlan({
     canReadSpools: administrator,
     fileId: file?.id ?? null,
-    printerId: effectiveStrategy === "manual" ? (target?.id ?? null) : null,
-    sourceJobId: repeatRevision?.sourceJobId ?? null,
+    printerId: manualTarget?.id ?? null,
+    sourceJobId,
+    previous: previousSpools,
   });
   const enqueue = useMutation({
     retry: false,
@@ -319,6 +343,13 @@ function AddJobForm({
           );
           return;
         }
+      }
+      if (
+        spoolPlan.usesPreviousPlan &&
+        client.getQueryState(previousSpoolsKey)?.status !== "success"
+      ) {
+        setError(uiText("spoolman.selection.unavailable"));
+        return;
       }
       await enqueue.mutateAsync({
         session,
@@ -521,10 +552,12 @@ function AddJobForm({
             />
           )}
           {spoolPlan.field && <PrintSpoolPlanField {...spoolPlan.field} />}
-          {target &&
-            (feeds.fields !== null ||
+          {previousSpools && <ReportedSpoolmanHint reported={previousSpools.reported} />}
+          {manualTarget?.access.can_view &&
+            ((requestedPrinterId !== null && manualTarget.provider === "moonraker") ||
+              feeds.fields !== null ||
               (spoolPlan.field && spoolPlan.field.inventory.length > 0)) && (
-              <PrinterRecordedSlots key={target.id} printerId={target.id} />
+              <PrinterRecordedSlots key={manualTarget.id} printerId={manualTarget.id} />
             )}
           {spoolPlan.mixed && (
             <p role="status" className="text-sm text-muted-foreground">
@@ -612,11 +645,13 @@ function useSpoolPlan({
   fileId,
   printerId,
   sourceJobId,
+  previous,
 }: {
   canReadSpools: boolean;
   fileId: number | null;
   printerId: number | null;
   sourceJobId: number | null;
+  previous: PrintJobSpoolsRead | undefined;
 }) {
   const status = useSpoolmanStatus({ enabled: canReadSpools });
   const statusDenied = !canReadSpools || [401, 403].includes(parseApiError(status.error).status);
@@ -630,16 +665,8 @@ function useSpoolPlan({
     queryFn: target ? () => checkFleetCompatibility(target.fileId, [target.printerId]) : skipToken,
     retry: false,
   });
-  const previous = useQuery({
-    queryKey: ["fleet", "queue", sourceJobId, "spools"],
-    queryFn:
-      target && sourceJobId !== null
-        ? ({ signal }) => getPrintJobSpools(sourceJobId, { signal })
-        : skipToken,
-    retry: false,
-  });
-  // Captured choices survive inventory revalidation. A repeat is seeded once
-  // from its persisted proof, while unverified history stays a display hint.
+  // Explicit choices survive inventory revalidation. Prefill lasts only while
+  // the source attempt's plan remains available to the current session.
   const [edits, setEdits] = useState<Record<string, SpoolChoice | null>>({});
   const [rejectedTarget, setRejectedTarget] = useState<string>();
   const [initial, setInitial] = useState<{
@@ -650,19 +677,20 @@ function useSpoolPlan({
   const rows = useMemo(() => (tools.data ? planRows(tools.data.requirements) : null), [tools.data]);
   const prefill = useMemo(
     () =>
-      rows && inventory.data && previous.data
-        ? prefillPlan(rows, previous.data, inventory.data)
+      rows && inventory.data && previous
+        ? prefillPlan(rows, previous, inventory.data)
         : new Map<string, SpoolPlanEntry>(),
-    [rows, inventory.data, previous.data],
+    [rows, inventory.data, previous],
   );
   const sameRepeat = initial?.fileId === fileId && initial?.sourceJobId === sourceJobId;
+  if (!previous && initial) setInitial(undefined);
   if (
     !sameRepeat &&
     fileId !== null &&
     sourceJobId !== null &&
     rows &&
     inventory.data &&
-    previous.data
+    previous
   ) {
     const choices: Record<string, SpoolChoice> = {};
     for (const [key, offered] of prefill) {
@@ -671,7 +699,9 @@ function useSpoolPlan({
     }
     setInitial({ fileId, sourceJobId, choices });
   }
-  const savedChoices = sameRepeat ? initial?.choices : undefined;
+  const savedChoices = previous && sameRepeat ? initial?.choices : undefined;
+  const usesPreviousPlan =
+    savedChoices !== undefined && Object.keys(savedChoices).some((key) => !(key in edits));
   const selections = { ...savedChoices, ...edits };
   const reset = () => {
     setEdits({});
@@ -711,6 +741,7 @@ function useSpoolPlan({
       : {};
   const base = {
     payload,
+    usesPreviousPlan,
     reset,
     clear,
     reject,

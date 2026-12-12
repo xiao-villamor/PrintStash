@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { MoonrakerSpoolReference } from "@/components/moonraker-spool-reference";
 import { Button } from "@/components/ui/button";
 import type { useMachineSetup } from "@/features/printers/materials";
 import { formatNumber } from "@/lib/format";
@@ -137,7 +138,10 @@ export function MachineMaterials({
   const ams = new Map<string, Array<{ tray: string; slot: MaterialSlotRead }>>();
   const other: MaterialSlotRead[] = [];
   const external: MaterialSlotRead[] = [];
-  for (const slot of setup.slots) {
+  const slots = setup.slots.filter(
+    (slot) => slot.source !== "moonraker_spoolman" || slot.external_spool_id != null,
+  );
+  for (const slot of slots) {
     const match = slot.source === "bambu_ams" && /^ams:([^:]+):([^:]+)$/.exec(slot.slot_key);
     if (match) {
       const [, unit, tray] = match;
@@ -164,7 +168,7 @@ export function MachineMaterials({
           </Button>
         )}
       </div>
-      {setup.slots.length > 0 ? (
+      {slots.length > 0 ? (
         <div className="space-y-3">
           {[...ams].map(([unit, trays]) => (
             <section
@@ -211,7 +215,7 @@ export function MachineMaterials({
           {other.length > 0 && (
             <ul className="divide-y divide-border">
               {other.map((slot) => (
-                <li key={slot.slot_key} className="py-2 first:pt-0 last:pb-0">
+                <li key={`${slot.source}:${slot.slot_key}`} className="py-2 first:pt-0 last:pb-0">
                   <MaterialSlot slot={slot} label={slot.label} />
                 </li>
               ))}
@@ -235,7 +239,9 @@ export function MachineMaterials({
 
 export function PrinterFeedRows({ setup }: { setup: ReturnType<typeof useMachineSetup> }) {
   const feeds = setup.slots.filter(
-    (slot) => slot.source === "manual" || slot.source === "moonraker_spoolman",
+    (slot) =>
+      slot.source === "manual" ||
+      (slot.source === "moonraker_spoolman" && slot.external_spool_id != null),
   );
 
   if (feeds.length === 0) {
@@ -253,7 +259,7 @@ export function PrinterFeedRows({ setup }: { setup: ReturnType<typeof useMachine
   return (
     <ul className="flex flex-wrap items-center gap-x-5 gap-y-2">
       {feeds.map((feed) => (
-        <li key={feed.slot_key} className="min-w-0">
+        <li key={`${feed.source}:${feed.slot_key}`} className="min-w-0">
           <MaterialSlot slot={feed} label={feed.label} feed />
         </li>
       ))}
@@ -270,6 +276,8 @@ function MaterialSlot({
   label: string;
   feed?: boolean;
 }) {
+  if (slot.source === "moonraker_spoolman") return <MoonrakerSpoolReference slot={slot} />;
+
   const color =
     slot.state === "loaded" && slot.color_hex && /^#[0-9a-f]{6}$/i.test(slot.color_hex)
       ? slot.color_hex

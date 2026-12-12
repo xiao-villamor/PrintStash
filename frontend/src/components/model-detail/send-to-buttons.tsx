@@ -371,8 +371,10 @@ export function SendToButtons({
   const recordedSlotPrinter =
     preparingModel &&
     showSend &&
-    ((canChooseSpools && usesSpoolChoice) ||
-      feedTargets.some(({ id }) => id === explicitPrinter?.id))
+    explicitPrinter?.access.can_view &&
+    (explicitPrinter.provider === "moonraker" ||
+      (canChooseSpools && usesSpoolChoice) ||
+      feedTargets.some(({ id }) => id === explicitPrinter.id))
       ? explicitPrinter
       : undefined;
 

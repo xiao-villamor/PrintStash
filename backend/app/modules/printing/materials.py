@@ -20,11 +20,15 @@ from app.db.models import (
     Metadata,
     Printer,
     PrinterMaterialSlot,
+    PrinterPermission,
+    PrinterRole,
     PrinterStatus,
     PrinterTool,
     SystemConfig,
     User,
 )
+from app.db.transactions import begin_write, rollback_on_failure
+from app.modules.identity import printer_rbac
 from app.modules.media.sliced_gcode import plate_metadata, plate_requirements
 from app.modules.printing import print_spools, spoolman_editing
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
@@ -136,7 +140,7 @@ def read_material_state(session: Session, printer_id: int) -> PrinterMaterialSta
     active_provider_keys = {
         row.slot_key
         for row in rows
-        if row.source != MaterialSource.MANUAL
+        if row.source == MaterialSource.BAMBU_AMS
         and not _provider_stale(provider_current, row.observed_at)
     }
     active_provider_tool_keys = {
@@ -178,34 +182,43 @@ def read_material_state(session: Session, printer_id: int) -> PrinterMaterialSta
         if row.source != MaterialSource.MANUAL
         or row.slot_key not in active_provider_keys
     ]
+    slots: list[MaterialSlotRead] = []
+    for row in visible:
+        # Legacy Moonraker rows may still contain fields joined by an unverified
+        # number. The number remains a reference in the reporting printer's feed.
+        external = row.source == MaterialSource.MOONRAKER_SPOOLMAN
+        number = row.spool_id
+        slots.append(
+            MaterialSlotRead(
+                slot_key=row.slot_key,
+                label=row.label,
+                tool_key=row.tool_key,
+                state=MaterialSlotState.UNKNOWN if external else row.state,
+                source=row.source,
+                confidence=_confidence(row.source),  # type: ignore[arg-type]
+                material_type=None if external else row.material_type,
+                material_brand=None if external else row.material_brand,
+                color_hex=None if external else row.color_hex,
+                tray_uuid=None if external else row.tray_uuid,
+                tray_info_idx=None if external else row.tray_info_idx,
+                remain_percent=None if external else row.remain_percent,
+                spool_id=None if external else row.spool_id,
+                spool_name=None if external else row.spool_name,
+                spool_filament_id=None if external else row.spool_filament_id,
+                external_spool_id=(
+                    number if external and type(number) is int and number > 0 else None
+                ),
+                observed_at=row.observed_at,
+                stale=row.source != MaterialSource.MANUAL
+                and _provider_stale(provider_current, row.observed_at),
+            )
+        )
     return PrinterMaterialStateRead(
         printer_id=printer_id,
         updated_at=printer.updated_at,
         provider_sync_enabled=printer.provider_material_sync_enabled,
         tools=visible_tools,
-        slots=[
-            MaterialSlotRead(
-                slot_key=row.slot_key,
-                label=row.label,
-                tool_key=row.tool_key,
-                state=row.state,
-                source=row.source,
-                confidence=_confidence(row.source),  # type: ignore[arg-type]
-                material_type=row.material_type,
-                material_brand=row.material_brand,
-                color_hex=row.color_hex,
-                tray_uuid=row.tray_uuid,
-                tray_info_idx=row.tray_info_idx,
-                remain_percent=row.remain_percent,
-                spool_id=row.spool_id,
-                spool_name=row.spool_name,
-                spool_filament_id=row.spool_filament_id,
-                observed_at=row.observed_at,
-                stale=row.source != MaterialSource.MANUAL
-                and _provider_stale(provider_current, row.observed_at),
-            )
-            for row in visible
-        ],
+        slots=slots,
     )
 
 
@@ -228,25 +241,59 @@ def _require_selection_authority(session: Session, actor: User, target: str) -> 
         raise OperationError("spool_selection_unverified", kind=ErrorKind.FORBIDDEN)
 
 
+def _require_manual_save_authority(
+    session: Session, printer_id: int, actor: User
+) -> None:
+    # FOR SHARE orders admission against identity and grant edits in PostgreSQL.
+    # SQLite already holds the writer reservation at this point.
+    is_superuser = session.exec(
+        select(col(User.is_superuser))
+        .where(
+            col(User.id) == actor.id,
+            col(User.auth_version) == actor.auth_version,
+            col(User.is_active).is_(True),
+            col(User.deleted_at).is_(None),
+        )
+        .with_for_update(read=True)
+    ).one_or_none()
+    if is_superuser is True:
+        return
+    if is_superuser is False:
+        role = session.exec(
+            select(col(PrinterPermission.role))
+            .where(
+                col(PrinterPermission.printer_id) == printer_id,
+                col(PrinterPermission.user_id) == actor.id,
+            )
+            .with_for_update(read=True)
+        ).one_or_none()
+        if printer_rbac.role_allows(role, PrinterRole.PRINT):
+            return
+    raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
+
+
 def _claim_manual_save(
     session: Session,
     printer_id: int,
     expected: datetime | None,
     actor: User,
     target: str | None,
-    now: datetime,
-) -> None:
+) -> datetime:
+    begin_write(session, immediate=True)
     live_printer = (col(Printer.id) == printer_id, col(Printer.deleted_at).is_(None))
+    # NO KEY UPDATE lets an enqueue holding the same User insert its printer
+    # FK while this save waits for the User.
+    claimed_printer = session.exec(
+        select(col(Printer.id)).where(*live_printer).with_for_update(key_share=True)
+    ).one_or_none()
+    if claimed_printer is None:
+        raise MaterialStateError("printer_not_found")
     statement = update(Printer).where(*live_printer)
     if expected is not None:
         statement = statement.where(col(Printer.updated_at) == expected)
     if target is not None:
-        # PostgreSQL keeps the printer → configuration → actor lock order used
-        # by settings and spool consumption. The conditional UPDATE below also
-        # verifies the observed settings and actor at SQLite write admission.
-        session.exec(
-            select(col(Printer.id)).where(*live_printer).with_for_update()
-        ).first()
+        # Match the printer → configuration → actor order of spool operations.
+        # The proof verifier locks and checks the live superuser.
         session.exec(
             select(col(SystemConfig.id))
             .where(col(SystemConfig.id) == 1)
@@ -287,15 +334,16 @@ def _claim_manual_save(
             )
             .exists(),
         )
+    else:
+        _require_manual_save_authority(session, printer_id, actor)
+    now = utcnow()
     saved = session.execute(
         statement.values(updated_by=actor.id, updated_at=now)
         .returning(col(Printer.id))
         .execution_options(synchronize_session=False)
     ).scalar_one_or_none()
     if saved is not None:
-        return
-    if session.exec(select(col(Printer.id)).where(*live_printer)).first() is None:
-        raise MaterialStateError("printer_not_found")
+        return now
     if target is not None:
         _require_selection_authority(session, actor, target)
     raise MaterialStateError("material_state_changed")
@@ -315,6 +363,18 @@ def _observation_facts(slot: PrinterMaterialSlot) -> tuple:
 
 
 def replace_manual_state(
+    session: Session,
+    printer_id: int,
+    payload: ManualMaterialStateUpdate,
+    current_user: User,
+) -> PrinterMaterialStateRead:
+    with rollback_on_failure(session):
+        receipt = _stage_manual_state(session, printer_id, payload, current_user)
+        session.commit()
+        return receipt
+
+
+def _stage_manual_state(
     session: Session,
     printer_id: int,
     payload: ManualMaterialStateUpdate,
@@ -345,10 +405,9 @@ def replace_manual_state(
     if not merge and referenced_tools - tools.keys():
         raise MaterialStateError("material_slot_tool_unknown")
     target = _selection_target(payload.slots)
-    now = utcnow()
     with session.no_autoflush:
-        _claim_manual_save(
-            session, printer_id, payload.expected_updated_at, current_user, target, now
+        now = _claim_manual_save(
+            session, printer_id, payload.expected_updated_at, current_user, target
         )
     previous_tools = {
         row.tool_key: row
@@ -373,25 +432,21 @@ def replace_manual_state(
         ).all()
     }
     if merge:
-        try:
-            # Validate against persisted manual facts, including rows hidden by
-            # current provider data, while holding the printer's write claim.
-            known_tools = previous_tools.keys() | tools.keys()
-            if _DEFAULT_TOOL_KEY in referenced_tools - known_tools:
-                tools[_DEFAULT_TOOL_KEY] = MaterialToolWrite(
-                    tool_key=_DEFAULT_TOOL_KEY, label=_DEFAULT_TOOL_LABEL
-                )
-                known_tools.add(_DEFAULT_TOOL_KEY)
-            if referenced_tools - known_tools:
-                raise MaterialStateError("material_slot_tool_unknown")
-            if (
-                len(known_tools) > MAX_MANUAL_TOOLS
-                or len((previous_slots.keys() - removed) | slot_keys) > MAX_MANUAL_SLOTS
-            ):
-                raise MaterialStateError("material_state_limit_exceeded")
-        except MaterialStateError:
-            session.rollback()
-            raise
+        # Validate against persisted manual facts, including rows hidden by
+        # current provider data, while holding the printer's write claim.
+        known_tools = previous_tools.keys() | tools.keys()
+        if _DEFAULT_TOOL_KEY in referenced_tools - known_tools:
+            tools[_DEFAULT_TOOL_KEY] = MaterialToolWrite(
+                tool_key=_DEFAULT_TOOL_KEY, label=_DEFAULT_TOOL_LABEL
+            )
+            known_tools.add(_DEFAULT_TOOL_KEY)
+        if referenced_tools - known_tools:
+            raise MaterialStateError("material_slot_tool_unknown")
+        if (
+            len(known_tools) > MAX_MANUAL_TOOLS
+            or len((previous_slots.keys() - removed) | slot_keys) > MAX_MANUAL_SLOTS
+        ):
+            raise MaterialStateError("material_state_limit_exceeded")
         for key in removed & previous_slots.keys():
             session.delete(previous_slots[key])
     else:
@@ -405,7 +460,8 @@ def replace_manual_state(
     for item in tools.values():
         previous_tool = previous_tools.get(item.tool_key) if merge else None
         if previous_tool is not None:
-            previous_tool.label = item.label.strip()
+            if isinstance(item, MaterialToolWrite):
+                previous_tool.label = item.label.strip()
             previous_tool.nozzle_diameter_mm = item.nozzle_diameter_mm
             previous_tool.updated_by = current_user.id
             previous_tool.updated_at = now
@@ -414,7 +470,9 @@ def replace_manual_state(
             PrinterTool(
                 printer_id=printer_id,
                 tool_key=item.tool_key,
-                label=item.label.strip(),
+                label=item.label.strip()
+                if isinstance(item, MaterialToolWrite)
+                else _DEFAULT_TOOL_LABEL,
                 nozzle_diameter_mm=item.nozzle_diameter_mm,
                 source=MaterialSource.MANUAL,
                 created_by=current_user.id,
@@ -472,9 +530,7 @@ def replace_manual_state(
     # Capture this save's facts and version while the printer write is held.
     # A later writer may advance both before control returns to this caller.
     session.flush()
-    receipt = read_material_state(session, printer_id)
-    session.commit()
-    return receipt
+    return read_material_state(session, printer_id)
 
 
 @dataclass(frozen=True)
@@ -548,21 +604,18 @@ def compatibility_for_material_state(
     if not required_types and nozzle is None:
         return CompatibilityResult("unknown", ("job_material_unknown",))
 
-    loaded = [
+    physical_slots = [
         row
         for row in state.slots
-        if not row.stale and row.state == MaterialSlotState.LOADED
+        if not row.stale and row.source != MaterialSource.MOONRAKER_SPOOLMAN
     ]
+    loaded = [row for row in physical_slots if row.state == MaterialSlotState.LOADED]
     explicit_slots = [
-        row
-        for row in state.slots
-        if not row.stale and row.state != MaterialSlotState.UNKNOWN
+        row for row in physical_slots if row.state != MaterialSlotState.UNKNOWN
     ]
-    unknown_slots = [
-        row
-        for row in state.slots
-        if not row.stale and row.state == MaterialSlotState.UNKNOWN
-    ]
+    has_unknown_slot = any(
+        row.state == MaterialSlotState.UNKNOWN for row in physical_slots
+    )
     incomplete_loaded = [row for row in loaded if not row.material_type]
     tools = [row for row in state.tools if not row.stale]
     if not explicit_slots and not any(
@@ -584,7 +637,7 @@ def compatibility_for_material_state(
     )
     missing = list(feed_fit.short_types)
     reasons: list[str] = []
-    if missing and explicit_slots and not unknown_slots and not incomplete_loaded:
+    if missing and explicit_slots and not has_unknown_slot and not incomplete_loaded:
         reasons.append("material_type_mismatch")
     elif missing:
         reasons.append("printer_material_incomplete")

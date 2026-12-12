@@ -57,6 +57,28 @@ describe("spoolMatcher", () => {
     const row = aSpool({ filament_name: `${"🧵".repeat(256)} original label suffix` });
     expect(spoolMatcher(buildSpoolSearchIndex([row]), "original label suffix")(row.id)).toBe(true);
   });
+
+  it.each([
+    ["PLA 850", [12]],
+    ["850", [12, 850]],
+    ["#850", [850]],
+    ["85", []],
+    ["Maker 404", [12]],
+    ["21 threads", [12]],
+  ] as const)("resolves the full numeric token in %j", (query, expected) => {
+    const catalog = [
+      aSpool({
+        id: 12,
+        name: "21 threads",
+        vendor_name: "Maker 404",
+        filament_name: "PLA 850",
+        location: "Workshop",
+      }),
+      aSpool({ id: 850, name: "Nylon", filament_name: "PA", material: "PA" }),
+    ];
+    const matches = spoolMatcher(buildSpoolSearchIndex(catalog), query);
+    expect(catalog.map((spool) => spool.id).filter(matches)).toEqual(expected);
+  });
 });
 
 describe("spoolDisplayColor", () => {

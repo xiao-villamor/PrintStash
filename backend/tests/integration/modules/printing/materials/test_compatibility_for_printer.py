@@ -230,30 +230,31 @@ class TestCompatibilityForPrinter:
         # stale reading is unproven rather than wrong.
         assert result.verdict == "unknown"
 
+    @pytest.mark.parametrize("material", [None, "PLA", "ABS"])
     def test_reports_a_tracked_spool_it_cannot_resolve_as_unknown(
-        self, db_session: Session, printer: Printer, pla_artifact: File
+        self,
+        db_session: Session,
+        printer: Printer,
+        pla_artifact: File,
+        material: str | None,
     ) -> None:
-        build_printer_tool(
-            db_session, printer, source=MaterialSource.MOONRAKER_SPOOLMAN
-        )
+        build_printer_tool(db_session, printer)
         build_material_slot(
             db_session,
             printer,
             label="Moonraker active spool",
             source=MaterialSource.MOONRAKER_SPOOLMAN,
-            material_type=None,
+            material_type=material,
             spool_id=42,
+            color_hex="#0000FF",
         )
 
         result = materials.compatibility_for_printer(
             db_session, int(pla_artifact.id), int(printer.id)
         )
 
-        # Moonraker names a spool id but not what is on it. That is the single
-        # most common real state, and calling it a mismatch would block most
-        # Moonraker fleets outright.
         assert result.verdict == "unknown"
-        assert result.missing_materials == ("pla",)
+        assert result.color_advisories == ()
 
     def test_places_a_multi_material_job_on_a_shared_tool_by_material(
         self, db_session: Session, printer: Printer, operator: User

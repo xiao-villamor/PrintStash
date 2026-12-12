@@ -49,7 +49,6 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
 from app.db.transactions import begin_write
-from app.modules.administration import runtime_config
 from app.modules.administration.runtime_config import auto_mark_known_good_enabled
 from app.modules.analytics.jobs import nudge_projection
 from app.modules.ingestion import ingestion
@@ -70,7 +69,6 @@ from app.modules.printing.printer_provider import (
     PrinterProviderClient,
     ProviderError,
 )
-from app.modules.printing.spoolman import SpoolmanClient, SpoolmanError
 from app.modules.storage.hashing import sha256_file
 from app.runtime.maintenance import (
     begin_mutating_operation,
@@ -950,16 +948,14 @@ class PrinterHub:
         material_slots = status.get("material_slots")
         material_tools = status.get("material_tools")
         if isinstance(material_slots, list) or isinstance(material_tools, list):
-            enriched = await self._enrich_material_slots(
-                printer_id, material_slots if isinstance(material_slots, list) else []
-            )
             if begin_mutating_operation():
                 try:
                     await asyncio.to_thread(
                         self._sync_material_state_db,
                         printer_id,
-                        enriched,
+                        material_slots if isinstance(material_slots, list) else [],
                         material_tools if isinstance(material_tools, list) else None,
+                        provider=provider,
                     )
                 except Exception:
                     logger.exception(
@@ -1394,67 +1390,13 @@ class PrinterHub:
             estimated_finish_at=eta,
         )
 
-    def _spoolman_config(self) -> tuple[str, str | None] | None:
-        with self._session_factory.session() as session:
-            if not runtime_config.spoolman_enabled(session):
-                return None
-            config = runtime_config.spoolman_config(session)
-            base_url = config.get("base_url")
-            if not base_url:
-                return None
-            return str(base_url), config.get("api_key")
-
-    async def _enrich_material_slots(
-        self, printer_id: int, slots: list[object]
-    ) -> list[dict[str, Any]]:
-        normalized = [dict(row) for row in slots if isinstance(row, dict)]
-        spool_ids = {
-            int(row["external_spool_id"])
-            for row in normalized
-            if isinstance(row.get("external_spool_id"), int)
-        }
-        if not spool_ids:
-            return normalized
-        config = await asyncio.to_thread(self._spoolman_config)
-        if config is None:
-            return normalized
-        client = SpoolmanClient(config[0], config[1])
-        resolved: dict[int, dict[str, Any]] = {}
-        for spool_id in spool_ids:
-            try:
-                resolved[spool_id] = await client.get_spool(spool_id)
-            except SpoolmanError:
-                logger.info(
-                    "printer hub: Moonraker spool %s could not be resolved for printer %s",
-                    spool_id,
-                    printer_id,
-                )
-        for row in normalized:
-            spool_id = row.get("external_spool_id")
-            spool = resolved.get(spool_id) if isinstance(spool_id, int) else None
-            if not spool:
-                continue
-            filament = spool.get("filament")
-            filament = filament if isinstance(filament, dict) else {}
-            vendor = filament.get("vendor")
-            vendor = vendor if isinstance(vendor, dict) else {}
-            row.update(
-                {
-                    "material_type": filament.get("material"),
-                    "material_brand": vendor.get("name"),
-                    "color_hex": filament.get("color_hex"),
-                    "spool_id": spool_id,
-                    "spool_name": spool.get("name") or f"Spool {spool_id}",
-                    "spool_filament_id": filament.get("id"),
-                }
-            )
-        return normalized
-
     def _sync_material_state_db(
         self,
         printer_id: int,
-        slots: list[dict[str, Any]],
+        slots: list[object],
         tools: list[object] | None = None,
+        *,
+        provider: PrinterProvider | None = None,
     ) -> None:
         with self._session_factory.session() as session:
             printer = spool_consumption.lock_printer(session, printer_id)
@@ -1462,6 +1404,7 @@ class PrinterHub:
                 printer is None
                 or printer.deleted_at is not None
                 or not printer.provider_material_sync_enabled
+                or (provider is not None and printer.provider != provider)
             ):
                 return
             source = (
@@ -1482,6 +1425,21 @@ class PrinterHub:
             facts_changed = False
             seen: set[str] = set()
             for item in slots:
+                if not isinstance(item, dict):
+                    continue
+                if source == MaterialSource.MOONRAKER_SPOOLMAN:
+                    # In this source's namespace spool_id stores the reported
+                    # number only. Moonraker supplies no inventory identity or
+                    # evidence of a physical load.
+                    number = item.get("external_spool_id")
+                    item = {
+                        "slot_key": item.get("slot_key"),
+                        "label": item.get("label"),
+                        "tool_key": item.get("tool_key"),
+                        "spool_id": number
+                        if type(number) is int and number > 0
+                        else None,
+                    }
                 slot_key = str(item.get("slot_key") or "").strip()
                 if not slot_key:
                     continue

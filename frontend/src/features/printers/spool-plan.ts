@@ -15,9 +15,6 @@ import type {
   SpoolRead,
 } from "@/types";
 
-/** Spoolman's own provider name in Moonraker history. */
-export const SPOOLMAN_PROVIDER = "spoolman";
-
 export interface SpoolPlanRow {
   /** `null` is one spool for the whole print. */
   toolIndex: number | null;
@@ -28,8 +25,7 @@ export interface SpoolPlanRow {
 export type SpoolPlanNotice =
   /** The previous spool is not in the current inventory, or is another spool now. */
   | { kind: "unavailable"; spoolId: number; spoolName: string | null }
-  /** No previous plan: offered from the spool the printer reported for the run. */
-  | { kind: "from_report" | "previous"; spoolId: number; spoolName: string | null }
+  | { kind: "previous"; spoolId: number; spoolName: string | null }
   | { kind: "selection_changed"; spoolName: string };
 
 export interface SpoolPlanEntry {
@@ -125,7 +121,6 @@ function sameSpool(
 function offered(
   inventory: readonly SpoolRead[],
   previous: Pick<PlannedSpoolRead, "spool_id" | "spool_name" | "spool_filament_id">,
-  fromReport: boolean,
   target: string | null | undefined,
 ): SpoolPlanEntry {
   const spool = sameSpool(inventory, previous);
@@ -134,11 +129,11 @@ function offered(
       spoolId: null,
       notice: { kind: "unavailable", spoolId: previous.spool_id, spoolName: previous.spool_name },
     };
-  if (fromReport || !target || target !== spool.selection_target)
+  if (!target || target !== spool.selection_target)
     return {
       spoolId: null,
       notice: {
-        kind: fromReport ? "from_report" : "previous",
+        kind: "previous",
         spoolId: previous.spool_id,
         spoolName: previous.spool_name,
       },
@@ -153,13 +148,11 @@ function offered(
  * The selection a repeat starts from, per row.
  *
  * A previous per-tool plan fills its tools; a whole-print plan fills a
- * whole-print row. With no plan, a single-row revision whose run reported
- * exactly one Spoolman spool offers that spool. A flat report never fills
- * several tools: it does not say which tool used which spool.
+ * whole-print row. Printer reports carry no selection proof.
  */
 export function prefillPlan(
   rows: readonly SpoolPlanRow[],
-  previous: PrintJobSpoolsRead,
+  previous: Pick<PrintJobSpoolsRead, "planned" | "selection_target">,
   inventory: readonly SpoolRead[],
 ): ReadonlyMap<string, SpoolPlanEntry> {
   const entries = new Map<string, SpoolPlanEntry>();
@@ -168,19 +161,9 @@ export function prefillPlan(
     entries.set(
       rowKey(row),
       planned
-        ? offered(inventory, planned, false, previous.selection_target)
+        ? offered(inventory, planned, previous.selection_target)
         : { spoolId: null, notice: null },
     );
-  }
-  const reported = new Map(
-    previous.reported
-      .filter((entry) => entry.provider === SPOOLMAN_PROVIDER)
-      .map((entry) => [entry.spool_id, entry]),
-  );
-  const [only] = rows;
-  if (previous.planned.length === 0 && rows.length === 1 && only && reported.size === 1) {
-    const [report] = reported.values();
-    if (report) entries.set(rowKey(only), offered(inventory, report, true, undefined));
   }
   return entries;
 }

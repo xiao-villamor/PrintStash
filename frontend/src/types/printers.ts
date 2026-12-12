@@ -522,6 +522,8 @@ export interface MaterialSlotRead {
   material_type: string | null;
   material_brand: string | null;
   color_hex: string | null;
+  /** A Moonraker-reported reference with unverified inventory identity. */
+  external_spool_id?: number | null;
   spool_id: number | null;
   spool_name: string | null;
   spool_filament_id: number | null;
@@ -541,7 +543,10 @@ export interface ManualMaterialStateUpdate {
   mode?: "merge" | "replace";
   removed_slot_keys?: string[];
   expected_updated_at?: string;
-  tools: Array<{ tool_key: string; label: string; nozzle_diameter_mm?: number | null }>;
+  tools: Array<
+    | { tool_key: string; label: string; nozzle_diameter_mm?: number | null }
+    | { tool_key: "tool0"; label?: never; nozzle_diameter_mm: number | null }
+  >;
   slots: Array<{
     slot_key: string;
     label: string;

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { useId, useState } from "react";
+import { MoonrakerSpoolReference } from "@/components/moonraker-spool-reference";
 import { Button } from "@/components/ui/button";
 import { printerMaterialsOptions } from "@/features/printers/materials";
 import { spoolIdentityLabel } from "@/features/printers/spool-display";
@@ -40,7 +41,11 @@ export function PrinterRecordedSlots({ printerId }: { printerId: number }) {
   const sectionId = useId();
   const [expanded, setExpanded] = useState(false);
   const state = useQuery(printerMaterialsOptions(printerId));
-  const slots = state.isSuccess ? state.data.slots : [];
+  const slots = state.isSuccess
+    ? state.data.slots.filter(
+        (slot) => slot.source !== "moonraker_spoolman" || slot.external_spool_id != null,
+      )
+    : [];
   if (!slots.length) return null;
 
   return (
@@ -59,9 +64,16 @@ export function PrinterRecordedSlots({ printerId }: { printerId: number }) {
       </Button>
       <ul id={sectionId} hidden={!expanded} className="space-y-2 py-1 ps-4">
         {slots.map((slot) => {
+          const key = `${slot.source}:${slot.slot_key}`;
+          if (slot.source === "moonraker_spoolman")
+            return (
+              <li key={key}>
+                <MoonrakerSpoolReference slot={slot} />
+              </li>
+            );
           const observedAt = parseApiInstant(slot.observed_at);
           return (
-            <li key={`${slot.source}:${slot.slot_key}`} className="wrap-anywhere">
+            <li key={key} className="wrap-anywhere">
               <p className="font-medium text-foreground">{slot.label}</p>
               <p>
                 {[sourceLabel(slot), observationLabel(slot), recordedSpool(slot)]

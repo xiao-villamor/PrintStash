@@ -19011,7 +19011,14 @@
           },
           "tools": {
             "items": {
-              "$ref": "#/components/schemas/MaterialToolWrite"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/MaterialToolWrite"
+                },
+                {
+                  "$ref": "#/components/schemas/MaterialNozzleWrite"
+                }
+              ]
             },
             "maxItems": 16,
             "title": "Tools",
@@ -19265,6 +19272,36 @@
         "title": "ManufacturingTotals",
         "type": "object"
       },
+      "MaterialNozzleWrite": {
+        "additionalProperties": false,
+        "description": "Update tool0's diameter in merge mode without changing its manual label.",
+        "properties": {
+          "nozzle_diameter_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 5.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nozzle Diameter Mm"
+          },
+          "tool_key": {
+            "const": "tool0",
+            "title": "Tool Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_key",
+          "nozzle_diameter_mm"
+        ],
+        "title": "MaterialNozzleWrite",
+        "type": "object"
+      },
       "MaterialSlotRead": {
         "properties": {
           "color_hex": {
@@ -19286,6 +19323,18 @@
             ],
             "title": "Confidence",
             "type": "string"
+          },
+          "external_spool_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Spool number reported by Moonraker. Inventory is unverified.",
+            "title": "External Spool Id"
           },
           "label": {
             "title": "Label",

@@ -262,16 +262,45 @@ describe("PrinterMaterials", () => {
       expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     });
 
-    it("offers no editing for a slot Spoolman tracks", async () => {
+    const moonrakerSlot = aSlot({
+      source: "moonraker_spoolman",
+      confidence: "externally_tracked",
+      material_type: "Unrelated PETG",
+      spool_id: 7,
+      spool_name: "Untrusted label",
+      spool_filament_id: 70,
+      observed_at: "2026-01-01T04:30:00",
+    });
+
+    it("keeps the Moonraker reference read-only", async () => {
+      const external = { ...moonrakerSlot, external_spool_id: 7 };
       renderMaterials({
         state: materialState({
-          slots: [aSlot({ source: "moonraker_spoolman", confidence: "externally_tracked" })],
+          slots: [aSlot({ label: "Manual Tool 0" }), external],
         }),
       });
 
-      await screen.findByRole("heading", { name: "Slot 1" });
-      expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+      const report = await screen.findByText("Moonraker reported Spoolman #7 (unverified)");
+      expect(report.parentElement).toHaveTextContent(
+        new Date("2026-01-01T04:30:00Z").toLocaleString("en"),
+      );
+      expect(report.parentElement).not.toHaveTextContent(/Unrelated PETG|Untrusted label|Loaded/);
+      expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(1);
     });
+
+    it.each([null, undefined])(
+      "omits a Moonraker row without a reported number (%s)",
+      async (number) => {
+        const external = { ...moonrakerSlot, external_spool_id: number };
+        renderMaterials({ state: materialState({ slots: [external] }) });
+
+        await screen.findByRole("button", { name: "Save state" });
+        expect(screen.queryByText("Slot 1")).not.toBeInTheDocument();
+        expect(
+          screen.queryByText(/Unrelated PETG|Untrusted label|Moonraker reported/),
+        ).not.toBeInTheDocument();
+      },
+    );
   });
 
   describe("saving what the operator set", () => {
@@ -377,7 +406,7 @@ describe("PrinterMaterials", () => {
       });
     });
 
-    it("writes the adopted manual tool label on explicit nozzle save", async () => {
+    it("saves the nozzle without resending the visible manual label", async () => {
       const { requestsWithMethod } = renderMaterials({
         state: materialState({ tools: [aTool({ label: "Left nozzle" })] }),
       });
@@ -385,10 +414,9 @@ describe("PrinterMaterials", () => {
       await userEvent.clear(nozzle);
       await userEvent.type(nozzle, "0.6");
       await userEvent.click(screen.getByRole("button", { name: "Save state" }));
-      expect(JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toMatchObject({
-        tools: [{ tool_key: "tool0", label: "Left nozzle", nozzle_diameter_mm: 0.6 }],
-        slots: [],
-      });
+      const payload = JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}");
+      expect(payload.tools).toEqual([{ tool_key: "tool0", nozzle_diameter_mm: 0.6 }]);
+      expect(payload.slots).toEqual([]);
     });
 
     it("sends no material for a feed recorded empty", async () => {
@@ -529,9 +557,9 @@ describe("PrinterMaterials", () => {
       expect(nozzle).toHaveValue(0.6);
 
       await userEvent.click(screen.getByRole("button", { name: "Save state" }));
-      expect(JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toMatchObject({
-        tools: [{ tool_key: "tool0", label: "Tool 0", nozzle_diameter_mm: 0.6 }],
-      });
+      expect(JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}").tools).toEqual([
+        { tool_key: "tool0", nozzle_diameter_mm: 0.6 },
+      ]);
     });
 
     it("updates only the untouched automatic fields when replacing a draft spool", async () => {

@@ -16,6 +16,10 @@ const timeout = json(
   { detail: { code: "spoolman_unavailable", reason: "timeout", http_status: null } },
   503,
 );
+const unreachable = json(
+  { detail: { code: "spoolman_unavailable", reason: "unreachable", http_status: null } },
+  503,
+);
 
 function renderMaterials(options: RenderAppOptions = {}) {
   return renderApp(<MaterialsPage />, {
@@ -34,16 +38,58 @@ function PrepareStock() {
   const status = useSpoolmanStatus();
   const stock = useSpools({ enabled: status.data?.enabled ?? false });
   return (
-    <ul aria-label="Prepare stock">
-      {stock.data?.map(({ id, location }) => (
-        <li key={id}>{location}</li>
-      ))}
-    </ul>
+    <>
+      <ul aria-label="Prepare stock">
+        {stock.data?.map(({ id, location }) => (
+          <li key={id}>{location}</li>
+        ))}
+      </ul>
+      {stock.isError && <p role="status">Couldn't load picker stock</p>}
+      <button type="button" onClick={() => void stock.refetch()}>
+        Retry picker
+      </button>
+    </>
   );
+}
+
+function pickerStock() {
+  return within(screen.getByRole("list", { name: "Prepare stock" }));
 }
 
 function refreshButton() {
   return screen.getByRole("button", { name: "Refresh" });
+}
+
+async function startOverlappingPickerRead() {
+  const inventory = Promise.withResolvers<Response>();
+  const picker = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<AbortSignal>();
+  const app = renderMaterials({
+    seed: [
+      [queryKeys.spoolmanStatus, aSpoolmanStatus()],
+      [queryKeys.spools, [aSpool({ location: "Old shelf" })]],
+    ],
+    routes: {
+      [`GET ${spoolPath}`]: (_url, init) => {
+        if (new Headers(init?.headers).has("If-Match")) return inventory.promise;
+        if (!init?.signal) throw new Error("Missing picker signal");
+        started.resolve(init.signal);
+        return picker.promise;
+      },
+    },
+  });
+  app.rerender(
+    <>
+      <PrepareStock />
+      <MaterialsPage />
+    </>,
+  );
+  expect(pickerStock().getByText("Old shelf")).toBeVisible();
+  await waitFor(() =>
+    expect(app.requests().filter(({ url }) => url === spoolPath)).toHaveLength(1),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Retry picker" }));
+  return { app, inventory, picker, signal: await started.promise };
 }
 
 afterEach(() => {
@@ -52,6 +98,181 @@ afterEach(() => {
 });
 
 describe("Materials", () => {
+  it("reopens the picker without offering stock from before a connection refusal", async () => {
+    const app = renderMaterials({
+      routes: { [`GET ${spoolPath}`]: json([aSpool({ location: "Old shelf" })]) },
+    });
+    app.rerender(<PrepareStock />);
+    expect(await pickerStock().findByText("Old shelf")).toBeVisible();
+    const previousReads = app.requests().filter(({ url }) => url === spoolPath).length;
+    app.route({
+      [`GET ${statusPath}`]: json(aSpoolmanStatus({ connected: false, error: "unreachable" })),
+      [`GET ${spoolPath}`]: unreachable,
+    });
+    app.rerender(<MaterialsPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't connect to Spoolman");
+    expect(app.requests().filter(({ url }) => url === spoolPath)).toHaveLength(previousReads + 1);
+
+    const recovery = Promise.withResolvers<Response>();
+    app.route({ [`GET ${spoolPath}`]: () => recovery.promise });
+    app.rerender(<PrepareStock />);
+    expect(pickerStock().queryByText("Old shelf")).toBeNull();
+    await waitFor(() =>
+      expect(app.requests().filter(({ url }) => url === spoolPath)).toHaveLength(previousReads + 2),
+    );
+    recovery.resolve(json([aSpool({ location: "New shelf" })]));
+    expect(await pickerStock().findByText("New shelf")).toBeVisible();
+  });
+
+  it.each([statusPath, spoolPath])(
+    "keeps the Materials observation when refresh fails at %s",
+    async (path) => {
+      const app = renderMaterials();
+      app.rerender(
+        <>
+          <PrepareStock />
+          <MaterialsPage />
+        </>,
+      );
+      await screen.findByText("PLA Red");
+      const stamp = screen.getByText(/^Last read:/).getAttribute("datetime");
+      app.route({ [`GET ${path}`]: unreachable });
+      app.client.setQueryData(queryKeys.spools, [aSpool({ location: "Old shelf" })]);
+      expect(await pickerStock().findByText("Old shelf")).toBeVisible();
+
+      const readsBeforeFailure = app.requests().filter(({ url }) => url === spoolPath).length;
+      await userEvent.click(refreshButton());
+
+      expect(await screen.findByText(/Couldn't connect to Spoolman/)).toBeVisible();
+      expect(screen.getByText("Out of date")).toBeVisible();
+      expect(screen.getByText("PLA Red")).toBeVisible();
+      expect(screen.getByText(/^Last read:/)).toHaveAttribute("datetime", stamp);
+      expect(pickerStock().queryByText("Old shelf")).toBeNull();
+      expect(app.requests().filter(({ url }) => url === spoolPath)).toHaveLength(
+        readsBeforeFailure + (path === spoolPath ? 1 : 0),
+      );
+    },
+  );
+
+  it("withholds stock after ordinary picker revalidation fails", async () => {
+    const rows = [aSpool({ location: "Picker shelf" })];
+    const app = renderMaterials({
+      seed: [
+        [queryKeys.spoolmanStatus, aSpoolmanStatus()],
+        [queryKeys.spools, rows],
+      ],
+    });
+    app.rerender(<PrepareStock />);
+    expect(pickerStock().getByText("Picker shelf")).toBeVisible();
+    app.route({ [`GET ${spoolPath}`]: unreachable });
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry picker" }));
+    expect(await screen.findByText("Couldn't load picker stock")).toBeVisible();
+    expect(pickerStock().queryByText("Picker shelf")).toBeNull();
+
+    app.route({ [`GET ${spoolPath}`]: json(rows) });
+    await userEvent.click(screen.getByRole("button", { name: "Retry picker" }));
+    expect(await pickerStock().findByText("Picker shelf")).toBeVisible();
+  });
+
+  it("discards an older picker read after Materials loses its connection", async () => {
+    const inventory = Promise.withResolvers<Response>();
+    const earlierRows = Promise.withResolvers<SpoolRead[]>();
+    const started = Promise.withResolvers<AbortSignal>();
+    const app = renderMaterials({ routes: { [`GET ${spoolPath}`]: () => inventory.promise } });
+    const earlier = app.client
+      .fetchQuery({
+        queryKey: queryKeys.spools,
+        queryFn: ({ signal }) => {
+          started.resolve(signal);
+          return earlierRows.promise;
+        },
+      })
+      .catch(() => undefined);
+    const signal = await started.promise;
+    await waitFor(() => expect(app.requests().some(({ url }) => url === spoolPath)).toBe(true));
+    inventory.resolve(unreachable.clone());
+    await screen.findByRole("alert");
+    earlierRows.resolve([aSpool({ location: "Old shelf" })]);
+    await earlier;
+
+    expect(signal.aborted).toBe(true);
+    expect(app.client.getQueryData(queryKeys.spools)).toBeUndefined();
+  });
+
+  it("preserves a pending newer picker read during an outage", async () => {
+    const { app, inventory, picker, signal } = await startOverlappingPickerRead();
+    inventory.resolve(unreachable.clone());
+    await screen.findByRole("alert");
+
+    expect(pickerStock().queryByText("Old shelf")).toBeNull();
+    expect(signal.aborted).toBe(false);
+    picker.resolve(json([aSpool({ location: "Old shelf" })]));
+    expect(await pickerStock().findByText("Old shelf")).toBeVisible();
+    expect(app.requests().filter(({ url }) => url === spoolPath)).toHaveLength(2);
+  });
+
+  it("keeps recovered stock when a slower Materials read fails", async () => {
+    const { app, inventory, picker, signal } = await startOverlappingPickerRead();
+    picker.resolve(json([aSpool({ location: "New shelf" })]));
+    await pickerStock().findByText("New shelf");
+    inventory.resolve(unreachable.clone());
+    await screen.findByRole("alert");
+
+    expect(pickerStock().getByText("New shelf")).toBeVisible();
+    expect(signal.aborted).toBe(false);
+    expect(app.requests().filter(({ url }) => url === spoolPath)).toHaveLength(2);
+  });
+
+  it("requires a fresh read when a newer picker read was canceled", async () => {
+    const { app, inventory, picker } = await startOverlappingPickerRead();
+    inventory.resolve(unreachable.clone());
+    await screen.findByRole("alert");
+    await act(() => app.client.cancelQueries({ queryKey: queryKeys.spools, exact: true }));
+    expect(pickerStock().queryByText("Old shelf")).toBeNull();
+    expect(screen.getByText("Couldn't load picker stock")).toBeVisible();
+
+    picker.resolve(json([aSpool({ location: "Old shelf" })]));
+    app.route({ [`GET ${spoolPath}`]: json([aSpool({ location: "Retried shelf" })]) });
+    await userEvent.click(screen.getByRole("button", { name: "Retry picker" }));
+    expect(await pickerStock().findByText("Retried shelf")).toBeVisible();
+    expect(app.requests().filter(({ url }) => url === spoolPath)).toHaveLength(3);
+  });
+
+  it("preserves settings denial through a transient status failure", async () => {
+    const app = renderMaterials();
+    await screen.findByText("PLA Red");
+    app.route({ [`GET ${statusPath}`]: json({ detail: "access_denied" }, 403) });
+    await userEvent.click(refreshButton());
+    await screen.findByRole("alert");
+    app.route({ [`GET ${statusPath}`]: unreachable });
+    await userEvent.click(refreshButton());
+    await waitFor(() => expect(refreshButton()).toHaveAttribute("aria-busy", "false"));
+
+    app.rerender(<PrepareStock />);
+    await waitFor(() =>
+      expect(app.client.getQueryState(queryKeys.spoolmanStatus)?.fetchStatus).toBe("idle"),
+    );
+    expect(screen.getByRole("list", { name: "Prepare stock" })).toBeEmptyDOMElement();
+    expect(app.requests().filter(({ url }) => url === spoolPath)).toHaveLength(1);
+  });
+
+  it("ignores an old actor's late operational failure", async () => {
+    const first = Promise.withResolvers<Response>();
+    const app = renderMaterials({ routes: { [`GET ${spoolPath}`]: () => first.promise } });
+    await waitFor(() => expect(app.requests().some(({ url }) => url === spoolPath)).toBe(true));
+    const admin = adminSession().user;
+    if (!admin) throw new Error("Expected an administrator fixture");
+    const current = [aSpool({ location: "Current shelf" })];
+    app.route({ [`GET ${spoolPath}`]: json(current) });
+    act(() => storeLogin("", admin));
+    app.rerender(<PrepareStock />);
+    expect(await pickerStock().findByText("Current shelf")).toBeVisible();
+
+    await act(async () => first.resolve(unreachable.clone()));
+    expect(pickerStock().getByText("Current shelf")).toBeVisible();
+  });
+
   it("confirms current settings before requesting or rendering inventory", async () => {
     const pending = Promise.withResolvers<Response>();
     const app = renderMaterials({

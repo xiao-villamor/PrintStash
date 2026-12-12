@@ -118,13 +118,17 @@ describe("prefillPlan", () => {
     ]);
   });
 
-  it("leaves a printer-reported spool as an unselected hint", () => {
-    const entries = prefillPlan(whole, previous({ reported: [reported("spoolman", red)] }), [red]);
-
-    expect(entries.get("print")).toEqual({
-      spoolId: null,
-      notice: { kind: "from_report", spoolId: 12, spoolName: "PLA Red" },
-    });
+  it.each([
+    { kind: "matching filament", inventory: [red] },
+    { kind: "different filament", inventory: [{ ...red, filament_id: 999 }] },
+    { kind: "no match", inventory: [] },
+  ])("keeps reports out of prefill with $kind", ({ inventory }) => {
+    const entries = prefillPlan(
+      whole,
+      previous({ reported: [reported("spoolman", red)] }),
+      inventory,
+    );
+    expect(entries.get("print")).toEqual({ spoolId: null, notice: null });
   });
 
   it("never spreads a flat report over several tools", () => {

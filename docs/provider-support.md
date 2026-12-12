@@ -27,26 +27,31 @@ as an advisory only.
 - Bambu LAN reports AMS trays, empty trays, the external spool feed, colors, and
   the installed nozzle when firmware includes it. Incremental MQTT reports are
   merged with the last full state. Firmware that reports individually addressed external inputs can show feeds 254 and 255 separately. These readouts do not assign a feed to a nozzle or change print commands. Provider state becomes stale while offline.
-- Moonraker reports the single active Spoolman spool ID configured through its
-  integration. PrintStash resolves material/color only when the same spool is
-  available from PrintStash's configured Spoolman inventory. This state is
-  labelled externally tracked because it is operator/macro managed, not a
-  physical filament sensor. While Spoolman is enabled but unreachable, spool
-  lists show an error with Retry and saved spool assignments are kept.
+- Moonraker can report an active Spoolman number. A macro or operator can set
+  it. Moonraker and PrintStash may use different Spoolman servers, both with
+  a spool numbered `#7`. Check the physical label before you choose a spool.
+  The dated Moonraker reference stays unverified and can appear alongside a
+  manual feed. It supplies no material, color or automatic spool selection.
+  The material-state API exposes this number as `external_spool_id` and
+  reports the physical state as `unknown`, including for older observations.
 - PrusaLink, OctoPrint, and Elegoo feeds are manual in this release.
 
-Provider synchronization can be disabled per printer. A current printer
-report takes precedence over a manual entry with the same key. Saving another
-feed preserves that manual entry, its assigned tool and its observation time.
-The manual entry becomes visible again if the printer report goes stale.
+Provider synchronization can be disabled per printer. A current Bambu feed
+or tool takes precedence over a manual entry with the same key. Saving
+another feed preserves that manual entry, its assigned tool and its
+observation time. The manual entry becomes visible again if the printer
+report goes stale.
 
 API clients that use `PUT /api/v1/printers/{printer_id}/material-state/manual`
 still replace the full manual state by default. For a partial edit send
 `mode: "merge"` and set `expected_updated_at` to the `updated_at` from the
 last read or successful save.
 Include only the tools and feeds to update. To remove a manual feed, include
-its key in `removed_slot_keys`. After a conflict, read the current feeds and
-review the changes before saving again.
+its key in `removed_slot_keys`. To change only the diameter of `tool0`, send
+its key and `nozzle_diameter_mm` without a label. This keeps the saved label
+even if a current printer observation hides it. Use an explicit `null` to
+clear the diameter. After a conflict, read the current feeds and review the
+changes before saving again.
 
 For a fresh pick, send the spool's `selection_target` as
 `spool_selection_target` on that feed along with its `spool_id`. PrintStash
@@ -81,6 +86,8 @@ weighing or archiving a spool in Spoolman. If a refresh fails, the page
 can keep the previous list for that connection with an **Out of date** warning.
 An unavailable inventory or an invalid response gives no evidence that a
 particular spool is gone. Check access and refresh after a connection change.
+After a failed read, the picker waits for a successful read before offering
+that stock again. Existing choices stay in the draft.
 
 API clients can pass the `ETag` from `GET /api/v1/spoolman` as `If-Match` on
 `GET /api/v1/spoolman/spools`. If the settings change before the inventory
@@ -226,8 +233,9 @@ For an eligible finished Vault print (completed, failed or cancelled), **Queue
 again** in the printer's Jobs or the Model's Activity preselects the same
 Revision, plate and printer for review before submission. With Spoolman
 enabled, the dialog can preselect each tool's prior choice from the same
-inventory. It flags missing or unloaded spools. If the printer reported a
-single spool without a plan, select the spool yourself to use it again.
+inventory. It flags a missing or changed selection. A number reported by
+the printer is a hint. Check the physical feed and choose the matching
+spool in the current inventory yourself.
 Nothing is recorded until the new attempt is submitted.
 
 ### Recorded telemetry
@@ -611,10 +619,13 @@ as a count carry no file, time or outcome to record.
 Each attempt keeps two spool records apart. The planned spools are the ones
 chosen when it was sent, queued or logged, per G-code tool or for the whole
 print. The reported spools are the `spool_ids` a Moonraker history entry lists
-in its auxiliary data, recorded per provider when the history is read. Spoolman's report is
-labelled from the Spoolman inventory. Another provider's report, such as
-FilaMan's, is kept as IDs only and never fills a plan or a filament draw-down.
-A report does not say which tool used which spool. Re-importing a run replaces
+in its auxiliary data, recorded per provider when the history is read.
+These numbers identify neither the inventory instance nor the tool that
+used the spool. PrintStash displays a reported Spoolman number without a
+catalog label, even when an older import saved a label. It keeps a planned
+spool's own name and identity separately. Other providers, such as FilaMan,
+keep their own numbers. A report alone never fills a plan or authorizes a
+filament deduction. Re-importing a run replaces
 that provider's report and leaves the plan alone. The per-Model import does not
 match runs PrintStash uploaded under a Vault name; the history sync reports
 them on the attempt that sent them.

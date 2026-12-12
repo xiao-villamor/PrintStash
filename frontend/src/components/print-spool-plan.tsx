@@ -19,14 +19,10 @@ function noticeText(notice: SpoolPlanNotice): string {
           ? `${notice.spoolName} (#${notice.spoolId})`
           : `#${notice.spoolId}`,
       });
-    case "from_report":
     case "previous":
-      return uiText(
-        notice.kind === "from_report"
-          ? "spoolman.selection.reportedHint"
-          : "spoolman.selection.plannedHint",
-        { spool: notice.spoolName || `#${notice.spoolId}` },
-      );
+      return uiText("spoolman.selection.plannedHint", {
+        spool: notice.spoolName || `#${notice.spoolId}`,
+      });
     case "selection_changed":
       return uiText("spoolman.selection.changed", {
         spool: notice.spoolName,
@@ -67,11 +63,7 @@ export function PrintSpoolPlanField({
               />
               {notice && (
                 <p
-                  role={
-                    notice.kind === "from_report" || notice.kind === "previous"
-                      ? undefined
-                      : "status"
-                  }
+                  role={notice.kind === "previous" ? undefined : "status"}
                   className="text-xs text-muted-foreground"
                 >
                   {noticeText(notice)}

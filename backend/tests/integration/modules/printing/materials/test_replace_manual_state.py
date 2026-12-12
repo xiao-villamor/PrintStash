@@ -10,7 +10,6 @@ from datetime import datetime
 
 import pytest
 from sqlalchemy import event
-from sqlalchemy.orm import ORMExecuteState
 from sqlmodel import Session, select
 
 from app.core.errors import OperationError
@@ -18,6 +17,7 @@ from app.db.models import (
     MaterialSource,
     Printer,
     PrinterMaterialSlot,
+    PrinterRole,
     PrinterTool,
     User,
 )
@@ -29,11 +29,70 @@ from app.schemas.materials import (
     MaterialSlotWrite,
     MaterialToolWrite,
 )
-from tests.factories import build_material_slot, build_printer_tool
+from tests.factories import (
+    build_material_slot,
+    build_printer,
+    build_printer_tool,
+    build_user,
+    grant_printer_role,
+)
 from tests.integration.modules.printing.materials.conftest import load_manual_state
 
 
 class TestReplaceManualState:
+    @pytest.mark.usefixtures("threaded_hub_db")
+    @pytest.mark.parametrize(
+        "change", ["version", "inactive", "deleted", "demoted", "downgraded", "revoked"]
+    )
+    def test_releases_the_claim_when_live_authority_is_lost(
+        self,
+        db_session: Session,
+        printer: Printer,
+        change: str,
+    ) -> None:
+        operator = build_user(db_session, superuser=change == "demoted")
+        grant = grant_printer_role(db_session, operator, printer)
+        other_printer = build_printer(db_session)
+        grant_printer_role(db_session, operator, other_printer)
+        grant_printer_role(db_session, build_user(db_session), printer)
+        printer_id, operator_id = int(printer.id), int(operator.id)
+        expected = printer.updated_at
+        with get_session_factory().session() as writer:
+            actor = writer.get_one(User, operator_id)
+            if change == "version":
+                operator.auth_version += 1
+            elif change == "inactive":
+                operator.is_active = False
+            elif change == "deleted":
+                operator.deleted_at = expected
+            elif change == "demoted":
+                operator.is_superuser = False
+                db_session.delete(grant)
+            elif change == "downgraded":
+                grant.role = PrinterRole.VIEW
+            else:
+                db_session.delete(grant)
+            db_session.commit()
+
+            with pytest.raises(OperationError, match="printer_permission_denied"):
+                materials.replace_manual_state(
+                    writer,
+                    printer_id,
+                    ManualMaterialStateUpdate(
+                        mode="merge",
+                        expected_updated_at=expected,
+                        slots=[MaterialSlotWrite(slot_key="feed", label="Feed")],
+                    ),
+                    actor,
+                )
+            assert not writer.in_transaction()
+            assert writer.get_one(Printer, printer_id).updated_at == expected
+
+        with get_session_factory().session() as reader:
+            current = materials.read_material_state(reader, printer_id)
+            assert current.updated_at == expected
+            assert current.slots == []
+
     def test_preserves_unedited_manual_observations(
         self, db_session: Session, printer: Printer, operator: User, monkeypatch
     ) -> None:
@@ -139,34 +198,29 @@ class TestReplaceManualState:
 
     @pytest.mark.usefixtures("threaded_hub_db")
     def test_refuses_a_save_overtaken_by_another_writer(
-        self, db_session: Session, printer: Printer, operator: User
+        self, db_session: Session, printer: Printer, operator: User, monkeypatch
     ) -> None:
         printer_id, operator_id = int(printer.id), int(operator.id)
         expected = printer.updated_at
         wrote_first = False
+        claim = materials._claim_manual_save
 
-        def finish_first_writer(statement: ORMExecuteState):
+        def finish_first_writer(session, *args):
             nonlocal wrote_first
-            if wrote_first or statement.bind_mapper is not Printer.__mapper__:
-                return None
-            original = (
-                None if statement.is_update else statement.invoke_statement().freeze()
-            )
-            wrote_first = True
-            with get_session_factory().session() as writer:
-                load_manual_state(
-                    writer,
-                    writer.get_one(Printer, printer_id),
-                    writer.get_one(User, operator_id),
-                    material="PETG",
-                )
-            return None if original is None else original()
+            if not wrote_first:
+                wrote_first = True
+                with get_session_factory().session() as writer:
+                    load_manual_state(
+                        writer,
+                        writer.get_one(Printer, printer_id),
+                        writer.get_one(User, operator_id),
+                        material="PETG",
+                    )
+            return claim(session, *args)
 
+        monkeypatch.setattr(materials, "_claim_manual_save", finish_first_writer)
         with get_session_factory().session() as losing_writer:
             actor = losing_writer.get_one(User, operator_id)
-            event.listen(
-                losing_writer, "do_orm_execute", finish_first_writer, retval=True
-            )
             with pytest.raises(
                 materials.MaterialStateError, match="material_state_changed"
             ):
@@ -176,6 +230,7 @@ class TestReplaceManualState:
                     ManualMaterialStateUpdate(expected_updated_at=expected),
                     actor,
                 )
+            assert not losing_writer.in_transaction()
 
         assert wrote_first
         with get_session_factory().session() as reader:
@@ -193,7 +248,13 @@ class TestReplaceManualState:
         ],
     )
     def test_refuses_a_spool_proof_overtaken_before_the_write(
-        self, db_session: Session, printer: Printer, operator: User, change, code
+        self,
+        db_session: Session,
+        printer: Printer,
+        operator: User,
+        change,
+        code,
+        monkeypatch,
     ) -> None:
         printer_id, operator_id = int(printer.id), int(operator.id)
         expected = printer.updated_at
@@ -214,15 +275,10 @@ class TestReplaceManualState:
             }
         )
         changed_authority = False
+        claim = materials._claim_manual_save
 
-        def finish_overlapping_edit(statement: ORMExecuteState):
+        def finish_overlapping_edit(session, *args):
             nonlocal changed_authority
-            if (
-                changed_authority
-                or not statement.is_update
-                or statement.bind_mapper is not Printer.__mapper__
-            ):
-                return
             changed_authority = True
             with get_session_factory().session() as writer:
                 if change == "target":
@@ -232,17 +288,16 @@ class TestReplaceManualState:
                 else:
                     writer.get_one(User, operator_id).auth_version += 1
                     writer.commit()
+            return claim(session, *args)
 
+        monkeypatch.setattr(materials, "_claim_manual_save", finish_overlapping_edit)
         with get_session_factory().session() as losing_writer:
             actor = losing_writer.get_one(User, operator_id)
-            authenticated_version = actor.auth_version
-            event.listen(losing_writer, "do_orm_execute", finish_overlapping_edit)
             with pytest.raises(OperationError, match=code):
                 materials.replace_manual_state(
                     losing_writer, printer_id, payload, actor
                 )
-            assert actor.auth_version == authenticated_version
-            losing_writer.commit()
+            assert not losing_writer.in_transaction()
 
         assert changed_authority
         with get_session_factory().session() as reader:
@@ -360,7 +415,9 @@ class TestMergeManualState:
         self, db_session: Session, printer: Printer, operator: User
     ) -> None:
         printer_id = int(printer.id)
-        manual_tool = build_printer_tool(db_session, printer, nozzle_diameter_mm=0.6)
+        manual_tool = build_printer_tool(
+            db_session, printer, label="Left nozzle", nozzle_diameter_mm=0.6
+        )
         manual_slot = build_material_slot(
             db_session, printer, tool_key="tool0", material_type="ABS"
         )
@@ -377,19 +434,25 @@ class TestMergeManualState:
         materials.replace_manual_state(
             db_session,
             printer_id,
-            ManualMaterialStateUpdate(
-                mode="merge",
-                expected_updated_at=initial.updated_at,
-                slots=[
-                    MaterialSlotWrite(slot_key="new", label="New", tool_key="tool0")
-                ],
+            ManualMaterialStateUpdate.model_validate(
+                {
+                    "mode": "merge",
+                    "expected_updated_at": initial.updated_at,
+                    "tools": [{"tool_key": "tool0", "nozzle_diameter_mm": 0.8}],
+                    "slots": [
+                        MaterialSlotWrite(slot_key="new", label="New", tool_key="tool0")
+                    ],
+                }
             ),
             operator,
         )
 
         persisted_tool = db_session.get_one(PrinterTool, tool_id)
         persisted_slot = db_session.get_one(PrinterMaterialSlot, slot_id)
-        assert persisted_tool.nozzle_diameter_mm == 0.6
+        assert (persisted_tool.label, persisted_tool.nozzle_diameter_mm) == (
+            "Left nozzle",
+            0.8,
+        )
         assert persisted_slot.material_type == "ABS"
         assert persisted_slot.observed_at == observed_at
 

@@ -24,6 +24,7 @@ import { toast } from "@/lib/toast";
 import type { MaterialSlotRead, PrinterMaterialStateRead, PrinterRead } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input, inputClasses } from "@/components/ui/input";
+import { MoonrakerSpoolReference } from "@/components/moonraker-spool-reference";
 import { MachineMaterials } from "@/components/printer-machine";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -141,7 +142,6 @@ function MaterialEditor({
   const [state, setState] = useState<PrinterMaterialStateRead | null>(null);
   const [nozzle, setNozzle] = useState("");
   const [adoptedNozzle, setAdoptedNozzle] = useState<number | null>(null);
-  const [manualToolLabel, setManualToolLabel] = useState<string>();
   const [removedSlotKeys, setRemovedSlotKeys] = useState<string[]>([]);
   const [slots, setSlots] = useState<DraftSlot[]>([]);
   const [busy, setBusy] = useState(false);
@@ -207,7 +207,6 @@ function MaterialEditor({
     const diameter = tool0?.nozzle_diameter_mm ?? null;
     setNozzle(diameter?.toString() ?? "");
     setAdoptedNozzle(diameter);
-    setManualToolLabel(tool0?.source === "manual" ? tool0.label : undefined);
     setRemovedSlotKeys([]);
     setSlots(next.slots.filter((slot) => slot.source === "manual").map(fromSlot));
   }
@@ -284,8 +283,7 @@ function MaterialEditor({
     const tool =
       change.kind === "state" && diameter !== adoptedNozzle
         ? {
-            tool_key: "tool0",
-            label: manualToolLabel ?? uiText("Tool 0"),
+            tool_key: "tool0" as const,
             nozzle_diameter_mm: diameter,
           }
         : undefined;
@@ -326,7 +324,6 @@ function MaterialEditor({
       setRemovedSlotKeys([]);
       if (tool) {
         setAdoptedNozzle(tool.nozzle_diameter_mm);
-        setManualToolLabel(tool.label);
       }
       toast.success(uiText("Materials and tools saved"));
       return true;
@@ -368,7 +365,9 @@ function MaterialEditor({
     );
 
   const providerSlots = (owner.query.data ?? state).slots.filter(
-    (slot) => slot.source !== "manual",
+    (slot) =>
+      slot.source !== "manual" &&
+      (slot.source !== "moonraker_spoolman" || slot.external_spool_id != null),
   );
   const reviewedDiameter =
     review.phase === "ready"
@@ -526,17 +525,23 @@ function MaterialEditor({
           .map((slot) => (
             <div key={`${slot.source}-${slot.slot_key}`} className="printer-reference-row">
               <div>
-                <h3>{slot.label}</h3>
-                <p>
-                  {sourceLabel(slot)} ·{" "}
-                  {slot.state === "loaded"
-                    ? [slot.material_brand, slot.material_type].filter(Boolean).join(" · ") ||
-                      uiText("Unknown")
-                    : slotStateLabel(slot.state)}
-                  {slot.state === "loaded" ? ` · ${slotStateLabel(slot.state)}` : ""}
-                  {slot.observed_at &&
-                    ` · ${parseApiInstant(slot.observed_at)?.toLocaleString(currentLocale()) ?? uiText("materials.slotObservationUnknown")}`}
-                </p>
+                {slot.source === "moonraker_spoolman" ? (
+                  <MoonrakerSpoolReference slot={slot} />
+                ) : (
+                  <>
+                    <h3>{slot.label}</h3>
+                    <p>
+                      {sourceLabel(slot)} ·{" "}
+                      {slot.state === "loaded"
+                        ? [slot.material_brand, slot.material_type].filter(Boolean).join(" · ") ||
+                          uiText("Unknown")
+                        : slotStateLabel(slot.state)}
+                      {slot.state === "loaded" ? ` · ${slotStateLabel(slot.state)}` : ""}
+                      {slot.observed_at &&
+                        ` · ${parseApiInstant(slot.observed_at)?.toLocaleString(currentLocale()) ?? uiText("materials.slotObservationUnknown")}`}
+                    </p>
+                  </>
+                )}
               </div>
             </div>
           ))}
