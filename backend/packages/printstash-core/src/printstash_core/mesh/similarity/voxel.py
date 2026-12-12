@@ -13,6 +13,8 @@ from .fingerprint import GeometryError
 from .time_budget import check_deadline
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     import numpy as np
     from numpy.typing import NDArray
 
@@ -32,10 +34,15 @@ def voxelize(
         raise GeometryError("invalid_voxel_recipe")
     check_deadline(deadline)
     triangles = (vertices[faces] / half_width + 1) * (resolution / 2)
-    normal = np.cross(
-        triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]
-    )
-    axis = int(np.argmax(np.abs(normal).sum(axis=0)))
+    # Open surfaces combine all three projections. Only a solid needs the
+    # dominant axis, and thus the full set of face normals.
+    axis = 0
+    if fill:
+        normal = np.cross(
+            triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]
+        )
+        axis = int(np.argmax(np.abs(normal).sum(axis=0)))
+        del normal
     grid = _project(
         triangles, axis=axis, resolution=resolution, fill=fill, deadline=deadline
     )
@@ -54,6 +61,40 @@ def voxelize(
     return grid
 
 
+def _projection_batches(
+    triangles: NDArray[np.float64],
+    axes: list[int],
+    resolution: int,
+    deadline: float | None,
+) -> Iterator[
+    tuple[NDArray[np.float64], NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]
+]:
+    """Group small facets without exceeding 64 full planes of temporary work."""
+    import numpy as np
+
+    capacity = 64 * resolution**2
+    for start in range(0, len(triangles), 4096):
+        check_deadline(deadline)
+        tri = triangles[start : start + 4096, :, axes]
+        low = np.maximum(np.ceil(tri[:, :, :2].min(axis=1) - 0.5).astype(np.int64), 0)
+        high = np.minimum(
+            np.floor(tri[:, :, :2].max(axis=1) - 0.5).astype(np.int64), resolution - 1
+        )
+        sizes = np.maximum(high - low + 1, 0)
+        counts = sizes[:, 0] * sizes[:, 1]
+        ends = np.cumsum(counts)
+        first = 0
+        while first < len(tri):
+            check_deadline(deadline)
+            # Even a full-plane facet fits, so the upper bound always advances.
+            base = ends[first] - counts[first]
+            last = int(np.searchsorted(ends, base + capacity, side="right"))
+            if ends[last - 1] > base:
+                rows = slice(first, last)
+                yield tri[rows], low[rows], sizes[rows], counts[rows]
+            first = last
+
+
 def _project(
     triangles: NDArray[np.float64],
     *,
@@ -65,19 +106,12 @@ def _project(
     import numpy as np
 
     axes = [i for i in range(3) if i != axis] + [axis]
-    triangles = triangles[:, :, axes]
     columns: list[NDArray[np.int64]] = []
     depths: list[NDArray[np.float64]] = []
     total = 0
-    for start in range(0, len(triangles), 64):
-        check_deadline(deadline)
-        tri = triangles[start : start + 64]
-        low = np.maximum(np.ceil(tri[:, :, :2].min(axis=1) - 0.5).astype(np.int64), 0)
-        high = np.minimum(
-            np.floor(tri[:, :, :2].max(axis=1) - 0.5).astype(np.int64), resolution - 1
-        )
-        sizes = np.maximum(high - low + 1, 0)
-        counts = sizes[:, 0] * sizes[:, 1]
+    for tri, low, sizes, counts in _projection_batches(
+        triangles, axes, resolution, deadline
+    ):
         owners = np.repeat(np.arange(len(tri)), counts)
         local = np.arange(int(counts.sum())) - np.repeat(
             np.cumsum(counts) - counts, counts

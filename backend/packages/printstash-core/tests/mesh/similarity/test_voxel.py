@@ -47,6 +47,18 @@ class TestVoxelize:
                 assert grid[tuple(point)]
         assert 32 * 32 * 5 < grid.sum() <= 32 * 32 * 6
 
+    @pytest.mark.parametrize("fill", [True, False], ids=["solid", "shell"])
+    def test_keeps_crossings_across_empty_batches(self, cube, fill):
+        vertices, faces = cube
+        # The same two walls span a long run of faces with no projected area.
+        empty = np.zeros((4101, 3), dtype=faces.dtype)
+        padded = np.vstack((faces[:6], empty, faces[6:]))
+
+        result = voxelize(vertices, padded, half_width=2, fill=fill)
+
+        expected = voxelize(vertices, faces, half_width=2, fill=fill)
+        np.testing.assert_array_equal(result, expected)
+
     def test_handles_empty_projection(self):
         grid = voxelize(np.zeros((3, 3)), np.array([[0, 1, 2]]), half_width=1)
 
