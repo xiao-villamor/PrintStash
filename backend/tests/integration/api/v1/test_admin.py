@@ -16,9 +16,21 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.api.v1 import admin as admin_api
 from app.core.time import utcnow
-from app.db.models import AuditLog, Collection, File, FileType, Model, Tag, User
+from app.db.models import (
+    AuditLog,
+    Collection,
+    File,
+    FileType,
+    Model,
+    PrintJobState,
+    Tag,
+    User,
+)
+from app.db.models.attempt_receipts import AttemptSettlement
+from app.db.models.production_attempts import MaterialExtractionState
 from app.modules.administration.audit import install_audit_listeners
 from app.modules.identity.auth import create_access_token
+from app.modules.printing import production_attempts
 from app.schemas.auth import UserUpdate
 from tests.factories import (
     build_collection,
@@ -28,6 +40,7 @@ from tests.factories import (
     build_user,
     store_owned_bytes,
 )
+from tests.factories.printers import build_print_job
 
 
 def _headers(user: User) -> dict[str, str]:
@@ -498,6 +511,37 @@ class TestAdminDeleteResource:
         assert resp.status_code == 204
         db_session.refresh(tag)
         assert tag.deleted_at is not None
+
+    def test_soft_delete_requests_material_review(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        admin = build_user(db_session, superuser=True)
+        file = build_file(db_session, build_model(db_session), filename="pending.gcode")
+        job = build_print_job(
+            db_session, file, state=PrintJobState.COMPLETED, source="manual"
+        )
+        attempt = production_attempts.record(db_session, job)
+        assert attempt is not None
+        db_session.flush()
+        work = db_session.get(AttemptSettlement, attempt.id)
+        assert work is not None
+        work.due_at = None
+        db_session.commit()
+        path = f"/api/v1/admin/files/{file.id}"
+        denied = client.delete(path, headers=_headers(build_user(db_session)))
+        assert denied.status_code == 403
+        db_session.expire_all()
+        assert attempt.material_extraction_state == MaterialExtractionState.PENDING
+        assert work.due_at is None
+        response = client.delete(path, headers=_headers(admin))
+        assert response.status_code == 204
+        db_session.expire_all()
+        assert file.deleted_at is not None
+        assert attempt.material_extraction_state == MaterialExtractionState.REVIEW
+        assert attempt.gcode_material_evidence == {
+            "review_reason": "revision_unavailable"
+        }
+        assert work.due_at is not None
 
     def test_hard_delete_collection(
         self, client: TestClient, db_session: Session

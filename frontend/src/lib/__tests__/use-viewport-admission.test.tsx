@@ -1,4 +1,6 @@
 /** Protected image ownership preserves visible URLs and bounds authorized work. */
+import { useLayoutEffect } from "react";
+import { LibraryStartupContext } from "@/lib/library-startup-context";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useViewportAdmission, useViewportAssetUrl } from "@/lib/use-viewport-admission";
@@ -77,7 +79,10 @@ describe("useViewportAssetUrl", () => {
   });
 });
 
-function Admission({ watch }: { watch?: boolean }) {
+function Admission({ watch, onCommit }: { watch?: boolean; onCommit?: () => void }) {
+  useLayoutEffect(() => {
+    onCommit?.();
+  });
   const { ref, admitted } = useViewportAdmission(watch);
   return (
     <main>
@@ -87,7 +92,56 @@ function Admission({ watch }: { watch?: boolean }) {
     </main>
   );
 }
+function renderDuringStartup(watch: boolean) {
+  const onCommit = vi.fn<() => void>();
+  const preview = <Admission watch={watch} onCommit={onCommit} />;
+  function view(complete: boolean) {
+    return (
+      <LibraryStartupContext.Provider
+        value={{ complete, canLoad: () => complete, request: () => {}, settle: () => {} }}
+      >
+        {preview}
+      </LibraryStartupContext.Provider>
+    );
+  }
+  const page = render(view(false));
+  expect(onCommit).toHaveBeenCalled();
+  return {
+    onCommit,
+    finish() {
+      onCommit.mockClear();
+      page.rerender(view(true));
+    },
+  };
+}
+
 describe("useViewportAdmission", () => {
+  it("skips startup updates when a preview has nothing to load", () => {
+    const preview = renderDuringStartup(false);
+    preview.finish();
+    expect(preview.onCommit).not.toHaveBeenCalled();
+  });
+
+  it("keeps admitted previews settled across startup updates", () => {
+    const preview = renderDuringStartup(true);
+    const observer = FakeObserver.instances.at(-1)!;
+    act(() => observer.enter(screen.getByTestId("card")));
+    expect(screen.getByTestId("card")).toHaveTextContent("admitted");
+    preview.finish();
+    expect(preview.onCommit).not.toHaveBeenCalled();
+  });
+
+  it("expands the observation margin for a waiting preview after startup", () => {
+    const preview = renderDuringStartup(true);
+    const first = FakeObserver.instances.at(-1)!;
+    expect(first.options.rootMargin).toBe("0px");
+    preview.finish();
+    const next = FakeObserver.instances.at(-1)!;
+    expect(first.nodes.size).toBe(0);
+    expect(next.options.rootMargin).toBe("100% 0px");
+    expect(next.nodes.has(screen.getByTestId("card"))).toBe(true);
+  });
+
   it("measures nearness against the scrolling main, not the clipped window", () => {
     render(<Admission />);
     const observer = FakeObserver.instances.at(-1)!;

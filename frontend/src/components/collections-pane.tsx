@@ -7,6 +7,7 @@ import {
   useCollectionsPane,
   type CollectionsPaneState,
 } from "@/lib/collections-pane-context";
+import { useLibraryStartup } from "@/lib/library-startup-context";
 import { useAuth } from "@/lib/auth-context";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useLastVaultHref } from "@/lib/last-collection";
@@ -177,9 +178,27 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// A closed pane needs no data on first load. Once revealed, keep the same
+// tree through the closing animation and subsequent toggles so its filter,
+// expansion and scroll state survive.
+function useRevealed(visible: boolean) {
+  const [revealed, setRevealed] = useState(visible);
+  if (visible && !revealed) setRevealed(true);
+  return visible || revealed;
+}
+
 /** Feature owners retain their navigation data while the shell owns the frame. */
 export function WorkbenchSidebarContent({ children }: { children: ReactNode }) {
   const pane = useCollectionsPane();
+  const revealed = useRevealed(!pane || (pane.open && pane.mode === "collections"));
+  const desktop = useMediaQuery("(min-width: 768px)");
+  const { settle } = useLibraryStartup();
+  useEffect(() => {
+    // The drawer owns readiness on phones. A desktop with no visible tree
+    // must still release secondary reads once cards and media are ready.
+    if (desktop && !revealed) settle("tree", "ready");
+  }, [desktop, revealed, settle]);
+  if (!revealed) return null;
   if (!pane) return children;
   return pane.host ? createPortal(children, pane.host) : null;
 }
@@ -193,7 +212,12 @@ export function LibraryBreadcrumbs({ children }: { children: ReactNode }) {
   return pane.breadcrumbHost ? createPortal(children, pane.breadcrumbHost) : null;
 }
 
-function NavigationCollections({ fromRoot }: { fromRoot: boolean }) {
+function NavigationCollections({ fromRoot, open }: { fromRoot: boolean; open: boolean }) {
+  const revealed = useRevealed(open);
+  return revealed ? <NavigationTree fromRoot={fromRoot} /> : null;
+}
+
+function NavigationTree({ fromRoot }: { fromRoot: boolean }) {
   const { user } = useAuth();
   const router = useRouter();
   const lastVaultHref = useLastVaultHref();
@@ -288,7 +312,7 @@ export function CollectionsPaneHost() {
             className={`flex h-full w-full min-h-0 ${mode !== "collections" ? "hidden" : ""}`}
           >
             {pathname !== "/" && mode === "collections" && (pathname !== "/home" || open) ? (
-              <NavigationCollections fromRoot={pathname === "/home"} />
+              <NavigationCollections fromRoot={pathname === "/home"} open={open} />
             ) : null}
           </div>
           {mode === "search" ? <SearchSidebar /> : null}

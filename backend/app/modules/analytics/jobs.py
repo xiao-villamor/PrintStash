@@ -8,6 +8,7 @@ from sqlmodel import Session
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import (
+    AnalyticsFactKind,
     AnalyticsProjectionState,
     JobKind,
     LaneName,
@@ -21,7 +22,7 @@ from app.modules.analytics.generation import (
     needs_rebuild,
     verification_due,
 )
-from app.modules.analytics.outbox import pending_query
+from app.modules.analytics.outbox import PendingPrintJob, acknowledge, pending_query
 from app.modules.work import events, nudge
 from app.modules.work.contracts import JobContext, JobDefinition, Step, WorkItem
 from app.modules.work.sources import idle_window
@@ -86,11 +87,24 @@ def _project(ctx: JobContext) -> None:
         rebuild = verify_or_rebuild(
             lambda: duckdb_projection.projection_matches(session, config.path)
         )
+        # Capture the revision before taking the read snapshot. A concurrent
+        # invalidation remains pending if it races publication or acknowledgement.
+        cost_changes = [
+            PendingPrintJob(*row)
+            for row in session.exec(pending_query(AnalyticsFactKind.COST_LEDGER))
+        ]
+        cost_changed = False
         if rebuild:
             duckdb_projection.rebuild_print_projection(session, config.path)
+        elif cost_changes:
+            cost_changed = duckdb_projection.refresh_cost_projection(
+                session, config.path
+            )
+        if cost_changes:
+            acknowledge(session, AnalyticsFactKind.COST_LEDGER, cost_changes)
         count = duckdb_projection.project_print_jobs(session, config.path)
         statistics_count = duckdb_projection.project_statistics(session, config.path)
-        changed = rebuild or count > 0 or statistics_count > 0
+        changed = rebuild or cost_changed or count > 0 or statistics_count > 0
         if changed or verify:
             generation.verified_at = (
                 now if rebuild or verify else active.verified_at if active else None

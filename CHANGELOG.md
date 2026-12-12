@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Printer electricity.** Link Home Assistant sensors to printers, review measured and estimated energy for each print attempt, and set local tariff schedules and optional alerts. Direct Shelly Gen2 and Tasmota MQTT connections are experimental.
+- **Production and delivery costs.** Save expense templates, track workshop expenses, and close production lots. Add packaging and postage once per shipment and see the share assigned to each piece. Administrators can review receipts, save dashboard panels and export the breakdown as CSV.
 - **Optional Home view.** See prints and imports that need attention, follow running prints, and reopen a recent Model or collection. Choose Home or Library in Settings for this browser. Library remains the default.
 - **Printer cameras.** Add multiple cameras per printer with a primary view, fresh camera tests, separate camera grants, and a go2rtc gateway for network video protocols and live feeds. The all-in-one image includes the gateway, and the advanced Compose stack runs it as a separate service.
 - French (**Français**) and Japanese (**日本語**) interface languages. Choose a language from the workspace menu, the sign-in screen or Settings.
@@ -26,6 +28,9 @@
 
 - **Similar Models.** Scans reuse prepared geometry for fingerprints and views. The bundled CPU extension speeds up surface comparisons. Existing fingerprints and review decisions remain valid.
 - **Model imports.** The bundled CPU extension speeds up STL volume checks. Measuring closed meshes skips unused mass calculations. CPU thumbnail rendering skips corner normals for hidden faces and uses less temporary memory when shading the final image.
+- Large Library grids keep Model cards and thumbnails in place when the sidebar changes the column count. Scrolling and selecting more Models update fewer cards, and each card loads its menu on first use. Upload loads when you point to it, focus it or open it.
+- A collapsed sidebar loads the collection tree when you first open it. Settings loads library totals only on Overview.
+- Printer pages keep form fields and job history stable during temperature updates. Configuration and diagnostics load when you open their tabs.
 
 ## 0.17.1
 

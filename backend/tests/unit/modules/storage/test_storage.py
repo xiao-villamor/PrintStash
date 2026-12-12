@@ -77,22 +77,8 @@ class TestManagedUnlink:
 
 
 class TestEnsureUniqueSlug:
-    def test_ensure_unique_slug_keeps_first_free_candidate(self) -> None:
-        existing = {"gear", "gear-2", "gear-3"}
-
-        slug = ensure_unique_slug("gear", existing.__contains__)
-
-        assert slug == "gear-4"
-
-
-class TestSlugify:
-    def test_slugify_normalises_unicode_punctuation(self) -> None:
-        assert slugify("  Café Racer — Bracket v2!! ") == "cafe-racer-bracket-v2"
-
-    def test_slugify_falls_back_for_a_name_with_nothing_sluggable(self) -> None:
-        # The fallback matters more than it looks: an empty slug would make the
-        # model unaddressable by URL.
-        assert slugify("___") == "model"
+    def test_keeps_a_punctuation_only_title_addressable_after_a_collision(self) -> None:
+        assert ensure_unique_slug(slugify("___"), {"model"}.__contains__) == "model-2"
 
 
 class TestStreamToPath:

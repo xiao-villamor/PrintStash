@@ -10,6 +10,8 @@ import {
   LibraryCollectionsPane,
   LibraryBreadcrumbs,
 } from "@/components/collections-pane";
+import { LibraryStartupProvider } from "@/lib/library-startup-provider";
+import { useLibraryStartup } from "@/lib/library-startup-context";
 import { useCollectionsPane } from "@/lib/collections-pane-context";
 import { useRouter } from "@/lib/navigation";
 import {
@@ -102,6 +104,60 @@ describe("CollectionsPaneProvider", () => {
 
     expect(screen.getByLabelText("Pane state")).toHaveTextContent("closed");
   });
+});
+
+function CardsReady() {
+  const startup = useLibraryStartup();
+  return (
+    <button
+      onClick={() => {
+        startup.settle("cards", "ready");
+        startup.settle("media", "ready");
+      }}
+    >
+      {startup.complete ? "Ready" : "Finish cards"}
+    </button>
+  );
+}
+
+describe("Deferred collection trees", () => {
+  it("defers the Library tree until first reveal", async () => {
+    localStorage.setItem("printstash.collections-pane.1", "closed");
+    renderPane({}, true);
+    expect(screen.getByText("Confirmed collection breadcrumb")).toBeVisible();
+    expect(screen.queryByLabelText("Owned tree filter")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Toggle pane" }));
+    expect(screen.getByLabelText("Owned tree filter")).toBeVisible();
+  });
+
+  it("completes Library startup without a hidden tree", async () => {
+    localStorage.setItem("printstash.collections-pane.1", "closed");
+    renderApp(
+      <LibraryStartupProvider active>
+        <CollectionsPaneProvider>
+          <CollectionsPaneHost />
+          <LibraryCollectionsPane>
+            <OwnedTree />
+          </LibraryCollectionsPane>
+          <CardsReady />
+        </CollectionsPaneProvider>
+      </LibraryStartupProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Finish cards" }));
+    expect(await screen.findByRole("button", { name: "Ready" })).toBeVisible();
+  });
+
+  it.each(["/printers", "/settings"])(
+    "waits for the pane to open before reading folders at %s",
+    async (at) => {
+      localStorage.setItem("printstash.collections-pane.1", "closed");
+      const folder = aCollection({ id: 5, name: "Hardware", path: "hardware" });
+      const app = renderPane({ at, routes: outlinerRoutes([folder]) });
+      expect(app.requests().filter((r) => r.url.includes("/outliner/"))).toHaveLength(0);
+      await userEvent.click(screen.getByRole("button", { name: "Toggle pane" }));
+      expect(await screen.findByRole("treeitem", { name: "Hardware" })).toBeVisible();
+    },
+  );
 });
 
 describe("LibraryCollectionsPane", () => {

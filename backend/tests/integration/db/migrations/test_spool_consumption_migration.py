@@ -16,6 +16,7 @@ from app.db.models import (
     SpoolConsumptionReceipt,
     SystemConfig,
 )
+from app.db.models.production_attempts import ProductionAttempt
 from app.db.url import normalize_database_url
 from app.modules.printing import dispatch_leases
 from tests.containers import fresh_postgres_database
@@ -130,22 +131,6 @@ class TestSpoolConsumptionMigration:
                         upgraded_upload = session.get_one(PrintJob, lease_job_id)
                         assert upgraded_upload.start_requested_at is None
                         assert upgraded_upload.start_confirmed_at is None
-                        # A successful ACK before any live status uses the
-                        # state and timestamp encodings of the upgraded store.
-                        with session.begin_nested() as check_ack:
-                            requested_at = utcnow().replace(tzinfo=None)
-                            upgraded_upload.start_requested_at = requested_at
-                            session.add(upgraded_upload)
-                            session.flush()
-                            assert dispatch_leases.confirm_start(
-                                session, lease_job_id, requested_at
-                            )
-                            session.refresh(upgraded_upload)
-                            assert upgraded_upload.state is PrintJobState.STARTED
-                            assert upgraded_upload.started_at is not None
-                            assert upgraded_upload.start_confirmed_at is not None
-                            assert requested_at <= upgraded_upload.start_confirmed_at
-                            check_ack.rollback()
                         assert (
                             session.get_one(PrintJob, queued_id).spool_selection_target
                             is None
@@ -165,5 +150,25 @@ class TestSpoolConsumptionMigration:
                             == before + 1
                         )
                         session.commit()
+            # The current ACK path also writes physical attempts. Exercise it
+            # after checking the exact Spoolman revision and upgrading fully.
+            command.upgrade(config, "head")
+            with Session(engine) as session:
+                upgraded_upload = session.get_one(PrintJob, lease_job_id)
+                requested_at = utcnow().replace(tzinfo=None)
+                upgraded_upload.start_requested_at = requested_at
+                session.flush()
+                assert dispatch_leases.confirm_start(
+                    session, lease_job_id, requested_at
+                )
+                session.refresh(upgraded_upload)
+                assert upgraded_upload.state is PrintJobState.STARTED
+                assert upgraded_upload.started_at is not None
+                assert upgraded_upload.start_confirmed_at is not None
+                assert requested_at <= upgraded_upload.start_confirmed_at
+                attempt = session.exec(select(ProductionAttempt)).one()
+                assert attempt.job_id == lease_job_id
+                assert attempt.state is PrintJobState.STARTED
+                assert session.exec(select(SpoolConsumptionReceipt)).all() == []
         finally:
             engine.dispose()

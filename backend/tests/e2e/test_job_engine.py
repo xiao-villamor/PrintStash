@@ -109,7 +109,7 @@ def _run(environment: dict[str, str], *role: str) -> dict:
     lines = [line for line in result.stdout.splitlines() if line.startswith("{")]
     assert lines, result.stdout + result.stderr
     outcome = json.loads(lines[-1])
-    if set(outcome["states"].values()) != {"ready"}:
+    if "diagnostics" in outcome or set(outcome["states"].values()) != {"ready"}:
         # pytest.fail keeps the whole message; an assertion repr would cut
         # the diagnostics that say why the work never converged.
         pytest.fail(
@@ -282,26 +282,18 @@ class TestRestore:
         }
 
 
-@pytest.fixture
-def rederived(vault_env: dict[str, str]) -> dict:
-    uploaded = _run(vault_env, "upload")
-    outcome = _run(vault_env, "rederive", str(uploaded["file_id"]))
-    return {"before": uploaded, "after": outcome}
-
-
 class TestRecipeBump:
-    def test_the_next_build_rederives_the_changed_kind(self, rederived: dict) -> None:
-        before, after = rederived["before"]["recipes"], rederived["after"]["recipes"]
-
-        assert after["thumbnail"] == before["thumbnail"] + 1
-
-    def test_the_old_thumbnail_stays_visible_while_rederiving(
-        self, rederived: dict
+    def test_publishes_a_new_thumbnail_without_a_visibility_gap(
+        self, vault_env: dict[str, str]
     ) -> None:
-        old = rederived["before"]["thumbnail"]
-
+        before = _run(vault_env, "upload")
+        old = before["thumbnail"]
         assert old is not None
-        assert rederived["after"]["shown_while_deriving"] == [old]
 
-    def test_the_new_thumbnail_replaces_it(self, rederived: dict) -> None:
-        assert rederived["after"]["thumbnail"] is not None
+        after = _run(vault_env, "rederive", str(before["file_id"]))
+
+        assert after["shown_while_deriving"] == [old]
+        assert after["recipes"]["thumbnail"] == before["recipes"]["thumbnail"] + 1
+        assert after["thumbnail"] is not None
+        assert after["thumbnail"] != old
+        assert Path(after["thumbnail"]).is_file()

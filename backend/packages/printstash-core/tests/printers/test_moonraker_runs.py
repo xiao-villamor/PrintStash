@@ -123,6 +123,75 @@ class TestRunFromHistoryJob:
         with pytest.raises(HistoryEntryError):
             run_from_history_job(_job(**overrides))
 
+    def test_ambiguous_energy_requires_selection(
+        self,
+    ) -> None:
+        fields = [
+            {
+                "provider": f"sensor outlet_{i}",
+                "name": "energy",
+                "units": "Wh",
+                "value": 100 + i,
+            }
+            for i in range(2)
+        ]
+        run = run_from_history_job(_job(auxiliary_data=fields))
+        assert run is not None
+        assert run.energy_kwh is None
+        assert len(run.energy_fields) == 2
+
+    @pytest.mark.parametrize(
+        "name,strategy",
+        [
+            ("lifetime_energy", "last"),
+            ("energy", "maximum"),
+            ("total", ""),
+            ("meter", "average"),
+        ],
+    )
+    def test_excludes_non_job_energy(self, name: str, strategy: str) -> None:
+        run = run_from_history_job(
+            _job(
+                auxiliary_data=[
+                    {
+                        "provider": "sensor plug",
+                        "name": name,
+                        "units": "kWh",
+                        "value": 300,
+                        "strategy": strategy,
+                    }
+                ]
+            )
+        )
+        assert run is not None
+        assert run.energy_kwh is None
+
+    def test_preserves_delta_provenance(
+        self,
+    ) -> None:
+        run = run_from_history_job(
+            _job(
+                auxiliary_data=[
+                    {
+                        "provider": "sensor plug",
+                        "name": "plate",
+                        "value": 325,
+                        "units": "Wh",
+                        "strategy": "delta",
+                    }
+                ]
+            )
+        )
+        assert run is not None
+        assert run.energy_kwh == pytest.approx(0.325)
+        (field,) = run.energy_fields
+        assert (field.provider, field.name, field.unit, field.per_job) == (
+            "sensor plug",
+            "plate",
+            "Wh",
+            True,
+        )
+
 
 def _spool_field(provider: object, value: object, name: str = "spool_ids") -> dict:
     return {"provider": provider, "name": name, "value": value, "units": None}

@@ -128,6 +128,7 @@ function renderSettings(options: RenderAppOptions = {}) {
       "GET /api/v1/notifications": json({ enabled: false, channels: [] }),
       "GET /api/v1/notifications/deliveries": json([]),
       "GET /api/v1/auth/oidc": json({ enabled: false }),
+      "GET /api/v1/energy/connections": json({ items: [], next_cursor: null }),
       "GET /api/v1/spoolman/status": json({ enabled: false, url: null, reachable: false }),
       "GET /api/v1/maintenance/audits": json([]),
       "GET /api/v1/models/trash": json([]),
@@ -658,10 +659,32 @@ describe("SettingsPanel", () => {
   });
 
   describe("choosing a section", () => {
+    it("loads vault totals only when Overview is selected", async () => {
+      const app = renderSettings({ at: "/settings?section=design" });
+      const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+      await act(async () => app.client.invalidateQueries({ queryKey: queryKeys.vaultStats }));
+      const reads = () => app.requests().filter((r) => r.url === "/api/v1/models/stats");
+      expect(reads()).toHaveLength(0);
+      await userEvent.click(within(nav).getByRole("button", { name: "Overview" }));
+      await waitFor(() => expect(reads()).toHaveLength(1));
+    });
+
+    it("does not check for releases or server health in standalone Trash", async () => {
+      const app = renderSettings({ at: "/settings?section=trash" });
+      expect(await screen.findByRole("heading", { name: "Trash" })).toBeVisible();
+      expect(app.requests().filter((r) => r.url.startsWith("/api/v1/health/"))).toHaveLength(0);
+    });
+
     it("opens the overview by default", async () => {
       renderSettings();
 
       expect(await screen.findByRole("navigation", { name: "Settings sections" })).toBeVisible();
+    });
+
+    it("opens energy connections independently of Spoolman", async () => {
+      renderSettings({ at: "/settings?section=energy" });
+      expect(await screen.findByRole("button", { name: "Add connection" })).toBeVisible();
+      expect(await screen.findByText("No energy connections yet.")).toBeVisible();
     });
 
     it("separates remote connections from Library sources", async () => {
@@ -693,6 +716,7 @@ describe("SettingsPanel", () => {
       "notifications",
       "sso",
       "spoolman",
+      "energy",
       "design",
       "previews",
       "pricing",

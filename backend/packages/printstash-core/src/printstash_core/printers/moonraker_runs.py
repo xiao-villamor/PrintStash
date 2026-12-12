@@ -24,6 +24,7 @@ from .history import (
     MAX_RUN_SPOOLS,
     MAX_SPOOL_PROVIDER_LENGTH,
     ProviderRun,
+    RunEnergyField,
     RunOutcome,
     RunSpools,
 )
@@ -92,22 +93,48 @@ def _instant(value: object) -> datetime | None:
     return None if seconds is None else datetime.fromtimestamp(seconds, tz=UTC)
 
 
-def _energy_kwh(auxiliary: object) -> float | None:
-    """The run's energy from a power or energy sensor Moonraker tracked.
-
-    Moonraker's ``[sensor]`` section can record an energy field per job. Its
-    units come from configuration, so only units this code can convert count.
-    """
+def _energy_fields(auxiliary: object) -> tuple[RunEnergyField, ...]:
+    """Wh describes a dimension, not whether the host subtracted its baseline."""
     if not isinstance(auxiliary, list):
-        return None
+        return ()
+    result = []
     for item in auxiliary:
         if not isinstance(item, Mapping):
             continue
-        factor = _ENERGY_UNITS.get(str(item.get("units") or "").strip().lower())
+        provider, name, unit = item.get("provider"), item.get("name"), item.get("units")
+        if (
+            not isinstance(provider, str)
+            or not provider.startswith("sensor ")
+            or len(provider) > 255
+        ):
+            continue
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or len(name) > 255
+            or not isinstance(unit, str)
+        ):
+            continue
+        unit = unit.strip()
+        factor = _ENERGY_UNITS.get(unit.lower())
         value = _number(item.get("value"))
-        if factor is not None and value is not None:
-            return value * factor
-    return None
+        if factor is None or value is None:
+            continue
+        strategy = item.get("strategy")
+        if strategy not in (None, "delta", "accumulate"):
+            continue
+        if strategy is None and name.lower() not in (
+            "energy",
+            "job_energy",
+            "energy_used",
+        ):
+            continue
+        result.append(
+            RunEnergyField(provider, name, unit, value * factor, strategy is not None)
+        )
+        if len(result) > 32:
+            return ()
+    return tuple(result)
 
 
 def run_from_history_job(job: Mapping[str, Any]) -> ProviderRun | None:
@@ -132,6 +159,7 @@ def run_from_history_job(job: Mapping[str, Any]) -> ProviderRun | None:
     if finished_at is not None and finished_at < started_at:
         finished_at = None
     job_id = job.get("job_id")
+    fields = _energy_fields(job.get("auxiliary_data"))
     return ProviderRun(
         filename=filename,
         started_at=started_at,
@@ -142,7 +170,8 @@ def run_from_history_job(job: Mapping[str, Any]) -> ProviderRun | None:
         print_duration_s=_number(job.get("print_duration")),
         total_duration_s=_number(job.get("total_duration")),
         filament_used_mm=_number(job.get("filament_used")),
-        energy_kwh=_energy_kwh(job.get("auxiliary_data")),
+        energy_kwh=fields[0].energy_kwh if len(fields) == 1 else None,
+        energy_fields=fields,
         spools=_run_spools(job.get("auxiliary_data")),
     )
 

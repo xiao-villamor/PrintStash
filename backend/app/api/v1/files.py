@@ -17,7 +17,7 @@ from fastapi.responses import (
     PlainTextResponse,
     Response,
 )
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.api.artifact_responses import delivery_request, render_delivery
 from app.api.edit_preconditions import edit_precondition
@@ -43,6 +43,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session
+from app.db.transactions import begin_write, read_snapshot, rollback_on_failure
 from app.modules.administration import runtime_config
 from app.modules.derivatives.sliced_reads import meshless_archives
 from app.modules.identity import auth, rbac
@@ -62,6 +63,7 @@ from app.modules.media.three_mf_preview import (
     read_embedded_gcode_path,
 )
 from app.modules.media.three_mf_profile import ProjectSlicer
+from app.modules.printing.expenses import budgets
 from app.modules.printing.production_costing import piece_costs
 from app.modules.storage.artifact_content import (
     ArtifactContentError,
@@ -76,14 +78,17 @@ from app.modules.storage.artifact_delivery import (
 )
 from app.modules.storage.delivery_contracts import content_disposition
 from app.modules.storage.storage_backend.runtime import get_backend
-from app.schemas.editing import EditPrecondition
+from app.schemas.editing import EditingBase, EditPrecondition
 from app.schemas.feed_assignments import PlateFilamentRead
 from app.schemas.jobs import DerivativeRead
 from app.schemas.plates import FilePlatesRead, GcodePlateIdentityRead, GcodePlatesRead
 from app.schemas.production_costing import (
+    ArtifactBudgetPreview,
+    ArtifactBudgetPreviewRead,
     ArtifactCostingRead,
     ArtifactCostingUpdate,
     ProductionEstimate,
+    VersionedProductionEstimate,
 )
 from app.schemas.project_conversion import ConversionReview
 from app.schemas.project_profiles import FileProjectProfileRead
@@ -353,7 +358,7 @@ def archive_image(
 def _costing_file(session: Session, file_id: int, user: User) -> tuple[File, Model]:
     row = session.exec(
         select(File, Model)
-        .join(Model, Model.id == File.model_id)
+        .join(Model, col(Model.id) == col(File.model_id))
         .where(File.id == file_id, live(File), live(Model))
     ).one_or_none()
     if row is None:
@@ -370,11 +375,7 @@ def _costing_file(session: Session, file_id: int, user: User) -> tuple[File, Mod
 def _costing_read(
     session: Session, artifact: File, model: Model, currency: str
 ) -> ArtifactCostingRead:
-    estimate = (
-        ProductionEstimate.model_validate(artifact.production_estimate)
-        if artifact.production_estimate is not None
-        else None
-    )
+    estimate = budgets.saved_estimate(artifact.production_estimate)
     metadata = (
         artifact.file_metadata
         if estimate is None and artifact.file_type == FileType.GCODE
@@ -414,6 +415,45 @@ def get_production_cost(
     return _costing_read(session, artifact, model, runtime_config.currency(session))
 
 
+@router.post(
+    "/{file_id}/production-cost/preview",
+    summary="Preview an Artifact budget",
+    dependencies=[Depends(require_auth)],
+)
+def preview_production_cost(
+    file_id: int,
+    payload: ArtifactBudgetPreview,
+    user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> ArtifactBudgetPreviewRead:
+    with read_snapshot(session):
+        artifact, model = _costing_file(session, file_id, user)
+        rbac.require_collection_role(
+            session, user, model.collection_id, CollectionRole.EDIT
+        )
+        edit_base = EditingBase(
+            edit_epoch=model.edit_epoch, edit_version=model.edit_version
+        )
+        estimate, token = budgets.prepare(
+            session,
+            user,
+            file_id,
+            payload.estimate,
+            payload.budget,
+            budgets.saved_estimate(artifact.production_estimate),
+            runtime_config.currency(session),
+            lock=False,
+            edit_base=edit_base,
+        )
+        return ArtifactBudgetPreviewRead(
+            estimate=estimate,
+            costs=piece_costs(estimate),
+            preview_hash=token,
+            edit_epoch=model.edit_epoch,
+            edit_version=model.edit_version,
+        )
+
+
 @router.put(
     "/{file_id}/production-cost",
     summary="Save a per-piece production estimate",
@@ -427,32 +467,59 @@ def put_production_cost(
     precondition: EditPrecondition = Depends(edit_precondition),
 ) -> ArtifactCostingRead:
     artifact, model = _costing_file(session, file_id, user)
-    if precondition.if_match is None:
+    edit_base = edit_preconditions.expected_base(
+        edit_preconditions.EditKind.MODEL, artifact.model_id, precondition
+    )
+    if edit_base is None:
         raise OperationError(
             "edit_precondition_required", kind=ErrorKind.PRECONDITION_REQUIRED
         )
-    edit_preconditions.claim(session, user, model, precondition)
-    session.refresh(artifact)
-    if artifact.deleted_at is not None or artifact.model_id != model.id:
-        raise OperationError("edit_conflict", kind=ErrorKind.PRECONDITION_FAILED)
-    vault_currency = runtime_config.currency(session)
-    if payload.estimate is None:
-        artifact.production_estimate = None
-    else:
-        currency = (
-            ProductionEstimate.model_validate(artifact.production_estimate).currency
-            if artifact.production_estimate is not None
-            else vault_currency
-        )
-        artifact.production_estimate = ProductionEstimate(
-            **payload.estimate.model_dump(), currency=currency
-        ).model_dump(mode="json")
-    session.add(artifact)
-    session.flush()
-    session.refresh(model)
-    receipt = _costing_read(session, artifact, model, vault_currency)
-    session.commit()
-    return receipt
+    with rollback_on_failure(session):
+        begin_write(session, immediate=True)
+        edit_preconditions.claim(session, user, model, precondition)
+        session.refresh(artifact, with_for_update=True)
+        if artifact.deleted_at is not None or artifact.model_id != model.id:
+            raise OperationError("edit_conflict", kind=ErrorKind.PRECONDITION_FAILED)
+        previous = budgets.saved_estimate(artifact.production_estimate)
+        if (
+            isinstance(previous, VersionedProductionEstimate)
+            and payload.budget_version is None
+        ):
+            raise OperationError(
+                "artifact_budget_version_required", kind=ErrorKind.PRECONDITION_FAILED
+            )
+        vault_currency = runtime_config.currency(session)
+        if payload.estimate is None:
+            artifact.production_estimate = None
+        elif payload.budget is not None:
+            estimate, token = budgets.prepare(
+                session,
+                user,
+                file_id,
+                payload.estimate,
+                payload.budget,
+                previous,
+                vault_currency,
+                lock=True,
+                edit_base=edit_base,
+            )
+            if token != payload.preview_hash:
+                raise OperationError(
+                    "artifact_budget_preview_changed",
+                    kind=ErrorKind.PRECONDITION_FAILED,
+                )
+            artifact.production_estimate = estimate.model_dump(mode="json")
+        else:
+            currency = previous.currency if previous is not None else vault_currency
+            artifact.production_estimate = ProductionEstimate(
+                **payload.estimate.model_dump(), currency=currency
+            ).model_dump(mode="json")
+        session.add(artifact)
+        session.flush()
+        session.refresh(model)
+        receipt = _costing_read(session, artifact, model, vault_currency)
+        session.commit()
+        return receipt
 
 
 @router.get(

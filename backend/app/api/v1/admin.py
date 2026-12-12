@@ -38,6 +38,7 @@ from app.modules.library.trash import (
     hard_delete_document,
     hard_delete_file,
     hard_delete_model,
+    review_unavailable_revision,
 )
 from app.modules.library.trash import restore_resource as trash_restore_resource
 from app.modules.storage.storage_deletion import process_storage_delete_intents
@@ -270,6 +271,9 @@ def admin_delete_resource(
     else:
         row.deleted_at = utcnow()
         session.add(row)
+        if isinstance(row, File):
+            session.flush()
+            review_unavailable_revision(session, row)
     session.commit()
     if hard:
         process_storage_delete_intents()

@@ -33,10 +33,11 @@ jobs:
             paths: tests/unit
           - suite: contract
             paths: tests/contract
+          # Keep the ingestion recovery processes separate from the job engine.
           - suite: e2e-a
-            paths: tests/e2e/test_[a-l]*.py
+            paths: tests/e2e/test_[a-hj-l]*.py
           - suite: e2e-b
-            paths: tests/e2e/test_[m-z]*.py tests/e2e/scripts
+            paths: tests/e2e/test_[im-z]*.py tests/e2e/scripts
           - suite: integration-api-routes
             paths: tests/integration/api/test_*.py tests/integration/api/v1/test_*.py
           - suite: integration-api-domains
@@ -44,11 +45,11 @@ jobs:
           # Migration upgrades are costly enough that one shard can hit the
           # 15-minute job limit on a slower runner. Keep the file sets disjoint.
           - suite: integration-migrations-a
-            paths: tests/integration/db/migrations/test_[a-i]*.py
+            paths: tests/integration/db/migrations/test_[a-l]*.py
           - suite: integration-migrations-b
-            paths: tests/integration/db/migrations/test_[j-m]*.py
+            paths: tests/integration/db/migrations/test_[m-p]*.py
           - suite: integration-migrations-c
-            paths: tests/integration/db/migrations/test_[n-z]*.py
+            paths: tests/integration/db/migrations/test_[q-z]*.py
           - suite: integration-platform
             paths: tests/integration/bootstrap tests/integration/core tests/integration/db/test_*.py tests/integration/db/models tests/integration/db/derived_objects tests/integration/main tests/integration/postgres tests/integration/runtime tests/integration/scripts tests/integration/worker
           # Run the largest domain group on independent runners, keeping whole
