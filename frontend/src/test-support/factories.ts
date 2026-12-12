@@ -178,6 +178,7 @@ export function aPrinter(override?: Partial<PrinterRead>): PrinterRead {
     moonraker_url: "http://printer.invalid:7125",
     provider_material_sync_enabled: true,
     operator_release_required: false,
+    connect_site: null,
     has_bambu_access_code: false,
     has_prusalink_password: false,
     has_prusalink_api_key: false,

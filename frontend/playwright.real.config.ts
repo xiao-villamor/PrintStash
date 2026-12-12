@@ -1,3 +1,4 @@
+import { connectDirectory } from "./tests/e2e-real/connect-directory";
 import { defineConfig } from "@playwright/test";
 import { DESKTOP_CHROMIUM } from "./tests/playwright-desktop";
 
@@ -55,6 +56,7 @@ export default defineConfig({
       env: {
         PLAYWRIGHT_REAL_API_PORT: String(apiPort),
         VAULT_SETUP_MODE: "trusted_network",
+        VAULT_CONNECT_DIR: connectDirectory,
       },
     },
     {

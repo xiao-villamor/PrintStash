@@ -71,6 +71,7 @@ export interface PrinterPermissionRead {
 }
 
 export interface PrinterRead extends EditingBase {
+  connect_site: string | null;
   id: number;
   name: string;
   provider: PrinterProvider;
@@ -365,6 +366,7 @@ export interface SendToPrinter {
 }
 
 export interface StartPrinterFile {
+  operation_id?: string;
   feed_assignment?: FeedSelection[];
   remote_filename: string;
   file_id?: number | null;

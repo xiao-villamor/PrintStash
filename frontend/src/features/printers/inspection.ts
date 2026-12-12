@@ -102,7 +102,7 @@ const onDemand = {
 } as const;
 
 export function usePrinterHeaterHistory(
-  printer: Pick<PrinterRead, "id" | "provider" | "access" | "status"> | null,
+  printer: Pick<PrinterRead, "id" | "provider" | "access" | "status" | "connect_site"> | null,
   live: HeaterHistory,
 ): DisplayHeaterHistory {
   const session = useSyncExternalStore(onAuthChange, getSessionVersion, getSessionVersion);
@@ -110,6 +110,7 @@ export function usePrinterHeaterHistory(
   const enabled =
     isLoggedIn() &&
     printer?.provider === "moonraker" &&
+    !printer.connect_site &&
     printer.access.can_view &&
     printer.status !== "offline";
   const query = useQuery({

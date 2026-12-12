@@ -6640,6 +6640,189 @@
         "title": "ConfirmMaintenance",
         "type": "object"
       },
+      "ConnectApproval": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Fingerprint",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fingerprint"
+        ],
+        "title": "ConnectApproval",
+        "type": "object"
+      },
+      "ConnectBind": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "generation": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Generation",
+            "type": "string"
+          },
+          "printer": {
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$",
+            "title": "Printer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "printer",
+          "generation"
+        ],
+        "title": "ConnectBind",
+        "type": "object"
+      },
+      "ConnectInvite": {
+        "properties": {
+          "invitation": {
+            "maxLength": 65536,
+            "minLength": 1,
+            "title": "Invitation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "invitation"
+        ],
+        "title": "ConnectInvite",
+        "type": "object"
+      },
+      "ConnectPrinter": {
+        "properties": {
+          "generation": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Generation",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "provider": {
+            "enum": [
+              "moonraker",
+              "bambu_lan"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "start": {
+            "title": "Start",
+            "type": "boolean"
+          },
+          "upload": {
+            "title": "Upload",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "provider",
+          "generation",
+          "upload",
+          "start"
+        ],
+        "title": "ConnectPrinter",
+        "type": "object"
+      },
+      "ConnectSite": {
+        "properties": {
+          "fingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fingerprint"
+          },
+          "id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "printers": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectPrinter"
+            },
+            "maxItems": 1024,
+            "title": "Printers",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "unpaired",
+              "pending",
+              "offline",
+              "online",
+              "revoked"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "fingerprint",
+          "printers"
+        ],
+        "title": "ConnectSite",
+        "type": "object"
+      },
+      "ConnectSites": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "sites": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectSite"
+            },
+            "title": "Sites",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled",
+          "sites"
+        ],
+        "title": "ConnectSites",
+        "type": "object"
+      },
       "ConsoleCommand": {
         "additionalProperties": false,
         "properties": {
@@ -23851,6 +24034,17 @@
           "capabilities": {
             "$ref": "#/components/schemas/PrinterCapabilities"
           },
+          "connect_site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connect Site"
+          },
           "cost_profile_id": {
             "anyOf": [
               {
@@ -29271,6 +29465,18 @@
               }
             ],
             "title": "File Id"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
           },
           "remote_filename": {
             "maxLength": 512,
@@ -40360,6 +40566,240 @@
         "summary": "Enroll a local storage root after an explicit confirmation",
         "tags": [
           "config"
+        ]
+      }
+    },
+    "/api/v1/connect/sites": {
+      "get": {
+        "operationId": "list_sites_api_v1_connect_sites_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectSites"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List Sites",
+        "tags": [
+          "connect"
+        ]
+      }
+    },
+    "/api/v1/connect/sites/{site}/approve": {
+      "post": {
+        "operationId": "approve_api_v1_connect_sites__site__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Site",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectApproval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Approve",
+        "tags": [
+          "connect"
+        ]
+      }
+    },
+    "/api/v1/connect/sites/{site}/bind": {
+      "post": {
+        "operationId": "bind_api_v1_connect_sites__site__bind_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Site",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectBind"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrinterRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Bind",
+        "tags": [
+          "connect"
+        ]
+      }
+    },
+    "/api/v1/connect/sites/{site}/invite": {
+      "post": {
+        "operationId": "create_invite_api_v1_connect_sites__site__invite_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Site",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectInvite"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create Invite",
+        "tags": [
+          "connect"
+        ]
+      }
+    },
+    "/api/v1/connect/sites/{site}/revoke": {
+      "post": {
+        "operationId": "revoke_api_v1_connect_sites__site__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Site",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectApproval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Revoke",
+        "tags": [
+          "connect"
         ]
       }
     },

@@ -71,6 +71,8 @@ def _printer(session: Session, printer_id: int, *, write: bool = False) -> Print
     printer = session.exec(statement).first()
     if printer is None:
         raise _error("printer_not_found", ErrorKind.NOT_FOUND)
+    if printer.connect_binding is not None:
+        raise _error("connect_remote_only", ErrorKind.CONFLICT)
     return printer
 
 

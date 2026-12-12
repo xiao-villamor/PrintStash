@@ -87,7 +87,11 @@ def request(session: Session, printer: Printer) -> bool:
     Joins the caller's transaction; the Job is nudged once it commits.
     Returns False for a provider without a readable history.
     """
-    if printer.id is None or printer.provider not in history_providers():
+    if (
+        printer.id is None
+        or printer.connect_binding is not None
+        or printer.provider not in history_providers()
+    ):
         return False
     sync = session.get(PrinterHistorySync, printer.id)
     if sync is None:
@@ -118,6 +122,7 @@ class HistorySyncSource:
             .join(Printer, col(Printer.id) == PrinterHistorySync.printer_id)
             .where(
                 live(Printer),
+                col(Printer.connect_binding).is_(None),
                 col(Printer.provider).in_(sorted(history_providers())),
                 Printer.status != PrinterStatus.OFFLINE,
                 or_(

@@ -1,3 +1,4 @@
+import { canQueueTo } from "@/lib/printer-providers";
 import {
   ArrowLeft,
   ArrowRight,
@@ -404,9 +405,7 @@ function BuildDetail({ id }: { id: number }) {
   const client = useQueryClient();
   const detail = useQuery(buildDetailOptions(id, client));
   const printerQuery = usePrinters();
-  const printers = denied(printerQuery.error)
-    ? []
-    : (printerQuery.data ?? []).filter((printer) => printer.access.can_print);
+  const printers = denied(printerQuery.error) ? [] : (printerQuery.data ?? []).filter(canQueueTo);
   const build = denied(detail.error) ? undefined : detail.data;
   const commands = useBuildCommands();
   const [error, setError] = useState<MessageKey | null>(null);

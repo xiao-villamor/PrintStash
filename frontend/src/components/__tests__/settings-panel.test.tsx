@@ -764,6 +764,19 @@ describe("SettingsPanel", () => {
       expect(screen.queryByRole("button", { name: "Restart PrintStash" })).toBeNull();
     });
 
+    it("keeps Remote labs private on a member deep link", async () => {
+      const { requestsWithMethod } = renderSettings({
+        auth: memberSession(),
+        at: "/settings?section=remote-labs",
+      });
+      const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+      expect(within(nav).queryByText("Remote labs")).toBeNull();
+      expect(screen.queryByText("Create invitation")).toBeNull();
+      expect(requestsWithMethod("GET").some((call) => call.url.includes("/connect/sites"))).toBe(
+        false,
+      );
+    });
+
     it("hides restart from non-admin users", async () => {
       renderSettings({
         auth: memberSession(),

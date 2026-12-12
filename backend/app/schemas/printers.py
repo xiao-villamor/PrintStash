@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Literal, Optional
+from uuid import UUID
 
 from printstash_core.printers import MotionAxis, PrintArtifactFormat, TuningControl
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -231,6 +232,7 @@ class PrinterUpdate(BaseModel):
 
 
 class PrinterRead(EditingBase):
+    connect_site: str | None = None
     id: int
     name: str
     provider: PrinterProvider
@@ -301,6 +303,7 @@ class SendToPrinter(SpoolPlanRequest):
 
 
 class StartPrinterFile(BaseModel):
+    operation_id: UUID | None = None
     feed_assignment: list[FeedSelection] = Field(default_factory=list, max_length=256)
     model_config = ConfigDict(extra="forbid")
 

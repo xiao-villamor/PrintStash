@@ -93,6 +93,7 @@ function makePrinter(overrides: Partial<PrinterRead> = {}): PrinterRead {
     name: "Voron 2.4",
     provider: "moonraker",
     moonraker_url: "http://10.0.0.1:7125",
+    connect_site: null,
     has_bambu_access_code: false,
     has_prusalink_password: false,
     has_prusalink_api_key: false,

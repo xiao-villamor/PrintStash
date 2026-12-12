@@ -43,7 +43,10 @@ def _client(
 ) -> PrinterConfigFilesClient:
     require_printer_role(session, current_user, printer_id, PrinterRole.ADMIN)
     printer = get_or_404(session, Printer, printer_id, "printer_not_found")
-    if printer.provider != PrinterProvider.MOONRAKER:
+    if (
+        printer.connect_binding is not None
+        or printer.provider != PrinterProvider.MOONRAKER
+    ):
         raise HTTPException(409, detail="operation_not_supported_for_provider")
     if not printer.moonraker_url or not printer.moonraker_url.strip():
         raise HTTPException(502, detail="provider_credentials_missing")

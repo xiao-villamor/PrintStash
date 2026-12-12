@@ -154,6 +154,7 @@ function makePrinter(overrides: Partial<PrinterRead> = {}): PrinterRead {
     name: "Voron 2.4",
     provider: "moonraker",
     moonraker_url: "http://10.0.0.1:7125",
+    connect_site: null,
     has_bambu_access_code: false,
     has_prusalink_password: false,
     has_prusalink_api_key: false,
@@ -376,6 +377,23 @@ describe("PrinterCard", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Queue" }));
     const queue = within(screen.getByRole("region", { name: "Queued print jobs" }));
     expect(queue.getByText("The queue is empty")).toBeVisible();
+    expect(queue.getByRole("button", { name: "Add to queue" })).toBeEnabled();
+  });
+
+  it("offers no queue destination for a remote-only fleet", async () => {
+    renderPrintersPage({ printers: [makePrinter({ connect_site: "Studio" })] });
+    await userEvent.click(screen.getByRole("tab", { name: "Queue" }));
+    const queue = within(screen.getByRole("region", { name: "Queued print jobs" }));
+    expect(queue.queryByRole("button", { name: "Add to queue" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+  });
+
+  it("keeps the local queue available in a mixed fleet", async () => {
+    renderPrintersPage({
+      printers: [makePrinter({ connect_site: "Studio" }), makePrinter({ id: 2, name: "Local" })],
+    });
+    await userEvent.click(screen.getByRole("tab", { name: "Queue" }));
+    const queue = within(screen.getByRole("region", { name: "Queued print jobs" }));
     expect(queue.getByRole("button", { name: "Add to queue" })).toBeEnabled();
   });
 
@@ -736,6 +754,17 @@ describe("PrintersPage", () => {
       expect(screen.queryByRole("menuitem", { name: "Remove printer" })).not.toBeInTheDocument();
       expect(screen.queryByRole("menuitem", { name: "Edit connection" })).not.toBeInTheDocument();
       expect(requestsWithMethod("DELETE")).toEqual([]);
+    });
+
+    it("keeps local credentials off a remote lab card", async () => {
+      const printer = makePrinter({ connect_site: "Studio" });
+      renderPrintersPage({ printers: [printer] });
+      expect(screen.getByText(/Lab · Studio/)).toBeVisible();
+      openCardMenu(printer.name);
+      const menu = within(await screen.findByRole("menu"));
+      expect(menu.queryByRole("menuitem", { name: "Edit connection" })).toBeNull();
+      expect(menu.queryByRole("menuitem", { name: "Set model" })).toBeNull();
+      expect(menu.getByRole("menuitem", { name: "Remove printer" })).toBeVisible();
     });
 
     it("offers administration only on printers the member can administer", async () => {

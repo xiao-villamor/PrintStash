@@ -1,0 +1,74 @@
+name: Connect packages
+
+on:
+  pull_request:
+    paths: ["connect/**", ".github/workflows/connect.yml"]
+  push:
+    branches: [main]
+    paths: ["connect/**", ".github/workflows/connect.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: connect-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    name: Connect on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025]
+    env:
+      RUSTUP_TOOLCHAIN: "1.91"
+    defaults:
+      run:
+        working-directory: connect
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14.10"
+      - run: rustup toolchain install 1.91 --profile minimal
+      - run: cargo test --locked --release
+      - run: cargo build --locked --release
+      - name: Test the agent service on Windows
+        if: runner.os == 'Windows'
+        run: ./packaging/windows/smoke.ps1 -Binary ./target/release/printstash-connect.exe
+      - name: Test native Unix packaging and lab service
+        if: runner.os != 'Windows'
+        env:
+          CONNECT_BINARY: target/release/printstash-connect
+        run: |
+          packaging/unix/smoke.sh "$CONNECT_BINARY"
+          python tests/service.py
+      - run: python packaging/bundle.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: printstash-connect-${{ matrix.os }}
+          path: connect/target/dist/
+          if-no-files-found: error
+
+  attest:
+    name: Attest main branch packages
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: printstash-connect-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dist/*

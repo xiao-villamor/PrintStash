@@ -25,6 +25,7 @@ import {
   printerFileTitle,
   remoteFileName,
 } from "@/features/printers/artifact-identity";
+import { labReceipt, canStartLabReceipt } from "@/features/printers/connect-receipts";
 import { printerKeys } from "@/features/printers/queries";
 import { formatBytes, formatDuration, formatNumber, parseApiInstant } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
@@ -272,13 +273,17 @@ export function PrinterFiles({
   useUiLocale();
   const id = useId();
   const status = useReadStatus(printerKeys.files(printer.id));
+  const remote = !!printer.connect_site;
   const rootLabel =
     printer.provider === "moonraker"
       ? "gcodes"
       : printer.provider === "bambu_lan"
         ? "/cache"
         : uiText("Printer files");
-  const inventory = useMemo(() => files.filter((file) => !file.missing_since), [files]);
+  const inventory = useMemo(
+    () => files.filter((file) => (remote ? labReceipt(file, printer.id) : !file.missing_since)),
+    [files, remote, printer.id],
+  );
   const folders = useMemo(() => buildFolders(inventory), [inventory]);
   const [path, setPath] = useState("");
   const [search, setSearch] = useState("");
@@ -286,8 +291,13 @@ export function PrinterFiles({
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadedFilename, setUploadedFilename] = useState<string | null>(null);
   const uploadedFile = inventory.find((file) => file.remote_filename === uploadedFilename);
+  const offline = remote && (printer.status === "offline" || printer.status === "unknown");
   const uploadAction = printer.access.can_print && printer.capabilities.can_upload && (
-    <Button size="sm" disabled={authBlockReason != null} onClick={() => setUploadOpen(true)}>
+    <Button
+      size="sm"
+      disabled={authBlockReason != null || offline}
+      onClick={() => setUploadOpen(true)}
+    >
       {uiText("Upload from library")}
     </Button>
   );
@@ -316,14 +326,14 @@ export function PrinterFiles({
     <section className="printer-explorer" aria-labelledby={id}>
       <WorkHeader
         id={id}
-        title={uiText("Printer files")}
+        title={uiText(remote ? "connect.receipts" : "Printer files")}
         count={
           printer.capabilities.can_list_files && status === "ready"
             ? uiText("printerFiles.syncedCount", { count: inventory.length })
             : undefined
         }
       />
-      {uploadOpen && (
+      {uploadOpen && !offline && printer.access.can_print && printer.capabilities.can_upload && (
         <Suspense
           fallback={
             <p role="status" className="p-3 text-sm">
@@ -346,7 +356,7 @@ export function PrinterFiles({
           <p role="status" className="min-w-0 break-words">
             {uiText("Uploaded {value1}", { value1: uploadedFilename })}
           </p>
-          {printer.capabilities.can_list_files && uploadedFile && (
+          {(remote || printer.capabilities.can_list_files) && uploadedFile && (
             <Button
               variant="outline"
               size="xs"
@@ -361,7 +371,22 @@ export function PrinterFiles({
         </div>
       )}
       {notes}
-      {!printer.capabilities.can_list_files ? (
+      {remote && (
+        <p className="border-b border-border px-4 py-2 text-sm text-muted-foreground">
+          {uiText(
+            offline
+              ? "connect_offline"
+              : !printer.access.can_print || !printer.capabilities.can_upload
+                ? "connect.monitor"
+                : !printer.capabilities.can_start
+                  ? "connect.uploadOnlyHint"
+                  : printer.status === "ready"
+                    ? "connect.startHint"
+                    : "The printer is not ready. Check its live status.",
+          )}
+        </p>
+      )}
+      {!remote && !printer.capabilities.can_list_files ? (
         <div className="printer-explorer-unsupported">
           <p className="text-sm text-muted-foreground">
             {uiText("Printer file inventory is not supported by this provider.")}
@@ -375,22 +400,24 @@ export function PrinterFiles({
       ) : (
         <>
           <div className="printer-explorer-toolbar">
-            <nav aria-label={uiText("Printer file path")} className="printer-explorer-path">
-              {breadcrumbs.map((crumb, index) => (
-                <span key={crumb}>
-                  {index > 0 && <ChevronRight aria-hidden="true" />}
-                  {crumb === current ? (
-                    <span className="font-semibold" aria-current="location">
-                      {crumb ? remoteFileName(crumb) : rootLabel}
-                    </span>
-                  ) : (
-                    <Button variant="ghost" size="xs" onClick={() => navigate(crumb)}>
-                      {crumb ? remoteFileName(crumb) : rootLabel}
-                    </Button>
-                  )}
-                </span>
-              ))}
-            </nav>
+            {!remote && (
+              <nav aria-label={uiText("Printer file path")} className="printer-explorer-path">
+                {breadcrumbs.map((crumb, index) => (
+                  <span key={crumb}>
+                    {index > 0 && <ChevronRight aria-hidden="true" />}
+                    {crumb === current ? (
+                      <span className="font-semibold" aria-current="location">
+                        {crumb ? remoteFileName(crumb) : rootLabel}
+                      </span>
+                    ) : (
+                      <Button variant="ghost" size="xs" onClick={() => navigate(crumb)}>
+                        {crumb ? remoteFileName(crumb) : rootLabel}
+                      </Button>
+                    )}
+                  </span>
+                ))}
+              </nav>
+            )}
             <Input
               className="printer-explorer-search"
               type="search"
@@ -399,32 +426,36 @@ export function PrinterFiles({
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={onSync}
-              loading={syncing}
-              disabled={!printer.access.can_admin}
-              title={authBlockReason ?? uiText("Sync printer files")}
-            >
-              {uiText("Sync printer files")}
-            </Button>
+            {!remote && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={onSync}
+                loading={syncing}
+                disabled={!printer.access.can_admin}
+                title={authBlockReason ?? uiText("Sync printer files")}
+              >
+                {uiText("Sync printer files")}
+              </Button>
+            )}
             {uploadAction}
           </div>
-          <div className="printer-explorer-files">
-            <nav aria-label={uiText("Folders")} className="printer-explorer-folders">
-              <h3 className="mb-2 text-sm font-semibold">{uiText("Folders")}</h3>
-              <ul>
-                <FolderBranch
-                  path=""
-                  rootLabel={rootLabel}
-                  folders={folders}
-                  current={current}
-                  expanded={new Set(breadcrumbs)}
-                  navigate={navigate}
-                />
-              </ul>
-            </nav>
+          <div className="printer-explorer-files" data-receipts={remote || undefined}>
+            {!remote && (
+              <nav aria-label={uiText("Folders")} className="printer-explorer-folders">
+                <h3 className="mb-2 text-sm font-semibold">{uiText("Folders")}</h3>
+                <ul>
+                  <FolderBranch
+                    path=""
+                    rootLabel={rootLabel}
+                    folders={folders}
+                    current={current}
+                    expanded={new Set(breadcrumbs)}
+                    navigate={navigate}
+                  />
+                </ul>
+              </nav>
+            )}
             <div className="printer-explorer-table">
               <table aria-label={uiText("Printer files")}>
                 <thead>
@@ -484,7 +515,11 @@ export function PrinterFiles({
                             : query
                               ? uiText("No files match your search.")
                               : inventory.length === 0
-                                ? uiText("No printer files synced yet.")
+                                ? uiText(
+                                    remote
+                                      ? "connect.emptyReceipts"
+                                      : "No printer files synced yet.",
+                                  )
                                 : uiText("No files in this folder.")
                       }
                     />
@@ -522,33 +557,38 @@ export function PrinterFiles({
                     ]}
                   />
                   <div className="printer-explorer-actions">
-                    {(printer.provider !== "bambu_lan" ||
-                      (selected.plate_index != null &&
-                        selected.file_id != null &&
-                        selected.original_filename?.toLowerCase().endsWith(".gcode.3mf") &&
-                        selected.remote_filename.toLowerCase().endsWith(".3mf") &&
-                        ["upload_history", "vault_marker"].includes(selected.matched_by)) ||
-                      /\.(?:gcode|gco|g)$/i.test(selected.remote_filename)) && (
-                      <Button
-                        size="sm"
-                        onClick={() => onStart(selected)}
-                        loading={startingId === selected.id}
-                        disabled={
-                          !printer.access.can_print ||
-                          !printer.capabilities.can_start ||
-                          selectionBusy
-                        }
-                        title={authBlockReason ?? uiText("Start this printer file")}
-                      >
-                        {uiText("Start")}
-                      </Button>
-                    )}
+                    {(!remote || (printer.access.can_print && printer.capabilities.can_start)) &&
+                      (printer.provider !== "bambu_lan" ||
+                        (selected.plate_index != null &&
+                          selected.file_id != null &&
+                          selected.original_filename?.toLowerCase().endsWith(".gcode.3mf") &&
+                          selected.remote_filename.toLowerCase().endsWith(".3mf") &&
+                          ["upload_history", "vault_marker"].includes(selected.matched_by)) ||
+                        /\.(?:gcode|gco|g)$/i.test(selected.remote_filename)) && (
+                        <Button
+                          size="sm"
+                          onClick={() => onStart(selected)}
+                          loading={startingId === selected.id}
+                          disabled={
+                            !printer.access.can_print ||
+                            !printer.capabilities.can_start ||
+                            (remote &&
+                              (!canStartLabReceipt(printer, selected) ||
+                                authBlockReason != null ||
+                                status !== "ready")) ||
+                            selectionBusy
+                          }
+                          title={authBlockReason ?? uiText("Start this printer file")}
+                        >
+                          {uiText("Start")}
+                        </Button>
+                      )}
                     {selected.model_id && (
                       <Button asChild size="sm" variant="outline">
                         <Link href={`/models/${selected.model_id}`}>{uiText("Open Model")}</Link>
                       </Button>
                     )}
-                    {printer.provider !== "bambu_lan" && (
+                    {!remote && printer.provider !== "bambu_lan" && (
                       <Button
                         size="sm"
                         variant="danger"
@@ -579,13 +619,15 @@ export function PrinterFiles({
             </aside>
           </div>
           <p className="printer-explorer-footnote text-xs text-muted-foreground">
-            {printer.provider === "bambu_lan"
-              ? uiText(
-                  "To print a sliced 3MF from the Library, choose its plate when sending the Revision.",
-                )
-              : uiText(
-                  "An active print file cannot be deleted. Start checks the loaded material; it does not check that the G-code is safe for this printer.",
-                )}
+            {remote
+              ? uiText("connect.localChecks")
+              : printer.provider === "bambu_lan"
+                ? uiText(
+                    "To print a sliced 3MF from the Library, choose its plate when sending the Revision.",
+                  )
+                : uiText(
+                    "An active print file cannot be deleted. Start checks the loaded material; it does not check that the G-code is safe for this printer.",
+                  )}
           </p>
         </>
       )}

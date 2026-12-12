@@ -139,6 +139,13 @@ class Printer(SQLModel, table=True):
     __tablename__ = "printers"
     __table_args__ = (
         Index(
+            "uq_printers_live_connect_binding",
+            "connect_binding",
+            unique=True,
+            sqlite_where=text("deleted_at IS NULL AND connect_binding IS NOT NULL"),
+            postgresql_where=text("deleted_at IS NULL AND connect_binding IS NOT NULL"),
+        ),
+        Index(
             "uq_printers_live_default",
             "is_default",
             unique=True,
@@ -157,6 +164,9 @@ class Printer(SQLModel, table=True):
         default=PrinterProvider.MOONRAKER,
         index=True,
     )
+    # Immutable canonical ConnectBinding. Null means direct. A failed parse
+    # or a restored epoch must never fall back to a printer address.
+    connect_binding: str | None = Field(default=None, max_length=1024)
     # Base URL of Moonraker, e.g. "http://mainsailos.local" or "http://10.0.0.42:7125".
     moonraker_url: str = Field(default="", max_length=512)
     api_key: Optional[str] = Field(
@@ -457,10 +467,12 @@ class PrintJob(SQLModel, table=True):
             postgresql_where=LIVE_UNKNOWN_DISPATCH_PREDICATE,
         ),
         UniqueConstraint("batch_id", "copy_index", name="uq_print_jobs_batch_copy"),
+        Index("uq_print_jobs_connect_operation", "connect_operation", unique=True),
         Index("uq_print_jobs_enqueue_request_key", "enqueue_request_key", unique=True),
     )
 
     id: Optional[int] = Field(default=None, primary_key=True)
+    connect_operation: str | None = Field(default=None, max_length=32)
     # Null when the job was logged against an ad-hoc printer that isn't
     # registered in the vault; `printer_name` then carries the free-text label.
     printer_id: Optional[int] = Field(default=None, foreign_key="printers.id")

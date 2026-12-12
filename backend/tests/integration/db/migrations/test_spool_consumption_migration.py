@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import inspect, text
-from sqlmodel import Session, create_engine, select
+from sqlmodel import Session, col, create_engine, select, update
 
 from alembic import command
 from app.core.time import utcnow
@@ -127,27 +127,41 @@ class TestSpoolConsumptionMigration:
                         )
                         session.commit()
                     else:
-                        upgraded_upload = session.get_one(PrintJob, lease_job_id)
+                        # The current ORM includes later Connect columns. Exercise
+                        # the historical ACK contract using only its own fields.
+                        evidence = select(
+                            PrintJob.start_requested_at,
+                            PrintJob.start_confirmed_at,
+                            PrintJob.state,
+                            PrintJob.started_at,
+                        ).where(PrintJob.id == lease_job_id)
+                        upgraded_upload = session.exec(evidence).one()
                         assert upgraded_upload.start_requested_at is None
                         assert upgraded_upload.start_confirmed_at is None
                         # A successful ACK before any live status uses the
                         # state and timestamp encodings of the upgraded store.
                         with session.begin_nested() as check_ack:
                             requested_at = utcnow().replace(tzinfo=None)
-                            upgraded_upload.start_requested_at = requested_at
-                            session.add(upgraded_upload)
-                            session.flush()
+                            session.exec(
+                                update(PrintJob)
+                                .where(col(PrintJob.id) == lease_job_id)
+                                .values(start_requested_at=requested_at)
+                            )
                             assert dispatch_leases.confirm_start(
                                 session, lease_job_id, requested_at
                             )
-                            session.refresh(upgraded_upload)
+                            upgraded_upload = session.exec(evidence).one()
                             assert upgraded_upload.state is PrintJobState.STARTED
                             assert upgraded_upload.started_at is not None
                             assert upgraded_upload.start_confirmed_at is not None
                             assert requested_at <= upgraded_upload.start_confirmed_at
                             check_ack.rollback()
                         assert (
-                            session.get_one(PrintJob, queued_id).spool_selection_target
+                            session.exec(
+                                select(PrintJob.spool_selection_target).where(
+                                    PrintJob.id == queued_id
+                                )
+                            ).one()
                             is None
                         )
                         assert session.exec(select(SpoolConsumptionReceipt)).all() == []

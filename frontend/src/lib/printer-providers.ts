@@ -1,6 +1,6 @@
 import type { PrinterCreate, PrinterRead } from "@/types";
 import { SHARED_PRINTER_CONTRACT } from "@/generated/printer-contracts";
-import { knownUiText } from "./locale";
+import { knownUiText, uiText } from "./locale";
 
 export type PrinterSetupKind = (typeof SHARED_PRINTER_CONTRACT.setupOptions)[number]["value"];
 
@@ -121,10 +121,20 @@ export function providerLabel(printer: Pick<PrinterRead, "provider" | "provider_
   return "Moonraker";
 }
 
+/** Remote control requires a distinct, explicit start on the uploaded file. */
+export function canQueueTo(printer: PrinterRead): boolean {
+  return !printer.connect_site && printer.access.can_print;
+}
+
+export function labPermission(upload: boolean, start: boolean): string {
+  return uiText(start ? "Upload + start" : upload ? "Upload only" : "connect.monitor");
+}
+
 export function providerAddress(
   printer: Pick<
     PrinterRead,
     | "provider"
+    | "connect_site"
     | "moonraker_url"
     | "bambu_host"
     | "prusalink_url"
@@ -132,6 +142,7 @@ export function providerAddress(
     | "octoprint_url"
   >,
 ): string {
+  if (printer.connect_site) return printer.connect_site;
   if (printer.provider === "prusalink") return printer.prusalink_url || "PrusaLink";
   if (printer.provider === "octoprint") return printer.octoprint_url || "OctoPrint";
   if (printer.provider === "bambu_lan") return printer.bambu_host || "Bambu LAN";

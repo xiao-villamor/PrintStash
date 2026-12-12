@@ -10,6 +10,13 @@ for published builds. Anything marked beta here remains beta.
 
 ## Printer Providers
 
+- [PrintStash Connect](../connect/README.md) is beta. Its remote lab agent
+  supports Moonraker and Bambu LAN with monitoring and local opt-in for
+  uploads and explicit starts. It requires a Unix gateway. There is one
+  transfer slot per lab. Direct printer controls, cameras, arbitrary remote
+  files and queued starts are unavailable through Connect. Qualify firmware
+  and file readback times locally before allowing starts.
+
 - Moonraker/Klipper is the primary supported provider.
 - Printer Status shows up to five minutes of heater readings. Moonraker
   history depends on its controller cache, which uses nominal sample timing.

@@ -111,6 +111,7 @@ describe("providerAddress", () => {
   it("reads the address out of the field its transport uses", () => {
     expect(
       providerAddress({
+        connect_site: null,
         provider: "prusalink",
         moonraker_url: "",
         bambu_host: null,

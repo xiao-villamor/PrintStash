@@ -11,6 +11,7 @@ from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     DispatchResolution,
     PrintDispatchResolution,
+    Printer,
     PrinterDispatchLease,
     PrintJob,
     PrintJobState,
@@ -73,6 +74,10 @@ def _lock_uploading(session: Session, job_id: int) -> bool:
     )
 
 
+def acquire_publication(session: Session, printer_id: int, job_id: int) -> bool:
+    return _lock_uploading(session, job_id) and acquire(session, printer_id, job_id)
+
+
 def reconcile_attempt(session: Session, job: PrintJob, now: datetime) -> bool:
     assert job.id is not None
     if not _lock_uploading(session, job.id):
@@ -88,6 +93,12 @@ def reconcile_attempt(session: Session, job: PrintJob, now: datetime) -> bool:
         and ensure_utc(lease.acquired_at) > now - DISPATCH_LEASE_MAX_AGE
     ):
         return False
+    if job.printer_id is not None and job.connect_operation is None:
+        printer = session.get(Printer, job.printer_id)
+        if printer is not None and printer.connect_binding is not None:
+            # Connect only publishes files in this path. Without an explicit
+            # start ID there can be no physical start to reconcile or replay.
+            return fail(session, job.id, "connect_offline")
     if not fail(session, job.id, OUTCOME_UNKNOWN):
         return False
     if lease is None and job.printer_id is not None:
@@ -252,7 +263,8 @@ def settle_unknown(
         "error": None,
         "updated_at": now,
         "updated_by": actor_id,
-        "retryable": resolution is DispatchResolution.DID_NOT_PRINT,
+        "retryable": resolution is DispatchResolution.DID_NOT_PRINT
+        and job.connect_operation is None,
     }
     if resolution is DispatchResolution.REBOUND:
         values.update(state=PrintJobState.STARTED, started_at=now, finished_at=None)

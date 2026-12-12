@@ -8,7 +8,9 @@ separate durable phases; SQL cannot roll back an accepted printer command.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from typing import Callable
+from uuid import uuid4
 
 from printstash_core.gcode import declared_print_artifact_format
 from sqlalchemy import update
@@ -30,6 +32,7 @@ from app.db.models import (
     PrintJobState,
     User,
 )
+from app.modules.administration import audit
 from app.modules.identity import printer_rbac, rbac
 from app.modules.media.sliced_gcode import selected_plate
 from app.modules.printing import (
@@ -39,6 +42,7 @@ from app.modules.printing import (
     print_spools,
     production_costing,
 )
+from app.modules.printing.connect.bindings import Binding
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
@@ -50,6 +54,7 @@ from app.modules.printing.printer_jobs import (
     transfer_artifact,
 )
 from app.modules.printing.printer_provider import (
+    ConnectProvider,
     PrinterProviderClient,
     ProviderError,
 )
@@ -75,8 +80,88 @@ async def require_ready_before_send(provider: PrinterProviderClient) -> None:
             .get("print_stats", {})
             .get("state", "")
         ).lower()
+        if isinstance(provider, ConnectProvider):
+            live = status["result"]["status"]
+            if state == "error" or (
+                "webhooks" in live and live["webhooks"].get("state") != "ready"
+            ):
+                raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
         if state not in {"standby", "ready", "idle", "complete", "cancelled", "error"}:
             raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
+
+
+@dataclass(frozen=True)
+class ConnectAuthorization:
+    """Revalidate the actor and exact artifact after waiting for the farm."""
+
+    actor_id: int
+    auth_version: int
+    printer_id: int
+    binding: str
+    epoch: str
+    file_id: int
+    sha256: str
+
+    @classmethod
+    def capture(cls, actor: User, printer: Printer, file: File) -> ConnectAuthorization:
+        assert actor.id is not None and printer.id is not None and file.id is not None
+        assert printer.connect_binding is not None
+        return cls(
+            actor.id,
+            actor.auth_version,
+            printer.id,
+            printer.connect_binding,
+            printer.edit_epoch,
+            file.id,
+            file.sha256,
+        )
+
+    def verify(self, session: Session) -> None:
+        session.expire_all()
+        actor = _require_row(session, User, self.actor_id, "printer_permission_denied")
+        if actor.auth_version != self.auth_version:
+            raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
+        _require_printer_role(session, actor, self.printer_id, PrinterRole.PRINT)
+        printer = _require_row(session, Printer, self.printer_id, "printer_not_found")
+        if printer.connect_binding != self.binding or printer.edit_epoch != self.epoch:
+            raise OperationError("connect_binding_changed", kind=ErrorKind.CONFLICT)
+        file = _require_row(session, File, self.file_id, "file_not_found")
+        if file.deleted_at is not None or file.sha256 != self.sha256:
+            raise OperationError("connect_receipt_required", kind=ErrorKind.CONFLICT)
+        _require_file_role(session, actor, file, CollectionRole.EDIT)
+
+
+def commit_result(
+    session: Session,
+    authorization: ConnectAuthorization | None,
+    job_id: int,
+    result: str,
+    *,
+    operation: str | None = None,
+) -> None:
+    """Commit a remote result with its actor and exact immutable grant.
+
+    Direct SQL outcome updates bypass the audit listener. The audit insert
+    must share their transaction, including when a start response is lost.
+    """
+    if authorization is None:
+        session.commit()
+        return
+    binding = Binding.model_validate_json(authorization.binding)
+    audit.record(
+        session,
+        actor_id=authorization.actor_id,
+        action="connect.start" if operation else "connect.upload",
+        resource_type="printers",
+        resource_id=authorization.printer_id,
+        diff={
+            "site": binding.site,
+            **binding.target(),
+            "job_id": job_id,
+            "operation": operation,
+            "result": result,
+        },
+    )
 
 
 async def send_to_printer(
@@ -90,7 +175,17 @@ async def send_to_printer(
 ) -> PrintJobRead:
     _require_printer_role(session, current_user, printer_id, PrinterRole.PRINT)
     p = _require_row(session, Printer, printer_id, "printer_not_found")
-    provider = provider_builder(p)
+    remote = p.connect_binding is not None
+    if remote and (
+        payload.start_print or payload.remote_filename or payload.feed_assignment
+    ):
+        raise OperationError("connect_explicit_start_required", kind=ErrorKind.CONFLICT)
+    try:
+        provider = provider_builder(p)
+    except ProviderError as exc:
+        raise OperationError(exc.code, kind=ErrorKind.CONFLICT) from exc
+    if remote and not isinstance(provider, ConnectProvider):
+        raise OperationError("connect_remote_only", kind=ErrorKind.CONFLICT)
     if not provider.capabilities.can_upload:
         raise OperationError(
             "operation_not_supported_for_provider", kind=ErrorKind.CONFLICT
@@ -147,6 +242,12 @@ async def send_to_printer(
     elif not remote_name.lower().endswith((".gcode", ".g", ".gco")):
         remote_name += ".gcode"
 
+    authorization = ConnectAuthorization.capture(current_user, p, f) if remote else None
+    if remote:
+        # Never overwrite an earlier receipt or leak a library filename.
+        extension = ".3mf" if native_project else ".gcode"
+        remote_name = f"ps-{uuid4().hex}{extension}"
+
     job = PrintJob(
         printer_id=printer_id,
         file_id=f.id,  # type: ignore[arg-type]
@@ -177,7 +278,7 @@ async def send_to_printer(
     session.flush()
     assert job.id is not None
     job_id = job.id
-    if not dispatch_leases.acquire(session, printer_id, job_id):
+    if not remote and not dispatch_leases.acquire(session, printer_id, job_id):
         session.rollback()
         raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
     if native_project and payload.start_print:
@@ -197,6 +298,23 @@ async def send_to_printer(
         session.commit()
         raise
     session.refresh(job)
+    subtask_id = job.provider_job_id
+    if remote:
+        # Keep a detached copy for storage access. Slow WAN staging must not
+        # monopolise a DB connection or pin a pre-revocation transaction.
+        session.refresh(f)
+        session.expunge(f)
+        session.rollback()
+
+    async def before_publish() -> None:
+        # Staging can take minutes and is harmless. Fence just the physical
+        # publication, after staging and a fresh status/permission check.
+        assert authorization is not None
+        await require_ready_before_send(provider)
+        authorization.verify(session)
+        if not dispatch_leases.acquire_publication(session, printer_id, job_id):
+            raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
+        session.commit()
 
     try:
         receipt = await transfer_artifact(
@@ -206,7 +324,8 @@ async def send_to_printer(
             remote_name,
             start_print=payload.start_print,
             mark_outcome_unknown=payload.start_print,
-            subtask_id=job.provider_job_id,
+            before_publish=before_publish if remote else None,
+            subtask_id=subtask_id,
             job_id=job_id,
             plate_index=plate_index,
             feeds=feed_assignments.project_feeds(session, job)
@@ -218,7 +337,7 @@ async def send_to_printer(
             _provider_action_code(exc) if isinstance(exc, ProviderError) else exc.code
         )
         dispatch_leases.fail(session, job_id, code)
-        session.commit()
+        commit_result(session, authorization, job_id, code)
         error_kind = {
             "invalid_binary_gcode": ErrorKind.INVALID,
             "print_artifact_extension_mismatch": ErrorKind.INVALID,
@@ -233,12 +352,12 @@ async def send_to_printer(
         # A domain refusal keeps its own code and status; it still ends this
         # attempt and frees the printer.
         dispatch_leases.fail(session, job_id, exc.code)
-        session.commit()
+        commit_result(session, authorization, job_id, exc.code)
         raise
     except Exception as exc:
         logger.error("send_to_printer failed printer=%s file=%s", printer_id, f.id)
         dispatch_leases.fail(session, job_id, "provider_error")
-        session.commit()
+        commit_result(session, authorization, job_id, "provider_error")
         raise OperationError("provider_error", kind=ErrorKind.UPSTREAM) from exc
     # Upload-only is not a queued print. It only records transfer history; user
     # can start the remote file later from printer inventory.
@@ -252,7 +371,7 @@ async def send_to_printer(
             .values(state=PrintJobState.COMPLETED, finished_at=now, updated_at=now)
         )
         dispatch_leases.release(session, job_id)
-    session.commit()
+    commit_result(session, authorization, job_id, "published")
     session.refresh(job)
     out = PrintJobRead(
         feed_assignment=[
@@ -301,7 +420,7 @@ def _require_row(session, model_type, identity, code):
 
 
 def _require_printer_role(session, actor, printer_id, minimum):
-    if not actor.is_active:
+    if not actor.is_active or actor.deleted_at is not None:
         raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
     printer = _require_row(session, Printer, printer_id, "printer_not_found")
     if printer.deleted_at is not None:
@@ -313,7 +432,7 @@ def _require_printer_role(session, actor, printer_id, minimum):
 
 def _require_file_role(session, actor, file_row, minimum):
     model = _require_row(session, Model, file_row.model_id, "file_not_found")
-    if model.deleted_at is not None:
+    if model.deleted_at is not None or file_row.deleted_at is not None:
         raise OperationError("file_not_found", kind=ErrorKind.NOT_FOUND)
     if model.collection_id is None and not actor.is_superuser:
         raise OperationError("root_collection_admin_required", kind=ErrorKind.FORBIDDEN)

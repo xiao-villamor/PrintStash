@@ -4,6 +4,7 @@
 
 ### Added
 
+- **[PrintStash Connect](connect/README.md) (beta).** Monitor approved Moonraker and Bambu LAN printers at remote labs. A Rust agent and optional self-hosted relay work behind NAT. Lab operators opt into uploads and separate, explicitly confirmed starts per printer.
 - **Optional Home view.** See prints and imports that need attention, follow running prints, and reopen a recent Model or collection. Choose Home or Library in Settings for this browser. Library remains the default.
 - **Printer cameras.** Add multiple cameras per printer with a primary view, fresh camera tests, separate camera grants, and a go2rtc gateway for network video protocols and live feeds. The all-in-one image includes the gateway, and the advanced Compose stack runs it as a separate service.
 - French (**Français**) and Japanese (**日本語**) interface languages. Choose a language from the workspace menu, the sign-in screen or Settings.

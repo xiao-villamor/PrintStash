@@ -17,6 +17,7 @@
  * is asserted on the request it produces rather than on the field's value.
  */
 
+import { onlineManager } from "@tanstack/react-query";
 import { setLocale, translate } from "@/lib/locale";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -166,6 +167,135 @@ afterEach(() => {
 });
 
 describe("PrinterDetailPage", () => {
+  describe("Remote labs", () => {
+    const remote = aPrinter({
+      id: 4,
+      name: "Voron",
+      connect_site: "Studio",
+      capabilities: printerCapabilities({
+        can_list_files: false,
+        can_send_gcode: false,
+        can_pause: false,
+        can_resume: false,
+        can_cancel: false,
+      }),
+    });
+    const receipt = aPrinterFile({
+      matched_by: "upload_history",
+      remote_filename: "upload_42.gcode",
+    });
+
+    it("blocks credential settings on a direct link", async () => {
+      const app = renderPrinter({ printer: remote, at: "/?tab=settings" });
+      expect(await screen.findByRole("region", { name: "Current job" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Add to queue" })).toBeNull();
+      expect(screen.queryByRole("tab", { name: "Settings" })).toBeNull();
+      expect(screen.queryByRole("tab", { name: "Diagnostics" })).toBeNull();
+      expect(screen.queryByRole("tab", { name: "Config" })).toBeNull();
+      expect(
+        app
+          .requestsWithMethod("GET")
+          .filter((call) =>
+            /\/(config|cameras|diagnostics|material-state|bed-mesh|heater-history)$/.test(call.url),
+          ),
+      ).toHaveLength(0);
+    });
+
+    it("confirms a specific upload before sending the remote start", async () => {
+      const user = userEvent.setup();
+      const app = renderPrinter({
+        printer: remote,
+        at: "/?tab=files",
+        routes: {
+          "GET /api/v1/printers/4/files": json([receipt]),
+          "POST /api/v1/printers/4/start": json(aPrintJob({ id: 42 })),
+        },
+      });
+      const starts = () =>
+        app.requestsWithMethod("POST").filter((call) => call.url.endsWith("/start"));
+      await user.click(await screen.findByRole("button", { name: "Start" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Start printer file" }));
+      expect(dialog.getByText(/Voron at Studio/)).toBeVisible();
+      expect(dialog.getByText(receipt.remote_filename)).toBeVisible();
+      expect(starts()).toHaveLength(0);
+      await user.click(dialog.getByRole("button", { name: "Start" }));
+      await waitFor(() => expect(starts()).toHaveLength(1));
+      expect(JSON.parse(starts()[0].body)).toEqual({
+        file_id: receipt.file_id,
+        remote_filename: receipt.remote_filename,
+        operation_id: expect.stringMatching(/^[0-9a-f]{32}$/),
+      });
+    });
+
+    it("does not defer a start until the browser reconnects", async () => {
+      const user = userEvent.setup();
+      const app = renderPrinter({
+        printer: remote,
+        at: "/?tab=files",
+        routes: {
+          "GET /api/v1/printers/4/files": json([receipt]),
+          "POST /api/v1/printers/4/start": json({ detail: "connect_offline" }, 503),
+        },
+      });
+      await user.click(await screen.findByRole("button", { name: "Start" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Start printer file" }));
+      onlineManager.setOnline(false);
+      try {
+        await user.click(dialog.getByRole("button", { name: "Start" }));
+        expect(
+          app.client
+            .getMutationCache()
+            .getAll()
+            .some((mutation) => mutation.state.isPaused),
+        ).toBe(false);
+      } finally {
+        onlineManager.setOnline(true);
+      }
+    });
+
+    it("shows the Bambu plate from the uploaded receipt", async () => {
+      const user = userEvent.setup();
+      renderPrinter({
+        printer: { ...remote, provider: "bambu_lan" },
+        at: "/?tab=files",
+        routes: {
+          "GET /api/v1/printers/4/files": json([
+            {
+              ...receipt,
+              original_filename: "gear.gcode.3mf",
+              remote_filename: "upload_42.3mf",
+              plate_index: 3,
+            },
+          ]),
+        },
+      });
+      await user.click(await screen.findByRole("button", { name: "Start" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Start printer file" }));
+      expect(dialog.getByText("Plate 3")).toBeVisible();
+      expect(dialog.getByRole("button", { name: "Start" })).toBeEnabled();
+    });
+
+    it("withdraws confirmation when the upload receipt changes", async () => {
+      const user = userEvent.setup();
+      const app = renderPrinter({
+        printer: remote,
+        at: "/?tab=files",
+        routes: {
+          "GET /api/v1/printers/4/files": json([receipt]),
+        },
+      });
+      await user.click(await screen.findByRole("button", { name: "Start" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Start printer file" }));
+      act(() => {
+        app.client.setQueryData(["printers", 4, "files"], [{ ...receipt, sha256: "c".repeat(64) }]);
+      });
+      await waitFor(() => expect(dialog.getByRole("button", { name: "Start" })).toBeDisabled());
+      expect(
+        app.requestsWithMethod("POST").filter((call) => call.url.endsWith("/start")),
+      ).toHaveLength(0);
+    });
+  });
+
   describe("what it shows", () => {
     it("keeps the printer status usable when the camera response is invalid", async () => {
       const app = renderPrinter({

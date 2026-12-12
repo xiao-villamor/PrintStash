@@ -6,7 +6,7 @@ from sqlmodel import Session, create_engine, select
 
 from alembic import command
 from app.db.migrate import _alembic_config, run_migrations
-from app.db.models import PrintJob, PrintJobState
+from app.db.models import Printer, PrintJob, PrintJobState
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN
 from app.db.url import normalize_database_url
 from tests.containers import fresh_postgres_database
@@ -61,6 +61,13 @@ class TestDispatchIndexUpgrade:
                 assert (_INDEX in indexes) == (revision == "head")
                 assert "ix_print_jobs_live_failures" in indexes
                 with Session(engine) as session:
+                    if revision == "head":
+                        assert session.exec(select(Printer.connect_binding)).all() == [
+                            None
+                        ]
+                        assert session.exec(
+                            select(PrintJob.connect_operation)
+                        ).all() == [None, None]
                     assert (
                         session.exec(
                             select(PrintJob.id, PrintJob.error)

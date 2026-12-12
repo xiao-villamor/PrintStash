@@ -120,6 +120,7 @@ import {
   Folder,
   RefreshCw,
   ClipboardCheck,
+  RadioTower,
 } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
 import { FilamentSpool } from "@/components/ui/filament-spool";
@@ -153,6 +154,7 @@ import { RemoteStorageConnections } from "@/components/remote-storage-connection
 import { MakerWorldConnectCard } from "@/components/makerworld-connect-card";
 import { ProviderConnectionsPanel } from "@/components/provider-connections-panel";
 import { NotificationsPanel } from "@/components/notifications-panel";
+import { RemoteLabsSettings } from "@/components/remote-labs-settings";
 import { SpoolmanConnectCard } from "@/components/spoolman-connect-card";
 import { SpoolmanConsumptionReview } from "@/components/spoolman-consumption-review";
 import { McpConnectionCard } from "@/components/mcp-connection-card";
@@ -264,6 +266,7 @@ const SETTINGS_SECTIONS: {
   { id: "libraries", labelKey: SETTINGS_SECTION_LABELS["libraries"], icon: FolderSync },
   { id: "notifications", labelKey: SETTINGS_SECTION_LABELS["notifications"], icon: Bell },
   { id: "sso", labelKey: SETTINGS_SECTION_LABELS["sso"], icon: ShieldCheck },
+  { id: "remote-labs", labelKey: SETTINGS_SECTION_LABELS["remote-labs"], icon: RadioTower },
   { id: "spoolman", labelKey: SETTINGS_SECTION_LABELS["spoolman"], icon: FilamentSpool },
   { id: "design", labelKey: SETTINGS_SECTION_LABELS["design"], icon: Palette },
   { id: "previews", labelKey: SETTINGS_SECTION_LABELS["previews"], icon: Images },
@@ -277,7 +280,7 @@ const SETTINGS_GROUPS: { labelKey: MessageKey; ids: SettingsSection[] }[] = [
     ids: ["overview", "access", "storage", "backup", "remote-storage", "maintenance"],
   },
   { labelKey: "Library", ids: ["imports", "libraries", "previews", "ai-search", "pricing"] },
-  { labelKey: "Integrations", ids: ["spoolman", "notifications", "sso"] },
+  { labelKey: "Integrations", ids: ["remote-labs", "spoolman", "notifications", "sso"] },
   { labelKey: "This browser", ids: ["design", "gpu"] },
   { labelKey: "System", ids: ["work", "about"] },
 ];
@@ -296,6 +299,7 @@ const SETTINGS_SUBTITLES = {
   libraries: "settings.subtitle.libraries",
   notifications: "settings.subtitle.notifications",
   sso: "settings.subtitle.sso",
+  "remote-labs": "connect.subtitle",
   spoolman: "settings.subtitle.spoolman",
   design: "settings.subtitle.design",
   previews: "settings.subtitle.previews",
@@ -598,7 +602,9 @@ export function SettingsPanel() {
   // `?section=` is the single source of truth for the open section, so it is read
   // during render; mirroring it into state needed an effect to re-sync on every
   // deep link, back button, and replace.
-  const activeSection = settingsSection(searchParams.get("section"));
+  const requestedSection = settingsSection(searchParams.get("section"));
+  const activeSection =
+    requestedSection === "remote-labs" && !user?.is_superuser ? "overview" : requestedSection;
   const sectionMotion = useContentReveal<HTMLElement>(activeSection, { scroll: "self" });
   const trashPage = activeSection === "trash";
   const settingsTabsRef = useRef<HTMLDivElement>(null);
@@ -989,7 +995,7 @@ export function SettingsPanel() {
   }, []);
   const visibleSettingsSections = SETTINGS_SECTIONS.filter(
     (section) =>
-      !["sso", "maintenance", "work", "ai-search", "pricing"].includes(section.id) ||
+      !["remote-labs", "sso", "maintenance", "work", "ai-search", "pricing"].includes(section.id) ||
       user?.is_superuser,
   );
 
@@ -5570,6 +5576,10 @@ export function SettingsPanel() {
             )}
 
             {activeSection === "sso" && user?.is_superuser && <OidcSettingsCard />}
+
+            {activeSection === "remote-labs" && user?.is_superuser && (
+              <RemoteLabsSettings key={user.id} userId={user.id} />
+            )}
 
             {activeSection === "spoolman" && (
               <div className="space-y-6">

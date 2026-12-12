@@ -1,0 +1,32 @@
+# Optional overlay for the repository's docker-compose.yml.
+# Prepare CONNECT_HOME/gateway and CONNECT_HOME/sockets first.
+services:
+  printstash:
+    environment:
+      VAULT_CONNECT_DIR: /run/printstash-connect
+    volumes:
+      - type: bind
+        source: ${CONNECT_HOME:?set CONNECT_HOME}/sockets
+        target: /run/printstash-connect
+        read_only: true
+        bind:
+          create_host_path: false
+  connect:
+    build: ./connect
+    restart: unless-stopped
+    user: "${PUID:-10001}:${PGID:-10001}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    command: [serve, /gateway, --socket, /run/printstash-connect/Workshop.sock]
+    volumes:
+      - type: bind
+        source: ${CONNECT_HOME:?set CONNECT_HOME}/gateway
+        target: /gateway
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CONNECT_HOME:?set CONNECT_HOME}/sockets
+        target: /run/printstash-connect
+        bind:
+          create_host_path: false

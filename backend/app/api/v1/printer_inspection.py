@@ -64,7 +64,10 @@ def _moonraker_provider(
     printer_id: int, request: Request, session: Session
 ) -> MoonrakerProvider:
     printer = get_or_404(session, Printer, printer_id, "printer_not_found")
-    if printer.provider != PrinterProvider.MOONRAKER:
+    if (
+        printer.connect_binding is not None
+        or printer.provider != PrinterProvider.MOONRAKER
+    ):
         raise HTTPException(409, detail="operation_not_supported_for_provider")
     registry: ProviderRegistry = request.app.state.printer_provider_registry
     try:

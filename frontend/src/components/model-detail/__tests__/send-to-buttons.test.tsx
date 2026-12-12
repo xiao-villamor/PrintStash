@@ -304,6 +304,22 @@ describe("Printer status summary", () => {
 });
 
 describe("SendToQueue", () => {
+  it("forces upload only for a remote destination", async () => {
+    const remote = aPrinter({ id: 9, name: "Lab printer", connect_site: "Studio" });
+    sendToPrinter.mockResolvedValue(queuedJob);
+    renderPanel({ open: true, preselectPrinterId: 9, printers: [remote] });
+    expect(await screen.findByText(/To start a print remotely/)).toBeVisible();
+    expect(screen.getByRole("radio", { name: "Add to queue" })).toBeDisabled();
+    expect(screen.queryByLabelText("Start print immediately")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+    await waitFor(() =>
+      expect(sendToPrinter).toHaveBeenCalledWith(
+        9,
+        expect.objectContaining({ file_id: 42, start_print: false }),
+      ),
+    );
+  });
+
   it("preserves the inspector's explicit printer through confirmation", async () => {
     const chosen = aPrinter({ id: 9, name: "Chosen printer" });
     sendToPrinter.mockResolvedValue(queuedJob);

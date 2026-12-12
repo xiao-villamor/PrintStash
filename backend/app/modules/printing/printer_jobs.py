@@ -6,7 +6,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 from printstash_core.gcode import PrintArtifactFormatError, classify_print_artifact
 from printstash_core.printers.bambu_feeds import ProjectFeeds
@@ -47,7 +47,11 @@ from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
 )
-from app.modules.printing.printer_provider import PrinterProviderClient, ProviderError
+from app.modules.printing.printer_provider import (
+    ConnectProvider,
+    PrinterProviderClient,
+    ProviderError,
+)
 from app.modules.storage.artifact_content import (
     ArtifactContentError,
     ArtifactContentMissingError,
@@ -225,6 +229,7 @@ async def transfer_artifact(
     plate_index: int | None = None,
     feeds: ProjectFeeds | None = None,
     job_id: int | None = None,
+    before_publish: Callable[[], Awaitable[None]] | None = None,
 ) -> TransferReceipt:
     """Single storage-to-provider transfer seam for immediate and queued sends."""
     try:
@@ -232,6 +237,9 @@ async def transfer_artifact(
             handle = resolve(artifact, backend=backend)
             with ExitStack() as stack:
                 local = stack.enter_context(handle.materialize())
+                if isinstance(provider, ConnectProvider) and plate_index is not None:
+                    if await asyncio.to_thread(sha256_file, local) != artifact.sha256:
+                        raise PrinterJobError("connect_receipt_required")
                 toolpath = local
                 filename = artifact.original_filename
                 if is_container(artifact):
@@ -251,7 +259,9 @@ async def transfer_artifact(
                 project = plate_index is not None and remote_filename.lower().endswith(
                     ".3mf"
                 )
-                if project and not isinstance(provider, ProjectPrintClient):
+                if project and not isinstance(
+                    provider, (ProjectPrintClient, ConnectProvider)
+                ):
                     raise PrinterJobError("artifact_format_not_supported")
                 if project and start_print and subtask_id is None:
                     raise PrinterJobError("project_subtask_required")
@@ -261,7 +271,20 @@ async def transfer_artifact(
                 sha256 = await asyncio.to_thread(sha256_file, local)
                 requested_at = None
                 # An upload alone never starts a print, so its failure is definite.
-                await provider.upload(local, remote_filename)
+                if isinstance(provider, ConnectProvider):
+                    if start_print or before_publish is None:
+                        raise PrinterJobError("connect_explicit_start_required")
+                    if plate_index is None and artifact.sha256 != sha256:
+                        raise PrinterJobError("connect_receipt_required")
+                    await provider.publish(
+                        local,
+                        remote_filename,
+                        size_bytes,
+                        sha256,
+                        before_publish,
+                    )
+                else:
+                    await provider.upload(local, remote_filename)
                 if start_print:
                     if job_id is not None:
                         requested_at = await asyncio.to_thread(
@@ -692,6 +715,10 @@ def _mark_dispatch_started(
 async def _dispatch_claimed(job_id: int, provider_builder: ProviderBuilder) -> None:
     context = await asyncio.to_thread(_load_dispatch_context, job_id)
     printer = context.printer
+    if printer.connect_binding is not None:
+        raise ProviderError(
+            "connect_explicit_start_required", code="connect_explicit_start_required"
+        )
     artifact = context.artifact
     remote_filename = context.remote_filename
 

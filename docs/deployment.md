@@ -10,6 +10,8 @@ Configure [printer cameras](cameras.md) for LAN snapshots and live views. The
 container includes a go2rtc camera gateway for network video protocols and
 hardware transcoding.
 
+For remote print labs, [set up PrintStash Connect](../connect/README.md). The optional gateway uses a private socket directory configured with `VAULT_CONNECT_DIR`. The default installation leaves Connect disabled.
+
 ## Install
 
 Install Docker with the Compose plugin, then follow the

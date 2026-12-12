@@ -59,7 +59,7 @@ import {
   QueueTargetGroupField,
 } from "@/components/queue-composer";
 import { OptionPicker } from "@/components/ui/option-picker";
-import { providerLabel } from "@/lib/printer-providers";
+import { canQueueTo, providerLabel } from "@/lib/printer-providers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
@@ -312,9 +312,12 @@ export function SendToButtons({
         : [],
     );
   }, [showSend, preselectPrinterId, printersLoading, availablePrinters]);
-  const selectedPrintersCanStart = selectedPrinters.every(
-    (printer) => printer.capabilities.can_start,
-  );
+  const remoteSelected = selectedPrinters.some((printer) => !!printer.connect_site);
+  const selectedPrintersCanStart =
+    !remoteSelected && selectedPrinters.every((printer) => printer.capabilities.can_start);
+  useEffect(() => {
+    if (remoteSelected) setStartPrint(false);
+  }, [remoteSelected]);
   const onlineCount = selectedPrinters.filter(
     (printer) => printer.status !== "offline" && printer.status !== "unknown",
   ).length;
@@ -327,14 +330,13 @@ export function SendToButtons({
 
   const groups = Array.from(
     new Set(
-      printers
-        .filter((printer) => printer.access.can_print)
-        .flatMap((printer) => (printer.group ? [printer.group] : [])),
+      printers.filter(canQueueTo).flatMap((printer) => (printer.group ? [printer.group] : [])),
     ),
   ).sort();
-  const queuePrinters = availablePrinters.filter(
-    (printer) => !targetGroup || printer.group === targetGroup,
-  );
+  const queueAllowed = printers.some(canQueueTo);
+  const queuePrinters = availablePrinters
+    .filter(canQueueTo)
+    .filter((printer) => !targetGroup || printer.group === targetGroup);
   const requestedQueuePrinterId = queuePrinterId ?? preselectPrinterId ?? selectedPrinters[0]?.id;
   const queuePrinter = preparingModel
     ? queuePrinters.find((printer) => printer.id === queuePrinterId)
@@ -418,7 +420,7 @@ export function SendToButtons({
       }
     }
     if (deliveryMode === "queue") {
-      if (missingGroup || (routingStrategy === "manual" && !queuePrinter)) return;
+      if (!queueAllowed || missingGroup || (routingStrategy === "manual" && !queuePrinter)) return;
       setSending(true);
       setError(null);
       try {
@@ -656,13 +658,15 @@ export function SendToButtons({
                 ? uiText("Couldn’t load sliced plates")
                 : uiText("modelDetail.chooseSlicedPlate")
             : queuing
-              ? missingGroup
-                ? uiText("Choose a target group to continue.")
-                : routingStrategy === "manual" && !queuePrinter
-                  ? uiText("modelDetail.chooseQueuePrinter")
-                  : !validQuantity
-                    ? uiText("Enter a whole number of copies, at least 1.")
-                    : null
+              ? !queueAllowed
+                ? uiText("modelDetail.chooseQueuePrinter")
+                : missingGroup
+                  ? uiText("Choose a target group to continue.")
+                  : routingStrategy === "manual" && !queuePrinter
+                    ? uiText("modelDetail.chooseQueuePrinter")
+                    : !validQuantity
+                      ? uiText("Enter a whole number of copies, at least 1.")
+                      : null
               : selectedPrinters.length === 0
                 ? uiText("modelDetail.choosePrinter")
                 : preparingModel && onlineCount !== selectedPrinters.length
@@ -894,6 +898,7 @@ export function SendToButtons({
                       type="radio"
                       name={deliveryModeName}
                       checked={deliveryMode === value}
+                      disabled={value === "queue" && !queueAllowed}
                       className="peer absolute inset-0 m-0 size-full cursor-action opacity-0"
                       onChange={(event) => {
                         const scrollBody = event.currentTarget
@@ -907,7 +912,7 @@ export function SendToButtons({
                         }
                       }}
                     />
-                    <span className="flex min-h-8 items-center gap-2 px-3 text-sm font-medium text-muted-foreground peer-checked:bg-accent peer-checked:text-accent-foreground peer-focus-visible:ring-2 peer-focus-visible:ring-inset peer-focus-visible:ring-ring">
+                    <span className="flex min-h-8 items-center gap-2 px-3 text-sm font-medium text-muted-foreground peer-disabled:opacity-50 peer-checked:bg-accent peer-checked:text-accent-foreground peer-focus-visible:ring-2 peer-focus-visible:ring-inset peer-focus-visible:ring-ring">
                       {label}
                     </span>
                   </label>
@@ -1318,7 +1323,7 @@ export function SendToButtons({
                               ? uiText("Upload unsupported")
                               : !allowed
                                 ? uiText("Format unsupported")
-                                : printer.capabilities.can_start
+                                : !printer.connect_site && printer.capabilities.can_start
                                   ? uiText("Upload + start")
                                   : uiText("Upload only");
                           const verdict = compatibility?.printers.find(
@@ -1329,6 +1334,7 @@ export function SendToButtons({
                             label: printer.name,
                             description: [
                               providerLabel(printer),
+                              printer.connect_site,
                               knownUiText(printer.status),
                               capability,
                               verdict ? knownUiText(verdict) : null,
@@ -1355,7 +1361,11 @@ export function SendToButtons({
                                   {printer.name}
                                 </span>
                                 <span className="block text-xs text-muted-foreground">
-                                  {[providerLabel(printer), knownUiText(printer.status)]
+                                  {[
+                                    providerLabel(printer),
+                                    printer.connect_site,
+                                    knownUiText(printer.status),
+                                  ]
                                     .filter(Boolean)
                                     .join(" · ")}
                                 </span>
@@ -1421,7 +1431,10 @@ export function SendToButtons({
                         )}
                     </div>
                   )}
-                  {deliveryMode === "send" && (
+                  {deliveryMode === "send" && remoteSelected && (
+                    <p className="text-sm text-muted-foreground">{uiText("connect.uploadHint")}</p>
+                  )}
+                  {deliveryMode === "send" && !remoteSelected && (
                     <PrintConfirmationField
                       label={uiText("Start after upload")}
                       ariaLabel={uiText("Start print immediately")}

@@ -23,7 +23,7 @@ from app.modules.administration import runtime_config
 from app.modules.media.sliced_gcode import is_container, plate_metadata
 from app.modules.printing import materials
 from app.modules.printing.costing import cost_profiles, filament_rate_for_job
-from app.modules.printing.printer_provider import capabilities_for_provider
+from app.modules.printing.printer_provider import capabilities_for_printer
 from app.modules.printing.production_costing import printer_hourly_cost
 from app.schemas.feed_assignments import PlateFilamentRead
 from app.schemas.plates import GcodePlateMetadata
@@ -84,7 +84,7 @@ def print_options(
     state = materials.read_material_state(session, printer.id)
     rates = cost_profiles(session)
     hourly = printer_hourly_cost(session, printer)
-    capabilities = capabilities_for_provider(printer.provider)
+    capabilities = capabilities_for_printer(printer)
     excluded: Counter[PrintOptionExclusion] = Counter()
     options: list[tuple[Decimal, PrintOption]] = []
 

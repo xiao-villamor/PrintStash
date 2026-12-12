@@ -1,3 +1,4 @@
+import { canQueueTo } from "@/lib/printer-providers";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FLEET_LIVE_REFRESH_MS, refreshFleet } from "@/features/printers/queries";
 import { knownUiText } from "@/lib/locale";
@@ -350,6 +351,7 @@ export function FleetQueuePanel({
     didFocus.current = true;
     if (document.activeElement === document.body) element.focus();
   }, []);
+  const destinations = useMemo(() => printers.filter(canQueueTo), [printers]);
   const printerNames = useMemo(
     () => new Map(printers.map((printer) => [printer.id, printer.name])),
     [printers],
@@ -379,9 +381,10 @@ export function FleetQueuePanel({
   }
   const queued = jobs.filter((job) => job.state === "queued");
   const active = jobs.filter((job) => ACTIVE.has(job.state));
+  const destinationIds = new Set(destinations.map(({ id }) => id));
   const farmRows = (summaryQuery.data?.printers ?? []).filter(
     (row) =>
-      printerNames.has(row.printer_id) && (groupFilter === "all" || row.group === groupFilter),
+      destinationIds.has(row.printer_id) && (groupFilter === "all" || row.group === groupFilter),
   );
   const recent = jobs.filter((job) => !ACTIVE.has(job.state) && job.state !== "queued");
 
@@ -439,7 +442,7 @@ export function FleetQueuePanel({
   const [unresolved, setUnresolved] = useState<PrintJobRead | null>(null);
   const draftPrinter =
     draft?.strategy === "manual"
-      ? printers.find((printer) => String(printer.id) === draft.printerId)
+      ? destinations.find((printer) => String(printer.id) === draft.printerId)
       : undefined;
   const draftPlate = editTarget?.plate_index;
   const draftPlates = useQuery(
@@ -755,7 +758,7 @@ export function FleetQueuePanel({
                       onChange={(event) => setDraft({ ...draft, printerId: event.target.value })}
                     >
                       <option value="">{uiText("Choose printer")}</option>
-                      {printers.map((printer) => (
+                      {destinations.map((printer) => (
                         <option key={printer.id} value={printer.id}>
                           {printer.name}
                         </option>
@@ -869,7 +872,7 @@ export function FleetQueuePanel({
                 </Button>
               </div>
             )}
-            {!!summaryQuery.data?.printers.length && (
+            {!!destinations.length && !!summaryQuery.data?.printers.length && (
               <section className="routing-map-shell" aria-label={uiText("Farm routing")}>
                 <header className="routing-map-title">
                   <h2 className="routing-map-heading">
@@ -900,7 +903,7 @@ export function FleetQueuePanel({
                 {mapView ? (
                   <FleetRoutingCanvas
                     rows={farmRows}
-                    printers={printers}
+                    printers={destinations}
                     jobs={queued.filter(matchesFilters)}
                     onEdit={beginEdit}
                     onAdd={onAdd}

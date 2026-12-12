@@ -35,6 +35,8 @@ node_modules/
 
 # Rust
 backend/rust/target/
+/connect/target/
+*.connect-key
 backend/rust/.maturin/
 .next/
 frontend/.next/
@@ -153,3 +155,11 @@ screenshots/gif-frames/
 # TanStack Router regenerates this tree for dev, tests, and typechecking.
 frontend/src/routeTree.gen.ts
 frontend/.tanstack/
+/connect/**/device.json
+/connect/**/printers.json
+/connect/**/receipts.db*
+/connect/**/transfer.*
+/connect/**/grant.json
+/connect/**/service.lock
+/connect/**/*.der
+/connect/**/*.sock

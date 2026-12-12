@@ -45,7 +45,10 @@ function HeaterTimeline({
   provider?: PrinterRead["provider"];
   status?: PrinterRead["status"];
 }) {
-  const { history } = usePrinterHeaterHistory({ id, provider, access, status }, emptyHeaterHistory);
+  const { history } = usePrinterHeaterHistory(
+    { id, provider, access, status, connect_site: null },
+    emptyHeaterHistory,
+  );
   return <output>{history.extruder.at(-1)?.degrees ?? "Empty"}</output>;
 }
 
