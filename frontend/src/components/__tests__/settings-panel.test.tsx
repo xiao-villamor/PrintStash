@@ -183,6 +183,22 @@ afterEach(() => {
 
 describe("SettingsPanel", () => {
   describe("choosing a section", () => {
+    it("loads vault totals only when Overview is selected", async () => {
+      const app = renderSettings({ at: "/settings?section=design" });
+      const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+      await act(async () => app.client.invalidateQueries({ queryKey: queryKeys.vaultStats }));
+      const reads = () => app.requests().filter((r) => r.url === "/api/v1/models/stats");
+      expect(reads()).toHaveLength(0);
+      await userEvent.click(within(nav).getByRole("button", { name: "Overview" }));
+      await waitFor(() => expect(reads()).toHaveLength(1));
+    });
+
+    it("does not check for releases or server health in standalone Trash", async () => {
+      const app = renderSettings({ at: "/settings?section=trash" });
+      expect(await screen.findByRole("heading", { name: "Trash" })).toBeVisible();
+      expect(app.requests().filter((r) => r.url.startsWith("/api/v1/health/"))).toHaveLength(0);
+    });
+
     it("opens the overview by default", async () => {
       renderSettings();
 

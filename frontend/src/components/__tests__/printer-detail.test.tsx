@@ -2070,6 +2070,71 @@ describe("PrinterDetailPage", () => {
       });
     }
 
+    it("reuses fresh history on repeated idle reports", async () => {
+      const app = renderPrinter();
+      await pushSnapshot(READY);
+      await waitFor(() => expect(app.client.isFetching()).toBe(0));
+      const reads = () => app.requests().filter((r) => r.url.includes("/4/jobs"));
+      const initial = reads().length;
+      await pushUpdate({ print_stats: { state: "standby" } });
+      await pushSnapshot(READY);
+      expect(reads()).toHaveLength(initial);
+    });
+
+    it.each([
+      { state: "paused" },
+      { filename: "other.gcode" },
+      { print_duration: 0 },
+      { state: "printing", run_id: "next" },
+    ])("refreshes history on a print change %j", async (print_stats) => {
+      const app = renderPrinter();
+      await pushSnapshot({ print_stats: { ...PRINTING.print_stats, filename: "part.gcode" } });
+      await waitFor(() => expect(app.client.isFetching()).toBe(0));
+      const reads = () => app.requests().filter((r) => r.url.includes("/4/jobs"));
+      const initial = reads().length;
+      await pushUpdate({ print_stats });
+      await waitFor(() => expect(reads()).toHaveLength(initial + 1));
+    });
+
+    it("bounds history refreshes while printing continues", async () => {
+      const app = renderPrinter();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(100000);
+      try {
+        await pushSnapshot(PRINTING);
+        await waitFor(() => expect(app.client.isFetching()).toBe(0));
+        const reads = () => app.requests().filter((r) => r.url.includes("/4/jobs"));
+        const initial = reads().length;
+        clock.mockReturnValue(101999);
+        await pushUpdate(PRINTING);
+        expect(reads()).toHaveLength(initial);
+        clock.mockReturnValue(102000);
+        await pushUpdate(PRINTING);
+        await waitFor(() => expect(reads()).toHaveLength(initial + 1));
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it.each([
+      ["settings", "Name"],
+      ["jobs", "Search runs"],
+      ["status", "Hotend target"],
+      ["status", "G-code command"],
+      ["status", "Print speed target (%)"],
+      ["status", "PLA 200 / 60 °C"],
+    ])("leaves %s input %s untouched by temperature ticks", async (tab, name) => {
+      const app = renderPrinter({ at: "/printers/4?tab=" + tab });
+      await pushSnapshot(READY);
+      const input = await screen.findByLabelText(name);
+      await waitFor(() => expect(app.client.isFetching()).toBe(0));
+      const changes: MutationRecord[] = [];
+      const watcher = new MutationObserver((records) => changes.push(...records));
+      watcher.observe(input, { attributes: true });
+      await pushUpdate({ extruder: { temperature: 25 } });
+      watcher.disconnect();
+      expect(changes).toHaveLength(0);
+    });
+
     it("keeps the fields an update did not mention", async () => {
       // A patch carries only what changed. Replacing the snapshot with it would
       // blank the filename and the duration on every temperature tick, which
@@ -2751,6 +2816,21 @@ describe("PrinterDetailPage HTTP ownership", () => {
     expect(screen.queryByText("obsolete.gcode")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["Config", "config"],
+    ["Diagnostics", "diagnostics"],
+  ])("waits for the %s tab before inspecting the printer", async (label, path) => {
+    const app = renderPrinter();
+    const tab = await screen.findByRole("tab", { name: label });
+    const reads = () =>
+      app
+        .requestsWithMethod("GET")
+        .filter((r) => r.url.endsWith("/4/config") || r.url.endsWith("/4/diagnostics"));
+    expect(reads()).toHaveLength(0);
+    await userEvent.click(tab);
+    await waitFor(() => expect(reads().map((r) => r.url)).toEqual([`/api/v1/printers/4/${path}`]));
+  });
+
   it("shares printer resources between mounted views", async () => {
     const printer = aPrinter({ id: 4, name: "Voron" });
     const app = renderApp(
@@ -2775,13 +2855,11 @@ describe("PrinterDetailPage HTTP ownership", () => {
         },
       },
     );
-    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(9));
+    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(7));
     for (const path of [
       "/4/cameras",
       "/4/jobs",
       "/4/files",
-      "/4/config",
-      "/4/diagnostics",
       "/4/heater-history",
       "/4/bed-mesh",
       "/4/material-state",
@@ -2889,7 +2967,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
 
   it("refreshes printer resources after reconnect", async () => {
     const app = renderPrinter();
-    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(9));
+    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(7));
     const first = FakeSocket.latest;
     await waitFor(() => expect(first?.onopen).not.toBeNull());
     act(() => first?.onopen?.());
@@ -2900,7 +2978,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
       expect(FakeSocket.latest).not.toBe(first);
       await act(async () => FakeSocket.latest?.onopen?.());
       await act(async () => vi.advanceTimersByTimeAsync(0));
-      for (const path of ["/4/jobs", "/4/files", "/4/config", "/4/diagnostics"])
+      for (const path of ["/4/jobs", "/4/files"])
         expect(
           app.requestsWithMethod("GET").filter((call) => call.url.includes(path)),
         ).toHaveLength(2);
@@ -2991,10 +3069,10 @@ describe("PrinterDetailPage HTTP ownership", () => {
 
   it("refreshes printer resources after shared event resync", async () => {
     const app = renderPrinter();
-    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(9));
+    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(7));
     await waitFor(() => expect(eventSocket.onmessage).not.toBeNull());
     await act(async () => eventSocket.onmessage?.({ data: JSON.stringify({ type: "resync" }) }));
-    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(14));
+    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(10));
     expect(
       app.requestsWithMethod("GET").filter((call) => call.url.endsWith("/printers/4")),
     ).toHaveLength(2);
