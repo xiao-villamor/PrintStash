@@ -15,6 +15,10 @@ import pytest
 from printstash_core.mesh import rasterizer as core
 from printstash_core.mesh.floor_grid import paint_reference
 from printstash_core.mesh.preview_profile import ThumbnailSupersample
+from printstash_core.mesh.render_geometry import (
+    face_frame_reference,
+    prepare_mesh_render,
+)
 
 from app.core.config import _overlay
 from app.modules.media import mesh_render, native_render
@@ -75,6 +79,26 @@ def _fake_extension(**attributes: object) -> ModuleType:
 
 
 class TestFallback:
+    @pytest.mark.parametrize("reason", ["missing", "strided", "oversized"])
+    def test_keeps_the_reference_for_unsupported_face_batches(
+        self, reason, monkeypatch
+    ) -> None:
+        module = _fake_extension()
+        points = np.arange(18, dtype=np.float32).reshape(-1, 3, 3)
+        if reason != "missing":
+            module.face_frame = lambda *_: pytest.fail("unusable batch")
+            points = (
+                points[:, ::-1]
+                if reason == "strided"
+                else np.tile(points, (32_001, 1, 1))
+            )
+        monkeypatch.setattr(native_render, "kernels", lambda: module)
+
+        actual = native_render.face_frame(points)
+
+        for result, expected in zip(actual, face_frame_reference(points), strict=True):
+            assert result.tobytes() == expected.tobytes()
+
     def test_a_missing_module_renders_the_reference(self, monkeypatch) -> None:
         monkeypatch.setitem(sys.modules, "printstash_native", None)
         mesh = _torus()
@@ -221,6 +245,61 @@ class TestShaderRecognition:
 
 @pytest.mark.usefixtures("with_native_extension")
 class TestNativeKernels:
+    def test_face_frames_match_numpy_bits(self) -> None:
+        triangles = (
+            np.random.default_rng(413).normal(size=(64_000, 3, 3)).astype(np.float32)
+        )
+        triangles[0] = 0
+        triangles[1, 1] = triangles[1, 0]
+        triangles[2] = triangles[3, ::-1]
+        triangles[4] = np.eye(3) * np.finfo(np.float32).max
+        triangles[5] = np.eye(3) * np.finfo(np.float32).tiny
+        before = triangles.tobytes()
+        triangles.flags.writeable = False
+
+        actual = native_render.face_frame(triangles)
+
+        for result, expected in zip(
+            actual, face_frame_reference(triangles), strict=True
+        ):
+            assert (result.shape, result.dtype) == (expected.shape, expected.dtype)
+            assert result.tobytes() == expected.tobytes()
+        assert triangles.tobytes() == before
+
+    @pytest.mark.parametrize(
+        "shape", [(0, 3, 3), (2, 9), (3, 3, 2), (64_001, 3, 3), (2, 3, 3)]
+    )
+    def test_rejects_invalid_face_batches(self, shape) -> None:
+        module = native_render.kernels()
+        assert module is not None
+        points = np.zeros(shape, np.float32)
+        if shape == (2, 3, 3):
+            points = points[::-1]
+
+        with pytest.raises(ValueError, match="invalid_face_batch"):
+            module.face_frame(points)
+
+    def test_only_studio_preparation_uses_native_faces(self, monkeypatch) -> None:
+        module = native_render.kernels()
+        assert module is not None
+        original = module.face_frame
+        sizes = []
+
+        def capture(points):
+            sizes.append(len(points))
+            return original(points)
+
+        monkeypatch.setattr(module, "face_frame", capture)
+        mesh = _torus()
+        with mesh_render._cpu_kernels(studio=True):
+            studio = prepare_mesh_render(mesh)
+        with mesh_render._cpu_kernels(studio=False):
+            reference = prepare_mesh_render(mesh)
+
+        assert sizes == [len(mesh.faces)]
+        assert studio is not None and reference is not None
+        assert studio.corner_normals.tobytes() == reference.corner_normals.tobytes()
+
     @pytest.mark.parametrize("supersample", list(ThumbnailSupersample))
     def test_covers_match_the_reference_bytes(self, monkeypatch, supersample) -> None:
         monkeypatch.setitem(_overlay, "model_thumbnail_supersample", supersample)

@@ -5,6 +5,8 @@ present and speaks this adapter's ``ABI``, CPU renders use its floor-grid pass
 and its cover rasteriser; otherwise they use the NumPy reference in
 ``printstash_core``. Both produce the same bytes:
 
+* face normals and angle cosines preserve float64 intermediates and the
+  component sum order. NumPy still computes the angles and crease filter;
 * the floor grid evaluates its per-column and per-row vectors with the
   reference expressions (NumPy promotion included) and keeps ``hypot``/``pow``
   in NumPy on the compact candidates;
@@ -35,6 +37,7 @@ from printstash_core.mesh.floor_grid import (
     GRID_RGB,
     paint_reference,
 )
+from printstash_core.mesh.render_geometry import face_frame_reference
 
 from app.core.logging import get_logger
 from app.modules.media.mesh_telemetry import NativeRenderState, RendererStats
@@ -268,6 +271,27 @@ def _verify_default() -> bool:
 # ---------------------------------------------------------------------------
 # Floor grid
 # ---------------------------------------------------------------------------
+
+
+def face_frame(
+    points: NDArray[np.float32],
+) -> tuple[NDArray[np.float32], NDArray[np.float64]]:
+    """Keep the reference for older extensions and custom batch sizes."""
+    import numpy as np
+
+    frame = getattr(kernels(), "face_frame", None)
+    if (
+        frame is None
+        or points.dtype != np.float32
+        or not points.flags.c_contiguous
+        or not 1 <= len(points) <= 64_000
+    ):
+        return face_frame_reference(points)
+    normals, cosines = frame(points)
+    return (
+        np.frombuffer(normals, dtype=np.float32).reshape(len(points), 3),
+        np.frombuffer(cosines, dtype=np.float64).reshape(len(points), 3),
+    )
 
 
 def paint_floor_grid(

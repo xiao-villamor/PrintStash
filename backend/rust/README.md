@@ -14,6 +14,7 @@ prototypes separate from the application.
 | --- | --- |
 | `AsciiStlReader` | ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
 | `facet_topology` | Weld independent corners for measurement, check edge pairing and winding, and find the first face per component |
+| `face_frame` | Studio unit normals and angle cosines for a bounded batch of float32 triangles, with float64 intermediate arithmetic |
 | `SurfaceIndex` | Stable median splits and bounded closest-point queries over a snapshot of the cleaned triangles |
 | `floor_grid_candidates` | Per-pixel studio floor-grid pass; `hypot`/`pow` stay in NumPy on the compact candidates |
 | `cover_spans` | Candidate spans of a face block inside its clipped bounds |

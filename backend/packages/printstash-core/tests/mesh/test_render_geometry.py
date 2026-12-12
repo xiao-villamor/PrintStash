@@ -11,6 +11,8 @@ import pytest
 
 from printstash_core.mesh.render_geometry import (
     _crease_normals,
+    face_frame_reference,
+    normal_kernels,
     prepare_mesh,
     prepare_mesh_render,
     prepare_scene,
@@ -290,6 +292,30 @@ class TestDeferredNormalHelpers:
 
 
 class TestPrepareNormals:
+    def test_scopes_face_batches_to_one_render(self, source_mesh):
+        batches = []
+
+        class Capture:
+            def face_frame(self, points):
+                batches.append(points)
+                return face_frame_reference(points)
+
+        with (
+            pytest.raises(RuntimeError, match="interrupted"),
+            normal_kernels(Capture()),
+        ):
+            captured = prepare_mesh_render(source_mesh, face_chunk_size=1)
+            raise RuntimeError("interrupted")
+
+        reference = prepare_mesh_render(source_mesh)
+
+        assert captured is not None and reference is not None
+        assert [len(block) for block in batches] == [1, 1, 1, 1]
+        np.testing.assert_array_equal(
+            np.concatenate(batches), reference.vertices[source_mesh.faces]
+        )
+        assert captured.corner_normals.tobytes() == reference.corner_normals.tobytes()
+
     @pytest.mark.parametrize("chunk_size", [1, 2, 8])
     def test_preserves_corner_normal_bits_across_creases(self, chunk_size):
         vertices = np.array([[0, 0, 0], [4, 0, 0], [1, 3, 0], [1, 3, 0.7], [1, 3, 2.1]])

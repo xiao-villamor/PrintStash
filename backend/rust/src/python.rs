@@ -7,7 +7,7 @@ use pyo3::{
     types::PyBytes,
 };
 
-use crate::{cover_normals, cover_spans, floor_grid, topology};
+use crate::{cover_normals, cover_spans, faces, floor_grid, topology};
 
 /// Python adapters refuse a module whose kernel contract differs from theirs.
 const ABI: u32 = 2;
@@ -827,6 +827,26 @@ mod proximity {
     }
 }
 
+/// One bounded batch of already gathered studio triangles. Never read a
+/// Python-owned buffer without the GIL, or trust indices from a mesh here.
+#[pyfunction]
+fn face_frame<'py>(
+    py: Python<'py>,
+    triangles: PyBuffer<f32>,
+) -> PyResult<[Bound<'py, PyBytes>; 2]> {
+    if !triangles.is_c_contiguous() || !matches!(triangles.shape(), [1..=64_000, 3, 3]) {
+        return Err(PyValueError::new_err("invalid_face_batch"));
+    }
+    let mut owned = vec![[[0.0; 3]; 3]; triangles.shape()[0]];
+    triangles.copy_to_slice(py, owned.as_flattened_mut().as_flattened_mut())?;
+    let (normals, cosines): (Vec<_>, Vec<_>) =
+        detached(py, move || owned.into_iter().map(faces::frame).unzip())?;
+    Ok([
+        PyBytes::new(py, bytes_of(&normals)),
+        PyBytes::new(py, bytes_of(&cosines)),
+    ])
+}
+
 /// The signed volume integral stays in NumPy. Return either an unavailable
 /// cause or the original vertex indices and first face per component it needs.
 #[pyfunction]
@@ -945,6 +965,7 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.py().get_type::<ProjectConversionError>(),
     )?;
     module.add_class::<AsciiStlReader>()?;
+    module.add_function(wrap_pyfunction!(face_frame, module)?)?;
     module.add_function(wrap_pyfunction!(facet_topology, module)?)?;
     module.add_class::<proximity::SurfaceIndex>()?;
     module.add_function(wrap_pyfunction!(cover_block_spans, module)?)?;

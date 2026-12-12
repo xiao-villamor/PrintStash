@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
@@ -308,6 +310,57 @@ def prepare_scene_render(
     return _prepare_normals(prepare_scene(scene), face_chunk_size)
 
 
+class NormalKernels(Protocol):
+    """Bit-exact replacements for studio normal preparation."""
+
+    def face_frame(
+        self, points: RenderPositions
+    ) -> tuple[RenderPositions, FloatArray]: ...
+
+
+_normal_kernels: ContextVar[NormalKernels | None] = ContextVar(
+    "normal_kernels", default=None
+)
+
+
+@contextmanager
+def normal_kernels(kernels: NormalKernels) -> Iterator[None]:
+    """Apply the supplied operations only within the current render."""
+    with _normal_kernels.set(kernels):
+        yield
+
+
+def face_frame_reference(
+    triangles: RenderPositions,
+) -> tuple[RenderPositions, FloatArray]:
+    """Return one unit normal and three corner angle cosines per triangle."""
+    import numpy as np
+
+    # Wide intermediates avoid overflow when normalizing cross products
+    # from finite float32 positions with a large coordinate range.
+    points = triangles.astype(np.float64)
+    # Write the rotated edges directly into their output buffer.
+    edges = np.empty_like(points)
+    np.subtract(points[:, 1], points[:, 0], out=edges[:, 0])
+    np.subtract(points[:, 2], points[:, 1], out=edges[:, 1])
+    np.subtract(points[:, 0], points[:, 2], out=edges[:, 2])
+    normals = np.cross(edges[:, 0], -edges[:, 2])
+    lengths = np.linalg.norm(normals, axis=1, keepdims=True)
+    normals /= np.where(lengths == 0, 1, lengths)
+    edge_lengths = np.linalg.norm(edges, axis=2, keepdims=True)
+    edges /= np.where(edge_lengths == 0, 1, edge_lengths)
+    cosines = np.empty((len(edges), 3), dtype=edges.dtype)
+    for corner, previous in enumerate((2, 0, 1)):
+        edge, adjacent = edges[:, corner], edges[:, previous]
+        # Keep the component sum in the same order as the reduction.
+        cosines[:, corner] = -(
+            edge[:, 0] * adjacent[:, 0]
+            + edge[:, 1] * adjacent[:, 1]
+            + edge[:, 2] * adjacent[:, 2]
+        )
+    return normals.astype(np.float32), cosines
+
+
 def weld_positions(geometry: PreparedRenderGeometry) -> IntArray:
     """Return canonical position identities without computing corner normals."""
     import numpy as np
@@ -354,34 +407,15 @@ def _prepare_normals(
         raise ValueError("invalid_render_welding")
     n_pos = int(pos_id.max()) + 1
 
+    kernels = _normal_kernels.get()
+    frame = face_frame_reference if kernels is None else kernels.face_frame
     face_normals = np.empty((geometry.face_count, 3), dtype=np.float32)
     corner_angles = np.empty((geometry.face_count, 3), dtype=np.float32)
     corner_positions = np.empty((geometry.face_count, 3), dtype=np.int32)
     start = 0
     for faces in geometry.face_chunks(face_chunk_size):
         end = start + len(faces)
-        # Wide intermediates avoid overflow when normalizing cross products
-        # from finite float32 positions with a large coordinate range.
-        points = verts[faces].astype(np.float64)
-        # Write the rotated edges directly into their output buffer.
-        edges = np.empty_like(points)
-        np.subtract(points[:, 1], points[:, 0], out=edges[:, 0])
-        np.subtract(points[:, 2], points[:, 1], out=edges[:, 1])
-        np.subtract(points[:, 0], points[:, 2], out=edges[:, 2])
-        normals = np.cross(edges[:, 0], -edges[:, 2])
-        lengths = np.linalg.norm(normals, axis=1, keepdims=True)
-        face_normals[start:end] = normals / np.where(lengths == 0, 1, lengths)
-        edge_lengths = np.linalg.norm(edges, axis=2, keepdims=True)
-        edges /= np.where(edge_lengths == 0, 1, edge_lengths)
-        cosines = np.empty((len(edges), 3), dtype=edges.dtype)
-        for corner, previous in enumerate((2, 0, 1)):
-            edge, adjacent = edges[:, corner], edges[:, previous]
-            # Keep the component sum in the same order as the reduction.
-            cosines[:, corner] = -(
-                edge[:, 0] * adjacent[:, 0]
-                + edge[:, 1] * adjacent[:, 1]
-                + edge[:, 2] * adjacent[:, 2]
-            )
+        face_normals[start:end], cosines = frame(verts[faces])
         corner_angles[start:end] = np.arccos(np.clip(cosines, -1, 1))
         corner_positions[start:end] = pos_id[faces]
         start = end

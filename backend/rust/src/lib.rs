@@ -8,6 +8,7 @@
 pub mod ascii;
 pub mod cover_normals;
 pub mod cover_spans;
+pub mod faces;
 pub mod floor_grid;
 pub mod proximity;
 pub mod topology;
@@ -15,8 +16,6 @@ pub mod weld;
 
 #[cfg(feature = "prototypes")]
 pub mod cover_visibility;
-#[cfg(feature = "prototypes")]
-pub mod faces;
 #[cfg(feature = "prototypes")]
 pub mod indexed_stl;
 #[cfg(feature = "prototypes")]
