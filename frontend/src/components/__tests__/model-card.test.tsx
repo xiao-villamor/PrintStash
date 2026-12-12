@@ -16,6 +16,8 @@ import { useLocation } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { ModelCard } from "@/components/model-card";
+import { queryKeys } from "@/lib/query-client";
+import { CARD_METRIC_STORAGE_KEY } from "@/lib/card-metrics";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
 import { aModel, aRevision } from "@/test-support/factories";
 import type { ReactElement } from "react";
@@ -150,12 +152,41 @@ describe("ModelCard", () => {
     expect(requests().filter((request) => request.url.endsWith("/api/v1/models/1"))).toEqual([]);
   });
 
+  it("keeps mesh-only cards out of the Model detail cache", () => {
+    const { client } = renderCard({ gcode_file_count: 0 });
+    expect(screen.getByText("No G-code yet")).toBeInTheDocument();
+    expect(client.getQueryState(queryKeys.model(model.id))).toBeUndefined();
+  });
+
+  it("updates visible print metrics after a storage event", () => {
+    renderCard({ print_summary: printSummary() });
+    expect(screen.getByText("30 g")).toBeVisible();
+    const key = CARD_METRIC_STORAGE_KEY;
+    localStorage.setItem(key, JSON.stringify(["material", "slicer", "file_count"]));
+    act(() => window.dispatchEvent(new StorageEvent("storage", { key })));
+    expect(screen.getByText("PrusaSlicer")).toBeVisible();
+    expect(screen.queryByText("30 g")).toBeNull();
+  });
+
   it("reads the detail of a Model that has G-code, for its revisions", async () => {
     const { requests } = renderCard({ gcode_file_count: 1 });
 
     await waitFor(() =>
       expect(requests().some((request) => request.url.endsWith("/api/v1/models/1"))).toBe(true),
     );
+  });
+
+  it("returns focus to the original card link after its first keyboard menu", async () => {
+    const user = userEvent.setup();
+    renderCard({ gcode_file_count: 0 });
+    const opener = screen.getByRole("link", { name: model.name });
+    opener.focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    const item = await screen.findByRole("menuitem", { name: "Open page" });
+    await waitFor(() => expect(item).toHaveFocus());
+    await user.keyboard("{Escape}");
+    expect(opener).toHaveFocus();
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   });
 
   it("does not convert on hover", async () => {

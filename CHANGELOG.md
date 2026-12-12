@@ -23,6 +23,12 @@
 - Multipart Model details are beside the parts list when the editor has room, and long part lists stay within the editor's scroll area. ([#784](https://github.com/xiao-villamor/PrintStash/issues/784))
 - Tag suggestions include Multipart Models in their counts, and searching for a Multipart Model's tag finds the set. ([#783](https://github.com/xiao-villamor/PrintStash/issues/783))
 
+### Performance
+
+- Large Library grids keep Model cards and thumbnails in place when the sidebar changes the column count. Scrolling and selecting more Models update fewer cards, and each card loads its menu on first use. Upload loads when you point to it, focus it or open it.
+- A collapsed sidebar loads the collection tree when you first open it. Settings loads library totals only on Overview.
+- Printer pages keep form fields and job history stable during temperature updates. Configuration and diagnostics load when you open their tabs.
+
 ## 0.17.1
 
 ### Added

@@ -21,6 +21,7 @@ import { useUiLocale } from "@/lib/i18n";
 
 import {
   lazy,
+  memo,
   Suspense,
   useCallback,
   useEffect,
@@ -49,6 +50,8 @@ import {
   setPrinterTemperature,
 } from "@/lib/api";
 import {
+  FLEET_LIVE_REFRESH_MS,
+  PRINTER_JOBS_STALE_MS,
   printerKeys,
   usePrinterResources,
   usePrinterFileMutation,
@@ -238,6 +241,27 @@ function mergeSnapshot(previous: PrinterSnapshot, patch: PrinterSnapshot): Print
   return out;
 }
 
+type PrintStats = NonNullable<PrinterSnapshot["print_stats"]> & ProviderJsonObject;
+
+// Match the provider identity fields used by the hub. A repeated filename
+// can still be a new attempt, including providers with only an elapsed clock.
+function printChanged(previous: PrintStats, current: PrintStats) {
+  return (
+    [
+      "state",
+      "filename",
+      "run_id",
+      "run_started_at",
+      "external_task_id",
+      "external_subtask_id",
+      "external_project_id",
+    ].some((key) => previous[key] !== current[key]) ||
+    (previous.print_duration != null &&
+      current.print_duration != null &&
+      current.print_duration < previous.print_duration)
+  );
+}
+
 export function PrinterDetailPage({
   printerId,
   initialPrinter,
@@ -265,7 +289,13 @@ function PrinterDetailView({
 }) {
   useUiLocale();
   const auth = useRequireAuth();
-  const resources = usePrinterResources(printerId, initialPrinter);
+  const searchParams = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const resources = usePrinterResources(
+    printerId,
+    initialPrinter,
+    requestedTab === "config" || requestedTab === "diagnostics" ? requestedTab : null,
+  );
   const fileMutation = usePrinterFileMutation();
   const { refresh, refreshAll } = resources;
   const {
@@ -293,7 +323,6 @@ function PrinterDetailView({
   const commandPending = useRef<symbol | null>(null);
   const emergencyStopPending = useRef<symbol | null>(null);
   const [emergencyStopBusy, setEmergencyStopBusy] = useState(false);
-  const searchParams = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
   const cameraQuery = useCameraCatalog(printerId, auth.isAuthenticated);
@@ -303,15 +332,8 @@ function PrinterDetailView({
   const [cameraSettingsOpen, setCameraSettingsOpen] = useState(
     () => searchParams.get("settings") === "cameras",
   );
-  const activeTab = allowedPrinterTab(
-    searchParams.get("tab"),
-    printer,
-    canViewCameras,
-    canManageCameras,
-  );
-  const [settingsVisited, setSettingsVisited] = useState(
-    () => searchParams.get("tab") === "settings",
-  );
+  const activeTab = allowedPrinterTab(requestedTab, printer, canViewCameras, canManageCameras);
+  const [settingsVisited, setSettingsVisited] = useState(() => requestedTab === "settings");
 
   const reportsMaterials =
     printer?.provider === "bambu_lan" || Boolean(printer?.capabilities.can_report_material_state);
@@ -322,19 +344,27 @@ function PrinterDetailView({
       (printer.provider === "moonraker" || reportsMaterials),
   );
 
-  function tabUrl(tab: PrinterTab) {
-    const next = new URLSearchParams(searchParams);
-    if (tab === "status") next.delete("tab");
-    else next.set("tab", tab);
-    const query = next.toString();
-    return query ? `${pathname}?${query}` : pathname;
-  }
+  const tabUrl = useCallback(
+    (tab: PrinterTab) => {
+      const next = new URLSearchParams(searchParams);
+      if (tab === "status") next.delete("tab");
+      else next.set("tab", tab);
+      const query = next.toString();
+      return query ? `${pathname}?${query}` : pathname;
+    },
+    [pathname, searchParams],
+  );
 
-  function setActiveTab(tab: PrinterTab) {
-    if (tab === activeTab) return;
-    if (tab === "settings") setSettingsVisited(true);
-    router.push(tabUrl(tab), { resetScroll: false });
-  }
+  const setActiveTab = useCallback(
+    (tab: PrinterTab) => {
+      if (tab === activeTab) return;
+      if (tab === "settings") setSettingsVisited(true);
+      router.push(tabUrl(tab), { resetScroll: false });
+    },
+    [activeTab, router, tabUrl],
+  );
+  const showDiagnostics = useCallback(() => setActiveTab("diagnostics"), [setActiveTab]);
+  const showMaintenance = useCallback(() => setActiveTab("maintenance"), [setActiveTab]);
 
   const [startTarget, setStartTarget] = useState<PrinterFileRead | null>(null);
   const targetPlates = useQuery(gcodePlatesOptions(startTarget?.file_id ?? null));
@@ -365,6 +395,8 @@ function PrinterDetailView({
     let controller: AbortController | null = null;
     let reconnect: ReturnType<typeof setTimeout> | null = null;
     let opened = false;
+    let latest: PrinterSnapshot = {};
+    let lastJobRead = 0;
 
     function retire() {
       generation += 1;
@@ -388,7 +420,8 @@ function PrinterDetailView({
 
     function disconnect(state: "waiting" | "offline") {
       telemetryConnection.current += 1;
-      setSnapshot({});
+      latest = {};
+      setSnapshot(latest);
       setTelemetry(state);
     }
 
@@ -439,13 +472,25 @@ function PrinterDetailView({
             const connection = telemetryConnection.current;
             const at = Date.now();
             setTelemetry("live");
-            setSnapshot((previous) =>
-              msg.type === "snapshot" ? data : mergeSnapshot(previous, data),
-            );
+            const previous = latest.print_stats;
+            latest = msg.type === "snapshot" ? data : mergeSnapshot(latest, data);
+            setSnapshot(latest);
             setHeaterHistory((history) =>
               observeHeaters(history, data, at, connection, msg.type === "snapshot"),
             );
-            if (data.print_stats?.state) void loadJobs();
+            // Some providers repeat the whole print state on every heater
+            // tick. Reconcile transitions immediately, but bound unchanged
+            // reports by the fleet cadence or idle history freshness.
+            const stats = latest.print_stats;
+            if (data.print_stats && stats?.state) {
+              const interval = activePrintState(stats.state)
+                ? FLEET_LIVE_REFRESH_MS
+                : PRINTER_JOBS_STALE_MS;
+              if (!previous || printChanged(previous, stats) || at - lastJobRead >= interval) {
+                lastJobRead = at;
+                void loadJobs();
+              }
+            }
           } catch {
             /* Ignore malformed frames. */
           }
@@ -1350,12 +1395,12 @@ function PrinterDetailView({
 
           {(settingsVisited || activeTab === "settings") && printer.access.can_admin && (
             <div hidden={activeTab !== "settings"}>
-              <PrinterSettings
+              <RetainedPrinterSettings
                 printer={printer}
                 canEdit={printer.access.can_admin}
                 key={printer.id}
-                onDiagnostics={() => setActiveTab("diagnostics")}
-                onMaintenance={() => setActiveTab("maintenance")}
+                onDiagnostics={showDiagnostics}
+                onMaintenance={showMaintenance}
               />
             </div>
           )}
@@ -1380,7 +1425,7 @@ function PrinterDetailView({
           {activeTab === "jobs" && (
             <div className="space-y-4">
               <PrintInsights printerId={printerId} />
-              <PrinterJobHistory printer={printer} jobs={jobs} files={printerFiles} />
+              <StableJobHistory printer={printer} jobs={jobs} files={printerFiles} />
             </div>
           )}
 
@@ -1414,6 +1459,11 @@ function PrinterDetailView({
     </Localized>
   );
 }
+
+// Neither the retained settings draft nor the history table consumes
+// live sensor frames. Both still subscribe to their own data and locale.
+const RetainedPrinterSettings = memo(PrinterSettings);
+const StableJobHistory = memo(PrinterJobHistory);
 
 async function copyProviderJson(data: ProviderJsonObject | PrinterDiagnostics) {
   try {

@@ -184,19 +184,21 @@ test.describe("Loaded Library surfaces", () => {
           const card = main
             .querySelector(`[data-library-key="${CSS.escape(key)}"]`)
             ?.getBoundingClientRect();
-          const rows = Array.from(main.querySelectorAll(".library-virtual-row"), (row) =>
-            row.getBoundingClientRect(),
+          const rows = Array.from(
+            main.querySelectorAll(".library-virtual-row > [data-index]"),
+            (row) => row.getBoundingClientRect(),
           );
           return {
             anchorVisible: !!card && card.bottom > viewport.top && card.top < viewport.bottom,
             fitsWidth: main.scrollWidth <= main.clientWidth,
+            measuredRows: rows.length > 1 && rows.every((row) => row.height > 0),
             rowsOverlap: rows.some(
               (row, index) => index > 0 && row.top < rows[index - 1]!.bottom - 1,
             ),
           };
         }, anchor),
       )
-      .toEqual({ anchorVisible: true, fitsWidth: true, rowsOverlap: false });
+      .toEqual({ anchorVisible: true, fitsWidth: true, measuredRows: true, rowsOverlap: false });
   });
 
   test("keeps focus when 60 native entries grow into 80 virtual entries", async ({ page }) => {

@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useState } from "react";
-import { useLibraryStartup } from "@/lib/library-startup-context";
+import { use, useCallback, useState } from "react";
+import { LibraryStartupContext } from "@/lib/library-startup-context";
 import { useAuthenticatedAssetUrl } from "@/lib/use-authenticated-asset-url";
 
 type AdmissionGroup = {
@@ -72,19 +72,20 @@ function admitNearViewport(node: Element, admit: () => void, rootMargin: string)
  * `watch: false` observes nothing, so a consumer with nothing to load never
  * renders again for its admission. */
 export function useViewportAdmission(watch = true) {
-  const { complete } = useLibraryStartup();
-  // After startup, admit a screen ahead so a scrolled-to card's image has
-  // already arrived; during startup the first viewport keeps every slot.
-  const margin = complete ? "100% 0px" : "0px";
   const [admitted, setAdmitted] = useState(false);
+  const waiting = watch && !admitted;
+  // Only waiting previews need startup updates. Reading the context with
+  // use() here lets idle and already visible cards skip each readiness change.
+  const ahead = waiting && use(LibraryStartupContext).complete;
+  const margin = ahead ? "100% 0px" : "0px";
   // Attach during commit: storing the node in state required another render
   // before intersection observation could even begin.
   const ref = useCallback(
     (node: HTMLElement | null) => {
-      if (!node || admitted || !watch) return;
+      if (!node || !waiting) return;
       return admitNearViewport(node, () => setAdmitted(true), margin);
     },
-    [admitted, margin, watch],
+    [waiting, margin],
   );
   return { ref, admitted };
 }

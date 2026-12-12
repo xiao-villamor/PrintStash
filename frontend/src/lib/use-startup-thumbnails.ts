@@ -25,43 +25,48 @@ export function useStartupThumbnails(
       cancelAnimationFrame(frame);
     };
     const check = () => {
-      cancelAnimationFrame(frame);
+      if (frame) return;
       frame = requestAnimationFrame(() => {
-        const thumbnails = [...element.querySelectorAll("[data-library-thumbnail]")];
-        const inViewport = (thumbnail: Element) => {
-          const bounds = thumbnail.getBoundingClientRect();
-          return (
-            bounds.width > 0 &&
+        frame = 0;
+        const visibleTop = (node: Element) => {
+          const bounds = node.getBoundingClientRect();
+          return bounds.width > 0 &&
             bounds.height > 0 &&
             bounds.top < innerHeight &&
             bounds.bottom > 0 &&
             bounds.left < innerWidth &&
             bounds.right > 0
-          );
+            ? bounds.top
+            : null;
         };
-        // Mosaic metadata and revision details share the browser's connection
-        // pool with thumbnails. Release them after the first visible Model row
-        // settles, independently of lower rows and the mosaics themselves.
-        const cards = [
-          ...element.querySelectorAll(
+        const inViewport = (node: Element) => visibleTop(node) !== null;
+        // Hold secondary reads behind the first visible Model row. Measure
+        // each card once and retire the row check as soon as it settles.
+        if (!primarySettled) {
+          const cards = element.querySelectorAll(
             '[data-library-key^="/models/"], [data-library-key^="/multipart-models/"]',
-          ),
-        ].filter(inViewport);
-        const top = Math.min(...cards.map((card) => card.getBoundingClientRect().top));
-        const row = cards.filter((card) => Math.abs(card.getBoundingClientRect().top - top) < 1);
-        if (
-          row.every((card) => {
-            const thumbnail = card.querySelector("[data-library-thumbnail]");
-            const status = thumbnail?.getAttribute("data-library-thumbnail");
-            // A missing/failed derivative must not strand the remaining reads.
-            if (status === "missing" || status === "failed") return true;
-            const image = thumbnail?.querySelector("img");
-            return status === "ready" && image?.complete && image.naturalWidth > 0;
-          })
-        ) {
-          settle("primary-media", "ready");
-          primarySettled = true;
+          );
+          const visibleCards = [...cards].flatMap((card) => {
+            const top = visibleTop(card);
+            return top === null ? [] : [{ card, top }];
+          });
+          const first = Math.min(...visibleCards.map(({ top }) => top));
+          if (
+            visibleCards.every(({ card, top }) => {
+              if (top - first >= 1) return true;
+              const thumbnail = card.querySelector("[data-library-thumbnail]");
+              const status = thumbnail?.getAttribute("data-library-thumbnail");
+              // A missing/failed derivative must not strand the remaining reads.
+              if (status === "missing" || status === "failed") return true;
+              const image = thumbnail?.querySelector("img");
+              return status === "ready" && image?.complete && image.naturalWidth > 0;
+            })
+          ) {
+            settle("primary-media", "ready");
+            primarySettled = true;
+          }
         }
+        const thumbnails = [...element.querySelectorAll("[data-library-thumbnail]")];
         if (hasMedia && thumbnails.length === 0) return;
         // Collection images do not exist until their bounded preview read resolves.
         // Keep secondary requests behind that read as well as the image bytes.

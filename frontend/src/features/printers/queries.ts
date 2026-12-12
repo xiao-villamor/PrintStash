@@ -186,11 +186,13 @@ export function printerDetailOptions(id: number | null) {
     staleTime: 30_000,
   });
 }
+export const PRINTER_JOBS_STALE_MS = 30_000;
+
 export function printerJobsOptions(id: number) {
   return queryOptions({
     queryKey: printerKeys.jobs(id),
     queryFn: ({ signal }) => listPrinterJobs(id, 50, { signal }),
-    staleTime: 30_000,
+    staleTime: PRINTER_JOBS_STALE_MS,
   });
 }
 export function printerFilesOptions(id: number) {
@@ -216,7 +218,11 @@ export function printerConfigOptions(id: number) {
 }
 
 /** HTTP state is shared; route snapshots seed only the incarnation that received them. */
-export function usePrinterResources(id: number, initialPrinter?: PrinterRead) {
+export function usePrinterResources(
+  id: number,
+  initialPrinter: PrinterRead | undefined,
+  inspection: "config" | "diagnostics" | null,
+) {
   const session = useSyncExternalStore(onAuthChange, getSessionVersion, getSessionVersion);
   const [initialSession] = useState(session);
   const enabled = isLoggedIn();
@@ -236,9 +242,15 @@ export function usePrinterResources(id: number, initialPrinter?: PrinterRead) {
   const jobs = useQuery({ ...printerJobsOptions(id), enabled: allowed });
   const files = useQuery({ ...printerFilesOptions(id), enabled: allowed });
   const canAdmin = allowed && Boolean(printer?.access.can_admin);
-  const diagnostics = useQuery({ ...printerDiagnosticsOptions(id), enabled: canAdmin });
+  const diagnostics = useQuery({
+    ...printerDiagnosticsOptions(id),
+    enabled: canAdmin && inspection === "diagnostics",
+  });
   const canConfigure = canAdmin && printer?.provider === "moonraker";
-  const config = useQuery({ ...printerConfigOptions(id), enabled: canConfigure });
+  const config = useQuery({
+    ...printerConfigOptions(id),
+    enabled: canConfigure && inspection === "config",
+  });
   const refresh = useCallback(
     async (queryKey: readonly unknown[]) => {
       await client.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false });

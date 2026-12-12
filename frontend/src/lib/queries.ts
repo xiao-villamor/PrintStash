@@ -336,11 +336,12 @@ export function useFilamentProfiles() {
   return useQuery(filamentProfilesOptions(api.listFilamentProfiles));
 }
 
-export function useVaultStats() {
+export function useVaultStats(enabled = true) {
   const api = useQueryApi();
   return useQuery<VaultStatsRead>({
     queryKey: queryKeys.vaultStats,
     queryFn: () => api.getVaultStats({}),
+    enabled,
   });
 }
 

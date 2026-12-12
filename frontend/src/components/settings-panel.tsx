@@ -619,8 +619,9 @@ export function SettingsPanel() {
     ...settingsComputeOptions(),
     enabled: !!user?.is_superuser && activeSection === "gpu",
   });
-  const healthRead = useQuery({ ...settingsHealthOptions(), enabled: !!user?.is_superuser });
-  const releaseRead = useQuery({ ...settingsReleaseOptions(), enabled: !!user?.is_superuser });
+  const showHealth = !!user?.is_superuser && !trashPage;
+  const healthRead = useQuery({ ...settingsHealthOptions(), enabled: showHealth });
+  const releaseRead = useQuery({ ...settingsReleaseOptions(), enabled: showHealth });
   const health =
     user?.is_superuser && !(healthRead.isError && accessDenied(healthRead.error))
       ? (healthRead.data ?? null)
@@ -632,7 +633,7 @@ export function SettingsPanel() {
   const releaseChecking = releaseRead.isFetching;
   // Vault totals refresh automatically when models change (model writes
   // invalidate queryKeys.vaultStats), so no manual refetch on this screen.
-  const stats = useVaultStats().data ?? null;
+  const stats = useVaultStats(activeSection === "overview").data ?? null;
   const [exporting, setExporting] = useState<"json" | "csv" | null>(null);
   const [archiveBusy, setArchiveBusy] = useState<"export" | "import" | null>(null);
   const apiKeysQuery = useQuery({
@@ -3010,14 +3011,14 @@ export function SettingsPanel() {
                 </div>
               )}
 
-            {activeSection !== "trash" && user?.is_superuser && healthRead.isError && (
+            {showHealth && healthRead.isError && (
               <ErrorState
                 message={uiText("settings.healthLoadFailed")}
                 retryLabel={uiText("Retry health check")}
                 onRetry={() => void healthRead.refetch()}
               />
             )}
-            {activeSection !== "trash" && user?.is_superuser && releaseRead.isError && (
+            {showHealth && releaseRead.isError && (
               <ErrorState
                 message={uiText("settings.releaseLoadFailed")}
                 retryLabel={uiText("Retry update check")}
