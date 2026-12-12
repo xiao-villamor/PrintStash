@@ -176,7 +176,7 @@ describe("ModelCard", () => {
     );
   });
 
-  it("keeps the card mounted and returns focus after its first keyboard menu", async () => {
+  it("returns focus to the original card link after its first keyboard menu", async () => {
     const user = userEvent.setup();
     renderCard({ gcode_file_count: 0 });
     const opener = screen.getByRole("link", { name: model.name });
