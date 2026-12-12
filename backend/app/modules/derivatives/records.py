@@ -371,8 +371,9 @@ def claim_running(
     """Require current input authority and the exact RUNNING derivative token."""
     file = require_context(session, attempt)
     with session.no_autoflush:
-        changed = affected(
-            session,
+        # Return the row protected by the conditional write, including any
+        # changes since it was loaded in this session's identity map.
+        row = session.execute(
             update(ArtifactDerivative)
             .where(
                 col(ArtifactDerivative.file_id) == attempt.file_id,
@@ -382,19 +383,11 @@ def claim_running(
                 col(ArtifactDerivative.attempt_token) == attempt.token,
             )
             .values(attempt_token=attempt.token)
-            .execution_options(synchronize_session=False),
-        )
-        if changed != 1:
+            .returning(ArtifactDerivative)
+            .execution_options(synchronize_session=False, populate_existing=True)
+        ).scalar_one_or_none()
+        if row is None:
             raise AttemptSuperseded()
-        row = session.exec(
-            select(ArtifactDerivative)
-            .where(
-                ArtifactDerivative.file_id == attempt.file_id,
-                ArtifactDerivative.kind == attempt.kind,
-                ArtifactDerivative.recipe_version == attempt.recipe,
-            )
-            .execution_options(populate_existing=True)
-        ).one()
     return file, row
 
 
