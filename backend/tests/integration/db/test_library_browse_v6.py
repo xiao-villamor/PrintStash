@@ -73,9 +73,20 @@ class TestTelemetry:
             "progress=0.5, external_current_layer=12, external_total_layers=80",
             "filament_used_mm=120.5, filament_used_g=3.1, energy_kwh=0.2",
             "dispatch_attempts=2, dispatch_claimed_at=CURRENT_TIMESTAMP",
+            "start_requested_at=CURRENT_TIMESTAMP",
+            "start_confirmed_at=CURRENT_TIMESTAMP",
+            "spool_selection_target='spoolman-target-e0123456789abcdef0123456789abcdef-v1'",
             "updated_at=CURRENT_TIMESTAMP",
         ],
-        ids=["progress", "running-material", "dispatch", "bookkeeping"],
+        ids=[
+            "progress",
+            "running-material",
+            "dispatch",
+            "start-request",
+            "start-confirmation",
+            "spool-selection",
+            "bookkeeping",
+        ],
     )
     def test_print_progress_advances_nothing(
         self, db_session: Session, job, assignment: str
