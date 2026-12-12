@@ -296,6 +296,9 @@ class TestPrepareNormals:
         batches = []
 
         class Capture:
+            def weld_ids(self, vertices, step):
+                return None
+
             def face_frame(self, points):
                 batches.append(points)
                 return face_frame_reference(points)

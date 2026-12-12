@@ -7,7 +7,7 @@ use pyo3::{
     types::PyBytes,
 };
 
-use crate::{cover_normals, cover_spans, faces, floor_grid, topology};
+use crate::{cover_normals, cover_spans, faces, floor_grid, topology, weld};
 
 /// Python adapters refuse a module whose kernel contract differs from theirs.
 const ABI: u32 = 2;
@@ -827,6 +827,26 @@ mod proximity {
     }
 }
 
+/// At most three independent positions per admitted studio triangle.
+#[pyfunction]
+fn weld_ids<'py>(
+    py: Python<'py>,
+    vertices: PyBuffer<f32>,
+    step: f32,
+) -> PyResult<Option<Bound<'py, PyBytes>>> {
+    if !vertices.is_c_contiguous()
+        || !matches!(vertices.shape(), [1..=6_000_000, 3])
+        || !step.is_finite()
+        || step <= 0.0
+    {
+        return Err(PyValueError::new_err("invalid_weld_input"));
+    }
+    let mut points = vec![[0.0; 3]; vertices.shape()[0]];
+    vertices.copy_to_slice(py, points.as_flattened_mut())?;
+    let ids = detached(py, move || weld::render_ids(points, step))?;
+    Ok(ids.map(|values| PyBytes::new(py, bytes_of(&values))))
+}
+
 /// One bounded batch of already gathered studio triangles. Never read a
 /// Python-owned buffer without the GIL, or trust indices from a mesh here.
 #[pyfunction]
@@ -966,6 +986,7 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     module.add_class::<AsciiStlReader>()?;
     module.add_function(wrap_pyfunction!(face_frame, module)?)?;
+    module.add_function(wrap_pyfunction!(weld_ids, module)?)?;
     module.add_function(wrap_pyfunction!(facet_topology, module)?)?;
     module.add_class::<proximity::SurfaceIndex>()?;
     module.add_function(wrap_pyfunction!(cover_block_spans, module)?)?;

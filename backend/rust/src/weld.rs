@@ -1,4 +1,5 @@
-//! Preserve the first source vertex for each quantized key.
+//! Measurement retains the first source vertex. Studio normals use sorted
+//! position IDs on a separate, extent-relative grid.
 use std::collections::HashMap;
 #[cfg(feature = "prototypes")]
 use std::slice;
@@ -38,6 +39,36 @@ pub(crate) fn weld_into(
     true
 }
 
+/// Match the lexicographic ranks produced by NumPy's sorted unique keys.
+/// A centered mesh normally spans about 100,000 steps. The fixed-width
+/// encoding preserves order across axes without a min/max pass or a second
+/// coordinate array. Leave coordinates outside this domain to the reference.
+pub fn render_ids(points: Vec<[f32; 3]>, step: f32) -> Option<Vec<i64>> {
+    const BIAS: i32 = 1 << 20;
+    let mut keys = Vec::with_capacity(points.len());
+    for (index, point) in points.into_iter().enumerate() {
+        let mut key = 0u64;
+        for value in point {
+            let cell = (value / step).round_ties_even();
+            if !(-(BIAS as f32)..BIAS as f32).contains(&cell) {
+                return None;
+            }
+            key = (key << 21) | (cell as i32 + BIAS) as u64;
+        }
+        keys.push((key, index));
+    }
+
+    // The points snapshot has been released before allocating the inverse.
+    keys.sort_unstable_by_key(|&(key, _)| key);
+    let mut ids = vec![0; keys.len()];
+    for (id, group) in keys.chunk_by(|a, b| a.0 == b.0).enumerate() {
+        for &(_, index) in group {
+            ids[index] = id as i64;
+        }
+    }
+    Some(ids)
+}
+
 #[cfg(feature = "prototypes")]
 /// # Safety
 /// Input points are finite (validated by the production geometry owner). The
@@ -61,4 +92,28 @@ pub unsafe extern "C" fn stl_weld(
     });
     debug_assert!(complete);
     next
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scatters_sorted_ranks_back_to_source_order() {
+        let points = vec![
+            [0.0, 0.0, 2.0],
+            [0.0, -1.0, 3.0],
+            [0.0, 0.0, 1.5],
+            [-1.0, 3.0, 2.0],
+            [0.0, 0.0, -1.0],
+        ];
+        assert_eq!(render_ids(points, 1.0), Some(vec![3, 1, 3, 0, 2]));
+    }
+
+    #[test]
+    fn never_truncates_cells_outside_the_packed_grid() {
+        for x in [-1_048_577.0, 1_048_576.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(render_ids(vec![[0.0, x, 0.0]], 1.0), None);
+        }
+    }
 }

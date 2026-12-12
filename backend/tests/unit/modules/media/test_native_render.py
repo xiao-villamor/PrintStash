@@ -16,8 +16,10 @@ from printstash_core.mesh import rasterizer as core
 from printstash_core.mesh.floor_grid import paint_reference
 from printstash_core.mesh.preview_profile import ThumbnailSupersample
 from printstash_core.mesh.render_geometry import (
+    PreparedRenderGeometry,
     face_frame_reference,
     prepare_mesh_render,
+    weld_positions,
 )
 
 from app.core.config import _overlay
@@ -79,6 +81,33 @@ def _fake_extension(**attributes: object) -> ModuleType:
 
 
 class TestFallback:
+    @pytest.mark.parametrize(
+        "reason", ["missing", "strided", "unrepresentable", "infinite"]
+    )
+    def test_keeps_numpy_when_positions_cannot_be_packed(
+        self, reason, monkeypatch
+    ) -> None:
+        module = _fake_extension()
+        vertices = np.arange(30, dtype=np.float32).reshape(-1, 3)
+        if reason == "unrepresentable":
+            module.weld_ids = lambda *_: None
+        elif reason != "missing":
+            module.weld_ids = lambda *_: pytest.fail("unusable vertices")
+            if reason == "strided":
+                vertices = vertices[::-1]
+            else:
+                vertices *= np.float32(1e20)
+        monkeypatch.setattr(native_render, "kernels", lambda: module)
+        geometry = PreparedRenderGeometry(vertices, 0, lambda _: iter(()))
+
+        with np.errstate(over="ignore"):
+            expected = weld_positions(geometry)
+            with mesh_render._cpu_kernels(studio=True):
+                actual = weld_positions(geometry)
+
+        np.testing.assert_array_equal(actual, expected)
+        assert not actual.flags.writeable
+
     @pytest.mark.parametrize("reason", ["missing", "strided", "oversized"])
     def test_keeps_the_reference_for_unsupported_face_batches(
         self, reason, monkeypatch
@@ -245,6 +274,62 @@ class TestShaderRecognition:
 
 @pytest.mark.usefixtures("with_native_extension")
 class TestNativeKernels:
+    def test_studio_position_ids_match_the_sorted_numpy_groups(
+        self, monkeypatch
+    ) -> None:
+        module = native_render.kernels()
+        assert module is not None
+        original = module.weld_ids
+        sizes = []
+
+        def capture(vertices, step):
+            sizes.append(len(vertices))
+            return original(vertices, step)
+
+        monkeypatch.setattr(module, "weld_ids", capture)
+        vertices = (
+            np.random.default_rng(128).normal(size=(30_000, 3)).astype(np.float32)
+        )
+        vertices[1::3] = vertices[::3]
+        vertices[2::3] = vertices[::3] + 1e-5
+        geometry = PreparedRenderGeometry(vertices, 0, lambda _: iter(()))
+        reference = weld_positions(geometry)
+
+        with mesh_render._cpu_kernels(studio=True):
+            result = weld_positions(geometry)
+
+        assert sizes == [len(vertices)]
+        assert result.dtype == np.int64 and not result.flags.writeable
+        np.testing.assert_array_equal(result, reference)
+
+    def test_packs_even_ties_and_reports_unrepresentable_coordinates(self) -> None:
+        vertices = np.zeros((8, 3), np.float32)
+        vertices[:, 0] = [1.5, 0.5, -0.5, -1.5, -2.5, 2.5, -(2**20), 2**20 - 1]
+
+        result = native_render.weld_ids(vertices, 1.0)
+
+        np.testing.assert_array_equal(result, [3, 2, 2, 1, 1, 3, 0, 4])
+        vertices[-1, 0] += 1
+        assert native_render.weld_ids(vertices, 1.0) is None
+
+    @pytest.mark.parametrize(
+        ("shape", "step"),
+        [
+            ((0, 3), 1.0),
+            ((2, 4), 1.0),
+            ((6_000_001, 3), 1.0),
+            ((2, 3), 0.0),
+            ((2, 3), np.inf),
+            ((2, 3), np.nan),
+        ],
+    )
+    def test_rejects_invalid_weld_inputs(self, shape, step) -> None:
+        module = native_render.kernels()
+        assert module is not None
+
+        with pytest.raises(ValueError, match="invalid_weld_input"):
+            module.weld_ids(np.empty(shape, np.float32), step)
+
     def test_face_frames_match_numpy_bits(self) -> None:
         triangles = (
             np.random.default_rng(413).normal(size=(64_000, 3, 3)).astype(np.float32)

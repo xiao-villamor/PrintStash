@@ -313,6 +313,10 @@ def prepare_scene_render(
 class NormalKernels(Protocol):
     """Bit-exact replacements for studio normal preparation."""
 
+    def weld_ids(self, vertices: RenderPositions, step: float) -> IntArray | None:
+        """Return sorted position identities, or defer to the reference."""
+        ...
+
     def face_frame(
         self, points: RenderPositions
     ) -> tuple[RenderPositions, FloatArray]: ...
@@ -367,12 +371,24 @@ def weld_positions(geometry: PreparedRenderGeometry) -> IntArray:
 
     verts = geometry.vertices
     extent = float(np.linalg.norm(verts.max(axis=0) - verts.min(axis=0))) or 1.0
-    q = np.round(verts / (extent * 1e-5)).astype(np.int64)
+    step = extent * 1e-5
+    kernels = _normal_kernels.get()
+    pos_id = kernels.weld_ids(verts, step) if kernels is not None else None
+    if pos_id is None:
+        pos_id = _weld_ids_reference(verts, step)
+    pos_id.flags.writeable = False
+    return pos_id
+
+
+def _weld_ids_reference(verts: RenderPositions, step: float) -> IntArray:
+    import numpy as np
+
+    q = np.round(verts / step).astype(np.int64)
     q -= q.min(axis=0)
     span = q.max(axis=0) + 1
     key = (q[:, 0] * span[1] + q[:, 1]) * span[2] + q[:, 2]
+    del q  # Release the three coordinates before allocating the inverse.
     _, pos_id = np.unique(key, return_inverse=True)
-    pos_id.flags.writeable = False
     return pos_id
 
 
