@@ -49,7 +49,10 @@ def definitions() -> list[JobDefinition]:
     from app.modules.ingestion import jobs as ingest_jobs
     from app.modules.ingestion.artifact_uploads import handoff
     from app.modules.notifications import notifications
+    from app.modules.printing import attempt_backfill
     from app.modules.printing import jobs as printing_jobs
+    from app.modules.printing.energy import jobs as energy_jobs
+    from app.modules.printing.expenses import jobs as settlement_jobs
     from app.modules.sources import external_library
     from app.modules.storage import jobs as storage_jobs
     from app.modules.work import housekeeping
@@ -87,6 +90,9 @@ def definitions() -> list[JobDefinition]:
         *storage_jobs.definitions(),
         *notifications.definitions(),
         *printing_jobs.definitions(),
+        settlement_jobs.definition(),
+        *energy_jobs.definitions(),
+        attempt_backfill.definition(),
         *identity_jobs.definitions(),
     ]
 

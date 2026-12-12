@@ -1,7 +1,7 @@
 import type { GcodePlateMetadata } from "@/lib/api/plates";
 import { useGcodePlates } from "@/lib/queries/file-plates";
-import { useState, type FormEvent, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { FormField } from "@/components/ui/form-field";
@@ -15,17 +15,34 @@ import { formatDuration, formatGrams, formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import { usePrinters, useSpoolmanStatus, useSpools } from "@/lib/queries";
 import { filamentProfilesOptions, printerProfilesOptions } from "@/lib/queries/profiles";
-import { getSessionVersion } from "@/lib/session-transport";
+import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
+import { queryKeys } from "@/lib/query-client";
+import { previewArtifactBudget, writeArtifactBudget } from "@/lib/api/expense-catalog";
+import {
+  BudgetBreakdown,
+  CommandFeedback,
+  ExpenseSelectionEditor,
+  budgetScopes,
+  expenseDraft,
+  selectionsFor,
+  validExpenseDraft,
+  catalogText,
+  DecimalField,
+} from "@/features/printers/budget";
+import { useUiLocale } from "@/lib/i18n";
 import { expenseFields } from "@/lib/printer-expenses";
 import { toast } from "@/lib/toast";
 import type { FileRead, ModelPrintJobRead } from "@/types";
+import type { EditingBase } from "@/types/editing";
 import type {
+  ArtifactBudgetDraft,
+  ArtifactBudgetQuote,
+  ArtifactBudgetWrite,
   ArtifactCostingRead,
   CostedMaterial,
   PieceCosts,
   PricingRates,
   ProductionInputs,
-  ProductionEstimate,
 } from "@/types/production-costing";
 import { InspectorSection, SoftCard } from "./inspector-section";
 import { summarizePrintEstimate } from "./print-estimate";
@@ -145,6 +162,14 @@ function toEstimate(draft: Draft, rates: PricingRates): ProductionInputs | null 
   };
 }
 
+type LegacyComponent =
+  | "material"
+  | "electricity"
+  | "amortization"
+  | "maintenance"
+  | "extra"
+  | "reprints";
+
 const costComponents = [
   ["material", "Filament", "bg-chart-blue"],
   ["electricity", "Electricity", "bg-chart-cyan"],
@@ -152,17 +177,20 @@ const costComponents = [
   ["maintenance", "Maintenance", "bg-chart-amber"],
   ["extra", "Additional hourly costs", "bg-chart-rose"],
   ["reprints", "Expected reprints", "bg-muted-foreground"],
-] as const satisfies readonly [keyof PieceCosts, string, string][];
+] as const satisfies readonly [LegacyComponent, string, string][];
 
 function CostBreakdown({
   estimate,
   costs,
   preview = false,
 }: {
-  estimate: ProductionEstimate | null;
+  estimate: ArtifactCostingRead["estimate"];
   costs: PieceCosts | null;
   preview?: boolean;
 }) {
+  if (estimate && "budget_version" in estimate && costs?.budget) {
+    return <BudgetBreakdown estimate={estimate} amounts={costs.budget} preview={preview} />;
+  }
   const title = uiText(preview ? "Production cost preview" : "Production cost breakdown");
   if (!estimate || !costs) {
     return (
@@ -346,7 +374,7 @@ export function ProductionCosting({
         </div>
       )}
       <ArtifactEstimate
-        key={file.id}
+        key={`${modelId}:${file.id}:${getSessionVersion()}`}
         modelId={modelId}
         file={file}
         plate={plateEstimate?.fileId === file.id ? plateEstimate : undefined}
@@ -373,7 +401,33 @@ function ArtifactEstimate({
   canEdit: boolean;
   admin: boolean;
 }) {
-  const query = useQuery(productionCostOptions(modelId, file.id));
+  useUiLocale();
+  const options = productionCostOptions(modelId, file.id);
+  const query = useQuery(options);
+  const client = useQueryClient();
+  const budgetSave = useMutation({
+    retry: false,
+    mutationFn: async ({
+      draft,
+      base,
+      session,
+    }: {
+      draft: ArtifactBudgetWrite;
+      base: EditingBase;
+      session: number;
+    }) => {
+      await client.cancelQueries({ queryKey: options.queryKey, exact: true });
+      requireSessionVersion(session);
+      return writeArtifactBudget(modelId, file.id, draft, base);
+    },
+    onSuccess: async (receipt, { session }) => {
+      await client.cancelQueries({ queryKey: options.queryKey, exact: true });
+      requireSessionVersion(session);
+      client.setQueryData(options.queryKey, receipt);
+      void client.invalidateQueries({ queryKey: options.queryKey, exact: true });
+      void client.invalidateQueries({ queryKey: queryKeys.model(modelId), exact: true });
+    },
+  });
   const commands = useProductionCostCommands(modelId, file.id);
   // A sliced archive's whole-file metadata is not an estimate; its plates are.
   const plates = useGcodePlates(
@@ -395,34 +449,76 @@ function ArtifactEstimate({
   const [reviewRequired, setReviewRequired] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
-  async function persist(estimate: ProductionInputs | null, base: ArtifactCostingRead) {
+  const [reviewCandidate, setReviewCandidate] = useState<ArtifactCostingRead | null>(null);
+  const [quoteGeneration, setQuoteGeneration] = useState(0);
+  const [reviewedBase, setReviewedBase] = useState<ArtifactCostingRead | null>(null);
+  const saving = commands.save.isPending || budgetSave.isPending;
+
+  function requestReview() {
+    setQuoteGeneration((generation) => generation + 1);
+    setReviewCandidate(null);
+    setReviewRequired(true);
+  }
+
+  function acceptReview(current: ArtifactCostingRead) {
+    setReviewedBase(current);
+    setReviewCandidate(null);
     setMessage(null);
+    setReviewRequired(false);
+  }
+
+  function restartFromSaved() {
+    setReviewedBase(null);
+    setReviewCandidate(null);
+    setReviewRequired(false);
+    setMessage(null);
+    setFormVersion((version) => version + 1);
+  }
+
+  async function persist(
+    estimate: ProductionInputs | ArtifactBudgetWrite | null,
+    base: EditingBase,
+  ) {
+    setMessage(null);
+    const session = getSessionVersion();
     try {
-      await commands.save.mutateAsync({ estimate, base, session: getSessionVersion() });
+      if (estimate && "budget_version" in estimate) {
+        await budgetSave.mutateAsync({ draft: estimate, base, session });
+      } else {
+        await commands.save.mutateAsync({ estimate, base, session });
+      }
+      requireSessionVersion(session);
       setClearBase(null);
-      setFormVersion((version) => version + 1);
+      restartFromSaved();
       toast.success(
-        uiText(estimate ? "Production estimate saved." : "Production estimate cleared."),
+        uiText(
+          estimate && (!("budget_version" in estimate) || estimate.estimate)
+            ? "Production estimate saved."
+            : "Production estimate cleared.",
+        ),
       );
     } catch (error) {
+      if (session !== getSessionVersion()) return;
       const parsed = parseApiError(error);
       setClearBase(null);
-      setReviewRequired(
+      if (
         parsed.status === 412 ||
-          parsed.status === 428 ||
-          parsed.status === 0 ||
-          parsed.status >= 500,
+        parsed.status === 428 ||
+        parsed.status === 0 ||
+        parsed.status >= 500
+      ) {
+        requestReview();
+      }
+      setMessage(
+        parsed.code === "expense_item_unavailable"
+          ? catalogText("unavailable")
+          : userMessage(error),
       );
-      setMessage(userMessage(error));
     }
   }
 
-  if (query.isError)
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        {userMessage(query.error)}
-      </p>
-    );
+  if (query.isError && !query.data)
+    return <ErrorState message={userMessage(query.error)} onRetry={() => void query.refetch()} />;
   const row = query.data;
   if (!row) return <Skeleton className="h-40" />;
 
@@ -438,7 +534,11 @@ function ArtifactEstimate({
           jobs={jobs}
           admin={admin}
           blocked={reviewRequired}
-          commands={commands}
+          saving={saving}
+          reviewedBase={reviewedBase}
+          quoteGeneration={quoteGeneration}
+          onQuoteConflict={requestReview}
+          onRestart={restartFromSaved}
           messages={
             <>
               {message && (
@@ -453,27 +553,46 @@ function ArtifactEstimate({
                       "Review the current estimate before saving again. Your draft is preserved.",
                     )}
                   </p>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={query.isFetching}
-                    onClick={async () => {
-                      const current = await query.refetch();
-                      if (current.isSuccess) {
-                        setMessage(null);
-                        setReviewRequired(false);
-                      }
-                    }}
-                  >
-                    {uiText("Review current estimate")}
-                  </Button>
+                  {query.isRefetchError && (
+                    <p role="alert" className="text-destructive">
+                      {userMessage(query.error)}
+                    </p>
+                  )}
+                  {reviewCandidate ? (
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="button" variant="outline" size="sm" onClick={restartFromSaved}>
+                        {catalogText("discardDraft")}
+                      </Button>
+                      <Button type="button" size="sm" onClick={() => acceptReview(reviewCandidate)}>
+                        {catalogText("keepDraft")}
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={query.isFetching}
+                      onClick={async () => {
+                        const current = await query.refetch();
+                        if (current.isSuccess) {
+                          if (current.data.estimate && "budget_version" in current.data.estimate) {
+                            setReviewCandidate(current.data);
+                          } else {
+                            acceptReview(current.data);
+                          }
+                        }
+                      }}
+                    >
+                      {uiText("Review current estimate")}
+                    </Button>
+                  )}
                 </div>
               )}
             </>
           }
           onClear={row.estimate ? () => setClearBase(row) : undefined}
-          onSave={(estimate) => void persist(estimate, row)}
+          onSave={(estimate, base) => void persist(estimate, base)}
         />
       ) : (
         <CostBreakdown estimate={row.estimate} costs={row.costs} />
@@ -482,9 +601,17 @@ function ArtifactEstimate({
         open={canEdit && clearBase !== null}
         onClose={() => setClearBase(null)}
         onConfirm={() => {
-          if (clearBase) void persist(null, clearBase);
+          if (clearBase) {
+            const estimate = clearBase.estimate;
+            void persist(
+              estimate && "budget_version" in estimate
+                ? { budget_version: 2, estimate: null }
+                : null,
+              clearBase,
+            );
+          }
         }}
-        busy={commands.save.isPending}
+        busy={saving}
         title={uiText("Clear production estimate?")}
         description={uiText("This removes the saved costing inputs for this artifact.")}
         confirmLabel={uiText("Clear estimate")}
@@ -501,7 +628,11 @@ function EstimateForm({
   jobs,
   admin,
   blocked,
-  commands,
+  saving,
+  reviewedBase,
+  onQuoteConflict,
+  quoteGeneration,
+  onRestart,
   messages,
   onClear,
   onSave,
@@ -513,11 +644,34 @@ function EstimateForm({
   jobs: ModelPrintJobRead[];
   admin: boolean;
   blocked: boolean;
-  commands: ReturnType<typeof useProductionCostCommands>;
+  saving: boolean;
+  reviewedBase: ArtifactCostingRead | null;
+  onQuoteConflict: () => void;
+  quoteGeneration: number;
+  onRestart: () => void;
   messages: ReactNode;
   onClear?: () => void;
-  onSave: (estimate: ProductionInputs) => void;
+  onSave: (estimate: ProductionInputs | ArtifactBudgetWrite, base: EditingBase) => void;
 }) {
+  const [initialRow] = useState(row);
+  const initialBudget =
+    initialRow.estimate && "budget_version" in initialRow.estimate
+      ? initialRow.estimate.budget
+      : undefined;
+  const currentBudget = row.estimate !== null && "budget_version" in row.estimate;
+  const [expanded, setExpanded] = useState(!!initialBudget);
+  const useBudget = expanded || currentBudget;
+  const [extras, setExtras] = useState(() => expenseDraft(initialBudget?.lines));
+  const [commission, setCommission] = useState(initialBudget?.commission_rate ?? "0");
+  const [pricingEdits, setPricingEdits] = useState<{ margin?: string; tax?: string }>({});
+  const [quote, setQuote] = useState<{ identity: string; receipt: ArtifactBudgetQuote } | null>(
+    null,
+  );
+  const [quoteError, setQuoteError] = useState<Error | null>(null);
+  const [quoteMessage, setQuoteMessage] = useState<string | null>(null);
+  const [quoting, setQuoting] = useState(false);
+  const previewRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => previewRequest.current?.abort(), []);
   const [estimatePlate] = useState(() => (row.estimate ? undefined : plate));
   const [initialDraft] = useState(() => makeDraft(file, row, estimatePlate, fileEstimate));
   const [draft, setDraft] = useState(initialDraft);
@@ -528,7 +682,9 @@ function EstimateForm({
   const [rateOrigins, setRateOrigins] = useState<Record<number, { value: string; label: string }>>(
     {},
   );
-  const currency = row.estimate?.currency ?? row.currency;
+  const currency = initialRow.estimate?.currency ?? initialRow.currency;
+  const currencyChanged = currency !== (row.estimate?.currency ?? row.currency);
+  const editBase = reviewedBase ?? initialRow;
   const sameCurrency = currency === row.currency;
   const filamentProfilesQuery = useQuery(filamentProfilesOptions());
   const filamentProfiles = filamentProfilesQuery.data ?? [];
@@ -546,8 +702,11 @@ function EstimateForm({
     (job) => job.file_id === file.id && job.state === "completed" && job.actual_duration_s != null,
   );
   const duration = measured?.actual_duration_s;
-  const rates = row.estimate?.pricing ??
-    row.pricing_defaults ?? { margin_percent: 0, tax_percent: 0 };
+  const defaults = initialRow.estimate?.pricing ??
+    initialRow.pricing_defaults ?? { margin_percent: 0, tax_percent: 0 };
+  const margin = pricingEdits.margin ?? String(defaults.margin_percent);
+  const tax = pricingEdits.tax ?? String(defaults.tax_percent);
+  const rates = useBudget ? { margin_percent: Number(margin), tax_percent: Number(tax) } : defaults;
   const plateMetadata = estimatePlate
     ? [estimatePlate.metadata]
     : (fileEstimate?.plateMetadata ?? []);
@@ -608,7 +767,26 @@ function EstimateForm({
     rate: line.rate ?? (suggestedRate == null ? "" : String(Number(suggestedRate.toFixed(4)))),
   }));
   const estimate = toEstimate({ ...draft, printer, materials }, rates);
-  const preview = estimate !== null && (row.estimate === null || draft !== initialDraft);
+  const preview =
+    !useBudget && estimate !== null && (row.estimate === null || draft !== initialDraft);
+  const budgetDraft: ArtifactBudgetDraft | null =
+    useBudget && estimate
+      ? {
+          budget_version: 2,
+          estimate,
+          budget: { commission_rate: commission, lines: selectionsFor(extras, budgetScopes) },
+        }
+      : null;
+  const quoteIdentity = budgetDraft
+    ? JSON.stringify({
+        draft: budgetDraft,
+        currency,
+        quoteGeneration,
+        edit_epoch: editBase.edit_epoch,
+        edit_version: editBase.edit_version,
+      })
+    : null;
+  const currentQuote = quote?.identity === quoteIdentity ? quote?.receipt : undefined;
   const fromFile = !row.estimate;
   const fileOrigin = estimatePlate
     ? uiText("modelDetail.plateCostSource", {
@@ -657,9 +835,73 @@ function EstimateForm({
     });
   }
 
+  async function requestQuote(form: HTMLFormElement | null) {
+    if (
+      !budgetDraft ||
+      !quoteIdentity ||
+      previewRequest.current ||
+      blocked ||
+      currencyChanged ||
+      saving
+    )
+      return;
+    setQuote(null);
+    setQuoteError(null);
+    setQuoteMessage(null);
+    if (
+      !/^[0-9]{1,19}(\.[0-9]{1,6})?$/.test(commission) ||
+      numberInRange(margin, 0, 99.99) === null ||
+      numberInRange(tax, 0, 100) === null ||
+      !form?.checkValidity() ||
+      !validExpenseDraft(extras) ||
+      Object.values(extras.manual).some((lines) =>
+        lines.some((line) => line.kind === "percentage" || line.category === "shipping"),
+      )
+    ) {
+      setQuoteMessage(catalogText("validate"));
+      return;
+    }
+    const controller = new AbortController();
+    const session = getSessionVersion();
+    previewRequest.current = controller;
+    setQuoting(true);
+    try {
+      const receipt = await previewArtifactBudget(file.id, budgetDraft, controller.signal);
+      requireSessionVersion(session);
+      if (controller.signal.aborted) return;
+      if (
+        receipt.edit_epoch !== editBase.edit_epoch ||
+        receipt.edit_version !== editBase.edit_version ||
+        receipt.estimate.currency !== currency
+      ) {
+        setQuoteMessage(catalogText("staleQuote"));
+        onQuoteConflict();
+        return;
+      }
+      setQuote({ identity: quoteIdentity, receipt });
+    } catch (error) {
+      if (!controller.signal.aborted && getSessionVersion() === session && error instanceof Error) {
+        setQuoteError(error);
+        const { status, code } = parseApiError(error);
+        if (status === 412 && code !== "expense_item_unavailable") onQuoteConflict();
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        previewRequest.current = null;
+        setQuoting(false);
+      }
+    }
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (estimate && !blocked && !commands.save.isPending) onSave(estimate);
+    if (!estimate || blocked || saving || quoting || currencyChanged) return;
+    if (useBudget) {
+      if (budgetDraft && currentQuote)
+        onSave({ ...budgetDraft, preview_hash: currentQuote.preview_hash }, currentQuote);
+    } else {
+      onSave(estimate, editBase);
+    }
   }
 
   return (
@@ -668,11 +910,11 @@ function EstimateForm({
       className="production-estimate-form space-y-5"
       onSubmit={submit}
     >
-      <fieldset disabled={commands.save.isPending} className="space-y-5">
+      <fieldset disabled={saving || quoting} className="space-y-5">
         <CostBreakdown
-          estimate={preview ? { ...estimate, currency } : row.estimate}
-          costs={preview ? previewPieceCosts(estimate) : row.costs}
-          preview={preview}
+          estimate={currentQuote?.estimate ?? (preview ? { ...estimate, currency } : row.estimate)}
+          costs={currentQuote?.costs ?? (preview ? previewPieceCosts(estimate) : row.costs)}
+          preview={preview || !!currentQuote}
         />
         <InspectorSection
           title={`${uiText("Production estimate")} · ${revisionLabel(file)}`}
@@ -1042,15 +1284,94 @@ function EstimateForm({
             </div>
           </SoftCard>
         </InspectorSection>
+        {useBudget ? (
+          <InspectorSection title={catalogText("budget")}>
+            <SoftCard className="grid gap-3 divide-y-0 p-3">
+              <p className="text-sm text-muted-foreground">
+                {catalogText("budgetHelp")} · {currency}
+              </p>
+              <div className="grid grid-cols-2 gap-3">
+                <DecimalField
+                  label={uiText("Profit margin (%)")}
+                  value={margin}
+                  onChange={(value) => setPricingEdits({ ...pricingEdits, margin: value })}
+                />
+                <DecimalField
+                  label={catalogText("taxPercent")}
+                  value={tax}
+                  onChange={(value) => setPricingEdits({ ...pricingEdits, tax: value })}
+                />
+                <DecimalField
+                  label={catalogText("commissionRate")}
+                  value={commission}
+                  onChange={setCommission}
+                />
+              </div>
+              <ExpenseSelectionEditor
+                value={extras}
+                onChange={setExtras}
+                currency={currency}
+                scopes={budgetScopes}
+                allowCatalog={admin}
+                budget
+              />
+              {quoteMessage && (
+                <p role="alert" className="text-sm text-destructive">
+                  {quoteMessage}
+                </p>
+              )}
+              <CommandFeedback error={quoteError} uncertain={false} retry={() => undefined} />
+              {!currentQuote && (
+                <p className="text-sm text-muted-foreground">{catalogText("staleQuote")}</p>
+              )}
+            </SoftCard>
+          </InspectorSection>
+        ) : (
+          <Button type="button" size="sm" variant="outline" onClick={() => setExpanded(true)}>
+            {catalogText("budget")}
+          </Button>
+        )}
+        {currencyChanged && !blocked && (
+          <div className="space-y-2">
+            <p role="alert" className="text-sm text-destructive">
+              {catalogText("reviewCurrency")}
+            </p>
+            <Button type="button" variant="outline" size="sm" onClick={onRestart}>
+              {catalogText("discardDraft")}
+            </Button>
+          </div>
+        )}
         {messages}
       </fieldset>
       <div className="flex flex-wrap justify-end gap-2">
         {onClear && (
-          <Button type="button" variant="ghost" disabled={blocked} onClick={onClear}>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={blocked || saving || quoting}
+            onClick={onClear}
+          >
             {uiText("Clear estimate")}
           </Button>
         )}
-        <Button type="submit" loading={commands.save.isPending} disabled={!estimate || blocked}>
+        {useBudget && (
+          <Button
+            type="button"
+            variant="outline"
+            loading={quoting}
+            disabled={!budgetDraft || blocked || saving || currencyChanged}
+            onClick={(event) => void requestQuote(event.currentTarget.form)}
+          >
+            {catalogText("quote")}
+          </Button>
+        )}
+        <Button
+          type="submit"
+          loading={saving}
+          disabled={
+            !estimate || blocked || quoting || currencyChanged || (useBudget && !currentQuote)
+          }
+        >
           {uiText("Save estimate")}
         </Button>
       </div>

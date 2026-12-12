@@ -42,6 +42,7 @@ import {
 import { panelScope } from "@/lib/dashboard-scope";
 import { sortRows } from "@/lib/table-sort";
 import { Link } from "@/lib/link";
+import { CostDashboardPanel } from "./cost-dashboard-panel";
 import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import {
@@ -575,6 +576,8 @@ export function DashboardPanelBody({
   const height = preview ? 96 : 200;
   const limit = preview ? 3 : 8;
   switch (panel.kind) {
+    case "cost_report":
+      return preview ? null : <CostDashboardPanel panel={panel} />;
     case "trend":
       return <TrendBody panel={panel} windows={windows} currency={currency} height={height} />;
     case "figure":

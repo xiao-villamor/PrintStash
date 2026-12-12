@@ -680,3 +680,24 @@ describe("Printer history in Statistics", () => {
     expect(screen.queryByRole("tab", { name: "Printer history" })).not.toBeInTheDocument();
   });
 });
+
+describe("Production expenses", () => {
+  it("opens a bookmarked lot list without an analytics projection", async () => {
+    renderStatistics({
+      at: "/statistics?tab=costs&view=lots",
+      routes: { "GET /api/v1/cost-lots": json({ items: [], next_cursor: null }) },
+    });
+    expect(await screen.findByRole("tab", { name: "Production lots" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(await screen.findByText("No cost lots yet.")).toBeVisible();
+  });
+
+  it("does not fetch private lots for a member opening the same bookmark", async () => {
+    const app = renderStatistics({ auth: memberSession(), at: "/statistics?tab=costs&view=lots" });
+    expect(await screen.findByRole("tab", { name: "Overview" })).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "Costs" })).not.toBeInTheDocument();
+    expect(app.requestsWithMethod("GET").some(({ url }) => url.includes("/cost-lots"))).toBe(false);
+  });
+});

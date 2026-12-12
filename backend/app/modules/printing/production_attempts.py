@@ -1,0 +1,443 @@
+"""Stage physical execution evidence in the caller's PrintJob transaction."""
+
+from collections.abc import Sequence
+from copy import deepcopy
+from dataclasses import asdict
+from datetime import datetime, timedelta
+
+from printstash_core.printers import ProviderRun
+from sqlalchemy import delete, func, update
+from sqlmodel import Session, col, select
+
+from app.core.time import ensure_utc
+from app.db.models import (
+    Printer,
+    PrinterProvider,
+    PrintJob,
+    PrintJobFeedAssignment,
+    PrintJobSpool,
+    PrintJobState,
+    PrintSpoolRole,
+)
+from app.db.models.production_attempts import (
+    ACTIVE,
+    TERMINAL,
+    AttemptEnergySource,
+    ProductionAttempt,
+    ProductionAttemptSource,
+)
+from app.db.transactions import begin_write
+from app.modules.administration.audit import insert_audited_rows
+from app.modules.printing.energy import sampling
+from app.modules.printing.expenses import jobs as settlement_jobs
+from app.modules.printing.expenses import late_material
+from app.modules.printing.feed_assignments import selections_for_jobs
+from app.modules.printing.print_spools import ReportedSpool, spools_for_jobs
+
+
+def _naive_utc(moment: datetime | None) -> datetime | None:
+    return ensure_utc(moment).replace(tzinfo=None) if moment is not None else None
+
+
+def lock_printer(session: Session, printer_id: int) -> None:
+    """Serialize physical observations with history imports for the printer."""
+    # PostgreSQL's NO KEY UPDATE lock lets a concurrent dispatch insert
+    # its printer FK while we wait for that dispatch to release its job row.
+    session.exec(
+        select(col(Printer.id))
+        .where(Printer.id == printer_id)
+        .with_for_update(key_share=True)
+    ).one_or_none()
+
+
+def lock_job(session: Session, job_id: int) -> PrintJob | None:
+    """Reload under the caller's SQLite writer reservation or PostgreSQL row lock."""
+    return session.exec(
+        select(PrintJob)
+        .where(PrintJob.id == job_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+
+
+def record(
+    session: Session,
+    job: PrintJob,
+    *,
+    observed: bool = False,
+    end_observed: bool | None = None,
+) -> ProductionAttempt | None:
+    """Capture the current execution after updating its job and legacy costs.
+
+    A real terminal report can prove execution without proving a start time.
+    Queue admission, transport failure and upload-only completion supply no
+    such evidence. The caller serializes mutations to the job.
+    """
+    assert job.id is not None
+    if job.state not in ACTIVE | TERMINAL:
+        return None
+    begin_write(session, immediate=True)
+    attempt = session.exec(
+        select(ProductionAttempt)
+        .where(ProductionAttempt.job_id == job.id, col(ProductionAttempt.is_current))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+    first_observation = attempt is None
+    previous_state = attempt.state if attempt is not None else None
+    previous_material = attempt.gcode_material_evidence if attempt is not None else None
+    if attempt is None:
+        if not (
+            observed
+            or job.state in ACTIVE
+            or job.started_at is not None
+            or job.provider_started_at is not None
+            or job.source in {"manual", "printer_history"}
+        ):
+            return None
+        ordinal = session.exec(
+            select(func.max(ProductionAttempt.ordinal)).where(
+                ProductionAttempt.job_id == job.id
+            )
+        ).one()
+        printer = (
+            session.get(Printer, job.printer_id) if job.printer_id is not None else None
+        )
+        attempt = _new_attempt(
+            job, (ordinal or 0) + 1, printer.provider if printer else None
+        )
+        session.add(attempt)
+
+    _copy_job(
+        attempt,
+        job,
+        end_observed=end_observed if end_observed is not None else first_observation,
+    )
+    _set_window(attempt)
+    if (
+        first_observation
+        and attempt.source is not ProductionAttemptSource.PRINTER_HISTORY
+    ):
+        late_material.capture(session, attempt)
+    state_changed = previous_state != attempt.state
+    if state_changed:
+        if job.printer_id is not None and job.source not in {
+            "printer_history",
+            "manual",
+        }:
+            sampling.request(session, job.printer_id)
+    if state_changed or previous_material != attempt.gcode_material_evidence:
+        settlement_jobs.request(session, attempt)
+    return attempt
+
+
+def _new_attempt(
+    job: PrintJob, ordinal: int, provider: PrinterProvider | None
+) -> ProductionAttempt:
+    assert job.id is not None
+    return ProductionAttempt(
+        job_id=job.id,
+        historical_job_id=job.id,
+        ordinal=ordinal,
+        printer_id=job.printer_id,
+        provider=provider,
+        file_id=job.file_id,
+        model_id=job.model_id,
+        plate_index=_job_plate(job),
+        remote_filename=job.remote_filename,
+        source=ProductionAttemptSource(job.source),
+        state=job.state,
+        progress=job.progress,
+    )
+
+
+def _job_plate(job: PrintJob) -> int | None:
+    return job.plate_index if job.plate_index is not None else job.external_plate_index
+
+
+def _copy_job(attempt: ProductionAttempt, job: PrintJob, *, end_observed: bool) -> None:
+    frozen_material = attempt.material_extraction_state is not None
+    if not frozen_material:
+        attempt.file_id = job.file_id
+        attempt.model_id = job.model_id
+        attempt.plate_index = _job_plate(job)
+    elif (attempt.file_id, attempt.model_id, attempt.plate_index) != (
+        job.file_id,
+        job.model_id,
+        _job_plate(job),
+    ):
+        late_material.require_review(attempt, "revision_or_plate_changed")
+    attempt.state = job.state
+    attempt.progress = job.progress
+    attempt.error = job.error
+    attempt.provider_job_id = job.provider_job_id
+    attempt.external_task_id = job.external_task_id
+    attempt.external_subtask_id = job.external_subtask_id
+    attempt.external_project_id = job.external_project_id
+    if attempt.provider_started_at is None:
+        attempt.provider_started_at = _naive_utc(job.provider_started_at)
+    if job.source != "printer_history":
+        attempt.observed_started_at = _naive_utc(job.started_at)
+        if end_observed:
+            attempt.observed_finished_at = _naive_utc(job.finished_at)
+    attempt.actual_duration_s = job.actual_duration_s
+    attempt.filament_used_mm = job.filament_used_mm
+    attempt.filament_used_g = job.filament_used_g
+    attempt.filament_g_effective = job.filament_g_effective
+    # A tracked attempt keeps its original material terms even if the mutable
+    # job's completion path has since priced it against the current catalog.
+    if not frozen_material:
+        attempt.cost = job.cost
+        if attempt.production_rates is None:
+            attempt.production_rates = deepcopy(job.production_rates)
+    attempt.production_cost = deepcopy(job.production_cost)
+    if job.energy_kwh is not None:
+        attempt.energy_kwh = job.energy_kwh
+
+
+def stage_history(
+    session: Session,
+    printer: Printer,
+    recorded: dict[int, tuple[PrintJob, ProviderRun, bool]],
+    new: Sequence[tuple[PrintJob, ProviderRun]],
+) -> None:
+    """Capture one history page with batched reads and inserts."""
+    current = {}
+    ordinals = {}
+    if recorded:
+        current = {
+            row.job_id: row
+            for row in session.exec(
+                select(ProductionAttempt)
+                .where(
+                    col(ProductionAttempt.job_id).in_(recorded),
+                    col(ProductionAttempt.is_current),
+                )
+                .order_by(col(ProductionAttempt.id))
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        }
+        missing = recorded.keys() - current.keys()
+        if missing:
+            ordinals = dict(
+                session.exec(
+                    select(
+                        col(ProductionAttempt.job_id),
+                        func.max(ProductionAttempt.ordinal),
+                    )
+                    .where(col(ProductionAttempt.job_id).in_(missing))
+                    .group_by(col(ProductionAttempt.job_id))
+                ).all()
+            )
+
+    created = []
+    for job_id, (job, run, end_observed) in recorded.items():
+        attempt = current.get(job_id)
+        new_observation = attempt is None
+        if attempt is None:
+            attempt = _new_attempt(job, ordinals.get(job_id, 0) + 1, printer.provider)
+            created.append(attempt)
+        _copy_job(attempt, job, end_observed=new_observation and end_observed)
+        _merge_history(attempt, run)
+    for job, run in new:
+        attempt = _new_attempt(job, 1, printer.provider)
+        _copy_job(attempt, job, end_observed=False)
+        _merge_history(attempt, run)
+        created.append(attempt)
+
+    identities = insert_audited_rows(session, created, ProductionAttempt.job_id)
+    changed = {
+        row.id
+        for row in current.values()
+        if row.id is not None and session.is_modified(row)
+    }
+    settlement_jobs.request_history(session, changed | set(identities.values()))
+
+
+def _set_window(attempt: ProductionAttempt) -> None:
+    start = attempt.provider_started_at or attempt.observed_started_at
+    end = attempt.provider_finished_at or attempt.observed_finished_at
+    if start is not None and end is not None and end < start:
+        # Keep conflicting source timestamps for review. The normalized
+        # window has no accepted end until the conflict is reconciled.
+        end = None
+    attempt.started_at = start if attempt.printer_id is not None else None
+    attempt.finished_at = end
+
+
+def _merge_history(attempt: ProductionAttempt, run: ProviderRun) -> None:
+    if attempt.provider_started_at is None:
+        attempt.provider_started_at = _naive_utc(run.started_at)
+    if run.finished_at is not None:
+        attempt.provider_finished_at = _naive_utc(run.finished_at)
+    if attempt.provider_job_id is None:
+        attempt.provider_job_id = run.run_id
+    if attempt.actual_duration_s is None and run.print_duration_s is not None:
+        attempt.actual_duration_s = int(run.print_duration_s)
+    if attempt.filament_used_mm is None:
+        attempt.filament_used_mm = run.filament_used_mm
+    if run.energy_fields:
+        attempt.energy_fields = [asdict(field) for field in run.energy_fields]
+    if run.energy_kwh is not None and (
+        not run.energy_fields
+        or (len(run.energy_fields) == 1 and run.energy_fields[0].per_job)
+    ):
+        attempt.provider_energy_kwh = run.energy_kwh
+        if attempt.energy_kwh in (None, run.energy_kwh):
+            attempt.energy_kwh = run.energy_kwh
+            attempt.energy_source = AttemptEnergySource.PROVIDER_HISTORY
+    _set_window(attempt)
+
+
+def reconcile_history(
+    attempt: ProductionAttempt,
+    run: ProviderRun,
+    state: PrintJobState,
+    reported_spools: Sequence[ReportedSpool],
+) -> bool:
+    """Recover late provider facts without reopening a reused job or its cost."""
+    fields = attempt.model_dump()
+    if attempt.error == "provider_job_disappeared":
+        attempt.state = state
+        attempt.error = None
+        if state is PrintJobState.COMPLETED:
+            attempt.progress = 1.0
+    _merge_history(attempt, run)
+    if reported_spools:
+        evidence = attempt.material_evidence or {}
+        incoming = {entry.provider for entry in reported_spools}
+        remaining = [
+            entry
+            for entry in evidence.get("reported_spools", [])
+            if entry["provider"] not in incoming
+        ]
+        attempt.material_evidence = {
+            **evidence,
+            "reported_spools": remaining + [asdict(entry) for entry in reported_spools],
+        }
+    return fields != attempt.model_dump()
+
+
+def retire_for_retry(session: Session, job: PrintJob) -> None:
+    """Preserve the old execution, then clear execution data from the queue row."""
+    attempt = (
+        record(session, job) if job.error != "operator_confirmed_not_printed" else None
+    )
+    assert job.id is not None
+    if attempt is not None:
+        attempt.is_current = False
+        spools = spools_for_jobs(session, {job.id}).get(job.id)
+        feeds = selections_for_jobs(session, {job.id}).get(job.id, [])
+        if spools is not None or feeds:
+            attempt.material_evidence = {
+                "planned_spools": [asdict(entry) for entry in spools.planned]
+                if spools
+                else [],
+                "reported_spools": [asdict(entry) for entry in spools.reported]
+                if spools
+                else [],
+                "feeds": [
+                    row.model_dump(
+                        include={
+                            "filament_index",
+                            "slot_key",
+                            "expected_tray_uuid",
+                            "initial_remain_percent",
+                            "printer_estimated_usage_pct_points",
+                            "spool_replaced",
+                        }
+                    )
+                    for row in feeds
+                ],
+            }
+
+    job.progress = 0.0
+    job.started_at = None
+    job.finished_at = None
+    job.provider_job_id = None
+    job.provider_started_at = None
+    job.external_display_name = None
+    job.external_task_id = None
+    job.external_subtask_id = None
+    job.external_project_id = None
+    job.external_profile_id = None
+    job.external_gcode_file = None
+    job.external_plate_index = None
+    job.external_current_layer = None
+    job.external_total_layers = None
+    job.external_nozzle_diameter = None
+    job.actual_duration_s = None
+    job.energy_kwh = None
+    job.filament_used_mm = None
+    job.filament_used_g = None
+    job.filament_g_effective = None
+    job.cost = None
+    job.production_rates = None
+    job.production_cost = None
+    session.execute(
+        delete(PrintJobSpool).where(
+            col(PrintJobSpool.print_job_id) == job.id,
+            col(PrintJobSpool.role) == PrintSpoolRole.REPORTED,
+        )
+    )
+    session.execute(
+        update(PrintJobFeedAssignment)
+        .where(col(PrintJobFeedAssignment.job_id) == job.id)
+        .values(
+            initial_remain_percent=None,
+            printer_estimated_usage_pct_points=None,
+            spool_replaced=False,
+        )
+    )
+
+
+def replays_retired_run(
+    session: Session,
+    printer_id: int,
+    filename: str,
+    run_id: str | None,
+    started_at: datetime | None,
+    *,
+    terminal: bool,
+) -> bool:
+    """Recognize a late live report even after its PrintJob has been requeued."""
+    if started_at is None and not terminal:
+        return False
+    query = select(col(ProductionAttempt.id)).where(
+        col(ProductionAttempt.printer_id) == printer_id,
+        ~col(ProductionAttempt.is_current),
+    )
+    if run_id is None or started_at is None:
+        query = query.where(col(ProductionAttempt.remote_filename) == filename)
+    if run_id is None and started_at is None:
+        # Without provider identity, a terminal tick during the requeue gap
+        # cannot establish a second run. Let history or a new start identify it.
+        query = query.join(
+            PrintJob, col(PrintJob.id) == col(ProductionAttempt.job_id)
+        ).where(col(PrintJob.state) == PrintJobState.QUEUED)
+    elif run_id is not None:
+        query = query.where(col(ProductionAttempt.provider_job_id) == run_id)
+    if started_at is not None:
+        start = _naive_utc(started_at)
+        assert start is not None
+        tolerance = timedelta(seconds=2)
+        query = query.where(
+            col(ProductionAttempt.provider_started_at).between(
+                start - tolerance, start + tolerance
+            )
+        )
+    return session.exec(query.limit(1)).first() is not None
+
+
+def historical_attempt(
+    job: PrintJob, provider: PrinterProvider | None
+) -> ProductionAttempt:
+    """Only frozen evidence survives an upgrade. No modern price or meter is inferred."""
+    row = _new_attempt(job, 1, provider)
+    _copy_job(row, job, end_observed=True)
+    if job.source == "printer_history":
+        row.provider_started_at = _naive_utc(job.provider_started_at or job.started_at)
+        row.provider_finished_at = _naive_utc(job.finished_at)
+    _set_window(row)
+    return row

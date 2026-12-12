@@ -1,6 +1,7 @@
 """Calculate reproducible production costs from saved input snapshots."""
 
 from decimal import ROUND_HALF_UP, Decimal
+from typing import overload
 
 from sqlmodel import Session, select
 
@@ -16,13 +17,16 @@ from app.db.models import (
 from app.modules.administration import runtime_config
 from app.modules.media.sliced_gcode import plate_metadata
 from app.modules.printing.costing import cost_profiles, filament_rate_for_job
+from app.modules.printing.expenses import budgets
 from app.schemas.plates import GcodePlateMetadata
 from app.schemas.production_costing import (
+    BudgetPieceCosts,
     JobCostRates,
     JobProductionCost,
     PieceCosts,
     PrinterExpenses,
     ProductionEstimate,
+    VersionedProductionEstimate,
 )
 
 
@@ -42,6 +46,14 @@ def _machine_rates(
 
 def _rounded(amount: Decimal) -> float:
     return float(amount.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
+
+
+@overload
+def piece_costs(estimate: VersionedProductionEstimate) -> BudgetPieceCosts: ...
+
+
+@overload
+def piece_costs(estimate: ProductionEstimate) -> PieceCosts: ...
 
 
 def piece_costs(estimate: ProductionEstimate) -> PieceCosts:
@@ -65,19 +77,35 @@ def piece_costs(estimate: ProductionEstimate) -> PieceCosts:
         maintenance = maintenance_rate * hours
         electricity = electricity_rate * hours
         extra = extra_rate * hours
-    attempt = (
-        material + amortization + maintenance + electricity + extra
-    ) / estimate.pieces
+    run_cost = material + amortization + maintenance + electricity + extra
+    breakdown = {
+        "material": _rounded(material / estimate.pieces),
+        "amortization": _rounded(amortization / estimate.pieces),
+        "maintenance": _rounded(maintenance / estimate.pieces),
+        "electricity": _rounded(electricity / estimate.pieces),
+        "extra": _rounded(extra / estimate.pieces),
+    }
+    if isinstance(estimate, VersionedProductionEstimate):
+        # Apply the failure provision to the entire repeatable run,
+        # including attempt expenses, then adds nonrepeatable expenses once.
+        quote = budgets.quote(estimate, run_cost, failure_rate)
+        return BudgetPieceCosts(
+            **breakdown,
+            reprints=_rounded(quote.failure_provision / estimate.pieces),
+            production=_rounded(quote.cost_per_piece),
+            price_before_tax=_rounded(quote.price_before_tax / estimate.pieces),
+            profit=_rounded(quote.margin / estimate.pieces),
+            tax=_rounded(quote.tax / estimate.pieces),
+            final_price=_rounded(quote.final_price / estimate.pieces),
+            budget=quote,
+        )
+    attempt = run_cost / estimate.pieces
     reprints = attempt * failure_rate / (1 - failure_rate)
     production = attempt + reprints
     price = production / (1 - Decimal(str(estimate.pricing.margin_percent)) / 100)
     tax = price * Decimal(str(estimate.pricing.tax_percent)) / 100
     return PieceCosts(
-        material=_rounded(material / estimate.pieces),
-        amortization=_rounded(amortization / estimate.pieces),
-        maintenance=_rounded(maintenance / estimate.pieces),
-        electricity=_rounded(electricity / estimate.pieces),
-        extra=_rounded(extra / estimate.pieces),
+        **breakdown,
         reprints=_rounded(reprints),
         production=_rounded(production),
         price_before_tax=_rounded(price),
@@ -154,6 +182,7 @@ def job_cost_snapshot(
         slicer_grams=weight,
         electricity_per_hour=float(machine_rates[2]),
         electricity_per_kwh=float(expenses.electricity_per_kwh),
+        power_watts=expenses.power_watts,
     )
     return (
         rates.model_dump(),

@@ -128,6 +128,7 @@ function renderSettings(options: RenderAppOptions = {}) {
       "GET /api/v1/notifications": json({ enabled: false, channels: [] }),
       "GET /api/v1/notifications/deliveries": json([]),
       "GET /api/v1/auth/oidc": json({ enabled: false }),
+      "GET /api/v1/energy/connections": json({ items: [], next_cursor: null }),
       "GET /api/v1/spoolman/status": json({ enabled: false, url: null, reachable: false }),
       "GET /api/v1/maintenance/audits": json([]),
       "GET /api/v1/models/trash": json([]),
@@ -664,6 +665,12 @@ describe("SettingsPanel", () => {
       expect(await screen.findByRole("navigation", { name: "Settings sections" })).toBeVisible();
     });
 
+    it("opens energy connections independently of Spoolman", async () => {
+      renderSettings({ at: "/settings?section=energy" });
+      expect(await screen.findByRole("button", { name: "Add connection" })).toBeVisible();
+      expect(await screen.findByText("No energy connections yet.")).toBeVisible();
+    });
+
     it("separates remote connections from Library sources", async () => {
       renderSettings();
 
@@ -693,6 +700,7 @@ describe("SettingsPanel", () => {
       "notifications",
       "sso",
       "spoolman",
+      "energy",
       "design",
       "previews",
       "pricing",
