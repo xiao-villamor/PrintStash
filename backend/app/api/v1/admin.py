@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import threading
-
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
@@ -26,6 +24,7 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.session import get_session
 from app.modules.backups import gc_planner
+from app.modules.identity.admission import serialize_account_changes
 from app.modules.identity.auth import (
     get_user_by_username,
     hash_password,
@@ -50,7 +49,6 @@ from app.schemas.auth import UserCreate, UserPasswordUpdate, UserRead, UserUpdat
 router = APIRouter(
     prefix="/admin", tags=["admin"], dependencies=[Depends(require_superuser)]
 )
-_admin_security_lock = threading.RLock()
 
 
 class GcApprovalRequest(BaseModel):
@@ -133,18 +131,7 @@ def update_user(
     payload: UserUpdate,
     session: Session = Depends(get_session),
 ) -> UserRead:
-    # Official deployments are single-process (validated at startup). This
-    # lock serializes the thread-pooled read/check/write transaction so two
-    # simultaneous demotions cannot both observe two active administrators.
-    with _admin_security_lock:
-        return _update_user_locked(user_id, payload, session)
-
-
-def _update_user_locked(
-    user_id: int,
-    payload: UserUpdate,
-    session: Session,
-) -> UserRead:
+    serialize_account_changes(session)
     user = session.get(User, user_id)
     if user is None or user.deleted_at is not None:
         raise HTTPException(status_code=404, detail="user_not_found")
@@ -199,15 +186,8 @@ def deactivate_user(
     current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> Response:
-    with _admin_security_lock:
-        return _deactivate_user_locked(
-            user_id, session, remove=remove, actor_id=current_user.id
-        )
-
-
-def _deactivate_user_locked(
-    user_id: int, session: Session, *, remove: bool, actor_id: int | None
-) -> Response:
+    serialize_account_changes(session)
+    actor_id = current_user.id
     user = session.get(User, user_id)
     if user is None or user.deleted_at is not None:
         raise HTTPException(status_code=404, detail="user_not_found")

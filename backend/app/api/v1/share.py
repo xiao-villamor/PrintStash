@@ -14,8 +14,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlmodel import Session
 
+from app.api.admission import RequestLimit
 from app.api.v1.files import serve_artifact, stl_response, thumbnail_response
-from app.core.ratelimit import rate_limit
 from app.core.security import require_user
 from app.db.models import CollectionRole, FileType, Model, ShareLink, SystemConfig, User
 from app.db.session import get_session
@@ -46,7 +46,7 @@ _MESH_TYPES = {
 router = APIRouter(
     prefix="/share",
     tags=["share"],
-    dependencies=[Depends(rate_limit(120, 60.0))],
+    dependencies=[Depends(RequestLimit("share", 120))],
 )
 
 

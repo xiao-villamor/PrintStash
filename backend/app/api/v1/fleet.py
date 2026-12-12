@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, 
 from sqlalchemy import and_
 from sqlmodel import Session, col, select
 
-from app.bootstrap.dependencies import get_hub
 from app.core.security import (
     McpPrinterOperation,
     allow_mcp_printer_operation,
@@ -38,12 +37,12 @@ from app.modules.printing import (
     fleet,
     fleet_overview,
     materials,
+    observations,
     print_options,
     print_spools,
     spool_reservations,
 )
 from app.modules.printing.jobs import wake_dispatch
-from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import reproducibility_payload
 from app.schemas.feed_assignments import FeedAssignmentRead
 from app.schemas.fleet import (
@@ -140,25 +139,21 @@ def _job_item(
 def get_fleet_overview(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
-    hub: PrinterHub = Depends(get_hub),
 ) -> FleetOverviewRead:
-    return fleet_overview.read_overview(
-        session, current_user, hub.live_print_observations.copy()
-    )
+    return fleet_overview.read_overview(session, current_user)
 
 
 @router.get("/summary", response_model=FleetSummary)
 def get_fleet_summary(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
-    hub: PrinterHub = Depends(get_hub),
 ) -> FleetSummary:
     printer_ids = printer_rbac.accessible_printer_ids(session, current_user)
     return FleetSummary.model_validate(
         fleet.fleet_summary(
             session,
             printer_ids,
-            snapshots=hub.snapshots,
+            snapshots=observations.snapshots(session, printer_ids),
             include_unassigned_queue=current_user.is_superuser,
         )
     )

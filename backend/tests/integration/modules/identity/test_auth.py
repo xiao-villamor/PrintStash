@@ -41,7 +41,6 @@ from app.modules.identity.auth import (
     hash_password,
     invalidate_user_sessions,
     prune_expired_refresh_tokens,
-    revoke_access_token,
     revoke_all_refresh_tokens,
     revoke_refresh_token,
     rotate_refresh_token,
@@ -259,18 +258,8 @@ class TestTokenRevocation:
         assert rotate_refresh_token(db_session, first) is None
         assert rotate_refresh_token(db_session, second) is None
 
-    def test_blocks_an_access_token_it_was_given(self, db_session: Session) -> None:
-        user = build_user(db_session, f"auth-{uuid.uuid4().hex[:8]}")
-        token = create_access_token(user.id, user.username, scope="write")
-
-        revoke_access_token(token)
-
-        assert verify_access_token(token) is None
-
-    def test_ignores_an_access_token_it_cannot_read(self) -> None:
-        # A malformed token is already refused by verification; adding it to the
-        # blocklist would grow it without bound from unauthenticated input.
-        revoke_access_token("not.a.jwt")
+    def test_rejects_an_access_token_it_cannot_read(self) -> None:
+        assert verify_access_token("not.a.jwt") is None
 
 
 class TestInvalidateUserSessions:

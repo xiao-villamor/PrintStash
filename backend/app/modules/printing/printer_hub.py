@@ -1,11 +1,8 @@
-"""Background worker: maintain one WS subscription per configured printer.
+"""Manage provider connections and reconcile each frame before publication.
 
-For each Printer row, we keep:
-- a live snapshot of its Moonraker `printer.objects` (in memory)
-- a writeback to DB columns (status, last_seen_at, last_error)
-- a fan-out to any vault WebSocket clients subscribed to that printer
-
-The hub is intentionally simple — Stage 4 will likely replace it with Redis pub/sub.
+A subscription holds a per-printer lease. Provider deltas merge locally for
+the lifetime of that connection. HTTP and socket replays read committed
+observations, independent of which process received the provider frame.
 """
 
 from __future__ import annotations
@@ -15,6 +12,8 @@ import math
 import tempfile
 import threading
 import time
+from concurrent.futures import Future
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import UTC, datetime, timedelta
@@ -30,6 +29,7 @@ from sqlmodel import Session, col, select
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
+from app.core.topology import shared_runtime, try_lease
 from app.db.models import (
     DispatchResolution,
     FileType,
@@ -76,6 +76,8 @@ from app.runtime.maintenance import (
 )
 from app.runtime.realtime import InProcessBus, MessageSink, RealtimeBus
 
+from . import observations
+from .observations import LivePrintObservation
 from .unattributed import ensure_unattributed_artifact
 
 logger = get_logger(__name__)
@@ -173,15 +175,6 @@ def _reported_float(value: Any) -> float | None:
 # Two reports of one run carry the same printer-clock start; float rounding
 # and a provider that rounds to whole seconds stay well inside this.
 _RUN_START_TOLERANCE = timedelta(seconds=2)
-
-
-@dataclass(frozen=True)
-class LivePrintObservation:
-    status: PrinterStatus
-    job_id: int | None
-    observed_at: datetime
-    progress: float | None
-    estimated_finish_at: datetime | None
 
 
 def _live_number(value: object, maximum: float) -> float | None:
@@ -588,6 +581,9 @@ class PrinterHub:
         self._status_connections: dict[int, object] = {}
         self._spool_usage_windows: dict[int, _SpoolUsageWindow] = {}
         self._status_frame = 0
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._refresh: Future[None] | None = None
+        self._subscriptions: dict[int, tuple[int, str]] = {}
         # Runtime composition always supplies both adapters.  The defaults
         # retain direct construction for extensions and focused tests; make
         # them required once those callers use the composition root too.
@@ -627,12 +623,16 @@ class PrinterHub:
 
     async def attach(self, printer_id: int, ws: MessageSink) -> None:
         await self.bus.subscribe(self._channel(printer_id), ws)
-        snap = self.snapshots.get(printer_id)
+        snap = await asyncio.to_thread(self._initial_snapshot, printer_id)
         if snap is not None:
             try:
                 await ws({"type": "snapshot", "printer_id": printer_id, "data": snap})
             except Exception:  # noqa: BLE001 — best-effort initial send; drop on failure
                 pass
+
+    def _initial_snapshot(self, printer_id: int) -> dict | None:
+        with self._session_factory.scoped_session() as session:
+            return observations.snapshots(session, {printer_id}).get(printer_id)
 
     async def detach(self, printer_id: int, ws: MessageSink) -> None:
         await self.bus.unsubscribe(self._channel(printer_id), ws)
@@ -646,17 +646,23 @@ class PrinterHub:
         async with self._lock:
             if printer_id in self.tasks:
                 return
+            lease = try_lease(f"printer-{printer_id}") if shared_runtime() else None
+            if shared_runtime() and lease is None:
+                return
             stop = asyncio.Event()
             self.stop_events[printer_id] = stop
             task = asyncio.create_task(
                 self._run_printer(printer_id, stop), name=f"printer-{printer_id}"
             )
+            if lease is not None:
+                task.add_done_callback(lambda _: lease.close())
             self.tasks[printer_id] = task
 
     async def remove_printer(self, printer_id: int) -> None:
         async with self._lock:
             stop = self.stop_events.pop(printer_id, None)
             task = self.tasks.pop(printer_id, None)
+            self._subscriptions.pop(printer_id, None)
             self._status_connections.pop(printer_id, None)
             self._spool_usage_windows.pop(printer_id, None)
             self.snapshots.pop(printer_id, None)
@@ -689,19 +695,61 @@ class PrinterHub:
         await self.remove_printer(printer_id)
         await self.add_printer(printer_id)
 
-    async def start_all(self) -> None:
+    def _configured(self) -> dict[int, tuple[int, str]]:
         with self._session_factory.session() as session:
-            ids = [
-                p.id
-                for p in session.exec(
-                    select(Printer).where(live(Printer))  # type: ignore[union-attr]
-                ).all()
-                if p.id
-            ]
-        for pid in ids:
+            return {
+                pid: (version, epoch)
+                for pid, version, epoch in session.exec(
+                    select(Printer.id, Printer.edit_version, Printer.edit_epoch).where(
+                        live(Printer)
+                    )
+                )
+                if pid is not None
+            }
+
+    async def start_all(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        await self.reconcile()
+
+    def refresh_subscriptions(self) -> None:
+        """Heartbeat callback. Coalesce slow refreshes without blocking renewal."""
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        if self._refresh is not None and not self._refresh.done():
+            return
+        self._refresh = asyncio.run_coroutine_threadsafe(self.reconcile(), loop)
+        self._refresh.add_done_callback(self._refreshed)
+
+    @staticmethod
+    def _refreshed(future: Future[None]) -> None:
+        if not future.cancelled() and (error := future.exception()) is not None:
+            logger.error("printer subscription refresh failed", exc_info=error)
+
+    async def reconcile(self) -> None:
+        """Reacquire abandoned subscriptions and retire changed credentials."""
+        from app.runtime.maintenance import restore_in_progress
+
+        if await asyncio.to_thread(restore_in_progress):
+            return
+        desired = await asyncio.to_thread(self._configured)
+        for pid, task in list(self.tasks.items()):
+            if (
+                task.done()
+                or pid not in desired
+                or (
+                    pid in self._subscriptions
+                    and self._subscriptions[pid] != desired[pid]
+                )
+            ):
+                await self.remove_printer(pid)
+        for pid in desired:
             await self.add_printer(pid)
 
     async def stop_all(self) -> None:
+        self._loop = None
+        if self._refresh is not None:
+            self._refresh.cancel()
         async with self._lock:
             ids = list(self.tasks.keys())
         for pid in ids:
@@ -715,12 +763,13 @@ class PrinterHub:
         while not stop.is_set():
             with self._session_factory.session() as session:
                 printer = session.get(Printer, printer_id)
-                if printer is None:
+                if printer is None or printer.deleted_at is not None:
                     logger.info("printer worker[%s] gone; exiting", printer_id)
                     return
                 provider = printer.provider
                 printer_version = printer.edit_version
                 printer_epoch = printer.edit_epoch
+                self._subscriptions[printer_id] = (printer_version, printer_epoch)
                 try:
                     if self._provider_builder is None:
                         raise RuntimeError(
@@ -783,9 +832,12 @@ class PrinterHub:
                     await self._handle_status(
                         printer_id,
                         initial_status,
+                        is_bootstrap=True,
                         client=client,
                         connection=connection,
                         provider=provider,
+                        printer_version=printer_version,
+                        printer_epoch=printer_epoch,
                     )
                 await self._request_history_after_connect(printer_id)
             except Exception as exc:  # noqa: BLE001 - provider-specific failures
@@ -858,7 +910,35 @@ class PrinterHub:
         self._clear_live_print(printer_id)
         self._last_job_sync_write.pop(printer_id, None)
         await self._mark_status(printer_id, PrinterStatus.OFFLINE, error=error)
+        if begin_mutating_operation():
+            try:
+                await asyncio.to_thread(self._forget_snapshot, printer_id)
+            finally:
+                end_mutating_operation()
         await self._broadcast(printer_id, {"type": "offline", "printer_id": printer_id})
+
+    def _forget_snapshot(self, printer_id: int) -> None:
+        with self._session_factory.scoped_session() as session:
+            observations.clear(session, printer_id)
+
+    def _persist_snapshot(
+        self, printer_id, snapshot, active, received, version, epoch
+    ) -> None:
+        with self._session_factory.scoped_session() as session:
+            if version is None or epoch is None:
+                printer = session.get(Printer, printer_id)
+                if printer is None:
+                    return
+                version, epoch = printer.edit_version, printer.edit_epoch
+            observations.record(
+                session,
+                printer_id,
+                snapshot,
+                active,
+                received=received,
+                version=version,
+                epoch=epoch,
+            )
 
     async def _handle_status(
         self,
@@ -869,6 +949,7 @@ class PrinterHub:
         connection: object | None = None,
         provider: PrinterProvider | None = None,
         idle_session: idle.IdleSession | None = None,
+        is_bootstrap: bool = False,
         printer_version: int | None = None,
         printer_epoch: str | None = None,
     ) -> None:
@@ -966,17 +1047,14 @@ class PrinterHub:
 
         window = None
         new_usage_start = False
+        # Both sources carry the printer revision. An initial query can
+        # resume a run, but only the subscription can prove a fresh start.
         if (
             provider is PrinterProvider.MOONRAKER
             and connection is not None
             and reported_stats
-            and (
-                (printer_version is not None and printer_epoch is not None)
-                or ms_state in ("printing", "paused")
-            )
+            and (not is_bootstrap or ms_state in ("printing", "paused"))
         ):
-            # A bootstrap can carry a pending command forward, but a fresh
-            # start still requires a transition observed on the subscription.
             window, new_usage_start = self._observe_spool_usage(
                 printer_id, connection, ms_state, filename, reported_stats
             )
@@ -986,12 +1064,7 @@ class PrinterHub:
         measured = None
         observed = None
         if window is not None:
-            if (
-                active
-                and printer_version is None
-                and printer_epoch is None
-                and not window.invalidated
-            ):
+            if active and is_bootstrap and not window.invalidated:
                 sync_print_stats["_moonraker_resume_active"] = True
             if window.pending_start is not None:
                 sync_print_stats["_moonraker_pending_start"] = window.pending_start
@@ -1107,6 +1180,25 @@ class PrinterHub:
                         capture_key, None
                     )
                 )
+
+        if (
+            connection is not None
+            and self._status_connections.get(printer_id) is not connection
+        ):
+            return
+        if begin_mutating_operation():
+            try:
+                await asyncio.to_thread(
+                    self._persist_snapshot,
+                    printer_id,
+                    deepcopy(snap),
+                    self.live_print_observations.get(printer_id),
+                    received_at,
+                    printer_version,
+                    printer_epoch,
+                )
+            finally:
+                end_mutating_operation()
 
         # Stream the observations in this frame. The full cache is for new
         # subscribers, so an unrelated delta cannot replay an old sensor value.

@@ -40,7 +40,6 @@ class InternalIdentity:
 class JwtAuthority:
     scope: str | None
     expires_at: int | None
-    token_id: str | None
 
     @classmethod
     def from_payload(cls, payload: dict) -> JwtAuthority:
@@ -50,7 +49,6 @@ class JwtAuthority:
         return cls(
             scope=cast(str | None, payload.get("scope")),
             expires_at=int(expiry) if expiry is not None else None,
-            token_id=cast(str | None, payload.get("jti")),
         )
 
 
@@ -153,9 +151,6 @@ def command_session(actor: CommandActor) -> Iterator[tuple[Session, User]]:
                 if (
                     proof.expires_at is not None
                     and utcnow().timestamp() >= proof.expires_at
-                ) or (
-                    proof.token_id is not None
-                    and proof.token_id in auth.ACCESS_BLOCKLIST
                 ):
                     raise HTTPException(status_code=401, detail="not_authenticated")
             user = session.get(User, actor.user_id)

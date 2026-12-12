@@ -1,7 +1,7 @@
 """add Spoolman reservation evidence
 
 Revision ID: ee8964733411
-Revises: d894076ee590
+Revises: cc29cf6481bd
 Create Date: 2026-12-12 09:01:36.745628
 
 """
@@ -14,7 +14,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "ee8964733411"
-down_revision: Union[str, Sequence[str], None] = "d894076ee590"
+down_revision: Union[str, Sequence[str], None] = "cc29cf6481bd"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

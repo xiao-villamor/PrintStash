@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.core.topology import try_lease
 from app.modules.storage.storage_backend import generations
 from app.modules.storage.storage_backend.runtime import StorageBackendNotBound
 from app.runtime.maintenance import (
@@ -16,11 +18,88 @@ from app.runtime.maintenance import (
 )
 
 
+async def _acquire[T](enter: Callable[[], T], release: Callable[[T], None]) -> T:
+    """Never block the event loop on SQL or volume access.
+
+    Cancellation cannot stop a running thread. Release its eventual result
+    even if the request has already gone away.
+    """
+    admission = asyncio.create_task(asyncio.to_thread(enter))
+    try:
+        return await asyncio.shield(admission)
+    except asyncio.CancelledError:
+
+        def finish(task: asyncio.Task[T]) -> None:
+            if not task.cancelled() and task.exception() is None:
+                release(task.result())
+
+        admission.add_done_callback(finish)
+        raise
+
+
+def _release_write(admitted: bool) -> None:
+    if admitted:
+        end_mutating_operation(foreground=True)
+
+
 class VaultGenerationMiddleware:
     def __init__(self, app: ASGIApp):
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        refresh = (
+            getattr(scope["app"].state, "refresh_vault", None)
+            if "app" in scope and scope["type"] in {"http", "websocket"}
+            else None
+        )
+        if refresh is None:
+            await self._admit(scope, receive, send)
+            return
+        path = scope["path"].rstrip("/")
+        # Keep a read lease through streaming. Database replacement and
+        # storage activation may not run under a response on another host.
+        exclusive = scope.get("method") == "POST" and (
+            (path.startswith("/api/v1/backups/") and path.endswith("/restore"))
+            or (
+                path.startswith("/api/v1/storage/migrations/")
+                and path.endswith(("/cutover", "/recover", "/cleanup"))
+            )
+            or path in ("/api/v1/setup", "/api/v1/setup/prepare-storage")
+        )
+
+        def prepare():
+            handle = try_lease("generation", shared=not exclusive)
+            if handle is not None:
+                try:
+                    refresh()
+                except BaseException:
+                    handle.close()
+                    raise
+            return handle
+
+        lease = await _acquire(
+            prepare, lambda handle: handle.close() if handle else None
+        )
+        if lease is None:
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1013})
+            else:
+                await JSONResponse(
+                    {"detail": "vault_busy"},
+                    status_code=503,
+                    headers={"Retry-After": "5"},
+                )(scope, receive, send)
+            return
+        with lease:
+
+            async def accepted(message: Message) -> None:
+                if message["type"] == "websocket.accept":
+                    lease.close()
+                await send(message)
+
+            await self._admit(scope, receive, accepted)
+
+    async def _admit(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -29,7 +108,7 @@ class VaultGenerationMiddleware:
             "/api/v1/storage/migrations/"
         ):
             if (
-                restore_in_progress()
+                await asyncio.to_thread(restore_in_progress)
                 and scope.get("method") not in {"GET", "HEAD", "OPTIONS"}
                 and not path.endswith("/recover")
             ):
@@ -42,7 +121,9 @@ class VaultGenerationMiddleware:
             await self.app(scope, receive, send)
             return
         is_restore = path.startswith("/api/v1/backups/") and path.endswith("/restore")
-        is_recovery_login = path == "/api/v1/auth/login" and restore_in_progress()
+        is_recovery_login = path == "/api/v1/auth/login" and await asyncio.to_thread(
+            restore_in_progress
+        )
         if is_recovery_login:
             scope.setdefault("state", {})["restore_recovery_login"] = True
         mutating = (
@@ -50,7 +131,9 @@ class VaultGenerationMiddleware:
             and not is_restore
             and not is_recovery_login
         )
-        if mutating and not begin_mutating_operation(foreground=True):
+        if mutating and not await _acquire(
+            lambda: begin_mutating_operation(foreground=True), _release_write
+        ):
             await JSONResponse(
                 {"detail": "restore_in_progress"},
                 status_code=503,
@@ -64,17 +147,8 @@ class VaultGenerationMiddleware:
                 end_mutating_operation(foreground=True)
 
     async def _pinned_request(self, scope: Scope, receive: Receive, send: Send) -> None:
-        admission = asyncio.create_task(asyncio.to_thread(generations.pin))
         try:
-            pinned = await asyncio.shield(admission)
-        except asyncio.CancelledError:
-
-            def release_admission(task):
-                if not task.cancelled() and task.exception() is None:
-                    task.result().close()
-
-            admission.add_done_callback(release_admission)
-            raise
+            pinned = await _acquire(generations.pin, lambda handle: handle.close())
         except StorageBackendNotBound:
             await self.app(scope, receive, send)
             return

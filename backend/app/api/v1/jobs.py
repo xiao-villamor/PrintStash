@@ -31,7 +31,7 @@ from app.core.security import (
     require_user,
 )
 from app.db.models import CollectionRole, JobKind, Model, Printer, PrinterRole, User
-from app.db.session import get_session_factory
+from app.db.session import get_session, get_session_factory
 from app.modules.derivatives import records as derivative_records
 from app.modules.identity import printer_rbac, rbac, ws_tickets
 from app.modules.identity.auth import get_user_by_id
@@ -156,10 +156,12 @@ def discard_staging(
     dependencies=[Depends(require_auth)],
     summary="Issue a one-use ticket for the events WebSocket",
 )
-def create_events_ticket(current_user: User = Depends(require_user)) -> dict:
+def create_events_ticket(
+    current_user: User = Depends(require_user), session: Session = Depends(get_session)
+) -> dict:
     assert current_user.id is not None
     return {
-        "ticket": ws_tickets.issue(current_user.id, ws_tickets.EVENTS_SCOPE),
+        "ticket": ws_tickets.issue(session, current_user, ws_tickets.EVENTS_SCOPE),
         "expires_in": ws_tickets.TTL_SECONDS,
     }
 
@@ -212,7 +214,11 @@ async def events_ws(websocket: WebSocket) -> None:
     the client to refetch everything it shows.
     """
     ticket = websocket.query_params.get("ticket")
-    user_id = ws_tickets.consume(ticket, ws_tickets.EVENTS_SCOPE) if ticket else None
+    user_id = (
+        await asyncio.to_thread(ws_tickets.consume, ticket, ws_tickets.EVENTS_SCOPE)
+        if ticket
+        else None
+    )
     with get_session_factory().scoped_session() as session:
         user = get_user_by_id(session, user_id) if user_id is not None else None
         if user is None or not user.is_active:

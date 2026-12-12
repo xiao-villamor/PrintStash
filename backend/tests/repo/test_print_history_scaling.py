@@ -188,7 +188,7 @@ class TestRecentHistory:
                     connection.exec_driver_sql("ANALYZE sqlite_schema")
 
                 with sqlite_work(db_session) as work:
-                    overview = read_overview(db_session, user, {})
+                    overview = read_overview(db_session, user)
                 instructions[with_statistics].append(work.instructions)
                 expected_unknown = (
                     [another.id, ambiguous.id] if admin else [ambiguous.id]
@@ -224,7 +224,7 @@ class TestRecentHistory:
             db_session.connection().exec_driver_sql("ANALYZE")
 
             with sqlite_work(db_session) as work:
-                overview = read_overview(db_session, user, {})
+                overview = read_overview(db_session, user)
             instructions.append(work.instructions)
             assert overview.attention[0].job.model.id == model.id
 

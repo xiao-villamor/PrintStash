@@ -29,7 +29,7 @@ from tests.factories import (
 )
 from tests.factories.ops import build_spool_consumption_receipt
 
-PREVIOUS = "d894076ee590"
+PREVIOUS = "cc29cf6481bd"
 REVISION = "ee8964733411"
 
 

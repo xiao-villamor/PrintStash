@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextvars
 import os
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.core.config import ProcessRole, settings
@@ -195,7 +196,11 @@ _held: dict | None = None
 _held_lock = threading.Lock()
 
 
-def _heartbeat_loop(stop: threading.Event, lanes: list[LaneName]) -> None:
+def _heartbeat_loop(
+    stop: threading.Event,
+    lanes: list[LaneName],
+    on_heartbeat: Callable[[], None] | None = None,
+) -> None:
     """Renew this executor's row and fences until the process stops."""
     from app.db.session import get_session_factory
     from app.modules.storage.capacity import CapacityManager
@@ -214,6 +219,8 @@ def _heartbeat_loop(stop: threading.Event, lanes: list[LaneName]) -> None:
             # The burst that raised this process's capacity lease has passed
             # by the next beat: hand back what it no longer holds.
             CapacityManager(get_session_factory()).trim_lease()
+            if on_heartbeat is not None:
+                on_heartbeat()
         except Exception:  # noqa: BLE001 - the next beat retries
             logger.warning("work heartbeat failed")
 
@@ -224,12 +231,13 @@ def start(
     catalog: WorkCatalog | None = None,
     publisher=None,
     sole_api: bool = False,
+    on_heartbeat: Callable[[], None] | None = None,
 ) -> WorkRuntime:
     """Bind and launch this process's engine, then reconcile everything once.
 
     ``publisher`` is where Job and derivative notices go (the API's event
     bus, or a worker's NOTIFY publisher); ``None`` publishes nothing.
-    ``sole_api`` says this process holds the vault's API lock, so any earlier
+    ``sole_api`` says this process holds the exclusive API lock, so any earlier
     API process is dead and its work is rerun now rather than after the
     stale window.
     """
@@ -284,6 +292,7 @@ def start(
             _heartbeat_loop,
             stop,
             list(catalog.lanes) if lanes is None else lanes,
+            on_heartbeat,
         ),
         name="work-heartbeat",
         daemon=True,

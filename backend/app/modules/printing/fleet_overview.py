@@ -1,6 +1,6 @@
 """Bounded views for the workshop's printer state and actionable queue entries."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import cast
 
 from sqlalchemy import ColumnElement, and_, case, false, func, or_, true
@@ -30,7 +30,7 @@ from app.modules.identity.printer_rbac import role_allows
 from app.modules.library.model_views.access import accessible_live_model_ids_stmt
 from app.modules.library.model_views.thumbnails import thumb_url
 from app.modules.printing.fleet import queue_order
-from app.modules.printing.printer_hub import LivePrintObservation
+from app.modules.printing.observations import LivePrintObservation, active_prints
 from app.schemas.fleet import (
     FleetAttentionKind,
     FleetAttentionRead,
@@ -207,7 +207,8 @@ def focused_job(
 
 
 def read_overview(
-    session: Session, user: User, observations: Mapping[int, LivePrintObservation]
+    session: Session,
+    user: User,
 ) -> FleetOverviewRead:
     printers = _printer_scope(user)
     running = session.execute(
@@ -246,6 +247,7 @@ def read_overview(
     ).all()
 
     eligible = {row.id for row in running if row.can_print}
+    observations = active_prints(session, {row.id for row in running})
     observed = {
         row.id: observation
         for row in running

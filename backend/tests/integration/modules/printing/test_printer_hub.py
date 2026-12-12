@@ -40,6 +40,7 @@ from tests.factories import (
     build_print_job,
     build_printer,
 )
+from tests.factories.printers import record_observation
 
 
 @contextmanager
@@ -408,27 +409,29 @@ class TestPrinterHubHandleStatus:
         assert printer_hub_module._reported_float(value) is None
 
     def test_attach_sends_the_current_snapshot_to_a_new_client(
-        self, hub: PrinterHub
+        self, hub: PrinterHub, db_session: Session
     ) -> None:
         websocket = MagicMock()
         websocket.send_json = AsyncMock()
-        hub.snapshots[3] = {"print_stats": {"state": "ready"}}
+        printer = build_printer(db_session)
+        record_observation(db_session, printer, {"print_stats": {"state": "ready"}})
 
-        asyncio.run(hub.attach(3, websocket.send_json))
+        asyncio.run(hub.attach(printer.id, websocket.send_json))
 
         websocket.send_json.assert_awaited_once()
 
     def test_attach_tolerates_a_client_that_is_already_gone(
-        self, hub: PrinterHub
+        self, hub: PrinterHub, db_session: Session
     ) -> None:
         # A browser that closed the tab between subscribing and the first frame.
         # Raising out of `attach` here would take down the printer's worker.
         websocket = MagicMock()
         websocket.send_json = AsyncMock(side_effect=RuntimeError("disconnected"))
-        hub.snapshots[3] = {"print_stats": {"state": "ready"}}
+        printer = build_printer(db_session)
+        record_observation(db_session, printer, {"print_stats": {"state": "ready"}})
 
-        asyncio.run(hub.attach(3, websocket.send_json))
-        asyncio.run(hub.detach(3, websocket.send_json))
+        asyncio.run(hub.attach(printer.id, websocket.send_json))
+        asyncio.run(hub.detach(printer.id, websocket.send_json))
 
 
 class TestStateMapping:
@@ -2234,3 +2237,36 @@ class TestWorkshopPolling:
 
         assert [row.progress for row in observed] == [0.75, 0.02]
         assert [row.job_id for row in observed] == [job.id, None]
+
+
+class TestSubscriptionHandoff:
+    @pytest.mark.asyncio
+    async def test_another_hub_reacquires_a_released_subscription(
+        self, db_session, tmp_path, monkeypatch
+    ):
+        from app.core.config import ProcessRole
+
+        monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
+        monkeypatch.setitem(_overlay, "db_url", "postgresql://localhost/test")
+        monkeypatch.setitem(_overlay, "process_role", ProcessRole.API)
+        monkeypatch.setitem(_overlay, "shared_storage", True)
+        printer = build_printer(db_session)
+        entered = asyncio.Queue()
+
+        async def connected(self, printer_id, stop):
+            await entered.put(self)
+            await stop.wait()
+
+        monkeypatch.setattr(PrinterHub, "_run_printer", connected)
+        first, second = PrinterHub(), PrinterHub()
+        try:
+            await first.start_all()
+            assert await asyncio.wait_for(entered.get(), 5) is first
+            await second.start_all()
+            assert printer.id not in second.tasks
+            await first.stop_all()
+            await second.reconcile()
+            assert await asyncio.wait_for(entered.get(), 5) is second
+        finally:
+            await first.stop_all()
+            await second.stop_all()

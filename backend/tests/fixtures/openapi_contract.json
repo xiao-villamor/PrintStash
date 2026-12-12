@@ -2548,6 +2548,20 @@
       "BatchCreate": {
         "additionalProperties": false,
         "properties": {
+          "compatibility_confirmation": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compatibility Confirmation"
+          },
           "compatibility_policy": {
             "$ref": "#/components/schemas/CompatibilityPolicy",
             "default": "safe"
@@ -2669,6 +2683,20 @@
       "BatchRouting": {
         "additionalProperties": false,
         "properties": {
+          "compatibility_confirmation": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compatibility Confirmation"
+          },
           "compatibility_policy": {
             "$ref": "#/components/schemas/CompatibilityPolicy",
             "default": "safe"
@@ -7649,6 +7677,20 @@
             "title": "Color Advisories",
             "type": "array"
           },
+          "compatibility_confirmation": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compatibility Confirmation"
+          },
           "missing_materials": {
             "items": {
               "type": "string"
@@ -11758,6 +11800,19 @@
         ],
         "title": "FeedAssignmentRead",
         "type": "object"
+      },
+      "FeedHoldReason": {
+        "enum": [
+          "feed_assignment_required",
+          "feed_slot_empty",
+          "feed_material_changed",
+          "feed_color_changed",
+          "feed_unit_missing",
+          "feed_state_unknown",
+          "feed_mapping_unsupported"
+        ],
+        "title": "FeedHoldReason",
+        "type": "string"
       },
       "FeedSelection": {
         "additionalProperties": false,
@@ -31014,7 +31069,7 @@
         "type": "object"
       },
       "ProcessRole": {
-        "description": "What one process of a deployment does (``VAULT_PROCESS_ROLE``).\n\n``all`` serves HTTP and runs every Job; ``api`` is the HTTP process of a\ndeployment with workers; ``worker`` runs Jobs and serves nothing.",
+        "description": "What one process of a deployment does (``VAULT_PROCESS_ROLE``).\n\n``all`` serves HTTP and runs every Job; ``api`` serves HTTP in a split\ndeployment. A ``worker`` runs Jobs and serves nothing.",
         "enum": [
           "all",
           "api",
@@ -31777,6 +31832,20 @@
       "QueueJobCreate": {
         "additionalProperties": false,
         "properties": {
+          "compatibility_confirmation": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compatibility Confirmation"
+          },
           "compatibility_policy": {
             "$ref": "#/components/schemas/CompatibilityPolicy",
             "default": "safe"
@@ -31907,6 +31976,20 @@
       "QueueJobUpdate": {
         "additionalProperties": false,
         "properties": {
+          "compatibility_confirmation": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compatibility Confirmation"
+          },
           "compatibility_policy": {
             "anyOf": [
               {
@@ -32229,6 +32312,17 @@
                 "type": "null"
               }
             ]
+          },
+          "release_blocker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReleaseBlocker"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Physical release blocker evaluated in focused job review."
           },
           "rolls": {
             "items": {
@@ -32874,6 +32968,42 @@
         "title": "RelatedProfilesRead",
         "type": "object"
       },
+      "ReleaseBlocker": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedHoldReason"
+              },
+              {
+                "enum": [
+                  "feed_assignment_incomplete",
+                  "material_mismatch_confirmation_required"
+                ],
+                "type": "string"
+              }
+            ],
+            "title": "Code"
+          },
+          "slot_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot Key"
+          }
+        },
+        "required": [
+          "code",
+          "slot_key"
+        ],
+        "title": "ReleaseBlocker",
+        "type": "object"
+      },
       "ReleaseHeldPlan": {
         "additionalProperties": false,
         "properties": {
@@ -33410,6 +33540,20 @@
       "ReservationPreviewRequest": {
         "additionalProperties": false,
         "properties": {
+          "compatibility_confirmation": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compatibility Confirmation"
+          },
           "compatibility_policy": {
             "$ref": "#/components/schemas/CompatibilityPolicy",
             "default": "safe"
@@ -34970,6 +35114,20 @@
       "SendToPrinter": {
         "additionalProperties": false,
         "properties": {
+          "compatibility_confirmation": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compatibility Confirmation"
+          },
           "compatibility_policy": {
             "$ref": "#/components/schemas/CompatibilityPolicy",
             "default": "safe"
@@ -45931,7 +46089,7 @@
     },
     "/api/v1/auth/logout": {
       "post": {
-        "description": "Invalidate access token and optionally revoke refresh token.",
+        "description": "Sign out of all sessions for this account.",
         "operationId": "logout_api_v1_auth_logout_post",
         "requestBody": {
           "content": {
