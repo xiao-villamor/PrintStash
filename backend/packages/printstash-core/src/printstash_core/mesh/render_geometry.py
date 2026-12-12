@@ -9,7 +9,7 @@ an entire placed triangle array. No parser or Trimesh dependency belongs here.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -328,7 +328,7 @@ _normal_kernels: ContextVar[NormalKernels | None] = ContextVar(
 
 
 @contextmanager
-def normal_kernels(kernels: NormalKernels) -> Iterator[None]:
+def normal_kernels(kernels: NormalKernels) -> Generator[None]:
     """Apply the supplied operations only within the current render."""
     with _normal_kernels.set(kernels):
         yield
