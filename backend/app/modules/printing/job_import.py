@@ -40,6 +40,7 @@ from app.db.models import (
     Metadata,
     Model,
     Printer,
+    PrinterProvider,
     PrintJob,
     PrintJobState,
 )
@@ -58,6 +59,7 @@ from app.modules.printing import (
     print_spools,
     production_attempts,
     production_costing,
+    spool_consumption,
 )
 from app.modules.printing import filament as filament_svc
 from app.modules.printing.costing import cost_profiles
@@ -76,6 +78,14 @@ _STATES = {
 # Live tracking closes an attempt whose print vanished from the printer's
 # status as failed with this error; the printer's history knows better.
 _DISAPPEARED = "provider_job_disappeared"
+_OPERATIONAL_FAILURES = frozenset(
+    {
+        _DISAPPEARED,
+        dispatch_leases.OUTCOME_UNKNOWN,
+        "operator_confirmed_not_printed",
+        "operator_marked_failed",
+    }
+)
 
 # A printer runs one job at a time. A run PrintStash measured live (dispatch
 # or live tracking, on its own clock) is the recorded attempt whose time span
@@ -277,8 +287,59 @@ def _measured_match(run: _Run, job: PrintJob | ProductionAttempt) -> float | Non
     return None
 
 
+def _history_can_finish(job: PrintJob) -> bool:
+    return (job.state in production_attempts.ACTIVE and job.finished_at is None) or (
+        job.state is PrintJobState.FAILED and job.error == _DISAPPEARED
+    )
+
+
+def _matches_observed_terminal(run: _Run, job: PrintJob) -> bool:
+    if job.state is PrintJobState.FAILED and job.error in _OPERATIONAL_FAILURES:
+        return False
+    return (
+        job.state in production_attempts.TERMINAL
+        and job.state is run.state
+        and job.started_at is not None
+        and job.finished_at is not None
+        and run.finished_at is not None
+        and run.started_at <= job.finished_at
+        and abs(run.finished_at - job.finished_at) <= CLOCK_TOLERANCE
+    )
+
+
+def _selected_dispatch_match(
+    run: _Run, job: PrintJob, *, observed_at: datetime
+) -> float | None:
+    if job.state in (PrintJobState.QUEUED, PrintJobState.UPLOADING) or _ids_disagree(
+        run.run, job
+    ):
+        return None
+    if job.provider_started_at is not None:
+        if run.started_at != job.provider_started_at:
+            return None
+        if job.provider_job_id is not None:
+            return -1.0 if run.run.run_id is not None else 0.0
+    requested_at = job.start_requested_at
+    if (
+        requested_at is None
+        or job.start_confirmed_at is None
+        or run.run.run_id is None
+        or run.run.filename != job.remote_filename
+        or not (_history_can_finish(job) or _matches_observed_terminal(run, job))
+        or not dispatch_leases.start_matches_request(
+            job, run.started_at, before=observed_at
+        )
+    ):
+        return None
+    # History may arrive long after dispatch. Only the printer's start time
+    # establishes whether this run belongs to the confirmed command window.
+    return (run.started_at - requested_at).total_seconds()
+
+
 def _pair_recorded_attempts(
-    runs: list[_Run], recorded: list[PrintJob | ProductionAttempt]
+    runs: list[_Run],
+    recorded: list[PrintJob | ProductionAttempt],
+    provider: PrinterProvider,
 ) -> dict[int, PrintJob | ProductionAttempt]:
     """Pair each run with at most one recorded attempt of the same file.
 
@@ -296,6 +357,16 @@ def _pair_recorded_attempts(
         if job.provider_job_id is not None and job.provider_started_at is not None:
             by_provider_id.setdefault(job.provider_job_id, []).append(job)
 
+    selected_dispatches = {
+        job.id
+        for job in recorded
+        if isinstance(job, PrintJob)
+        and provider is PrinterProvider.MOONRAKER
+        and job.source == "vault"
+        and job.spool_id is not None
+        and job.spool_selection_target is not None
+    }
+    observed_at = utcnow()
     candidates: list[tuple[float, int, PrintJob | ProductionAttempt]] = []
     for run in runs:
         # A printer-clock start plus the run ID identifies the execution even
@@ -303,14 +374,27 @@ def _pair_recorded_attempts(
         run_id = run.run.run_id
         if run_id is not None:
             for job in by_provider_id.get(run_id, ()):
-                if _id_match(run, job):
+                # Exact printer identity outranks a nearby recycled ID, even
+                # after a path change. Spool reconciliation separately requires
+                # the original filename. Never use clock tolerance for a
+                # dispatch bound to a specific spool.
+                if job.provider_started_at == run.started_at:
+                    candidates.append((-3.0, run.index, job))
+                elif isinstance(job, PrintJob) and job.id in selected_dispatches:
+                    continue
+                elif _id_match(run, job):
                     candidates.append((-2.0, run.index, job))
         for job in by_name.get(run.name, ()):
-            if job.provider_started_at is None and _id_match(run, job):
-                candidates.append((-1.0, run.index, job))
-            elif job.source != "manual" or isinstance(job, ProductionAttempt):
-                if (distance := _measured_match(run, job)) is not None:
+            if isinstance(job, PrintJob) and job.source == "manual":
+                continue
+            if isinstance(job, PrintJob) and job.id in selected_dispatches:
+                distance = _selected_dispatch_match(run, job, observed_at=observed_at)
+                if distance is not None:
                     candidates.append((distance, run.index, job))
+            elif job.provider_started_at is None and _id_match(run, job):
+                candidates.append((-1.0, run.index, job))
+            elif (distance := _measured_match(run, job)) is not None:
+                candidates.append((distance, run.index, job))
     pairs: dict[int, PrintJob | ProductionAttempt] = {}
     claimed: set[tuple[type, int | None]] = set()
     for _distance, index, job in sorted(candidates, key=lambda c: c[:2]):
@@ -325,6 +409,7 @@ def _pair_recorded_attempts(
             for job in recorded
             if isinstance(job, PrintJob)
             and (type(job), job.id) not in claimed
+            and job.id not in selected_dispatches
             and (
                 job.source == "manual"
                 or not (job.started_at or job.finished_at or job.dispatch_claimed_at)
@@ -415,13 +500,22 @@ def _complete_recorded(
 ) -> bool:
     """Fill what a recorded attempt lacks from the run the printer kept.
 
-    Facts PrintStash already measured are kept. An attempt left open, or
-    closed only because its print vanished from live status, takes the
-    printer's outcome: the history knows how the run ended.
+    Facts PrintStash already measured are kept. An open spool observation
+    uses the exact run's final measurement when it arrives. An attempt left
+    open, or closed because its print vanished from live status, takes the
+    printer's outcome from history.
     """
     if job.source == "manual":
         return False
     reported = run.run
+    same_observed_run = (
+        printer.provider is PrinterProvider.MOONRAKER
+        and job.spool_selection_target is not None
+        and reported.run_id is not None
+        and spool_consumption.RunIdentity(
+            reported.filename, reported.run_id, run.started_at
+        ).matches(job)
+    )
     changed = False
     if reported.run_id is not None and job.provider_job_id is None:
         job.provider_job_id = reported.run_id
@@ -432,21 +526,14 @@ def _complete_recorded(
     if job.actual_duration_s is None and reported.print_duration_s is not None:
         job.actual_duration_s = int(reported.print_duration_s)
         changed = True
-    if job.filament_used_mm is None and reported.filament_used_mm is not None:
-        job.filament_used_mm = reported.filament_used_mm
-        job.filament_used_g = _grams(session, job, reported.filament_used_mm)
-        changed = True
     if job.energy_kwh is None and reported.energy_kwh is not None:
         job.energy_kwh = reported.energy_kwh
         changed = True
     unknown_dispatch = job.error == dispatch_leases.OUTCOME_UNKNOWN
     unresolved = (
-        (job.state in production_attempts.ACTIVE and job.finished_at is None)
-        or (job.state is PrintJobState.UPLOADING)
-        or (
-            job.state is PrintJobState.FAILED
-            and (unknown_dispatch or job.error == _DISAPPEARED)
-        )
+        _history_can_finish(job)
+        or job.state is PrintJobState.UPLOADING
+        or (job.state is PrintJobState.FAILED and unknown_dispatch)
     )
     if unresolved:
         assert job.id is not None
@@ -469,10 +556,26 @@ def _complete_recorded(
         dispatch_leases.release(session, job.id)
         if job.state is PrintJobState.COMPLETED:
             job.progress = 1.0
-            job.filament_g_effective, job.cost = print_results.resolve_completion_cost(
-                session, job
-            )
+        elif printer.provider is PrinterProvider.MOONRAKER:
+            spool_consumption.discard_start(session, job.id)
         changed = True
+    used_mm = reported.filament_used_mm
+    if used_mm is not None:
+        if (
+            same_observed_run
+            and job.state is PrintJobState.COMPLETED
+            and run.state is PrintJobState.COMPLETED
+            and spool_consumption.stage_import_completion(session, job, used_mm)
+        ):
+            changed = True
+        elif job.filament_used_mm is None:
+            job.filament_used_mm = used_mm
+            job.filament_used_g = _grams(session, job, used_mm)
+            changed = True
+    if unresolved and job.state is PrintJobState.COMPLETED:
+        job.filament_g_effective, job.cost = print_results.resolve_completion_cost(
+            session, job
+        )
     if changed and job.production_rates is not None:
         production_costing.finish_job_cost(job)
     return changed
@@ -615,7 +718,7 @@ def import_runs(
         recorded = [row for row in recorded if row.id not in confirmed_manual_ids]
         # For a tied match, prefer the row with its own execution identity.
         recorded = [*archived, *recorded]
-    pairs = _pair_recorded_attempts(selected, recorded)
+    pairs = _pair_recorded_attempts(selected, recorded, printer.provider)
 
     attributed_ids = {run.file_id for run in selected if run.file_id is not None}
     metadata = (

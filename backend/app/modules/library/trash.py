@@ -62,6 +62,7 @@ from app.db.projections import content_changed
 from app.db.scopes import live, trashed
 from app.db.session import get_session_factory
 from app.modules.library import collection_covers, part_options
+from app.modules.printing import spool_consumption
 from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.expenses import late_material
 from app.modules.storage.storage_backend.contracts import (
@@ -790,6 +791,9 @@ def hard_delete_file(
     # Job observation can hold the job row while taking the File's KEY SHARE.
     # Remove those job links before taking the exclusive lock for reconciliation.
     review_unavailable_revision(session, file_row)
+    # The job FK clears receipt references in this write. Remove only
+    # unclosed observations after deletion, including any that raced it.
+    spool_consumption.discard_orphaned_starts(session)
     session.exec(delete(Metadata).where(col(Metadata.file_id) == file_id))
     session.exec(delete(PrintBatch).where(col(PrintBatch.file_id) == file_id))
     session.exec(
@@ -827,6 +831,7 @@ def hard_delete_printer(session: Session, printer: Printer) -> None:
     ).scalar_one_or_none()
     if claimed is None:
         raise PurgeConflictError("storage_cleanup_blocked")
+    spool_consumption.discard_starts(session, col(PrintJob.printer_id) == printer.id)
     session.exec(
         update(PrintJob)
         .where(PrintJob.printer_id == printer.id)

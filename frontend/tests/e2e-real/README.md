@@ -37,6 +37,12 @@ account deletion across reloads, and the API key receipt.
 
 `print-spools.spec.ts` prints a revision on the Moonraker emulator with a Spoolman spool active, imports the run, checks the reported spool in Model Activity, and queues a repeat whose confirmed spool plan is stored on a new attempt.
 
+`spoolman-consumption.spec.ts` starts a dedicated loopback emulator on an
+OS-assigned port. It applies the deduction once and drops the success
+acknowledgement. The test checks the balance before and after the operator
+reconciles the record, reloads Settings, and verifies that a printer grant
+alone cannot expose vault administration controls.
+
 `settings.spec.ts` verifies that shortening printer telemetry retention requires confirmation and that the confirmed policy survives reload.
 
 `batch.spec.ts` reveals a Model checkbox on hover before starting selection and applying real tags, deletes and moves, including undo and viewer permission checks.

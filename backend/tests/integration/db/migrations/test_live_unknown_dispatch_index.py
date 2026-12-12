@@ -28,9 +28,9 @@ class TestDispatchIndexUpgrade:
         )
         run_migrations(url)
         config = _alembic_config(url)
-        command.downgrade(config, _BEFORE)
         engine = create_engine(normalize_database_url(url))
         try:
+            # Today's factories write columns absent at the older revision.
             with Session(engine) as session:
                 printer = build_printer(session)
                 artifact = build_file(session, build_model(session))
@@ -50,7 +50,7 @@ class TestDispatchIndexUpgrade:
                 )
                 expected = [(unknown.id, unknown.error), (ordinary.id, ordinary.error)]
 
-            for revision in ("head", _BEFORE, "head"):
+            for revision in (_BEFORE, "head", _BEFORE, "head"):
                 if revision == "head":
                     command.upgrade(config, "head")
                 else:

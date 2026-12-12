@@ -14,7 +14,7 @@ class TestPrinterEnergyExpenses:
         config = Config(str(ALEMBIC_INI))
         config.set_main_option("script_location", str(ALEMBIC_DIR))
         config.set_main_option("sqlalchemy.url", url)
-        command.upgrade(config, "60c4b5427194")
+        command.upgrade(config, "e1580d2076ca")
         engine = create_engine(url)
         try:
             with engine.begin() as connection:
@@ -63,7 +63,7 @@ class TestPrinterEnergyExpenses:
                         ).scalar_one()
                         == 0
                     )
-            command.downgrade(config, "60c4b5427194")
+            command.downgrade(config, "e1580d2076ca")
             with engine.connect() as connection:
                 assert connection.execute(snapshot).one() == prior
                 assert (

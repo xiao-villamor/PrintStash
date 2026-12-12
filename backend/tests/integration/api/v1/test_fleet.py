@@ -599,6 +599,12 @@ class TestQueueScheduler:
         job = client.get("/api/v1/fleet/queue", headers=auth_headers).json()[0]
         assert job["state"] == "started"
         assert job["dispatch_attempts"] == 1
+        db_session.expire_all()
+        acknowledged = db_session.get_one(PrintJob, queued["id"])
+        assert acknowledged.state is PrintJobState.STARTED
+        assert acknowledged.start_requested_at is not None
+        assert acknowledged.start_confirmed_at is not None
+        assert acknowledged.start_requested_at <= acknowledged.start_confirmed_at
         provider.upload.assert_awaited_once()
         provider.start.assert_awaited_once()
 

@@ -17,7 +17,7 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -465,22 +465,171 @@ describe("SpoolmanConnectCard", () => {
       expect(screen.queryByRole("switch", { name: /Write consumption/ })).toBeNull();
     });
 
-    it("turns write-back on separately", async () => {
-      // It is the only part that changes data in the other system.
+    it("requires confirmation before enabling write-back", async () => {
       const user = userEvent.setup();
-      const { requestsWithMethod } = renderCard();
+      const app = renderCard();
 
       await user.click(await screen.findByRole("switch", { name: /Write consumption/ }));
 
+      expect(screen.getByRole("dialog", { name: "Enable consumption write-back?" })).toBeVisible();
+      expect(app.requestsWithMethod("PUT")).toHaveLength(0);
+    });
+
+    it("saves the confirmed write-back opt-in", async () => {
+      const user = userEvent.setup();
+      let receivedBase: string | null = null;
+      const { requestsWithMethod } = renderCard({
+        routes: {
+          "PUT /api/v1/spoolman": (_url, init) => {
+            receivedBase = new Headers(init?.headers).get("If-Match");
+            return json(aStatus({ edit_version: 2, write_enabled: true }));
+          },
+        },
+      });
+
+      await user.click(await screen.findByRole("switch", { name: /Write consumption/ }));
+      const dialog = screen.getByRole("dialog", { name: "Enable consumption write-back?" });
+      await user.click(within(dialog).getByRole("button", { name: "Enable write-back" }));
+
+      expect(requestsWithMethod("PUT").map(({ body }) => JSON.parse(body))).toEqual([
+        { write_enabled: true },
+      ]);
+      expect(receivedBase).toBe(`"spoolman-settings-e${"a".repeat(32)}-v1"`);
       await waitFor(() =>
-        expect(JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toMatchObject({
-          write_enabled: true,
-        }),
+        expect(screen.getByRole("switch", { name: /Write consumption/ })).toBeChecked(),
       );
+    });
+
+    it("offers no force override for legacy configuration", async () => {
+      renderCard({ status: aStatus({ native_hook_detected: true, write_force: true }) });
+
+      await screen.findByRole("switch", { name: /Write consumption/ });
+      expect(screen.queryByRole("checkbox", { name: /Write back anyway/ })).toBeNull();
+    });
+
+    it("excludes force from reviewed settings", async () => {
+      const user = userEvent.setup();
+      renderCard({
+        status: aStatus({ native_hook_detected: false, write_force: true }),
+        routes: { "PUT /api/v1/spoolman": json({ detail: "edit_conflict" }, 412) },
+      });
+
+      await user.click(screen.getByRole("button", { name: /^Save$/ }));
+      await user.click(await screen.findByRole("button", { name: /Review latest/ }));
+
+      await screen.findByRole("button", { name: "Use latest version" });
+      expect(screen.queryByText(/Write back anyway/)).toBeNull();
+    });
+
+    it("returns focus to the opt-in switch after Escape", async () => {
+      const user = userEvent.setup();
+      const app = renderCard();
+      const enabled = await screen.findByRole("switch", { name: /Write consumption/ });
+      await user.click(enabled);
+      const cancel = within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" });
+      await waitFor(() => expect(cancel).toHaveFocus());
+
+      await user.keyboard("{Escape}");
+
+      await waitFor(() => expect(enabled).toHaveFocus());
+      expect(app.requestsWithMethod("PUT")).toHaveLength(0);
+    });
+
+    it("turns write-back off immediately", async () => {
+      const app = renderCard({ status: aStatus({ write_enabled: true }) });
+      await userEvent.click(await screen.findByRole("switch", { name: /Write consumption/ }));
+
+      expect(app.requestsWithMethod("PUT").map(({ body }) => JSON.parse(body))).toEqual([
+        { write_enabled: false },
+      ]);
+    });
+
+    it("keeps a connection draft separate from consent for the saved target", async () => {
+      const user = userEvent.setup();
+      const app = renderCard({
+        routes: {
+          "PUT /api/v1/spoolman": json(aStatus({ edit_version: 2, write_enabled: true })),
+        },
+      });
+      const url = await screen.findByDisplayValue("http://spoolman.test:7912");
+      const key = screen.getByDisplayValue("********");
+      await user.clear(url);
+      await user.type(url, "http://draft.test:7912");
+      await user.clear(key);
+      await user.type(key, "unsaved-test-key");
+
+      await user.click(screen.getByRole("switch", { name: /Write consumption/ }));
+      const consent = within(screen.getByRole("dialog"));
+      expect(consent.getByText("Saved connection: http://spoolman.test:7912")).toBeVisible();
+      expect(consent.queryByText(/unsaved-test-key/)).toBeNull();
+      await user.click(consent.getByRole("button", { name: "Enable write-back" }));
+
+      await waitFor(() =>
+        expect(screen.getByRole("switch", { name: /Write consumption/ })).toBeChecked(),
+      );
+      expect(url).toHaveValue("http://draft.test:7912");
+      expect(key).toHaveValue("unsaved-test-key");
+      expect(app.requestsWithMethod("PUT").map(({ body }) => JSON.parse(body))).toEqual([
+        { write_enabled: true },
+      ]);
+    });
+
+    it("requires renewed consent after the saved connection changes", async () => {
+      const user = userEvent.setup();
+      const app = renderCard({
+        routes: { "PUT /api/v1/spoolman": json({ detail: "edit_conflict" }, 412) },
+      });
+      await user.click(await screen.findByRole("switch", { name: /Write consumption/ }));
+      await user.click(screen.getByRole("button", { name: "Enable write-back" }));
+      app.route({
+        "GET /api/v1/spoolman": json(
+          aStatus({ edit_version: 2, base_url: "http://latest.test:7912" }),
+        ),
+      });
+
+      await user.click(await screen.findByRole("button", { name: /Review latest/ }));
+      await user.click(
+        await screen.findByRole("button", { name: "Save my draft against this version" }),
+      );
+
+      const consent = within(screen.getByRole("dialog"));
+      expect(consent.getByText("Saved connection: http://latest.test:7912")).toBeVisible();
+      expect(app.requestsWithMethod("PUT")).toHaveLength(1);
     });
   });
 
   describe("the inventory", () => {
+    it.each([401, 403])("hides cached inventory on HTTP %i", async (status) => {
+      const app = renderCard({
+        seed: [
+          [queryKeys.spools, [{ id: 7, filament_name: "Private PLA", remaining_weight: 837 }]],
+        ],
+        routes: { "GET /api/v1/spoolman/spools": json({ detail: "access_denied" }, status) },
+      });
+      expect(await screen.findByText("Private PLA")).toBeVisible();
+      expect(screen.getByText("837g left")).toBeVisible();
+
+      await act(async () => app.client.refetchQueries({ queryKey: queryKeys.spools, exact: true }));
+
+      await waitFor(() => {
+        expect(screen.queryByText("Private PLA")).toBeNull();
+        expect(screen.queryByText("837g left")).toBeNull();
+      });
+    });
+
+    it("gives keyboard access to an overflowing inventory preview", async () => {
+      const spools = Array.from({ length: 7 }, (_, index) => ({
+        id: index + 1,
+        filament_name: `PLA ${index + 1}`,
+        remaining_weight: 500,
+      }));
+      renderCard({ seed: [[queryKeys.spools, spools]] });
+
+      const inventory = await screen.findByRole("list", { name: "Inventory" });
+      expect(inventory).toHaveAttribute("tabindex", "0");
+      expect(within(inventory).getAllByRole("listitem")).toHaveLength(7);
+    });
+
     it("lists the spools Spoolman is tracking", async () => {
       renderCard({
         seed: [

@@ -1,5 +1,24 @@
 # PrintStash Upgrade Guide
 
+## Unreleased Spoolman changes
+
+Stop the old API and workers before upgrading them together. The upgrade adds
+consumption records for new print attempts. Existing prints are never charged
+retroactively. Write-back remains optional and the old **Write back anyway**
+override no longer authorizes a deduction. Older clients may still send
+`write_force`. The server ignores it and reports it as false.
+
+Spool numbers belong to one Spoolman installation. A job already in the
+queue can still print after the upgrade, but a legacy selection cannot
+authorize a new automatic deduction. Check **Settings → Spoolman** for
+consumption to review. Update API clients to send the inventory reference
+with new selections as described in the linked guide.
+
+Check tracking for each Moonraker printer before relying on automatic
+deductions. If an earlier version may have counted a print twice, compare the
+original print and inventory records before changing any balance.
+See [Spoolman consumption](docs/provider-support.md#spoolman-consumption).
+
 ## 0.17.1 notes
 
 Before installing 0.17.1, check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)

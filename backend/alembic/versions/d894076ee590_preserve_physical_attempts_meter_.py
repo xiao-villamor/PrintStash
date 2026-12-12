@@ -1,7 +1,7 @@
 """preserve physical attempts meter evidence and production expense receipts
 
 Revision ID: d894076ee590
-Revises: 60c4b5427194
+Revises: e1580d2076ca
 Create Date: 2026-12-11 17:25:21.957310
 
 """
@@ -15,7 +15,7 @@ from app.db import analytics_failure_capture_v1, analytics_statistics_capture_v2
 
 # revision identifiers, used by Alembic.
 revision: str = "d894076ee590"
-down_revision: Union[str, Sequence[str], None] = "60c4b5427194"
+down_revision: Union[str, Sequence[str], None] = "e1580d2076ca"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
