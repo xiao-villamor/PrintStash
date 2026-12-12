@@ -39,7 +39,6 @@ from app.db.models import (
     Metadata,
     Model,
     Printer,
-    PrinterDispatchLease,
     PrinterProvider,
     PrintJob,
     PrintJobState,
@@ -60,7 +59,6 @@ from app.modules.printing import (
     production_costing,
     spool_consumption,
     spool_receipts,
-    spool_reservations,
 )
 from app.modules.printing import filament as filament_svc
 from app.modules.printing.costing import cost_profiles
@@ -651,16 +649,7 @@ def import_runs(
         recorded = [*archived, *recorded]
     pairs = _pair_recorded_attempts(selected, recorded, printer.provider)
     paired_jobs = [job for job in pairs.values() if isinstance(job, PrintJob)]
-    if any(job.spool_selection_target is not None for job in paired_jobs):
-        # A history page can finish several jobs. Take their lease locks
-        # before any receipt or reservation in the page is staged.
-        session.exec(
-            select(col(PrinterDispatchLease.printer_id))
-            .where(col(PrinterDispatchLease.job_id).in_(job.id for job in paired_jobs))
-            .order_by(col(PrinterDispatchLease.job_id))
-            .with_for_update()
-        ).all()
-        spool_reservations.lock_stock(session)
+    dispatch_leases.lock_stock_settlement(session, paired_jobs)
 
     attributed_ids = {run.file_id for run in selected if run.file_id is not None}
     metadata = (

@@ -185,6 +185,7 @@ def verify_selection_target(
 ) -> VerifiedSpoolTarget | None:
     if supplied is None or actor.id is None:
         return None
+    # Fence authority changes while allowing foreign keys to reference the actor.
     authority = session.execute(
         select(
             col(User.is_active),
@@ -193,7 +194,7 @@ def verify_selection_target(
             col(User.deleted_at),
         )
         .where(col(User.id) == actor.id)
-        .with_for_update()
+        .with_for_update(read=True)
     ).one_or_none()
     if (
         authority is None

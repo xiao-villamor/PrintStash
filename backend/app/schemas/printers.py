@@ -18,6 +18,7 @@ from app.db.models import (
 )
 from app.schemas.editing import EditingBase
 from app.schemas.feed_assignments import FeedAssignmentRead, FeedSelection
+from app.schemas.materials import CompatibilityConfirmation
 from app.schemas.print_spools import SpoolPlanRequest
 from app.schemas.production_costing import JobProductionCost
 
@@ -293,6 +294,7 @@ class SendToPrinter(SpoolPlanRequest):
     start_print: bool = False
     remote_filename: Optional[str] = Field(default=None, max_length=512)
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE
+    compatibility_confirmation: CompatibilityConfirmation | None = None
 
     @field_validator("remote_filename")
     @classmethod

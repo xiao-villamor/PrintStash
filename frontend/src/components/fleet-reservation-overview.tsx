@@ -31,7 +31,7 @@ export function RollFacts({
             <strong className="wrap-anywhere">
               {spoolIdentityLabel(roll.stock.spool_id, roll.stock.name)}
             </strong>
-            <span className="text-xs text-muted-foreground">
+            <span className="text-sm text-muted-foreground">
               {uiText("fleet.reservations.demand")} {formatReservationGrams(roll.demand_g, locale)}
             </span>
             {roll.shortage_g !== null && (
@@ -115,11 +115,11 @@ export function FleetReservationOverview({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <p>{shortageDetails.name}</p>
-              <p className="text-xs text-muted-foreground">{shortageDetails.context}</p>
+              <p className="text-sm text-muted-foreground">{shortageDetails.context}</p>
             </div>
             {reviewJob(firstShortage.job_id)}
           </div>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {uiText("fleet.reservations.reservedAhead")}
           </p>
           <RollFacts rolls={firstShortage.rolls} destination={shortageDetails.destination} />
@@ -136,7 +136,7 @@ export function FleetReservationOverview({
               >
                 <div>
                   <p className="wrap-anywhere font-medium">{details.name}</p>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-sm text-muted-foreground">
                     {details.context}
                     {job.held && ` · ${uiText("fleet.reservations.held")}`}
                   </p>

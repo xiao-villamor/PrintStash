@@ -1,6 +1,7 @@
 /** Reserve both plates against a real queue. A stock hold needs a separate operator release. */
 import { once } from "node:events";
 import { createServer } from "node:http";
+import type { Locator } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import type { PrintJobRead, SpoolmanStatus } from "@/types";
 import { expect, test } from "./helpers";
@@ -9,6 +10,15 @@ import { collapseNavigationSidebar, completedJob, gcodeFor } from "./util";
 const printer = `http://127.0.0.1:${process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? "7530"}`;
 const inventory = "/api/v1/spoolman";
 const queue = "/api/v1/fleet/queue";
+
+async function expectReadableDecision(copy: Locator) {
+  const sizeInRem = await copy.evaluate(
+    (node) =>
+      Number.parseFloat(getComputedStyle(node).fontSize) /
+      Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+  );
+  expect(sizeInRem).toBeGreaterThanOrEqual(0.875);
+}
 
 function platePair(name: string) {
   const members: Record<string, Uint8Array> = {};
@@ -136,6 +146,7 @@ test.describe("Spool reservations", () => {
       await page.getByRole("option", { name: /^#1 · Brick/ }).click();
       await expect(prepare).toContainText(/20\s*g short/);
       await expect(prepare).toContainText("B04");
+      await expectReadableDecision(prepare.getByText(/B04/));
       await expect(prepare).toContainText(station);
       const adding = page.waitForResponse(
         (response) => response.url().endsWith(queue) && response.request().method() === "POST",
@@ -166,12 +177,15 @@ test.describe("Spool reservations", () => {
       ] as const) {
         const reading = shortage.locator("dl > div").filter({ hasText: label });
         await expect(reading.getByRole("definition")).toHaveText(new RegExp(`^${grams}\\s*g$`));
+        await expectReadableDecision(reading.getByRole("definition"));
       }
+      const reviewHeight = await review.evaluate((dialog) => dialog.clientHeight);
       const openJob = review.getByRole("button", { name: `Review job #${second.id}`, exact: true });
       await shortage.getByRole("button", { name: `Review job #${second.id}` }).click();
       await review.getByRole("button", { name: "Reselect spools" }).click();
       await review.getByRole("button", { name: "Spool for the whole print" }).click();
       await page.getByRole("option", { name: /^#4 · Brick/ }).click();
+      await expect(review).toHaveJSProperty("clientHeight", reviewHeight);
       const decision = `${inventory}/reservations/queue/${second.id}/decision`;
       const saved = page.waitForResponse((response) => response.url().endsWith(decision));
       await review.getByRole("button", { name: "Save replacement" }).click();

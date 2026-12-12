@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
+from hashlib import sha256
+from math import isfinite
 
 from sqlalchemy import null, true, union_all, update
 from sqlalchemy.orm import Bundle
@@ -12,6 +15,7 @@ from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db.models import (
     ArtifactMaterialRequirement,
+    CompatibilityPolicy,
     File,
     FilePlateMaterialRequirement,
     LibraryRevision,
@@ -48,6 +52,7 @@ from app.schemas.materials import (
 
 _DEFAULT_TOOL_KEY = "tool0"
 _DEFAULT_TOOL_LABEL = "Tool 0"
+CONFIRMATION_REQUIRED = "material_mismatch_confirmation_required"
 
 
 class MaterialStateError(Exception):
@@ -539,6 +544,7 @@ class CompatibilityResult:
     reasons: tuple[str, ...]
     missing_materials: tuple[str, ...] = ()
     color_advisories: tuple[str, ...] = ()
+    compatibility_confirmation: str | None = None
 
 
 def _normalise(value: str) -> str:
@@ -584,11 +590,92 @@ def compatibility_for_printer(
         metadata = session.exec(
             select(Metadata).where(Metadata.file_id == file_id)
         ).first()
-    return compatibility_for_material_state(
-        requirements,
-        metadata.nozzle_diameter_mm if metadata else None,
-        read_material_state(session, printer_id),
+    nozzle = metadata.nozzle_diameter_mm if metadata else None
+    state = read_material_state(session, printer_id)
+    result = compatibility_for_material_state(requirements, nozzle, state)
+    if result.verdict != "mismatch":
+        return result
+
+    # Hash the effective facts that explain the mismatch. Provider heartbeats,
+    # spool counters and labels have no bearing on the operator's decision.
+    slots = [
+        (
+            slot.slot_key,
+            slot.source.value,
+            slot.tool_key or "",
+            slot.state.value,
+            _normalise(slot.material_type or ""),
+        )
+        for slot in state.slots
+        if not slot.stale
+        and slot.source != MaterialSource.MOONRAKER_SPOOLMAN
+        and "material_type_mismatch" in result.reasons
+    ]
+    tools = [
+        (tool.tool_key, tool.source.value, tool.nozzle_diameter_mm)
+        for tool in state.tools
+        if not tool.stale
+        and tool.nozzle_diameter_mm is not None
+        and "nozzle_diameter_mismatch" in result.reasons
+    ]
+    if (nozzle is not None and not isfinite(nozzle)) or any(
+        not isfinite(diameter) for _, _, diameter in tools
+    ):
+        return result
+    facts = (
+        1,
+        printer_id,
+        file_id,
+        artifact.sha256,
+        plate_index,
+        nozzle,
+        sorted(
+            (
+                row.tool_index,
+                _normalise(row.material_type or ""),
+                _normalise(row.color_hex or ""),
+            )
+            for row in requirements
+        ),
+        sorted(slots),
+        sorted(tools),
+        result.reasons,
+        result.missing_materials,
     )
+    return replace(
+        result,
+        compatibility_confirmation=sha256(
+            json.dumps(facts, separators=(",", ":")).encode()
+        ).hexdigest(),
+    )
+
+
+def require_compatibility_confirmation(
+    session: Session,
+    file_id: int,
+    printer_id: int,
+    plate_index: int | None,
+    policy: CompatibilityPolicy,
+    confirmation: str | None,
+) -> str | None:
+    """Check a bound destination and return the evidence accepted for admission."""
+    try:
+        result = compatibility_for_printer(session, file_id, printer_id, plate_index)
+    except MaterialStateError as exc:
+        raise OperationError(exc.code, kind=ErrorKind.NOT_FOUND) from exc
+    if result.verdict == "compatible":
+        return None
+    if result.verdict == "mismatch":
+        if (
+            policy == CompatibilityPolicy.ALLOW_MISMATCH
+            and confirmation is not None
+            and result.compatibility_confirmation == confirmation
+        ):
+            return confirmation
+        raise OperationError(CONFIRMATION_REQUIRED, kind=ErrorKind.CONFLICT)
+    if policy == CompatibilityPolicy.ALLOW_MISMATCH and confirmation is not None:
+        raise OperationError(CONFIRMATION_REQUIRED, kind=ErrorKind.CONFLICT)
+    return None
 
 
 def compatibility_for_material_state(
@@ -702,6 +789,7 @@ def compatibility_report(
                 reasons=list(result.reasons),
                 missing_materials=list(result.missing_materials),
                 color_advisories=list(result.color_advisories),
+                compatibility_confirmation=result.compatibility_confirmation,
             )
             for printer_id in printer_ids
         ],

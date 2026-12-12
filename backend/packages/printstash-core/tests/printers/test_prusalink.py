@@ -1021,6 +1021,35 @@ class TestUpload:
 
 class TestStart:
     @pytest.mark.asyncio
+    async def test_calls_the_publication_guard_after_storage_resolution(self) -> None:
+        seen: list[tuple[str, str]] = []
+
+        async def guard() -> None:
+            seen.append(("GUARD", ""))
+
+        await make_client(recording(seen)).start("cube.gcode", before_publish=guard)
+
+        assert seen == [
+            ("GET", "/api/v1/storage"),
+            ("GUARD", ""),
+            ("POST", "/api/v1/files/local/cube.gcode"),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_guard_refusal_prevents_the_start_post(self) -> None:
+        seen: list[tuple[str, str]] = []
+        refusal = ProviderError("start refused", code="stock_review_required")
+
+        async def guard() -> None:
+            raise refusal
+
+        with pytest.raises(ProviderError) as raised:
+            await make_client(recording(seen)).start("cube.gcode", before_publish=guard)
+
+        assert raised.value is refusal
+        assert seen == [("GET", "/api/v1/storage")]
+
+    @pytest.mark.asyncio
     async def test_posts_to_the_files_own_url(self) -> None:
         seen: list[tuple[str, str]] = []
 

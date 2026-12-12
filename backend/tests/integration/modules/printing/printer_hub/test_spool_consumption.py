@@ -65,6 +65,7 @@ from app.modules.printing import (
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import MoonrakerProvider
 from app.schemas.production_costing import JobCostRates
+from tests._statements import StatementLog
 from tests.containers import fresh_postgres_database
 from tests.factories import (
     a_gcode_artifact,
@@ -377,6 +378,34 @@ def _drive_usage(
 
 
 class TestSpoolConsumption:
+    @pytest.mark.parametrize("terminal", ["complete", "idle"])
+    def test_terminal_stock_lock_precedes_browse_revision(
+        self, usage_db: None, db_session: Session, terminal: str
+    ) -> None:
+        printer_id, job_id = _record_dispatch(db_session, NATIVE, 1)
+        hub = PrinterHub()
+        hub._sync_active_job_db(
+            printer_id, "printing", REMOTE, 0.1, _frame("printing")["print_stats"]
+        )
+        with StatementLog().recording() as recorded:
+            hub._sync_active_job_db(
+                printer_id, terminal, REMOTE, 1.0, _frame(terminal)["print_stats"]
+            )
+        db_session.expire_all()
+        assert db_session.get_one(PrintJob, job_id).finished_at is not None
+        sql = [" ".join(s.sql.split()) for s in recorded.statements]
+        stock = next(
+            i
+            for i, s in enumerate(sql)
+            if s.startswith("SELECT system_config.id FROM system_config")
+        )
+        terminal_update = next(
+            i
+            for i, s in enumerate(sql)
+            if s.startswith("UPDATE print_jobs SET") and "state=" in s
+        )
+        assert stock < terminal_update
+
     @pytest.fixture(autouse=True)
     def live_clock(self, monkeypatch: pytest.MonkeyPatch) -> None:
         present = datetime.now(UTC) - timedelta(seconds=5)

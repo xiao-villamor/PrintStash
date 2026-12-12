@@ -34,6 +34,7 @@ from app.db.models import (
     PrinterRole,
     PrintJob,
     PrintJobState,
+    RoutingStrategy,
     StockReason,
     User,
 )
@@ -47,6 +48,7 @@ from app.modules.printing import (
     dispatch_leases,
     feed_assignments,
     fleet,
+    materials,
     production_attempts,
     production_costing,
     spool_reservations,
@@ -55,7 +57,11 @@ from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
 )
-from app.modules.printing.printer_provider import PrinterProviderClient, ProviderError
+from app.modules.printing.printer_provider import (
+    PrinterProviderClient,
+    ProviderError,
+    PrusaLinkProvider,
+)
 from app.modules.storage.artifact_content import (
     ArtifactContentError,
     ArtifactContentMissingError,
@@ -273,6 +279,11 @@ async def transfer_artifact(
                 await provider.upload(local, remote_filename)
                 if start_print:
                     before_publish = None
+                    prusalink = (
+                        cast(PrusaLinkProvider, provider)
+                        if isinstance(provider, PrusaLinkProvider)
+                        else None
+                    )
                     if managed_start is not None:
                         assert job_id is not None
                         try:
@@ -288,7 +299,7 @@ async def transfer_artifact(
                                 job_id, stock=managed_start, observation=observation
                             )
 
-                        if isinstance(provider, BambuClient):
+                        if prusalink is not None or isinstance(provider, BambuClient):
                             before_publish = fence
                         else:
                             await asyncio.to_thread(fence)
@@ -333,6 +344,13 @@ async def transfer_artifact(
                         ):
                             await provider.start(
                                 remote_filename, before_publish=before_publish
+                            )
+                        elif prusalink is not None and before_publish is not None:
+                            await prusalink.start(
+                                remote_filename,
+                                before_publish=partial(
+                                    asyncio.to_thread, before_publish
+                                ),
                             )
                         else:
                             await provider.start(remote_filename)
@@ -394,6 +412,7 @@ class StockDispatchCandidate:
     selection_target: str
     requester_id: int | None
     actor: spool_reservations.StockActor | None
+    manual: bool
 
 
 def _claim_next_sync(
@@ -484,6 +503,7 @@ def _claim_next_sync(
                         if row.spool_selection_target is not None
                         else row.compatibility_policy
                     ),
+                    check_manual_compatibility=row.spool_selection_target is None,
                 )
             except fleet.FleetError as exc:
                 printer, blocked_reason = None, exc.code
@@ -575,6 +595,7 @@ def _claim_next_sync(
                     row.spool_selection_target,
                     row.requested_by,
                     actor,
+                    row.routing_strategy == RoutingStrategy.MANUAL,
                 )
                 break
             hold = (
@@ -639,6 +660,11 @@ def _claim_next_sync(
         printer_name = next(
             row.name for row in routing.printers if row.id == printer_id
         )
+        if pending_updates:
+            # Queue edits lock jobs by ID. The next runnable job can have a
+            # lower ID than an earlier blocked row. Release the advisory writes
+            # before taking its lock, then claim only the version we inspected.
+            session.commit()
         if not _stage_dispatch_claim(
             session,
             candidate_id,
@@ -716,18 +742,33 @@ def _lock_stock_candidate(
         or job.updated_at != candidate.job_version
         or job.spool_selection_target != candidate.selection_target
         or job.requested_by != candidate.requester_id
+        or candidate.manual != (job.routing_strategy == RoutingStrategy.MANUAL)
+        or (candidate.manual and job.printer_id != candidate.printer_id)
     ):
         return None
     return job
 
 
 def _hold_stock_candidate(
-    candidate: StockDispatchCandidate, reason: StockReason
+    candidate: StockDispatchCandidate,
+    reason: StockReason,
+    *,
+    check_compatibility: bool = False,
 ) -> bool:
     with get_session_factory().scoped_session() as session:
         job = _lock_stock_candidate(session, candidate)
         if job is None:
             return False
+        if check_compatibility:
+            try:
+                spool_reservations.require_saved_compatibility(
+                    session, job, candidate.printer_id
+                )
+            except OperationError as exc:
+                if exc.code != materials.CONFIRMATION_REQUIRED:
+                    return False
+            else:
+                return False
         lease = session.exec(
             select(col(PrinterDispatchLease.job_id))
             .where(col(PrinterDispatchLease.job_id) == candidate.job_id)
@@ -745,6 +786,8 @@ def _hold_stock_candidate(
                 return False
         if not spool_reservations.stage_execution_hold(session, job, reason):
             return False
+        if check_compatibility:
+            job.blocked_reason = materials.CONFIRMATION_REQUIRED
         job.updated_at = max(
             utcnow().replace(tzinfo=None), job.updated_at + timedelta(microseconds=1)
         )
@@ -774,6 +817,7 @@ def _claim_stock_dispatch(
             check_feeds=True,
             target_group=job.target_group,
             compatibility_policy=CompatibilityPolicy.SAFE,
+            check_manual_compatibility=False,
         )
         artifact = session.get(File, job.file_id, populate_existing=True)
         model = session.get(Model, job.model_id, populate_existing=True)
@@ -787,6 +831,10 @@ def _claim_stock_dispatch(
             or model.deleted_at is not None
         ):
             return None
+        if candidate.manual:
+            spool_reservations.require_saved_compatibility(
+                session, job, candidate.printer_id
+            )
         if not dispatch_leases.acquire(session, candidate.printer_id, candidate.job_id):
             return None
         job.printer_id = candidate.printer_id
@@ -842,6 +890,13 @@ async def dispatch_next(
             held = await asyncio.to_thread(
                 _hold_stock_candidate, claimed, StockReason.REVIEW_REQUIRED
             )
+        elif claimed.manual and await asyncio.to_thread(
+            _hold_stock_candidate,
+            claimed,
+            StockReason.REVIEW_REQUIRED,
+            check_compatibility=True,
+        ):
+            held = True
         else:
             try:
                 observation = await spool_reservations.observe(
@@ -862,7 +917,10 @@ async def dispatch_next(
                 reason = dispatch_leases.stock_refusal_reason(exc.code)
                 if reason is not None:
                     held = await asyncio.to_thread(
-                        _hold_stock_candidate, claimed, reason
+                        _hold_stock_candidate,
+                        claimed,
+                        reason,
+                        check_compatibility=exc.code == materials.CONFIRMATION_REQUIRED,
                     )
         if not held:
             excluded.add(claimed.job_id)

@@ -947,7 +947,9 @@ def seed_sliced_hold(
     actor = db_session.exec(select(User).where(User.username == "test-writer")).one()
     target, _ = inventory
 
-    def seed(weights, *, assignments=((2, 3),), identities=None, verified=True):
+    def seed(
+        weights, *, assignments=((2, 3),), identities=None, verified=True, printer=None
+    ):
         artifact = make_file(
             make_model(), filename="roles.gcode.3mf", file_type=FileType.GCODE
         )
@@ -957,7 +959,7 @@ def seed_sliced_hold(
         job = build_print_job(
             db_session,
             artifact,
-            printer=make_printer(),
+            printer=printer if printer is not None else make_printer(),
             plate_index=7,
             requested_by=actor.id,
         )
@@ -995,6 +997,222 @@ def seed_sliced_hold(
 def _role_review(client, headers, job_id):
     (row,) = _queue_review(client, headers, job_id=job_id)["jobs"]
     return row
+
+
+@pytest.fixture
+def seed_feed_hold(db_session, make_printer, seed_sliced_hold):
+    from app.core.time import utcnow
+    from app.db.models import (
+        FilePlate,
+        MaterialSlotState,
+        MaterialSource,
+        PrinterMaterialSlot,
+        PrinterProvider,
+        PrintJob,
+        PrintJobFeedAssignment,
+    )
+
+    def seed():
+        printer = make_printer(
+            provider=PrinterProvider.BAMBU_LAN,
+            bambu_serial="00M000000000001",
+            provider_material_sync_enabled=True,
+        )
+        job_id = seed_sliced_hold({2: 20.0}, printer=printer)
+        job = db_session.get_one(PrintJob, job_id)
+        plate = db_session.exec(
+            select(FilePlate).where(
+                FilePlate.file_id == job.file_id, FilePlate.number == 7
+            )
+        ).one()
+        plate.project_filament_count = 3
+        tray = PrinterMaterialSlot(
+            printer_id=printer.id,
+            label="Test tray",
+            slot_key="ams:0:1",
+            source=MaterialSource.BAMBU_AMS,
+            state=MaterialSlotState.LOADED,
+            material_type="PLA",
+            color_hex="#FF0000",
+            observed_at=utcnow(),
+        )
+        db_session.add_all(
+            [
+                plate,
+                tray,
+                PrintJobFeedAssignment(
+                    job_id=job_id,
+                    filament_index=2,
+                    slot_key=tray.slot_key,
+                    expected_material="PLA",
+                    expected_color="#FF0000",
+                    assigned_by=job.requested_by,
+                ),
+            ]
+        )
+        db_session.commit()
+        return job_id, tray
+
+    return seed
+
+
+class TestFocusedReleaseBlocker:
+    @pytest.mark.parametrize(
+        ("change", "code"),
+        [
+            ("empty", "feed_slot_empty"),
+            ("color", "feed_color_changed"),
+            ("missing", "feed_unit_missing"),
+            ("stale", "feed_unit_missing"),
+            ("unknown", "feed_state_unknown"),
+        ],
+    )
+    def test_projects_saved_feed_blocker(
+        self, client, auth_headers, db_session, seed_feed_hold, change, code
+    ):
+        from app.db.models import MaterialSlotState
+
+        job_id, tray = seed_feed_hold()
+        if change == "empty":
+            tray.state = MaterialSlotState.EMPTY
+        elif change == "color":
+            tray.color_hex = "#0000FF"
+        elif change == "missing":
+            db_session.delete(tray)
+        elif change == "stale":
+            tray.observed_at = None
+        else:
+            tray.state = MaterialSlotState.UNKNOWN
+        db_session.commit()
+
+        row = _role_review(client, auth_headers, job_id)
+
+        assert row["release_blocker"] == {"code": code, "slot_key": "ams:0:1"}
+        assert row["held"] and row["actions"] == ["reselect"]
+        assert row["rolls"]
+
+    @pytest.mark.parametrize("during_observation", [False, True])
+    def test_refuses_newly_invalid_feed(
+        self,
+        client,
+        auth_headers,
+        db_session,
+        seed_feed_hold,
+        monkeypatch,
+        during_observation,
+    ):
+        from app.api.v1 import spool_reservations
+        from app.db.models import MaterialSlotState, PrinterMaterialSlot
+        from app.db.session import get_session_factory
+
+        job_id, tray = seed_feed_hold()
+        before = _role_review(client, auth_headers, job_id)
+        assert "release" in before["actions"]
+        tray_id = tray.id
+        original = httpx.AsyncHTTPTransport.handle_async_request
+
+        async def unload(transport, request):
+            response = await original(transport, request)
+            with get_session_factory().session() as session:
+                session.get_one(
+                    PrinterMaterialSlot, tray_id
+                ).state = MaterialSlotState.EMPTY
+                session.commit()
+            return response
+
+        if not during_observation:
+            tray.state = MaterialSlotState.EMPTY
+            db_session.commit()
+        wakes = []
+        monkeypatch.setattr(
+            spool_reservations, "wake_dispatch", lambda: wakes.append(job_id)
+        )
+
+        with monkeypatch.context() as patch:
+            if during_observation:
+                patch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", unload)
+            refusal = _decide(client, auth_headers, before, {"action": "release"})
+
+        assert refusal.status_code == 409
+        assert refusal.json()["detail"] == "feed_slot_empty"
+        after = _role_review(client, auth_headers, job_id)
+        assert after["release_blocker"]["code"] == "feed_slot_empty"
+        assert after["held"] and after["etag"] == before["etag"]
+        assert after["planned"] == before["planned"]
+        assert not wakes
+
+    def test_projects_changed_physical_confirmation(
+        self, client, auth_headers, db_session, seed_sliced_hold
+    ):
+        from app.db.models import (
+            CompatibilityPolicy,
+            Printer,
+            PrintJob,
+            SpoolReservationPlan,
+        )
+        from app.modules.printing.materials import compatibility_for_printer
+        from tests.factories.printers import build_material_slot
+
+        job_id = seed_sliced_hold({2: 20.0})
+        job = db_session.get_one(PrintJob, job_id)
+        printer = db_session.get_one(Printer, job.printer_id)
+        tray = build_material_slot(db_session, printer, material_type="PETG")
+        proof = compatibility_for_printer(
+            db_session, job.file_id, printer.id, job.plate_index
+        )
+        assert proof.compatibility_confirmation
+        job.compatibility_policy = CompatibilityPolicy.ALLOW_MISMATCH
+        db_session.get_one(
+            SpoolReservationPlan, job_id
+        ).compatibility_confirmation = proof.compatibility_confirmation
+        db_session.commit()
+        before = _role_review(client, auth_headers, job_id)
+        assert "release" in before["actions"] and before["release_blocker"] is None
+        tray.material_type = "ABS"
+        db_session.commit()
+
+        row = _role_review(client, auth_headers, job_id)
+
+        assert row["release_blocker"] == {
+            "code": "material_mismatch_confirmation_required",
+            "slot_key": None,
+        }
+        assert row["actions"] == ["reselect"]
+        assert row["etag"] == before["etag"]
+
+    def test_masks_physical_blocker_for_revoked_requester(
+        self, client, db_session, make_user, seed_feed_hold
+    ):
+        from app.db.models import MaterialSlotState, PrintJob
+
+        job_id, tray = seed_feed_hold()
+        tray.state = MaterialSlotState.EMPTY
+        owner_id = db_session.get_one(PrintJob, job_id).requested_by
+        db_session.get_one(User, owner_id).is_superuser = False
+        db_session.commit()
+        reviewer = _headers(make_user(superuser=True))
+
+        row = _role_review(client, reviewer, job_id)
+
+        assert row["reason"] == "requester_access_revoked"
+        assert row["release_blocker"] is None
+
+    def test_overview_skips_physical_verification(
+        self, client, auth_headers, seed_feed_hold
+    ):
+        from tests._statements import StatementLog
+
+        for _ in range(3):
+            seed_feed_hold()
+        with StatementLog().recording() as statements:
+            overview = _queue_review(client, auth_headers)
+
+        assert len(overview["jobs"]) == 3
+        assert all(job["release_blocker"] is None for job in overview["jobs"])
+        assert not any(
+            "printer_material_slots" in statement.sql
+            for statement in statements.statements
+        )
 
 
 def _queue_review(client, headers, **filters):
@@ -1221,6 +1439,7 @@ class TestQueueReviewAdvisoryActions:
 
         assert row["reason"] == "inventory_unavailable"
         assert row["actions"] == []
+        assert row["plan_requirements"]["preserved"] == []
         result = _decide(client, auth_headers, row, _reselect_body(target))
         assert result.status_code == 409, result.text
         assert _role_review(client, auth_headers, job)["held"] is False

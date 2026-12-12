@@ -71,6 +71,9 @@ class SpoolReservationPlan(SQLModel, table=True):
     identities: dict[str, list[int | str | None]] = Field(
         sa_column=Column(JSON, nullable=False)
     )
+    # Only the exact physical mismatch seen by the operator can be reused.
+    # Legacy allow_mismatch flags cannot supply that evidence on upgrade.
+    compatibility_confirmation: str | None = Field(default=None, max_length=64)
     hold_reason: StockReason | None = Field(
         default=None, sa_column=Column(EnumText(StockReason), nullable=True)
     )

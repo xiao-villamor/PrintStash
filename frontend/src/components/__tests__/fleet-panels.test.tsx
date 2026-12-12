@@ -562,6 +562,78 @@ describe("FleetQueuePanel", () => {
     );
   });
 
+  it("keeps an unchanged override out of the queue PATCH", async () => {
+    const job = makeJob({ routing_strategy: "manual", compatibility_policy: "allow_mismatch" });
+    updateJob.mockResolvedValue(job);
+    renderQueuePanel({ jobs: [job] });
+    await userEvent.click(screen.getByRole("button", { name: "Edit bracket.gcode" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save job" }));
+    expect(updateJob).toHaveBeenCalledWith(job.id, { expected_updated_at: job.updated_at });
+  });
+
+  it("uses the original queue edit version on the reviewed PATCH", async () => {
+    const job = makeJob({ plate_index: 2 });
+    const confirmation = "a".repeat(64);
+    let saves = 0;
+    const app = renderApp(<FleetQueuePanel printers={[makePrinter({ id: 2 })]} />, {
+      auth: adminSession({ verified: true }),
+      routes: {
+        "GET /api/v1/fleet/queue": json([job]),
+        "GET /api/v1/fleet/summary": json(makeSummary()),
+        "POST /api/v1/fleet/compatibility": json({
+          file_id: job.file_id,
+          requirements: [],
+          nozzle_diameter_mm: null,
+          printers: [
+            {
+              printer_id: 2,
+              verdict: "mismatch",
+              reasons: ["nozzle_diameter_mismatch"],
+              missing_materials: [],
+              color_advisories: [],
+              compatibility_confirmation: confirmation,
+            },
+          ],
+        }),
+        "PATCH /api/v1/fleet/queue/1": () =>
+          ++saves === 1
+            ? json({ detail: "material_mismatch_confirmation_required" }, 409)
+            : json({ detail: "queue_job_changed" }, 409),
+      },
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Edit bracket.gcode" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit queue job" });
+    await userEvent.selectOptions(within(dialog).getByLabelText("Routing"), "manual");
+    await userEvent.selectOptions(within(dialog).getByLabelText("Printer"), "2");
+    await userEvent.selectOptions(
+      within(dialog).getByLabelText("Material compatibility"),
+      "allow_mismatch",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save job" }));
+    await screen.findByRole("dialog", { name: "Print with a known material mismatch?" });
+    expect(saves).toBe(1);
+    expect(
+      JSON.parse(
+        app.requestsWithMethod("POST").find(({ url }) => url.endsWith("/compatibility"))?.body ??
+          "{}",
+      ),
+    ).toEqual({
+      file_id: job.file_id,
+      printer_ids: [2],
+      plate_index: 2,
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Print anyway" }));
+    await waitFor(() => expect(saves).toBe(2));
+    expect(JSON.parse(app.requestsWithMethod("PATCH")[1].body ?? "{}")).toMatchObject({
+      expected_updated_at: job.updated_at,
+      strategy: "manual",
+      printer_id: 2,
+      compatibility_policy: "allow_mismatch",
+      compatibility_confirmation: confirmation,
+    });
+    expect(screen.getByRole("dialog", { name: "Edit queue job" })).toBeVisible();
+  });
+
   it("retrying a failed retryable job calls retryFleetJob", async () => {
     retryJob.mockResolvedValue(makeJob({ id: 9, state: "queued" }));
     renderQueuePanel({

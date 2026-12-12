@@ -6,6 +6,12 @@ import { SpoolPicker } from "@/components/spool-picker";
 import { ComposerReservationPreview } from "@/components/composer-reservation-preview";
 import { reservationReasonLabel, reservationRefusalReason } from "@/components/reservation-stock";
 import { refreshReservations, useReservationPreview } from "@/features/printers/spool-reservations";
+import {
+  compatibilityConfirmationRequired,
+  mismatchReviewFacts,
+  reviewedMismatches,
+  type ReviewedMismatch,
+} from "@/features/printers/compatibility-confirmation";
 import { useQueueAdvice } from "@/lib/queries/insights";
 import { ReadFailure } from "@/components/read-failure";
 import { ErrorState } from "@/components/ui/error-state";
@@ -35,6 +41,7 @@ import {
   sendToPrinter,
 } from "@/lib/api";
 import { currentPickerStock, usePrinters, useSpoolmanStatus, useSpools } from "@/lib/queries";
+import { queryKeys } from "@/lib/query-client";
 import { formatGrams } from "@/lib/format";
 import { displayModelName } from "@/lib/display-name";
 import { createTask, updateTask } from "@/lib/task-center";
@@ -46,6 +53,7 @@ import {
   FileRead,
   JobPriority,
   ModelPrinterFileRead,
+  PrinterRead,
   QueueJobCreate,
   RoutingStrategy,
 } from "@/types";
@@ -86,6 +94,12 @@ export interface SendToCommands {
   createFleetBatch: typeof createFleetBatch;
   enqueueFleetJob: typeof enqueueFleetJob;
   sendToPrinter: typeof sendToPrinter;
+}
+
+interface MismatchReview {
+  draft: symbol;
+  session: number;
+  mismatches: ReviewedMismatch[];
 }
 
 const API_COMMANDS: SendToCommands = {
@@ -214,7 +228,8 @@ export function SendToButtons({
   const [queuePrinterId, setQueuePrinterId] = useState<number | null>(null);
   const deliveryModeName = useId();
   const [compatibility, setCompatibility] = useState<CompatibilityRead | null>(null);
-  const [mismatchDraft, setMismatchDraft] = useState<symbol | null>(null);
+  const [mismatchReview, setMismatchReview] = useState<MismatchReview | null>(null);
+  const directRetryProofs = useRef(new Map<number, { scope: string; proof: string }>());
   useEffect(() => {
     if (user && !user.is_superuser) setRoutingStrategy("manual");
   }, [user]);
@@ -258,7 +273,8 @@ export function SendToButtons({
         submitting.current = null;
         setSending(false);
         setError(null);
-        setMismatchDraft(null);
+        setMismatchReview(null);
+        directRetryProofs.current.clear();
         setRetiredDirectIds([]);
         setSpoolChoice(null);
         setRejectedSpoolTarget(undefined);
@@ -299,10 +315,6 @@ export function SendToButtons({
         : selectedPrinterIds,
     [retiredForStart, selectedPrinterIds, retiredDirectIds],
   );
-  const selectedPrinters = useMemo(
-    () => printers.filter((printer) => directSelection.includes(printer.id)),
-    [printers, directSelection],
-  );
   const availablePrinters = useMemo(
     () =>
       printers.filter(
@@ -313,6 +325,10 @@ export function SendToButtons({
       ),
     [printers, selectedFileFormat],
   );
+  const selectedPrinters = useMemo(
+    () => availablePrinters.filter((printer) => directSelection.includes(printer.id)),
+    [availablePrinters, directSelection],
+  );
   // Capture an inspector’s explicit target once per opening. Later user choices
   // remain theirs; a denied/format-incompatible requested target stays unselected.
   const appliedPrinterIntent = useRef<number | null>(null);
@@ -321,6 +337,8 @@ export function SendToButtons({
       appliedPrinterIntent.current = null;
       setQueueAllowMismatch(false);
       setRetiredDirectIds([]);
+      setMismatchReview(null);
+      directRetryProofs.current.clear();
       return;
     }
     if (
@@ -438,24 +456,35 @@ export function SendToButtons({
           : null
       : null;
   const reservation = useReservationPreview(reservationInput);
-  const draftKey = !showSend
-    ? null
-    : JSON.stringify(
-        deliveryMode === "queue"
-          ? [deliveryMode, queueDraft, quantity]
-          : [
-              deliveryMode,
-              selectedFile,
-              plateIndex,
-              startPrint,
-              directSelection,
-              feeds.assignments,
-              choice,
-            ],
-      );
+  const draftKey =
+    !showSend || !plateReady || feeds.loading || feeds.invalid
+      ? null
+      : JSON.stringify(
+          deliveryMode === "queue"
+            ? [deliveryMode, queueDraft, quantity]
+            : [
+                deliveryMode,
+                selectedFile,
+                plateIndex,
+                startPrint,
+                directSelection,
+                feeds.assignments,
+                choice,
+              ],
+        );
   // Reopening the same selections starts a new draft for receipt handling.
   const draftIdentity = useMemo(() => (draftKey === null ? null : Symbol()), [draftKey]);
   const latestDraft = useRef<symbol | null>(null);
+  const latestDialog = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    latestDialog.current = showSend ? Symbol() : null;
+    return () => {
+      latestDialog.current = null;
+    };
+  }, [showSend]);
+  useLayoutEffect(() => {
+    directRetryProofs.current.clear();
+  }, [selectedFile, plateIndex]);
   useLayoutEffect(() => {
     latestDraft.current = draftIdentity;
     return () => {
@@ -479,6 +508,7 @@ export function SendToButtons({
   }
 
   function selectSpool(id: number | null) {
+    directRetryProofs.current.clear();
     if (id === null) setSpoolChoice(null);
     else {
       const selected = spools.find((candidate) => candidate.id === id);
@@ -502,29 +532,37 @@ export function SendToButtons({
     void spoolsQuery.refetch();
   }
 
-  async function send(allowMismatch = false) {
+  async function send(allowMismatch = false, review?: MismatchReview) {
     const submittedDraft = latestDraft.current;
     if (
       submittedDraft === null ||
       submitting.current !== null ||
       sending ||
+      feeds.loading ||
       feeds.invalid ||
-      (usesSpoolChoice && spoolChanged)
+      (usesSpoolChoice && spoolChanged) ||
+      (review && (review.draft !== submittedDraft || review.session !== getSessionVersion()))
     )
       return;
     const session = getSessionVersion();
     submitting.current = session;
     setSending(true);
     try {
-      await deliver(allowMismatch, submittedDraft, session);
+      await deliver(allowMismatch, submittedDraft, session, review);
     } finally {
       if (submitting.current === session) submitting.current = null;
       if (session === getSessionVersion()) setSending(false);
     }
   }
 
-  async function deliver(allowMismatch: boolean, submittedDraft: symbol, session: number) {
+  async function deliver(
+    allowMismatch: boolean,
+    submittedDraft: symbol,
+    session: number,
+    review?: MismatchReview,
+  ) {
     if (!selectedFile || !plateReady || (deliveryMode === "queue" && !validQuantity)) return;
+    const submittedDialog = latestDialog.current;
     const preview = reservationInput
       ? { input: reservationInput, refetch: reservation.refetch }
       : undefined;
@@ -534,20 +572,58 @@ export function SendToButtons({
         : routingStrategy === "manual" && queuePrinter
           ? [queuePrinter.id]
           : [];
-    if (!allowMismatch && targetPrinterIds.length > 0) {
+    const boundManual =
+      !!choice?.spool_selection_target &&
+      (deliveryMode === "queue" ? routingStrategy === "manual" : startPrint);
+    function targetsStillCurrent() {
+      if (latestDraft.current !== submittedDraft) return false;
+      if (!boundManual) return true;
+      // A printer refresh can update the cache before React displays it.
+      const current = commandClient.getQueryData<PrinterRead[]>(queryKeys.printers);
+      return targetPrinterIds.every((id) =>
+        current?.some(
+          (printer) =>
+            printer.id === id &&
+            printer.access.can_print &&
+            printer.capabilities.can_upload &&
+            printer.capabilities.accepted_print_formats.includes(selectedFileFormat) &&
+            (deliveryMode !== "send" || printer.capabilities.can_start),
+        ),
+      );
+    }
+    const retryScope = (printerId: number) =>
+      JSON.stringify([session, selectedFile, plateIndex, choice, feeds.assignments[printerId]]);
+    let mismatches = review?.mismatches ?? [];
+    if (!review && (boundManual || !allowMismatch) && targetPrinterIds.length > 0) {
       try {
         const report =
           plateIndex == null
             ? await commands.checkFleetCompatibility(selectedFile, targetPrinterIds)
             : await commands.checkFleetCompatibility(selectedFile, targetPrinterIds, plateIndex);
         requireSessionVersion(session);
-        if (latestDraft.current !== submittedDraft) return;
+        if (!targetsStillCurrent()) return;
         setCompatibility(report);
-        if (
-          report.printers.some((row) => row.verdict === "mismatch") &&
-          (deliveryMode === "queue" || startPrint)
-        ) {
-          setMismatchDraft(submittedDraft);
+        if (boundManual) {
+          const reviewed = reviewedMismatches(report, selectedFile, targetPrinterIds);
+          if (!reviewed) {
+            setError(uiText("Compatibility check failed"));
+            return;
+          }
+          mismatches = reviewed;
+        }
+        const needsReview = boundManual
+          ? mismatches.some((row) => {
+              const retry = directRetryProofs.current.get(row.printer_id);
+              return (
+                deliveryMode === "queue" ||
+                retry?.scope !== retryScope(row.printer_id) ||
+                retry?.proof !== row.compatibility_confirmation
+              );
+            })
+          : (deliveryMode === "queue" || startPrint) &&
+            report.printers.some((row) => row.verdict === "mismatch");
+        if (needsReview) {
+          setMismatchReview({ draft: submittedDraft, session, mismatches });
           return;
         }
       } catch (e: any) {
@@ -556,7 +632,7 @@ export function SendToButtons({
         return;
       }
     }
-    if (latestDraft.current !== submittedDraft) return;
+    if (!targetsStillCurrent()) return;
     if (choice) {
       const stock = currentPickerStock(commandClient);
       // The picker already explains why this draft is blocked. Its warning
@@ -570,6 +646,9 @@ export function SendToButtons({
         const payload: QueueJobCreate = {
           ...queueDraft,
           compatibility_policy: allowMismatch ? "allow_mismatch" : "safe",
+          ...(mismatches[0] && {
+            compatibility_confirmation: mismatches[0].compatibility_confirmation,
+          }),
         };
         const rows =
           quantity > 1
@@ -617,10 +696,14 @@ export function SendToButtons({
       progress: 5,
     });
     setError(null);
+    const proofs = new Map(
+      mismatches.map((row) => [row.printer_id, row.compatibility_confirmation]),
+    );
     try {
       let completed = 0;
       const results = await Promise.allSettled(
         selectedPrinters.map(async (printer) => {
+          const proof = proofs.get(printer.id);
           const job = await commands.sendToPrinter(printer.id, {
             file_id: selectedFile,
             plate_index: sliced ? plateIndex : undefined,
@@ -629,7 +712,8 @@ export function SendToButtons({
               ? feeds.assignments[printer.id]
               : undefined,
             ...spoolPayload,
-            compatibility_policy: allowMismatch ? "allow_mismatch" : "safe",
+            compatibility_policy: (boundManual ? proof : allowMismatch) ? "allow_mismatch" : "safe",
+            ...(proof && { compatibility_confirmation: proof }),
           });
           requireSessionVersion(session);
           refreshFleet(commandClient, session);
@@ -668,19 +752,31 @@ export function SendToButtons({
         if (staleRecipients.length && latestDraft.current === submittedDraft)
           rejectSpoolTarget(choice);
         if (verifiedDirectStart) {
-          retired = [
-            ...successes.map(({ value }) => value.printer.id),
-            ...failures.flatMap(({ printer, result }) =>
+          retired = successes.map(({ value }) => value.printer.id);
+          const retryProofs = new Map<number, { scope: string; proof: string }>();
+          for (const { printer, result } of failures) {
+            const error = parseApiError(result.reason);
+            const needsNewReview =
               isSpoolSelectionTargetChanged(result.reason) ||
-              reservationRefusalReason(parseApiError(result.reason))
-                ? []
-                : [printer.id],
-            ),
-          ];
-          if (latestDraft.current === submittedDraft) {
+              compatibilityConfirmationRequired(error);
+            // These conflicts prove the start command was never published.
+            const definitelyRefused =
+              needsNewReview ||
+              reservationRefusalReason(error) ||
+              (error.status === 409 &&
+                (error.code === "printer_not_ready" ||
+                  error.code === "dispatch_interrupted_before_start"));
+            if (!definitelyRefused) retired.push(printer.id);
+            const proof = proofs.get(printer.id);
+            if (proof && definitelyRefused && !needsNewReview) {
+              retryProofs.set(printer.id, { proof, scope: retryScope(printer.id) });
+            }
+          }
+          if (latestDialog.current === submittedDialog) {
             setRetiredDirectIds((current) => [...current, ...retired]);
             setSelectedPrinterIds((current) => current.filter((id) => !retired.includes(id)));
           }
+          if (latestDraft.current === submittedDraft) directRetryProofs.current = retryProofs;
         } else if (staleRecipients.length && latestDraft.current === submittedDraft) {
           // A stale admission refused before dispatch. Preserve only those
           // destinations for retry, never a success or an ambiguous delivery.
@@ -708,8 +804,14 @@ export function SendToButtons({
         toast.warning(uiText("Some sends failed"), reasons);
       } else {
         const closesDraft = latestDraft.current === submittedDraft;
-        if (verifiedDirectStart)
+        if (verifiedDirectStart) {
           void refreshReservations(commandClient, session, closesDraft ? preview : undefined);
+          if (latestDialog.current === submittedDialog) {
+            const completedIds = successes.map(({ value }) => value.printer.id);
+            setRetiredDirectIds((current) => [...current, ...completedIds]);
+            setSelectedPrinterIds((current) => current.filter((id) => !completedIds.includes(id)));
+          }
+        }
         updateTask(taskId, {
           detail: startPrint
             ? uiMessage("Print started on selected printers")
@@ -864,18 +966,31 @@ export function SendToButtons({
     <Localized>
       <>
         <ConfirmModal
-          open={mismatchDraft !== null && mismatchDraft === draftIdentity}
-          onClose={() => setMismatchDraft(null)}
+          open={mismatchReview !== null && mismatchReview.draft === draftIdentity}
+          onClose={() => setMismatchReview(null)}
           onConfirm={() => {
-            setMismatchDraft(null);
-            if (mismatchDraft === latestDraft.current) void send(true);
+            setMismatchReview(null);
+            if (mismatchReview) void send(true, mismatchReview);
           }}
           title={uiText("Print with a known material mismatch?")}
           description={uiText(
             "The selected G-code material or nozzle does not match the printer’s known loaded state. Continuing records an audited override. Color differences alone do not block printing.",
           )}
           confirmLabel={uiText("Print anyway")}
-        />
+        >
+          {mismatchReview && mismatchReview.mismatches.length > 0 && selectedFileDetails && (
+            <ul className="space-y-1 text-sm wrap-anywhere">
+              {mismatchReviewFacts(
+                `${revisionLabel(selectedFileDetails)} · ${selectedFileDetails.original_filename}`,
+                plateIndex,
+                mismatchReview.mismatches,
+                (id) => printers.find((printer) => printer.id === id)?.name,
+              ).map(({ key, text }) => (
+                <li key={key}>{text}</li>
+              ))}
+            </ul>
+          )}
+        </ConfirmModal>
         {showPrinterStatus && (
           <div className={compact ? "detail-printer-status" : "space-y-3"}>
             {compact ? (
@@ -1062,6 +1177,7 @@ export function SendToButtons({
                           .closest<HTMLElement>("[role=dialog]")
                           ?.querySelector<HTMLDivElement>(".queue-compose-body");
                         if (scrollBody) scrollBody.scrollTop = 0;
+                        directRetryProofs.current.clear();
                         setDeliveryMode(value);
                         if (value === "queue") {
                           setStartPrint(false);
@@ -1470,7 +1586,10 @@ export function SendToButtons({
                         placeholder={uiText("Choose printers")}
                         searchPlaceholder={uiText("Search printers")}
                         value={directSelection}
-                        onChange={setSelectedPrinterIds}
+                        onChange={(ids) => {
+                          directRetryProofs.current.clear();
+                          setSelectedPrinterIds(ids);
+                        }}
                         disabled={sending}
                         options={printers.map((printer) => {
                           const allowed = availablePrinters.some(
@@ -1533,11 +1652,12 @@ export function SendToButtons({
                                   disabled={sending}
                                   aria-label={uiText("Remove {value1}", { value1: printer.name })}
                                   title={uiText("Remove")}
-                                  onClick={() =>
+                                  onClick={() => {
+                                    directRetryProofs.current.delete(printer.id);
                                     setSelectedPrinterIds((ids) =>
                                       ids.filter((id) => id !== printer.id),
-                                    )
-                                  }
+                                    );
+                                  }}
                                 >
                                   <X className="size-4" aria-hidden />
                                 </Button>
@@ -1592,7 +1712,10 @@ export function SendToButtons({
                       label={uiText("Start after upload")}
                       ariaLabel={uiText("Start print immediately")}
                       checked={startPrint}
-                      onChange={setStartPrint}
+                      onChange={(checked) => {
+                        directRetryProofs.current.clear();
+                        setStartPrint(checked);
+                      }}
                       disabled={!selectedPrinters.length || !selectedPrintersCanStart || sending}
                     >
                       <span className="block text-xs leading-relaxed text-muted-foreground">

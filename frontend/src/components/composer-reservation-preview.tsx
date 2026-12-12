@@ -33,7 +33,7 @@ export function ComposerReservationPreview({
 
   if (query.isFetching) {
     return (
-      <p role="status" className="text-xs text-muted-foreground">
+      <p role="status" className="text-sm text-muted-foreground">
         {uiText("Checking…")}
       </p>
     );
@@ -41,7 +41,7 @@ export function ComposerReservationPreview({
   if (query.isError && [401, 403].includes(parseApiError(query.error).status)) return null;
   if (query.isError || expired || query.data?.observation.state === "unavailable") {
     return (
-      <div className="flex flex-wrap items-center gap-2 text-xs">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
         <p role="status" className="text-warning">
           {uiText(
             expired ? "reservations.previewExpired" : "reservations.reason.inventoryUnavailable",
@@ -74,7 +74,7 @@ export function ComposerReservationPreview({
   return (
     <div className="space-y-2 border-t border-border pt-2">
       {decision.reason && (decision.state !== "shortage" || decision.rolls.length === 0) && (
-        <p className="text-xs text-warning" role="status">
+        <p className="text-sm text-warning" role="status">
           {position} · {reservationReasonLabel(decision.reason)}
         </p>
       )}
@@ -94,13 +94,13 @@ export function ComposerReservationPreview({
               </p>
             )}
             {decision.rolls.length > 1 && (
-              <p className="text-xs font-medium">
+              <p className="text-sm font-medium">
                 {spoolIdentityLabel(roll.stock.spool_id, roll.stock.name)}
               </p>
             )}
             <ReservationStockLine stock={roll.stock} />
             {demand && (
-              <p className="text-xs text-muted-foreground">
+              <p className="text-sm text-muted-foreground">
                 {uiText("reservations.demand", { grams: demand })}
               </p>
             )}

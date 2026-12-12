@@ -387,6 +387,14 @@ class PrusaLinkProvider(DelegatingProvider):
     capabilities = PROVIDER_DEFINITIONS[ProviderId.PRUSALINK].capabilities
     client_error = PrusaLinkError
 
+    async def start(
+        self,
+        remote_filename: str,
+        *,
+        before_publish: Callable[[], Awaitable[None]] | None = None,
+    ) -> dict[str, Any]:
+        return await self._call("start", remote_filename, before_publish=before_publish)
+
     @staticmethod
     def config_from_model(printer: Printer) -> PrusaLinkConfig:
         return PrusaLinkConfig(

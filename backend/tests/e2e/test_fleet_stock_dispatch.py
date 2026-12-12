@@ -21,10 +21,13 @@ from app.core.security import (
 )
 from app.core.time import utcnow
 from app.db.models import (
+    ArtifactDerivative,
+    DerivativeKind,
     File,
     Printer,
     PrinterDispatchLease,
     PrinterStatus,
+    PrinterTool,
     PrintJob,
     PrintJobState,
     ProductionAttempt,
@@ -48,6 +51,7 @@ from tests.factories import (
     build_metadata,
     build_print_job,
     build_printer,
+    build_printer_tool,
     build_system_config,
     build_user,
     print_job_config,
@@ -143,7 +147,13 @@ def stock_fleet(e2e_db):
         )
         artifact = a_gcode_artifact(e2e_db, "Stock plate")
         get_backend().write_bytes(b"; filament used [g] = 60\nG28\n", artifact.path)
-        build_metadata(e2e_db, artifact, filament_weight_g=60, material_type="PLA")
+        build_metadata(
+            e2e_db,
+            artifact,
+            filament_weight_g=60,
+            material_type="PLA",
+            nozzle_diameter_mm=0.4,
+        )
         build_plain_demand(e2e_db, artifact, 60)
         yield StockFleet(
             printers=printers,
@@ -201,7 +211,373 @@ def _stored_dispatch(session, job_id, printer_id):
     return job, lease, plan, attempt
 
 
+async def _nozzle_confirmation(api, headers, fleet, session):
+    printer_id = fleet.printers[1]
+    artifact = session.get_one(File, fleet.plan["file_id"])
+    printer = session.get_one(Printer, printer_id)
+    tool = build_printer_tool(session, printer, nozzle_diameter_mm=0.6)
+    session.commit()
+    report = await api.post(
+        "/api/v1/fleet/compatibility",
+        headers=headers,
+        json={"file_id": artifact.id, "printer_ids": [printer_id]},
+    )
+    assert report.status_code == 200, report.text
+    result = report.json()["printers"][0]
+    assert result["verdict"] == "mismatch"
+    assert "nozzle_diameter_mismatch" in result["reasons"]
+    plan = await _verified_plan(api, headers, fleet)
+    plan["compatibility_policy"] = "allow_mismatch"
+    confirmation = result["compatibility_confirmation"]
+    assert isinstance(confirmation, str) and len(confirmation) == 64
+    plan["compatibility_confirmation"] = confirmation
+    return printer_id, plan, tool.id
+
+
+def _change_nozzle(session, tool_id):
+    with Session(session.get_bind()) as control:
+        tool = control.get_one(PrinterTool, tool_id)
+        tool.nozzle_diameter_mm = 0.8
+        control.add(tool)
+        control.commit()
+
+
 class TestFleetStockDispatch:
+    @pytest.mark.asyncio
+    async def test_starts_confirmed_direct_nozzle_mismatch(
+        self, api, superuser_headers, stock_fleet, e2e_db
+    ):
+        printer, plan, _ = await _nozzle_confirmation(
+            api, superuser_headers, stock_fleet, e2e_db
+        )
+        response = await api.post(
+            f"/api/v1/printers/{printer}/send",
+            headers=superuser_headers,
+            json={**plan, "start_print": True},
+        )
+        assert response.status_code == 200, response.text
+        assert stock_fleet.starts == [1]
+
+    @pytest.mark.asyncio
+    async def test_dispatches_confirmed_manual_nozzle_mismatch(
+        self, api, superuser_headers, stock_fleet, e2e_db
+    ):
+        printer, plan, _ = await _nozzle_confirmation(
+            api, superuser_headers, stock_fleet, e2e_db
+        )
+        job_id = await _enqueue(api, superuser_headers, printer, plan)
+        assert await _dispatch() == job_id
+        assert stock_fleet.starts == [1]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("when", ["before_submission", "inventory", "upload"])
+    async def test_refuses_changed_nozzle_after_confirmation(
+        self, api, superuser_headers, stock_fleet, e2e_db, when
+    ):
+        printer, plan, tool_id = await _nozzle_confirmation(
+            api, superuser_headers, stock_fleet, e2e_db
+        )
+
+        def change():
+            _change_nozzle(e2e_db, tool_id)
+
+        if when == "before_submission":
+            change()
+        elif when == "inventory":
+            stock_fleet.after_inventory.append(change)
+        else:
+            stock_fleet.after_upload.append(change)
+        response = await api.post(
+            f"/api/v1/printers/{printer}/send",
+            headers=superuser_headers,
+            json={**plan, "start_print": True},
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "material_mismatch_confirmation_required"
+        assert not stock_fleet.starts
+        e2e_db.expire_all()
+        assert e2e_db.get(PrinterDispatchLease, printer) is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("change", "reason"),
+        [
+            ("grams", StockReason.SHORTAGE),
+            ("filament", StockReason.SELECTION_CHANGED),
+            ("material", StockReason.SELECTION_CHANGED),
+            ("demand", StockReason.DEMAND_UNKNOWN),
+        ],
+    )
+    async def test_refuses_stock_change_despite_confirmation(
+        self, api, superuser_headers, stock_fleet, e2e_db, change, reason
+    ):
+        printer, plan, _ = await _nozzle_confirmation(
+            api, superuser_headers, stock_fleet, e2e_db
+        )
+
+        def change_during_upload():
+            spool = stock_fleet.states[0].spools[1]
+            if change == "grams":
+                spool["remaining_weight"] = 59
+            elif change == "filament":
+                spool["filament"]["id"] = 2
+            elif change == "material":
+                spool["filament"]["material"] = "PETG"
+            else:
+                with Session(e2e_db.get_bind()) as control:
+                    demand = control.exec(
+                        select(ArtifactDerivative).where(
+                            ArtifactDerivative.file_id == plan["file_id"],
+                            ArtifactDerivative.kind == DerivativeKind.METADATA,
+                        )
+                    ).one()
+                    demand.output_json = "{}"
+                    control.add(demand)
+                    control.commit()
+
+        stock_fleet.after_upload.append(change_during_upload)
+        response = await api.post(
+            f"/api/v1/printers/{printer}/send",
+            headers=superuser_headers,
+            json={**plan, "start_print": True},
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == reason.value
+        assert not stock_fleet.starts
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("policy", ["safe", "allow_mismatch_without_confirmation"])
+    async def test_requires_explicit_policy_with_current_confirmation(
+        self, api, superuser_headers, stock_fleet, e2e_db, policy
+    ):
+        printer, plan, _ = await _nozzle_confirmation(
+            api, superuser_headers, stock_fleet, e2e_db
+        )
+        if policy == "safe":
+            plan["compatibility_policy"] = "safe"
+        else:
+            del plan["compatibility_confirmation"]
+        before = len(stock_fleet.calls)
+        response = await api.post(
+            f"/api/v1/printers/{printer}/send",
+            headers=superuser_headers,
+            json={**plan, "start_print": True},
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "material_mismatch_confirmation_required"
+        assert not stock_fleet.starts
+        assert len(stock_fleet.calls) == before
+
+    @pytest.mark.asyncio
+    async def test_rejects_an_unsupported_feed_despite_confirmation(
+        self, api, superuser_headers, stock_fleet, e2e_db
+    ):
+        printer, plan, _ = await _nozzle_confirmation(
+            api, superuser_headers, stock_fleet, e2e_db
+        )
+        response = await api.post(
+            f"/api/v1/printers/{printer}/send",
+            headers=superuser_headers,
+            json={
+                **plan,
+                "start_print": True,
+                "feed_assignment": [
+                    {
+                        "filament_index": 0,
+                        "slot_key": "ams:0:0",
+                        "expected_material": "PLA",
+                        "expected_color": "#000000",
+                    }
+                ],
+            },
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "feed_mapping_unsupported"
+        assert not stock_fleet.starts
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "when", ["before_claim", "during_observation", "after_upload"]
+    )
+    async def test_holds_queued_confirmation_when_nozzle_changes(
+        self, api, superuser_headers, stock_fleet, e2e_db, when
+    ):
+        printer, plan, tool_id = await _nozzle_confirmation(
+            api, superuser_headers, stock_fleet, e2e_db
+        )
+        job_id = await _enqueue(api, superuser_headers, printer, plan)
+
+        def change():
+            _change_nozzle(e2e_db, tool_id)
+
+        if when == "before_claim":
+            change()
+        elif when == "during_observation":
+            stock_fleet.after_inventory.append(change)
+        else:
+            stock_fleet.after_upload.append(change)
+        await _dispatch()
+        job, lease, saved_plan, attempt = _stored_dispatch(e2e_db, job_id, printer)
+        assert job.state == PrintJobState.QUEUED
+        assert job.blocked_reason == "material_mismatch_confirmation_required"
+        assert saved_plan.hold_reason == StockReason.REVIEW_REQUIRED
+        assert lease is None
+        assert attempt is None
+        assert not stock_fleet.starts
+
+    @pytest.mark.asyncio
+    async def test_allocates_confirmed_manual_batch_copies_separately(
+        self, api, superuser_headers, stock_fleet, e2e_db
+    ):
+        printer, plan, _ = await _nozzle_confirmation(
+            api, superuser_headers, stock_fleet, e2e_db
+        )
+        response = await api.post(
+            "/api/v1/fleet/batches",
+            headers=superuser_headers,
+            json={**plan, "printer_id": printer, "strategy": "manual", "quantity": 2},
+        )
+        assert response.status_code == 201, response.text
+        first, second = response.json()["jobs"]
+        assert second["stock_held"] is True
+        assert await _dispatch() == first["id"]
+        assert stock_fleet.starts == [1]
+
+    @pytest.mark.asyncio
+    async def test_refuses_to_release_a_held_plan_with_stale_confirmation(
+        self, api, superuser_headers, stock_fleet, e2e_db
+    ):
+        printer, plan, tool_id = await _nozzle_confirmation(
+            api, superuser_headers, stock_fleet, e2e_db
+        )
+        stock_fleet.states[0].spools[1]["remaining_weight"] = 59
+        held = await _enqueue(api, superuser_headers, printer, plan)
+        stock_fleet.states[0].spools[1]["remaining_weight"] = 100
+        _change_nozzle(e2e_db, tool_id)
+        queue = "/api/v1/spoolman/reservations/queue"
+        response = await api.get(
+            queue, params={"job_id": held}, headers=superuser_headers
+        )
+        assert response.status_code == 200, response.text
+        response = await api.post(
+            f"{queue}/{held}/decision",
+            headers={
+                **superuser_headers,
+                "If-Match": response.json()["jobs"][0]["etag"],
+            },
+            json={"action": "release"},
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "material_mismatch_confirmation_required"
+        _, _, saved_plan, _ = _stored_dispatch(e2e_db, held, printer)
+        assert saved_plan.hold_reason == StockReason.SHORTAGE
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("change", ["compatible_destination", "safe"])
+    async def test_clears_confirmation_after_destination_or_policy_change(
+        self, api, superuser_headers, stock_fleet, e2e_db, change
+    ):
+        printer, plan, _ = await _nozzle_confirmation(
+            api, superuser_headers, stock_fleet, e2e_db
+        )
+        job_id = await _enqueue(api, superuser_headers, printer, plan)
+        other = stock_fleet.printers[0]
+        if change == "compatible_destination":
+            other_printer = e2e_db.get_one(Printer, other)
+            build_printer_tool(e2e_db, other_printer, nozzle_diameter_mm=0.4)
+            e2e_db.commit()
+            edit = {"printer_id": other, "strategy": "manual"}
+        else:
+            edit = {"compatibility_policy": "safe"}
+        response = await api.patch(
+            f"/api/v1/fleet/queue/{job_id}", headers=superuser_headers, json=edit
+        )
+        assert response.status_code == 200, response.text
+        job, _, saved_plan, _ = _stored_dispatch(e2e_db, job_id, printer)
+        assert saved_plan.compatibility_confirmation is None
+        assert job.material_override_by is None
+
+    @pytest.mark.asyncio
+    async def test_rejects_reassigning_with_another_printers_confirmation(
+        self, api, superuser_headers, stock_fleet, e2e_db
+    ):
+        printer, plan, _ = await _nozzle_confirmation(
+            api, superuser_headers, stock_fleet, e2e_db
+        )
+        job_id = await _enqueue(api, superuser_headers, printer, plan)
+        other = stock_fleet.printers[0]
+        build_printer_tool(
+            e2e_db, e2e_db.get_one(Printer, other), nozzle_diameter_mm=0.6
+        )
+        e2e_db.commit()
+        edit = {
+            "printer_id": other,
+            "strategy": "manual",
+            "compatibility_policy": "allow_mismatch",
+            "compatibility_confirmation": plan["compatibility_confirmation"],
+        }
+        response = await api.patch(
+            f"/api/v1/fleet/queue/{job_id}", headers=superuser_headers, json=edit
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "material_mismatch_confirmation_required"
+        job, _, saved_plan, _ = _stored_dispatch(e2e_db, job_id, printer)
+        assert job.printer_id == printer
+        assert (
+            saved_plan.compatibility_confirmation == plan["compatibility_confirmation"]
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("changed", [False, True])
+    async def test_revalidates_nozzle_confirmation_after_retry(
+        self, api, superuser_headers, stock_fleet, e2e_db, changed
+    ):
+        printer, plan, tool_id = await _nozzle_confirmation(
+            api, superuser_headers, stock_fleet, e2e_db
+        )
+        job_id = await _enqueue(api, superuser_headers, printer, plan)
+        stock_fleet.failures.append("upload")
+        assert await _dispatch() == job_id
+        stock_fleet.failures.clear()
+        if changed:
+            _change_nozzle(e2e_db, tool_id)
+        response = await api.post(
+            f"/api/v1/fleet/queue/{job_id}/retry", headers=superuser_headers
+        )
+        assert response.status_code == 200, response.text
+        await _dispatch()
+        job, _, saved_plan, _ = _stored_dispatch(e2e_db, job_id, printer)
+        if changed:
+            assert job.state == PrintJobState.QUEUED
+            assert saved_plan.hold_reason == StockReason.REVIEW_REQUIRED
+            assert not stock_fleet.starts
+        else:
+            assert job.state == PrintJobState.STARTED
+            assert stock_fleet.starts == [1]
+
+    @pytest.mark.asyncio
+    async def test_preserves_safe_automatic_routing_despite_confirmation(
+        self, api, superuser_headers, stock_fleet, e2e_db
+    ):
+        printer, plan, _ = await _nozzle_confirmation(
+            api, superuser_headers, stock_fleet, e2e_db
+        )
+        default = e2e_db.get_one(Printer, printer)
+        default.is_default = True
+        e2e_db.add(default)
+        e2e_db.commit()
+        response = await api.post(
+            "/api/v1/fleet/queue",
+            headers=superuser_headers,
+            json={**plan, "strategy": "default"},
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["blocked_reason"] == "no_material_compatible_printer"
+        assert await _dispatch() is None
+        _, _, saved_plan, _ = _stored_dispatch(e2e_db, response.json()["id"], printer)
+        assert saved_plan.compatibility_confirmation is None
+        assert not stock_fleet.starts
+
     @pytest.mark.asyncio
     async def test_dispatches_only_the_granted_plate_across_printers(
         self, api, superuser_headers, stock_fleet, e2e_db

@@ -8,6 +8,8 @@ import { parseLocale, translate, uiText, type MessageKey } from "@/lib/locale";
 import type {
   ReservationLoading,
   ReservationReason,
+  ReservationReleaseBlocker,
+  ReservationReleaseBlockerCode,
   ReservationRoll,
   ReservationStock,
 } from "@/types/spool-reservations";
@@ -75,7 +77,7 @@ export function ReservationStockLine({ stock }: { stock: ReservationStock }) {
     { label: uiText("reservations.free"), grams: stock.free_g },
   ];
   return (
-    <dl className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+    <dl className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
       {values.map(({ label, grams }) => (
         <div key={label} className="inline-flex items-baseline gap-1">
           <dt className="text-muted-foreground">{label}</dt>
@@ -94,6 +96,39 @@ function feedLabel(key: string) {
     uiText("AMS {value1}", { value1: formatNumber(Number(ams[1]) + 1) }),
     uiText("Tray {value1}", { value1: formatNumber(Number(ams[2]) + 1) }),
   ].join(" · ");
+}
+
+const releaseBlockerMessages = {
+  feed_assignment_required: ["Assign a feed for each filament.", "fleet.reservations.correctFeed"],
+  feed_assignment_incomplete: [
+    "Assign a feed for each filament.",
+    "fleet.reservations.correctFeed",
+  ],
+  feed_slot_empty: ["An assigned feed is empty.", "fleet.reservations.reloadFeed"],
+  feed_material_changed: [
+    "An assigned feed has a different material.",
+    "fleet.reservations.correctFeed",
+  ],
+  feed_color_changed: ["An assigned feed has a different color.", "fleet.reservations.correctFeed"],
+  feed_unit_missing: ["An assigned AMS unit is missing.", "fleet.reservations.refreshFeed"],
+  feed_state_unknown: [
+    "Current feed information is unavailable.",
+    "fleet.reservations.refreshFeed",
+  ],
+  feed_mapping_unsupported: [
+    "Feed assignment is unavailable for this printer or AMS.",
+    "fleet.reservations.correctFeed",
+  ],
+  material_mismatch_confirmation_required: ["fleet.reservations.reviewPhysicalSetup"],
+} satisfies Record<ReservationReleaseBlockerCode, MessageKey[]>;
+
+export function isReservationReleaseBlocker(code: string): code is ReservationReleaseBlockerCode {
+  return Object.hasOwn(releaseBlockerMessages, code);
+}
+
+export function reservationReleaseBlockerLabel(blocker: ReservationReleaseBlocker) {
+  const guidance = releaseBlockerMessages[blocker.code].map((key) => uiText(key)).join(" ");
+  return blocker.slot_key ? `${feedLabel(blocker.slot_key)} · ${guidance}` : guidance;
 }
 
 export function reservationLoadingLabel(
@@ -120,7 +155,7 @@ export function ReservationReplacementGuidance({
   const { replacements } = roll;
   if (roll.shortage_g === null && !replacements.length) return null;
   return (
-    <div className="space-y-1 text-xs">
+    <div className="space-y-1 text-sm">
       {replacements.length > 0 ? (
         <>
           <p className="font-medium">{uiText("reservations.recommendations")}</p>

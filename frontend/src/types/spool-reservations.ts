@@ -114,12 +114,29 @@ export interface ReservationPlanRequirements {
   required_materials?: { tool_index: number | null; material: string }[];
 }
 
+export type ReservationReleaseBlockerCode =
+  | "feed_assignment_required"
+  | "feed_assignment_incomplete"
+  | "feed_slot_empty"
+  | "feed_material_changed"
+  | "feed_color_changed"
+  | "feed_unit_missing"
+  | "feed_state_unknown"
+  | "feed_mapping_unsupported"
+  | "material_mismatch_confirmation_required";
+
+export interface ReservationReleaseBlocker {
+  code: ReservationReleaseBlockerCode;
+  slot_key: string | null;
+}
+
 export interface ReservationQueueRow extends ReservationQueueIdentity, ReservationAssessment {
   held: boolean;
   actions: ("reselect" | "release")[];
   planned: PlannedSpoolRead[];
   plan_requirements: ReservationPlanRequirements | null;
   selection_target: string | null;
+  release_blocker?: ReservationReleaseBlocker | null;
   etag: string;
 }
 

@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from sqlalchemy import MetaData, Table
 from sqlmodel import Session, create_engine, select
 
 from alembic import command
@@ -107,6 +108,25 @@ class TestSpoolReservationUpgrade:
                 receipt_id = receipt.id
                 actor = spool_reservations.StockActor(user.id, user.auth_version)
             command.upgrade(config, REVISION)
+            # A saved reservation by itself is not evidence that the operator
+            # confirmed the printer's physical mismatch.
+            historical = Table(
+                "spool_reservation_plans", MetaData(), autoload_with=engine
+            )
+            identities = {"7": [42, "pla", "aa0000"]}
+            with engine.begin() as writer:
+                writer.execute(
+                    historical.insert().values(job_id=queued_id, identities=identities)
+                )
+            command.upgrade(config, "head")
+            upgraded = Table(
+                "spool_reservation_plans", MetaData(), autoload_with=engine
+            )
+            with engine.connect() as reader:
+                saved = reader.execute(upgraded.select()).mappings().one()
+                assert saved["job_id"] == queued_id
+                assert saved["identities"] == identities
+                assert saved["compatibility_confirmation"] is None
             with Session(engine) as session:
                 plans = print_spools.spools_for_jobs(session, [active_id, queued_id])
                 assert plans[active_id].planned == plan

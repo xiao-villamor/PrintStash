@@ -363,6 +363,7 @@ export interface SendToPrinter {
   spool_filament_id?: number | null;
   spool_selection_target?: string;
   compatibility_policy?: CompatibilityPolicy;
+  compatibility_confirmation?: string;
 }
 
 export interface StartPrinterFile {
@@ -488,6 +489,7 @@ export interface QueueJobCreate {
   priority?: JobPriority;
   target_group?: string | null;
   compatibility_policy?: CompatibilityPolicy;
+  compatibility_confirmation?: string;
 }
 
 export interface QueueJobUpdate {
@@ -499,6 +501,7 @@ export interface QueueJobUpdate {
   priority?: JobPriority;
   target_group?: string | null;
   compatibility_policy?: CompatibilityPolicy;
+  compatibility_confirmation?: string;
 }
 
 export interface MaterialToolRead {
@@ -563,6 +566,15 @@ export interface ManualMaterialStateUpdate {
   }>;
 }
 
+export interface CompatibilityPrinterRead {
+  printer_id: number;
+  verdict: CompatibilityVerdict;
+  reasons: string[];
+  missing_materials: string[];
+  color_advisories: string[];
+  compatibility_confirmation?: string | null;
+}
+
 export interface CompatibilityRead {
   file_id: number;
   requirements: Array<{
@@ -571,13 +583,7 @@ export interface CompatibilityRead {
     color_hex: string | null;
   }>;
   nozzle_diameter_mm: number | null;
-  printers: Array<{
-    printer_id: number;
-    verdict: CompatibilityVerdict;
-    reasons: string[];
-    missing_materials: string[];
-    color_advisories: string[];
-  }>;
+  printers: CompatibilityPrinterRead[];
 }
 
 export interface BatchCreate extends QueueJobCreate {

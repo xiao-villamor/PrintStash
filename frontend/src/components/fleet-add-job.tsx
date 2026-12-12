@@ -1,3 +1,8 @@
+import {
+  mismatchReviewFacts,
+  reviewedMismatches,
+  type ReviewedMismatch,
+} from "@/features/printers/compatibility-confirmation";
 import { ComposerReservationPreview } from "@/components/composer-reservation-preview";
 import { refreshReservations, useReservationPreview } from "@/features/printers/spool-reservations";
 import { useProjectFeeds } from "@/components/project-feed-picker";
@@ -39,6 +44,7 @@ import {
 } from "@/components/queue-composer";
 import { providerLabel } from "@/lib/printer-providers";
 import { knownUiText } from "@/lib/locale";
+import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Modal } from "@/components/ui/modal";
 import { modelPrintJobsOptions } from "@/features/library/model-detail";
 import { refreshFleet } from "@/features/printers/queries";
@@ -251,6 +257,11 @@ function AddJobForm({
   const [group, setGroup] = useState("");
   const [priority, setPriority] = useState<JobPriority>("normal");
   const [policy, setPolicy] = useState<CompatibilityPolicy>("safe");
+  const [mismatchReview, setMismatchReview] = useState<{
+    draft: symbol;
+    key: string;
+    mismatch: ReviewedMismatch;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const printable = printers.filter((printer) => printer.access.can_print);
@@ -310,7 +321,8 @@ function AddJobForm({
       ? { ...draft, mode: "queue" as const }
       : null;
   const reservation = useReservationPreview(reservationInput);
-  const draftKey = draft && !pickerOpen ? JSON.stringify(draft) : null;
+  const draftKey = draft && !pickerOpen && !feeds.loading ? JSON.stringify(draft) : null;
+  if (mismatchReview && mismatchReview.key !== draftKey) setMismatchReview(null);
   const latestDraft = useRef<symbol | null>(null);
   useLayoutEffect(() => {
     latestDraft.current = draftKey === null ? null : Symbol();
@@ -344,10 +356,17 @@ function AddJobForm({
     if (!submitting.current) onClose();
   }
   const canSubmit = draftKey !== null;
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
+  async function submit(review?: NonNullable<typeof mismatchReview>) {
     const submittedDraft = latestDraft.current;
-    if (submitting.current || !draft || submittedDraft === null) return;
+    if (
+      submitting.current ||
+      !draft ||
+      draftKey === null ||
+      submittedDraft === null ||
+      feeds.loading ||
+      (review && review.draft !== submittedDraft)
+    )
+      return;
     const preview = reservationInput
       ? { input: reservationInput, refetch: reservation.refetch }
       : undefined;
@@ -356,17 +375,31 @@ function AddJobForm({
     setError(null);
     try {
       requireSessionVersion(session);
-      if (effectiveStrategy === "manual" && target && policy === "safe") {
+      if (!review && manualTarget && (policy === "safe" || draft.spool_selection_target)) {
         const report =
           repeatedPlate == null
-            ? await checkFleetCompatibility(draft.file_id, [target.id])
-            : await checkFleetCompatibility(draft.file_id, [target.id], repeatedPlate);
+            ? await checkFleetCompatibility(draft.file_id, [manualTarget.id])
+            : await checkFleetCompatibility(draft.file_id, [manualTarget.id], repeatedPlate);
         requireSessionVersion(session);
         if (latestDraft.current !== submittedDraft) return;
-        const assessment = report.printers.find((printer) => printer.printer_id === target.id);
-        if (report.file_id !== draft.file_id || !assessment)
-          throw new Error(uiText("Compatibility check failed"));
-        if (assessment.verdict === "mismatch") {
+        const assessment = report.printers.find(
+          (printer) => printer.printer_id === manualTarget.id,
+        );
+        if (report.file_id !== draft.file_id || !assessment) {
+          setError(uiText("Compatibility check failed"));
+          return;
+        }
+        if (policy === "allow_mismatch") {
+          const mismatches = reviewedMismatches(report, draft.file_id, [manualTarget.id]);
+          if (!mismatches) {
+            setError(uiText("Compatibility check failed"));
+            return;
+          }
+          if (mismatches[0]) {
+            setMismatchReview({ draft: submittedDraft, key: draftKey, mismatch: mismatches[0] });
+            return;
+          }
+        } else if (assessment.verdict === "mismatch") {
           setError(
             uiText(
               "The selected G-code material or nozzle does not match the printer’s known loaded state. Continuing records an audited override. Color differences alone do not block printing.",
@@ -378,7 +411,9 @@ function AddJobForm({
       const saved = await enqueue.mutateAsync({
         session,
         stockStillCurrent: spoolPlan.stockStillCurrent,
-        payload: draft,
+        payload: review
+          ? { ...draft, compatibility_confirmation: review.mismatch.compatibility_confirmation }
+          : draft,
       });
       requireSessionVersion(session);
       const closesDraft = alive.current && latestDraft.current === submittedDraft;
@@ -433,7 +468,10 @@ function AddJobForm({
     >
       <form
         id="fleet-add-job-form"
-        onSubmit={(event) => void submit(event)}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
         className="queue-compose min-h-full"
       >
         <fieldset disabled={busy} className="queue-compose-fields">
@@ -694,6 +732,32 @@ function AddJobForm({
           </p>
         )}
       </form>
+      <ConfirmModal
+        open={mismatchReview !== null && mismatchReview.key === draftKey}
+        onClose={() => setMismatchReview(null)}
+        onConfirm={() => {
+          setMismatchReview(null);
+          if (mismatchReview) void submit(mismatchReview);
+        }}
+        title={uiText("Print with a known material mismatch?")}
+        description={uiText(
+          "The selected G-code material or nozzle does not match the printer’s known loaded state. Continuing records an audited override. Color differences alone do not block printing.",
+        )}
+        confirmLabel={uiText("Print anyway")}
+      >
+        {mismatchReview && file && (
+          <ul className="space-y-1 text-sm wrap-anywhere">
+            {mismatchReviewFacts(
+              `${revisionLabel(file)} · ${file.original_filename}`,
+              repeatedPlate,
+              [mismatchReview.mismatch],
+              (id) => (manualTarget?.id === id ? manualTarget.name : undefined),
+            ).map(({ key, text }) => (
+              <li key={key}>{text}</li>
+            ))}
+          </ul>
+        )}
+      </ConfirmModal>
     </Modal>
   );
 }

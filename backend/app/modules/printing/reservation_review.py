@@ -13,15 +13,19 @@ from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     CollectionRole,
+    FeedHoldReason,
     File,
     FilePlate,
     FileType,
+    MaterialSource,
     Model,
     Printer,
     PrinterDispatchLease,
     PrinterRole,
     PrintJob,
+    PrintJobFeedAssignment,
     PrintJobState,
+    RoutingStrategy,
     SpoolReservationPlan,
     SystemConfig,
     User,
@@ -34,6 +38,7 @@ from app.modules.media.sliced_gcode import is_container
 from app.modules.printing import (
     feed_assignments,
     fleet,
+    materials,
     print_spools,
     production_attempts,
     spool_consumption_admin,
@@ -60,6 +65,7 @@ from app.schemas.spool_reservations import (
     QueueReview,
     QueueRow,
     QueueShortage,
+    ReleaseBlocker,
     ReplacementRead,
     RequiredPlanMaterial,
     ReselectHeldPlan,
@@ -522,6 +528,7 @@ def _plan_requirements(
     *,
     saved: SpoolReservationPlan | None,
     observation: stock.StockObservation | None,
+    current_spools: frozenset[int] = frozenset(),
 ) -> QueuePlanRequirements:
     if evidence is None or (not evidence.tools and evidence.plain_grams is None):
         return QueuePlanRequirements(
@@ -570,6 +577,8 @@ def _plan_requirements(
             if tool not in requirements:
                 continue
             spool_id = entry.spool.spool_id
+            if spool_id not in current_spools:
+                continue
             current = stock.verified_identities((entry,), observation).get(
                 str(spool_id)
             )
@@ -810,6 +819,11 @@ async def queue_review(
             if candidate_ids
             else {}
         )
+        # A receipt can invalidate an individual roll while the age of the
+        # response is still acceptable. Use the same evidence as allocation.
+        current_spools = frozenset(
+            roll.spool_id for roll in balance_rows if roll.observed_g is not None
+        )
         observation_read = _observed(
             observation,
             ObservationState.DISABLED
@@ -859,6 +873,24 @@ async def queue_review(
                 if row.id in held_ids and row.requested_by is not None
             },
         )
+        # The overview only opens focused review. Validate one saved setup
+        # from persisted observations after the existing access checks.
+        release_blocker = None
+        if focused:
+            (job,) = focused
+            assert job.id is not None
+            proof = saved_proofs.get(job.id)
+            if (
+                job.id in held_ids
+                and job.requested_by in authorized
+                and job.spool_selection_target == target
+                and proof is not None
+                and proof.identities
+            ):
+                release_blocker = _saved_release_blocker(
+                    session, job, feeds.get(job.id, ())
+                )
+
         result = []
         for job in page:
             identity = _identity(job)
@@ -892,7 +924,8 @@ async def queue_review(
                     )
                 ):
                     if job.requested_by in authorized:
-                        actions.append("release")
+                        if release_blocker is None:
+                            actions.append("release")
                     else:
                         status.state = ReservationState.NEEDS_REVIEW
                         status.reason = ReservationReason.REQUESTER_ACCESS_REVOKED
@@ -908,6 +941,7 @@ async def queue_review(
                             evidence.get((job.file_id, job.plate_index)),
                             plan,
                             saved=proof,
+                            current_spools=current_spools,
                             observation=(
                                 observation
                                 if job.spool_selection_target == target
@@ -924,6 +958,7 @@ async def queue_review(
                         edit.edit_epoch,
                         _job_version(job, held=saved_hold),
                     ),
+                    release_blocker=release_blocker,
                 )
             )
         margin = stock.read_margin(session)
@@ -1151,8 +1186,13 @@ async def decide_held_plan(
                 raise OperationError(
                     "requester_access_revoked", kind=ErrorKind.CONFLICT
                 )
-            _validate_saved_feed(session, job)
+            rows = feed_assignments.selections_for_jobs(session, {job_id}).get(
+                job_id, ()
+            )
+            _require_saved_release_setup(session, job, rows)
             _require_decision(stock.stage_release(session, actor, job, observation))
+            if job.blocked_reason == materials.CONFIRMATION_REQUIRED:
+                job.blocked_reason = None
         job.updated_at = max(
             utcnow().replace(tzinfo=None), job.updated_at + timedelta(microseconds=1)
         )
@@ -1168,18 +1208,65 @@ async def decide_held_plan(
         return receipt
 
 
-def _validate_saved_feed(session: Session, job: PrintJob) -> None:
-    assert job.id is not None
+def _require_saved_release_setup(
+    session: Session, job: PrintJob, rows: Sequence[PrintJobFeedAssignment]
+) -> None:
     printer = (
         session.get(Printer, job.printer_id) if job.printer_id is not None else None
     )
-    rows = feed_assignments.selections_for_jobs(session, {job.id}).get(job.id, ())
     selections = [
         FeedSelection.model_validate(row, from_attributes=True) for row in rows
     ]
     feed_assignments.validate(
         session, printer, job.file_id, job.plate_index, selections, job.routing_strategy
     )
+    if job.routing_strategy == RoutingStrategy.MANUAL and job.printer_id is not None:
+        stock.require_saved_compatibility(session, job, job.printer_id)
+
+
+_FEED_SLOT_BLOCKERS = {
+    FeedHoldReason.SLOT_EMPTY,
+    FeedHoldReason.STATE_UNKNOWN,
+    FeedHoldReason.UNIT_MISSING,
+    FeedHoldReason.COLOR_CHANGED,
+}
+
+
+def _saved_release_blocker(
+    session: Session, job: PrintJob, rows: Sequence[PrintJobFeedAssignment]
+) -> ReleaseBlocker | None:
+    try:
+        _require_saved_release_setup(session, job, rows)
+    except OperationError as exc:
+        if exc.kind != ErrorKind.CONFLICT:
+            raise
+        if exc.code == "feed_assignment_incomplete":
+            return ReleaseBlocker(code="feed_assignment_incomplete", slot_key=None)
+        if exc.code == materials.CONFIRMATION_REQUIRED:
+            return ReleaseBlocker(
+                code="material_mismatch_confirmation_required", slot_key=None
+            )
+        if exc.code not in FeedHoldReason:
+            raise
+        code = FeedHoldReason(exc.code)
+        slot_key = None
+        if rows and job.printer_id is not None and code in _FEED_SLOT_BLOCKERS:
+            state = materials.read_material_state(session, job.printer_id)
+            slots = {
+                row.slot_key: row
+                for row in state.slots
+                if row.source == MaterialSource.BAMBU_AMS and not row.stale
+            }
+            slot_key = next(
+                (
+                    row.slot_key
+                    for row in rows
+                    if feed_assignments.selection_reason(row, slots) == code
+                ),
+                None,
+            )
+        return ReleaseBlocker(code=code, slot_key=slot_key)
+    return None
 
 
 def account_attempt(

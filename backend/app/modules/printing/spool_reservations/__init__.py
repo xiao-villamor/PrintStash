@@ -9,13 +9,15 @@ from sqlmodel import Session, col, select
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import (
+    CompatibilityPolicy,
     PrintJob,
+    RoutingStrategy,
     SpoolReservationAttempt,
     SpoolReservationPlan,
     StockAttemptState,
     StockReason,
 )
-from app.modules.printing import print_spools
+from app.modules.printing import materials, print_spools
 
 from .accounting import (
     accounting_resolved,
@@ -80,6 +82,7 @@ __all__ = [
     "held_jobs",
     "is_held",
     "eligible_requesters",
+    "has_unstarted_claim",
     "lock_stock",
     "observe",
     "queue_balances",
@@ -87,8 +90,10 @@ __all__ = [
     "read_margin",
     "read_queue",
     "read_queue_projection",
+    "require_saved_compatibility",
     "resolve_demand",
     "stage_accounting_change",
+    "set_compatibility_confirmation",
     "stage_accounting_review",
     "stage_admission",
     "stage_batch_admission",
@@ -337,6 +342,24 @@ def _hold(session: Session, job_id: int, reason: StockReason | None) -> None:
     session.add(row)
 
 
+def _matches_claim(job: PrintJob, attempt: SpoolReservationAttempt) -> bool:
+    return (
+        attempt.state == StockAttemptState.CLAIMED
+        and attempt.dispatch_number is None
+        and attempt.printer_id == job.printer_id
+        and attempt.plate_index == job.plate_index
+        and attempt.selection_target == job.spool_selection_target
+    )
+
+
+def has_unstarted_claim(session: Session, job: PrintJob) -> bool:
+    """Verify the current commitment after the caller locked its job and lease."""
+    assert job.id is not None
+    lock_stock(session)
+    attempt = open_attempt(session, job.id)
+    return attempt is not None and _matches_claim(job, attempt)
+
+
 def stage_execution_hold(
     session: Session, job: PrintJob, reason: StockReason, *, claimed: bool = False
 ) -> bool:
@@ -345,14 +368,7 @@ def stage_execution_hold(
     lock_stock(session)
     attempt = open_attempt(session, job.id)
     if claimed:
-        if (
-            attempt is None
-            or attempt.state != StockAttemptState.CLAIMED
-            or attempt.dispatch_number is not None
-            or attempt.printer_id != job.printer_id
-            or attempt.plate_index != job.plate_index
-            or attempt.selection_target != job.spool_selection_target
-        ):
+        if attempt is None or not _matches_claim(job, attempt):
             return False
         # A CLAIMED row has no command intent or accounting to carry forward.
         session.delete(attempt)
@@ -394,6 +410,7 @@ def stage_admission(
     *,
     direct: bool = False,
     require_review: bool = False,
+    compatibility_confirmation: str | None = None,
 ) -> StockDecision:
     lock_stock(session)
     current = _for_job(session, job)
@@ -418,6 +435,7 @@ def stage_admission(
         allocation,
         decision,
         session.get(SpoolReservationPlan, job.id),
+        compatibility_confirmation,
     )
     if direct and decision.granted:
         _freeze(session, job, decision)
@@ -444,6 +462,7 @@ def _store_admission(
     allocation: Allocation,
     decision: StockDecision,
     stored: SpoolReservationPlan | None,
+    compatibility_confirmation: str | None,
 ) -> None:
     observation = allocation.observation
     identities = verified_identities(current.plan, observation)
@@ -474,6 +493,9 @@ def _store_admission(
                 is not None
             },
         )
+    # Reselecting a spool reuses the plan and its independent physical approval.
+    if compatibility_confirmation is not None:
+        stored.compatibility_confirmation = compatibility_confirmation
     stored.hold_reason = decision.reason
     session.add(stored)
 
@@ -484,6 +506,8 @@ def stage_batch_admission(
     jobs: Sequence[PrintJob],
     candidate: StockCandidate,
     observation: StockObservation,
+    *,
+    compatibility_confirmation: str | None = None,
 ) -> None:
     """Admit identical new plans at their Fleet positions in the caller's transaction."""
     lock_stock(session)
@@ -516,7 +540,47 @@ def stage_batch_admission(
             break
 
     for plan, decision in admissions:
-        _store_admission(session, plan.job, plan.candidate, allocation, decision, None)
+        _store_admission(
+            session,
+            plan.job,
+            plan.candidate,
+            allocation,
+            decision,
+            None,
+            compatibility_confirmation,
+        )
+
+
+def require_saved_compatibility(
+    session: Session, job: PrintJob, printer_id: int
+) -> None:
+    assert job.id is not None and job.spool_selection_target is not None
+    manual = job.routing_strategy == RoutingStrategy.MANUAL
+    plan = session.get(SpoolReservationPlan, job.id) if manual else None
+    materials.require_compatibility_confirmation(
+        session,
+        job.file_id,
+        printer_id,
+        job.plate_index,
+        job.compatibility_policy if manual else CompatibilityPolicy.SAFE,
+        plan.compatibility_confirmation if plan is not None else None,
+    )
+
+
+def set_compatibility_confirmation(
+    session: Session, job: PrintJob, confirmation: str | None
+) -> None:
+    """Stage confirmation on a queue plan already protected by the caller's locks."""
+    assert job.id is not None and job.spool_selection_target is not None
+    plan = session.get(SpoolReservationPlan, job.id)
+    if plan is None:
+        if confirmation is None:
+            return
+        plan = SpoolReservationPlan(
+            job_id=job.id, identities={}, hold_reason=StockReason.REVIEW_REQUIRED
+        )
+    plan.compatibility_confirmation = confirmation
+    session.add(plan)
 
 
 def stage_claim(
@@ -566,10 +630,7 @@ def stage_start(
     identities = session.get(SpoolReservationPlan, job.id)
     if (
         attempt is None
-        or attempt.state != StockAttemptState.CLAIMED
-        or attempt.printer_id != job.printer_id
-        or attempt.plate_index != job.plate_index
-        or attempt.selection_target != candidate.selection_target
+        or not _matches_claim(job, attempt)
         or identities is None
         or identities.hold_reason is not None
     ):

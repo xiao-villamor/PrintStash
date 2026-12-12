@@ -49,8 +49,9 @@ def require_current_admin(
         col(User.auth_version),
         col(User.deleted_at),
     ).where(col(User.id) == actor_id)
+    # This read must fence authority changes and remain compatible with FK checks.
     row = session.execute(
-        statement.with_for_update() if lock else statement
+        statement.with_for_update(read=True) if lock else statement
     ).one_or_none()
     if (
         row is None

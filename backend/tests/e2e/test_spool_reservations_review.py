@@ -7,7 +7,7 @@ import pytest
 from app.modules.administration import runtime_config
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import a_gcode_artifact, build_metadata, build_printer
-from tests.factories.stock_reservations import build_plain_demand
+from tests.factories.stock_reservations import build_plain_demand, build_plain_tool
 from tests.fakes.mock_printer import create_app
 from tests.fakes.server import start_server
 
@@ -38,6 +38,82 @@ def reservation_inventory(e2e_db):
 
 
 class TestSpoolReservationReview:
+    @pytest.mark.asyncio
+    async def test_clears_hold_after_physical_correction(
+        self, api, superuser_headers, reservation_inventory, e2e_db
+    ):
+        from app.db.models import File
+
+        file_id, printer_id, provider = reservation_inventory
+        headers = superuser_headers
+        build_plain_tool(e2e_db, e2e_db.get_one(File, file_id), 0)
+        inventory = await api.get("/api/v1/spoolman/spools", headers=headers)
+        roll = next(row for row in inventory.json() if row["id"] == 1)
+        requested = {
+            "file_id": file_id,
+            "printer_id": printer_id,
+            "spool_selection_target": roll["selection_target"],
+            "spool_plan": [{"spool_id": 1, "spool_filament_id": roll["filament_id"]}],
+        }
+        queued_jobs = []
+        for _ in range(2):
+            queued = await api.post(
+                "/api/v1/fleet/queue", headers=headers, json=requested
+            )
+            assert queued.status_code == 201, queued.text
+            queued_jobs.append(queued.json())
+        _, held = queued_jobs
+        job_id = held["id"]
+        assert held["stock_held"]
+        provider.spools[1]["remaining_weight"] = 130
+        material_path = f"/api/v1/printers/{printer_id}/material-state/manual"
+
+        async def load(material):
+            result = await api.put(
+                material_path,
+                headers=headers,
+                json={
+                    "slots": [
+                        {
+                            "slot_key": "external",
+                            "label": "External spool",
+                            "state": "loaded",
+                            "material_type": material,
+                        }
+                    ],
+                },
+            )
+            assert result.status_code == 200, result.text
+
+        async def review():
+            response = await api.get(
+                _ROOT + "/queue", params={"job_id": job_id}, headers=headers
+            )
+            assert response.status_code == 200, response.text
+            (row,) = response.json()["jobs"]
+            return row
+
+        await load("PETG")
+        blocked = await review()
+        assert blocked["held"] and "release" not in blocked["actions"]
+        assert (
+            blocked["release_blocker"]["code"]
+            == "material_mismatch_confirmation_required"
+        )
+        await load("PLA")
+        ready = await review()
+        assert ready["held"] and "release" in ready["actions"]
+        assert ready["etag"] == blocked["etag"]
+        released = await api.post(
+            _ROOT + f"/queue/{job_id}/decision",
+            headers={**headers, "If-Match": ready["etag"]},
+            json={"action": "release"},
+        )
+        assert released.status_code == 200, released.text
+        after = await review()
+        assert not after["held"]
+        assert after["planned"] == blocked["planned"]
+
     @pytest.mark.asyncio
     async def test_preview_queue_review_recovery(
         self, api, superuser_headers, reservation_inventory

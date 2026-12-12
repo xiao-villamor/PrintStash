@@ -1,5 +1,6 @@
 """Database fence shared by all PrintStash paths that talk to a printer to dispatch."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -21,6 +22,7 @@ from app.db.models import (
     PrinterRole,
     PrintJob,
     PrintJobState,
+    RoutingStrategy,
     StockReason,
     User,
 )
@@ -34,6 +36,7 @@ from app.modules.printing.production_costing import restore_launch_cost
 
 DISPATCH_LEASE_MAX_AGE = timedelta(minutes=30)
 START_OBSERVATION_MAX_AGE = timedelta(minutes=1)
+INTERRUPTED_BEFORE_START = "dispatch_interrupted_before_start"
 
 
 def acquire(session: Session, printer_id: int, job_id: int) -> bool:
@@ -112,7 +115,7 @@ def reconcile_attempt(session: Session, job: PrintJob, now: datetime) -> bool:
         return fail(
             session,
             job.id,
-            "dispatch_interrupted_before_start",
+            INTERRUPTED_BEFORE_START,
             queued=job.dispatch_claimed_at is not None,
         )
     if not fail(session, job.id, OUTCOME_UNKNOWN):
@@ -177,7 +180,7 @@ class StockHoldWriteError(ProviderError):
 
 def stock_refusal_reason(code: str) -> StockReason | None:
     match code:
-        case "spoolman_permission_denied":
+        case "spoolman_permission_denied" | materials.CONFIRMATION_REQUIRED:
             return StockReason.REVIEW_REQUIRED
         case "spool_selection_target_changed":
             return StockReason.SELECTION_CHANGED
@@ -201,13 +204,21 @@ def lock_stock_claim(session: Session, claim: FleetStockClaim) -> PrintJob | Non
     return job if lease == claim.job_id else None
 
 
-def _stage_start_refusal(session: Session, job: PrintJob, reason: StockReason) -> bool:
+def _stage_start_refusal(
+    session: Session,
+    job: PrintJob,
+    reason: StockReason,
+    *,
+    blocked_reason: str | None = None,
+) -> bool:
     if job.start_requested_at is not None or job.start_confirmed_at is not None:
         return False
     if not spool_reservations.stage_execution_hold(session, job, reason, claimed=True):
         return False
     assert job.id is not None
     job.state = PrintJobState.QUEUED
+    if blocked_reason is not None:
+        job.blocked_reason = blocked_reason
     job.provider_job_id = None
     job.dispatch_claimed_at = None
     job.production_cost = None
@@ -278,13 +289,6 @@ def _check_stock_start(session: Session, job: PrintJob, expected: StockStart) ->
         or job.spool_selection_target != expected.selection_target
     ):
         raise StockStartRefused("stock_selection_changed")
-    if (
-        materials.compatibility_for_printer(
-            session, expected.file_id, expected.printer_id, expected.plate_index
-        ).verdict
-        == "mismatch"
-    ):
-        raise StockStartRefused("stock_selection_changed")
     actor = session.get(User, expected.actor.user_id, populate_existing=True)
     if (
         actor is None
@@ -302,6 +306,43 @@ def _check_stock_start(session: Session, job: PrintJob, expected: StockStart) ->
         )
     ):
         raise StockStartRefused("spoolman_permission_denied")
+    try:
+        spool_reservations.require_saved_compatibility(
+            session, job, expected.printer_id
+        )
+    except OperationError as exc:
+        if (
+            job.routing_strategy != RoutingStrategy.MANUAL
+            and exc.code == materials.CONFIRMATION_REQUIRED
+        ):
+            raise StockStartRefused("stock_selection_changed") from exc
+        raise
+
+
+def _settle_expired_direct(
+    session: Session, job: PrintJob, stock: StockStart, now: datetime
+) -> bool:
+    """Only our expired upload can prove a definite refusal to the sender."""
+    if (
+        job.start_requested_at is not None
+        or job.start_confirmed_at is not None
+        or job.dispatch_claimed_at is not None
+        or job.printer_id != stock.printer_id
+        or job.requested_by != stock.actor.user_id
+        or job.spool_selection_target != stock.selection_target
+        or job.updated_at != stock.job_version
+    ):
+        return False
+    lease = session.get(PrinterDispatchLease, stock.printer_id, with_for_update=True)
+    if (
+        lease is None
+        or lease.job_id != job.id
+        or ensure_utc(lease.acquired_at) > ensure_utc(now) - DISPATCH_LEASE_MAX_AGE
+        or not spool_reservations.has_unstarted_claim(session, job)
+    ):
+        return False
+    assert job.id is not None
+    return fail(session, job.id, INTERRUPTED_BEFORE_START)
 
 
 def begin_start(
@@ -346,6 +387,9 @@ def begin_start(
             if claim is not None:
                 # The stranded-attempt owner settles an expired lease.
                 raise StockStartRefused("stock_review_required", needs_hold_check=False)
+            if stock is not None and _settle_expired_direct(session, job, stock, now):
+                session.commit()
+                raise StockStartRefused(INTERRUPTED_BEFORE_START)
             raise ProviderError(OUTCOME_UNKNOWN, code=OUTCOME_UNKNOWN)
         if stock is not None:
             assert observation is not None
@@ -366,7 +410,16 @@ def begin_start(
             if refusal is not None:
                 if claim is not None and reason is not None:
                     try:
-                        if _stage_start_refusal(session, job, reason):
+                        if _stage_start_refusal(
+                            session,
+                            job,
+                            reason,
+                            blocked_reason=(
+                                refusal
+                                if refusal == materials.CONFIRMATION_REQUIRED
+                                else None
+                            ),
+                        ):
                             session.commit()
                     except SQLAlchemyError as exc:
                         raise StockHoldWriteError(exc) from exc
@@ -465,6 +518,24 @@ def has_start_intent(session: Session, job: PrintJob, now: datetime) -> bool:
     return lease is not None and lease.job_id == job.id
 
 
+def lock_stock_settlement(session: Session, jobs: Sequence[PrintJob]) -> None:
+    """With jobs locked, fence their leases and stock before mutating job state.
+
+    On PostgreSQL even an autoflush of a state change takes the shared library
+    revision row. Admission already owns stock when its insert takes that row.
+    All terminal writers must use that order, including multi-job observations.
+    """
+    if not any(job.spool_selection_target is not None for job in jobs):
+        return
+    session.exec(
+        select(col(PrinterDispatchLease.printer_id))
+        .where(col(PrinterDispatchLease.job_id).in_(job.id for job in jobs))
+        .order_by(col(PrinterDispatchLease.job_id))
+        .with_for_update()
+    ).all()
+    spool_reservations.lock_stock(session)
+
+
 def release(session: Session, job_id: int) -> None:
     # Queue dispatch acknowledges STARTED and releases the fence in the same
     # transaction. Capture that handoff here for all dispatch entry points.
@@ -512,6 +583,8 @@ def fail(
     )
     if unknown:
         code = OUTCOME_UNKNOWN
+    else:
+        lock_stock_settlement(session, [job])
     values = {
         "state": PrintJobState.FAILED,
         "error": code,
@@ -542,6 +615,14 @@ def settle_unknown(
 ) -> bool:
     """Compare and set so an operator decision and an MQTT report cannot both win."""
     assert job.id is not None
+    if (
+        job.spool_selection_target is not None
+        and resolution is not DispatchResolution.REBOUND
+    ):
+        current = production_attempts.lock_job(session, job.id)
+        if current is None:
+            return False
+        lock_stock_settlement(session, [current])
     now = utcnow()
     values = {
         "error": None,
@@ -574,8 +655,9 @@ def settle_unknown(
             job_id=job.id, resolution=resolution, resolved_by=actor_id
         )
     )
+    release(session, job.id)
     if resolution is DispatchResolution.DID_NOT_PRINT:
-        release_unstarted(session, job, confirmed=True)
-    else:
-        release(session, job.id)
+        # A migrated direct send can have an open reservation without a
+        # requester or a queue claim. The winning resolution proves no start.
+        spool_reservations.stage_no_start(session, job, confirmed=True)
     return True

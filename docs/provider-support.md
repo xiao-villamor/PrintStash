@@ -163,6 +163,12 @@ selection and transfers that only upload a file leave these allocations alone.
    confirmation and checks the plan again. Once released, the printer can
    start through normal queue dispatch. Other holds still apply.
 
+If the selected tray is empty, load it or edit the feed assignment in
+the queue. Then use **Recheck stock**. A manual compatibility override
+only covers the printer, revision, plate and physical setup you reviewed.
+After a nozzle or material change, review the mismatch again. **Print
+anyway** still requires a valid feed and enough filament.
+
 PrintStash checks the current inventory at dispatch and again before
 issuing the start command. A changed material, missing estimate or
 unavailable inventory needs review. The person who queued the job must

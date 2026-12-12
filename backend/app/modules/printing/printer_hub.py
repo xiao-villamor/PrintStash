@@ -1799,6 +1799,7 @@ class PrinterHub:
                     .with_for_update()
                 ).all()
                 if interrupted:
+                    dispatch_leases.lock_stock_settlement(session, interrupted)
                     now = utcnow()
                     for active_job in interrupted:
                         active_job.state = PrintJobState.FAILED
@@ -2317,6 +2318,12 @@ class PrinterHub:
             else:
                 new_state = job.state
 
+            if new_state in (
+                PrintJobState.COMPLETED,
+                PrintJobState.CANCELLED,
+                PrintJobState.FAILED,
+            ):
+                dispatch_leases.lock_stock_settlement(session, [job])
             changed = False
             reported_fields = {
                 "external_display_name": _reported_text(
@@ -2453,7 +2460,6 @@ class PrinterHub:
                 )
             staged_consumption = None
             if just_finished:
-                # Close the dispatch lease before taking the stock mutex.
                 dispatch_leases.release(session, job.id)
                 if new_state == PrintJobState.COMPLETED and printer is not None:
                     staged_consumption = spool_consumption.stage_completion(

@@ -3,7 +3,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { FleetReservationAccounting } from "@/components/fleet-reservation-accounting";
 import { FleetReservationOverview, RollFacts } from "@/components/fleet-reservation-overview";
 import { FleetReservationPlan } from "@/components/fleet-reservation-plan";
-import { formatReservationGrams, reservationReasonLabel } from "@/components/reservation-stock";
+import {
+  formatReservationGrams,
+  isReservationReleaseBlocker,
+  reservationReasonLabel,
+  reservationReleaseBlockerLabel,
+} from "@/components/reservation-stock";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
@@ -32,6 +37,7 @@ import type {
   ReservationQueueIdentity,
   ReservationQueueReview,
   ReservationQueueRow,
+  ReservationReleaseBlocker,
 } from "@/types/spool-reservations";
 
 type Edit =
@@ -153,7 +159,9 @@ function currentEdit(edit: Edit, data: ReservationQueueReview): Edit | null {
     return { kind: "account", base: item };
   }
   const job = data.jobs.find(({ job_id }) => job_id === edit.base.job_id);
-  return job?.actions.includes(edit.kind) && sameJobPlan(edit.base, job)
+  return job?.actions.includes(edit.kind) &&
+    (edit.kind !== "release" || !job.release_blocker) &&
+    sameJobPlan(edit.base, job)
     ? { kind: edit.kind, base: job }
     : null;
 }
@@ -242,6 +250,10 @@ function ReservationReviewDialog({
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [releaseRefusal, setReleaseRefusal] = useState<{
+    jobId: number;
+    blocker: ReservationReleaseBlocker;
+  } | null>(null);
   const focusEditor = useCallback((element: HTMLElement | null) => {
     element?.focus({ preventScroll: true });
   }, []);
@@ -271,7 +283,12 @@ function ReservationReviewDialog({
   const editMatchesRead = !!(edit && data && currentEdit(edit, data)?.base.etag === edit.base.etag);
   const changed = !busy && query.isSuccess && edit !== null && !editMatchesRead;
   const visibleNotice = notice ?? (changed ? "recordChanged" : null);
+  const focusedBlocker =
+    focused?.release_blocker ??
+    (releaseRefusal && releaseRefusal.jobId === jobId ? releaseRefusal.blocker : null);
+  const releaseBlocker = edit?.kind === "release" ? focusedBlocker : null;
   const blocked =
+    releaseBlocker !== null ||
     visibleNotice === "recheckWrite" ||
     visibleNotice === "recordChanged" ||
     visibleNotice === "replacementInventory" ||
@@ -374,6 +391,8 @@ function ReservationReviewDialog({
       if (generation !== editGeneration.current || !sameSession()) return;
       const { status, code } = parseApiError(error);
       if (isAccessRefusal(status)) withholdReview();
+      else if (edit.kind === "release" && status === 409 && isReservationReleaseBlocker(code))
+        setReleaseRefusal({ jobId: edit.base.job_id, blocker: { code, slot_key: null } });
       else setNotice(saved === "replacementSaved" ? replacementRefusal(code) : "recheckWrite");
     } finally {
       pendingWrite.current = false;
@@ -392,13 +411,29 @@ function ReservationReviewDialog({
     if (
       generation !== editGeneration.current ||
       !sameSession() ||
-      !edit ||
       latest.isError ||
       !latest.data ||
       reservationObservationHasExpired(latest.data.observation)
     )
       return;
 
+    if (jobId !== undefined && (edit?.kind === "release" || releaseRefusal?.jobId === jobId)) {
+      const current = latest.data.jobs.find(({ job_id }) => job_id === jobId);
+      const blocker = current?.release_blocker;
+      setReleaseRefusal(blocker ? { jobId, blocker } : null);
+      if (edit?.kind === "release") {
+        if (blocker) {
+          setNotice(null);
+          return;
+        }
+        if (releaseBlocker) {
+          stopEdit();
+          return;
+        }
+      }
+    }
+
+    if (!edit) return;
     const next = currentEdit(edit, latest.data);
     if (!next || !sameHistory(edit.base.etag, next.base.etag)) {
       setNotice("recordChanged");
@@ -417,8 +452,10 @@ function ReservationReviewDialog({
 
   function showJob(next: number | undefined) {
     if (reservationObservationHasExpired(observation)) return;
+    editGeneration.current += 1;
     focusQueueHeading();
     if (next === undefined) jobOpener.current = jobId;
+    setReleaseRefusal(null);
     setJobId(next);
   }
 
@@ -459,14 +496,17 @@ function ReservationReviewDialog({
   );
 
   function noticeText() {
-    return visibleNotice === null ? null : (
+    const text = releaseBlocker
+      ? reservationReleaseBlockerLabel(releaseBlocker)
+      : visibleNotice && uiText(notices[visibleNotice]);
+    return text === null ? null : (
       <p
         ref={noticeFocus}
         tabIndex={-1}
         role={refusal ? "alert" : "status"}
         className={refusal ? "text-sm text-warning" : "text-sm"}
       >
-        {uiText(notices[visibleNotice])}
+        {text}
       </p>
     );
   }
@@ -481,6 +521,7 @@ function ReservationReviewDialog({
           else closeReview();
         }}
         dismissible={!releaseOpen}
+        className="h-160"
         bodyClassName="space-y-4"
       >
         {denied ? (
@@ -532,9 +573,14 @@ function ReservationReviewDialog({
                     <h3 className="wrap-anywhere font-semibold">{jobLabel(focused, jobs)}</h3>
                     <p className="text-muted-foreground">{contextLabel(focused, printers)}</p>
                     {!expired && focused.reason && <p>{reservationReasonLabel(focused.reason)}</p>}
+                    {!releaseOpen && focusedBlocker && (
+                      <p className="text-sm text-warning">
+                        {reservationReleaseBlockerLabel(focusedBlocker)}
+                      </p>
+                    )}
                     {!expired && !!focused.rolls.length && (
                       <>
-                        <p className="text-xs text-muted-foreground">
+                        <p className="text-sm text-muted-foreground">
                           {uiText("fleet.reservations.reservedAhead")}
                         </p>
                         <RollFacts
@@ -580,7 +626,7 @@ function ReservationReviewDialog({
                             {uiText("fleet.reservations.reselect")}
                           </Button>
                         )}
-                        {focused.actions.includes("release") && (
+                        {focused.actions.includes("release") && !focusedBlocker && (
                           <Button
                             id={`${reviewId}-release`}
                             size="sm"
@@ -632,7 +678,7 @@ function ReservationReviewDialog({
                               weight: formatReservationGrams(data.margin.margin_g, locale),
                             })}
                           </h3>
-                          <p className="text-xs text-muted-foreground">
+                          <p className="text-sm text-muted-foreground">
                             {uiText("fleet.reservations.marginHelp")}
                           </p>
                         </div>
@@ -682,7 +728,7 @@ function ReservationReviewDialog({
                             />
                           </div>
                           {invalidMargin && (
-                            <p id={`${marginInput}-error`} className="text-xs text-destructive">
+                            <p id={`${marginInput}-error`} className="text-sm text-destructive">
                               {uiText("Enter zero or a positive amount.")}
                             </p>
                           )}

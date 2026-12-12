@@ -117,19 +117,29 @@ async def send_to_printer(
         feed_assignments.validate(
             session, p, payload.file_id, plate_index, payload.feed_assignment
         )
-    if payload.start_print:
+    confirmation = None
+    if payload.start_print and bound:
+        confirmation = materials.require_compatibility_confirmation(
+            session,
+            payload.file_id,
+            printer_id,
+            plate_index,
+            payload.compatibility_policy,
+            payload.compatibility_confirmation,
+        )
+    elif payload.start_print:
         try:
             compatibility = materials.compatibility_for_printer(
-                session, int(f.id), printer_id, plate_index if bound else None
+                session, payload.file_id, printer_id
             )
         except materials.MaterialStateError as exc:
             raise OperationError(exc.code, kind=ErrorKind.NOT_FOUND) from exc
-        if compatibility.verdict == "mismatch" and (
-            payload.compatibility_policy == CompatibilityPolicy.SAFE
-            or (bool(plan) and payload.spool_selection_target is not None)
+        if (
+            compatibility.verdict == "mismatch"
+            and payload.compatibility_policy == CompatibilityPolicy.SAFE
         ):
             raise OperationError(
-                "material_mismatch_confirmation_required", kind=ErrorKind.CONFLICT
+                materials.CONFIRMATION_REQUIRED, kind=ErrorKind.CONFLICT
             )
     backend = backend_provider()
     blob_exists = await asyncio.to_thread(backend.exists, f.path)
@@ -171,7 +181,6 @@ async def send_to_printer(
         begin_write(session, immediate=True)
         production_attempts.lock_printer(session, printer_id)
         _require_printer_role(session, current_user, printer_id, PrinterRole.PRINT)
-        selection = None
         current_printer = session.get(Printer, printer_id, populate_existing=True)
         current_artifact = session.get(File, payload.file_id, populate_existing=True)
         if (
@@ -189,16 +198,24 @@ async def send_to_printer(
             or p.provider != original_provider
         ):
             raise OperationError("stock_selection_changed", kind=ErrorKind.CONFLICT)
-        if (
-            materials.compatibility_for_printer(
-                session, payload.file_id, printer_id, plate_index
-            ).verdict
-            == "mismatch"
-        ):
-            raise OperationError("stock_selection_changed", kind=ErrorKind.CONFLICT)
+        materials.require_compatibility_confirmation(
+            session,
+            payload.file_id,
+            printer_id,
+            plate_index,
+            payload.compatibility_policy,
+            confirmation,
+        )
         provider = provider_builder(p)
         feed_assignments.validate(
             session, p, payload.file_id, plate_index, payload.feed_assignment
+        )
+        selection = fleet.lock_admission(
+            session,
+            current_user,
+            stock,
+            payload.spool_selection_target,
+            printer_id=None,
         )
     else:
         selection = (
@@ -209,6 +226,10 @@ async def send_to_printer(
             else None
         )
 
+    override = confirmation is not None or (
+        stock is None
+        and payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
+    )
     job = PrintJob(
         printer_id=printer_id,
         file_id=f.id,  # type: ignore[arg-type]
@@ -218,16 +239,8 @@ async def send_to_printer(
         requested_by=current_user.id if stock is not None else None,
         plate_index=plate_index,
         compatibility_policy=payload.compatibility_policy,
-        material_override_by=(
-            current_user.id
-            if payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
-            else None
-        ),
-        material_override_at=(
-            utcnow()
-            if payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
-            else None
-        ),
+        material_override_by=current_user.id if override else None,
+        material_override_at=utcnow() if override else None,
     )
     session.add(job)
     session.flush()
@@ -236,14 +249,6 @@ async def send_to_printer(
     if not dispatch_leases.acquire(session, printer_id, job_id):
         session.rollback()
         raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
-    if stock is not None:
-        selection = fleet.lock_admission(
-            session,
-            current_user,
-            stock,
-            payload.spool_selection_target,
-            printer_id=None,
-        )
     if native_project and payload.start_print:
         job.provider_job_id = project_subtask_id(session, printer_id)
     print_spools.stage_plan(session, job, plan, selection_target=selection)
@@ -255,7 +260,13 @@ async def send_to_printer(
     if selection is not None and stock is not None:
         try:
             fleet.stage_stock_admission(
-                session, job, plan, selection, stock, direct=True
+                session,
+                job,
+                plan,
+                selection,
+                stock,
+                direct=True,
+                compatibility_confirmation=confirmation,
             )
         except OperationError:
             session.rollback()
@@ -334,6 +345,8 @@ async def send_to_printer(
             "print_artifact_extension_mismatch": ErrorKind.INVALID,
             "artifact_format_not_supported": ErrorKind.CONFLICT,
             "printer_not_ready": ErrorKind.CONFLICT,
+            dispatch_leases.INTERRUPTED_BEFORE_START: ErrorKind.CONFLICT,
+            materials.CONFIRMATION_REQUIRED: ErrorKind.CONFLICT,
             "file_blob_missing": ErrorKind.GONE,
             "spoolman_permission_denied": ErrorKind.FORBIDDEN,
             "spool_selection_target_changed": ErrorKind.PRECONDITION_FAILED,

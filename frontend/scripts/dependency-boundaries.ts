@@ -63,6 +63,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
   "src/features/printers/budget.ts",
   "src/features/printers/energy/index.ts",
   "src/features/printers/attempts/index.tsx",
+  "src/features/printers/compatibility-confirmation.ts",
   "src/features/printers/inspection.ts",
   "src/features/printers/queries.ts",
   "src/features/printers/materials.ts",

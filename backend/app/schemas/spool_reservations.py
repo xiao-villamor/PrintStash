@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, model_validator
 
 from app.core.config import settings
-from app.db.models import RoutingStrategy
+from app.db.models import FeedHoldReason, RoutingStrategy
 from app.db.models.spool_consumption import SpoolConsumptionResolution
 from app.modules.printing.print_spools import MAX_SPOOLS, PlannedSpool, SpoolSnapshot
 from app.schemas.fleet import QueueJobCreate
@@ -226,12 +226,26 @@ class QueuePlanRequirements(BaseModel):
     required_materials: list[RequiredPlanMaterial] = Field(default_factory=list)
 
 
+class ReleaseBlocker(BaseModel):
+    code: (
+        FeedHoldReason
+        | Literal[
+            "feed_assignment_incomplete", "material_mismatch_confirmation_required"
+        ]
+    )
+    slot_key: str | None
+
+
 class QueueRow(QueueIdentity, ReservationAssessment):
     held: bool
     planned: list[PlannedSpoolRead]
     plan_requirements: QueuePlanRequirements | None
     selection_target: SpoolSelectionTarget | None
     actions: list[Literal["reselect", "release"]]
+    release_blocker: ReleaseBlocker | None = Field(
+        default=None,
+        description="Physical release blocker evaluated in focused job review.",
+    )
     etag: str
 
 

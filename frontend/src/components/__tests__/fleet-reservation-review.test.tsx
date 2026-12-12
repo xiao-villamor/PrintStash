@@ -915,6 +915,106 @@ describe("FleetReservationReview", () => {
     expect(writtenBody(app, "POST")).toEqual({ action: "release" });
   });
 
+  it("shows actionable focused feed advice", async () => {
+    renderReview({
+      jobId: 41,
+      data: review({
+        jobs: [
+          {
+            ...fit,
+            actions: ["reselect"],
+            release_blocker: { code: "feed_slot_empty", slot_key: "ams:0:1" },
+          },
+        ],
+      }),
+    });
+
+    expect(await screen.findByText(/AMS 1 · Tray 2/)).toBeVisible();
+    expect(screen.getByText(/Load the assigned feed, then recheck stock/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Release hold" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["feed_slot_empty", "Load the assigned feed"],
+    ["material_mismatch_confirmation_required", "Review the printer setup in Fleet"],
+  ] as const)("requires a new confirmation after %s", async (code, advice) => {
+    const user = userEvent.setup();
+    let reads = 0;
+    let writes = 0;
+    const app = renderReview({
+      jobId: 41,
+      routes: {
+        [`GET ${path}/queue`]: () => {
+          reads += 1;
+          return json(
+            review({
+              jobs: [
+                reads === 2
+                  ? {
+                      ...fit,
+                      actions: ["reselect"],
+                      release_blocker: { code, slot_key: null },
+                    }
+                  : fit,
+              ],
+            }),
+          );
+        },
+        [`POST ${path}/queue/41/decision`]: (_url, init) => {
+          expect(new Headers(init?.headers).get("If-Match")).toBe(tag);
+          writes += 1;
+          return writes === 1
+            ? json({ detail: code }, 409)
+            : json({ job_id: 41, held: false, etag: newerTag });
+        },
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Release hold" }));
+    const confirm = screen.getByRole("dialog", { name: "Release hold?" });
+    const release = within(confirm).getByRole("button", { name: "Release hold" });
+    await user.click(release);
+    expect(await within(confirm).findByText(new RegExp(advice))).toBeVisible();
+    const recheck = within(confirm).getByRole("button", { name: "Recheck stock" });
+    await user.click(recheck);
+    await waitFor(() => expect(recheck).toBeEnabled());
+    expect(within(confirm).getByText(new RegExp(advice))).toBeVisible();
+    expect(release).toBeDisabled();
+    await user.click(recheck);
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Release hold?" })).not.toBeInTheDocument(),
+    );
+    expect(app.requestsWithMethod("POST")).toHaveLength(1);
+    await user.click(await screen.findByRole("button", { name: "Release hold" }));
+    const next = screen.getByRole("dialog", { name: "Release hold?" });
+    await user.click(within(next).getByRole("button", { name: "Release hold" }));
+    expect(app.requestsWithMethod("POST")).toHaveLength(2);
+  });
+
+  it("keeps a refused release blocked after Cancel", async () => {
+    const user = userEvent.setup();
+    const app = renderReview({
+      jobId: 41,
+      data: review({ jobs: [fit] }),
+      routes: {
+        [`POST ${path}/queue/41/decision`]: () => json({ detail: "feed_slot_empty" }, 409),
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Release hold" }));
+    const confirmation = within(screen.getByRole("dialog", { name: "Release hold?" }));
+    await user.click(confirmation.getByRole("button", { name: "Release hold" }));
+    await confirmation.findByText(/Load the assigned feed/);
+    await user.click(confirmation.getByRole("button", { name: "Cancel" }));
+
+    const focused = within(screen.getByRole("dialog", { name: "Review stock" }));
+    expect(await focused.findByText(/Load the assigned feed/)).toBeVisible();
+    expect(focused.queryByRole("button", { name: "Release hold" })).not.toBeInTheDocument();
+    await user.click(focused.getByRole("button", { name: "Recheck stock" }));
+    expect(await focused.findByRole("button", { name: "Release hold" })).toBeEnabled();
+    expect(app.requestsWithMethod("POST")).toHaveLength(1);
+  });
+
   it.each([412, 503, 0])("requires recheck after a %s decision failure", async (status) => {
     const user = userEvent.setup();
     const seen: (string | null)[] = [];

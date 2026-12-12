@@ -229,7 +229,7 @@ export function FleetReservationPlan({
                 }}
               />
               {selection && !expired && (
-                <p className="text-xs text-muted-foreground">
+                <p className="text-sm text-muted-foreground">
                   {retained ? (
                     uiText("fleet.reservations.planRetained")
                   ) : (

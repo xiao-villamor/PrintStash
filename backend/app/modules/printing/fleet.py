@@ -68,6 +68,7 @@ from app.modules.media.sliced_gcode import (
 from app.modules.printing import (
     dispatch_leases,
     feed_assignments,
+    materials,
     print_spools,
     production_attempts,
     spool_reservations,
@@ -503,6 +504,7 @@ def choose_printer(
     check_feeds: bool = False,
     target_group: str | None = None,
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE,
+    check_manual_compatibility: bool = True,
 ) -> tuple[Printer | None, str | None]:
     printers = list(
         snapshot.printers
@@ -556,9 +558,12 @@ def choose_printer(
             raise FleetError("artifact_format_not_supported")
         if _eligible(session, printer, snapshot) and (reason := feed_reason(printer)):
             return printer, reason
-        rank = _compatibility_rank(printer, file_id, snapshot, plate_index)
-        if rank == 2 and compatibility_policy == CompatibilityPolicy.SAFE:
-            return printer, "material_mismatch_confirmation_required"
+        if (
+            check_manual_compatibility
+            and compatibility_policy == CompatibilityPolicy.SAFE
+            and _compatibility_rank(printer, file_id, snapshot, plate_index) == 2
+        ):
+            return printer, materials.CONFIRMATION_REQUIRED
         return (
             printer,
             None if _eligible(session, printer, snapshot) else "printer_unavailable",
@@ -632,6 +637,8 @@ def _queue_request_identity(
         omit.add("feed_assignment")
     if payload.spool_selection_target is None:
         omit.add("spool_selection_target")
+    if payload.compatibility_confirmation is None:
+        omit.add("compatibility_confirmation")
     return key, sha256(payload.model_dump_json(exclude=omit).encode()).hexdigest()
 
 
@@ -707,6 +714,7 @@ def lock_admission(
     selection_target: str | None,
     printer_id: int | None,
 ) -> print_spools.VerifiedSpoolTarget:
+    """Lock stock before a job flush takes the browse revision and FK locks."""
     if stock is None or stock.actor.user_id != actor.id:
         raise OperationError("stock_review_required", kind=ErrorKind.CONFLICT)
     begin_write(session, immediate=True)
@@ -728,6 +736,7 @@ def stage_stock_admission(
     stock: StockAdmission,
     *,
     direct: bool = False,
+    compatibility_confirmation: str | None = None,
 ) -> None:
     decision = spool_reservations.stage_admission(
         session,
@@ -745,6 +754,7 @@ def stage_stock_admission(
         ),
         stock.observation,
         direct=direct,
+        compatibility_confirmation=compatibility_confirmation,
     )
     if direct and decision.reason is not None:
         raise OperationError(decision.reason.value, kind=ErrorKind.CONFLICT)
@@ -757,6 +767,22 @@ def _require_live_artifact(session: Session, actor: User, artifact: File) -> Non
     rbac.require_model_collection_role(
         session, actor, model.collection_id, CollectionRole.EDIT
     )
+
+
+def _require_bound_manual_confirmation(
+    session: Session,
+    file_id: int,
+    printer_id: int,
+    plate_index: int | None,
+    policy: CompatibilityPolicy,
+    confirmation: str | None,
+) -> str | None:
+    try:
+        return materials.require_compatibility_confirmation(
+            session, file_id, printer_id, plate_index, policy, confirmation
+        )
+    except OperationError as exc:
+        raise FleetError(exc.code) from exc
 
 
 def enqueue_job(
@@ -809,10 +835,26 @@ def enqueue_job(
         file_id=int(artifact.id),
         plate_index=plate_index,
         target_group=payload.target_group,
-        compatibility_policy=payload.compatibility_policy,
+        compatibility_policy=(
+            CompatibilityPolicy.SAFE
+            if selection is not None
+            else payload.compatibility_policy
+        ),
+        check_manual_compatibility=selection is None,
     )
-    if blocked_reason == "material_mismatch_confirmation_required":
+    if blocked_reason == materials.CONFIRMATION_REQUIRED:
         raise FleetError(blocked_reason)
+    confirmation = None
+    if selection is not None and payload.strategy == RoutingStrategy.MANUAL:
+        assert printer is not None and printer.id is not None
+        confirmation = _require_bound_manual_confirmation(
+            session,
+            payload.file_id,
+            printer.id,
+            plate_index,
+            payload.compatibility_policy,
+            payload.compatibility_confirmation,
+        )
     try:
         feed_assignments.validate(
             session,
@@ -830,6 +872,10 @@ def enqueue_job(
             live(PrintJob),
         )
     ).all()
+    override = confirmation is not None or (
+        selection is None
+        and payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
+    )
     job = PrintJob(
         printer_id=printer.id if printer else None,
         printer_name=printer.name if printer else None,
@@ -850,16 +896,8 @@ def enqueue_job(
         priority=payload.priority,
         target_group=payload.target_group,
         compatibility_policy=payload.compatibility_policy,
-        material_override_by=(
-            current_user.id
-            if payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
-            else None
-        ),
-        material_override_at=(
-            utcnow()
-            if payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
-            else None
-        ),
+        material_override_by=current_user.id if override else None,
+        material_override_at=utcnow() if override else None,
         requested_by=current_user.id,
         enqueue_request_key=key,
         enqueue_request_fingerprint=fingerprint,
@@ -878,7 +916,14 @@ def enqueue_job(
                 session, job, payload.feed_assignment, current_user.id
             )
         if selection is not None and stock is not None:
-            stage_stock_admission(session, job, plan, selection, stock)
+            stage_stock_admission(
+                session,
+                job,
+                plan,
+                selection,
+                stock,
+                compatibility_confirmation=confirmation,
+            )
         session.commit()
     except IntegrityError:
         session.rollback()
@@ -957,6 +1002,7 @@ def create_batch(
     ).all()
     position = max((row.queue_position for row in queued), default=0)
     jobs: list[PrintJob] = []
+    confirmation = None
     for copy_index in range(1, payload.quantity + 1):
         printer, blocked = choose_printer(
             session,
@@ -967,10 +1013,21 @@ def create_batch(
             plate_index=plate_index,
             target_group=payload.target_group,
             compatibility_policy=payload.compatibility_policy,
+            check_manual_compatibility=selection is None,
         )
-        if blocked == "material_mismatch_confirmation_required":
+        if blocked == materials.CONFIRMATION_REQUIRED:
             session.rollback()
             raise FleetError(blocked)
+        if selection is not None and copy_index == 1:
+            assert printer is not None and printer.id is not None
+            confirmation = _require_bound_manual_confirmation(
+                session,
+                payload.file_id,
+                printer.id,
+                plate_index,
+                payload.compatibility_policy,
+                payload.compatibility_confirmation,
+            )
         try:
             feed_assignments.validate(
                 session,
@@ -990,6 +1047,10 @@ def create_batch(
             else requested_plan
         )
         position += 1
+        override = confirmation is not None or (
+            selection is None
+            and payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
+        )
         job = PrintJob(
             printer_id=printer.id if printer else None,
             printer_name=printer.name if printer else None,
@@ -1013,16 +1074,8 @@ def create_batch(
             compatibility_policy=payload.compatibility_policy,
             blocked_reason=blocked,
             requested_by=current_user.id,
-            material_override_by=(
-                current_user.id
-                if payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
-                else None
-            ),
-            material_override_at=(
-                now
-                if payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
-                else None
-            ),
+            material_override_by=current_user.id if override else None,
+            material_override_at=now if override else None,
             created_by=current_user.id,
             updated_by=current_user.id,
             created_at=now,
@@ -1055,6 +1108,7 @@ def create_batch(
                 priority=payload.priority,
             ),
             stock.observation,
+            compatibility_confirmation=confirmation,
         )
     if commit:
         session.commit()
@@ -1226,10 +1280,19 @@ def update_queue_job(
     current_user: User,
 ) -> PrintJob:
     begin_write(session, immediate=True)
-    if payload.printer_id is not None:
-        production_attempts.lock_printer(session, payload.printer_id)
+    implicit_printer_id = None
+    if (
+        payload.printer_id is None
+        and payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
+    ):
+        current = session.get(PrintJob, job_id, populate_existing=True)
+        if current is not None and current.spool_selection_target is not None:
+            implicit_printer_id = current.printer_id
+    lock_printer_id = payload.printer_id or implicit_printer_id
+    if lock_printer_id is not None:
+        production_attempts.lock_printer(session, lock_printer_id)
         printer_rbac.require_printer_role(
-            session, current_user, payload.printer_id, PrinterRole.PRINT
+            session, current_user, lock_printer_id, PrinterRole.PRINT
         )
     job, locked = _lock_queue_mutation(
         session,
@@ -1237,7 +1300,9 @@ def update_queue_job(
         include_lane=payload.queue_position is not None,
         destination_priority=payload.priority,
     )
-    if payload.expected_updated_at and job.updated_at != payload.expected_updated_at:
+    if (
+        payload.expected_updated_at and job.updated_at != payload.expected_updated_at
+    ) or (implicit_printer_id is not None and job.printer_id != implicit_printer_id):
         raise FleetError("queue_job_changed")
     claim = session.execute(
         update(PrintJob)
@@ -1252,6 +1317,7 @@ def update_queue_job(
     if claim.rowcount != 1:
         raise FleetError("queue_job_changed")
     original_route = (job.routing_strategy, job.printer_id, job.target_group)
+    bound = job.spool_selection_target is not None
     if payload.strategy is not None or "printer_id" in payload.model_fields_set:
         strategy = payload.strategy or job.routing_strategy
         if strategy == RoutingStrategy.MANUAL and payload.printer_id is None:
@@ -1268,10 +1334,14 @@ def update_queue_job(
                 if "target_group" in payload.model_fields_set
                 else job.target_group
             ),
-            compatibility_policy=payload.compatibility_policy
-            or job.compatibility_policy,
+            compatibility_policy=(
+                CompatibilityPolicy.SAFE
+                if bound
+                else payload.compatibility_policy or job.compatibility_policy
+            ),
+            check_manual_compatibility=not bound,
         )
-        if blocked == "material_mismatch_confirmation_required":
+        if blocked == materials.CONFIRMATION_REQUIRED:
             raise FleetError(blocked)
         job.routing_strategy = strategy
         job.printer_id = printer.id if printer else None
@@ -1292,9 +1362,33 @@ def update_queue_job(
         job.target_group = payload.target_group
     if payload.compatibility_policy is not None:
         job.compatibility_policy = payload.compatibility_policy
-        if payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH:
+        if (
+            not bound
+            and payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
+        ):
             job.material_override_by = current_user.id
             job.material_override_at = utcnow()
+    destination_changed = original_route[:2] != (job.routing_strategy, job.printer_id)
+    if bound and (destination_changed or payload.compatibility_policy is not None):
+        confirmation = None
+        if job.routing_strategy == RoutingStrategy.MANUAL and (
+            destination_changed
+            or payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
+        ):
+            assert job.printer_id is not None
+            confirmation = _require_bound_manual_confirmation(
+                session,
+                job.file_id,
+                job.printer_id,
+                job.plate_index,
+                payload.compatibility_policy or CompatibilityPolicy.SAFE,
+                payload.compatibility_confirmation,
+            )
+        spool_reservations.set_compatibility_confirmation(session, job, confirmation)
+        if destination_changed and confirmation is None:
+            job.compatibility_policy = CompatibilityPolicy.SAFE
+        job.material_override_by = current_user.id if confirmation else None
+        job.material_override_at = utcnow() if confirmation else None
     if payload.queue_position is not None:
         queued = _locked_queue_lane(locked, job)
         index = min(payload.queue_position - 1, len(queued))
@@ -1400,18 +1494,20 @@ def resolve_active_job(
     if printer is not None and printer.status in _PRINTER_EXECUTING_STATES:
         raise FleetError("printer_still_active")
 
-    definite_no_start = (
-        job.spool_selection_target is not None
-        and job.state == PrintJobState.UPLOADING
-        and job.start_requested_at is None
+    bound_upload = (
+        job.spool_selection_target is not None and job.state == PrintJobState.UPLOADING
     )
+    if bound_upload and job.start_requested_at is not None:
+        # An idle snapshot can precede publication of the admitted command.
+        raise FleetError("queue_job_not_resolvable")
+    dispatch_leases.lock_stock_settlement(session, [job])
     now = utcnow()
     job.state = (
         PrintJobState.CANCELLED if resolution == "cancelled" else PrintJobState.FAILED
     )
     job.error = "operator_marked_failed" if resolution == "failed" else None
     job.finished_at = now
-    if definite_no_start:
+    if bound_upload:
         dispatch_leases.release_unstarted(session, job)
     else:
         finish_job_cost(job)
@@ -1487,10 +1583,24 @@ def retry_queue_job(session: Session, job_id: int, current_user: User) -> PrintJ
         file_id=job.file_id,
         plate_index=job.plate_index,
         target_group=job.target_group,
-        compatibility_policy=job.compatibility_policy,
+        compatibility_policy=(
+            CompatibilityPolicy.SAFE
+            if job.spool_selection_target is not None
+            else job.compatibility_policy
+        ),
+        check_manual_compatibility=job.spool_selection_target is None,
     )
     if job.spool_selection_target is not None:
         spool_reservations.lock_stock(session)
+        if printer is not None and job.routing_strategy == RoutingStrategy.MANUAL:
+            assert printer.id is not None
+            try:
+                # The worker rechecks with the printer locked before re-claiming stock.
+                spool_reservations.require_saved_compatibility(session, job, printer.id)
+            except OperationError as exc:
+                if exc.code != materials.CONFIRMATION_REQUIRED:
+                    raise FleetError(exc.code) from exc
+                blocked = exc.code
         spool_reservations.stage_no_start(session, job)
     production_attempts.retire_for_retry(session, job)
     job.printer_id = printer.id if printer else None
