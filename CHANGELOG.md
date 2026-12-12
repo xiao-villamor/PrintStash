@@ -19,6 +19,11 @@
 - Multipart Model details are beside the parts list when the editor has room, and long part lists stay within the editor's scroll area. ([#784](https://github.com/xiao-villamor/PrintStash/issues/784))
 - Tag suggestions include Multipart Models in their counts, and searching for a Multipart Model's tag finds the set. ([#783](https://github.com/xiao-villamor/PrintStash/issues/783))
 
+### Performance
+
+- **Similar Models.** Scans reuse prepared geometry for fingerprints and views. The bundled CPU extension speeds up surface comparisons. Existing fingerprints and review decisions remain valid.
+- **Model imports.** Measuring closed meshes skips unused mass calculations. CPU thumbnail rendering skips corner normals for hidden faces.
+
 ## 0.17.1
 
 ### Added
