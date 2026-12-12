@@ -35,6 +35,8 @@ node_modules/
 
 # Rust
 backend/rust/target/
+/connect/target/
+*.connect-key
 backend/rust/.maturin/
 .next/
 frontend/.next/
