@@ -41,10 +41,12 @@ from app.db.models import (
     StagingLease,
     User,
 )
+from app.db.session import get_session_factory
 from app.modules.identity import ws_tickets
 from app.modules.identity.auth import create_access_token
 from app.modules.work.catalog import get_engine
 from app.runtime.realtime import InProcessBus
+from tests._statements import StatementLog
 from tests.factories import (
     build_collection,
     build_derivative,
@@ -989,6 +991,26 @@ class TestChannelAuthorization:
         model = make_model()
 
         assert _may_subscribe(db_session, admin, f"model:{model.id}") is True
+
+    def test_authorizes_a_tagged_model_channel_in_one_read(
+        self, admin, make_model, make_tag, make_collection
+    ) -> None:
+        model = make_model(collection=make_collection(), tags=[make_tag("bracket")])
+        channel = f"model:{model.id}"
+        with get_session_factory().scoped_session() as session:
+            viewer = session.get_one(User, admin.id)
+            with StatementLog().recording() as log:
+                allowed = _may_subscribe(session, viewer, channel)
+
+        assert allowed
+        assert (log.count, log.max_bound_parameters) == (1, 1)
+
+    def test_a_model_without_a_collection_remains_private(
+        self, db_session, owner, make_model
+    ) -> None:
+        model = make_model()
+
+        assert not _may_subscribe(db_session, owner, f"model:{model.id}")
 
     def test_a_trashed_model_cannot_be_followed(
         self, db_session: Session, admin: User, make_model
