@@ -486,6 +486,31 @@ def _verify(session: Session, work_engine, make_job, run: SimilarityRun) -> dict
 
 
 class TestVerify:
+    def test_settling_a_pair_wakes_the_waiting_analysis(
+        self, db_session: Session, work_engine, make_job, queued_run
+    ) -> None:
+        run = queued_run()
+        now = utcnow()
+        mark_idle(JobKind.SIMILARITY_ANALYZE, seconds=30, now=now)
+
+        result = _verify(db_session, work_engine, make_job, run)
+
+        assert result["units"] == 1
+        items = SOURCE.pending(db_session, now=now, limit=1)
+        assert [item.subject_key for item in items] == [subject_key(run.id)]
+
+    def test_an_empty_verifier_leaves_the_analysis_parked(
+        self, db_session: Session, work_engine, make_job, queued_run
+    ) -> None:
+        run = queued_run()
+        pairs.claim(db_session, run.id)
+        now = utcnow()
+        mark_idle(JobKind.SIMILARITY_ANALYZE, seconds=30, now=now)
+
+        _verify(db_session, work_engine, make_job, run)
+
+        assert SOURCE.pending(db_session, now=now, limit=1) == []
+
     def test_verifies_its_run_until_no_pair_is_left(
         self,
         db_session: Session,
