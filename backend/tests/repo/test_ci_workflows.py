@@ -488,9 +488,9 @@ class TestDeepSuite:
         assert all(row["lane"] in {"full-ordinary", "full-resources"} for row in rows)
         assert job["strategy"]["fail-fast"] is False
         assert job["env"]["COVERAGE_FILE"] == ".coverage.${{ matrix.suite }}"
-        assert (
-            "./scripts/test.sh ${{ matrix.lane }} ${{ matrix.paths }} -q --cov --cov-report="
-            in _commands(job)
+        assert test_step["run"] == (
+            "./scripts/test.sh ${{ matrix.lane }} ${{ matrix.paths }} -q "
+            "--cov --cov-report= --durations=20"
         )
         assert "./scripts/test.sh coverage" not in str(jobs)
         assert not job.get("continue-on-error", False)
@@ -772,20 +772,15 @@ class TestDeepSuite:
         assert "2 tests collected" in result.stdout
 
     def test_provisions_real_pid_namespaces_for_the_full_suite(self) -> None:
-        job_name, suite_name = "backend", "Test backend"
-        job = _workflow("deep-ci.yml")["jobs"][job_name]
-        steps = job["steps"]
-        prepare = next(
-            step
-            for step in steps
-            if step.get("name") == "Prepare PID namespace qualification"
-        )
-        suite = next(step for step in steps if step.get("name") == suite_name)
-        cleanup = next(
-            step
-            for step in steps
-            if step.get("name") == "Remove PID namespace qualification"
-        )
+        job = _workflow("deep-ci.yml")["jobs"]["backend"]
+        expected = [
+            "Prepare PID namespace qualification",
+            "Test backend",
+            "Remove PID namespace qualification",
+        ]
+        steps = [step for step in job["steps"] if step.get("name") in expected]
+        assert [step["name"] for step in steps] == expected
+        prepare, _, cleanup = steps
 
         assert job["runs-on"] == "ubuntu-latest"
         assert job["defaults"]["run"]["working-directory"] == "backend"
@@ -793,7 +788,6 @@ class TestDeepSuite:
         assert "if" not in prepare
         assert not prepare.get("continue-on-error", False)
         assert not job.get("continue-on-error", False)
-        assert steps.index(prepare) < steps.index(suite) < steps.index(cleanup)
         assert cleanup["if"] == "always()"
         assert cleanup["run"] == "bash ../scripts/prepare-ci-pid-namespace.sh cleanup"
         assert not cleanup.get("continue-on-error", False)
