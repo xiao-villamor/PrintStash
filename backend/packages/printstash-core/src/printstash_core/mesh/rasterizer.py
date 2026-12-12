@@ -690,6 +690,21 @@ def render_prepared_pixels(
         return None
 
 
+def vignette_weights(width: int, height: int) -> NDArray[np.float32]:
+    """Canonical float32 brightness per output pixel, shared with GPU readback."""
+    import numpy as np
+
+    x = np.linspace(-1, 1, width, dtype=np.float32)
+    y = np.linspace(-1, 1, height, dtype=np.float32)
+    # Broadcast the squared axes into the only full-size float plane. Preserve
+    # the rounding of 1 - 0.18 * min(x² + y², 1) at each operation.
+    weights = x[None, :] ** 2 + y[:, None] ** 2
+    np.minimum(weights, 1.0, out=weights)
+    weights *= -0.18
+    weights += 1.0
+    return weights
+
+
 def postprocess_rgba(
     rgba: bytes,
     width: int,
@@ -703,22 +718,21 @@ def postprocess_rgba(
     from PIL import Image  # pyright: ignore[reportMissingTypeStubs]
 
     ss_width, ss_height, factor = profile.supersampled_size(width, height, supersample)
-    pil = Image.frombytes("RGBA", (ss_width, ss_height), rgba)
+    # Map the immutable input. Only the output needs a writable copy.
+    pil = Image.frombuffer("RGBA", (ss_width, ss_height), rgba, "raw", "RGBA", 0, 1)
     # ``Resampling`` is present in both supported Pillow lines (10 and 12),
     # while Pillow 12's typing no longer exposes the legacy Image.LANCZOS.
     if factor > 1:
         pil = pil.resize((width, height), Image.Resampling.LANCZOS)
 
-    # Vignette: darken the corners slightly so the model "pops"
-    vx = np.linspace(-1, 1, width, dtype=np.float32)
-    vy = np.linspace(-1, 1, height, dtype=np.float32)
-    gx, gy = np.meshgrid(vx, vy)
-    vignette = 1.0 - 0.18 * np.clip(gx**2 + gy**2, 0, 1)
-    vig_arr = np.array(pil, dtype=np.float32)
-    vig_arr[:, :, :3] *= vignette[:, :, None]  # vignette RGB only, keep alpha
-    pil = Image.fromarray(np.clip(vig_arr, 0, 255).astype(np.uint8), mode="RGBA")
-
-    return RenderedPixels(width, height, pil.tobytes())
+    weights = vignette_weights(width, height)
+    pixels = np.array(pil)
+    # Weights are positive and at most one. Truncating the float32 product
+    # into the byte channel cannot overflow. Alpha stays as Pillow produced it.
+    for channel in range(3):
+        values = pixels[..., channel]
+        np.multiply(values, weights, out=values, casting="unsafe")
+    return RenderedPixels(width, height, pixels.tobytes())
 
 
 # ---------------------------------------------------------------------------

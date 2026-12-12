@@ -1797,6 +1797,48 @@ class TestFrozenPreparedRender:
 
 
 class TestPostprocessRgba:
+    @pytest.mark.parametrize(
+        ("width", "height", "sampling"),
+        [
+            (1, 1, ThumbnailSupersample.X1),
+            (19, 13, ThumbnailSupersample.X1),
+            (17, 15, ThumbnailSupersample.X1_5),
+            (32, 23, ThumbnailSupersample.X2),
+            (641, 3, None),
+        ],
+    )
+    def test_preserves_vignette_rounding_for_partial_alpha(
+        self, width, height, sampling
+    ):
+        from printstash_core.mesh.preview_profile import PREVIEW_PROFILE
+
+        w, h, factor = PREVIEW_PROFILE.supersampled_size(width, height, sampling)
+        source = np.random.default_rng(42).integers(0, 256, (h, w, 4), dtype=np.uint8)
+        source[::2, ::3, 3] = 0
+        source[1::2, ::3, 3] = 255
+        rgba = source.tobytes()
+        # Reference the original full-frame float32 calculation. Rounding
+        # after Lanczos and truncating RGB must preserve every alpha byte.
+        image = Image.frombytes("RGBA", (w, h), rgba)
+        if factor > 1:
+            image = image.resize((width, height), Image.Resampling.LANCZOS)
+        x, y = np.meshgrid(
+            np.linspace(-1, 1, width, dtype=np.float32),
+            np.linspace(-1, 1, height, dtype=np.float32),
+        )
+        expected = np.array(image, dtype=np.float32)
+        expected[..., :3] *= (1.0 - 0.18 * np.clip(x**2 + y**2, 0, 1))[..., None]
+
+        result = rasterizer.postprocess_rgba(rgba, width, height, supersample=sampling)
+
+        assert result.rgba == expected.astype(np.uint8).tobytes()
+
+    def test_refuses_a_truncated_raster(self):
+        with pytest.raises(ValueError):
+            rasterizer.postprocess_rgba(
+                bytes(4 * 3 * 2 - 1), 3, 2, supersample=ThumbnailSupersample.X1
+            )
+
     def test_preserves_transparency_in_gpu_readback(self):
         from printstash_core.mesh.preview_profile import PREVIEW_PROFILE
         from printstash_core.mesh.rasterizer import postprocess_rgba

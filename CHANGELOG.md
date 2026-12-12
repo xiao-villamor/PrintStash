@@ -23,7 +23,7 @@
 ### Performance
 
 - **Similar Models.** Scans reuse prepared geometry for fingerprints and views. The bundled CPU extension speeds up surface comparisons. Existing fingerprints and review decisions remain valid.
-- **Model imports.** The bundled CPU extension speeds up STL volume checks. Measuring closed meshes skips unused mass calculations. CPU thumbnail rendering skips corner normals for hidden faces.
+- **Model imports.** The bundled CPU extension speeds up STL volume checks. Measuring closed meshes skips unused mass calculations. CPU thumbnail rendering skips corner normals for hidden faces and uses less temporary memory when shading the final image.
 
 ## 0.17.1
 
