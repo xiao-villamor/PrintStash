@@ -56,7 +56,7 @@ class TestPortableViews:
 @pytest.mark.usefixtures("with_native_extension")
 class TestNativeViews:
     @pytest.mark.parametrize("chunk", [59, 64_000])
-    def test_matches_matte_pixels_across_cameras_and_chunks(self, chunk):
+    def test_matches_chunked_matte_pixels_across_cameras(self, chunk):
         depth = fingerprints._matte_depth()
         assert depth is not None
         cameras = []
