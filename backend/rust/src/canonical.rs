@@ -5,8 +5,7 @@
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 
-pub const MAX_FACES: usize = 2_000_000;
-pub const MAX_VERTICES: usize = 3 * MAX_FACES;
+pub use crate::{MAX_ANALYSIS_FACES as MAX_FACES, MAX_ANALYSIS_VERTICES as MAX_VERTICES};
 type Face = [u32; 3];
 type Signs = [i8; 3];
 const FRAMES: [Signs; 4] = [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]];

@@ -130,6 +130,8 @@ if TYPE_CHECKING:
         [FloatArray, IntArray, float, bytes, bytes],
         tuple[CanonicalKeys, SampleMesh, int],
     ]
+    # Distinct undirected edges, watertightness and winding consistency.
+    EdgeCounter = Callable[[IntArray, int], tuple[int, bool, bool]]
 
 
 @dataclass(frozen=True)
@@ -163,6 +165,7 @@ def analyze_mesh(
     *,
     budget: FingerprintBudget = _DEFAULT_BUDGET,
     canonical_kernel: CanonicalKernel | None = None,
+    edge_counter: EdgeCounter | None = None,
 ) -> MeshAnalysis:
     """Compute keys and retain the exact surface and view order used by D2."""
     import numpy as np
@@ -171,7 +174,7 @@ def analyze_mesh(
     validate_mesh_arrays(vertices, faces, budget)
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise"):
-            return _fingerprint(vertices, faces, canonical_kernel)
+            return _fingerprint(vertices, faces, canonical_kernel, edge_counter)
     except (FloatingPointError, np.linalg.LinAlgError) as exc:
         raise GeometryError("numeric_range") from exc
 
@@ -292,6 +295,7 @@ def _fingerprint(
     vertices: NDArray[Any],
     faces: NDArray[Any],
     canonical_kernel: CanonicalKernel | None,
+    edge_counter: EdgeCounter | None,
 ) -> MeshAnalysis:
     import numpy as np
 
@@ -332,7 +336,9 @@ def _fingerprint(
 
     del oriented
     d2 = _d2(sample, seed, diagonal)
-    metrics = measure_triangles(verts, tris, area, diagonal, eigenvalues)
+    metrics = measure_triangles(
+        verts, tris, area, diagonal, eigenvalues, edge_counter=edge_counter
+    )
     fingerprint = MeshFingerprint(
         ALGORITHM_VERSION,
         np.__version__,
@@ -347,18 +353,8 @@ def _fingerprint(
     return MeshAnalysis(fingerprint, surface, None if ambiguous else sample)
 
 
-def measure_triangles(
-    verts: FloatArray,
-    tris: IntArray,
-    area: float,
-    diagonal: float,
-    eigenvalues: FloatArray,
-) -> SurfaceMetrics:
-    """Topology and physical measurements of an already-cleaned surface.
-
-    Verification needs these measurements, not retrieval hashes or D2 samples.
-    Keep one implementation so the two consumers cannot disagree about volume.
-    """
+def _edge_counts(tris: IntArray) -> tuple[int, bool, bool]:
+    """Release the portable edge arrays before expanding triangles for volume."""
     import numpy as np
 
     edges = tris[:, ((0, 1), (1, 2), (2, 0))].reshape((-1, 2))
@@ -370,6 +366,28 @@ def measure_triangles(
     )
     winding_consistent = bool(
         np.all(direction_sums[counts == 2] == 0) and np.all(counts <= 2)
+    )
+    return len(unique_edges), watertight, winding_consistent
+
+
+def measure_triangles(
+    verts: FloatArray,
+    tris: IntArray,
+    area: float,
+    diagonal: float,
+    eigenvalues: FloatArray,
+    *,
+    edge_counter: EdgeCounter | None = None,
+) -> SurfaceMetrics:
+    """Share topology and physical measurements across retrieval and verification.
+
+    A boundary edge keeps a surface open. Only paired edges constrain winding,
+    and an edge shared by three or more faces invalidates both flags.
+    """
+    import numpy as np
+
+    edges, watertight, winding_consistent = (
+        _edge_counts(tris) if edge_counter is None else edge_counter(tris, len(verts))
     )
     volume: float | None = None
     volume_reason: str | None = None
@@ -392,7 +410,7 @@ def measure_triangles(
     return SurfaceMetrics(
         vertex_count=len(verts),
         face_count=len(tris),
-        euler_characteristic=len(verts) - len(unique_edges) + len(tris),
+        euler_characteristic=len(verts) - edges + len(tris),
         watertight=watertight,
         winding_consistent=winding_consistent,
         surface_area=area,

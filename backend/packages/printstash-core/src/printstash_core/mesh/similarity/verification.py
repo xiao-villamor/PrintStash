@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
+    from .fingerprint import EdgeCounter
     from .proximity import IndexFactory
 
     FloatArray = NDArray[np.float64]
@@ -81,6 +82,7 @@ def verify_meshes(
     sample_points: int = 5000,
     partial: bool = False,
     proximity_index: IndexFactory | None = None,
+    edge_counter: EdgeCounter | None = None,
     deadline: float | None = None,
 ) -> Verification:
     """Compare right to left; scale_factor is right-size / left-size.
@@ -191,8 +193,8 @@ def verify_meshes(
     del proximity_b
     surface_chamfer = float((surface_ab.mean() + surface_ba.mean()) / 2)
     surface_hausdorff = float(max(surface_ab.max(), surface_ba.max()))
-    metrics_a = measure_surface(left)
-    metrics_b = measure_surface(right)
+    metrics_a = measure_surface(left, edge_counter=edge_counter)
+    metrics_b = measure_surface(right, edge_counter=edge_counter)
     check_deadline(deadline)
     half_width = (
         float(

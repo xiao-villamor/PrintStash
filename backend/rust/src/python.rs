@@ -874,6 +874,26 @@ fn face_frame<'py>(
     ])
 }
 
+/// Measure indexed topology without retaining a Python buffer across detach.
+#[pyfunction]
+fn indexed_edges(
+    py: Python<'_>,
+    faces: PyBuffer<i64>,
+    vertex_count: usize,
+) -> PyResult<(usize, bool, bool)> {
+    if !matches!(faces.shape(), [1..=crate::MAX_ANALYSIS_FACES, 3])
+        || !faces.is_c_contiguous()
+        || !(1..=crate::MAX_ANALYSIS_VERTICES).contains(&vertex_count)
+    {
+        return Err(PyValueError::new_err("invalid_indexed_edges"));
+    }
+    let mut indices = vec![[0_i64; 3]; faces.shape()[0]];
+    faces.copy_to_slice(py, indices.as_flattened_mut())?;
+    let edges = detached(py, move || topology::indexed::count(&indices, vertex_count))?
+        .map_err(PyValueError::new_err)?;
+    Ok((edges.distinct, edges.watertight, edges.winding_consistent))
+}
+
 /// The signed volume integral stays in NumPy. Return either an unavailable
 /// cause or the original vertex indices and first face per component it needs.
 #[pyfunction]
@@ -999,6 +1019,7 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(face_frame, module)?)?;
     module.add_function(wrap_pyfunction!(weld_ids, module)?)?;
     module.add_function(wrap_pyfunction!(facet_topology, module)?)?;
+    module.add_function(wrap_pyfunction!(indexed_edges, module)?)?;
     module.add_class::<cloud::CloudIndex>()?;
     module.add_class::<proximity::SurfaceIndex>()?;
     module.add_function(wrap_pyfunction!(cover_block_spans, module)?)?;

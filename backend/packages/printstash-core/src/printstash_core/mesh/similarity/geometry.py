@@ -24,6 +24,8 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
+    from .fingerprint import EdgeCounter
+
     FloatArray = NDArray[np.float64]
     IntArray = NDArray[np.int64]
 
@@ -45,7 +47,9 @@ def prepare_surface(vertices: NDArray[Any], faces: NDArray[Any]) -> Surface:
         raise GeometryError("numeric_range") from exc
 
 
-def measure_surface(surface: Surface) -> SurfaceMetrics:
+def measure_surface(
+    surface: Surface, *, edge_counter: EdgeCounter | None = None
+) -> SurfaceMetrics:
     """Measure a prepared surface without re-cleaning or computing retrieval keys."""
     import numpy as np
 
@@ -56,6 +60,7 @@ def measure_surface(surface: Surface) -> SurfaceMetrics:
         float(surface.areas.sum()),
         diagonal,
         surface.eigenvalues,
+        edge_counter=edge_counter,
     )
 
 

@@ -1,4 +1,6 @@
-//! Position-only topology for facet measurements. Rendering keeps the original corners.
+//! Topology of welded facets and already indexed analysis surfaces.
+pub mod indexed;
+
 use std::collections::{HashMap, hash_map::Entry};
 #[cfg(feature = "prototypes")]
 use std::slice;

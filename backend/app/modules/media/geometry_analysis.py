@@ -19,6 +19,7 @@ from app.modules.media import (
     mesh_policy,
     mesh_render,
     native_proximity,
+    native_render,
     stl_fallback,
 )
 from app.modules.media.mesh_facts import (
@@ -125,6 +126,7 @@ def verify_paths(
                 *_component(right, second_component),
                 sample_points=sample_points,
                 proximity_index=native_proximity.index_factory(),
+                edge_counter=native_render.edge_counter(),
                 partial=not (
                     isinstance(left.geometry, CompleteGeometry)
                     and isinstance(right.geometry, CompleteGeometry)

@@ -49,6 +49,7 @@ from app.modules.media.mesh_telemetry import NativeRenderState, RendererStats
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
+    from printstash_core.mesh.similarity.fingerprint import EdgeCounter
 
 logger = get_logger(__name__)
 
@@ -275,6 +276,22 @@ def _verify_default() -> bool:
 # ---------------------------------------------------------------------------
 # Floor grid
 # ---------------------------------------------------------------------------
+
+
+def edge_counter() -> EdgeCounter | None:
+    """Adapt indexed faces for both fingerprinting and verification."""
+    import numpy as np
+
+    compute = getattr(kernels(), "indexed_edges", None)
+    if compute is None:
+        return None
+
+    def count(faces: NDArray[np.int64], vertices: int) -> tuple[int, bool, bool]:
+        return compute(
+            np.require(faces, dtype=np.int64, requirements=["C", "A"]), vertices
+        )
+
+    return count
 
 
 def weld_ids(vertices: NDArray[np.float32], step: float) -> NDArray[np.int64] | None:

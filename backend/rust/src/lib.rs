@@ -4,6 +4,12 @@
 //! The default build holds only what the application calls. The `prototypes`
 //! feature adds the STL and ZIP pilots and the C entry points,
 //! which stay out of the image.
+
+/// Absolute analysis bounds shared with printstash_core.mesh.similarity.budgets.
+/// A triangle soup can have three distinct positions per face.
+pub const MAX_ANALYSIS_FACES: usize = 2_000_000;
+pub const MAX_ANALYSIS_VERTICES: usize = 3 * MAX_ANALYSIS_FACES;
+
 #[cfg(unix)]
 pub mod ascii;
 pub mod canonical;

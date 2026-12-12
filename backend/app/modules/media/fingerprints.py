@@ -253,7 +253,14 @@ def _describe(vertices: Any, faces: Any, *, partial: bool) -> dict[str, Any]:
     )
     from printstash_core.mesh.similarity.verification import VERIFICATION_VERSION
 
-    analysis = analyze_mesh(vertices, faces, canonical_kernel=_canonical_kernel())
+    from .native_render import edge_counter
+
+    analysis = analyze_mesh(
+        vertices,
+        faces,
+        canonical_kernel=_canonical_kernel(),
+        edge_counter=edge_counter(),
+    )
     core, surface = analysis.fingerprint, analysis.surface
     values = asdict(core.metrics)
     values["radius"] = surface.radius
