@@ -20,6 +20,7 @@ import {
   PrintFailureCategoryField,
 } from "@/components/print-failure-category";
 import { PrintJobReproducibility } from "@/components/print-job-reproducibility";
+import { AttemptHistoryAction } from "@/features/printers/attempts";
 import { PrintJobCost } from "@/components/print-job-cost";
 import { PrintJobSpools } from "@/components/print-job-spools";
 import { printJobArtifactLabel } from "@/lib/print-job-reproducibility";
@@ -694,6 +695,7 @@ export function PrintHistorySection({
                           {job.printer_name}
                         </span>
                         <span className="flex flex-wrap items-center gap-1.5">
+                          <AttemptHistoryAction jobId={job.id} />
                           {printer && (
                             <Suspense fallback={null}>
                               <QueueAgain job={{ ...job, model_id: modelId }} printer={printer} />

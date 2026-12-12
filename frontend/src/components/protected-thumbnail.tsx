@@ -1,4 +1,4 @@
-import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { peekCachedAssetUrl, type AssetPriority } from "@/lib/asset-cache";
 import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
@@ -72,7 +72,6 @@ export function ProtectedThumbnail({
   previewView?: string;
   children?: ReactNode;
 }) {
-  const { ref, admitted: inView } = useViewportAdmission();
   const delivery = path ? thumbnailDelivery(path) : null;
   // A new session asks for direct images again, under its own cookie.
   const session = useSyncExternalStore(onAuthChange, getSessionVersion, () => 0);
@@ -102,6 +101,9 @@ export function ProtectedThumbnail({
   // Admission gates downloads. Bytes already in memory need no gate: a card
   // remounted by a reflow paints its thumbnail in its first frame, not after
   // an intersection round trip that leaves a blank frame.
+  const { ref, admitted: inView } = useViewportAdmission(
+    !!path && !eager && cachedSource.url === null,
+  );
   const admitted = eager || inView || cachedSource.url !== null;
   const asset = useAuthenticatedAsset(
     delivery?.kind === "leased" ? delivery.path : null,
@@ -117,30 +119,46 @@ export function ProtectedThumbnail({
   const failed = asset.status === "failed" || (url !== null && failedSource === url);
   const cover = path && !failed ? (loadingPlaceholder ?? placeholder) : placeholder;
 
+  // The ref and load event can both arrive before the first decode resolves.
+  // The keyed element identifies the source and session for this attempt.
+  const decoding = useRef<{ image: HTMLImageElement; loaded: boolean } | null>(null);
   const decode = useCallback(
-    async (image: HTMLImageElement, loaded = false) => {
+    async function decodeImage(image: HTMLImageElement, loaded = false) {
       const source = image.getAttribute("src");
       if (!source) return;
+      if (decoding.current?.image === image) {
+        if (loaded) decoding.current.loaded = true;
+        return;
+      }
+      const attempt = { image, loaded };
+      decoding.current = attempt;
       const finalAttempt = loaded || image.complete;
       try {
         // decode() exists on the supported browser floor. jsdom has no decoder.
         await image.decode?.();
         if (image.isConnected && image.getAttribute("src") === source) {
           // Only a fading image asks where it is.
-          const shown = fade && (await onScreen(image));
+          const shown = reveal && (await onScreen(image));
           if (!image.isConnected || image.getAttribute("src") !== source) return;
           if (source === directUrl) markThumbnailPresented(source);
           setDecoded({ source, onScreen: shown });
           setFailedSource((failed) => (failed === source ? null : failed));
         }
       } catch {
-        // A newly assigned image can reject decode before its load starts.
-        // Its load/error event owns the final outcome; a valid retry clears failure.
-        if (finalAttempt && image.isConnected && image.getAttribute("src") === source)
-          setFailedSource(source);
+        if (
+          decoding.current !== attempt ||
+          !image.isConnected ||
+          image.getAttribute("src") !== source
+        )
+          return;
+        decoding.current = null;
+        // An early decode can reject before loading begins. If load already
+        // arrived, consume it now, otherwise the event will retry normally.
+        if (finalAttempt) setFailedSource(source);
+        else if (attempt.loaded) void decodeImage(image, true);
       }
     },
-    [fade, directUrl],
+    [reveal, directUrl],
   );
   const bindImage = useCallback(
     (image: HTMLImageElement | null) => {

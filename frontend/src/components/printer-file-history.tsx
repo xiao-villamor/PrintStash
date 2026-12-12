@@ -25,6 +25,7 @@ import {
   printerFileTitle,
   remoteFileName,
 } from "@/features/printers/artifact-identity";
+import { AttemptHistoryAction } from "@/features/printers/attempts";
 import { printerKeys } from "@/features/printers/queries";
 import { formatBytes, formatDuration, formatNumber, parseApiInstant } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
@@ -641,6 +642,9 @@ export function PrinterRecentRuns({
                     {elapsed !== null && ` · ${formatDuration(elapsed)}`}
                   </div>
                   {job.production_cost && <PrintJobCost cost={job.production_cost} />}
+                  <div className="mt-1">
+                    <AttemptHistoryAction jobId={job.id} />
+                  </div>
                 </div>
                 <div
                   className={
@@ -858,6 +862,7 @@ export function PrinterJobHistory({
                 ]}
               />
               <div className="printer-explorer-actions">
+                <AttemptHistoryAction jobId={selected.job.id} />
                 <Suspense fallback={null}>
                   <QueueAgain key={selected.job.id} job={selected.job} printer={printer} />
                 </Suspense>

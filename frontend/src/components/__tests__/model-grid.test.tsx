@@ -437,6 +437,18 @@ describe("ModelBrowser", () => {
       expect(upload.parentElement).toBe(multipart.parentElement);
       expect(upload).toBeEnabled();
     });
+    it("opens Upload from keyboard focus on the Library header", async () => {
+      const user = userEvent.setup();
+      renderVault({ models: [aModelListItem({ name: "Benchy" })] });
+      const main = within(screen.getByRole("main"));
+      await main.findByText("Benchy");
+      await act(async () => {
+        main.getByRole("button", { name: "Upload" }).focus();
+        await vi.dynamicImportSettled();
+      });
+      await user.keyboard("{Enter}");
+      expect(await screen.findByRole("dialog", { name: "Upload model" })).toBeVisible();
+    });
     it("hides the multipart header button from signed-out readers", async () => {
       renderVault({ auth: signedOutSession(), models: [aModelListItem({ name: "Benchy" })] });
       const main = screen.getByRole("main");
@@ -1931,6 +1943,23 @@ describe("ModelBrowser", () => {
       await user.keyboard("s");
       await user.click(screen.getByRole("link", { name: "Dragon figure" }));
       expect(screen.getByRole("checkbox", { name: "Select Dragon figure" })).toBeChecked();
+    });
+
+    it("selects a Model range from the most recent toggle", async () => {
+      const user = userEvent.setup();
+      renderVault({
+        models: ["First", "Second", "Third", "Fourth", "Last"].map((name, index) =>
+          aModelListItem({ id: index + 1, name }),
+        ),
+      });
+      await user.click(await screen.findByRole("checkbox", { name: "Select First" }));
+      await user.click(screen.getByRole("checkbox", { name: "Select Third" }));
+      await user.keyboard("{Shift>}");
+      await user.click(screen.getByRole("link", { name: "Last" }));
+      await user.keyboard("{/Shift}");
+      expect(screen.getByRole("checkbox", { name: "Select Second" })).not.toBeChecked();
+      for (const name of ["First", "Third", "Fourth", "Last"])
+        expect(screen.getByRole("checkbox", { name: `Select ${name}` })).toBeChecked();
     });
 
     it("selects a range of multipart sets", async () => {

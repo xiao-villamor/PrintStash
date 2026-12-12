@@ -1,5 +1,6 @@
 import { useState, type DragEvent } from "react";
 
+import { CostDashboardAccess } from "@/components/statistics/cost-dashboard-panel";
 import { DashboardPanelCard, type ScopeChoices } from "@/components/statistics/dashboard-panel";
 import type { DashboardPanel } from "@/lib/api/dashboards";
 import { movePanel, removePanel, replacePanel } from "@/lib/dashboard-panels";
@@ -37,7 +38,7 @@ export function DashboardGrid({
     setDragging(null);
   };
   return (
-    <>
+    <CostDashboardAccess>
       <ol aria-label={label} className="grid items-start gap-4 lg:grid-cols-3">
         {panels.map((panel, index) => (
           <li
@@ -76,6 +77,6 @@ export function DashboardGrid({
         ))}
       </ol>
       <p className="text-sm text-muted-foreground">{uiText("dashboards.reorderHint")}</p>
-    </>
+    </CostDashboardAccess>
   );
 }

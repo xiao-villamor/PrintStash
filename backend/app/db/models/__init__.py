@@ -72,6 +72,9 @@ from .analytics import StatisticsDashboard as StatisticsDashboard
 from .analytics import StatisticsOverview as StatisticsOverview
 from .artifact_uploads import ArtifactUploadPart as ArtifactUploadPart
 from .artifact_uploads import ArtifactUploadSession as ArtifactUploadSession
+from .attempt_receipts import AttemptBackfill as AttemptBackfill
+from .attempt_receipts import AttemptReceipt as AttemptReceipt
+from .attempt_receipts import AttemptSettlement as AttemptSettlement
 from .backups import (
     BackupDestinationResult as BackupDestinationResult,
 )
@@ -97,6 +100,26 @@ from .capacity import CapacityLock as CapacityLock
 from .capacity import CapacityReservation as CapacityReservation
 from .capacity import StorageInventorySample as StorageInventorySample
 from .captions import SubjectCaption as SubjectCaption
+from .cost_lots import CostLot as CostLot
+from .cost_lots import CostLotAttempt as CostLotAttempt
+from .cost_lots import CostLotCommand as CostLotCommand
+from .energy import EnergyBinding as EnergyBinding
+from .energy import EnergyConnection as EnergyConnection
+from .energy import EnergyCredential as EnergyCredential
+from .energy import EnergyReading as EnergyReading
+from .energy import EnergyWork as EnergyWork
+from .energy_alerts import EnergyAlertCostReference as EnergyAlertCostReference
+from .energy_alerts import EnergyAlertEpisode as EnergyAlertEpisode
+from .energy_alerts import EnergyAlertRule as EnergyAlertRule
+from .energy_alerts import EnergyIdleInterval as EnergyIdleInterval
+from .energy_rollups import EnergyRetentionPosition as EnergyRetentionPosition
+from .energy_rollups import EnergyRollup as EnergyRollup
+from .energy_tariffs import EnergyTariff as EnergyTariff
+from .expense_catalog import ExpenseCatalogCommand as ExpenseCatalogCommand
+from .expense_catalog import ExpenseItem as ExpenseItem
+from .expense_catalog import ExpensePeriod as ExpensePeriod
+from .expense_catalog import ExpensePeriodLine as ExpensePeriodLine
+from .expense_catalog import ExpenseVersion as ExpenseVersion
 from .identity import (
     ApiKey as ApiKey,
 )
@@ -292,6 +315,7 @@ from .printing import (
 from .printing import (
     PrintJobSpool as PrintJobSpool,
 )
+from .production_attempts import ProductionAttempt as ProductionAttempt
 from .provenance import (
     ArtifactProvenanceLink as ArtifactProvenanceLink,
 )
@@ -317,6 +341,10 @@ from .search import SearchReconciliationState as SearchReconciliationState
 from .search_expansion import SearchExpansion as SearchExpansion
 from .search_expansion import SearchExpansionTerm as SearchExpansionTerm
 from .search_preferences import UserSearchPreferences as UserSearchPreferences
+from .shipments import Shipment as Shipment
+from .shipments import ShipmentClaim as ShipmentClaim
+from .shipments import ShipmentCommand as ShipmentCommand
+from .shipments import ShipmentRevision as ShipmentRevision
 from .similarity import GeometryFingerprint as GeometryFingerprint
 from .similarity import SimilarityCandidate as SimilarityCandidate
 from .similarity import SimilarityCandidateObservation as SimilarityCandidateObservation

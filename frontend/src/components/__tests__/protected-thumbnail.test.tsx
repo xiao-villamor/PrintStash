@@ -74,10 +74,14 @@ describe("ProtectedThumbnail", () => {
       <ProtectedThumbnail
         path="/cached/remount"
         alt="Remounted"
+        fade
         placeholder={<span>Missing</span>}
       />,
     );
-    expect(screen.getByAltText("Remounted")).toHaveAttribute("src", "/cached/remount");
+    const remounted = screen.getByAltText("Remounted");
+    expect(remounted).toHaveAttribute("src", "/cached/remount");
+    await act(async () => fireEvent.load(remounted));
+    expect(remounted.parentElement).toHaveAttribute("data-library-thumbnail", "ready");
   });
 
   it("asks again for a thumbnail decoded under a previous session", async () => {
@@ -166,6 +170,37 @@ describe("ProtectedThumbnail", () => {
 
     expect(image).toHaveAttribute("loading", "eager");
   });
+
+  it.each([false, true])(
+    "shares an in-flight decode with load (early rejection: %s)",
+    async (rejectEarly) => {
+      const first = Promise.withResolvers<void>();
+      const decoder = vi
+        .fn<() => Promise<void>>()
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValue(undefined);
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "decode");
+      Object.defineProperty(HTMLImageElement.prototype, "decode", {
+        configurable: true,
+        value: decoder,
+      });
+      try {
+        render(<ProtectedThumbnail path="/pending/load" alt="Cover" placeholder={null} />);
+        const image = await screen.findByAltText("Cover");
+        fireEvent.load(image);
+        expect(decoder).toHaveBeenCalledOnce();
+        await act(async () => {
+          if (rejectEarly) first.reject(new DOMException("Loading not started", "EncodingError"));
+          else first.resolve();
+        });
+        expect(image.parentElement).toHaveAttribute("data-library-thumbnail", "ready");
+        expect(decoder).toHaveBeenCalledTimes(rejectEarly ? 2 : 1);
+      } finally {
+        if (descriptor) Object.defineProperty(HTMLImageElement.prototype, "decode", descriptor);
+        else Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+      }
+    },
+  );
 
   it("waits for load when early decoding cannot start yet", async () => {
     const decoder = vi
