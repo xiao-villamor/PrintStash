@@ -2011,6 +2011,34 @@ class TestMeshCancellation:
 
 
 class TestBegin:
+    def test_mesh_claims_share_one_read_of_rows_and_generations(self, stored):
+        from tests._statements import StatementLog
+
+        artifact = stored("mesh.stl", content.binary_stl())
+        with StatementLog().recording() as sql:
+            _, attempts = producers._begin(artifact.id, JobKind.DERIVATIVES_MESH)
+
+        assert set(attempts) == {DerivativeKind.METADATA, DerivativeKind.THUMBNAIL}
+        assert len({attempt.token for attempt in attempts.values()}) == len(attempts)
+        for table in ("artifact_derivatives", "derivative_regenerations"):
+            assert sum(f"FROM {table}" in s.sql for s in sql.statements) == 1
+
+    def test_mesh_claim_preserves_an_already_published_output(self, db_session, stored):
+        artifact = stored("mesh.stl", content.binary_stl())
+        kind = DerivativeKind.METADATA
+        recipe = kinds.recipes_for(artifact)[kind]
+        row = records.begin(db_session, artifact, kind, recipe, now=utcnow())
+        records.mark_ready(
+            db_session, records.attempt(db_session, artifact, row), now=utcnow()
+        )
+        db_session.commit()
+
+        _, attempts = producers._begin(artifact.id, JobKind.DERIVATIVES_MESH)
+
+        assert set(attempts) == {DerivativeKind.THUMBNAIL}
+        db_session.refresh(row)
+        assert (row.state, row.attempts) == (DerivativeState.READY, 1)
+
     def test_commits_what_the_caller_adds_with_the_claims(self, db_session, stored):
         artifact = stored("claimed.gcode", content.gcode())
 
