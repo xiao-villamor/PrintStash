@@ -832,6 +832,7 @@ class PrinterHub:
                     await self._handle_status(
                         printer_id,
                         initial_status,
+                        is_bootstrap=True,
                         client=client,
                         connection=connection,
                         provider=provider,
@@ -948,6 +949,7 @@ class PrinterHub:
         connection: object | None = None,
         provider: PrinterProvider | None = None,
         idle_session: idle.IdleSession | None = None,
+        is_bootstrap: bool = False,
         printer_version: int | None = None,
         printer_epoch: str | None = None,
     ) -> None:
@@ -1045,17 +1047,14 @@ class PrinterHub:
 
         window = None
         new_usage_start = False
+        # Both sources carry the printer revision. An initial query can
+        # resume a run, but only the subscription can prove a fresh start.
         if (
             provider is PrinterProvider.MOONRAKER
             and connection is not None
             and reported_stats
-            and (
-                (printer_version is not None and printer_epoch is not None)
-                or ms_state in ("printing", "paused")
-            )
+            and (not is_bootstrap or ms_state in ("printing", "paused"))
         ):
-            # A bootstrap can carry a pending command forward, but a fresh
-            # start still requires a transition observed on the subscription.
             window, new_usage_start = self._observe_spool_usage(
                 printer_id, connection, ms_state, filename, reported_stats
             )
@@ -1065,12 +1064,7 @@ class PrinterHub:
         measured = None
         observed = None
         if window is not None:
-            if (
-                active
-                and printer_version is None
-                and printer_epoch is None
-                and not window.invalidated
-            ):
+            if active and is_bootstrap and not window.invalidated:
                 sync_print_stats["_moonraker_resume_active"] = True
             if window.pending_start is not None:
                 sync_print_stats["_moonraker_pending_start"] = window.pending_start

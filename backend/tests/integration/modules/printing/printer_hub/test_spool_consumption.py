@@ -1248,6 +1248,33 @@ class TestSpoolConsumption:
             assert session.exec(select(SpoolConsumptionReceipt)).all() == []
         assert spoolman_wire.decrements == []
 
+    def test_initial_standby_does_not_prove_a_live_start(
+        self, usage_db, db_session, spoolman_wire
+    ) -> None:
+        printer_id, job_id = _record_dispatch(db_session, NON_NATIVE, 1)
+
+        class AlreadyPrinting(_Moonraker):
+            async def subscribe_status(self, on_status, *, stop_event=None):
+                # The initial query saw standby, but the live stream missed
+                # the transition. Only an observed start permits a debit.
+                assert stop_event is not None
+                await on_status(_frame("printing"))
+                await on_status(_frame("complete", 1000.0))
+                stop_event.set()
+
+        async def run() -> None:
+            hub = PrinterHub(
+                provider_builder=lambda printer: AlreadyPrinting(printer.moonraker_url)
+            )
+            await asyncio.wait_for(
+                hub._run_printer(printer_id, asyncio.Event()), timeout=5
+            )
+
+        asyncio.run(run())
+        db_session.expire_all()
+        assert db_session.get_one(PrintJob, job_id).state is PrintJobState.COMPLETED
+        assert spoolman_wire.decrements == []
+
     def test_reconnect_during_a_print_withdraws_start_evidence(
         self,
         usage_db,
