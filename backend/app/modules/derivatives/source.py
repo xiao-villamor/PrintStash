@@ -37,6 +37,7 @@ from sqlalchemy import (
     not_,
     or_,
     true,
+    tuple_,
 )
 from sqlmodel import Session, col, select
 
@@ -181,6 +182,44 @@ def pending_predicate(
     return and_(live(File), group.applies(), or_(*missing))
 
 
+def _advance_recent(
+    session: Session,
+    cursor: ReconcileCursor,
+    timestamp: Any,
+    scope: ColumnElement[bool],
+    first_unreturned: int | None,
+) -> None:
+    """Seek one cursor key in the timestamp index, including satisfied rows."""
+    keys = select(File.id, timestamp).where(scope)
+    if first_unreturned is None:
+        # A partial window completes this rotation. A full window continues
+        # from its last examined row, even when it contained no pending work.
+        position = session.exec(
+            keys.order_by(timestamp, col(File.id)).offset(WINDOW - 1).limit(1)
+        ).first()
+        if position is None:
+            cursor.scan_recent_at = None
+            cursor.scan_recent_file_id = None
+            return
+    else:
+        # Leave the first unreturned candidate in the next window. If it
+        # comes first (or was removed during discovery), keep the old cursor.
+        boundary = (
+            select(timestamp, File.id)
+            .where(File.id == first_unreturned)
+            .scalar_subquery()
+        )
+        position = session.exec(
+            keys.where(tuple_(timestamp, col(File.id)) < boundary)
+            .order_by(timestamp.desc(), col(File.id).desc())
+            .limit(1)
+        ).first()
+        if position is None:
+            return
+    cursor.scan_recent_file_id = position[0]
+    cursor.scan_recent_at = ensure_utc(position[1])
+
+
 class DerivativeSource:
     """The ``WorkSource`` of one derivative group."""
 
@@ -276,20 +315,20 @@ class DerivativeSource:
             predicate = and_(predicate, self.prerequisite(session))
 
             def eligible(
-                ids: list[int],
+                scope: ColumnElement[bool],
                 priority: WorkPriority,
                 cap: int,
                 *,
                 newest: bool = False,
                 by_time: bool = False,
             ) -> dict[int, int]:
-                if not ids or cap == 0:
+                if cap == 0:
                     return {}
                 by_size = size_ordered and priority is WorkPriority.INTERACTIVE
                 statement = select(
                     File.id, File.size_bytes if by_size else literal(0)
                 ).where(
-                    col(File.id).in_(ids),
+                    scope,
                     predicate,
                     recent if priority is WorkPriority.INTERACTIVE else not_(recent),
                 )
@@ -322,63 +361,50 @@ class DerivativeSource:
                 cursor.scan_position = 0
             start = cursor.scan_position
             upper = min(start + WINDOW, cursor.scan_high_water)
-            old_ids = [
-                value
-                for value in session.exec(
-                    select(File.id)
-                    .where(col(File.id) > start, col(File.id) <= upper)
-                    .order_by(col(File.id))
-                ).all()
-                if value is not None
-            ]
-            old_i = eligible(old_ids, WorkPriority.INTERACTIVE, budget.interactive)
-            old_b = eligible(old_ids, WorkPriority.BACKFILL, budget.backfill)
-            tail: list[tuple[int, datetime]] = []
-            head_i: dict[int, int] = {}
+            old_i: dict[int, int] = {}
+            old_b: dict[int, int] = {}
+            if upper > start:
+                old = and_(col(File.id) > start, col(File.id) <= upper)
+                old_i = eligible(old, WorkPriority.INTERACTIVE, budget.interactive)
+                old_b = eligible(old, WorkPriority.BACKFILL, budget.backfill)
+
+            # Bound the examined IDs before testing eligibility. Keep both
+            # windows in SQL so bind counts do not grow with the library.
+            tail = recent
             tail_i: dict[int, int] = {}
+            interactive = old_i.copy()
             if budget.interactive:
-                tail_query = select(File.id, timestamp).where(recent)
                 if cursor.scan_recent_at is not None:
-                    tail_query = tail_query.where(
-                        or_(
-                            timestamp > cursor.scan_recent_at,
-                            and_(
-                                timestamp == cursor.scan_recent_at,
-                                col(File.id) > cursor.scan_recent_file_id,
-                            ),
-                        )
+                    tail = and_(
+                        recent,
+                        tuple_(timestamp, col(File.id))
+                        > (cursor.scan_recent_at, cursor.scan_recent_file_id),
                     )
-                tail = [
-                    (value, ensure_utc(at))
-                    for value, at in session.exec(
-                        tail_query.order_by(timestamp, col(File.id)).limit(WINDOW)
-                    ).all()
-                    if value is not None and at is not None
-                ]
-                head_ids = [
-                    value
-                    for value in session.exec(
+                oldest = select(File.id).where(tail).order_by(timestamp, col(File.id))
+                tail_i = eligible(
+                    col(File.id).in_(oldest.limit(WINDOW)),
+                    WorkPriority.INTERACTIVE,
+                    budget.interactive,
+                    by_time=True,
+                )
+                interactive.update(tail_i)
+                # With scan order a full allowance cannot use another ID.
+                # Size rotation still needs both extremes across the windows.
+                if size_ordered or len(interactive) < budget.interactive:
+                    newest = (
                         select(File.id)
                         .where(recent)
                         .order_by(timestamp.desc(), col(File.id).desc())
-                        .limit(WINDOW)
-                    ).all()
-                    if value is not None
-                ]
-                tail_i = eligible(
-                    [value for value, _ in tail],
-                    WorkPriority.INTERACTIVE,
-                    budget.interactive,
-                    by_time=True,
-                )
-                head_i = eligible(
-                    head_ids,
-                    WorkPriority.INTERACTIVE,
-                    budget.interactive,
-                    newest=True,
-                    by_time=True,
-                )
-            interactive = old_i | tail_i | head_i
+                    )
+                    interactive.update(
+                        eligible(
+                            col(File.id).in_(newest.limit(WINDOW)),
+                            WorkPriority.INTERACTIVE,
+                            budget.interactive,
+                            newest=True,
+                            by_time=True,
+                        )
+                    )
             chosen: set[int] = set()
             candidates = {
                 WorkPriority.INTERACTIVE: (
@@ -425,21 +451,11 @@ class DerivativeSource:
                 cursor.scan_position = (
                     min(unreturned_old) - 1 if unreturned_old else upper
                 )
-            if tail:
-                remaining = set(tail_i) - chosen
-                consumed: tuple[int, datetime] | None = None
-                for row in tail:
-                    if row[0] in remaining:
-                        break
-                    consumed = row
-                if consumed is not None:
-                    cursor.scan_recent_file_id, cursor.scan_recent_at = consumed
-                if not remaining and len(tail) < WINDOW:
-                    cursor.scan_recent_at = None
-                    cursor.scan_recent_file_id = None
-            elif budget.interactive:
-                cursor.scan_recent_at = None
-                cursor.scan_recent_file_id = None
+            if budget.interactive:
+                first_unreturned = next(
+                    (key for key in tail_i if key not in chosen), None
+                )
+                _advance_recent(session, cursor, timestamp, tail, first_unreturned)
         session.add(cursor)
         session.commit()
         return items

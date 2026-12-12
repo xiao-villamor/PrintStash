@@ -595,6 +595,27 @@ class TestThumbnailWidth:
 
 
 class TestBoundedScan:
+    def test_scan_parameter_count_is_independent_of_window_population(
+        self, db_session, mesh
+    ):
+        from tests._statements import StatementLog
+
+        def scan():
+            with StatementLog().recording() as sql:
+                _pending(db_session)
+            return sql.max_bound_parameters
+
+        for _ in range(2):
+            mesh()
+            mesh(uploaded_at=utcnow() - timedelta(days=1))
+        scan()  # Settle the durable cursor.
+        small = scan()
+        for _ in range(12):
+            mesh()
+            mesh(uploaded_at=utcnow() - timedelta(days=1))
+
+        assert scan() == small
+
     def test_revisits_old_artifacts_through_the_rotating_window(
         self, db_session: Session, mesh, make_derivative, monkeypatch
     ) -> None:
@@ -823,6 +844,43 @@ class TestPriorityDiscovery:
             ),
         )
 
+    def test_recent_cursor_stops_before_the_first_unreturned_tie(
+        self, db_session, mesh, make_derivative
+    ):
+        at = utcnow()
+        first, ready, last = (mesh(uploaded_at=at) for _ in range(3))
+        make_derivative(ready, DerivativeKind.METADATA)
+        make_derivative(ready, DerivativeKind.THUMBNAIL)
+
+        (chosen,) = self.pending(db_session, backfill=0)
+
+        assert chosen.subject_key == subject_key(first.id)
+        with Session(db_session.get_bind()) as restarted:
+            cursor = restarted.get(ReconcileCursor, JobKind.DERIVATIVES_MESH)
+            assert cursor.scan_recent_file_id == ready.id
+            (following,) = self.pending(restarted, backfill=0)
+            assert following.subject_key == subject_key(last.id)
+
+    def test_exhausted_recent_cursor_still_checks_the_newest_window(
+        self, db_session, mesh, monkeypatch
+    ):
+        monkeypatch.setattr(source_module, "WINDOW", 2)
+        for _ in range(3):
+            mesh()
+        last = mesh()
+        cursor = ReconcileCursor(
+            source=JobKind.DERIVATIVES_MESH,
+            scan_recent_at=last.uploaded_at,
+            scan_recent_file_id=last.id,
+        )
+        db_session.add(cursor)
+        db_session.commit()
+
+        (chosen,) = self.pending(db_session, backfill=0)
+
+        assert chosen.subject_key == subject_key(last.id)
+        assert (cursor.scan_recent_at, cursor.scan_recent_file_id) == (None, None)
+
     def test_recent_upload_bypasses_an_old_unscanned_prefix(
         self, db_session, mesh, monkeypatch
     ):
@@ -961,6 +1019,19 @@ class TestPriorityDiscovery:
 
 
 class TestMeshDiscoveryOrder:
+    def test_gpu_compares_sizes_across_both_recent_windows(
+        self, db_session, mesh, monkeypatch
+    ):
+        monkeypatch.setattr(source_module, "WINDOW", 2)
+        monkeypatch.setattr(source_module.client, "render_ready", lambda **kwargs: True)
+        for size in (600, 700, 10, 500):
+            mesh(size_bytes=size)
+        smallest_in_windows = mesh(size_bytes=100)
+
+        (chosen,) = TestPriorityDiscovery.pending(db_session, backfill=0)
+
+        assert chosen.subject_key == subject_key(smallest_in_windows.id)
+
     def test_cpu_keeps_discovery_order_without_accelerating_large_covers(
         self, db_session, mesh, monkeypatch
     ):
