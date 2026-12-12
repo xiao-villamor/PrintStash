@@ -14,6 +14,7 @@ import pytest
 
 from printstash_core.mesh import rasterizer, render_geometry
 from printstash_core.mesh.similarity import GeometryError, descriptors
+from printstash_core.mesh.similarity.fingerprint import analyze_mesh
 from printstash_core.mesh.similarity.geometry import Surface, prepare_surface
 
 from ...paths import FIXTURES_DIR
@@ -24,6 +25,24 @@ TETRA_CANONICAL_VIEW_HASH = bytes.fromhex(
 
 
 class TestPhysicalDescriptors:
+    @pytest.mark.parametrize("symmetric", [False, True], ids=["tetra", "cube"])
+    def test_preserves_views_from_the_shared_analysis(self, tetra, cube, symmetric):
+        vertices, faces = cube if symmetric else tetra
+        vertices = vertices * 2 + [7, 11, -2]
+        reference = descriptors.view_hashes(
+            prepare_surface(vertices, faces), ambiguous_frame=symmetric
+        )
+
+        analysis = analyze_mesh(vertices, faces[::-1])
+        result = descriptors.describe_surface(
+            analysis.surface,
+            volume=analysis.fingerprint.metrics.volume,
+            ambiguous_frame=analysis.fingerprint.ambiguous_frame,
+            canonical_triangles=analysis.canonical_triangles,
+        )
+
+        assert result.view_hashes == reference
+
     def test_tetrahedral_physical_descriptors(self, tetra):
         vertices, faces = tetra
         surface = prepare_surface(vertices, faces)

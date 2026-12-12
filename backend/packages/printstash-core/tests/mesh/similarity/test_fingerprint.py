@@ -198,6 +198,15 @@ class TestFingerprintMesh:
 
         assert result == expected
 
+    def test_ignores_sparse_unreferenced_vertices(self, tetra):
+        vertices, faces = tetra
+        sparse = np.full((4096, 3), 1e9)
+        sparse[::1024] = vertices
+
+        result = fingerprint_mesh(sparse, faces * 1024)
+
+        assert result == fingerprint_mesh(vertices, faces)
+
     def test_reports_ambiguous_frame(self):
         vertices = np.array(
             [

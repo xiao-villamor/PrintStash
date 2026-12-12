@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from .budgets import MAX_ANALYSIS_FACES, MAX_ANALYSIS_VERTICES
+from .surface import Surface, center_surface
 
 if TYPE_CHECKING:
     import numpy as np
@@ -109,6 +110,15 @@ class MeshFingerprint:
     state: Literal["partial"] = "partial"
 
 
+@dataclass(frozen=True)
+class MeshAnalysis:
+    """Transient inputs for additional descriptors. Only the fingerprint persists."""
+
+    fingerprint: MeshFingerprint
+    surface: Surface
+    canonical_triangles: FloatArray | None
+
+
 def fingerprint_mesh(
     vertices: NDArray[Any],
     faces: NDArray[Any],
@@ -122,8 +132,19 @@ def fingerprint_mesh(
     support it. Even a closed, oriented mesh is not checked for self-intersection,
     so its volume is only a retrieval descriptor, not proof of a valid solid.
     """
+    return analyze_mesh(vertices, faces, budget=budget).fingerprint
+
+
+def analyze_mesh(
+    vertices: NDArray[Any],
+    faces: NDArray[Any],
+    *,
+    budget: FingerprintBudget = _DEFAULT_BUDGET,
+) -> MeshAnalysis:
+    """Compute keys and retain the exact surface and view order used by D2."""
     import numpy as np
 
+    vertices, faces = np.asarray(vertices), np.asarray(faces)
     validate_mesh_arrays(vertices, faces, budget)
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise"):
@@ -178,6 +199,13 @@ def _weld_referenced(
     vertices: NDArray[Any], faces: NDArray[Any]
 ) -> tuple[FloatArray, IntArray]:
     import numpy as np
+
+    # For a sparse selection the remap must scale with the referenced
+    # corners, even if the source retains millions of unused vertices.
+    if len(vertices) > 3 * faces.size:
+        used, inverse = np.unique(faces, return_inverse=True)
+        verts, welded = _unique_rows(vertices[used].astype(np.float64, copy=False))
+        return verts, welded[inverse].reshape(-1, 3)
 
     # Validated indices are bounded by the vertex budget. Mark and scatter
     # directly instead of sorting all three corners of every face for an inverse.
@@ -237,36 +265,17 @@ def clean_mesh(
     return verts[used], remap[tris], origin
 
 
-def _fingerprint(vertices: NDArray[Any], faces: NDArray[Any]) -> MeshFingerprint:
+def _fingerprint(vertices: NDArray[Any], faces: NDArray[Any]) -> MeshAnalysis:
     import numpy as np
 
-    verts, tris, _ = clean_mesh(vertices, faces)
-    tri = verts[tris]
-    areas = (
-        np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1)
-        / 2
-    )
-    area = float(areas.sum())
-    weights = areas / area
-    centroid = np.sum(tri.mean(axis=1) * weights[:, None], axis=0)
-    verts -= centroid
-    tri = verts[tris]
-    # Exact second moment of uniform points on each triangle, weighted by area;
-    # vertex PCA would overweight densely tessellated patches of the surface.
-    sums = tri.sum(axis=1)
-    moment = (
-        np.einsum("fvi,fvj,f->ij", tri, tri, weights)
-        + np.einsum("fi,fj,f->ij", sums, sums, weights)
-    ) / 12
-    eigenvalues, frame = np.linalg.eigh(moment)
+    surface, eigenvalues = center_surface(*clean_mesh(vertices, faces))
+    verts, tris = surface.vertices, surface.faces
+    area = float(surface.areas.sum())
     ambiguous = bool(
         np.any(np.diff(eigenvalues) <= eigenvalues[-1] * _PCA_GAP_RELATIVE)
     )
-    # eigh may return an improper basis. Keep reflection hypotheses separate.
-    frame[:, 0] *= np.linalg.det(frame)
-    oriented = verts @ frame
+    oriented = verts @ surface.frame
     diagonal = float(np.linalg.norm(np.ptp(oriented, axis=0)))
-    normalized = oriented / diagonal
 
     keys: CanonicalKeys | None = None
     unavailable = [
@@ -280,21 +289,22 @@ def _fingerprint(vertices: NDArray[Any], faces: NDArray[Any]) -> MeshFingerprint
         unavailable.append(("canonical_keys", "ambiguous_frame"))
         # Eigenvalue ratios and normalized areas are content-derived invariants,
         # including when no orientation can be chosen reliably.
+        weights = surface.areas / area
         seed_data = (
             np.round(np.r_[eigenvalues / eigenvalues[-1], np.sort(weights)], 6)
             .astype("<f8")
             .tobytes()
         )
-        sample_tri = tri / diagonal
+        sample_tri = verts[tris] / diagonal
     else:
         keys, sample_tri, seed_data = canonical_geometry_keys(
-            normalized, tris, diagonal
+            oriented / diagonal, tris, diagonal
         )
 
     seed = int.from_bytes(hashlib.sha256(seed_data).digest()[:8], "little")
     d2 = _d2(sample_tri, seed, diagonal)
     metrics = measure_triangles(verts, tris, area, diagonal, eigenvalues)
-    return MeshFingerprint(
+    fingerprint = MeshFingerprint(
         ALGORITHM_VERSION,
         np.__version__,
         keys,
@@ -303,6 +313,9 @@ def _fingerprint(vertices: NDArray[Any], faces: NDArray[Any]) -> MeshFingerprint
         d2,
         tuple(unavailable),
     )
+    # With an ambiguous frame D2 samples unrotated triangles. Views must
+    # still use the PCA projection, so they cannot reuse those samples.
+    return MeshAnalysis(fingerprint, surface, None if ambiguous else sample_tri)
 
 
 def measure_triangles(

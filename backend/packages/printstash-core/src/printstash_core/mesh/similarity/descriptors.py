@@ -50,7 +50,11 @@ class ShapeDescriptors:
 
 
 def describe_surface(
-    surface: Surface, *, volume: float | None, ambiguous_frame: bool
+    surface: Surface,
+    *,
+    volume: float | None,
+    ambiguous_frame: bool,
+    canonical_triangles: FloatArray | None = None,
 ) -> ShapeDescriptors:
     import numpy as np
 
@@ -66,7 +70,11 @@ def describe_surface(
     except GeometryError as exc:
         missing.append(("sh", exc.code))
     try:
-        views = view_hashes(surface, ambiguous_frame=ambiguous_frame)
+        views = view_hashes(
+            surface,
+            ambiguous_frame=ambiguous_frame,
+            canonical_triangles=canonical_triangles,
+        )
     except GeometryError as exc:
         missing.append(("view_hashes", exc.code))
     if volume is None:
@@ -202,16 +210,25 @@ def project_sh(spectrum: FloatArray) -> tuple[tuple[float, ...], str]:
     ), digest
 
 
-def view_hashes(surface: Surface, *, ambiguous_frame: bool) -> bytes:
+def view_hashes(
+    surface: Surface,
+    *,
+    ambiguous_frame: bool,
+    canonical_triangles: FloatArray | None = None,
+) -> bytes:
     import numpy as np
     from PIL import Image  # pyright: ignore[reportMissingTypeStubs]
 
-    diagonal = float(np.linalg.norm(np.ptp(surface.vertices @ surface.frame, axis=0)))
-    normalized = surface.vertices @ surface.frame / diagonal
-    if ambiguous_frame:
-        triangles = normalized[surface.faces]
+    if canonical_triangles is None:
+        oriented = surface.vertices @ surface.frame
+        normalized = oriented / np.linalg.norm(np.ptp(oriented, axis=0))
+        triangles = (
+            normalized[surface.faces]
+            if ambiguous_frame
+            else canonical_sample_triangles(normalized, surface.faces)
+        )
     else:
-        triangles = canonical_sample_triangles(normalized, surface.faces)
+        triangles = canonical_triangles
     mesh = _ViewMesh(
         vertices=triangles.reshape((-1, 3)),
         faces=np.arange(triangles.size // 3).reshape((-1, 3)),
