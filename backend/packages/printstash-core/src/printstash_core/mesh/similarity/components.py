@@ -112,6 +112,10 @@ def split_components(
     verts, tris, origin = clean_mesh(vertices, faces)
     verts += origin
     labels = face_components(tris)
+    # One connected piece has root face zero. Cleanup already compacted its
+    # vertices, and there is nothing to order by content.
+    if not labels.any():
+        return (MeshResource("1", verts, tris),)
     groups, counts = np.unique(labels, return_counts=True)
     if len(groups) > max_components:
         raise GeometryError("component_resource_limit")
