@@ -2,10 +2,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  chooseSpool,
+  currentSpool,
   loadedSpoolIds,
   planRows,
   planToSubmit,
   prefillPlan,
+  spoolPlanTarget,
   type SpoolPlanRow,
 } from "@/features/printers/spool-plan";
 import { aSpool } from "@/test-support/factories";
@@ -31,8 +34,14 @@ function aSlot(override: Partial<MaterialSlotRead> = {}): MaterialSlotRead {
   };
 }
 
-const red = aSpool();
-const blue = aSpool({ id: 15, filament_id: 5, filament_name: "PLA Blue" });
+const selectionTarget = `spoolman-target-e${"a".repeat(32)}-v2`;
+const red = aSpool({ selection_target: selectionTarget });
+const blue = aSpool({
+  id: 15,
+  filament_id: 5,
+  filament_name: "PLA Blue",
+  selection_target: selectionTarget,
+});
 const whole: SpoolPlanRow[] = [{ toolIndex: null, materialType: "PLA", colorHex: null }];
 const twoTools: SpoolPlanRow[] = [
   { toolIndex: 0, materialType: "PLA", colorHex: "#FF0000" },
@@ -40,7 +49,7 @@ const twoTools: SpoolPlanRow[] = [
 ];
 
 function previous(over: Partial<PrintJobSpoolsRead> = {}): PrintJobSpoolsRead {
-  return { planned: [], reported: [], ...over };
+  return { planned: [], reported: [], selection_target: selectionTarget, ...over };
 }
 
 function planned(toolIndex: number | null, spool: SpoolRead) {
@@ -166,7 +175,7 @@ describe("prefillPlan", () => {
     ]);
   });
 
-  it("suggests the one spool the printer reported for a single-tool revision", () => {
+  it("leaves a printer-reported spool as an unselected hint", () => {
     const entries = prefillPlan(
       whole,
       previous({ reported: [reported("spoolman", red)] }),
@@ -175,8 +184,8 @@ describe("prefillPlan", () => {
     );
 
     expect(entries.get("print")).toEqual({
-      spoolId: 12,
-      notice: { kind: "from_report", spoolId: 12 },
+      spoolId: null,
+      notice: { kind: "from_report", spoolId: 12, spoolName: "PLA Red" },
     });
   });
 
@@ -223,18 +232,36 @@ describe("prefillPlan", () => {
 
     expect(entries.get("print")).toEqual({ spoolId: 15, notice: null });
   });
+
+  it.each([undefined, `spoolman-target-e${"b".repeat(32)}-v1`])(
+    "keeps a historical plan with target %s as a hint",
+    (target) => {
+      const entries = prefillPlan(
+        whole,
+        previous({ planned: [planned(null, red)], selection_target: target }),
+        [red],
+        null,
+      );
+      expect(entries.get("print")).toEqual({
+        spoolId: null,
+        notice: { kind: "previous", spoolId: 12, spoolName: "PLA Red" },
+      });
+    },
+  );
 });
 
 describe("planToSubmit", () => {
   it("submits each chosen spool with its inventory label", () => {
-    expect(planToSubmit(twoTools, { "tool-0": 12, "tool-1": 15 }, [red, blue])).toEqual([
+    expect(
+      planToSubmit(twoTools, { "tool-0": chooseSpool(red), "tool-1": chooseSpool(blue) }),
+    ).toEqual([
       { tool_index: 0, spool_id: 12, spool_name: "PLA Red", spool_filament_id: 4 },
       { tool_index: 1, spool_id: 15, spool_name: "PLA Blue", spool_filament_id: 5 },
     ]);
   });
 
   it("leaves out a row with no spool", () => {
-    expect(planToSubmit(twoTools, { "tool-0": null, "tool-1": 15 }, [red, blue])).toEqual([
+    expect(planToSubmit(twoTools, { "tool-0": null, "tool-1": chooseSpool(blue) })).toEqual([
       { tool_index: 1, spool_id: 15, spool_name: "PLA Blue", spool_filament_id: 5 },
     ]);
   });
@@ -242,6 +269,37 @@ describe("planToSubmit", () => {
   it("labels a spool without a filament name by its ID", () => {
     const bare = aSpool({ id: 30, name: null, filament_name: null });
 
-    expect(planToSubmit(whole, { print: 30 }, [bare])[0]?.spool_name).toBe("Spool 30");
+    expect(planToSubmit(whole, { print: chooseSpool(bare) })[0]?.spool_name).toBe("Spool 30");
+  });
+});
+
+describe("spoolPlanTarget", () => {
+  it("uses one top-level proof for a same-target plan", () => {
+    expect(spoolPlanTarget([chooseSpool(red), chooseSpool(blue)])).toEqual({
+      kind: "bound",
+      target: selectionTarget,
+    });
+  });
+
+  it.each([null, `spoolman-target-e${"b".repeat(32)}-v2`])(
+    "refuses to combine a proof with target %s",
+    (target) => {
+      expect(
+        spoolPlanTarget([chooseSpool(red), chooseSpool({ ...blue, selection_target: target })]),
+      ).toEqual({ kind: "mixed" });
+    },
+  );
+
+  it("allows an entirely tokenless plan", () => {
+    expect(spoolPlanTarget([chooseSpool(aSpool()), chooseSpool(aSpool({ id: 15 }))])).toEqual({
+      kind: "none",
+    });
+  });
+});
+
+describe("currentSpool", () => {
+  it("does not rebind the same spool ID after a target change", () => {
+    const changed = { ...red, selection_target: `spoolman-target-e${"b".repeat(32)}-v1` };
+    expect(currentSpool(chooseSpool(red), [changed])).toBeUndefined();
   });
 });

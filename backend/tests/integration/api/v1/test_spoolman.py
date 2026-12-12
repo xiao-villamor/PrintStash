@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlmodel import select
 
 
 @pytest.fixture(autouse=True)
@@ -30,7 +31,6 @@ def spoolman_offline(monkeypatch: pytest.MonkeyPatch) -> None:
         return SyncResult()
 
     monkeypatch.setattr(spoolman_mod.SpoolmanClient, "health_check", offline)
-    monkeypatch.setattr(spoolman_mod.SpoolmanClient, "active_spool", offline)
     monkeypatch.setattr(router_mod.filament_sync, "sync_from_spoolman", no_sync)
 
 
@@ -69,35 +69,6 @@ class TestGetStatus:
         assert resp.status_code == 200, resp.text
         assert resp.json()["connected"] is True
         assert resp.json()["version"] == "1.9.0"
-
-    def test_reports_the_native_hook_when_spoolman_has_an_active_spool(
-        self, client: TestClient, auth_headers, monkeypatch
-    ):
-        import app.modules.printing.spoolman as spoolman_mod
-
-        async def fake_health_check(self):
-            return {"version": "1.9.0"}
-
-        async def fake_active_spool(self):
-            return 42
-
-        monkeypatch.setattr(
-            spoolman_mod.SpoolmanClient, "health_check", fake_health_check
-        )
-        monkeypatch.setattr(
-            spoolman_mod.SpoolmanClient, "active_spool", fake_active_spool
-        )
-        client.put(
-            "/api/v1/spoolman",
-            json={"base_url": "http://s:7912", "enabled": True},
-            headers=auth_headers,
-        )
-
-        resp = client.get("/api/v1/spoolman", headers=auth_headers)
-
-        # An active spool means Spoolman is already driving the printer's
-        # filament tracking itself, which changes what PrintStash offers to do.
-        assert resp.json()["native_hook_detected"] is True
 
     def test_probe_reports_the_failure_without_spoolmans_own_text(
         self, client: TestClient, auth_headers, monkeypatch
@@ -177,7 +148,9 @@ class TestUpdateStatus:
             is True
         )
 
-    def test_write_toggles_roundtrip(self, client: TestClient, auth_headers):
+    def test_legacy_force_request_does_not_activate_override(
+        self, client: TestClient, auth_headers
+    ):
         resp = client.put(
             "/api/v1/spoolman",
             json={"write_enabled": False, "write_force": True},
@@ -186,7 +159,7 @@ class TestUpdateStatus:
         assert resp.status_code == 200
         body = resp.json()
         assert body["write_enabled"] is False
-        assert body["write_force"] is True
+        assert body["write_force"] is False
 
     def test_enable_triggers_initial_filament_sync(
         self, client: TestClient, auth_headers, monkeypatch
@@ -445,6 +418,78 @@ class TestListSpools:
         assert body[0]["vendor_name"] == "Acme"
         assert body[0]["location"] == "CANVAS-1"
         assert body[0]["cost_per_kg"] == 20.0
+
+    def test_inventory_rows_keep_the_target_used_for_the_read(
+        self, client: TestClient, auth_headers, db_session, monkeypatch
+    ):
+        from app.api.v1 import spoolman as mod
+        from app.db.session import get_session_factory
+        from app.modules.administration import runtime_config
+        from app.modules.printing import spoolman_editing
+
+        runtime_config.set_spoolman_config(db_session, base_url="http://first.invalid")
+        runtime_config.set_spoolman_enabled(db_session, True)
+        edit, config = spoolman_editing.read(db_session)
+        first = spoolman_editing.inventory_target(edit, config)
+
+        async def change_connection(self, *, include_archived=False):
+            assert self.base_url == "http://first.invalid"
+            with get_session_factory().session() as session:
+                runtime_config.set_spoolman_config(
+                    session, base_url="http://second.invalid"
+                )
+            return [{"id": 7}]
+
+        monkeypatch.setattr(mod.SpoolmanClient, "list_spools", change_connection)
+        response = client.get("/api/v1/spoolman/spools", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert response.json()[0]["selection_target"] == first
+        edit, config = spoolman_editing.read(db_session)
+        assert spoolman_editing.inventory_target(edit, config) != first
+
+    @pytest.mark.parametrize(
+        ("change", "expected"), [("permission", 403), ("epoch", 412)]
+    )
+    def test_spool_inventory_checks_authority_after_remote_read(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session,
+        monkeypatch,
+        change,
+        expected,
+    ):
+        from uuid import uuid4
+
+        from app.api.v1 import spoolman as mod
+        from app.db.models import LibraryRevision, User
+        from app.db.session import get_session_factory
+        from app.modules.administration import runtime_config
+
+        runtime_config.set_spoolman_config(
+            db_session, base_url="http://fixture.invalid"
+        )
+        runtime_config.set_spoolman_enabled(db_session, True)
+        actor = db_session.exec(
+            select(User).where(User.username == "test-writer")
+        ).one()
+        actor_id = actor.id
+
+        async def revoke_during_read(self, *, include_archived=False):
+            with get_session_factory().session() as session:
+                if change == "permission":
+                    session.get_one(User, actor_id).is_superuser = False
+                else:
+                    session.get_one(LibraryRevision, 1).epoch = uuid4().hex
+                session.commit()
+            return [{"id": 7}]
+
+        monkeypatch.setattr(mod.SpoolmanClient, "list_spools", revoke_during_read)
+        response = client.get("/api/v1/spoolman/spools", headers=auth_headers)
+
+        assert response.status_code == expected, response.text
+        assert "selection_target" not in response.json()
 
     def test_reports_an_outage_instead_of_an_empty_inventory(
         self, client: TestClient, auth_headers, monkeypatch

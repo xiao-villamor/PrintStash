@@ -1757,6 +1757,16 @@
             ],
             "title": "Spool Name"
           },
+          "spool_selection_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolSelectionTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "strategy": {
             "$ref": "#/components/schemas/RoutingStrategy",
             "default": "least_busy"
@@ -1837,6 +1847,16 @@
               }
             ],
             "title": "Spool Name"
+          },
+          "spool_selection_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolSelectionTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "strategy": {
             "$ref": "#/components/schemas/RoutingStrategy",
@@ -13899,6 +13919,16 @@
             ],
             "title": "Spool Plan"
           },
+          "spool_selection_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolSelectionTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "started_at": {
             "anyOf": [
               {
@@ -21884,6 +21914,16 @@
             },
             "title": "Reported",
             "type": "array"
+          },
+          "selection_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolSelectionTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -25392,6 +25432,16 @@
             ],
             "title": "Spool Plan"
           },
+          "spool_selection_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolSelectionTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "strategy": {
             "$ref": "#/components/schemas/RoutingStrategy",
             "default": "manual"
@@ -26964,6 +27014,16 @@
             ],
             "title": "Spool Plan"
           },
+          "spool_selection_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolSelectionTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "start_print": {
             "default": false,
             "title": "Start Print",
@@ -28527,6 +28587,286 @@
         "title": "SourceImageRead",
         "type": "object"
       },
+      "SpoolConsumptionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SpoolConsumptionRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "SpoolConsumptionPage",
+        "type": "object"
+      },
+      "SpoolConsumptionRead": {
+        "properties": {
+          "can_reconcile": {
+            "title": "Can Reconcile",
+            "type": "boolean"
+          },
+          "edit_epoch": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Edit Epoch",
+            "type": "string"
+          },
+          "edit_version": {
+            "exclusiveMinimum": 0.0,
+            "title": "Edit Version",
+            "type": "integer"
+          },
+          "effect": {
+            "enum": [
+              "none",
+              "possible",
+              "confirmed",
+              "native_tracking"
+            ],
+            "title": "Effect",
+            "type": "string"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "title": "Finished At",
+            "type": "string"
+          },
+          "grams": {
+            "title": "Grams",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "print_job_id": {
+            "title": "Print Job Id",
+            "type": "integer"
+          },
+          "printer_id": {
+            "title": "Printer Id",
+            "type": "integer"
+          },
+          "printer_name": {
+            "title": "Printer Name",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/SpoolConsumptionReason"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolConsumptionResolution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "spool_id": {
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "applied",
+              "needs_review",
+              "reconciled"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "target_matches_current": {
+            "title": "Target Matches Current",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "edit_epoch",
+          "edit_version",
+          "id",
+          "print_job_id",
+          "printer_id",
+          "printer_name",
+          "spool_id",
+          "grams",
+          "state",
+          "reason",
+          "effect",
+          "finished_at",
+          "observed_at",
+          "target_matches_current",
+          "can_reconcile",
+          "resolution",
+          "resolved_at"
+        ],
+        "title": "SpoolConsumptionRead",
+        "type": "object"
+      },
+      "SpoolConsumptionReason": {
+        "enum": [
+          "native_active",
+          "native_pending",
+          "native_target_unverified",
+          "native_inactive",
+          "native_offline",
+          "spool_mismatch",
+          "not_configured",
+          "configuration_changed",
+          "integration_disabled",
+          "write_disabled",
+          "provider_unsupported",
+          "provider_unavailable",
+          "provider_permission_denied",
+          "provider_timeout",
+          "evidence_incomplete",
+          "controller_identity_unavailable",
+          "spool_selection_unverified",
+          "spool_selection_target_changed",
+          "attempt_unverified",
+          "attempt_identity_collision",
+          "interrupted_before_dispatch",
+          "dispatch_outcome_unknown",
+          "applied"
+        ],
+        "title": "SpoolConsumptionReason",
+        "type": "string"
+      },
+      "SpoolConsumptionReconcile": {
+        "additionalProperties": false,
+        "properties": {
+          "resolution": {
+            "$ref": "#/components/schemas/SpoolConsumptionResolution"
+          }
+        },
+        "required": [
+          "resolution"
+        ],
+        "title": "SpoolConsumptionReconcile",
+        "type": "object"
+      },
+      "SpoolConsumptionResolution": {
+        "enum": [
+          "already_accounted",
+          "adjusted_externally",
+          "no_adjustment_needed"
+        ],
+        "title": "SpoolConsumptionResolution",
+        "type": "string"
+      },
+      "SpoolOwnershipRead": {
+        "properties": {
+          "active_spool_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Spool Id"
+          },
+          "fresh_until": {
+            "format": "date-time",
+            "title": "Fresh Until",
+            "type": "string"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "owner": {
+            "enum": [
+              "disabled",
+              "printstash",
+              "native",
+              "unknown"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "printer_id": {
+            "title": "Printer Id",
+            "type": "integer"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/SpoolOwnershipReason"
+          }
+        },
+        "required": [
+          "printer_id",
+          "owner",
+          "reason",
+          "observed_at",
+          "fresh_until",
+          "active_spool_id"
+        ],
+        "title": "SpoolOwnershipRead",
+        "type": "object"
+      },
+      "SpoolOwnershipReason": {
+        "enum": [
+          "integration_disabled",
+          "write_disabled",
+          "component_absent",
+          "native_active",
+          "native_pending",
+          "not_configured",
+          "provider_unsupported",
+          "provider_unavailable",
+          "provider_permission_denied",
+          "provider_timeout",
+          "evidence_incomplete",
+          "controller_identity_unavailable",
+          "native_inactive",
+          "native_offline",
+          "configuration_changed"
+        ],
+        "title": "SpoolOwnershipReason",
+        "type": "string"
+      },
       "SpoolRead": {
         "properties": {
           "archived": {
@@ -28626,6 +28966,17 @@
             ],
             "title": "Remaining Weight"
           },
+          "selection_target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection Target"
+          },
           "used_weight": {
             "anyOf": [
               {
@@ -28654,6 +29005,10 @@
         ],
         "title": "SpoolRead",
         "type": "object"
+      },
+      "SpoolSelectionTarget": {
+        "pattern": "^spoolman-target-e[0-9a-f]{32}-v[1-9][0-9]{0,18}$",
+        "type": "string"
       },
       "SpoolShortageEvidence": {
         "properties": {
@@ -28767,6 +29122,7 @@
           },
           "native_hook_detected": {
             "default": false,
+            "deprecated": true,
             "title": "Native Hook Detected",
             "type": "boolean"
           },
@@ -28788,6 +29144,7 @@
           },
           "write_force": {
             "default": false,
+            "deprecated": true,
             "title": "Write Force",
             "type": "boolean"
           }
@@ -28885,6 +29242,7 @@
                 "type": "null"
               }
             ],
+            "deprecated": true,
             "title": "Write Force"
           }
         },
@@ -62100,6 +62458,291 @@
           }
         ],
         "summary": "Update Spoolman connection + toggles",
+        "tags": [
+          "spoolman"
+        ]
+      }
+    },
+    "/api/v1/spoolman/consumption-receipts": {
+      "get": {
+        "operationId": "list_receipts_api_v1_spoolman_consumption_receipts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "needs_review",
+              "enum": [
+                "needs_review",
+                "all"
+              ],
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpoolConsumptionPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List Receipts",
+        "tags": [
+          "spoolman"
+        ]
+      }
+    },
+    "/api/v1/spoolman/consumption-receipts/{receipt_id}": {
+      "get": {
+        "operationId": "get_receipt_api_v1_spoolman_consumption_receipts__receipt_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "receipt_id",
+            "required": true,
+            "schema": {
+              "title": "Receipt Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpoolConsumptionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get Receipt",
+        "tags": [
+          "spoolman"
+        ]
+      }
+    },
+    "/api/v1/spoolman/consumption-receipts/{receipt_id}/reconcile": {
+      "post": {
+        "operationId": "reconcile_receipt_api_v1_spoolman_consumption_receipts__receipt_id__reconcile_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "receipt_id",
+            "required": true,
+            "schema": {
+              "title": "Receipt Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpoolConsumptionReconcile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpoolConsumptionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Reconcile Receipt",
+        "tags": [
+          "spoolman"
+        ]
+      }
+    },
+    "/api/v1/spoolman/printers/{printer_id}/ownership": {
+      "get": {
+        "operationId": "inspect_ownership_api_v1_spoolman_printers__printer_id__ownership_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpoolOwnershipRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Inspect Ownership",
         "tags": [
           "spoolman"
         ]

@@ -26,7 +26,7 @@ import { SendToButtons, type SendToCommands } from "@/components/model-detail/se
 import { clearLogin } from "@/lib/auth-store";
 import { ApiError } from "@/lib/errors";
 import { storeLogin } from "@/lib/auth";
-import { aRevision, aPrinter, aMetadata } from "@/test-support/factories";
+import { aRevision, aPrinter, aMetadata, aSpool } from "@/test-support/factories";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/query-client";
 import type {
@@ -557,6 +557,152 @@ describe("SendToQueue", () => {
     await userEvent.click(screen.getByRole("radio", { name: /Untracked/ }));
 
     expect(await screen.findByText(/no tracked remaining weight/)).toBeInTheDocument();
+  });
+
+  it("sends the explicitly selected Spoolman target", async () => {
+    const target = `spoolman-target-e${"a".repeat(32)}-v2`;
+    renderPanel({ open: true, spools: [{ ...aSpool(), selection_target: target }] });
+    await userEvent.click(screen.getByRole("radio", { name: /PLA Red/ }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+    await waitFor(() =>
+      expect(sendToPrinter).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ spool_id: 12, spool_selection_target: target }),
+      ),
+    );
+  });
+
+  it("blocks a selected spool when its inventory target changes", async () => {
+    const choice = { ...aSpool(), selection_target: `spoolman-target-e${"a".repeat(32)}-v2` };
+    const { client } = renderPanel({ open: true, spools: [choice] });
+    await userEvent.click(screen.getByRole("radio", { name: /PLA Red/ }));
+
+    act(() =>
+      client.setQueryData(queryKeys.spools, [
+        { ...choice, selection_target: `spoolman-target-e${"b".repeat(32)}-v3` },
+      ]),
+    );
+
+    expect(await screen.findByText(/The selection for PLA Red is no longer current/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
+    expect(sendToPrinter).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 2])("carries the same target when queueing %i copies", async (copies) => {
+    const target = `spoolman-target-e${"a".repeat(32)}-v2`;
+    renderPanel({
+      open: true,
+      initialDeliveryMode: "queue",
+      spools: [aSpool({ selection_target: target })],
+    });
+    await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
+    await userEvent.click(screen.getByRole("radio", { name: /PLA Red/ }));
+    if (copies === 2) await userEvent.click(screen.getByRole("button", { name: "More copies" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+    const command = copies === 1 ? enqueueFleetJob : createFleetBatch;
+    await waitFor(() =>
+      expect(command).toHaveBeenCalledWith(
+        expect.objectContaining({ spool_id: 12, spool_selection_target: target }),
+      ),
+    );
+  });
+
+  it("omits a spool selection from an automatically routed batch", async () => {
+    const target = `spoolman-target-e${"a".repeat(32)}-v2`;
+    renderPanel({
+      open: true,
+      initialDeliveryMode: "queue",
+      printers: [{ ...printer, group: "Workshop" }],
+      spools: [aSpool({ selection_target: target })],
+    });
+    await userEvent.click(screen.getByRole("radio", { name: /PLA Red/ }));
+    await userEvent.click(screen.getByRole("radio", { name: "Least busy" }));
+    await userEvent.selectOptions(screen.getByLabelText("Target group"), "Workshop");
+    await userEvent.click(screen.getByRole("button", { name: "More copies" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+    await waitFor(() => expect(createFleetBatch).toHaveBeenCalledOnce());
+    const payload = createFleetBatch.mock.calls[0]?.[0];
+    expect(payload).toMatchObject({ spool_id: null, quantity: 2 });
+    expect(payload).not.toHaveProperty("spool_selection_target");
+  });
+
+  it("retries only the printer with a definite stale admission refusal", async () => {
+    const target = `spoolman-target-e${"a".repeat(32)}-v2`;
+    const latest = `spoolman-target-e${"b".repeat(32)}-v1`;
+    const { client } = renderPanel({
+      open: true,
+      printers: [
+        printer,
+        aPrinter({ id: 9, name: "Spare printer" }),
+        aPrinter({ id: 10, name: "Third printer" }),
+      ],
+      spools: [aSpool({ selection_target: target })],
+    });
+    sendToPrinter.mockImplementation(async (id) => {
+      if (id === 9) throw new ApiError(412, "spool_selection_target_changed", "");
+      if (id === 10) throw new ApiError(503, "spool_selection_target_changed", "");
+      return queuedJob;
+    });
+    await userEvent.click(screen.getByRole("button", { name: /^Destination$/ }));
+    await userEvent.click(await screen.findByRole("option", { name: /^Spare printer/ }));
+    await userEvent.click(await screen.findByRole("option", { name: /^Third printer/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await userEvent.click(screen.getByRole("radio", { name: /PLA Red/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+    expect(await screen.findByText(/The selection for PLA Red is no longer current/)).toBeVisible();
+
+    act(() => client.setQueryData(queryKeys.spools, [aSpool({ selection_target: latest })]));
+    expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
+    expect(sendToPrinter).toHaveBeenCalledTimes(3);
+    await userEvent.click(screen.getByRole("radio", { name: /PLA Red/ }));
+    sendToPrinter.mockResolvedValue(queuedJob);
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+    await waitFor(() =>
+      expect(sendToPrinter).toHaveBeenLastCalledWith(
+        9,
+        expect.objectContaining({ spool_selection_target: latest }),
+      ),
+    );
+    expect(sendToPrinter.mock.calls.map(([id]) => id)).toEqual([7, 9, 10, 9]);
+  });
+
+  it("lets the operator clear a stale spool when inventory goes away", async () => {
+    const target = `spoolman-target-e${"a".repeat(32)}-v2`;
+    const { client } = renderPanel({ open: true, spools: [aSpool({ selection_target: target })] });
+    await userEvent.click(screen.getByRole("radio", { name: /PLA Red/ }));
+    act(() => client.setQueryData(queryKeys.spools, []));
+
+    await userEvent.click(await screen.findByRole("button", { name: "Clear spool selection" }));
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+    await waitFor(() => expect(sendToPrinter).toHaveBeenCalledOnce());
+    expect(sendToPrinter.mock.calls[0]?.[1]).toMatchObject({ spool_id: null });
+    expect(sendToPrinter.mock.calls[0]?.[1]).not.toHaveProperty("spool_selection_target");
+  });
+
+  it("hides the inventory selection label after access is denied", async () => {
+    const target = `spoolman-target-e${"a".repeat(32)}-v2`;
+    const { client } = renderPanel({ open: true, spools: [aSpool({ selection_target: target })] });
+    await userEvent.click(screen.getByRole("radio", { name: /PLA Red/ }));
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response('{"detail":"forbidden"}', { status: 403 })),
+    );
+    try {
+      await act(async () => client.refetchQueries({ queryKey: queryKeys.spools }));
+
+      expect(await screen.findByRole("button", { name: "Clear spool selection" })).toBeVisible();
+      expect(screen.queryByText(/PLA Red/)).toBeNull();
+      expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("confirms a known manual mismatch and records the override policy", async () => {

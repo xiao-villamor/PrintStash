@@ -17,6 +17,7 @@ export interface ReportedSpoolRead {
 }
 
 export interface PrintJobSpoolsRead {
+  selection_target?: string | null;
   planned: PlannedSpoolRead[];
   reported: ReportedSpoolRead[];
 }

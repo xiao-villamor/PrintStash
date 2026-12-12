@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { FleetMaintenancePanel } from "@/components/fleet-panels";
 import { PrinterMaterials } from "@/components/printer-materials";
+import { PrinterSpoolmanOwnership } from "@/components/printer-spoolman-ownership";
+import { useSpoolmanAdministrator } from "@/lib/queries/settings-spoolman";
 import { uiText } from "@/lib/locale";
 import type { PrinterRead } from "@/types";
 
@@ -15,6 +17,7 @@ export function PrinterServiceWorkspace({
 }) {
   const maintenance = useRef<HTMLElement>(null);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
+  const spoolmanSession = useSpoolmanAdministrator();
 
   useEffect(() => {
     if (section === "maintenance") maintenance.current?.focus();
@@ -28,6 +31,13 @@ export function PrinterServiceWorkspace({
             <h2>{uiText("Materials & tools")}</h2>
           </header>
           <PrinterMaterials printer={printer} inWorkspace />
+          {spoolmanSession !== null && (
+            <PrinterSpoolmanOwnership
+              key={`${spoolmanSession}:${printer.id}`}
+              printerId={printer.id}
+              session={spoolmanSession}
+            />
+          )}
         </section>
       )}
       {printer.access.can_admin && (

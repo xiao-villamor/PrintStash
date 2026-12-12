@@ -38,6 +38,7 @@ from printstash_core.printers import (
     TuningControl,
 )
 from printstash_core.printers.catalog import PROVIDER_DEFINITIONS
+from printstash_core.printers.moonraker_spoolman import SpoolmanObservation
 
 from app.db.models import Printer, PrinterProvider
 from app.modules.printing.bambu_adapter import BambuLanProvider
@@ -304,6 +305,12 @@ class MoonrakerProvider(DelegatingProvider):
 
     async def server_info(self) -> dict[str, Any]:
         return await self._call("server_info")
+
+    async def inspect_spoolman(self) -> SpoolmanObservation:
+        return cast(SpoolmanObservation, await self._call("inspect_spoolman"))
+
+    async def aclose(self) -> None:
+        await self._call("aclose")
 
     @staticmethod
     def config_from_model(printer: Printer) -> MoonrakerConfig:

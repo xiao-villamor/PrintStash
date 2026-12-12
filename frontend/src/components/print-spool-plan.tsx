@@ -32,7 +32,18 @@ function noticeText(notice: SpoolPlanNotice): string {
         value1: String(notice.spoolId),
       });
     case "from_report":
-      return uiText("Suggested from the spool the printer reported last time.");
+    case "previous":
+      return uiText(
+        notice.kind === "from_report"
+          ? "spoolman.selection.reportedHint"
+          : "spoolman.selection.plannedHint",
+        { spool: notice.spoolName || `#${notice.spoolId}` },
+      );
+    case "selection_changed":
+      return uiText("spoolman.selection.changed", {
+        spool: notice.spoolName,
+        clear: uiText("No spool"),
+      });
   }
 }
 
@@ -78,13 +89,17 @@ export function PrintSpoolPlanField({
               <OptionPicker<number | typeof NO_SPOOL>
                 label={rowLabel(row)}
                 searchPlaceholder={uiText("Search spools")}
-                value={selection[key] ?? NO_SPOOL}
+                value={notice?.kind === "selection_changed" ? null : (selection[key] ?? NO_SPOOL)}
                 options={options}
                 onChange={(value) => onChange(key, value === NO_SPOOL ? null : value)}
               />
               {notice && (
                 <p
-                  role={notice.kind === "from_report" ? undefined : "status"}
+                  role={
+                    notice.kind === "from_report" || notice.kind === "previous"
+                      ? undefined
+                      : "status"
+                  }
                   className="text-xs text-muted-foreground"
                 >
                   {noticeText(notice)}
