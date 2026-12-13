@@ -520,6 +520,37 @@ describe("popup browser adapters", () => {
     expect(fakeBrowser.permissions.request).not.toHaveBeenCalled();
   });
 
+  it("arms only the requested site before the toolbar closes for permission", async () => {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    vi.stubGlobal("fetch", async () => readyVault());
+    const sendMessage = vi.spyOn(fakeBrowser.runtime, "sendMessage").mockResolvedValue(false);
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(button("#source-actions button").hidden).toBe(false));
+    const permission = deferred<boolean>();
+    fakeBrowser.permissions.contains = vi.fn().mockResolvedValue(false);
+    fakeBrowser.permissions.request = vi.fn().mockReturnValue(permission.promise);
+    button("#source-actions button").click();
+    await vi.waitFor(() =>
+      expect(fakeBrowser.permissions.request).toHaveBeenCalledWith({
+        origins: ["https://www.printables.com/*"],
+      }),
+    );
+
+    // The popup can disappear here before a sleeping worker reads any message.
+    const pending = async () =>
+      Object.keys(await fakeBrowser.storage.session.get(null)).filter((key) =>
+        key.startsWith("panel-permission:"),
+      );
+    expect(await pending()).toEqual(["panel-permission:printstash-www.printables.com"]);
+    expect(sendMessage).not.toHaveBeenCalled();
+
+    // When the popup survives a refusal, a later download grant must not enable the panel.
+    permission.resolve(false);
+    await vi.waitFor(async () => expect(await pending()).toEqual([]));
+    expect(button("#source-actions button").hidden).toBe(false);
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
   it("defaults the browser name from Chrome and the platform", async () => {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
       "Mozilla/5.0 (X11; Linux x86_64) Chrome/154.0",

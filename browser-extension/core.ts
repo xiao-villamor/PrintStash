@@ -240,31 +240,32 @@ export function classifyModelPage(value: string) {
   return DIRECT_FILE_PATH.test(parsed.pathname) ? "Direct file" : null;
 }
 
-const TITLE_SEPARATOR = /\s+[|–—-]\s+/;
-const SITE_BOILERPLATE = /\b(?:download|free|3d print(?:able)?|stl|model)\b/i;
-
 /**
- * The model's name from a marketplace tab title, without the site's own suffix
- * ("3D BENCHY by Prusa Research | Download free STL model | Printables.com").
- * Trailing segments are dropped only while they name the source or are site
- * boilerplate, so a title that legitimately contains a separator is kept.
+ * The tab title is also the fallback title for a manual attachment. Remove
+ * only known site text. Words like "Free" and "Model" can be part of a name.
  */
 export function modelTitleFromPageTitle(title: string, source: string): string {
-  if (source === "Cults")
-    title = title.replace(/・[^・]{0,80}(?:3D|STL|3MF)[^・]{0,80}・Cults\s*$/i, "");
-  const segments = title.trim().split(TITLE_SEPARATOR);
-  const siteName = source.toLowerCase().replace(/[^a-z0-9]/g, "");
-  while (segments.length > 1) {
-    const last = segments.at(-1) as string;
-    const compact = last.toLowerCase().replace(/[^a-z0-9]/g, "");
-    const namesSite = siteName.length > 0 && compact.startsWith(siteName);
-    if (!namesSite && !SITE_BOILERPLATE.test(last)) break;
-    segments.pop();
+  const name = title.trim();
+  switch (source) {
+    case "Cults":
+      return name.replace(/・[^・]{0,80}(?:3D|STL|3MF)[^・]{0,80}・Cults$/i, "");
+    case "Creality Cloud":
+      return name.replace(/(?: STL & 3MF File for 3D Printing \| [^|]+)? \| Creality Cloud$/i, "");
+    case "MakerOnline":
+      return name.replace(/ - Makeronline(?: - More Than Fun)?$/i, "");
+    case "MakerWorld":
+      return name.replace(/(?: - Free 3D Print Model)? [|–—-] MakerWorld(?:\.com)?$/i, "");
+    case "MyMiniFactory":
+      return name.replace(/^3D Printable (?=.+ by .+)/i, "");
+    case "Printables":
+      return name.replace(/(?: \| Download free STL model)? [|–—-] Printables(?:\.com)?$/i, "");
+    case "Thangs":
+      return name.replace(/ - 3D model by (.{1,256}) on Thangs$/i, " by $1");
+    case "Thingiverse":
+      return name.replace(/ [|–—-] Thingiverse(?:\.com)?$/i, "");
+    default:
+      return name;
   }
-  const separators = title.trim().match(new RegExp(TITLE_SEPARATOR, "g")) ?? [];
-  return segments.reduce((kept, segment, index) =>
-    index === 0 ? segment : `${kept}${separators[index - 1]}${segment}`,
-  );
 }
 
 export function captureUrlForVault(value: string): string {

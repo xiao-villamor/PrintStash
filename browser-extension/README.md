@@ -55,7 +55,9 @@ for the store's privacy-policy URL; the site also provides a Spanish version.
 
 On an individual MakerWorld, Printables, Thingiverse, MyMiniFactory, Cults,
 Thangs, Creality Cloud or MakerOnline publication, use **Enable panel on this
-site** in the popup to grant that site's permission. **Allow supported
+site** in the popup to grant that site's permission. Chrome may close the
+popup while you grant access. Look for the PrintStash button on the model
+page after allowing access. **Allow supported
 marketplaces** enables the panel on every supported site during setup. The
 panel and toolbar popup both offer **Capture**, **History** and **Settings**.
 History lists the last ten captures sent from this browser with the current

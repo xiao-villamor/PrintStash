@@ -39,7 +39,11 @@ import {
 } from "./source-providers.ts";
 import { ALL_MARKETPLACE_ACCESS_ORIGINS, marketplaceAccessOrigins } from "./marketplace-access.ts";
 import { marketplaceOrigin } from "./marketplace-panel.ts";
-import { isMarketplacePanelEnabled, requestPanelsOnGrant } from "./panel-registration.ts";
+import {
+  cancelPanelRequest,
+  isMarketplacePanelEnabled,
+  requestPanelsOnGrant,
+} from "./panel-registration.ts";
 import { launcherButton, positionLauncher } from "./launcher.ts";
 import {
   defaultLauncherPreferences,
@@ -2667,14 +2671,20 @@ enablePanel.addEventListener("click", async () => {
   const origin = activePage?.url ? marketplaceOrigin(activePage.url) : null;
   if (!origin) return;
   const message = { type: "printstash-enable-panel", origin };
-  // The native permission prompt can close the toolbar popup. Hand off the
-  // activation before requesting permission so the background can finish it.
-  const activation = browser.runtime.sendMessage(message).catch(() => false);
   const requested = { origins: [origin] };
   const allowed = await browser.permissions.contains(requested).catch(() => false);
-  if (!allowed && !(await browser.permissions.request(requested).catch(() => false))) return;
-  const enabled =
-    (await activation) || (await browser.runtime.sendMessage(message).catch(() => false));
+  if (!allowed) {
+    // Chrome can close this popup before a sleeping worker receives a message.
+    // Send the session write before the prompt, within the click's activation.
+    const pending = requestPanelsOnGrant(sessionStore, [origin]).catch(() => {});
+    const granted = await browser.permissions.request(requested).catch(() => false);
+    await pending;
+    if (!granted) {
+      await cancelPanelRequest(sessionStore, origin).catch(() => {});
+      return;
+    }
+  }
+  const enabled = await browser.runtime.sendMessage(message).catch(() => false);
   if (enabled) {
     permittedSite = origin;
     renderLauncherPreferences();
