@@ -20,6 +20,7 @@ from app.core.time import utcnow
 from app.db.models import (
     CollectionRole,
     CompatibilityPolicy,
+    FeedHoldReason,
     File,
     FileType,
     Model,
@@ -30,14 +31,18 @@ from app.db.models import (
     PrintJobState,
     User,
 )
+from app.db.transactions import begin_write
 from app.modules.identity import printer_rbac, rbac
 from app.modules.media.sliced_gcode import selected_plate
 from app.modules.printing import (
     dispatch_leases,
     feed_assignments,
+    fleet,
     materials,
     print_spools,
+    production_attempts,
     production_costing,
+    spool_reservations,
 )
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
@@ -106,16 +111,27 @@ async def send_to_printer(
         raise OperationError("artifact_format_not_supported", kind=ErrorKind.CONFLICT)
     _require_file_role(session, current_user, f, CollectionRole.EDIT)
     plan = payload.requested_plan()
+    bound = bool(plan) and payload.spool_selection_target is not None
     plate_index = await asyncio.to_thread(selected_plate, f, payload.plate_index)
     print_spools.check_plan(session, payload.file_id, plan, plate_index)
     if payload.start_print or payload.feed_assignment:
         feed_assignments.validate(
             session, p, payload.file_id, plate_index, payload.feed_assignment
         )
-    if payload.start_print:
+    confirmation = None
+    if payload.start_print and bound:
+        confirmation = materials.require_compatibility_confirmation(
+            session,
+            payload.file_id,
+            printer_id,
+            plate_index,
+            payload.compatibility_policy,
+            payload.compatibility_confirmation,
+        )
+    elif payload.start_print:
         try:
             compatibility = materials.compatibility_for_printer(
-                session, int(f.id), printer_id
+                session, payload.file_id, printer_id
             )
         except materials.MaterialStateError as exc:
             raise OperationError(exc.code, kind=ErrorKind.NOT_FOUND) from exc
@@ -124,12 +140,13 @@ async def send_to_printer(
             and payload.compatibility_policy == CompatibilityPolicy.SAFE
         ):
             raise OperationError(
-                "material_mismatch_confirmation_required", kind=ErrorKind.CONFLICT
+                materials.CONFIRMATION_REQUIRED, kind=ErrorKind.CONFLICT
             )
     backend = backend_provider()
     blob_exists = await asyncio.to_thread(backend.exists, f.path)
     if not blob_exists:
         raise OperationError("file_blob_missing", kind=ErrorKind.GONE)
+    original_provider = p.provider
     native_project = plate_index is not None and p.provider == PrinterProvider.BAMBU_LAN
     remote_name = (
         payload.remote_filename.strip()
@@ -147,24 +164,89 @@ async def send_to_printer(
     elif not remote_name.lower().endswith((".gcode", ".g", ".gco")):
         remote_name += ".gcode"
 
+    stock = None
+    if payload.start_print and bound:
+        if not provider.capabilities.can_start:
+            raise OperationError(
+                "operation_not_supported_for_provider", kind=ErrorKind.CONFLICT
+            )
+        stock = await fleet.observe_admission(
+            session,
+            current_user,
+            file_id=payload.file_id,
+            plate_index=plate_index,
+            plate_resolved=True,
+            plan=plan,
+            selection_target=payload.spool_selection_target,
+        )
+        begin_write(session, immediate=True)
+        production_attempts.lock_printer(session, printer_id)
+        _require_printer_role(session, current_user, printer_id, PrinterRole.PRINT)
+        current_printer = session.get(Printer, printer_id, populate_existing=True)
+        current_artifact = session.get(File, payload.file_id, populate_existing=True)
+        if (
+            current_printer is None
+            or current_printer.deleted_at is not None
+            or current_artifact is None
+            or current_artifact.deleted_at is not None
+        ):
+            raise OperationError("stock_selection_changed", kind=ErrorKind.CONFLICT)
+        p, f = current_printer, current_artifact
+        _require_file_role(session, current_user, f, CollectionRole.EDIT)
+        if (
+            stock is None
+            or fleet.admitted_plate(stock, f) != plate_index
+            or p.provider != original_provider
+        ):
+            raise OperationError("stock_selection_changed", kind=ErrorKind.CONFLICT)
+        materials.require_compatibility_confirmation(
+            session,
+            payload.file_id,
+            printer_id,
+            plate_index,
+            payload.compatibility_policy,
+            confirmation,
+        )
+        provider = provider_builder(p)
+        feed_assignments.validate(
+            session, p, payload.file_id, plate_index, payload.feed_assignment
+        )
+        selection = fleet.lock_admission(
+            session,
+            current_user,
+            stock,
+            payload.spool_selection_target,
+            printer_id=None,
+        )
+    else:
+        selection = (
+            print_spools.verify_selection_target(
+                session, current_user, payload.spool_selection_target
+            )
+            if plan
+            else None
+        )
+
+    if selection is not None and stock is None and payload.feed_assignment:
+        spool_reservations.require_feed_mapping(
+            plan, spool_reservations.feed_slots(payload.feed_assignment)
+        )
+
+    override = confirmation is not None or (
+        stock is None
+        and payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
+    )
     job = PrintJob(
         printer_id=printer_id,
         file_id=f.id,  # type: ignore[arg-type]
         model_id=f.model_id,
         remote_filename=remote_name,
         state=PrintJobState.UPLOADING,
+        requested_by=current_user.id if stock is not None else None,
         plate_index=plate_index,
         compatibility_policy=payload.compatibility_policy,
-        material_override_by=(
-            current_user.id
-            if payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
-            else None
-        ),
-        material_override_at=(
-            utcnow()
-            if payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
-            else None
-        ),
+        material_override_by=current_user.id if override else None,
+        material_override_at=utcnow() if override else None,
     )
     session.add(job)
     session.flush()
@@ -175,21 +257,66 @@ async def send_to_printer(
         raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
     if native_project and payload.start_print:
         job.provider_job_id = project_subtask_id(session, printer_id)
-    print_spools.stage_plan(session, job, plan)
+    print_spools.stage_plan(session, job, plan, selection_target=selection)
     if payload.start_print:
         production_costing.launch_job_cost(session, p, job, f)
     if payload.feed_assignment:
         assert current_user.id is not None
         feed_assignments.replace(session, job, payload.feed_assignment, current_user.id)
+    if selection is not None and stock is not None:
+        try:
+            fleet.stage_stock_admission(
+                session,
+                job,
+                plan,
+                selection,
+                stock,
+                direct=True,
+                compatibility_confirmation=confirmation,
+            )
+        except OperationError:
+            session.rollback()
+            raise
+    printer_version = p.edit_version
     session.commit()
     try:
         await require_ready_before_send(provider)
     except OperationError:
-        dispatch_leases.release(session, job_id)
-        session.delete(job)
-        session.commit()
+        begin_write(session, immediate=True)
+        if stock is not None:
+            production_attempts.lock_printer(session, printer_id)
+        current = production_attempts.lock_job(session, job_id)
+        if (
+            current is not None
+            and current.state == PrintJobState.UPLOADING
+            and current.start_requested_at is None
+        ):
+            dispatch_leases.release_unstarted(session, current)
+            session.delete(current)
+            session.commit()
         raise
     session.refresh(job)
+    subtask_id = job.provider_job_id
+    feeds = (
+        feed_assignments.project_feeds(session, job)
+        if native_project and payload.start_print
+        else None
+    )
+    managed_start = (
+        dispatch_leases.stock_start_for(
+            job,
+            p,
+            stock.actor,
+            printer_version=printer_version,
+            artifact_sha256=stock.file_hash,
+        )
+        if stock
+        else None
+    )
+    if managed_start is not None:
+        session.refresh(f)
+        session.expunge(f)
+        session.rollback()
 
     try:
         receipt = await transfer_artifact(
@@ -199,27 +326,42 @@ async def send_to_printer(
             remote_name,
             start_print=payload.start_print,
             mark_outcome_unknown=payload.start_print,
-            subtask_id=job.provider_job_id,
+            subtask_id=subtask_id,
             job_id=job_id,
+            managed_start=managed_start,
             plate_index=plate_index,
-            feeds=feed_assignments.project_feeds(session, job)
-            if native_project and payload.start_print
-            else None,
+            feeds=feeds,
         )
     except (ProviderError, PrinterJobError) as exc:
         code = (
             _provider_action_code(exc) if isinstance(exc, ProviderError) else exc.code
         )
-        dispatch_leases.fail(session, job_id, code)
+        dispatch_leases.fail(
+            session,
+            job_id,
+            code,
+            definitely_not_started=(
+                code == "provider_command_rejected"
+                or code in FeedHoldReason._value2member_map_
+            ),
+        )
         session.commit()
         error_kind = {
             "invalid_binary_gcode": ErrorKind.INVALID,
             "print_artifact_extension_mismatch": ErrorKind.INVALID,
             "artifact_format_not_supported": ErrorKind.CONFLICT,
             "printer_not_ready": ErrorKind.CONFLICT,
+            dispatch_leases.INTERRUPTED_BEFORE_START: ErrorKind.CONFLICT,
+            materials.CONFIRMATION_REQUIRED: ErrorKind.CONFLICT,
             "file_blob_missing": ErrorKind.GONE,
+            "spoolman_permission_denied": ErrorKind.FORBIDDEN,
+            "spool_selection_target_changed": ErrorKind.PRECONDITION_FAILED,
+            "edit_conflict": ErrorKind.PRECONDITION_FAILED,
         }.get(
-            code, ErrorKind.CONFLICT if code.startswith("feed_") else ErrorKind.UPSTREAM
+            code,
+            ErrorKind.CONFLICT
+            if code.startswith(("feed_", "stock_"))
+            else ErrorKind.UPSTREAM,
         )
         raise OperationError(code, kind=error_kind) from exc
     except OperationError as exc:
@@ -229,26 +371,24 @@ async def send_to_printer(
         session.commit()
         raise
     except Exception as exc:
-        logger.error("send_to_printer failed printer=%s file=%s", printer_id, f.id)
+        logger.error(
+            "send_to_printer failed printer=%s file=%s", printer_id, payload.file_id
+        )
         dispatch_leases.fail(session, job_id, "provider_error")
         session.commit()
         raise OperationError("provider_error", kind=ErrorKind.UPSTREAM) from exc
     # Upload-only is not a queued print. It only records transfer history; user
     # can start the remote file later from printer inventory.
-    now = utcnow()
-    session.exec(
-        update(PrintJob)
-        .where(PrintJob.id == job.id, PrintJob.state == PrintJobState.UPLOADING)
-        .values(
-            state=PrintJobState.STARTED
-            if payload.start_print
-            else PrintJobState.COMPLETED,
-            started_at=now if payload.start_print else None,
-            finished_at=None if payload.start_print else now,
-            updated_at=now,
+    if receipt.start_requested_at is not None:
+        dispatch_leases.confirm_start(session, job_id, receipt.start_requested_at)
+    elif not payload.start_print:
+        now = utcnow()
+        session.exec(
+            update(PrintJob)
+            .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
+            .values(state=PrintJobState.COMPLETED, finished_at=now, updated_at=now)
         )
-    )
-    dispatch_leases.release(session, job_id)
+        dispatch_leases.release(session, job_id)
     session.commit()
     session.refresh(job)
     out = PrintJobRead(

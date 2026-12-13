@@ -64,6 +64,15 @@ describe("startup thumbnail observation", () => {
     await frame();
     expect(mark).not.toHaveBeenCalled();
   });
+  it("measures each card once when checking a visible row", async () => {
+    const mark = observed();
+    const view = renderApp(<Probe state="ready" cards={6} />);
+    const card = view.container.querySelector('[data-library-key="/models/1"]')!;
+    const measure = vi.fn<() => DOMRect>(() => new DOMRect(0, 0, 100, 100));
+    Object.defineProperty(card, "getBoundingClientRect", { value: measure });
+    await waitFor(() => expect(mark).toHaveBeenCalledWith("printstash:library-thumbnails"));
+    expect(measure).toHaveBeenCalledOnce();
+  });
   it("stops measuring cards once startup media has settled", async () => {
     const mark = observed();
     const view = renderApp(<Probe state="ready" />);

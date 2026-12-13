@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -26,44 +28,19 @@ from app.db.models import (
     PrintJobState,
 )
 from app.db.session import get_session_factory
+from app.modules.administration import runtime_config
 from app.modules.printing import printer_hub as printer_hub_module
 from app.modules.printing.printer_hub import PrinterHub
-from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
 from app.runtime.realtime import InProcessBus
 from tests.factories import (
     a_gcode_artifact,
     build_file,
+    build_material_slot,
     build_model,
     build_print_job,
     build_printer,
 )
-
-
-@contextmanager
-def _spoolman_runtime(*, enabled: bool, config: dict | None = None):
-    """Patch the two runtime-config reads `_spoolman_config` makes.
-
-    Both, always: `spoolman_enabled` gates the lookup and `spoolman_config` supplies
-    it, so patching one and leaving the other reading the real database is how a
-    test passes for the wrong reason.
-    """
-    with ExitStack() as stack:
-        stack.enter_context(
-            patch.object(
-                printer_hub_module.runtime_config,
-                "spoolman_enabled",
-                return_value=enabled,
-            )
-        )
-        if config is not None:
-            stack.enter_context(
-                patch.object(
-                    printer_hub_module.runtime_config,
-                    "spoolman_config",
-                    return_value=config,
-                )
-            )
-        yield
+from tests.factories.printers import record_observation
 
 
 @contextmanager
@@ -253,6 +230,71 @@ class TestPrinterHubChaosReconnect:
 
 
 class TestPrinterHubMarkStatus:
+    def test_advances_last_seen_without_revising_an_unchanged_status(
+        self, printer: Printer, hub, db_session: Session, monkeypatch
+    ) -> None:
+        version = printer.updated_at
+        received = version + timedelta(seconds=30)
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: received)
+
+        hub._mark_status_db(printer.id, printer.status, printer.last_error)
+
+        db_session.refresh(printer)
+        assert printer.last_seen_at == received
+        assert printer.updated_at == version
+
+    @pytest.mark.parametrize(
+        ("initial_status", "initial_error", "status", "error"),
+        [
+            pytest.param(
+                PrinterStatus.READY, None, PrinterStatus.ERROR, "fault", id="status"
+            ),
+            pytest.param(
+                PrinterStatus.ERROR, "first", PrinterStatus.ERROR, "second", id="error"
+            ),
+            pytest.param(
+                PrinterStatus.READY,
+                "first",
+                PrinterStatus.READY,
+                None,
+                id="clear-error",
+            ),
+        ],
+    )
+    def test_advances_printer_version_when_status_or_error_changes(
+        self,
+        hub,
+        db_session: Session,
+        monkeypatch,
+        initial_status,
+        initial_error,
+        status,
+        error,
+    ) -> None:
+        printer = build_printer(
+            db_session, status=initial_status, last_error=initial_error
+        )
+        received = printer.updated_at + timedelta(seconds=30)
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: received)
+
+        hub._mark_status_db(printer.id, status, error)
+
+        db_session.refresh(printer)
+        assert (printer.status, printer.last_error) == (status, error)
+        assert printer.last_seen_at == received
+        assert printer.updated_at == received
+
+    def test_ignores_status_for_a_retired_printer(
+        self, hub, db_session: Session
+    ) -> None:
+        printer = build_printer(db_session, trashed=True)
+        original = (printer.updated_at, printer.last_seen_at, printer.status)
+
+        hub._mark_status_db(printer.id, PrinterStatus.ERROR, "retired")
+
+        db_session.refresh(printer)
+        assert (printer.updated_at, printer.last_seen_at, printer.status) == original
+
     def test_mark_status_updates_db(self, hub, db_session):
         p = build_printer(db_session, name="Test", moonraker_url="http://10.0.0.1:7125")
         pid = p.id
@@ -366,51 +408,30 @@ class TestPrinterHubHandleStatus:
     ) -> None:
         assert printer_hub_module._reported_float(value) is None
 
-    def test_spoolman_config_is_none_while_the_integration_is_off(
-        self, hub: PrinterHub
-    ) -> None:
-        with _spoolman_runtime(enabled=False):
-            assert hub._spoolman_config() is None
-
-    def test_spoolman_config_is_none_when_the_stored_config_is_blank(
-        self, hub: PrinterHub
-    ) -> None:
-        # Enabled but never filled in. Returning a `("", None)` pair here would have
-        # the hub build requests against an empty base URL on every poll.
-        with _spoolman_runtime(enabled=True, config={"base_url": "", "api_key": None}):
-            assert hub._spoolman_config() is None
-
-    def test_spoolman_config_returns_the_configured_endpoint(
-        self, hub: PrinterHub
-    ) -> None:
-        with _spoolman_runtime(
-            enabled=True,
-            config={"base_url": "http://spoolman", "api_key": "secret"},
-        ):
-            assert hub._spoolman_config() == ("http://spoolman", "secret")
-
     def test_attach_sends_the_current_snapshot_to_a_new_client(
-        self, hub: PrinterHub
+        self, hub: PrinterHub, db_session: Session
     ) -> None:
         websocket = MagicMock()
         websocket.send_json = AsyncMock()
-        hub.snapshots[3] = {"print_stats": {"state": "ready"}}
+        printer = build_printer(db_session)
+        record_observation(db_session, printer, {"print_stats": {"state": "ready"}})
 
-        asyncio.run(hub.attach(3, websocket.send_json))
+        asyncio.run(hub.attach(printer.id, websocket.send_json))
 
         websocket.send_json.assert_awaited_once()
 
     def test_attach_tolerates_a_client_that_is_already_gone(
-        self, hub: PrinterHub
+        self, hub: PrinterHub, db_session: Session
     ) -> None:
         # A browser that closed the tab between subscribing and the first frame.
         # Raising out of `attach` here would take down the printer's worker.
         websocket = MagicMock()
         websocket.send_json = AsyncMock(side_effect=RuntimeError("disconnected"))
-        hub.snapshots[3] = {"print_stats": {"state": "ready"}}
+        printer = build_printer(db_session)
+        record_observation(db_session, printer, {"print_stats": {"state": "ready"}})
 
-        asyncio.run(hub.attach(3, websocket.send_json))
-        asyncio.run(hub.detach(3, websocket.send_json))
+        asyncio.run(hub.attach(printer.id, websocket.send_json))
+        asyncio.run(hub.detach(printer.id, websocket.send_json))
 
 
 class TestStateMapping:
@@ -1011,7 +1032,7 @@ class TestPrinterHubSyncActiveJob:
 
         with ThreadPoolExecutor(max_workers=2) as executor:
             results = list(executor.map(reconcile, reports))
-        assert results == [None, None]
+        assert all(result is not None and result.capture is None for result in results)
 
         with get_session_factory().session() as session:
             rows = session.exec(select(PrintJob).where(PrintJob.printer_id == 1)).all()
@@ -1392,63 +1413,201 @@ class TestPrinterHubSyncActiveJob:
         hub._sync_material_state_db(printer.id, [{"slot_key": "ignored"}])
         hub._sync_material_state_db(999_999, [{"slot_key": "ignored"}])
 
-    def test_slot_enrichment_survives_an_unresolvable_spool(
-        self,
-        hub: PrinterHub,
-        printer: Printer,
+    def test_refreshes_an_equivalent_provider_observation_without_revising_the_printer(
+        self, printer: Printer, hub: PrinterHub, db_session: Session, monkeypatch
     ) -> None:
-        slots = [
-            {"slot_key": "tool0", "external_spool_id": 7},
-            {"slot_key": "tool1", "external_spool_id": 8},
-            {"slot_key": "manual"},
-        ]
-        resolved = {
-            "name": "Red PLA",
-            "filament": {
-                "id": 70,
-                "material": "PLA",
-                "color_hex": "FF0000",
-                "vendor": {"name": "Example"},
-            },
-        }
-
-        async def run() -> list[dict[str, object]]:
-            async def get_spool(spool_id: int) -> dict[str, object]:
-                if spool_id == 7:
-                    return resolved
-                raise SpoolmanError(
-                    "missing", code=SpoolmanFailure.HTTP, http_status=404
-                )
-
-            with (
-                patch.object(
-                    hub, "_spoolman_config", return_value=("http://spoolman", None)
-                ),
-                patch(
-                    "app.modules.printing.printer_hub.SpoolmanClient.get_spool",
-                    new=AsyncMock(side_effect=get_spool),
-                ),
-            ):
-                return await hub._enrich_material_slots(printer.id, slots)
-
-        enriched = asyncio.run(run())
-        assert enriched[0] == {
-            "slot_key": "tool0",
+        first = printer.updated_at + timedelta(seconds=1)
+        next_report = first + timedelta(seconds=1)
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: first)
+        slot = {
+            "slot_key": "feed",
+            "state": "loaded",
             "external_spool_id": 7,
-            "material_type": "PLA",
-            "material_brand": "Example",
-            "color_hex": "FF0000",
-            "spool_id": 7,
-            "spool_name": "Red PLA",
-            "spool_filament_id": 70,
         }
-        assert "material_type" not in enriched[1]
+        tool = {"tool_key": "tool0", "nozzle_diameter_mm": 0.6}
+        hub._sync_material_state_db(printer.id, [slot], [tool])
+        db_session.refresh(printer)
+        version = printer.updated_at
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: next_report)
 
-        with patch.object(hub, "_spoolman_config", return_value=None):
-            assert asyncio.run(hub._enrich_material_slots(printer.id, slots)) == slots
-        assert asyncio.run(
-            hub._enrich_material_slots(printer.id, [{"slot_key": "manual"}])
-        ) == [{"slot_key": "manual"}]
+        hub._sync_material_state_db(
+            printer.id,
+            [{**slot, "material_type": "PLA", "color_hex": "#AABBCC"}],
+            [tool],
+        )
+
+        db_session.refresh(printer)
+        assert printer.updated_at == version
+        [persisted_slot] = db_session.exec(select(PrinterMaterialSlot)).all()
+        [persisted_tool] = db_session.exec(select(PrinterTool)).all()
+        assert persisted_slot.observed_at == next_report
+        assert persisted_tool.observed_at == next_report
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            "slot-fact",
+            "tool-fact",
+            "slot-add",
+            "slot-remove",
+            "tool-remove",
+            "first-observation",
+        ],
+    )
+    def test_revises_the_printer_for_changed_provider_material_facts(
+        self,
+        printer: Printer,
+        hub: PrinterHub,
+        db_session: Session,
+        monkeypatch,
+        change,
+    ) -> None:
+        first = printer.updated_at + timedelta(seconds=1)
+        latest = first + timedelta(seconds=1)
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: first)
+        slot = {"slot_key": "feed", "state": "loaded", "external_spool_id": 7}
+        tool = {"tool_key": "tool0", "nozzle_diameter_mm": 0.4}
+        hub._sync_material_state_db(printer.id, [slot], [tool])
+        slots, tools = [slot], [tool]
+        if change == "slot-fact":
+            slots = [{**slot, "external_spool_id": 8}]
+        elif change == "tool-fact":
+            tools = [{**tool, "nozzle_diameter_mm": 0.6}]
+        elif change == "slot-add":
+            slots = [slot, {**slot, "slot_key": "added"}]
+        elif change == "slot-remove":
+            slots = []
+        elif change == "tool-remove":
+            tools = []
+        elif change == "first-observation":
+            [persisted_slot] = db_session.exec(select(PrinterMaterialSlot)).all()
+            persisted_slot.observed_at = None
+            db_session.commit()
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: latest)
+
+        hub._sync_material_state_db(printer.id, slots, tools)
+
+        db_session.refresh(printer)
+        assert printer.updated_at == latest
+
+    @pytest.mark.parametrize("retired", [False, True], ids=["disabled", "retired"])
+    def test_ignores_material_sync_when_printer_is_ineligible(
+        self, hub: PrinterHub, db_session: Session, retired
+    ) -> None:
+        printer = build_printer(
+            db_session, trashed=retired, provider_material_sync_enabled=retired
+        )
+        version = printer.updated_at
+
+        hub._sync_material_state_db(
+            printer.id, [{"slot_key": "unexpected"}], [{"tool_key": "unexpected"}]
+        )
+
+        db_session.refresh(printer)
+        assert printer.updated_at == version
+        assert db_session.exec(select(PrinterMaterialSlot)).all() == []
+        assert db_session.exec(select(PrinterTool)).all() == []
+
+    @pytest.mark.parametrize("legacy", [False, True])
+    def test_records_moonraker_number_without_resolving_inventory(
+        self, hub: PrinterHub, printer: Printer, db_session: Session, legacy: bool
+    ) -> None:
+        if legacy:
+            build_material_slot(
+                db_session,
+                printer,
+                source=MaterialSource.MOONRAKER_SPOOLMAN,
+                slot_key="tool0",
+                spool_id=7,
+                spool_name="B's old label",
+                spool_filament_id=70,
+                material_brand="B",
+                color_hex="#FF0000",
+            )
+        # A is the printer's inventory. B answers with a different spool at #7.
+        lookup = AsyncMock(
+            return_value={
+                "name": "B's red spool",
+                "filament": {
+                    "id": 70,
+                    "material": "PLA",
+                    "color_hex": "FF0000",
+                    "vendor": {"name": "B"},
+                },
+            }
+        )
+        with (
+            patch.object(runtime_config, "spoolman_enabled", return_value=True),
+            patch.object(
+                runtime_config,
+                "spoolman_config",
+                return_value={"base_url": "http://inventory-b"},
+            ),
+            patch("app.modules.printing.spoolman.SpoolmanClient.get_spool", new=lookup),
+        ):
+            asyncio.run(
+                hub._handle_status(
+                    printer.id,
+                    {
+                        "print_stats": {"state": "standby"},
+                        "material_slots": [
+                            {
+                                "slot_key": "tool0",
+                                "label": "Moonraker active spool",
+                                "tool_key": "tool0",
+                                "state": "loaded",
+                                "external_spool_id": 7,
+                            }
+                        ],
+                    },
+                    provider=PrinterProvider.MOONRAKER,
+                )
+            )
+
+        db_session.expire_all()
+        row = db_session.exec(select(PrinterMaterialSlot)).one()
+        assert (row.spool_name, row.spool_filament_id, row.material_type) == (None,) * 3
+        assert (row.material_brand, row.color_hex) == (None, None)
+        assert row.spool_id == 7
+        assert row.state == MaterialSlotState.UNKNOWN
+        assert row.source == MaterialSource.MOONRAKER_SPOOLMAN
+        assert (row.slot_key, row.tool_key, row.label) == (
+            "tool0",
+            "tool0",
+            "Moonraker active spool",
+        )
+        assert row.observed_at is not None
+        lookup.assert_not_called()
+
+    @pytest.mark.parametrize("reference", [None, True, 0, -7, 7.5, "7"])
+    def test_ignores_invalid_moonraker_reference(
+        self, hub: PrinterHub, printer: Printer, db_session: Session, reference: object
+    ) -> None:
+        hub._sync_material_state_db(
+            printer.id,
+            [
+                {
+                    "slot_key": "tool0",
+                    "state": "loaded",
+                    "external_spool_id": reference,
+                    "spool_id": 9,
+                }
+            ],
+        )
+
+        row = db_session.exec(select(PrinterMaterialSlot)).one()
+        assert (row.spool_id, row.state) == (None, MaterialSlotState.UNKNOWN)
+
+    def test_ignores_material_report_from_replaced_provider(
+        self, hub: PrinterHub, printer: Printer, db_session: Session
+    ) -> None:
+        hub._sync_material_state_db(
+            printer.id,
+            [{"slot_key": "ams:0:0", "state": "loaded", "material_type": "PLA"}],
+            provider=PrinterProvider.BAMBU_LAN,
+        )
+
+        assert db_session.exec(select(PrinterMaterialSlot)).all() == []
 
     def test_external_capture_failure_paths_are_persistent(
         self, printer: Printer, hub: PrinterHub, db_session
@@ -1668,3 +1827,446 @@ class TestGetHubDependency:
         tc = TestClient(test_app)
         resp = tc.get("/test")
         assert resp.json()["type"] == "PrinterHub"
+
+
+class TestWorkshopObservations:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("run_path", "sparse"), [("same", False), ("same", True), ("reused", False)]
+    )
+    async def test_observations_preserve_receipt_order(
+        self, hub, make_printer, monkeypatch, run_path, sparse
+    ):
+        printer = make_printer()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        mark_status = hub._mark_status
+
+        async def hold_first(*args, **kwargs):
+            if not entered.is_set():
+                entered.set()
+                await release.wait()
+            await mark_status(*args, **kwargs)
+
+        monkeypatch.setattr(hub, "_mark_status", hold_first)
+        initial = {
+            "print_stats": {
+                "state": "printing",
+                "filename": "old.gcode",
+                "run_id": "old",
+            },
+            "virtual_sdcard": {"progress": 0.25},
+        }
+        if not sparse:
+            initial["print_stats"]["remaining_minutes"] = 20
+        old = asyncio.create_task(hub._handle_status(printer.id, initial))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=10)
+            if run_path == "reused":
+                await hub._handle_status(
+                    printer.id,
+                    {
+                        "print_stats": {
+                            "state": "printing",
+                            "filename": "other.gcode",
+                            "run_id": "other",
+                        },
+                        "virtual_sdcard": {"progress": 0.09},
+                    },
+                )
+            newer = {
+                "print_stats": {
+                    "state": "printing",
+                    "filename": "old.gcode",
+                    "run_id": "old",
+                    "remaining_minutes": 5,
+                },
+            }
+            if sparse:
+                newer["print_stats"] = {"remaining_minutes": 5}
+            else:
+                newer["virtual_sdcard"] = {"progress": 0.75}
+            await hub._handle_status(printer.id, newer)
+            latest = hub.live_print_observations[printer.id]
+        finally:
+            release.set()
+            await old
+
+        observed = hub.live_print_observations[printer.id]
+        assert observed.progress == (0.25 if sparse else 0.75)
+        assert observed.estimated_finish_at == latest.estimated_finish_at
+        assert observed.observed_at == latest.observed_at
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("newer_confirms", [False, True])
+    async def test_observation_follows_newest_successful_reconciliation(
+        self, hub, make_printer, monkeypatch, newer_confirms
+    ):
+        printer = make_printer()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def reconcile(_printer, _state, _name, progress, _stats):
+            if progress == 0.25:
+                entered.set()
+                await release.wait()
+                return printer_hub_module._ReconciledJob(active_job_id=1, capture=None)
+            if newer_confirms:
+                return printer_hub_module._ReconciledJob(active_job_id=2, capture=None)
+            return None
+
+        monkeypatch.setattr(hub, "_sync_active_job", reconcile)
+
+        async def report(progress):
+            await hub._handle_status(
+                printer.id,
+                {
+                    "print_stats": {"state": "printing", "filename": "run.gcode"},
+                    "virtual_sdcard": {"progress": progress},
+                },
+            )
+
+        older = asyncio.create_task(report(0.25))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=10)
+            await report(0.75)
+        finally:
+            release.set()
+            await older
+
+        observed = hub.live_print_observations[printer.id]
+        assert observed.progress == 0.75
+        assert observed.job_id == (2 if newer_confirms else 1)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("removed", [False, True])
+    async def test_retired_connection_cannot_publish_reconciliation(
+        self, hub, make_printer, monkeypatch, removed
+    ):
+        printer = make_printer()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        first_connection = object()
+        hub._status_connections[printer.id] = first_connection
+
+        async def reconcile(_printer, _state, _name, progress, _stats):
+            if progress == 0.25:
+                entered.set()
+                await release.wait()
+                return printer_hub_module._ReconciledJob(active_job_id=1, capture=None)
+            return printer_hub_module._ReconciledJob(active_job_id=2, capture=None)
+
+        monkeypatch.setattr(hub, "_sync_active_job", reconcile)
+
+        async def report(progress, connection):
+            await hub._handle_status(
+                printer.id,
+                {
+                    "print_stats": {"state": "printing", "filename": "run.gcode"},
+                    "virtual_sdcard": {"progress": progress},
+                },
+                connection=connection,
+            )
+
+        old = asyncio.create_task(report(0.25, first_connection))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=10)
+            if removed:
+                await hub.remove_printer(printer.id)
+            else:
+                await hub._provider_offline(printer.id, "connection_lost")
+            assert printer.id not in hub.live_print_observations
+            current_connection = object()
+            hub._status_connections[printer.id] = current_connection
+            await report(0.75, current_connection)
+        finally:
+            release.set()
+            await old
+
+        await report(0.45, first_connection)
+        observed = hub.live_print_observations[printer.id]
+        assert observed.progress == 0.75
+        assert observed.job_id == 2
+
+
+class TestWorkshopPolling:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "provider", [PrinterProvider.PRUSALINK, PrinterProvider.OCTOPRINT]
+    )
+    async def test_poll_cycles_retain_confirmed_job(
+        self, hub, db_session, make_printer, monkeypatch, provider
+    ):
+        printer = make_printer(provider=provider)
+        artifact = build_file(
+            db_session, build_model(db_session), filename="check.gcode"
+        )
+        job = build_print_job(
+            db_session, artifact, printer=printer, state=PrintJobState.STARTED
+        )
+        stop = asyncio.Event()
+        clock = 100.0
+        monkeypatch.setattr(
+            printer_hub_module, "time", SimpleNamespace(monotonic=lambda: clock)
+        )
+        reported = {"print_stats": {"state": "printing", "filename": "check.gcode"}}
+        attribution = []
+
+        class PollClient:
+            async def query_status(self):
+                return {"result": {"status": reported}}
+
+            async def subscribe_status(self, on_status, *, stop_event):
+                nonlocal clock
+                await on_status(reported)
+                attribution.append(hub.live_print_observations[printer.id].job_id)
+                clock += 2
+                if len(attribution) == 3:
+                    stop_event.set()
+
+        hub._provider_builder = lambda _printer: PollClient()
+        await asyncio.wait_for(hub._run_printer(printer.id, stop), timeout=10)
+
+        assert attribution == [job.id] * 3
+        assert printer.id not in hub.live_print_observations
+
+    @pytest.mark.asyncio
+    async def test_polling_transport_loss_clears_observation(
+        self, hub, make_printer, monkeypatch
+    ):
+        printer = make_printer(provider=PrinterProvider.PRUSALINK)
+        stop = asyncio.Event()
+        reported = {"print_stats": {"state": "printing", "filename": "check.gcode"}}
+        cycles = 0
+
+        class PollClient:
+            async def query_status(self):
+                return {"result": {"status": reported}}
+
+            async def subscribe_status(self, on_status, *, stop_event):
+                nonlocal cycles
+                cycles += 1
+                await on_status(reported)
+                if cycles == 2:
+                    raise ConnectionError("poll connection lost")
+
+        async def stop_after_disconnect(_seconds):
+            assert printer.id not in hub.live_print_observations
+            stop.set()
+
+        hub._provider_builder = lambda _printer: PollClient()
+        monkeypatch.setattr(printer_hub_module.asyncio, "sleep", stop_after_disconnect)
+        await asyncio.wait_for(hub._run_printer(printer.id, stop), timeout=10)
+
+        assert cycles == 2
+        assert printer.id not in hub.snapshots
+
+    @pytest.mark.asyncio
+    async def test_retired_poll_cannot_confirm_into_retained_run(
+        self, hub, make_printer, monkeypatch
+    ):
+        printer = make_printer(provider=PrinterProvider.OCTOPRINT)
+        stop = asyncio.Event()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        reported = {
+            "print_stats": {
+                "state": "printing",
+                "filename": "check.gcode",
+                "run_id": "same",
+            },
+            "virtual_sdcard": {"progress": 0.3},
+        }
+        later = {**reported, "virtual_sdcard": {"progress": 0.4}}
+        cycles = 0
+        result = []
+        pending = None
+
+        async def reconcile(_printer, _state, _name, progress, _stats):
+            if progress == 0.4:
+                entered.set()
+                await release.wait()
+                return printer_hub_module._ReconciledJob(active_job_id=2, capture=None)
+            if cycles == 0:
+                return printer_hub_module._ReconciledJob(active_job_id=1, capture=None)
+            return None
+
+        class PollClient:
+            async def query_status(self):
+                return {"result": {"status": reported}}
+
+            async def subscribe_status(self, on_status, *, stop_event):
+                nonlocal cycles, pending
+                cycles += 1
+                if cycles == 1:
+                    pending = asyncio.create_task(on_status(later))
+                    await asyncio.wait_for(entered.wait(), timeout=10)
+                else:
+                    release.set()
+                    await pending
+                    result.append(hub.live_print_observations[printer.id])
+                    stop_event.set()
+
+        hub._provider_builder = lambda _printer: PollClient()
+        monkeypatch.setattr(hub, "_sync_active_job", reconcile)
+        try:
+            await asyncio.wait_for(hub._run_printer(printer.id, stop), timeout=10)
+        finally:
+            release.set()
+            if pending is not None:
+                await pending
+
+        assert result[0].job_id == 1
+        assert result[0].progress == 0.3
+
+    @pytest.mark.asyncio
+    async def test_octoprint_elapsed_rollback_excludes_the_previous_job(
+        self, hub, make_printer, monkeypatch
+    ):
+        printer = make_printer(provider=PrinterProvider.OCTOPRINT)
+        stop = asyncio.Event()
+        frames = (
+            (100.0, 650, 0.75),
+            (102.0, 4, 0.02),
+            (106.0, 8, 0.03),
+            (112.0, 14, 0.04),
+        )
+        cycle = 0
+        observed = []
+        reconciled = []
+        monkeypatch.setattr(
+            printer_hub_module,
+            "time",
+            SimpleNamespace(monotonic=lambda: frames[cycle][0]),
+        )
+
+        def reconcile(_printer, _state, _name, _progress, stats):
+            elapsed = stats["print_duration"]
+            reconciled.append(elapsed)
+            job_id = 2 if elapsed == 14 else 1
+            return printer_hub_module._ReconciledJob(active_job_id=job_id, capture=None)
+
+        monkeypatch.setattr(hub, "_sync_active_job_db", reconcile)
+
+        class PollClient:
+            async def query_status(self):
+                _, elapsed, progress = frames[cycle]
+                return {
+                    "result": {
+                        "status": {
+                            "print_stats": {
+                                "state": "printing",
+                                "filename": "same.gcode",
+                                "print_duration": elapsed,
+                            },
+                            "virtual_sdcard": {"progress": progress},
+                        }
+                    }
+                }
+
+            async def subscribe_status(self, on_status, *, stop_event):
+                nonlocal cycle
+                payload = await self.query_status()
+                await on_status(payload["result"]["status"])
+                observed.append(hub.live_print_observations[printer.id])
+                if cycle == len(frames) - 1:
+                    stop_event.set()
+                else:
+                    cycle += 1
+
+        hub._provider_builder = lambda _printer: PollClient()
+        await asyncio.wait_for(hub._run_printer(printer.id, stop), timeout=10)
+
+        assert reconciled == [650, 8, 14]
+        assert [row.progress for row in observed] == [frame[2] for frame in frames]
+        assert [row.job_id for row in observed] == [1, None, None, 2]
+
+    @pytest.mark.asyncio
+    async def test_prusalink_new_run_id_retires_prior_job_before_reconciliation(
+        self, hub, db_session, make_printer, monkeypatch
+    ):
+        printer = make_printer(provider=PrinterProvider.PRUSALINK)
+        artifact = build_file(
+            db_session, build_model(db_session), filename="same.gcode"
+        )
+        job = build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            state=PrintJobState.STARTED,
+            provider_job_id="900",
+        )
+        stop = asyncio.Event()
+        run = 900
+        observed = []
+        monkeypatch.setattr(
+            printer_hub_module,
+            "time",
+            SimpleNamespace(monotonic=lambda: 100.0 + 2 * (run - 900)),
+        )
+
+        class PollClient:
+            async def query_status(self):
+                return {
+                    "result": {
+                        "status": {
+                            "print_stats": {
+                                "state": "printing",
+                                "filename": "same.gcode",
+                                "run_id": str(run),
+                            },
+                            "virtual_sdcard": {
+                                "progress": 0.75 if run == 900 else 0.02
+                            },
+                        }
+                    }
+                }
+
+            async def subscribe_status(self, on_status, *, stop_event):
+                nonlocal run
+                payload = await self.query_status()
+                await on_status(payload["result"]["status"])
+                observed.append(hub.live_print_observations[printer.id])
+                if run == 900:
+                    run = 901
+                else:
+                    stop_event.set()
+
+        hub._provider_builder = lambda _printer: PollClient()
+        await asyncio.wait_for(hub._run_printer(printer.id, stop), timeout=10)
+
+        assert [row.progress for row in observed] == [0.75, 0.02]
+        assert [row.job_id for row in observed] == [job.id, None]
+
+
+class TestSubscriptionHandoff:
+    @pytest.mark.asyncio
+    async def test_another_hub_reacquires_a_released_subscription(
+        self, db_session, tmp_path, monkeypatch
+    ):
+        from app.core.config import ProcessRole
+
+        monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
+        monkeypatch.setitem(_overlay, "db_url", "postgresql://localhost/test")
+        monkeypatch.setitem(_overlay, "process_role", ProcessRole.API)
+        monkeypatch.setitem(_overlay, "shared_storage", True)
+        printer = build_printer(db_session)
+        entered = asyncio.Queue()
+
+        async def connected(self, printer_id, stop):
+            await entered.put(self)
+            await stop.wait()
+
+        monkeypatch.setattr(PrinterHub, "_run_printer", connected)
+        first, second = PrinterHub(), PrinterHub()
+        try:
+            await first.start_all()
+            assert await asyncio.wait_for(entered.get(), 5) is first
+            await second.start_all()
+            assert printer.id not in second.tasks
+            await first.stop_all()
+            await second.reconcile()
+            assert await asyncio.wait_for(entered.get(), 5) is second
+        finally:
+            await first.stop_all()
+            await second.stop_all()

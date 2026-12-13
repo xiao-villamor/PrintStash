@@ -1,4 +1,6 @@
 "use client";
+
+import { StartupSetting } from "@/features/workshop-home/startup-setting";
 import { CameraGrantField } from "@/features/printers/cameras";
 import {
   SETTINGS_SECTION_LABELS,
@@ -100,6 +102,7 @@ import {
   HardDrive,
   HeartPulse,
   Activity,
+  PlugZap,
   Info,
   Images,
   Copy,
@@ -152,6 +155,7 @@ import { MakerWorldConnectCard } from "@/components/makerworld-connect-card";
 import { ProviderConnectionsPanel } from "@/components/provider-connections-panel";
 import { NotificationsPanel } from "@/components/notifications-panel";
 import { SpoolmanConnectCard } from "@/components/spoolman-connect-card";
+import { SpoolmanConsumptionReview } from "@/components/spoolman-consumption-review";
 import { McpConnectionCard } from "@/components/mcp-connection-card";
 import { OidcSettingsCard } from "@/components/oidc-settings-card";
 import { AiSearchSettings } from "@/components/ai-search-settings";
@@ -175,6 +179,7 @@ import type {
   UnownedS3BackupCandidate,
 } from "@/lib/api";
 import type { ApiKeyAccess, ApiKeyOptions, StorageConnection } from "@/types";
+import { EnergyConnectionsPanel } from "@/features/printers/energy";
 import { useAuth } from "@/lib/auth-context";
 import { usePrinters, useVaultStats, useVaultConfig } from "@/lib/queries";
 import {
@@ -261,6 +266,7 @@ const SETTINGS_SECTIONS: {
   { id: "libraries", labelKey: SETTINGS_SECTION_LABELS["libraries"], icon: FolderSync },
   { id: "notifications", labelKey: SETTINGS_SECTION_LABELS["notifications"], icon: Bell },
   { id: "sso", labelKey: SETTINGS_SECTION_LABELS["sso"], icon: ShieldCheck },
+  { id: "energy", labelKey: SETTINGS_SECTION_LABELS.energy, icon: PlugZap },
   { id: "spoolman", labelKey: SETTINGS_SECTION_LABELS["spoolman"], icon: FilamentSpool },
   { id: "design", labelKey: SETTINGS_SECTION_LABELS["design"], icon: Palette },
   { id: "previews", labelKey: SETTINGS_SECTION_LABELS["previews"], icon: Images },
@@ -274,7 +280,7 @@ const SETTINGS_GROUPS: { labelKey: MessageKey; ids: SettingsSection[] }[] = [
     ids: ["overview", "access", "storage", "backup", "remote-storage", "maintenance"],
   },
   { labelKey: "Library", ids: ["imports", "libraries", "previews", "ai-search", "pricing"] },
-  { labelKey: "Integrations", ids: ["spoolman", "notifications", "sso"] },
+  { labelKey: "Integrations", ids: ["energy", "spoolman", "notifications", "sso"] },
   { labelKey: "This browser", ids: ["design", "gpu"] },
   { labelKey: "System", ids: ["work", "about"] },
 ];
@@ -293,6 +299,7 @@ const SETTINGS_SUBTITLES = {
   libraries: "settings.subtitle.libraries",
   notifications: "settings.subtitle.notifications",
   sso: "settings.subtitle.sso",
+  energy: "energy.settingsHint",
   spoolman: "settings.subtitle.spoolman",
   design: "settings.subtitle.design",
   previews: "settings.subtitle.previews",
@@ -612,8 +619,9 @@ export function SettingsPanel() {
     ...settingsComputeOptions(),
     enabled: !!user?.is_superuser && activeSection === "gpu",
   });
-  const healthRead = useQuery({ ...settingsHealthOptions(), enabled: !!user?.is_superuser });
-  const releaseRead = useQuery({ ...settingsReleaseOptions(), enabled: !!user?.is_superuser });
+  const showHealth = !!user?.is_superuser && !trashPage;
+  const healthRead = useQuery({ ...settingsHealthOptions(), enabled: showHealth });
+  const releaseRead = useQuery({ ...settingsReleaseOptions(), enabled: showHealth });
   const health =
     user?.is_superuser && !(healthRead.isError && accessDenied(healthRead.error))
       ? (healthRead.data ?? null)
@@ -625,7 +633,7 @@ export function SettingsPanel() {
   const releaseChecking = releaseRead.isFetching;
   // Vault totals refresh automatically when models change (model writes
   // invalidate queryKeys.vaultStats), so no manual refetch on this screen.
-  const stats = useVaultStats().data ?? null;
+  const stats = useVaultStats(activeSection === "overview").data ?? null;
   const [exporting, setExporting] = useState<"json" | "csv" | null>(null);
   const [archiveBusy, setArchiveBusy] = useState<"export" | "import" | null>(null);
   const apiKeysQuery = useQuery({
@@ -986,7 +994,7 @@ export function SettingsPanel() {
   }, []);
   const visibleSettingsSections = SETTINGS_SECTIONS.filter(
     (section) =>
-      !["sso", "maintenance", "work", "ai-search", "pricing"].includes(section.id) ||
+      !["sso", "maintenance", "work", "ai-search", "pricing", "energy"].includes(section.id) ||
       user?.is_superuser,
   );
 
@@ -3003,14 +3011,14 @@ export function SettingsPanel() {
                 </div>
               )}
 
-            {activeSection !== "trash" && user?.is_superuser && healthRead.isError && (
+            {showHealth && healthRead.isError && (
               <ErrorState
                 message={uiText("settings.healthLoadFailed")}
                 retryLabel={uiText("Retry health check")}
                 onRetry={() => void healthRead.refetch()}
               />
             )}
-            {activeSection !== "trash" && user?.is_superuser && releaseRead.isError && (
+            {showHealth && releaseRead.isError && (
               <ErrorState
                 message={uiText("settings.releaseLoadFailed")}
                 retryLabel={uiText("Retry update check")}
@@ -5568,8 +5576,11 @@ export function SettingsPanel() {
 
             {activeSection === "sso" && user?.is_superuser && <OidcSettingsCard />}
 
+            {activeSection === "energy" && user?.is_superuser && <EnergyConnectionsPanel />}
+
             {activeSection === "spoolman" && (
               <div className="space-y-6">
+                <SpoolmanConsumptionReview />
                 <SpoolmanConnectCard
                   canEdit={!!user?.is_superuser}
                   actionHost={spoolmanActionHost}
@@ -5606,6 +5617,7 @@ export function SettingsPanel() {
                   </div>
                 </SettingsCard>
 
+                <StartupSetting />
                 <SettingsCard
                   title={uiText("Printers and prints")}
                   description={uiText(

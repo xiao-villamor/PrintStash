@@ -62,7 +62,7 @@ import {
 } from "@/lib/printer-card-display";
 import { printerArtwork } from "@/lib/orca-printer-images";
 import { formatNumber } from "@/lib/format";
-import { PrinterProgress } from "@/components/printer-telemetry";
+import { PrinterProgress } from "@/components/printer-progress";
 import {
   ArrowUpRight,
   Camera,

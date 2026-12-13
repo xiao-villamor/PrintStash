@@ -14,7 +14,7 @@ import threading
 import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime
-from functools import wraps
+from functools import lru_cache, wraps
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -26,7 +26,7 @@ from typing import (
     TypeVar,
 )
 
-from sqlalchemy import case, exists, func, or_, update
+from sqlalchemy import BigInteger, String, bindparam, case, cast, exists, func, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
@@ -183,20 +183,17 @@ def verify_durable_artifact(
 ) -> None:
     """Verify rows and the blob from a new transaction before publishing terminal."""
     with session_factory.scoped_session() as verification_session:
-        model = verification_session.get(Model, model_id)
-        artifact = verification_session.get(File, file_id)
-        metadata = verification_session.exec(
-            select(Metadata).where(Metadata.file_id == file_id)
-        ).first()
-        if (
-            model is None
-            or artifact is None
-            or artifact.model_id != model_id
-            or metadata is None
-        ):
+        # Check the committed relationship in one snapshot. This proves
+        # persistence even if the Model has since moved to the trash.
+        publication = verification_session.exec(
+            select(File.path, File.is_external)
+            .join(Model, col(Model.id) == col(File.model_id))
+            .join(Metadata, col(Metadata.file_id) == col(File.id))
+            .where(File.id == file_id, Model.id == model_id)
+        ).one_or_none()
+        if publication is None:
             raise ArtifactDurabilityError("artifact_rows_not_durable")
-        primary_key = artifact.path
-        external = artifact.is_external
+        primary_key, external = publication
 
     if external:
         # A linked NAS Artifact is owned by its library, not the vault backend,
@@ -206,33 +203,53 @@ def verify_durable_artifact(
         raise ArtifactDurabilityError("artifact_blob_not_durable")
 
 
-def unique_model_slug(session: Session, name: str) -> str:
-    """The first free Model slug for *name*: its slug, then ``-2``, ``-3``…
+@lru_cache(maxsize=1)
+def _occupied_slug_run():
+    """Count consecutive occupied slots with an indexed lookup per candidate.
 
-    A library full of ``base.stl`` and ``body.stl`` gives thousands of Models
-    the same base slug, so the taken variants are read in one statement instead
-    of one probe per candidate. A base long enough to be cut by the column
-    limit changes its prefix with each suffix and is probed one by one.
+    The base is slot 1. Each matching row advances the search by one and the
+    first gap stops it. A prefix scan would also read unrelated names such as
+    base-plate and materialize the whole family in Python. Cache only the SQL.
     """
+    occupied = (
+        select(cast(bindparam("first_slot"), BigInteger).label("slot"))
+        .select_from(Model)
+        .where(Model.slug == bindparam("first_slug"))
+        .cte("occupied", recursive=True)
+    )
+    following = occupied.c.slot + 1
+    candidate = bindparam("prefix", type_=String) + cast(following, String)
+    occupied = occupied.union_all(
+        select(following)
+        .select_from(occupied)
+        .join(Model, col(Model.slug) == candidate)
+    )
+    return select(func.count()).select_from(occupied)
+
+
+def unique_model_slug(session: Session, name: str) -> str:
+    """Find the first free Model slug, including names reserved by trash."""
     limit = column_length(Model.slug)
     base = storage.slugify(name)
-    if len(base) + _SLUG_SUFFIX_ROOM <= limit:
-        taken = set(
-            session.exec(
-                select(Model.slug).where(
-                    or_(Model.slug == base, col(Model.slug).startswith(f"{base}-"))
-                )
-            ).all()
+    first = 1
+    while True:
+        # The prefix stays the same until another suffix digit forces a
+        # shorter base. At that boundary resume with the new bounded prefix.
+        prefix = storage.bounded_slug(base, limit - len(str(first)) - 1) + "-"
+        digits = limit - len(prefix)
+        initial = (
+            storage.bounded_slug(base, limit) if first == 1 else f"{prefix}{first}"
         )
-        return storage.ensure_unique_slug(base, taken.__contains__, max_length=limit)
-    return storage.ensure_unique_slug(
-        base,
-        lambda slug: (
-            session.exec(select(Model.id).where(Model.slug == slug)).first()
-            is not None
-        ),
-        max_length=limit,
-    )
+        count = session.exec(
+            _occupied_slug_run(),
+            params={"first_slot": first, "first_slug": initial, "prefix": prefix},
+        ).one()
+        if not count:
+            return initial
+        free = first + count
+        if len(str(free)) <= digits:
+            return f"{prefix}{free}"
+        first = 10**digits
 
 
 def checked_model_name(name: str) -> str:
@@ -240,10 +257,6 @@ def checked_model_name(name: str) -> str:
     if not fits(Model.name, name):
         raise OperationError("model_name_too_long")
     return name
-
-
-# Room for a "-<n>" suffix below which no base is shortened by the limit.
-_SLUG_SUFFIX_ROOM = 8
 
 
 def _reserve_next_version(session: Session, model_id: int) -> int:

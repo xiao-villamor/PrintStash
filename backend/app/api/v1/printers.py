@@ -27,7 +27,6 @@ from printstash_core.printers import (
     ProviderRegistry,
 )
 from printstash_core.printers.contracts import ProjectPrintClient
-from sqlalchemy import update
 from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, select
 
@@ -41,6 +40,8 @@ from app.core.logging import get_logger
 from app.core.security import (
     McpPrinterOperation,
     allow_mcp_printer_operation,
+    get_token_payload,
+    is_library_credential,
     require_auth,
     require_superuser,
     require_user,
@@ -73,8 +74,10 @@ from app.modules.printing import (
     dispatch_leases,
     feed_assignments,
     materials,
+    observations,
     printer_address,
     printer_edits,
+    production_attempts,
     production_costing,
 )
 from app.modules.printing.printer_files import (
@@ -935,7 +938,12 @@ async def send_to_printer(
     request: Request,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    authorization: dict | None = Depends(get_token_payload),
 ) -> PrintJobRead:
+    if payload.spool_selection_target is not None and is_library_credential(
+        authorization
+    ):
+        payload = payload.model_copy(update={"spool_selection_target": None})
     return await dispatch.send_to_printer(
         printer_id,
         payload,
@@ -1085,7 +1093,7 @@ async def start_printer_file(
         raise
 
     try:
-        await asyncio.to_thread(dispatch_leases.begin_start, job_id)
+        requested_at = await asyncio.to_thread(dispatch_leases.begin_start, job_id)
         if (
             native_project
             and isinstance(provider, ProjectPrintClient)
@@ -1112,13 +1120,7 @@ async def start_printer_file(
             detail=code,
         ) from exc
 
-    now = utcnow()
-    session.exec(
-        update(PrintJob)
-        .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
-        .values(state=PrintJobState.STARTED, started_at=now, updated_at=now)
-    )
-    dispatch_leases.release(session, job_id)
+    dispatch_leases.confirm_start(session, job_id, requested_at)
     session.commit()
     session.refresh(job)
 
@@ -1186,7 +1188,13 @@ async def _printer_control(
         raise HTTPException(status_code=502, detail="provider_error") from exc
     if action == "cancel":
         now = utcnow()
-        stmt = select(PrintJob).where(*active)
+        begin_write(session, immediate=True)
+        stmt = (
+            select(PrintJob)
+            .where(*active)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         if expected_job_id is not None:
             stmt = stmt.where(col(PrintJob.id) == expected_job_id)
         active_jobs = session.exec(stmt).all()
@@ -1195,6 +1203,7 @@ async def _printer_control(
             job.finished_at = now
             job.updated_at = now
             production_costing.finish_job_cost(job)
+            production_attempts.record(session, job, observed=True, end_observed=True)
             session.add(job)
         if active_jobs:
             session.commit()
@@ -1445,7 +1454,6 @@ def printer_status(
     printer_id: int,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
-    hub: PrinterHub = Depends(get_hub),
 ) -> dict:
     role = printer_rbac.require_printer_role(
         session, current_user, printer_id, PrinterRole.VIEW
@@ -1453,7 +1461,7 @@ def printer_status(
     p = get_or_404(session, Printer, printer_id, "printer_not_found")
     return {
         "printer": _to_read(p, role).model_dump(mode="json"),
-        "snapshot": hub.snapshots.get(printer_id, {}),
+        "snapshot": observations.snapshots(session, {printer_id}).get(printer_id, {}),
     }
 
 
@@ -1607,6 +1615,7 @@ def list_jobs(
             **j.model_dump(
                 exclude={
                     "artifact_capture_error_code",
+                    *(() if current_user.is_superuser else ("production_cost",)),
                     "artifact_capture_error_message",
                 }
             ),
@@ -1635,7 +1644,7 @@ def create_ws_ticket(
     )
     return {
         "ticket": ws_tickets.issue(
-            current_user.id, ws_tickets.printer_scope(printer_id)
+            session, current_user, ws_tickets.printer_scope(printer_id)
         ),
         "expires_in": ws_tickets.TTL_SECONDS,
     }
@@ -1663,7 +1672,9 @@ async def printer_ws(
     if auth_header and auth_header.lower().startswith("bearer "):
         token = auth_header.split(" ", 1)[1].strip()
     user_id = (
-        ws_tickets.consume(ticket, ws_tickets.printer_scope(printer_id))
+        await asyncio.to_thread(
+            ws_tickets.consume, ticket, ws_tickets.printer_scope(printer_id)
+        )
         if ticket
         else None
     )

@@ -6,6 +6,7 @@ import {
   BarChart3,
   ExternalLink,
   Keyboard,
+  House,
   Layers,
   LogOut,
   Settings,
@@ -53,6 +54,7 @@ export function WorkspaceMenu({
     { mode: "system", text: uiText("System") },
   ];
   const items = [
+    ...(mobile ? [{ href: "/home", text: t("workshop.home"), icon: House }] : []),
     ...(mobile || !printersInQuickAccess
       ? [
           { href: "/?favorites=true", text: uiText("Favorites"), icon: Star },

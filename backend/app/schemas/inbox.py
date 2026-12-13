@@ -347,3 +347,10 @@ class CaptureSessionCreate(BaseModel):
     capture_source: CaptureSourceDraft
     title: str | None = Field(default=None, max_length=255)
     files: list[CaptureManifestFileRead] = Field(min_length=1, max_length=64)
+
+
+class InboxAttentionRead(BaseModel):
+    id: int
+    display_title: str | None
+    state: Literal[InboxItemState.REVIEW, InboxItemState.FAILED]
+    updated_at: datetime

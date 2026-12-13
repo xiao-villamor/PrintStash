@@ -88,6 +88,9 @@ class FeedHoldReason(StrEnum):
     UNSUPPORTED = "feed_mapping_unsupported"
 
 
+DISPATCH_OUTCOME_UNKNOWN = "dispatch_outcome_unknown"
+
+
 class DispatchResolution(StrEnum):
     REBOUND = "rebound"
     PRINTED = "printed"
@@ -280,6 +283,10 @@ class JobKind(StrEnum):
     NOTIFICATIONS_RETENTION = "notifications.retention"
     PRINTING_DISPATCH = "printing.dispatch"
     PRINTING_HISTORY_SYNC = "printing.history_sync"
+    PRINTING_ENERGY_RETENTION = "printing.energy_retention"
+    PRINTING_ENERGY = "printing.energy"
+    PRINTING_SETTLE = "printing.settle"
+    PRINTING_BACKFILL = "printing.backfill"
     SEARCH_CAPTION = "search.caption"
     SEARCH_CAPTION_QUEUE = "search.caption_queue"
     SEARCH_EXPAND = "search.expand"

@@ -342,6 +342,7 @@ class TestCreateManualPrintJob:
 
 
 class TestImportPrintJobsFromPrinter:
+    @pytest.mark.parametrize("settlement_queued", [False, True], ids=["cold", "queued"])
     def test_audited_history_import_scales_by_report(
         self,
         client,
@@ -351,17 +352,24 @@ class TestImportPrintJobsFromPrinter:
         make_printer,
         monkeypatch,
         sql_statements,
+        settlement_queued,
     ):
         import httpx
         from sqlmodel import col, select
 
-        from app.db.models import AuditLog, FileRevisionStatus, PrintJob
+        from app.db.models import AuditLog, FileRevisionStatus, JobKind, PrintJob
         from app.modules.administration.audit import install_audit_listeners
+        from app.modules.work.submission import forget_queued_passes, nudge
         from tests.factories import build_file
 
         install_audit_listeners()
         counts = []
         for size in (4, 32):
+            # A queued settlement pass coalesces the next nudge. Compare
+            # like queue states, counting the full submission path in both.
+            forget_queued_passes()
+            if settlement_queued:
+                nudge(JobKind.PRINTING_SETTLE)
             model = make_model()
             printer = make_printer()
             files = [

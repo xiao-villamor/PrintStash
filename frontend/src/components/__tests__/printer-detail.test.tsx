@@ -33,7 +33,7 @@ import {
   printerAccess,
   printerCapabilities,
 } from "@/test-support/factories";
-import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
+import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
 import { queryClient } from "@/lib/query-client";
 import { writePrinterCardImagePreference } from "@/lib/printer-card-display";
 import { setEventSocketFactory, type EventSocket } from "@/lib/events";
@@ -464,6 +464,45 @@ describe("PrinterDetailPage", () => {
   });
 
   describe("printer workspace sections", () => {
+    it("gives the vault administrator an on-demand ownership check", async () => {
+      const path = "/api/v1/spoolman/printers/4/ownership";
+      const app = renderPrinter({
+        at: "/?tab=materials",
+        routes: {
+          [`GET ${path}`]: json({
+            printer_id: 4,
+            owner: "native",
+            reason: "native_active",
+            observed_at: new Date().toISOString(),
+            fresh_until: new Date(Date.now() + 30_000).toISOString(),
+            active_spool_id: 45,
+          }),
+        },
+      });
+      const check = await screen.findByRole("button", { name: "Check ownership" });
+      const ownershipReads = () =>
+        app.requestsWithMethod("GET").filter(({ url }) => url.endsWith(path));
+
+      expect(ownershipReads()).toHaveLength(0);
+      await userEvent.click(check);
+
+      await waitFor(() => expect(ownershipReads()).toHaveLength(1));
+    });
+
+    it("keeps ownership inspection out of shared printer-admin grants", async () => {
+      const app = renderPrinter({
+        at: "/?tab=materials",
+        auth: memberSession(),
+        printer: aPrinter({ id: 4, access: printerAccess({ role: "admin", can_admin: true }) }),
+      });
+
+      expect(await screen.findByRole("region", { name: "Materials & tools" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Check ownership" })).toBeNull();
+      expect(app.requestsWithMethod("GET").some(({ url }) => url.endsWith("/ownership"))).toBe(
+        false,
+      );
+    });
+
     it("opens the unified workspace from a maintenance bookmark", async () => {
       renderPrinter({
         at: "/?tab=maintenance",
@@ -2070,6 +2109,71 @@ describe("PrinterDetailPage", () => {
       });
     }
 
+    it("reuses fresh history on repeated idle reports", async () => {
+      const app = renderPrinter();
+      await pushSnapshot(READY);
+      await waitFor(() => expect(app.client.isFetching()).toBe(0));
+      const reads = () => app.requests().filter((r) => r.url.includes("/4/jobs"));
+      const initial = reads().length;
+      await pushUpdate({ print_stats: { state: "standby" } });
+      await pushSnapshot(READY);
+      expect(reads()).toHaveLength(initial);
+    });
+
+    it.each([
+      { state: "paused" },
+      { filename: "other.gcode" },
+      { print_duration: 0 },
+      { state: "printing", run_id: "next" },
+    ])("refreshes history on a print change %j", async (print_stats) => {
+      const app = renderPrinter();
+      await pushSnapshot({ print_stats: { ...PRINTING.print_stats, filename: "part.gcode" } });
+      await waitFor(() => expect(app.client.isFetching()).toBe(0));
+      const reads = () => app.requests().filter((r) => r.url.includes("/4/jobs"));
+      const initial = reads().length;
+      await pushUpdate({ print_stats });
+      await waitFor(() => expect(reads()).toHaveLength(initial + 1));
+    });
+
+    it("bounds history refreshes while printing continues", async () => {
+      const app = renderPrinter();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(100000);
+      try {
+        await pushSnapshot(PRINTING);
+        await waitFor(() => expect(app.client.isFetching()).toBe(0));
+        const reads = () => app.requests().filter((r) => r.url.includes("/4/jobs"));
+        const initial = reads().length;
+        clock.mockReturnValue(101999);
+        await pushUpdate(PRINTING);
+        expect(reads()).toHaveLength(initial);
+        clock.mockReturnValue(102000);
+        await pushUpdate(PRINTING);
+        await waitFor(() => expect(reads()).toHaveLength(initial + 1));
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it.each([
+      ["settings", "Name"],
+      ["jobs", "Search runs"],
+      ["status", "Hotend target"],
+      ["status", "G-code command"],
+      ["status", "Print speed target (%)"],
+      ["status", "PLA 200 / 60 °C"],
+    ])("leaves %s input %s untouched by temperature ticks", async (tab, name) => {
+      const app = renderPrinter({ at: "/printers/4?tab=" + tab });
+      await pushSnapshot(READY);
+      const input = await screen.findByLabelText(name);
+      await waitFor(() => expect(app.client.isFetching()).toBe(0));
+      const changes: MutationRecord[] = [];
+      const watcher = new MutationObserver((records) => changes.push(...records));
+      watcher.observe(input, { attributes: true });
+      await pushUpdate({ extruder: { temperature: 25 } });
+      watcher.disconnect();
+      expect(changes).toHaveLength(0);
+    });
+
     it("keeps the fields an update did not mention", async () => {
       // A patch carries only what changed. Replacing the snapshot with it would
       // blank the filename and the duration on every temperature tick, which
@@ -2314,55 +2418,66 @@ describe("PrinterDetailPage", () => {
       expect(job.getByText("Ready")).toBeVisible();
     });
 
-    it("shows reported Klipper feeds beside the extrusion controls", async () => {
-      renderPrinter({
-        at: "/printers/4?tab=controls",
-        routes: {
-          "GET /api/v1/printers/4/material-state": json({
-            tools: [],
-            slots: [
-              {
-                slot_key: "manual:1",
-                label: "Manual feed 1",
-                source: "manual",
-                state: "loaded",
-                material_type: "PLA",
-                stale: false,
-              },
-              {
-                slot_key: "spoolman",
-                label: "Tracked feed",
-                source: "moonraker_spoolman",
-                state: "loaded",
-                spool_name: "Blue PETG",
-                stale: true,
-              },
-              {
-                slot_key: "manual:2",
-                label: "Manual feed 2",
-                source: "manual",
-                state: "empty",
-                material_type: "ABS",
-                stale: false,
-              },
-            ],
-          }),
-        },
-      });
-      await pushSnapshot(READY);
-      const filament = within(screen.getByRole("region", { name: "Filament" }));
-      expect(await filament.findByText("PLA")).toBeVisible();
-      expect(filament.getByText("Blue PETG")).toBeVisible();
-      expect(filament.getByText(/Tracked feed.*Stale/)).toBeVisible();
-      expect(filament.getByText("empty")).toBeVisible();
-      expect(filament.queryByText("ABS")).not.toBeInTheDocument();
-      expect(filament.getByRole("button", { name: "Feed 5 mm" })).toBeDisabled();
-      expect(filament.getByRole("link", { name: "Materials & maintenance" })).toHaveAttribute(
-        "href",
-        "/printers/4?tab=materials",
-      );
-      expect(screen.queryByRole("region", { name: "Material setup" })).not.toBeInTheDocument();
-    });
+    it.each([false, true])(
+      "shows the dated Moonraker reference beside the manual feed (stale: %s)",
+      async (stale) => {
+        renderPrinter({
+          at: "/printers/4?tab=controls",
+          routes: {
+            "GET /api/v1/printers/4/material-state": json({
+              tools: [],
+              slots: [
+                {
+                  slot_key: "tool0",
+                  label: "Manual feed 1",
+                  source: "manual",
+                  state: "loaded",
+                  material_type: "PLA",
+                  stale: false,
+                },
+                {
+                  slot_key: "tool0",
+                  label: "Tracked feed",
+                  source: "moonraker_spoolman",
+                  state: "unknown",
+                  external_spool_id: 7,
+                  observed_at: "2026-01-01T04:30:00",
+                  stale,
+                },
+                {
+                  slot_key: "manual:2",
+                  label: "Manual feed 2",
+                  source: "manual",
+                  state: "empty",
+                  material_type: "ABS",
+                  stale: false,
+                },
+              ],
+            }),
+          },
+        });
+        await pushSnapshot(READY);
+        const filament = within(screen.getByRole("region", { name: "Filament" }));
+        expect(await filament.findByText("PLA")).toBeVisible();
+        const report = filament.getByText("Moonraker reported Spoolman #7 (unverified)");
+        expect(report).toBeVisible();
+        const observedAt = "2026-01-01T04:30:00.000Z";
+        expect(filament.getByText(new Date(observedAt).toLocaleString("en"))).toHaveAttribute(
+          "datetime",
+          observedAt,
+        );
+        expect(filament.getByText(/Manual feed 1.*Loaded/)).toBeVisible();
+        expect(report.parentElement?.textContent?.includes("Stale")).toBe(stale);
+        expect(filament.getByText("empty")).toBeVisible();
+        expect(filament.queryByText("ABS")).not.toBeInTheDocument();
+        expect(filament.getByRole("button", { name: "Feed 5 mm" })).toBeDisabled();
+        expect(filament.getByRole("link", { name: "Materials & maintenance" })).toHaveAttribute(
+          "href",
+          "/printers/4?tab=materials",
+        );
+        expect(screen.queryByRole("region", { name: "Material setup" })).not.toBeInTheDocument();
+      },
+    );
 
     it("keeps the Klipper feed summary read-only for viewers without reported slots", async () => {
       renderPrinter({
@@ -2751,6 +2866,21 @@ describe("PrinterDetailPage HTTP ownership", () => {
     expect(screen.queryByText("obsolete.gcode")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["Config", "config"],
+    ["Diagnostics", "diagnostics"],
+  ])("waits for the %s tab before inspecting the printer", async (label, path) => {
+    const app = renderPrinter();
+    const tab = await screen.findByRole("tab", { name: label });
+    const reads = () =>
+      app
+        .requestsWithMethod("GET")
+        .filter((r) => r.url.endsWith("/4/config") || r.url.endsWith("/4/diagnostics"));
+    expect(reads()).toHaveLength(0);
+    await userEvent.click(tab);
+    await waitFor(() => expect(reads().map((r) => r.url)).toEqual([`/api/v1/printers/4/${path}`]));
+  });
+
   it("shares printer resources between mounted views", async () => {
     const printer = aPrinter({ id: 4, name: "Voron" });
     const app = renderApp(
@@ -2775,13 +2905,11 @@ describe("PrinterDetailPage HTTP ownership", () => {
         },
       },
     );
-    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(9));
+    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(7));
     for (const path of [
       "/4/cameras",
       "/4/jobs",
       "/4/files",
-      "/4/config",
-      "/4/diagnostics",
       "/4/heater-history",
       "/4/bed-mesh",
       "/4/material-state",
@@ -2889,7 +3017,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
 
   it("refreshes printer resources after reconnect", async () => {
     const app = renderPrinter();
-    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(9));
+    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(7));
     const first = FakeSocket.latest;
     await waitFor(() => expect(first?.onopen).not.toBeNull());
     act(() => first?.onopen?.());
@@ -2900,7 +3028,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
       expect(FakeSocket.latest).not.toBe(first);
       await act(async () => FakeSocket.latest?.onopen?.());
       await act(async () => vi.advanceTimersByTimeAsync(0));
-      for (const path of ["/4/jobs", "/4/files", "/4/config", "/4/diagnostics"])
+      for (const path of ["/4/jobs", "/4/files"])
         expect(
           app.requestsWithMethod("GET").filter((call) => call.url.includes(path)),
         ).toHaveLength(2);
@@ -2991,10 +3119,10 @@ describe("PrinterDetailPage HTTP ownership", () => {
 
   it("refreshes printer resources after shared event resync", async () => {
     const app = renderPrinter();
-    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(9));
+    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(7));
     await waitFor(() => expect(eventSocket.onmessage).not.toBeNull());
     await act(async () => eventSocket.onmessage?.({ data: JSON.stringify({ type: "resync" }) }));
-    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(14));
+    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(10));
     expect(
       app.requestsWithMethod("GET").filter((call) => call.url.endsWith("/printers/4")),
     ).toHaveLength(2);

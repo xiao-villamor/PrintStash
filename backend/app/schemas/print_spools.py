@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.modules.printing.print_spools import (
@@ -11,6 +13,10 @@ from app.modules.printing.print_spools import (
     SpoolSnapshot,
     plan_from_legacy,
 )
+
+type SpoolSelectionTarget = Annotated[
+    str, Field(pattern=r"^spoolman-target-e[0-9a-f]{32}-v[1-9][0-9]{0,18}$")
+]
 
 
 class PlannedSpoolWrite(BaseModel):
@@ -36,6 +42,7 @@ class SpoolPlanRequest(BaseModel):
     spool_id: int | None = None
     spool_name: str | None = Field(default=None, max_length=256)
     spool_filament_id: int | None = None
+    spool_selection_target: SpoolSelectionTarget | None = None
     spool_plan: list[PlannedSpoolWrite] | None = Field(
         default=None, max_length=MAX_SPOOLS
     )
@@ -79,10 +86,16 @@ class ReportedSpoolRead(BaseModel):
 class PrintJobSpoolsRead(BaseModel):
     planned: list[PlannedSpoolRead]
     reported: list[ReportedSpoolRead]
+    selection_target: SpoolSelectionTarget | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @classmethod
-    def of(cls, spools: AttemptSpools) -> "PrintJobSpoolsRead":
+    def of(
+        cls, spools: AttemptSpools, *, selection_target: str | None = None
+    ) -> "PrintJobSpoolsRead":
         return cls(
+            selection_target=selection_target,
             planned=[
                 PlannedSpoolRead(
                     tool_index=entry.tool_index,

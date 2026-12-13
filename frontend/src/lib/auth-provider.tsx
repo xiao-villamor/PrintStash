@@ -11,13 +11,14 @@ import {
   type StoredUser,
 } from "@/lib/auth-store";
 import { login as apiLogin, logout as apiLogout, getMe } from "@/lib/api";
-import { AuthContext, type AuthApi } from "@/lib/auth-context";
+import { AuthContext, type AuthApi, type ExternalSessionCheck } from "@/lib/auth-context";
 import {
   getSessionVersion,
   requireSessionVersion,
   withSessionRequest,
   type SessionRequest,
 } from "@/lib/session-transport";
+import { recordLogoutIntent } from "@/features/auth/return-destination";
 import { markStartup } from "@/lib/startup-timing";
 
 const SERVER_AUTH_API: AuthApi = { login: apiLogin, logout: apiLogout, getMe };
@@ -43,11 +44,15 @@ export function AuthProvider({
 }) {
   const version = useSyncExternalStore(onAuthChange, getSessionVersion, getSessionVersion);
   const [user, setUser] = useState<StoredUser | null>(null);
+  const [verifiedVersion, setVerifiedVersion] = useState<number | null>(null);
+  const [externalSessionCheck, setExternalSessionCheck] = useState<ExternalSessionCheck>();
+  const [observedVersion, setObservedVersion] = useState(getSessionVersion);
   // Only a stored login has a session worth confirming with `getMe`; with no
   // stored login there is nothing to await, so the provider is ready at once.
   const [loading, setLoading] = useState(isLoggedIn);
 
   const epoch = useRef(0);
+  const identityProbe = useRef<AbortController | null>(null);
   const active = useRef(new Set<AbortController>());
   const run = useCallback(
     async <T,>(operation: (request: SessionRequest) => Promise<T>, signal?: AbortSignal) => {
@@ -73,50 +78,82 @@ export function AuthProvider({
       for (const controller of active.current)
         controller.abort(new DOMException("auth_provider_disposed", "AbortError"));
     };
-    let alive = true;
-    let checking = true;
-    const off = onAuthChange(() => {
-      checking = false;
-      setLoading(false);
-      setUser(getUser());
-    });
+    function verifyStoredSession(hint: StoredUser, external = false) {
+      const current = new AbortController();
+      identityProbe.current = current;
+      const checkingVersion = getSessionVersion();
+      const isCurrent = () =>
+        identityProbe.current === current &&
+        !current.signal.aborted &&
+        getSessionVersion() === checkingVersion;
+      if (external) {
+        setUser(null);
+        setLoading(true);
+        setExternalSessionCheck({ phase: "checking" });
+      }
+      void run((request) => api.getMe({ signal: request.signal }), current.signal)
+        .then((u) => {
+          if (!isCurrent()) return;
+          const stored: StoredUser = {
+            id: u.id,
+            username: u.username,
+            email: u.email,
+            is_superuser: u.is_superuser,
+          };
+          // An authoritative correction may publish a local identity event.
+          // Finish ownership of this probe before publishing that event.
+          identityProbe.current = null;
+          storeLogin("", stored, { silent: true });
+          markStartup("session-validated");
+          setUser(stored);
+          setObservedVersion(getSessionVersion());
+          setVerifiedVersion(getSessionVersion());
+          if (external) setExternalSessionCheck(undefined);
+          setLoading(false);
+        })
+        .catch((error: Error) => {
+          if (!isCurrent()) return;
+          if (external && isTransientAuthFailure(error)) {
+            // The failed probe owns this retry until another attempt or a
+            // session event replaces it. Storage never supplies private identity.
+            setExternalSessionCheck({
+              phase: "unavailable",
+              retry: () => {
+                if (isCurrent()) verifyStoredSession(hint, true);
+              },
+            });
+            setLoading(false);
+            return;
+          }
+          identityProbe.current = null;
+          if (isTransientAuthFailure(error)) {
+            setUser(hint);
+            setLoading(false);
+            return;
+          }
+          clearLogin();
+        });
+    }
 
-    if (!isLoggedIn())
-      return () => {
-        off();
-        dispose();
-      };
-
-    run((request) => api.getMe({ signal: request.signal }))
-      .then((u) => {
-        if (!alive || !checking) return;
-        const stored: StoredUser = {
-          id: u.id,
-          username: u.username,
-          email: u.email,
-          is_superuser: u.is_superuser,
-        };
-        checking = false;
-        storeLogin("", stored, { silent: true });
-        markStartup("session-validated");
+    const off = onAuthChange((source) => {
+      identityProbe.current?.abort();
+      identityProbe.current = null;
+      const stored = getUser();
+      setObservedVersion(getSessionVersion());
+      setVerifiedVersion(null);
+      if (source === "storage" && stored) verifyStoredSession(stored, true);
+      else {
+        setExternalSessionCheck(undefined);
+        setLoading(false);
         setUser(stored);
-      })
-      .catch((error: Error) => {
-        if (!alive || !checking) return;
-        if (isTransientAuthFailure(error)) {
-          // The server is unwell, not the session: stay signed in on the stored user.
-          checking = false;
-          setUser(getUser());
-          return;
-        }
-        clearLogin();
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
+      }
+    });
+    const initial = getUser();
+    if (initial) verifyStoredSession(initial);
 
     return () => {
-      alive = false;
+      identityProbe.current?.abort();
+      identityProbe.current = null;
       off();
       dispose();
     };
@@ -158,6 +195,8 @@ export function AuthProvider({
         // This verified publication intentionally starts the next session incarnation.
         storeLogin(token.access_token, stored);
         setUser(stored);
+        setObservedVersion(getSessionVersion());
+        setVerifiedVersion(getSessionVersion());
       } catch (error) {
         if (
           version === getSessionVersion() &&
@@ -173,6 +212,7 @@ export function AuthProvider({
   );
 
   const logout = useCallback(async () => {
+    recordLogoutIntent();
     clearLogin();
     setUser(null);
     await run((request) => api.logout({ signal: request.signal }));
@@ -194,8 +234,14 @@ export function AuthProvider({
           email: me.email,
           is_superuser: me.is_superuser,
         };
+        identityProbe.current?.abort();
+        identityProbe.current = null;
+        setExternalSessionCheck(undefined);
         storeLogin("", stored, { silent: true });
+        setLoading(false);
         setUser(stored);
+        setObservedVersion(getSessionVersion());
+        setVerifiedVersion(getSessionVersion());
       } catch (error) {
         if (
           version === getSessionVersion() &&
@@ -216,7 +262,15 @@ export function AuthProvider({
   return (
     <AuthContext.Provider
       key={boundary === "private" ? `private:${version}` : "entry"}
-      value={{ user, loading, login, logout, refresh }}
+      value={{
+        user: observedVersion === version ? user : null,
+        loading: observedVersion !== version || loading,
+        verified: verifiedVersion === version,
+        externalSessionCheck: observedVersion === version ? externalSessionCheck : undefined,
+        login,
+        logout,
+        refresh,
+      }}
     >
       {children}
     </AuthContext.Provider>

@@ -25,9 +25,16 @@ POST_V2_IGNORED_FIELDS = {
 
 # Columns added after the released v6 contract that no library listing reads.
 # v6's UPDATE triggers compare an explicit column list, so these never advance
-# the browse revision. A feed hold is read only by the fleet queue, which has
-# its own refresh.
-POST_V6_TELEMETRY_FIELDS = {"print_jobs": {"hold_reason"}}
+# the browse revision. Feed holds and spool selection provenance belong to
+# fleet and printing. The command timestamps record dispatch evidence.
+POST_V6_TELEMETRY_FIELDS = {
+    "print_jobs": {
+        "hold_reason",
+        "spool_selection_target",
+        "start_confirmed_at",
+        "start_requested_at",
+    }
+}
 
 
 class TestBrowseColumns:

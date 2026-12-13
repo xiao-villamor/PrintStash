@@ -44,8 +44,6 @@ def migration_database(tmp_path):
         with Session(engine) as session:
             yield session
     finally:
-        for run_id in list(vault_migration._retentions):
-            vault_migration._release(run_id)
         end_restore_maintenance()
         override_session_factory(previous)
         engine.dispose()

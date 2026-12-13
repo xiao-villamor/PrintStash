@@ -261,6 +261,7 @@ describe("BottomNavBar", () => {
           .getAllByRole("menuitem")
           .map((item) => item.getAttribute("aria-label") ?? item.textContent),
       ).toEqual([
+        "Home",
         "Favorites",
         "Profiles",
         "Similar models",

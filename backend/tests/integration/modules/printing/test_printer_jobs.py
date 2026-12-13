@@ -559,7 +559,7 @@ class TestDrainDispatchQueue:
     ) -> None:
         queue = [41, 42, None]
 
-        async def fake_dispatch_next(_provider_builder) -> int | None:
+        async def fake_dispatch_next(_provider_builder, *, deadline=None) -> int | None:
             return queue.pop(0)
 
         monkeypatch.setattr(printer_jobs, "dispatch_next", fake_dispatch_next)
@@ -580,7 +580,9 @@ class TestDrainDispatchQueue:
         # not spin inside this one.
         calls: list[int] = []
 
-        async def failing_dispatch_next(_provider_builder) -> int | None:
+        async def failing_dispatch_next(
+            _provider_builder, *, deadline=None
+        ) -> int | None:
             calls.append(1)
             raise RuntimeError("simulated tick failure")
 
@@ -599,7 +601,7 @@ class TestDrainDispatchQueue:
     def test_a_successful_claim_clears_the_last_error(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        async def nothing_queued(_provider_builder) -> int | None:
+        async def nothing_queued(_provider_builder, *, deadline=None) -> int | None:
             return None
 
         monkeypatch.setattr(printer_jobs, "dispatch_next", nothing_queued)
@@ -618,7 +620,7 @@ class TestDrainDispatchQueue:
     ) -> None:
         # A slice returns so the lane can run other Jobs; a queue that never
         # empties is continued by the next slice, not by this one.
-        async def always_one(_provider_builder) -> int | None:
+        async def always_one(_provider_builder, *, deadline=None) -> int | None:
             await asyncio.sleep(0.01)
             return 7
 

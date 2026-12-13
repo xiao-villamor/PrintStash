@@ -10,10 +10,18 @@ import {
   aPrinter,
   aPrintJob,
   aRevision,
+  aSpool,
+  aSpoolmanStatus,
   printerAccess,
   printerCapabilities,
 } from "@/test-support/factories";
-import { json, memberSession, renderApp, type RouteTable } from "@/test-support/render";
+import {
+  adminSession,
+  json,
+  memberSession,
+  renderApp,
+  type RouteTable,
+} from "@/test-support/render";
 import { clearLogin } from "@/lib/auth-store";
 import { queryKeys } from "@/lib/query-client";
 import type { CompatibilityRead, PrinterRead } from "@/types";
@@ -48,7 +56,7 @@ function setup(
         fixedPrinterId={fixedPrinterId}
       />,
       {
-        auth: member ? memberSession() : undefined,
+        auth: member ? memberSession() : adminSession({ verified: true }),
         routes: {
           "GET /api/v1/models/page": json({
             items: [aModelListItem({ id: 1, name: "Bracket" })],
@@ -82,6 +90,21 @@ describe("Fleet Add to queue", () => {
     expect(screen.getByRole("complementary", { name: "Dispatch details" })).toHaveTextContent(
       "Rush",
     );
+  });
+
+  it("keeps automatic routing free of printer observation reads", async () => {
+    const app = setup();
+    await userEvent.click(screen.getByRole("radio", { name: "Least busy" }));
+    await selectRevision();
+
+    expect(
+      screen.queryByRole("button", { name: "Recorded printer slots" }),
+    ).not.toBeInTheDocument();
+    expect(
+      app
+        .requestsWithMethod("GET")
+        .filter(({ url }) => /\/material-state$|\/fleet\/queue\/[^/]+\/spools$/.test(url)),
+    ).toEqual([]);
   });
 
   it("requires an explicit plate for a newly selected sliced Revision", async () => {
@@ -228,6 +251,135 @@ describe("Fleet Add to queue", () => {
     ).toHaveLength(1);
   });
 
+  it("closes after a verified receipt without rereading the preview", async () => {
+    const receipt = Promise.withResolvers<Response>();
+    const spool = aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` });
+    const app = setup({
+      "GET /api/v1/spoolman": json(aSpoolmanStatus()),
+      "GET /api/v1/spoolman/spools": json([spool]),
+      "POST /api/v1/spoolman/reservations/preview": json({
+        state: "no_plan",
+        observation: { state: "not_required" },
+      }),
+      "POST /api/v1/fleet/queue": () => receipt.promise,
+    });
+    const queueWrites = () =>
+      app.requestsWithMethod("POST").filter(({ url }) => url.endsWith("/fleet/queue"));
+    const previews = () =>
+      app.requestsWithMethod("POST").filter(({ url }) => url.endsWith("/reservations/preview"));
+
+    await selectRevision();
+    await userEvent.click(await screen.findByRole("button", { name: "Spool" }));
+    await userEvent.click(await screen.findByRole("option", { name: /PLA Red/ }));
+    await waitFor(() => expect(previews()).toHaveLength(1));
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    await waitFor(() => expect(queueWrites()).toHaveLength(1));
+
+    // The parent receives the close request while its controlled dialog is still mounted.
+    await act(async () => receipt.resolve(json(aPrintJob({ id: 9, file_id: 7, printer_id: 8 }))));
+    expect(app.onClose).toHaveBeenCalledOnce();
+    expect(previews()).toHaveLength(1);
+  });
+
+  it("keeps the safe policy warning for a known mismatch", async () => {
+    const app = setup({ "POST /api/v1/fleet/compatibility": json(report("mismatch")) });
+    await selectRevision();
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("does not match");
+    expect(
+      app.requestsWithMethod("POST").filter(({ url }) => url.endsWith("/fleet/queue")),
+    ).toEqual([]);
+  });
+
+  it("enqueues the verified plan after mismatch review", async () => {
+    const confirmation = "a".repeat(64);
+    const spool = aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` });
+    const assessment = report("mismatch");
+    const app = setup({
+      "GET /api/v1/spoolman": json(aSpoolmanStatus()),
+      "GET /api/v1/spoolman/spools": json([spool]),
+      "POST /api/v1/fleet/compatibility": json({
+        ...assessment,
+        printers: [
+          {
+            ...assessment.printers[0],
+            reasons: ["nozzle_diameter_mismatch"],
+            compatibility_confirmation: confirmation,
+          },
+        ],
+      }),
+    });
+    const queueWrites = () =>
+      app.requestsWithMethod("POST").filter(({ url }) => url.endsWith("/fleet/queue"));
+    await selectRevision();
+    await userEvent.click(await screen.findByRole("button", { name: "Spool" }));
+    await userEvent.click(await screen.findByRole("option", { name: /PLA Red/ }));
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Allow material or nozzle mismatch" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    const review = await screen.findByRole("dialog", {
+      name: "Print with a known material mismatch?",
+    });
+    expect(review).toHaveTextContent("Workshop");
+    expect(queueWrites()).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "Print anyway" }));
+    await waitFor(() => expect(queueWrites()).toHaveLength(1));
+    expect(JSON.parse(queueWrites()[0].body ?? "{}")).toMatchObject({
+      file_id: 7,
+      printer_id: 8,
+      spool_selection_target: spool.selection_target,
+      compatibility_policy: "allow_mismatch",
+      compatibility_confirmation: confirmation,
+    });
+  });
+
+  it("holds the Fleet enqueue when picker stock fails during compatibility", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const spool = aSpool();
+    let checks = 0;
+    let available = true;
+    const app = setup({
+      "GET /api/v1/spoolman": json(aSpoolmanStatus()),
+      "GET /api/v1/spoolman/spools": () => (available ? json([spool]) : json({}, 503)),
+      "POST /api/v1/fleet/compatibility": () => (++checks === 2 ? pending.promise : json(report())),
+    });
+    await selectRevision();
+    await userEvent.click(await screen.findByRole("button", { name: /^Spool$/ }));
+    await userEvent.click(await screen.findByRole("option", { name: /PLA Red/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    await waitFor(() => expect(checks).toBe(2));
+    available = false;
+    await act(async () => app.client.refetchQueries({ queryKey: queryKeys.spools }));
+    await act(async () => pending.resolve(json(report())));
+
+    expect(
+      app.requestsWithMethod("POST").filter((request) => request.url.endsWith("/fleet/queue")),
+    ).toEqual([]);
+    expect(screen.getByRole("dialog", { name: "Add to queue" })).toBeVisible();
+
+    available = true;
+    const retry = screen.getByRole("button", { name: "Retry" });
+    await waitFor(() => expect(retry).toBeEnabled());
+    await userEvent.click(retry);
+    const save = screen.getByRole("button", { name: "Add to queue" });
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(screen.queryByText(/The selected spools need to be checked again/)).toBeNull();
+    await userEvent.click(save);
+    await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
+    const queued = app
+      .requestsWithMethod("POST")
+      .find((request) => request.url.endsWith("/fleet/queue"));
+    expect(JSON.parse(queued?.body ?? "{}").spool_plan).toEqual([
+      {
+        tool_index: null,
+        spool_id: spool.id,
+        spool_name: "PLA Red",
+        spool_filament_id: spool.filament_id,
+      },
+    ]);
+  });
+
   it("creates the selected real revision without requiring upload capability", async () => {
     const app = setup({}, [
       aPrinter({ ...printer, capabilities: printerCapabilities({ can_upload: false }) }),
@@ -274,9 +426,7 @@ describe("Fleet Add to queue", () => {
     const app = setup({ "POST /api/v1/fleet/compatibility": json({ ...report(), printers: [] }) });
     await selectRevision();
     await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This request could not be completed. Try again.",
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Compatibility check failed");
     expect(
       app.requestsWithMethod("POST").filter((request) => request.url.endsWith("/fleet/queue")),
     ).toHaveLength(0);

@@ -7,6 +7,7 @@ import json
 import zipfile
 
 import pytest
+import pytest_asyncio
 
 from app.db.models import FileType, PrinterProvider, PrinterStatus
 from app.modules.derivatives.producers import derive_gcode
@@ -292,3 +293,219 @@ class TestBambuFeedAssignment:
         assert resolution.status_code == 200, resolution.text
         assert resolution.json()["retryable"] is True
         assert await dispatch_next(lambda _: provider) == queued.json()["id"]
+
+
+@pytest_asyncio.fixture
+async def managed_bambu_mapping(api, superuser_headers, e2e_db, monkeypatch, request):
+    import httpx
+
+    from app.modules.administration import runtime_config
+    from app.modules.printing import spoolman, spoolman_editing
+    from tests.factories.stock_reservations import build_sliced_demand
+
+    shared = getattr(request, "param", False)
+    artifact = build_file(
+        e2e_db,
+        build_model(e2e_db),
+        filename="managed.gcode.3mf",
+        file_type=FileType.GCODE,
+    )
+    get_backend().write_bytes(build_sliced_project(), artifact.path)
+    plate = build_sliced_demand(e2e_db, artifact, 2, {0: 30, 1: 30})
+    plate.project_filament_count = 2
+    e2e_db.add(plate)
+    printer = build_printer(
+        e2e_db,
+        provider=PrinterProvider.BAMBU_LAN,
+        bambu_serial="01P00A000000000",
+        provider_material_sync_enabled=True,
+    )
+    factory, wires = make_mqtt_factory(
+        PrintSim(total_mm=1000, total_seconds=10, print_seconds=1),
+        pushall_report={
+            "print": {
+                "command": "push_status",
+                "msg": 0,
+                "gcode_state": "IDLE",
+                "ams": {
+                    "ams": [
+                        {
+                            "id": "0",
+                            "info": "1",
+                            "tray": [
+                                {
+                                    "id": str(index),
+                                    "tray_type": "PLA",
+                                    "tray_color": "FF0000FF",
+                                }
+                                for index in range(2)
+                            ],
+                        }
+                    ]
+                },
+            }
+        },
+    )
+    provider = BambuLanProvider(
+        host="127.0.0.1",
+        serial=printer.bambu_serial,
+        access_code="12345678",
+        mqtt_client_factory=factory,
+    )
+    ftp = FakeFtpTls()
+    monkeypatch.setattr(provider, "_ftps_client", lambda: ftp)
+    status = await provider.query_status()
+    await PrinterHub()._handle_status(printer.id, status["result"]["status"])
+
+    runtime_config.set_spoolman_config(e2e_db, base_url="http://ams-stock.invalid")
+    runtime_config.set_spoolman_enabled(e2e_db, True)
+    edit, config = spoolman_editing.read(e2e_db)
+
+    def stock_response(request):
+        assert request.url.host == "ams-stock.invalid"
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "id": index,
+                    "remaining_weight": 60 if shared else 40,
+                    "filament": {"id": 8, "material": "PLA", "color_hex": "FF0000"},
+                }
+                for index in (1, 2)
+            ],
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(stock_response)
+    ) as stock:
+        monkeypatch.setattr(spoolman, "get_http_client", lambda: stock)
+        response = await api.post(
+            "/api/v1/fleet/queue",
+            headers=superuser_headers,
+            json={
+                "printer_id": printer.id,
+                "file_id": artifact.id,
+                "plate_index": 2,
+                "spool_selection_target": spoolman_editing.inventory_target(
+                    edit, config
+                ),
+                "spool_plan": [
+                    {"tool_index": tool, "spool_id": 1 if shared else tool + 1}
+                    for tool in range(2)
+                ],
+                "feed_assignment": [
+                    {
+                        "filament_index": tool,
+                        "slot_key": "ams:0:0" if shared else f"ams:0:{tool}",
+                        "expected_material": "PLA",
+                        "expected_color": "#FF0000",
+                    }
+                    for tool in range(2)
+                ],
+            },
+        )
+        assert response.status_code == 201, response.text
+        yield response.json()["id"], printer.id, provider, ftp, wires
+
+
+class TestManagedBambuFeedMapping:
+    @pytest.mark.asyncio
+    async def test_withholds_claim_for_contradictory_plan(
+        self, e2e_db, managed_bambu_mapping
+    ):
+        from sqlmodel import select
+
+        from app.db.models import (
+            PrinterDispatchLease,
+            PrintJobFeedAssignment,
+            SpoolReservationAttempt,
+            SpoolReservationPlan,
+            StockReason,
+        )
+
+        job_id, printer_id, provider, ftp, _ = managed_bambu_mapping
+        feed = e2e_db.get_one(PrintJobFeedAssignment, (job_id, 1))
+        feed.slot_key = "ams:0:0"
+        e2e_db.commit()
+
+        await dispatch_next(lambda _: provider)
+
+        e2e_db.expire_all()
+        assert e2e_db.get_one(SpoolReservationPlan, job_id).hold_reason == (
+            StockReason.SELECTION_CHANGED
+        )
+        assert not ftp.files
+        assert e2e_db.get(PrinterDispatchLease, printer_id) is None
+        assert e2e_db.exec(select(SpoolReservationAttempt)).first() is None
+
+    @pytest.mark.parametrize("conflict", [False, True])
+    @pytest.mark.asyncio
+    async def test_refuses_stale_mapping_at_publish(
+        self, e2e_db, managed_bambu_mapping, monkeypatch, conflict
+    ):
+        from sqlmodel import Session, select
+
+        from app.db.models import (
+            PrinterDispatchLease,
+            PrintJob,
+            PrintJobFeedAssignment,
+            PrintJobState,
+            SpoolReservationAttempt,
+            SpoolReservationPlan,
+            StockReason,
+        )
+
+        job_id, printer_id, provider, _, wires = managed_bambu_mapping
+        upload = provider.upload
+        engine = e2e_db.get_bind()
+
+        async def change_feeds_after_upload(*args, **kwargs):
+            await upload(*args, **kwargs)
+            with Session(engine) as control:
+                first = control.get_one(PrintJobFeedAssignment, (job_id, 0))
+                second = control.get_one(PrintJobFeedAssignment, (job_id, 1))
+                if not conflict:
+                    first.slot_key = "ams:0:1"
+                second.slot_key = "ams:0:0"
+                control.commit()
+
+        monkeypatch.setattr(provider, "upload", change_feeds_after_upload)
+        await dispatch_next(lambda _: provider)
+
+        assert not [
+            body for wire in wires for body in wire.published if "print" in body
+        ]
+        e2e_db.expire_all()
+        job = e2e_db.get_one(PrintJob, job_id)
+        assert job.state == PrintJobState.QUEUED
+        assert job.start_requested_at is None
+        assert e2e_db.get_one(SpoolReservationPlan, job_id).hold_reason == (
+            StockReason.SELECTION_CHANGED
+        )
+        assert e2e_db.exec(select(SpoolReservationAttempt)).first() is None
+        assert e2e_db.get(PrinterDispatchLease, printer_id) is None
+
+    @pytest.mark.parametrize("managed_bambu_mapping", [True], indirect=True)
+    @pytest.mark.asyncio
+    async def test_freezes_combined_demand_of_a_shared_pair(
+        self, e2e_db, managed_bambu_mapping
+    ):
+        from decimal import Decimal
+
+        from sqlmodel import select
+
+        from app.db.models import SpoolReservationAttempt
+
+        job_id, _, provider, _, wires = managed_bambu_mapping
+        assert await dispatch_next(lambda _: provider) == job_id
+
+        (start,) = [
+            body["print"]
+            for wire in wires
+            for body in wire.published
+            if "print" in body
+        ]
+        assert start["ams_mapping"] == [0, 0]
+        attempt = e2e_db.exec(select(SpoolReservationAttempt)).one()
+        assert attempt.demands_g.keys() == {"1"}
+        assert Decimal(attempt.demands_g["1"]) == Decimal(60)

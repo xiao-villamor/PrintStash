@@ -515,16 +515,29 @@ def plan_sources(
     return _estimate(pool, sources, work, split=True, stl_cover=stl_cover)
 
 
-def _qualifies_streaming_cover(source: MeshSource, work: RasterWork) -> bool:
+def _cover_resident_bytes(estimate: int, incremental: int = 0) -> int:
+    # Keep a third of headroom over a half-virtual resident estimate. Base
+    # this on the uncapped weight so large jobs can still occupy the pool.
+    # Charge any extra frame workspace in full.
+    return (2 * (estimate - incremental) + 2) // 3 + incremental
+
+
+def _stl_cover_bytes(source: MeshSource, work: RasterWork, estimate: int) -> int:
     from app.core.native_settings import settings
     from app.modules.media.stl_reader import binary_stl_info
 
-    # An exact binary shape beyond the static ceiling cannot materialize the
-    # whole mesh. Keep source validation and output choice inside the worker.
     if work.width > 640 or work.height > 480:
-        return False
+        return estimate
     info = binary_stl_info(source.path)
-    return info is not None and info[0] > settings.mesh_max_render_triangles
+    # A byte bound (ASCII or malformed) cannot qualify a materialized mesh.
+    # The binary count must also agree with the original preflight.
+    if info is None or info[0] * WEBP_FACE_BYTES != estimate:
+        return estimate
+    if info[0] > settings.mesh_max_render_triangles:
+        # The streaming cover processes fixed-size facet and raster batches.
+        return MIN_WEBP_MEMORY
+    # Even counted, in-memory STL covers must retain the full startup floor.
+    return max(MIN_WEBP_MEMORY, _cover_resident_bytes(estimate))
 
 
 def _estimate(
@@ -562,30 +575,15 @@ def _estimate(
         and isinstance(work, RasterWork)
         and work.codec is RasterCodec.WEBP
         and work.frames == 1
-        and file_types in {("obj",), ("3mf",)}
     ):
-        # The mixed cover lab measured ~270 MiB for the 640 MiB floor and
-        # 1.6 GiB for the 3MF with a ceiling capped at 3 GiB. Budget two thirds
-        # of the *uncapped* virtual estimate: at least 427 MiB at startup and
-        # a third of headroom over a half-virtual resident estimate. Charge
-        # additional frame workspace in full. Inputs outside this measured
-        # profile or without a count keep their full hard allowance.
-        resident_bytes = min(
-            hard_bytes, (2 * (estimate - incremental) + 2) // 3 + incremental
-        )
-    if (
-        split
-        and stl_cover
-        and file_types == ("stl",)
-        and isinstance(work, RasterWork)
-        and work.codec is RasterCodec.WEBP
-        and work.frames == 1
-        and resident_bytes > MIN_WEBP_MEMORY
-        and _qualifies_streaming_cover(sources[0], work)
-    ):
-        # The streaming cover processes fixed-size facet and raster batches.
-        # Reserve the WebP startup floor while keeping the legacy hard ceiling.
-        resident_bytes = MIN_WEBP_MEMORY
+        if file_types in {("obj",), ("3mf",)}:
+            resident_bytes = min(
+                hard_bytes, _cover_resident_bytes(estimate, incremental)
+            )
+        elif stl_cover and file_types == ("stl",) and hard_bytes > MIN_WEBP_MEMORY:
+            resident_bytes = min(
+                hard_bytes, _stl_cover_bytes(sources[0], work, estimate)
+            )
     budget = NativeBudget(Resources(1, resident_bytes), hard_bytes)
     record_estimate(
         EstimateStats(

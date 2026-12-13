@@ -21,6 +21,7 @@ export function editHeaders(
     | "printer-profile"
     | "browser-device"
     | "notification-channel"
+    | "spoolman-consumption"
     | "storage-connection"
     | "library-source",
   id: number,

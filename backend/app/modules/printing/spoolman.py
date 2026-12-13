@@ -16,9 +16,17 @@ Reference: https://github.com/Donkie/Spoolman/blob/master/docs/openapi.json
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
 import httpx
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    StrictBool,
+    StrictStr,
+    ValidationError,
+)
 from sqlmodel import Session
 
 from app.core.http_client import get_http_client
@@ -47,6 +55,7 @@ class SpoolmanFailure(StrEnum):
     UNREACHABLE = "unreachable"
     TRANSPORT = "transport"
     HTTP = "http"
+    MALFORMED_INVENTORY = "malformed_inventory"
 
 
 class SpoolmanError(RuntimeError):
@@ -94,6 +103,44 @@ def _http_failure(resp: httpx.Response) -> SpoolmanError:
         code=SpoolmanFailure.HTTP,
         http_status=resp.status_code,
     )
+
+
+def _require_utf8(value: str) -> str:
+    value.encode("utf-8")
+    return value
+
+
+# Both IDs must fit the INTEGER columns in saved feeds and print plans.
+# Enforce the PostgreSQL range on SQLite too so every selection can be saved.
+_InventoryId = Annotated[int, Field(strict=True, gt=0, le=2**31 - 1)]
+_InventoryAmount = Annotated[float, Field(strict=True, allow_inf_nan=False)]
+_InventoryText = Annotated[StrictStr, AfterValidator(_require_utf8)]
+
+
+class _InventoryVendor(BaseModel):
+    name: _InventoryText | None = None
+
+
+class _InventoryFilament(BaseModel):
+    id: _InventoryId | None = None
+    name: _InventoryText | None = None
+    material: _InventoryText | None = None
+    color_hex: _InventoryText | None = None
+    price: _InventoryAmount | None = None
+    weight: _InventoryAmount | None = None
+    vendor: _InventoryVendor | None = None
+
+
+class _InventorySpool(BaseModel):
+    id: _InventoryId
+    name: _InventoryText | None = None
+    location: _InventoryText | None = None
+    archived: StrictBool = False
+    price: _InventoryAmount | None = None
+    initial_weight: _InventoryAmount | None = None
+    remaining_weight: _InventoryAmount | None = None
+    used_weight: _InventoryAmount | None = None
+    filament: _InventoryFilament | None = None
 
 
 class SpoolmanClient:
@@ -160,7 +207,31 @@ class SpoolmanClient:
     ) -> List[Dict[str, Any]]:
         params = {"allow_archived": "true" if include_archived else "false"}
         data = await self._request("GET", "/spool", params=params)
-        return data if isinstance(data, list) else []
+        if not isinstance(data, list):
+            raise SpoolmanError(
+                "Spoolman inventory is not an array",
+                code=SpoolmanFailure.MALFORMED_INVENTORY,
+            )
+        inventory: list[dict[str, Any]] = []
+        seen_ids: set[int] = set()
+        # A partial inventory cannot establish absence or resolve an ambiguous ID.
+        for raw in data:
+            try:
+                spool = _InventorySpool.model_validate(raw)
+            except ValidationError:
+                raise SpoolmanError(
+                    "Spoolman inventory contains an invalid row",
+                    code=SpoolmanFailure.MALFORMED_INVENTORY,
+                ) from None
+            if spool.id in seen_ids:
+                raise SpoolmanError(
+                    "Spoolman inventory contains a duplicate ID",
+                    code=SpoolmanFailure.MALFORMED_INVENTORY,
+                )
+            seen_ids.add(spool.id)
+            if include_archived or not spool.archived:
+                inventory.append(raw)
+        return inventory
 
     async def get_spool(self, spool_id: int) -> Dict[str, Any]:
         data = await self._request("GET", f"/spool/{spool_id}")
@@ -175,98 +246,12 @@ class SpoolmanClient:
         so it stays the source of truth for remaining weight.
         """
         data = await self._request(
-            "PUT", f"/spool/{spool_id}/use", json={"use_weight": used_g}
+            "PUT",
+            f"/spool/{spool_id}/use",
+            json={"use_weight": used_g},
+            follow_redirects=False,
         )
         return data if isinstance(data, dict) else {"raw": data}
-
-    # --- Double-count detection -------------------------------------------
-
-    async def active_spool(self) -> Optional[int]:
-        """Return the active spool id Moonraker's native Spoolman hook sets.
-
-        Moonraker's built-in Spoolman integration tracks the currently loaded
-        spool in Spoolman's ``extra`` settings under ``active_spool``. A non-null
-        value means Moonraker is already decrementing that spool — our own
-        write-back would double-count. Returns ``None`` when unset or unreadable.
-        """
-        try:
-            data = await self._request("GET", "/setting/active_spool")
-        except SpoolmanError:
-            return None
-        # Spoolman setting endpoints return {"value": "<json-encoded>"}.
-        raw = data.get("value") if isinstance(data, dict) else None
-        if raw in (None, "", "null"):
-            return None
-        try:
-            return int(str(raw).strip().strip('"'))
-        except TypeError, ValueError:
-            return None
-
-
-def use_spool_weight_sync(
-    base_url: str,
-    api_key: Optional[str],
-    spool_id: int,
-    used_g: float,
-    *,
-    timeout: float = DEFAULT_TIMEOUT_S,
-) -> None:
-    """Blocking variant of ``use_spool_weight`` for synchronous call sites.
-
-    The live finish-tick handler runs in a worker thread (``asyncio.to_thread``)
-    where the pooled async client isn't usable, so consumption write-back uses a
-    short-lived blocking request. Raises :class:`SpoolmanError` on failure — the
-    caller swallows it so a Spoolman outage never blocks a print.
-    """
-    headers: Dict[str, str] = {}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-        headers["X-Api-Key"] = api_key
-    url = f"{base_url.rstrip('/')}/api/v1/spool/{spool_id}/use"
-    try:
-        resp = httpx.put(
-            url, json={"use_weight": used_g}, headers=headers, timeout=timeout
-        )
-    except httpx.HTTPError as exc:
-        raise _transport_failure(exc) from exc
-    if resp.status_code < 200 or resp.status_code >= 300:
-        raise _http_failure(resp)
-
-
-def active_spool_sync(
-    base_url: str,
-    api_key: Optional[str],
-    *,
-    timeout: float = DEFAULT_TIMEOUT_S,
-) -> Optional[int]:
-    """Blocking variant of ``SpoolmanClient.active_spool`` for the finish-tick.
-
-    Returns the active spool id Moonraker's native hook tracks, or ``None`` when
-    unset/unreadable. Used by the consumption write-back to skip a decrement that
-    Moonraker is already performing. Never raises — an unreadable setting is
-    treated as "no native hook" so a Spoolman hiccup can't block the print path;
-    the caller decides what a ``None`` means.
-    """
-    headers: Dict[str, str] = {}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-        headers["X-Api-Key"] = api_key
-    url = f"{base_url.rstrip('/')}/api/v1/setting/active_spool"
-    try:
-        resp = httpx.get(url, headers=headers, timeout=timeout)
-        if resp.status_code < 200 or resp.status_code >= 300:
-            return None
-        data = resp.json()
-    except httpx.HTTPError, ValueError:
-        return None
-    # Spoolman setting endpoints return {"value": "<json-encoded>"}.
-    raw = data.get("value") if isinstance(data, dict) else None
-    if raw in (None, "", "null"):
-        return None
-    try:
-        return int(str(raw).strip().strip('"'))
-    except TypeError, ValueError:
-        return None
 
 
 def get_spoolman_client(session: Session) -> SpoolmanClient:

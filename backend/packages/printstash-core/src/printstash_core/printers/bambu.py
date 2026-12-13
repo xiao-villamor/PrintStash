@@ -1137,12 +1137,20 @@ class BambuClient:
         self._check("delete_file")
         raise NotImplementedError
 
-    async def start(self, remote_filename: str) -> dict[str, Any]:
+    async def start(
+        self, remote_filename: str, *, before_publish: Callable[[], None] | None = None
+    ) -> dict[str, Any]:
         self._check("start")
         if not all(_cache_component(part) for part in remote_filename.split("/")):
             raise ProviderError("invalid_bambu_remote_filename", code="provider_error")
         if not remote_filename.lower().endswith(_TEXT_GCODE):
             raise ProviderError("artifact_format_not_supported")
+
+        def gate(report: dict[str, Any]) -> None:
+            self._require_idle(report)
+            if before_publish is not None:
+                before_publish()
+
         return await self._send_command(
             {
                 "print": {
@@ -1151,7 +1159,7 @@ class BambuClient:
                     "param": f"/cache/{remote_filename}",
                 }
             },
-            before_start=self._require_idle,
+            before_start=gate,
         )
 
     async def start_project(
@@ -1162,6 +1170,7 @@ class BambuClient:
         *,
         feeds: ProjectFeeds | None = None,
         on_validated: Callable[[dict[str, Any]], None] | None = None,
+        before_publish: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Start the selected toolpath in an uploaded SD-card project."""
         self._check("start")
@@ -1202,6 +1211,8 @@ class BambuClient:
                 replaced.update(swaps)
                 if on_validated is not None and (replaced or rfid_start):
                     on_validated({"replaced_trays": replaced, "rfid_start": rfid_start})
+            if before_publish is not None:
+                before_publish()
 
         result = await self._send_command({"print": request}, before_start=gate)
         if replaced:

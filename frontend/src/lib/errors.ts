@@ -123,6 +123,7 @@ const ERROR_MESSAGES = {
   pricing_template_name_exists: "A pricing template with that name already exists.",
   artifact_costing_unsupported: "Production costing is available for STL and G-code files.",
   edit_conflict: "This record changed before your changes were saved.",
+  spool_selection_target_changed: "spoolman.selection.required",
 
   // Auth
   invalid_api_key_or_token: "Authentication failed. Sign in again.",
@@ -152,9 +153,11 @@ const ERROR_MESSAGES = {
   printer_not_found: "This printer no longer exists.",
   printer_offline: "The printer is offline.",
   dispatch_outcome_unknown: "Print outcome unknown. Check the printer before resolving this job.",
+  dispatch_interrupted_before_start: "The transfer expired before printing started. Try again.",
   feed_assignment_required: "Assign a feed for each filament.",
   feed_assignment_incomplete: "Assign a feed for each filament.",
   feed_slot_empty: "An assigned feed is empty.",
+  feed_spool_mapping_conflict: "fleet.reservations.feedSpoolConflict",
   feed_material_changed: "An assigned feed has a different material.",
   feed_color_changed: "An assigned feed has a different color.",
   feed_unit_missing: "An assigned AMS unit is missing.",

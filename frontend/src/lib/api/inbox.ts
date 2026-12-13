@@ -1,3 +1,4 @@
+import type { WorkshopImport } from "@/types/inbox";
 import { getJson, sendAction, sendJson } from "@/lib/api/request";
 import type {
   InboxCapturedFieldName,
@@ -111,6 +112,10 @@ export function capturePendingImport(payload: {
   tags?: string[];
 }): Promise<InboxItem> {
   return sendJson<InboxItem>("/api/v1/inbox", "POST", payload);
+}
+
+export function listInboxAttention({ signal }: { signal: AbortSignal }): Promise<WorkshopImport[]> {
+  return getJson<WorkshopImport[]>("/api/v1/inbox/attention", { signal });
 }
 
 export function listPendingImports(

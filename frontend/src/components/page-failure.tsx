@@ -123,7 +123,7 @@ export function PageFailure({
               asChild
               variant={onRetry || reload || kind === "authentication" ? "outline" : "default"}
             >
-              <a href="/">{uiText("Back to Library")}</a>
+              <a href="/?type=all">{uiText("Back to Library")}</a>
             </Button>
           </div>
         </div>

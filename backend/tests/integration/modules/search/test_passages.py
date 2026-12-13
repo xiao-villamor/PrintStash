@@ -11,7 +11,7 @@ from printstash_core.search.passages import RECIPE_VERSION, SearchSubject, Subje
 from sqlmodel import select
 
 from app.db.models import PassageVector
-from app.db.models.search import SearchPassage
+from app.db.models.search import SearchDependency, SearchPassage
 from app.modules.search.passages import PassageChanges, sync_subject
 
 
@@ -62,6 +62,68 @@ def indexed_model(
 
 
 class TestSyncSubject:
+    def test_inserts_a_subjects_new_dependencies_in_one_batch(
+        self, db_session, make_model, make_file
+    ):
+        from tests._statements import StatementLog
+
+        model = make_model("Mount")
+        files = [make_file(model) for _ in range(5)]
+        subject = SearchSubject(SubjectType.MODEL, model.id)
+
+        with StatementLog().recording() as sql:
+            sync_subject(db_session, subject)
+
+        assert (
+            sum(
+                s.sql.startswith("INSERT INTO search_dependencies")
+                for s in sql.statements
+            )
+            == 1
+        )
+        assert set(
+            db_session.exec(
+                select(SearchDependency.source_id).where(
+                    SearchDependency.source_kind == "file"
+                )
+            )
+        ) == {file.id for file in files}
+
+    def test_retains_unchanged_dependencies_when_a_source_is_replaced(
+        self, db_session, make_model, make_file
+    ):
+        model = make_model("Mount")
+        subject = SearchSubject(SubjectType.MODEL, model.id)
+        retained, removed = make_file(model), make_file(model)
+        links = select(SearchDependency.source_id, SearchDependency.id).where(
+            SearchDependency.source_kind == "file"
+        )
+        sync_subject(db_session, subject)
+        before = dict(db_session.exec(links).all())
+        db_session.delete(removed)
+        added = make_file(model)
+
+        sync_subject(db_session, subject)
+
+        after = dict(db_session.exec(links).all())
+        assert set(after) == {retained.id, added.id}
+        assert after[retained.id] == before[retained.id]
+
+    def test_inserts_a_new_passage_with_its_final_length(self, db_session, make_model):
+        from tests._statements import StatementLog
+
+        model = make_model("Rounded bracket")
+        subject = SearchSubject(SubjectType.MODEL, model.id)
+
+        with StatementLog().recording() as sql:
+            sync_subject(db_session, subject)
+
+        assert db_session.exec(select(SearchPassage.token_count)).one() > 0
+        assert not any(
+            s.sql.startswith("UPDATE search_passages ") for s in sql.statements
+        )
+        assert not any("FROM search_lexical_postings" in s.sql for s in sql.statements)
+
     def test_invalidates_vectors_when_indexed_content_changes(
         self, db_session, indexed_model
     ):

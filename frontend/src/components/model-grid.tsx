@@ -1,5 +1,6 @@
 "use client";
 
+import { rememberCollectionId } from "@/features/workshop-home/entry";
 import { LibraryStatusFilters } from "@/components/library-status-filters";
 import { CollectionHeaderTags } from "@/components/collection-header-tags";
 import "./library-header.css";
@@ -217,7 +218,12 @@ import { toast } from "@/lib/toast";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { useAuth } from "@/lib/auth-context";
 import { Link } from "@/lib/link";
-import { rememberLastCollection, readLastView, rememberLastView } from "@/lib/last-collection";
+import {
+  discardRejectedVaultCollection,
+  readVaultView,
+  rememberVaultCollection,
+  rememberVaultView,
+} from "@/lib/last-collection";
 import {
   LibraryCardFill,
   LibraryCardDetailsPlaceholder,
@@ -229,6 +235,11 @@ import { cn } from "@/lib/utils";
 
 const loadUploadModal = () =>
   import("@/components/upload-modal").then((module) => ({ default: module.UploadModal }));
+// An idle Library should not compete with its own thumbnails for the
+// Upload bundle. A real open owns error recovery through lazyImport.
+function warmUploadModal() {
+  void loadUploadModal().catch(() => undefined);
+}
 const loadModelTagsDialog = () =>
   import("@/components/model-tags-dialog").then((module) => ({ default: module.ModelTagsDialog }));
 const loadNewMultipartModelModal = () =>
@@ -443,7 +454,8 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const { savedViewsHost, setSavedViewsAvailable } = useNavigationShell();
   const searchParams = useSearchParams();
   const auth = useRequireAuth();
-  const { user, refresh: refreshAuth } = useAuth();
+  const { user, verified, refresh: refreshAuth } = useAuth();
+  const vaultUserId = verified === true ? (user?.id ?? null) : null;
   useLayoutEffect(() => {
     if (!savedViewsHost || !auth.isAuthenticated) return;
     setSavedViewsAvailable(true);
@@ -544,9 +556,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     view: readVaultPreference(LIBRARY_VIEW_KEY),
     sort: readVaultPreference("ps-vault-sort"),
   }));
-  const [initialLibrarySection] = useState<"models" | "docs">(() =>
-    readLastView() === "docs" ? "docs" : "models",
-  );
+  const [initialLibrarySection] = useState(() => readVaultView(vaultUserId));
   const libraryLocation = useMemo(() => {
     const params = new URLSearchParams(filterQuery);
     if (params.get("favorites") === "true") params.set("v", "models");
@@ -569,6 +579,17 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const selectedLookup = useCollectionDestination(selectedCollection, selectedCollectionId);
   const destinationSettled = !selectedLookup.isFetching && !selectedLookup.error;
   const destinationCollection = destinationSettled ? selectedLookup.data?.collection : undefined;
+  const lookupStatus = selectedLookup.error ? parseApiError(selectedLookup.error).status : null;
+  useEffect(() => {
+    if (vaultUserId === null) return;
+    if (selectedCollection === null) rememberVaultCollection(vaultUserId, null);
+    else if (destinationCollection) {
+      rememberVaultCollection(vaultUserId, destinationCollection.path);
+      rememberCollectionId(vaultUserId, destinationCollection.id);
+    } else if (lookupStatus === 403 || lookupStatus === 404) {
+      discardRejectedVaultCollection(vaultUserId, selectedCollection);
+    }
+  }, [destinationCollection, lookupStatus, selectedCollection, vaultUserId]);
   const selectedTags = currentFilters.tag;
   const selectedPrinterId = currentFilters.printer_id;
   const selectedPrinterPresence = currentFilters.printer_presence;
@@ -712,23 +733,10 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   }, [createCollectionRequested, searchParams, router]);
   const { open: filterDrawerOpen, closeDrawer } = useMobileFilterDrawer();
 
-  // Collection selection lives in the URL (`?c=<path>`) so it resets when the
-  // user navigates away (e.g. to Settings) and clicks "Vault" again — that link
-  // points at "/" with no param. Deriving it straight from the param (instead of
-  // mirroring into state) means a folder switch just re-keys the model query;
-  // `keepPreviousData` holds the old cards on screen until the new page lands, so
-  // there's no manual clearing or loading flash.
+  // The Library shell restores this tab together with its verified collection.
   useEffect(() => {
-    // Remember the folder we're in so the logo / post-delete nav can return
-    // here instead of resetting to the root once the `?c=` param is dropped.
-    rememberLastCollection(selectedCollection);
-  }, [selectedCollection]);
-
-  // Remember the active tab so the logo / Back return to it (e.g. opening a
-  // document from the Documents tab and coming back).
-  useEffect(() => {
-    rememberLastView(docView);
-  }, [docView]);
+    if (vaultUserId !== null) rememberVaultView(vaultUserId, docView);
+  }, [docView, vaultUserId]);
 
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [selectedMultipartRows, setSelectedMultipartRows] = useState<
@@ -945,6 +953,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const recent = useRecentFolders(
     destinationSettled ? selectedLookup.data : undefined,
     recentFoldersOpen,
+    vaultUserId,
   );
   const recentFolders = recent.folders;
   const selectedCollectionRow =
@@ -1089,7 +1098,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     modelQuery.data,
   ]);
   const [settledSnapshot, setSettledSnapshot] = useState(nextSnapshot);
-  const lookupStatus = selectedLookup.error ? parseApiError(selectedLookup.error).status : null;
   const unavailableCollection =
     selectedCollection !== null &&
     selectedLookup.isError &&
@@ -1232,12 +1240,38 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   // An access change or a refresh replacing the pages does.
   const continuationBlocked =
     modelQuery.refreshRequired || currentRefresh !== null || authority.authorizationChanged;
-  const libraryItems = snapshot?.items ?? [];
-  const visibleModels = libraryItems.flatMap((item) => (item.kind === "model" ? [item.value] : []));
-  const visibleMultipartModels = libraryItems.flatMap((item) =>
-    item.kind === "multipart" ? [item.value] : [],
-  );
-  const visibleCollections = snapshot?.collections ?? [];
+  // Keep the loaded order and positions with the browse result. Toggling a
+  // card or opening a menu must not rebuild them for every page loaded so far.
+  const {
+    libraryItems,
+    visibleCollections,
+    visibleModels,
+    visibleMultipartModels,
+    modelPositions,
+    shownKeys,
+  } = useMemo(() => {
+    const libraryItems = snapshot?.items ?? [];
+    const visibleCollections = snapshot?.collections ?? [];
+    const visibleModels: ModelListItem[] = [];
+    const visibleMultipartModels: MultipartModelListItem[] = [];
+    const modelPositions = new Map<number, number>();
+    for (const item of libraryItems) {
+      if (item.kind === "model") {
+        modelPositions.set(item.value.id, visibleModels.length);
+        visibleModels.push(item.value);
+      } else {
+        visibleMultipartModels.push(item.value);
+      }
+    }
+    return {
+      libraryItems,
+      visibleCollections,
+      visibleModels,
+      visibleMultipartModels,
+      modelPositions,
+      shownKeys: entryKeys(visibleCollections, libraryItems),
+    };
+  }, [snapshot]);
   const [collectionCardTarget, setCollectionCardTarget] = useState<{
     entry: LibraryEntry;
     id: number;
@@ -1442,13 +1476,12 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   // What turned up since this view was last read eases in once; everything
   // already on screen keeps its place. A different folder, filter or sort
   // starts a new reading: its results settle in together instead.
-  const shownKeys = entryKeys(visibleCollections, libraryItems);
   const displayedHref = snapshot?.entry.href ?? null;
   const [arrival, setArrival] = useState<{
     href: string | null;
     keys: ReadonlySet<string>;
     arriving: ReadonlySet<string> | null;
-  }>({ href: displayedHref, keys: new Set(shownKeys), arriving: null });
+  }>(() => ({ href: displayedHref, keys: new Set(shownKeys), arriving: null }));
   if (displayedHref !== null) {
     if (arrival.href !== displayedHref) {
       setArrival({ href: displayedHref, keys: new Set(shownKeys), arriving: null });
@@ -1683,64 +1716,72 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     [setTagTarget, setTagDialogOpen],
   );
 
-  const selectionOrder = useRef(sortedModels);
+  // Keep the gesture callback stable across toggles. Each gesture reads the
+  // order and selection from the same commit, even during a pending render.
+  const selectionInputs = useRef({
+    sortedModels,
+    modelPositions,
+    selectedIds,
+    selectedCollectionRows,
+  });
   useLayoutEffect(() => {
-    selectionOrder.current = sortedModels;
-  }, [sortedModels]);
-  const toggleSelect = useCallback(
-    (id: number, range = false) => {
-      // Capture this gesture once; React may replay the state updater.
-      const sortedModels = Array.from(
-        new Map(selectionOrder.current.map((model) => [model.id, model])).values(),
-      );
-      const clicked = sortedModels.find((model) => model.id === id);
-      const selection = clicked
-        ? modelSelection(clicked, selectedIds, selectedCollectionRows.values())
-        : ({ kind: "none" } as const);
-      if (selection.kind === "implied") {
-        lastSelectedModelId.current = id;
-        const remaining = new Map(selectedCollectionRows);
-        for (const collection of selection.collections) remaining.delete(collection.id);
-        setSelectedCollectionRows(remaining);
-        const explicit = new Set(selectedIds);
-        explicit.delete(id);
-        for (const model of sortedModels) {
-          if (
-            model.id !== id &&
-            modelSelection(model, selectedIds, selection.collections).kind === "implied" &&
-            modelSelection(model, selectedIds, remaining.values()).kind !== "implied"
-          ) {
-            explicit.add(model.id);
-            selectedModelSnapshot.current.set(model.id, model);
-          }
-        }
-        setSelectedIds(explicit);
-        return;
-      }
-      const anchor = lastSelectedModelId.current;
-      const selectingRange = range && anchor !== null;
-      const from = selectingRange ? sortedModels.findIndex((model) => model.id === anchor) : -1;
-      const to = sortedModels.findIndex((model) => model.id === id);
-      const rangeModels =
-        from >= 0 && to >= 0 ? sortedModels.slice(Math.min(from, to), Math.max(from, to) + 1) : [];
+    selectionInputs.current = { sortedModels, modelPositions, selectedIds, selectedCollectionRows };
+  }, [sortedModels, modelPositions, selectedIds, selectedCollectionRows]);
+  const toggleSelect = useCallback((id: number, range = false) => {
+    const { sortedModels, modelPositions, selectedIds, selectedCollectionRows } =
+      selectionInputs.current;
+    const to = modelPositions.get(id);
+    const clicked = to === undefined ? undefined : sortedModels[to];
+    const selection = clicked
+      ? modelSelection(clicked, selectedIds, selectedCollectionRows.values())
+      : ({ kind: "none" } as const);
+    if (selection.kind === "implied") {
       lastSelectedModelId.current = id;
-      const explicitRange = rangeModels.filter(
-        (model) =>
-          modelSelection(model, selectedIds, selectedCollectionRows.values()).kind !== "implied",
-      );
-      for (const model of explicitRange) selectedModelSnapshot.current.set(model.id, model);
-      if (clicked) selectedModelSnapshot.current.set(id, clicked);
-      setSelectedIds((prev) => {
-        const next = new Set(prev);
-        if (selectingRange && rangeModels.length > 0)
-          explicitRange.forEach((model) => next.add(model.id));
-        else if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-      });
-    },
-    [selectedIds, selectedCollectionRows],
-  );
+      const remaining = new Map(selectedCollectionRows);
+      for (const collection of selection.collections) remaining.delete(collection.id);
+      setSelectedCollectionRows(remaining);
+      const explicit = new Set(selectedIds);
+      explicit.delete(id);
+      for (const model of sortedModels) {
+        if (
+          model.id !== id &&
+          modelSelection(model, selectedIds, selection.collections).kind === "implied" &&
+          modelSelection(model, selectedIds, remaining.values()).kind !== "implied"
+        ) {
+          explicit.add(model.id);
+          selectedModelSnapshot.current.set(model.id, model);
+        }
+      }
+      setSelectedIds(explicit);
+      return;
+    }
+    const anchor = lastSelectedModelId.current;
+    const selectingRange = range && anchor !== null;
+    const from = selectingRange ? modelPositions.get(anchor) : undefined;
+    const rangeModels =
+      from !== undefined && to !== undefined
+        ? sortedModels.slice(Math.min(from, to), Math.max(from, to) + 1)
+        : [];
+    lastSelectedModelId.current = id;
+    const explicitRange =
+      selectedCollectionRows.size === 0
+        ? rangeModels
+        : rangeModels.filter(
+            (model) =>
+              modelSelection(model, selectedIds, selectedCollectionRows.values()).kind !==
+              "implied",
+          );
+    for (const model of explicitRange) selectedModelSnapshot.current.set(model.id, model);
+    if (clicked) selectedModelSnapshot.current.set(id, clicked);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (selectingRange && rangeModels.length > 0)
+        explicitRange.forEach((model) => next.add(model.id));
+      else if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
 
   const lastSelectedMultipartId = useRef<number | null>(null);
   function toggleMultipartSelect(id: number, range = false) {
@@ -2633,13 +2674,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       }),
     [],
   );
-  // Warm the dialog's code once the Library is usable, so the first Upload
-  // does not wait for its download.
-  useEffect(() => {
-    if (!browseReady || !canUploadToVault) return;
-    const id = window.setTimeout(() => void loadUploadModal(), 1500);
-    return () => window.clearTimeout(id);
-  }, [browseReady, canUploadToVault]);
   function closeUpload() {
     setUploadOpen(false);
     if (uploadRequested) {
@@ -3495,7 +3529,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           {/* Breadcrumb */}
           <LibraryBreadcrumbs>
             <CollectionBreadcrumbs items={breadcrumbs} onNavigate={handleCollectionChange}>
-              {availableRecentFolders.length > 0 && (
+              {(recent.hasFolders || recentFoldersOpen) && (
                 <DropdownMenu
                   className="ml-2 shrink-0 border-l border-border pl-2"
                   open={recentFoldersOpen}
@@ -3522,11 +3556,25 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                   <p className="px-2.5 py-1.5 font-mono text-3xs uppercase tracking-wider text-muted-foreground">
                     {uiText("Recent folders")}
                   </p>
+                  {recent.pending && (
+                    <p role="status" className="px-2.5 py-2 text-xs text-muted-foreground">
+                      {uiText("Loading…")}
+                    </p>
+                  )}
+                  {!recent.pending && recent.unavailable && (
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-2 text-xs">
+                      <span role="status">{uiText("Unavailable")}</span>
+                      {recent.canRetry && (
+                        <Button type="button" variant="ghost" size="xs" onClick={recent.retry}>
+                          {uiText("Retry")}
+                        </Button>
+                      )}
+                    </div>
+                  )}
                   {availableRecentFolders.map((folder) => (
                     <button
                       key={folder.id ?? folder.path}
                       title={folder.label}
-                      disabled={folder.unavailable}
                       role="menuitem"
                       type="button"
                       onClick={() => {
@@ -3536,10 +3584,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                       className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs transition-colors hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 truncate">
-                        {folder.label}
-                        {folder.unavailable ? ` — ${uiText("Unavailable")}` : ""}
-                      </span>
+                      <span className="min-w-0 truncate">{folder.label}</span>
                     </button>
                   ))}
                   <button
@@ -3633,6 +3678,8 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
               {!showNewCollectionCard && newCollectionButton}
               {newMultipartButton}
               <Button
+                onPointerEnter={canUploadToVault ? warmUploadModal : undefined}
+                onFocus={warmUploadModal}
                 onClick={() => {
                   setDropPreload(null);
                   setDropCollection(null);
@@ -4148,11 +4195,13 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                               }
                               selectable={selectMode}
                               selected={
-                                modelSelection(
-                                  item.value,
-                                  selectedIds,
-                                  selectedCollectionRows.values(),
-                                ).kind !== "none"
+                                selectedCollectionRows.size === 0
+                                  ? selectedIds.has(item.value.id)
+                                  : modelSelection(
+                                      item.value,
+                                      selectedIds,
+                                      selectedCollectionRows.values(),
+                                    ).kind !== "none"
                               }
                               onToggleSelect={auth.isAuthenticated ? toggleSelect : undefined}
                               draggable={canUploadToVault && !selectMode}

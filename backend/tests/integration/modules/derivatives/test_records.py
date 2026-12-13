@@ -601,6 +601,28 @@ class TestRead:
 
 
 class TestClaim:
+    def test_claim_returns_the_current_row_in_one_statement(self, db_session, mesh):
+        from tests._statements import StatementLog
+
+        kind = DerivativeKind.THUMBNAIL
+        row = records.begin(
+            db_session, mesh, kind, recipes_for(mesh)[kind], now=utcnow()
+        )
+        attempt = records.attempt(db_session, mesh, row)
+        db_session.commit()
+        # A long-lived session can still have an older version of this row.
+        assert row.attempts == 1
+        with Session(db_session.get_bind()) as other:
+            fresh = other.get(ArtifactDerivative, row.id)
+            fresh.attempts = 2
+            other.commit()
+
+        with StatementLog().recording() as sql:
+            _, claimed = records.claim_running(db_session, attempt)
+
+        assert claimed.attempts == 2
+        assert len([s for s in sql.statements if "artifact_derivatives" in s.sql]) == 1
+
     def test_rejects_a_replaced_attempt(self, db_session, mesh):
         recipe = recipes_for(mesh)[DerivativeKind.THUMBNAIL]
         first = records.begin(

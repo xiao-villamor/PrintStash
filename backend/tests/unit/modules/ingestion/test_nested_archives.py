@@ -9,6 +9,7 @@ together, and the view must be the same bytes every time it is built.
 from __future__ import annotations
 
 import hashlib
+import os
 import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -151,6 +152,55 @@ class TestOpening:
                 "parts/arm.zip/arm.stl": b"solid arm",
                 "readme.txt": b"notes",
             }
+
+    def test_resumes_each_directory_in_review_order(self, tmp_path, workspaces) -> None:
+        entries = {
+            "first.stl": b"1",
+            "kit.zip": zip_bytes(
+                {
+                    "base.stl": b"2",
+                    "arm.zip": zip_bytes({"joint.stl": b"3"}),
+                    "cap.stl": b"4",
+                }
+            ),
+            "last.stl": b"5",
+        }
+
+        with _view(tmp_path, workspaces, entries) as view:
+            assert list(_members(view).items()) == [
+                ("first.stl", b"1"),
+                ("kit.zip/base.stl", b"2"),
+                ("kit.zip/arm.zip/joint.stl", b"3"),
+                ("kit.zip/cap.stl", b"4"),
+                ("last.stl", b"5"),
+            ]
+
+    def test_sibling_archives_share_a_bounded_descriptor_budget(
+        self, tmp_path, workspaces
+    ) -> None:
+        inner = zip_bytes({"part.stl": b"solid"})
+        outer = tmp_path / "bundle.zip"
+        outer.write_bytes(zip_bytes({f"{i}.zip": inner for i in range(20)}))
+        before = len(os.listdir("/proc/self/fd"))
+        counts: list[int] = []
+
+        def sample() -> None:
+            counts.append(len(os.listdir("/proc/self/fd")) - before)
+
+        with nested_view(
+            outer, limits=_limits(layers=2), workspace=workspaces, on_chunk=sample
+        ) as view:
+            assert len(_members(view)) == 20
+            # Two active layers, a temporary output and room for staging I/O.
+            assert max(counts) <= 5
+
+    def test_rejects_an_unsafe_flat_archive_before_staging(
+        self, tmp_path, workspaces
+    ) -> None:
+        with pytest.raises(ArchivePolicyError, match="archive_unsafe_entry"):
+            with _view(tmp_path, workspaces, {"part.stl": b"ok", "../x.stl": b"x"}):
+                pytest.fail("unsafe archive accepted")
+        assert workspaces.requested == []
 
     def test_opens_mixed_formats_through_layer_three(
         self, tmp_path, workspaces

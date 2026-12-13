@@ -18,10 +18,10 @@ from printstash_core.mesh.preview_profile import PreviewAppearance, PreviewLook
 from sqlmodel import Session, select
 
 from app.api import setup_session
+from app.api.admission import RequestLimit
 from app.api.session_cookie import set_session_cookie
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.core.ratelimit import rate_limit
 from app.core.security import require_auth, require_superuser
 from app.db.models import SystemConfig, User
 from app.db.session import get_session
@@ -158,7 +158,7 @@ def get_status(
 @router.post(
     "/session",
     response_model=SetupSessionResponse,
-    dependencies=[Depends(rate_limit(30, 60))],
+    dependencies=[Depends(RequestLimit("setup.session", 30))],
 )
 def begin_setup(
     request: Request, response: Response, session: Session = Depends(get_session)
@@ -170,7 +170,7 @@ def begin_setup(
     "/preview-example",
     response_class=Response,
     responses={200: {"content": {"image/webp": {}}}},
-    dependencies=[Depends(rate_limit(40, 60))],
+    dependencies=[Depends(RequestLimit("setup.preview", 40))],
 )
 def preview_example(
     look: PreviewLook,
@@ -192,7 +192,7 @@ def preview_example(
 @router.post(
     "/check-storage",
     response_model=SetupCheckResponse,
-    dependencies=[Depends(rate_limit(20, 60))],
+    dependencies=[Depends(RequestLimit("setup.storage", 20))],
 )
 def check_storage(
     body: SetupStorageRequest, request: Request, session: Session = Depends(get_session)
@@ -237,7 +237,7 @@ def prepare_storage(
     "",
     response_model=SetupResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(rate_limit(20, 60))],
+    dependencies=[Depends(RequestLimit("setup.complete", 20))],
 )
 def complete_setup(
     body: SetupRequest,

@@ -112,6 +112,7 @@ class Postprocessor:
 
     def prepare(self, width, height, factor):
         import wgpu
+        from printstash_core.mesh.rasterizer import vignette_weights
 
         if self.size == (width, height, factor):
             return
@@ -133,12 +134,7 @@ class Postprocessor:
         )
         self.xfilters = buffer(coefficients(width, factor))
         self.yfilters = buffer(coefficients(height, factor))
-        # Same float32 expression as core; uploaded once, with no per-image CPU work.
-        x, y = np.meshgrid(
-            np.linspace(-1, 1, width, dtype=np.float32),
-            np.linspace(-1, 1, height, dtype=np.float32),
-        )
-        self.vignette = buffer(1.0 - 0.18 * np.clip(x**2 + y**2, 0, 1))
+        self.vignette = buffer(vignette_weights(width, height))
         self.uniform = buffer(
             np.asarray([width, height, height * factor, factor], dtype="<u4"),
             usage=wgpu.BufferUsage.UNIFORM,

@@ -12,12 +12,12 @@ crate-type = ["cdylib", "rlib"]
 # converter (`printstash-3mf`, whose ZIP errors the adapter classifies).
 python = ["dep:pyo3", "dep:printstash-3mf", "dep:zip"]
 # STL, topology and ZIP pilots with their C entry points; not built into the image.
-prototypes = ["dep:sha2", "dep:tempfile", "dep:zip"]
+prototypes = ["dep:tempfile", "dep:zip"]
 
 [dependencies]
 printstash-3mf = { path = "../packages/printstash-3mf", optional = true }
 pyo3 = { version = "=0.30.1", features = ["extension-module", "abi3-py311"], optional = true }
-sha2 = { version = "=0.10.9", optional = true }
+sha2 = "=0.10.9"
 tempfile = { version = "=3.27.0", optional = true }
 zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
 

@@ -257,6 +257,7 @@ export interface FeedAssignment extends FeedSelection {
 export interface PrintJobRead {
   feed_assignment?: FeedAssignment[];
   hold_reason?: string | null;
+  stock_held?: boolean;
   id: number;
   printer_id: number | null;
   file_id: number;
@@ -360,7 +361,9 @@ export interface SendToPrinter {
   spool_id?: number | null;
   spool_name?: string | null;
   spool_filament_id?: number | null;
+  spool_selection_target?: string;
   compatibility_policy?: CompatibilityPolicy;
+  compatibility_confirmation?: string;
 }
 
 export interface StartPrinterFile {
@@ -482,9 +485,11 @@ export interface QueueJobCreate {
   spool_filament_id?: number | null;
   /** Per-tool plan; sent instead of the single `spool_*` fields. */
   spool_plan?: PlannedSpoolWrite[];
+  spool_selection_target?: string;
   priority?: JobPriority;
   target_group?: string | null;
   compatibility_policy?: CompatibilityPolicy;
+  compatibility_confirmation?: string;
 }
 
 export interface QueueJobUpdate {
@@ -496,6 +501,7 @@ export interface QueueJobUpdate {
   priority?: JobPriority;
   target_group?: string | null;
   compatibility_policy?: CompatibilityPolicy;
+  compatibility_confirmation?: string;
 }
 
 export interface MaterialToolRead {
@@ -520,6 +526,8 @@ export interface MaterialSlotRead {
   material_type: string | null;
   material_brand: string | null;
   color_hex: string | null;
+  /** A Moonraker-reported reference with unverified inventory identity. */
+  external_spool_id?: number | null;
   spool_id: number | null;
   spool_name: string | null;
   spool_filament_id: number | null;
@@ -536,8 +544,13 @@ export interface PrinterMaterialStateRead {
 }
 
 export interface ManualMaterialStateUpdate {
+  mode?: "merge" | "replace";
+  removed_slot_keys?: string[];
   expected_updated_at?: string;
-  tools: Array<{ tool_key: string; label: string; nozzle_diameter_mm?: number | null }>;
+  tools: Array<
+    | { tool_key: string; label: string; nozzle_diameter_mm?: number | null }
+    | { tool_key: "tool0"; label?: never; nozzle_diameter_mm: number | null }
+  >;
   slots: Array<{
     slot_key: string;
     label: string;
@@ -549,7 +562,17 @@ export interface ManualMaterialStateUpdate {
     spool_id?: number | null;
     spool_name?: string | null;
     spool_filament_id?: number | null;
+    spool_selection_target?: string;
   }>;
+}
+
+export interface CompatibilityPrinterRead {
+  printer_id: number;
+  verdict: CompatibilityVerdict;
+  reasons: string[];
+  missing_materials: string[];
+  color_advisories: string[];
+  compatibility_confirmation?: string | null;
 }
 
 export interface CompatibilityRead {
@@ -560,13 +583,7 @@ export interface CompatibilityRead {
     color_hex: string | null;
   }>;
   nozzle_diameter_mm: number | null;
-  printers: Array<{
-    printer_id: number;
-    verdict: CompatibilityVerdict;
-    reasons: string[];
-    missing_materials: string[];
-    color_advisories: string[];
-  }>;
+  printers: CompatibilityPrinterRead[];
 }
 
 export interface BatchCreate extends QueueJobCreate {

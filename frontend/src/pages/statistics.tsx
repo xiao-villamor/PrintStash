@@ -21,6 +21,7 @@ import {
 } from "recharts";
 import { BarChart3, Settings2 } from "lucide-react";
 
+import { CostWorkspace } from "@/features/printers/cost-workspace";
 import { PrintInsights } from "@/components/print-insights";
 import { StatisticsSeries } from "@/components/statistics-series";
 import { CatalogRankings } from "@/components/statistics/catalog-rankings";
@@ -840,7 +841,9 @@ export default function StatisticsPage() {
   const [rankingsFallback, setRankingsFallback] = useState(false);
   const urlTab = params.get("tab");
   const section =
-    urlTab === "series" || ((urlTab === "insights" || urlTab === "dashboards") && user)
+    (urlTab === "costs" && user?.is_superuser) ||
+    urlTab === "series" ||
+    ((urlTab === "insights" || urlTab === "dashboards") && user)
       ? urlTab
       : legacySection;
   // The overview reads the analytics catalog and reports its own loading and errors.
@@ -849,7 +852,9 @@ export default function StatisticsPage() {
   function setSection(next: typeof section) {
     const target = new URLSearchParams(params);
     target.delete("dashboard");
-    if (next === "series" || next === "insights" || next === "dashboards") target.set("tab", next);
+    target.delete("view");
+    if (next === "costs" || next === "series" || next === "insights" || next === "dashboards")
+      target.set("tab", next);
     else {
       target.delete("tab");
       setLegacySection(next);
@@ -886,7 +891,7 @@ export default function StatisticsPage() {
         )}
         actions={
           <div className="flex flex-wrap items-center gap-3">
-            {section !== "insights" && section !== "series" && (
+            {section !== "insights" && section !== "series" && section !== "costs" && (
               <PeriodSelector period={period} onChange={setPeriod} />
             )}
             {showReports && (
@@ -943,7 +948,10 @@ export default function StatisticsPage() {
           ...(user ? [{ key: "insights" as const, label: uiText("Insights") }] : []),
           ...(user ? [{ key: "dashboards" as const, label: uiText("dashboards.tab") }] : []),
           ...(user?.is_superuser
-            ? [{ key: "printer-history" as const, label: uiText("Printer history") }]
+            ? [
+                { key: "printer-history" as const, label: uiText("Printer history") },
+                { key: "costs" as const, label: t("costs.tab") },
+              ]
             : []),
         ]}
         active={section}
@@ -956,6 +964,9 @@ export default function StatisticsPage() {
           retryLabel={t("Retry")}
           onRetry={() => void config.refetch()}
         />
+      )}
+      {section === "costs" && user?.is_superuser && !denied && (
+        <CostWorkspace key={user.id} currency={currency} />
       )}
       {section === "printer-history" && user?.is_superuser && (
         <PrinterPrintHistory period={period} currency={currency} />

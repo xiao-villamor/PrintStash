@@ -17,7 +17,7 @@
 import "@testing-library/jest-dom/vitest";
 import type { ComponentProps } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TestRouter } from "@/test-support/router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,13 +26,14 @@ import { SendToButtons, type SendToCommands } from "@/components/model-detail/se
 import { clearLogin } from "@/lib/auth-store";
 import { ApiError } from "@/lib/errors";
 import { storeLogin } from "@/lib/auth";
-import { aRevision, aPrinter, aMetadata } from "@/test-support/factories";
+import { aRevision, aPrinter, aMetadata, aSpool } from "@/test-support/factories";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/query-client";
 import type {
   MetadataRead,
   PrintBatchRead,
   PrintJobRead,
+  PrinterMaterialStateRead,
   SpoolmanStatus,
   SpoolRead,
 } from "@/types";
@@ -64,6 +65,7 @@ const adminUser = { id: 1, username: "admin", email: null, is_superuser: true };
 const adminAuth: AuthState = {
   user: adminUser,
   loading: false,
+  verified: true,
   login: async () => {},
   logout: async () => {},
   refresh: async () => {},
@@ -185,6 +187,7 @@ function spoolmanStatus(enabled: boolean): SpoolmanStatus {
 interface PanelOptions {
   preselectPlate?: number;
   onDelivered?: (fileId: number, message: string) => void;
+  onOpenChange?: (open: boolean) => void;
   initialDeliveryMode?: "send" | "queue";
   open?: boolean;
   preselectPrinterId?: number;
@@ -193,6 +196,7 @@ interface PanelOptions {
   spools?: SpoolRead[];
   /** Spoolman is on but its spool list is read over the (stubbed) network. */
   readSpools?: boolean;
+  queryRetry?: number;
   printerFilesUnavailable?: ComponentProps<typeof SendToButtons>["printerFilesUnavailable"];
   filename?: string;
   plates?: number[];
@@ -206,9 +210,11 @@ interface PanelOptions {
 function renderPanel({
   preselectPlate,
   onDelivered,
+  onOpenChange,
   metadata = null,
   spools,
   readSpools = false,
+  queryRetry,
   printerFilesUnavailable,
   filename = "cube.gcode",
   plates,
@@ -219,24 +225,30 @@ function renderPanel({
   preselectPrinterId,
 }: PanelOptions = {}) {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
+    defaultOptions: {
+      queries: { retry: queryRetry ?? false, staleTime: Number.POSITIVE_INFINITY },
+    },
   });
   if (plates !== undefined) client.setQueryData(["gcode-plates", 42], { plates });
   client.setQueryData(queryKeys.printers, printers);
   client.setQueryData(queryKeys.spoolmanStatus, spoolmanStatus(readSpools || spools !== undefined));
   if (!readSpools) client.setQueryData(queryKeys.spools, spools ?? []);
 
-  const rendered = render(
+  const panel = (
+    currentOpen = open,
+    currentFileId = preselectPlate === undefined ? undefined : 42,
+  ) => (
     <TestRouter>
       <QueryClientProvider client={client}>
         <AuthContext.Provider value={adminAuth}>
           <SendToButtons
             commands={commands}
             onDelivered={onDelivered}
-            preselectFileId={preselectPlate === undefined ? undefined : 42}
+            onOpenChange={onOpenChange}
+            preselectFileId={currentFileId}
             preselectPlate={preselectPlate}
             initialDeliveryMode={initialDeliveryMode}
-            open={open}
+            open={currentOpen}
             preselectPrinterId={preselectPrinterId}
             compact={open !== undefined}
             gcodeFiles={
@@ -258,9 +270,14 @@ function renderPanel({
           />
         </AuthContext.Provider>
       </QueryClientProvider>
-    </TestRouter>,
+    </TestRouter>
   );
-  return { ...rendered, client };
+  const rendered = render(panel());
+  return {
+    ...rendered,
+    client,
+    setOpen: (next: boolean, fileId?: number) => rendered.rerender(panel(next, fileId)),
+  };
 }
 
 beforeEach(() => {
@@ -272,12 +289,18 @@ beforeEach(() => {
   createFleetBatch.mockReset();
   createFleetBatch.mockResolvedValue(queuedBatch);
   checkFleetCompatibility.mockReset();
-  checkFleetCompatibility.mockResolvedValue({
-    file_id: 42,
+  checkFleetCompatibility.mockImplementation(async (file_id, ids) => ({
+    file_id,
     requirements: [],
     nozzle_diameter_mm: null,
-    printers: [],
-  });
+    printers: ids.map((printer_id) => ({
+      printer_id,
+      verdict: "unknown",
+      reasons: [],
+      missing_materials: [],
+      color_advisories: [],
+    })),
+  }));
 });
 
 describe("Printer status summary", () => {
@@ -368,6 +391,78 @@ describe("SendToQueue", () => {
     );
     expect(deliveries).toEqual([]);
   });
+  it("discards a bound mismatch review from a closed draft", async () => {
+    const pending =
+      Promise.withResolvers<Awaited<ReturnType<SendToCommands["checkFleetCompatibility"]>>>();
+    checkFleetCompatibility.mockReturnValue(pending.promise);
+    const panel = renderPanel({
+      open: true,
+      initialDeliveryMode: "queue",
+      spools: [aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` })],
+    });
+    await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
+    await pickSpool(/PLA Red/);
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    expect(checkFleetCompatibility).toHaveBeenCalledWith(42, [7]);
+    panel.setOpen(false);
+    panel.setOpen(true);
+    await act(async () =>
+      pending.resolve({
+        file_id: 42,
+        requirements: [],
+        nozzle_diameter_mm: null,
+        printers: [
+          {
+            printer_id: 7,
+            verdict: "mismatch",
+            reasons: ["nozzle_diameter_mismatch"],
+            missing_materials: [],
+            color_advisories: [],
+            compatibility_confirmation: "a".repeat(64),
+          },
+        ],
+      }),
+    );
+    expect(screen.queryByRole("button", { name: "Print anyway" })).not.toBeInTheDocument();
+    expect(enqueueFleetJob).not.toHaveBeenCalled();
+  });
+
+  it("discards a bound mismatch review after the destination loses print access", async () => {
+    const pending =
+      Promise.withResolvers<Awaited<ReturnType<SendToCommands["checkFleetCompatibility"]>>>();
+    checkFleetCompatibility.mockReturnValue(pending.promise);
+    const panel = renderPanel({
+      open: true,
+      spools: [aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` })],
+    });
+    await pickSpool(/PLA Red/);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Start print immediately" }));
+    await userEvent.click(screen.getByRole("button", { name: "Send & start print" }));
+    expect(checkFleetCompatibility).toHaveBeenCalledWith(42, [7]);
+    await act(async () => {
+      panel.client.setQueryData(queryKeys.printers, [
+        { ...printer, access: { ...printer.access, can_print: false } },
+      ]);
+      pending.resolve({
+        file_id: 42,
+        requirements: [],
+        nozzle_diameter_mm: null,
+        printers: [
+          {
+            printer_id: 7,
+            verdict: "mismatch",
+            reasons: ["nozzle_diameter_mismatch"],
+            missing_materials: [],
+            color_advisories: [],
+            compatibility_confirmation: "a".repeat(64),
+          },
+        ],
+      });
+    });
+    expect(screen.queryByRole("button", { name: "Print anyway" })).not.toBeInTheDocument();
+    expect(sendToPrinter).not.toHaveBeenCalled();
+  });
+
   it("retires printer failure feedback with its session", async () => {
     const pending = Promise.withResolvers<PrintJobRead>();
     sendToPrinter.mockReturnValue(pending.promise);
@@ -478,7 +573,8 @@ describe("SendToQueue", () => {
       expect(await screen.findByText("Couldn't load Spoolman spools.")).toBeInTheDocument();
       expect(screen.getByText("Spoolman answered HTTP 401.")).toBeInTheDocument();
       await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-      expect(await screen.findByRole("radio", { name: /Galaxy black/ })).toBeInTheDocument();
+      await userEvent.click(await screen.findByRole("button", { name: "Spool" }));
+      expect(await screen.findByRole("option", { name: /Galaxy black/ })).toBeInTheDocument();
       expect(screen.queryByText("Couldn't load Spoolman spools.")).toBeNull();
     } finally {
       vi.unstubAllGlobals();
@@ -504,6 +600,14 @@ describe("SendToQueue", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
+  async function pickSpool(
+    name: RegExp,
+    click: (element: HTMLElement) => boolean | Promise<void> = userEvent.click,
+  ) {
+    await click(screen.getByRole("button", { name: "Spool" }));
+    await click(await screen.findByRole("option", { name }));
+  }
+
   it("warns when the selected spool doesn't have enough filament left, but doesn't block sending", async () => {
     renderPanel({
       metadata: weighing(250),
@@ -526,7 +630,7 @@ describe("SendToQueue", () => {
     });
 
     await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
-    await userEvent.click(screen.getByRole("radio", { name: /Almost empty/ }));
+    await pickSpool(/Almost empty/);
 
     expect(await screen.findByText(/needs ~250g.*10g left/)).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Send to printer" }).at(-1)).not.toBeDisabled();
@@ -554,9 +658,774 @@ describe("SendToQueue", () => {
     });
 
     await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
-    await userEvent.click(screen.getByRole("radio", { name: /Untracked/ }));
+    await pickSpool(/Untracked/);
 
     expect(await screen.findByText(/no tracked remaining weight/)).toBeInTheDocument();
+  });
+
+  it("sends the exact spool found by ID among identical labels", async () => {
+    const target = `spoolman-target-e${"a".repeat(32)}-v2`;
+    const spool = aSpool({ id: 12, location: "Shelf A", selection_target: target });
+    renderPanel({
+      open: true,
+      spools: [{ ...spool, id: 112, location: "Shelf B" }, spool],
+    });
+    const picker = screen.getByRole("button", { name: "Spool" });
+    await userEvent.click(picker);
+    await userEvent.type(screen.getByRole("combobox", { name: "Search" }), "#12");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    await userEvent.keyboard("{Enter}");
+    expect(picker).toHaveFocus();
+    expect(await screen.findByText("Spoolman location: Shelf A")).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+    await waitFor(() =>
+      expect(sendToPrinter).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ spool_id: 12, spool_selection_target: target }),
+      ),
+    );
+  });
+
+  it("blocks a selected spool when its inventory target changes", async () => {
+    const choice = aSpool({
+      location: "Original shelf",
+      selection_target: `spoolman-target-e${"a".repeat(32)}-v2`,
+    });
+    const { client } = renderPanel({ open: true, spools: [choice] });
+    await pickSpool(/PLA Red/);
+
+    act(() =>
+      client.setQueryData(queryKeys.spools, [
+        {
+          ...choice,
+          location: "Replacement shelf",
+          selection_target: `spoolman-target-e${"b".repeat(32)}-v3`,
+        },
+      ]),
+    );
+
+    expect(await screen.findByText(/The selection for PLA Red is no longer current/)).toBeVisible();
+    expect(screen.queryByText("Spoolman location: Original shelf")).toBeNull();
+    expect(screen.queryByText("Spoolman location: Replacement shelf")).toBeNull();
+    expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
+    expect(sendToPrinter).not.toHaveBeenCalled();
+  });
+
+  it("shows the second copy shortage for the verified queue draft", async () => {
+    const target = `spoolman-target-e${"a".repeat(32)}-v2`;
+    const fetchPreview = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            state: "shortage",
+            reason: "insufficient_stock",
+            file_id: 42,
+            plate_index: null,
+            printer_id: 7,
+            quantity: 2,
+            first_short_copy: 2,
+            observation: {
+              state: "fresh",
+              observed_at: "2026-12-12T00:00:00Z",
+              fresh_until: new Date(Date.now() + 60_000).toISOString(),
+            },
+            rolls: [
+              {
+                stock: {
+                  spool_id: 12,
+                  name: "PLA Red",
+                  filament_id: 1,
+                  material: "PLA",
+                  color_hex: null,
+                  location: null,
+                  observed_g: "100",
+                  pending_g: "60",
+                  margin_g: "0",
+                  free_g: "40",
+                },
+                tool_indexes: [],
+                demand_g: "60",
+                shortage_g: "20",
+                replacements: [],
+              },
+            ],
+          }),
+          { headers: { "content-type": "application/json" } },
+        ),
+    );
+    vi.stubGlobal("fetch", fetchPreview);
+    try {
+      renderPanel({
+        open: true,
+        initialDeliveryMode: "queue",
+        spools: [aSpool({ selection_target: target })],
+      });
+      fireEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
+      await pickSpool(/PLA Red/, fireEvent.click);
+      fireEvent.click(screen.getByRole("button", { name: "More copies" }));
+
+      await waitFor(() => {
+        const request = fetchPreview.mock.calls.find(
+          ([url, init]) =>
+            String(url).endsWith("/spoolman/reservations/preview") &&
+            init?.method === "POST" &&
+            JSON.parse(String(init.body)).quantity === 2,
+        );
+        expect(request).toBeDefined();
+        expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
+          mode: "queue",
+          file_id: 42,
+          printer_id: 7,
+          strategy: "manual",
+          quantity: 2,
+          spool_id: 12,
+          spool_selection_target: target,
+        });
+      });
+      expect(await screen.findByText(/Copy 2.*Farm printer.*20 g short/i)).toBeVisible();
+      expect(screen.getByText("100 g")).toBeVisible();
+      expect(screen.getByText("40 g")).toBeVisible();
+      expect(createFleetBatch).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("uses the existing picker to confirm a compatible replacement", async () => {
+    const target = `spoolman-target-e${"a".repeat(32)}-v2`;
+    const fetchPreview = vi.fn<typeof fetch>(async (url, init) => {
+      if (!String(url).endsWith("/reservations/preview")) throw new Error("Unexpected request");
+      const { spool_id } = JSON.parse(String(init?.body));
+      return new Response(
+        JSON.stringify({
+          state: spool_id === 12 ? "shortage" : "fits",
+          reason: spool_id === 12 ? "insufficient_stock" : null,
+          file_id: 42,
+          plate_index: null,
+          printer_id: 7,
+          quantity: 1,
+          first_short_copy: null,
+          observation: { state: "fresh", observed_at: null, fresh_until: null },
+          rolls: [
+            {
+              stock: {
+                spool_id,
+                name: null,
+                filament_id: 4,
+                material: "PLA",
+                color_hex: null,
+                location: null,
+                observed_g: "100",
+                pending_g: "60",
+                margin_g: "0",
+                free_g: "40",
+              },
+              tool_indexes: [],
+              demand_g: "60",
+              shortage_g: spool_id === 12 ? "20" : null,
+              replacements:
+                spool_id === 12
+                  ? [
+                      {
+                        spool_id: 15,
+                        spool_filament_id: 4,
+                        spool_selection_target: target,
+                        name: "PLA Blue",
+                        material: "PLA",
+                        color_hex: null,
+                        location: "Shelf B",
+                        free_g: "90",
+                        loading: { printer_id: 7, slot_key: "external", tool_indexes: [] },
+                      },
+                    ]
+                  : [],
+            },
+          ],
+        }),
+        { headers: { "content-type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchPreview);
+    try {
+      renderPanel({
+        open: true,
+        initialDeliveryMode: "queue",
+        spools: [
+          aSpool({ selection_target: target }),
+          aSpool({ id: 15, filament_name: "PLA Blue", selection_target: target }),
+        ],
+      });
+      fireEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
+      await pickSpool(/PLA Red/, fireEvent.click);
+      expect(await screen.findByText(/#15.*PLA Blue.*Shelf B/)).toBeVisible();
+      expect(
+        screen.getByText(/Load the replacement on Farm printer.*External spool/),
+      ).toBeVisible();
+
+      expect(screen.getByRole("button", { name: "Spool" })).toHaveTextContent("PLA Red");
+      await pickSpool(/PLA Blue/, fireEvent.click);
+      await waitFor(() => {
+        const preview = fetchPreview.mock.calls
+          .filter(([url]) => String(url).endsWith("/reservations/preview"))
+          .at(-1);
+        expect(JSON.parse(String(preview?.[1]?.body))).toMatchObject({
+          spool_id: 15,
+          spool_selection_target: target,
+        });
+      });
+      expect(screen.getByRole("button", { name: "Spool" })).toHaveTextContent("PLA Blue");
+      expect(enqueueFleetJob).not.toHaveBeenCalled();
+      expect(sendToPrinter).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    "stock_shortage",
+    "printer_not_ready",
+    "dispatch_interrupted_before_start",
+    "feed_spool_mapping_conflict",
+  ])("keeps a %s refusal as the only retry after a partial verified start", async (refusal) => {
+    const target = `spoolman-target-e${"a".repeat(32)}-v2`;
+    const destinations = [
+      printer,
+      aPrinter({ id: 9, name: "Spare printer" }),
+      aPrinter({ id: 10, name: "Third printer" }),
+    ];
+    renderPanel({
+      open: true,
+      printers: destinations,
+      spools: [aSpool({ selection_target: target })],
+    });
+    sendToPrinter.mockImplementation(async (id) => {
+      if (id === 9) throw new ApiError(409, refusal, "");
+      if (id === 10) throw new ApiError(502, "dispatch_outcome_unknown", "");
+      return queuedJob;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(
+        async (url) =>
+          new Response(
+            JSON.stringify(
+              String(url).endsWith("/api/v1/printers")
+                ? destinations
+                : {
+                    state: "no_plan",
+                    reason: null,
+                    file_id: 42,
+                    plate_index: null,
+                    printer_id: 9,
+                    quantity: 1,
+                    first_short_copy: null,
+                    observation: { state: "not_required", observed_at: null, fresh_until: null },
+                    rolls: [],
+                  },
+            ),
+            { headers: { "content-type": "application/json" } },
+          ),
+      ),
+    );
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Destination" }));
+      fireEvent.click(await screen.findByRole("option", { name: /^Spare printer/ }));
+      fireEvent.click(await screen.findByRole("option", { name: /^Third printer/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Done" }));
+      await pickSpool(/PLA Red/, fireEvent.click);
+      fireEvent.click(screen.getByRole("checkbox", { name: "Start print immediately" }));
+
+      const button = screen.getByRole("button", { name: "Send & start print" });
+      fireEvent.click(button);
+      await waitFor(() => expect(button).toBeEnabled());
+      expect(screen.getByRole("button", { name: "Destination" })).toHaveTextContent(
+        "Spare printer",
+      );
+      expect(screen.getByRole("button", { name: "Destination" })).not.toHaveTextContent(
+        /Farm printer|Third printer/,
+      );
+      expect(screen.getByRole("button", { name: "Spool" })).toHaveTextContent("PLA Red");
+      expect(sendToPrinter).toHaveBeenCalledTimes(3);
+
+      sendToPrinter.mockResolvedValue(queuedJob);
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(sendToPrinter.mock.calls.map(([id]) => id)).toEqual([7, 9, 10, 9]),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("uses each direct recipient’s own reviewed mismatch proof", async () => {
+    const destinations = [
+      printer,
+      aPrinter({ id: 8, name: "Second printer" }),
+      aPrinter({ id: 9, name: "Spare printer" }),
+    ];
+    checkFleetCompatibility.mockImplementation(async (file_id, ids) => ({
+      file_id,
+      requirements: [],
+      nozzle_diameter_mm: null,
+      printers: ids.map((printer_id) => ({
+        printer_id,
+        verdict: printer_id === 9 ? "compatible" : "mismatch",
+        reasons: printer_id === 9 ? [] : ["nozzle_diameter_mismatch"],
+        missing_materials: [],
+        color_advisories: [],
+        compatibility_confirmation:
+          printer_id === 9 ? null : (printer_id === 7 ? "a" : "b").repeat(64),
+      })),
+    }));
+    renderPanel({
+      open: true,
+      printers: destinations,
+      spools: [aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` })],
+    });
+    sendToPrinter.mockResolvedValue(queuedJob);
+    await userEvent.click(screen.getByRole("button", { name: "Destination" }));
+    await userEvent.click(await screen.findByRole("option", { name: /^Second printer/ }));
+    await userEvent.click(await screen.findByRole("option", { name: /^Spare printer/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await pickSpool(/PLA Red/);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Start print immediately" }));
+    await userEvent.click(screen.getByRole("button", { name: "Send & start print" }));
+
+    const review = await screen.findByRole("dialog", {
+      name: "Print with a known material mismatch?",
+    });
+    expect(review).toHaveTextContent("Second printer · Nozzle");
+    expect(sendToPrinter).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Print anyway" }));
+    await waitFor(() => expect(sendToPrinter).toHaveBeenCalledTimes(3));
+    expect(
+      sendToPrinter.mock.calls.map(([id, payload]) => [
+        id,
+        payload.compatibility_policy,
+        payload.compatibility_confirmation,
+      ]),
+    ).toEqual([
+      [7, "allow_mismatch", "a".repeat(64)],
+      [8, "allow_mismatch", "b".repeat(64)],
+      [9, "safe", undefined],
+    ]);
+    expect(sendToPrinter.mock.calls[2][1]).not.toHaveProperty("compatibility_confirmation");
+  });
+
+  it.each([
+    { code: "printer_not_ready", nextProof: "a", needsReview: false },
+    { code: "printer_not_ready", nextProof: "b", needsReview: true },
+    { code: "material_mismatch_confirmation_required", nextProof: "b", needsReview: true },
+  ])(
+    "rechecks the reviewed proof after $code with proof $nextProof",
+    async ({ code, nextProof, needsReview }) => {
+      let proof = "a".repeat(64);
+      checkFleetCompatibility.mockImplementation(async (file_id) => ({
+        file_id,
+        requirements: [],
+        nozzle_diameter_mm: null,
+        printers: [
+          {
+            printer_id: 7,
+            verdict: "mismatch",
+            reasons: ["nozzle_diameter_mismatch"],
+            missing_materials: [],
+            color_advisories: [],
+            compatibility_confirmation: proof,
+          },
+        ],
+      }));
+      renderPanel({
+        open: true,
+        spools: [aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` })],
+      });
+      sendToPrinter.mockRejectedValueOnce(new ApiError(409, code, "")).mockResolvedValue(queuedJob);
+      await pickSpool(/PLA Red/);
+      await userEvent.click(screen.getByRole("checkbox", { name: "Start print immediately" }));
+      const send = screen.getByRole("button", { name: "Send & start print" });
+      await userEvent.click(send);
+      await userEvent.click(await screen.findByRole("button", { name: "Print anyway" }));
+      await waitFor(() => expect(sendToPrinter).toHaveBeenCalledTimes(1));
+
+      const advice =
+        code === "material_mismatch_confirmation_required"
+          ? /review the material or nozzle mismatch/i
+          : /the printer is not ready/i;
+      expect(await screen.findByText(advice)).toBeVisible();
+      proof = nextProof.repeat(64);
+      await waitFor(() => expect(send).toBeEnabled());
+      await userEvent.click(send);
+      let callsBeforeConfirmation: number | null = null;
+      if (needsReview) {
+        const confirm = await screen.findByRole("button", { name: "Print anyway" });
+        callsBeforeConfirmation = sendToPrinter.mock.calls.length;
+        await userEvent.click(confirm);
+      }
+      expect(callsBeforeConfirmation).toBe(needsReview ? 1 : null);
+      await waitFor(() => expect(sendToPrinter).toHaveBeenCalledTimes(2));
+      expect(sendToPrinter.mock.calls[1][1].compatibility_confirmation).toBe(proof);
+    },
+  );
+
+  it.each([1, 2])("carries the same target when queueing %i copies", async (copies) => {
+    const target = `spoolman-target-e${"a".repeat(32)}-v2`;
+    renderPanel({
+      open: true,
+      initialDeliveryMode: "queue",
+      spools: [aSpool({ selection_target: target })],
+    });
+    await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
+    await pickSpool(/PLA Red/);
+    if (copies === 2) await userEvent.click(screen.getByRole("button", { name: "More copies" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+    const command = copies === 1 ? enqueueFleetJob : createFleetBatch;
+    await waitFor(() =>
+      expect(command).toHaveBeenCalledWith(
+        expect.objectContaining({ spool_id: 12, spool_selection_target: target }),
+      ),
+    );
+  });
+
+  it.each(["queue", "batch", "send"] as const)(
+    "closes after a verified %s receipt without rereading the preview",
+    async (mode) => {
+      const onOpenChange = vi.fn<(open: boolean) => void>();
+      const receipt = Promise.withResolvers<PrintJobRead>();
+      if (mode === "queue") enqueueFleetJob.mockReturnValueOnce(receipt.promise);
+      if (mode === "batch")
+        createFleetBatch.mockReturnValueOnce(
+          receipt.promise.then((job) => ({ ...queuedBatch, jobs: [job] })),
+        );
+      if (mode === "send") sendToPrinter.mockReturnValueOnce(receipt.promise);
+      const fetchBoundary = observeSubmitPreviews();
+      try {
+        renderPanel({
+          open: true,
+          onOpenChange,
+          initialDeliveryMode: mode === "send" ? "send" : "queue",
+          spools: [aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` })],
+        });
+        if (mode !== "send")
+          await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
+        if (mode === "batch")
+          await userEvent.click(screen.getByRole("button", { name: "More copies" }));
+        if (mode === "send")
+          await userEvent.click(screen.getByRole("checkbox", { name: "Start print immediately" }));
+        await pickSpool(/PLA Red/);
+        const previews = () =>
+          fetchBoundary.mock.calls.filter(([url]) => String(url).endsWith("/reservations/preview"));
+        await waitFor(() => expect(previews()).toHaveLength(1));
+
+        const name = mode === "send" ? "Send & start print" : "Add to queue";
+        await userEvent.click(screen.getByRole("button", { name }));
+        const write =
+          mode === "queue" ? enqueueFleetJob : mode === "batch" ? createFleetBatch : sendToPrinter;
+        await waitFor(() => expect(write).toHaveBeenCalledOnce());
+        await act(async () => receipt.resolve(queuedJob));
+        expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+        expect(previews()).toHaveLength(1);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  function observeSubmitPreviews() {
+    const fetchBoundary = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).endsWith("/api/v1/printers")) return Response.json([printer]);
+      if (String(url).endsWith("/reservations/preview"))
+        return Response.json({ state: "no_plan", observation: { state: "not_required" } });
+      return Response.json({}, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchBoundary);
+    return fetchBoundary;
+  }
+
+  it.each(["reopened", "replacement"] as const)(
+    "refreshes a %s draft after the old receipt",
+    async (kind) => {
+      const onOpenChange = vi.fn<(open: boolean) => void>();
+      const onDelivered = vi.fn<(fileId: number, message: string) => void>();
+      const receipt = Promise.withResolvers<PrintJobRead>();
+      enqueueFleetJob.mockReturnValueOnce(receipt.promise);
+      const fetchBoundary = observeSubmitPreviews();
+      const previews = () =>
+        fetchBoundary.mock.calls.filter(([url]) => String(url).endsWith("/reservations/preview"));
+      try {
+        const panel = renderPanel({
+          open: true,
+          onOpenChange,
+          onDelivered,
+          initialDeliveryMode: "queue",
+          preselectPrinterId: printer.id,
+          files: [aRevision({ id: 42, is_recommended: true }), aRevision({ id: 43 })],
+          spools: [aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` })],
+        });
+        await userEvent.click(screen.getByRole("button", { name: "Printer" }));
+        await userEvent.click(await screen.findByRole("option", { name: /^Farm printer/ }));
+        await pickSpool(/PLA Red/);
+        await waitFor(() => expect(previews()).toHaveLength(1));
+        await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+        await waitFor(() => expect(enqueueFleetJob).toHaveBeenCalledOnce());
+
+        if (kind === "reopened") {
+          panel.setOpen(false);
+          panel.setOpen(true);
+        } else {
+          panel.setOpen(true, 43);
+        }
+        await waitFor(() => expect(previews()).toHaveLength(2));
+        await act(async () => receipt.resolve(queuedJob));
+        expect(onOpenChange).not.toHaveBeenCalled();
+        expect(onDelivered).not.toHaveBeenCalled();
+        await waitFor(() => expect(previews()).toHaveLength(3));
+        expect(JSON.parse(String(previews()[2]?.[1]?.body)).file_id).toBe(
+          kind === "reopened" ? 42 : 43,
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it.each(["send", "queue", "batch"] as const)(
+    "holds the %s write when picker stock fails during compatibility",
+    async (mode) => {
+      const choice = aSpool({
+        selection_target: `spoolman-target-e${"a".repeat(32)}-v2`,
+      });
+      const pending =
+        Promise.withResolvers<Awaited<ReturnType<SendToCommands["checkFleetCompatibility"]>>>();
+      checkFleetCompatibility.mockReturnValueOnce(pending.promise);
+      sendToPrinter.mockResolvedValue(queuedJob);
+      const { client } = renderPanel({
+        open: true,
+        initialDeliveryMode: mode === "send" ? "send" : "queue",
+        spools: [choice],
+        queryRetry: 1,
+      });
+      if (mode !== "send")
+        await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
+      if (mode === "batch")
+        await userEvent.click(screen.getByRole("button", { name: "More copies" }));
+      await pickSpool(/PLA Red/);
+      const submit = screen.getByRole("button", {
+        name: mode === "send" ? "Send to printer" : "Add to queue",
+      });
+      await userEvent.click(submit);
+      expect(checkFleetCompatibility).toHaveBeenCalledOnce();
+
+      vi.stubGlobal("fetch", () => Promise.resolve(new Response("{}", { status: 503 })));
+      try {
+        // Release preflight after the first failed read, inside the ordinary
+        // query client's retry window.
+        void client.refetchQueries({ queryKey: queryKeys.spools });
+        await waitFor(() =>
+          expect(client.getQueryState(queryKeys.spools)?.fetchFailureCount).toBe(1),
+        );
+        await act(async () =>
+          pending.resolve({
+            file_id: 42,
+            requirements: [],
+            nozzle_diameter_mm: null,
+            printers: [],
+          }),
+        );
+        expect(sendToPrinter).not.toHaveBeenCalled();
+        expect(enqueueFleetJob).not.toHaveBeenCalled();
+        expect(createFleetBatch).not.toHaveBeenCalled();
+        expect(screen.getByRole("dialog")).toBeVisible();
+
+        act(() => client.setQueryData(queryKeys.spools, [choice]));
+        await waitFor(() => expect(submit).toBeEnabled());
+        expect(screen.queryByText(/The selected spools need to be checked again/)).toBeNull();
+        await userEvent.click(submit);
+        const command =
+          mode === "send" ? sendToPrinter : mode === "queue" ? enqueueFleetJob : createFleetBatch;
+        await waitFor(() =>
+          expect(command.mock.lastCall?.at(-1)).toMatchObject({
+            spool_id: choice.id,
+            spool_selection_target: choice.selection_target,
+          }),
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it("omits a spool selection from an automatically routed batch", async () => {
+    const target = `spoolman-target-e${"a".repeat(32)}-v2`;
+    renderPanel({
+      open: true,
+      initialDeliveryMode: "queue",
+      metadata: weighing(950),
+      printers: [{ ...printer, group: "Workshop" }],
+      spools: [aSpool({ selection_target: target })],
+    });
+    await pickSpool(/PLA Red/);
+    await userEvent.click(screen.getByRole("radio", { name: "Least busy" }));
+    await userEvent.selectOptions(screen.getByLabelText("Target group"), "Workshop");
+    await userEvent.click(screen.getByRole("button", { name: "More copies" }));
+    expect(screen.queryByText(/needs ~950g/)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+    await waitFor(() => expect(createFleetBatch).toHaveBeenCalledOnce());
+    const payload = createFleetBatch.mock.calls[0]?.[0];
+    expect(payload).toMatchObject({ spool_id: null, quantity: 2 });
+    expect(payload).not.toHaveProperty("spool_selection_target");
+  });
+
+  it("retries only the printer with a definite stale admission refusal", async () => {
+    const target = `spoolman-target-e${"a".repeat(32)}-v2`;
+    const latest = `spoolman-target-e${"b".repeat(32)}-v1`;
+    renderPanel({
+      open: true,
+      printers: [
+        printer,
+        aPrinter({ id: 9, name: "Spare printer" }),
+        aPrinter({ id: 10, name: "Third printer" }),
+      ],
+      spools: [aSpool({ selection_target: target })],
+    });
+    sendToPrinter.mockImplementation(async (id) => {
+      if (id === 9) throw new ApiError(412, "spool_selection_target_changed", "");
+      if (id === 10) throw new ApiError(503, "spool_selection_target_changed", "");
+      return queuedJob;
+    });
+    await userEvent.click(screen.getByRole("button", { name: /^Destination$/ }));
+    await userEvent.click(await screen.findByRole("option", { name: /^Spare printer/ }));
+    await userEvent.click(await screen.findByRole("option", { name: /^Third printer/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await pickSpool(/PLA Red/);
+    const fetchRepairedInventory = vi.fn<typeof fetch>(async (input) => {
+      if (!String(input).endsWith("/api/v1/spoolman/spools"))
+        throw new Error(`Unexpected request: ${String(input)}`);
+      return new Response(JSON.stringify([aSpool({ selection_target: latest })]), {
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchRepairedInventory);
+    try {
+      await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+      expect(
+        await screen.findByText(/The selection for PLA Red is no longer current/),
+      ).toBeVisible();
+
+      await waitFor(() => expect(fetchRepairedInventory).toHaveBeenCalled());
+      expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
+      expect(sendToPrinter).toHaveBeenCalledTimes(3);
+      await userEvent.click(await screen.findByRole("button", { name: "Spool" }));
+      await userEvent.click(await screen.findByRole("option", { name: /PLA Red/ }));
+      sendToPrinter.mockResolvedValue(queuedJob);
+      await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+      await waitFor(() =>
+        expect(sendToPrinter).toHaveBeenLastCalledWith(
+          9,
+          expect.objectContaining({ spool_selection_target: latest }),
+        ),
+      );
+      expect(sendToPrinter.mock.calls.map(([id]) => id)).toEqual([7, 9, 10, 9]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("lets the operator clear a stale spool when inventory goes away", async () => {
+    const target = `spoolman-target-e${"a".repeat(32)}-v2`;
+    const { client } = renderPanel({ open: true, spools: [aSpool({ selection_target: target })] });
+    await pickSpool(/PLA Red/);
+    act(() => client.setQueryData(queryKeys.spools, []));
+
+    await userEvent.click(await screen.findByRole("button", { name: "Clear spool selection" }));
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+    await waitFor(() => expect(sendToPrinter).toHaveBeenCalledOnce());
+    expect(sendToPrinter.mock.calls[0]?.[1]).toMatchObject({ spool_id: null });
+    expect(sendToPrinter.mock.calls[0]?.[1]).not.toHaveProperty("spool_selection_target");
+  });
+
+  it("hides the inventory selection label after access is denied", async () => {
+    const target = `spoolman-target-e${"a".repeat(32)}-v2`;
+    const { client } = renderPanel({
+      open: true,
+      spools: [aSpool({ location: "Private shelf", selection_target: target })],
+    });
+    await pickSpool(/PLA Red/);
+    await userEvent.click(screen.getByRole("button", { name: "Spool" }));
+    expect(await screen.findByRole("option", { name: /Private shelf/ })).toBeVisible();
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response('{"detail":"forbidden"}', { status: 403 })),
+    );
+    try {
+      await act(async () => client.refetchQueries({ queryKey: queryKeys.spools }));
+
+      expect(await screen.findByRole("button", { name: "Clear spool selection" })).toBeVisible();
+      expect(screen.queryByText(/PLA Red/)).toBeNull();
+      expect(screen.queryByText(/Private shelf/)).toBeNull();
+      expect(screen.queryByRole("combobox", { name: "Search" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([1, 2])("queues %i copies with the reviewed mismatch proof", async (copies) => {
+    const confirmation = "a".repeat(64);
+    checkFleetCompatibility.mockResolvedValue({
+      file_id: 42,
+      requirements: [],
+      nozzle_diameter_mm: null,
+      printers: [
+        {
+          printer_id: 7,
+          verdict: "mismatch",
+          reasons: ["nozzle_diameter_mismatch"],
+          missing_materials: [],
+          color_advisories: [],
+          compatibility_confirmation: confirmation,
+        },
+      ],
+    });
+    renderPanel({
+      open: true,
+      initialDeliveryMode: "queue",
+      filename: "cube.gcode.3mf",
+      plates: [1, 2],
+      spools: [aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` })],
+    });
+    await userEvent.click(screen.getByRole("radio", { name: /Plate 02/ }));
+    await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
+    await pickSpool(/PLA Red/);
+    if (copies === 2) await userEvent.click(screen.getByRole("button", { name: "More copies" }));
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Allow material or nozzle mismatch" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+    const write = copies === 1 ? enqueueFleetJob : createFleetBatch;
+    const review = await screen.findByRole("dialog", {
+      name: "Print with a known material mismatch?",
+    });
+    expect(review).toHaveTextContent("Farm printer");
+    expect(checkFleetCompatibility).toHaveBeenLastCalledWith(42, [7], 2);
+    expect(write).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Print anyway" }));
+    expect(write).toHaveBeenCalledWith(
+      expect.objectContaining({
+        file_id: 42,
+        printer_id: 7,
+        plate_index: 2,
+        compatibility_policy: "allow_mismatch",
+        compatibility_confirmation: confirmation,
+      }),
+    );
   });
 
   it("confirms a known manual mismatch and records the override policy", async () => {
@@ -695,6 +1564,123 @@ describe("SendToQueue", () => {
 });
 
 describe("SendToButtons sliced archives", () => {
+  it("shows recorded Moonraker slots when inventory is off", async () => {
+    const { client } = renderPanel({
+      open: true,
+      initialDeliveryMode: "queue",
+      onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+      printers: [aPrinter({ id: 7, name: "Farm printer", provider: "moonraker" })],
+    });
+    client.setQueryData(["printers", 7, "material-state"], {
+      printer_id: 7,
+      updated_at: "2026-01-01T04:30:00Z",
+      provider_sync_enabled: true,
+      slots: [
+        {
+          label: "Moonraker active spool",
+          slot_key: "tool0",
+          source: "moonraker_spoolman",
+          confidence: "externally_tracked",
+          observed_at: "2026-01-01T04:30:00Z",
+          stale: true,
+          state: "unknown",
+          material_type: null,
+          material_brand: null,
+          color_hex: null,
+          spool_id: null,
+          spool_name: null,
+          spool_filament_id: null,
+          tool_key: "tool0",
+          external_spool_id: 7,
+        },
+      ],
+      tools: [],
+    } satisfies PrinterMaterialStateRead);
+    await userEvent.click(screen.getByRole("button", { name: "Printer" }));
+    await userEvent.click(await screen.findByRole("option", { name: /Farm printer/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Recorded printer slots" }));
+    expect(screen.getByText("Moonraker reported Spoolman #7 (unverified)")).toBeVisible();
+
+    await userEvent.click(screen.getByRole("radio", { name: "Target group" }));
+    expect(
+      screen.queryByRole("button", { name: "Recorded printer slots" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps recorded AMS slots visible beside feed choices", async () => {
+    const { client } = renderPanel({
+      open: true,
+      initialDeliveryMode: "queue",
+      onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+      preselectPlate: 2,
+      filename: "project.gcode.3mf",
+      plates: [2],
+      printers: [aPrinter({ id: 7, name: "Farm printer", provider: "bambu_lan" })],
+    });
+    act(() => {
+      client.setQueryData(["gcode-plates", 42], {
+        plates: [2],
+        filaments_by_plate: {
+          2: [{ tool_index: 0, material_type: "PLA", color_hex: "#FF0000", used_g: 40 }],
+        },
+      });
+      client.setQueryData(["printers", 7, "material-state"], {
+        printer_id: 7,
+        updated_at: "2026-01-01T04:30:00Z",
+        provider_sync_enabled: true,
+        slots: [
+          {
+            label: "Mismatched AMS slot",
+            slot_key: "ams:0:1",
+            source: "bambu_ams",
+            confidence: "provider_reported",
+            observed_at: "2026-01-01T04:30:00Z",
+            state: "loaded",
+            material_type: "ABS",
+            material_brand: null,
+            color_hex: "#0000FF",
+            spool_id: null,
+            spool_name: null,
+            spool_filament_id: null,
+            tool_key: null,
+            stale: false,
+          },
+        ],
+        tools: [],
+      } satisfies PrinterMaterialStateRead);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Printer" }));
+    await userEvent.click(await screen.findByRole("option", { name: /Farm printer/ }));
+    expect(await screen.findByText("Filament feeds")).toBeVisible();
+    const recorded = await screen.findByRole("button", { name: "Recorded printer slots" });
+    recorded.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(recorded).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Mismatched AMS slot")).toBeVisible();
+    expect(screen.getByText(/Provider state · Loaded · ABS/)).toBeVisible();
+  });
+
+  it("compares a spool with the selected plate estimate", async () => {
+    const { client } = renderPanel({
+      open: true,
+      preselectPlate: 2,
+      filename: "project.gcode.3mf",
+      metadata: weighing(950),
+      plates: [2],
+      spools: [aSpool({ remaining_weight: 150 })],
+    });
+    act(() =>
+      client.setQueryData(["gcode-plates", 42], {
+        plates: [2],
+        plate_metadata: [{ number: 2, metadata: { filament_weight_g: 250 } }],
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Spool" }));
+    await userEvent.click(await screen.findByRole("option", { name: /PLA Red/ }));
+    expect(await screen.findByText(/needs ~250g/)).toBeVisible();
+    expect(screen.queryByText(/needs ~950g/)).toBeNull();
+  });
+
   it("shows each named plate with its own estimates", async () => {
     const { client } = renderPanel({ open: true, filename: "project.gcode.3mf", plates: [2, 10] });
     act(() => {

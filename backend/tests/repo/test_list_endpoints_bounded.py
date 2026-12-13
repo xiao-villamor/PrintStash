@@ -35,6 +35,7 @@ SMALL_BY_NATURE = {
     "/api/v1/filament-profiles": "configured filament profiles",
     "/api/v1/files/{file_id}/derivatives": "one Artifact's closed set of kinds",
     "/api/v1/fleet/printers/{printer_id}/maintenance-windows": "one printer's windows",
+    "/api/v1/inbox/attention": "six recent Pending Imports requiring a decision",
     "/api/v1/inference/models": "the installable model catalog",
     "/api/v1/jobs": "JOBS_RETENTION_PER_USER per owner",
     "/api/v1/libraries": "configured library sources",

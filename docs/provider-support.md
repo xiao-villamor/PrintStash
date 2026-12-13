@@ -27,16 +27,287 @@ as an advisory only.
 - Bambu LAN reports AMS trays, empty trays, the external spool feed, colors, and
   the installed nozzle when firmware includes it. Incremental MQTT reports are
   merged with the last full state. Firmware that reports individually addressed external inputs can show feeds 254 and 255 separately. These readouts do not assign a feed to a nozzle or change print commands. Provider state becomes stale while offline.
-- Moonraker reports the single active Spoolman spool ID configured through its
-  integration. PrintStash resolves material/color only when the same spool is
-  available from PrintStash's configured Spoolman inventory. This state is
-  labelled externally tracked because it is operator/macro managed, not a
-  physical filament sensor. While Spoolman is enabled but unreachable, spool
-  lists show an error with Retry and saved spool assignments are kept.
+- Moonraker can report an active Spoolman number. A macro or operator can set
+  it. Moonraker and PrintStash may use different Spoolman servers, both with
+  a spool numbered `#7`. Check the physical label before you choose a spool.
+  The dated Moonraker reference stays unverified and can appear alongside a
+  manual feed. It supplies no material, color or automatic spool selection.
+  The material-state API exposes this number as `external_spool_id` and
+  reports the physical state as `unknown`, including for older observations.
 - PrusaLink, OctoPrint, and Elegoo feeds are manual in this release.
 
-Provider synchronization can be disabled per printer. Manual state is never
-deleted by a provider failure and remains valid until an operator changes it.
+Provider synchronization can be disabled per printer. A current Bambu feed
+or tool takes precedence over a manual entry with the same key. Saving
+another feed preserves that manual entry, its assigned tool and its
+observation time. The manual entry becomes visible again if the printer
+report goes stale.
+
+API clients that use `PUT /api/v1/printers/{printer_id}/material-state/manual`
+still replace the full manual state by default. For a partial edit send
+`mode: "merge"` and set `expected_updated_at` to the `updated_at` from the
+last read or successful save.
+Include only the tools and feeds to update. To remove a manual feed, include
+its key in `removed_slot_keys`. To change only the diameter of `tool0`, send
+its key and `nozzle_diameter_mm` without a label. This keeps the saved label
+even if a current printer observation hides it. Use an explicit `null` to
+clear the diameter. After a conflict, read the current feeds and review the
+changes before saving again.
+
+For a fresh pick, send the spool's `selection_target` as
+`spool_selection_target` on that feed along with its `spool_id`. PrintStash
+checks the administrator's access and the connection before saving. Keep
+the recorded name and number on an older feed until you check the physical
+label. A saved number alone cannot confirm which inventory supplied it.
+
+## Find a spool
+
+1. As a vault administrator, save your connection in **Settings → Spoolman**.
+   Leave consumption write-back off if you only want to read stock.
+2. Open **Materials** in the sidebar. Search by spool number (such as
+   `#12`), name, material, manufacturer, color or storage location. Combine
+   terms to narrow the list. Search covers active spools beyond the rows
+   currently shown. For a custom color, use its six-digit hex code.
+3. Check the spool number, storage location and remaining grams. Spoolman
+   supplies the location label. **Exhausted** means the reported balance
+   is zero or negative. **Unknown** means the weight is missing. Cost per
+   kg uses the spool's price and starting weight. When the starting weight
+   is missing, PrintStash uses the filament's nominal weight. When the spool
+   has no price, it uses the filament's pricing. The inventory API supplies
+   no currency code.
+4. In **Prepare print** or **Add to queue**, choose a spool by the same
+   number. Confirm its location below the selector. Check the actual feed
+   on the printer before starting. Choosing a spool leaves the printer's
+   recorded material state unchanged.
+
+**Last read** measures the age of the last successful list request. After five
+minutes the view marks that reading **Out of date**. It cannot tell you when
+someone last weighed a spool. Use **Refresh** after moving,
+weighing or archiving a spool in Spoolman. If a refresh fails, the page
+can keep the previous list for that connection with an **Out of date** warning.
+An unavailable inventory or an invalid response gives no evidence that a
+particular spool is gone. Check access and refresh after a connection change.
+If a read fails or the list is five minutes old, the picker stops offering
+that stock. Use **Retry** to check it again. Your draft keeps the selection.
+PrintStash checks the selection again after the compatibility check, before
+sending or queueing the print.
+
+API clients can pass the `ETag` from `GET /api/v1/spoolman` as `If-Match` on
+`GET /api/v1/spoolman/spools`. If the settings change before the inventory
+read finishes, the request returns HTTP 412. Read the current settings
+before requesting the new catalog. Spool and filament IDs in the catalog
+must be positive integers up to 2,147,483,647 so that a selection can be
+saved on either database engine.
+
+**Profiles** holds reusable material presets. Several physical spools can
+share a preset. **Materials & maintenance** on a printer records its feeds.
+An operator entry, a printer observation and an externally tracked number
+have different sources. An older feed can refer to a different inventory
+with the same number. Verify the physical label and explicitly select the
+current spool when updating that feed. Confirm the material type if it
+differs from the saved one. Changing the nozzle diameter or renaming a
+feed keeps the date of the last material observation.
+
+An unchanged printer report refreshes its observation time without
+interrupting an edit. If another operator saves first or the printer
+reports a change, review the current feeds before trying again.
+If the Spoolman connection changes while you edit, select the spool
+again from the new inventory or clear the pending selection. Saving a feed
+neither starts a print nor changes the remaining weight.
+
+## Reserve filament for the queue
+
+As a vault administrator, select a spool from the connected inventory in
+**Prepare print** or **Add to queue**. For a sliced 3MF, choose the plate
+first. A preview checks the current draft. Saving a job adds its demand
+to the queue. Consumption write-back can stay off.
+
+Open **Printers → Queue → Review stock** to find the first shortage. For
+example, two plates each need 60 g from a spool with 100 g remaining.
+At the second plate, the four readings have different meanings.
+
+| Reading | Grams | What it covers |
+| --- | ---: | --- |
+| Observed | 100 | Last weight read from Spoolman |
+| Reserved | 60 | Earlier work on this roll, including work on other printers |
+| Margin | 0 | Material kept aside once per roll |
+| Free | 40 | Material available for the selected plate |
+
+The second plate is **20 g short**. It gets no partial allocation.
+Use **Edit margin** in the review to change the allowance for every spool
+in the installation. It starts at zero. With a 5 g margin, the second
+plate has 35 g free and needs another 25 g.
+
+PrintStash protects work already being dispatched. It considers waiting
+jobs by priority and queue position across the workshop. Canceling a job
+or changing its priority or routing can change the next forecast.
+**Send now** also respects earlier allocations. Each tool needs one roll
+that can cover its entire run. Tools on the same roll count together.
+When assigning Bambu feeds, pair each tray with one spool and each spool
+with one tray. Tools sharing a tray must also share its spool.
+If any roll falls short, the plate waits. Prints without a verified spool
+selection and transfers that only upload a file leave these allocations alone.
+
+### Correct a shortage or clear a stock hold
+
+1. Review the affected job, printer and plate. Use **Recheck stock** after
+   weighing a spool, correcting a balance or restoring a connection. The
+   reading expires after one minute. If a change to the margin, stock or
+   queue order leaves a job short, you can correct it before dispatch.
+2. To switch rolls, use **Reselect spools**. Check the suggested roll's
+   number and shelf location. A 60 g run needs a replacement with at least
+   60 g free, even if the shortage is only 20 g. If several rolls run short
+   or the inventory has no shelf locations, choose a compatible roll for
+   each tool yourself. If the file omits the material, keep the same material
+   as the previously verified roll for that tool. Check each assignment,
+   load the rolls on the indicated machine and verify the actual feeds.
+   A routed job can still be waiting for a printer.
+3. **Save replacement** puts the job on hold. **Release hold** asks for
+   confirmation and checks the plan again. Once released, the printer can
+   start through normal queue dispatch. Other holds still apply.
+
+If the selected tray is empty, load it or edit the feed assignment in
+the queue. Then use **Recheck stock**. A manual compatibility override
+only covers the printer, revision, plate and physical setup you reviewed.
+After a nozzle or material change, review the mismatch again. **Print
+anyway** still requires a valid feed and enough filament.
+
+PrintStash checks the current inventory at dispatch and again before
+issuing the start command. A changed material, missing estimate or
+unavailable inventory needs review. The person who queued the job must
+still have access. Jobs queued before this feature may need a fresh
+selection to verify their material.
+Another application or a person can still change a physical spool after
+the last check. Reservations coordinate this PrintStash installation only.
+
+### When the filament estimate is missing
+
+PrintStash reads estimates in the background after upload and rechecks
+stored files after an upgrade. Once processing finishes, use **Recheck
+stock**. A held job still needs an explicit release. If the estimate
+remains unavailable, check the selected file before preparing a new revision.
+
+- A sliced 3MF needs a weight for every required tool on the selected plate.
+- A plain G-code file needs a single per-filament weight in grams and
+  verifiable single-roll use throughout the file. A total alone, conflicting
+  estimates, tool changes or unrecognized commands such as custom start
+  macros can leave the estimate unverified. This check covers text files
+  up to 512 MiB with lines up to 64 KiB. Binary G-code lacks this proof.
+
+### Account for a finished print
+
+While a printer may have consumed filament, free weight can remain unknown.
+A drop in the external balance by itself cannot identify the print that used
+it. Resolve an uncertain printer start in the queue first. For an existing
+consumption receipt, follow the link to **Settings → Spoolman**. For a
+finished print without a receipt, check each affected roll in Spoolman
+and record what happened under **Review accounting**. This records the
+decision locally. It sends no deduction to Spoolman.
+
+After confirming the consumption, recheck stock. PrintStash uses the new
+balance without subtracting the estimate again. Review and release any
+waiting jobs individually.
+
+## Spoolman consumption
+
+Spoolman owns the inventory balance. PrintStash can read the inventory while
+its consumption write-back is off. This is the default.
+
+1. As a vault administrator, open **Settings → Spoolman**. Save the connection
+   and test it. If Moonraker already records usage, leave PrintStash write-back
+   off for a workshop where all printers use that integration.
+2. Open a printer's **Materials & maintenance** tab and check who tracks
+   consumption. Repeat for each Moonraker printer, even when they share one
+   Spoolman server. The result is a dated observation. Refresh it after changing
+   the printer or the connection.
+3. If some printers need PrintStash to record usage, enable write-back in
+   **Settings → Spoolman** and confirm the saved connection. Choose the
+   physical spool when preparing a print.
+   The setting enables checks for each eligible print. It cannot force a
+   deduction on a printer where ownership is unclear.
+
+PrintStash only sends a deduction for a completed print it dispatched with
+one selected spool and positive measured usage. An estimate from the slicer
+is insufficient. A queued copy or a file uploaded without a start request
+cannot authorize a deduction when a printer runs a file with the same name.
+PrintStash must observe the start and end of the same run on an uninterrupted
+Moonraker connection and confirm that the native Spoolman component is absent.
+The printer must acknowledge the start command. PrintStash checks the
+controller identity, run ID, start time, filename and saved configuration.
+Keep the clocks on both hosts synchronized. A run that appears to predate
+the command cannot authorize a deduction. If tracking is uncertain,
+PrintStash keeps the print result for review.
+
+An unreadable start acknowledgement leaves the outcome uncertain even
+when the printer's HTTP response indicates success. Check the printer before
+trying again. If the printer reports that the job finished while PrintStash
+was waiting for the reply, the matching result can close the local job.
+It cannot authorize a deduction.
+
+PrintStash converts measured length to grams using the filament diameter
+and density saved when it observed the run. A conflicting profile at the
+last check before submission requires review. Later profile edits cannot
+change the amount already authorized. If the first measurement arrives
+through history for that same observed run, check the consumption record.
+Importing history never initiates a deduction.
+
+If a connection was lost for an entire print, check the printer's history
+before starting the same file again. A later run cannot confirm the outcome
+of an earlier start. If the printer is idle and the original job is known
+to have failed or been cancelled, choose **Resolve** on the active job in
+the printer queue. This closes the local job without sending a command.
+
+Turning off write-back prevents new deductions. An operation already recorded
+as in flight may still reach the original Spoolman server, even after you change
+the connection. Check its receipt before adjusting that spool.
+
+### Choose the source inventory
+
+A spool number can identify different physical spools on different servers.
+Choose from the current inventory, including when repeating an old print.
+A previous choice can carry over if its inventory still matches. An older
+selection without that reference or a spool reported by a printer is a hint.
+Changing the Spoolman address or credentials invalidates earlier choices, even
+if you later change them back. Refresh the inventory and select again.
+
+Clients that show connection status alongside stock can send the `ETag`
+from `GET /api/v1/spoolman` as `If-Match` on
+`GET /api/v1/spoolman/spools`. This checks the saved settings while reading
+the list. On `412`, discard the list and read the connection again. A disabled
+connection still returns an empty list for compatibility. A `503` with reason
+`malformed_inventory` means the provider response could not be used as a
+complete inventory. The settings tag does not identify a spool.
+
+API clients that create a print or queue entry can read
+`GET /api/v1/spoolman/spools` as a vault administrator. Keep the opaque
+`selection_target` from the row the operator selected. Send that value as
+`spool_selection_target` alongside the spool plan. Use one inventory for all
+the rows in a plan. If the server responds with `412` and
+`spool_selection_target_changed`, ask the operator to choose again before
+submitting a new request. An older client can still submit a spool number
+alone. PrintStash holds the consumption for review when it cannot verify
+where that number came from.
+
+### Review a consumption record
+
+Open **Settings → Spoolman** even if the integration is off or unreachable.
+Use **Refresh** beside the receipt filter to check for new entries while the
+page is open. Refreshing these records reads the local print history.
+Match the printer, print attempt, time, spool ID and grams against the original
+Spoolman inventory. If the connection changed, a spool with the same number
+on the new server may be a different spool.
+
+- If Moonraker reports native tracking or queued usage, let it synchronize
+  first. Tracking alone does not confirm the balance on a particular server.
+- If PrintStash held the request, check for usage reported by another client.
+- If the reply was lost, Spoolman may already have applied the change.
+  PrintStash leaves the record open and never resends that request automatically.
+
+Only adjust the balance in Spoolman after confirming a deduction is missing.
+Record the outcome in PrintStash once you have checked it. This saves the
+operator's decision locally and sends no new deduction. Leave the record open
+if you cannot confirm the outcome. Use **All receipts** to check a previous
+resolution. If a save was interrupted, choose **Check latest receipt** before
+trying again.
 
 ## Printer dashboard
 
@@ -58,10 +329,13 @@ format, material compatibility, routing holds and printer permissions apply.
 For an eligible finished Vault print (completed, failed or cancelled), **Queue
 again** in the printer's Jobs or the Model's Activity preselects the same
 Revision, plate and printer for review before submission. With Spoolman
-enabled, the dialog also offers the spool each tool used last time, or the one
-spool the printer reported when no plan was recorded. It flags a spool that is
-no longer in the inventory or not loaded on the printer. Nothing is recorded
-until the new attempt is submitted.
+enabled, the dialog can preselect each tool's prior choice from the same
+inventory for that plate. It flags a missing or changed selection. If
+PrintStash cannot verify the prior plan, use **Retry** or **Continue without
+spools**. Both leave the dialog open for confirmation. A number reported by
+the printer is a hint. Check the physical feed and choose the matching
+spool in the current inventory yourself.
+Nothing is recorded until the new attempt is submitted.
 
 ### Recorded telemetry
 
@@ -428,6 +702,13 @@ its run ID. Neither is a key alone: Moonraker reuses job IDs after history is
 cleared. A live attempt PrintStash timed on its own clock matches when the
 printer and PrintStash clocks agree within 15 seconds.
 
+For a Moonraker print with a verified spool selection, a matching filename
+alone cannot link a history entry to a pending command. PrintStash uses
+the recorded run identity or checks the physical start against the acknowledged
+command. While a command remains unconfirmed, an independently imported run
+can stay separate even after a later acknowledgement. Check both records
+before resolving the command or adjusting the spool.
+
 The per-Model **Import from printer** action reads a printer's whole history
 for that Model's G-code files, including runs from before the printer was
 added. When a printer reports more runs than PrintStash recorded (for example
@@ -437,10 +718,13 @@ as a count carry no file, time or outcome to record.
 Each attempt keeps two spool records apart. The planned spools are the ones
 chosen when it was sent, queued or logged, per G-code tool or for the whole
 print. The reported spools are the `spool_ids` a Moonraker history entry lists
-in its auxiliary data, recorded per provider when the history is read. Spoolman's report is
-labelled from the Spoolman inventory. Another provider's report, such as
-FilaMan's, is kept as IDs only and never fills a plan or a filament draw-down.
-A report does not say which tool used which spool. Re-importing a run replaces
+in its auxiliary data, recorded per provider when the history is read.
+These numbers identify neither the inventory instance nor the tool that
+used the spool. PrintStash displays a reported Spoolman number without a
+catalog label, even when an older import saved a label. It keeps a planned
+spool's own name and identity separately. Other providers, such as FilaMan,
+keep their own numbers. A report alone never fills a plan or authorizes a
+filament deduction. Re-importing a run replaces
 that provider's report and leaves the plan alone. The per-Model import does not
 match runs PrintStash uploaded under a Vault name; the history sync reports
 them on the attempt that sent them.

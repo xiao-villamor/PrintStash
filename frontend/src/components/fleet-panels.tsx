@@ -5,7 +5,21 @@ import { currentLocale } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { dispatchName, parseApiInstant } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
-import { useMemo, useState } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { onAuthChange } from "@/lib/auth-store";
+import {
+  compatibilityConfirmationRequired,
+  mismatchReviewFacts,
+  reviewedMismatches,
+  type ReviewedMismatch,
+} from "@/features/printers/compatibility-confirmation";
 import { createPortal } from "react-dom";
 import {
   FileBox,
@@ -20,10 +34,12 @@ import {
   Trash2,
   Wrench,
   RefreshCw,
+  PackageSearch,
 } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
 
 import {
+  checkFleetCompatibility,
   deleteFleetJob,
   decideFleetOperatorGate,
   retryFleetJob,
@@ -31,8 +47,13 @@ import {
   resolveDispatchOutcome,
   updateFleetJob,
 } from "@/lib/api";
-import { useFleetQueue, useFleetSummary } from "@/lib/queries";
-import { userMessage } from "@/lib/errors";
+import { getFocusedFleetJob } from "@/lib/api/fleet";
+import { useAuth } from "@/lib/auth-context";
+import { queryKeys } from "@/lib/query-client";
+import { ErrorState } from "@/components/ui/error-state";
+import { useFleetQueue, useFleetSummary, useSpoolmanStatus } from "@/lib/queries";
+import { useSpoolmanAdministrator } from "@/lib/queries/settings-spoolman";
+import { parseApiError, userMessage, type ApiError } from "@/lib/errors";
 import { getSessionVersion } from "@/lib/session-transport";
 import {
   usePrinterMaintenance,
@@ -59,6 +80,8 @@ import { SettingsRowMenu } from "@/components/settings-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Localized } from "@/components/ui/localized";
 import { FleetRoutingCanvas } from "./fleet-routing-canvas";
+import { FleetReservationReview } from "./fleet-reservation-review";
+import { DURATION, useMountTransition } from "@printstash/ui";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { feedHoldLabel, useProjectFeeds } from "./project-feed-picker";
 import "./fleet-panels.css";
@@ -81,6 +104,7 @@ interface QueueEditDraft {
   priority: JobPriority;
   targetGroup: string;
   compatibilityPolicy: CompatibilityPolicy;
+  reselectedOverride?: boolean;
   queuePosition: string;
 }
 
@@ -284,11 +308,15 @@ function FarmDispatchBoard({
 export function FleetQueuePanel({
   printers,
   initialView = "queued",
+  focusJobId,
+  focusCatalogReady = false,
   onAdd,
   deps,
 }: {
   printers: PrinterRead[];
   initialView?: FleetQueueView;
+  focusJobId?: number;
+  focusCatalogReady?: boolean;
   onAdd?: () => void;
   deps?: Partial<FleetQueueDeps>;
 }) {
@@ -303,14 +331,113 @@ export function FleetQueuePanel({
   const [groupFilter, setGroupFilter] = useState("all");
   const [historyLimit, setHistoryLimit] = useState(20);
   const commandClient = useQueryClient();
-  const queueQuery = useFleetQueue({ refetchInterval: FLEET_LIVE_REFRESH_MS, historyLimit });
-  const summaryQuery = useFleetSummary({ refetchInterval: FLEET_LIVE_REFRESH_MS });
+  const focusMode = focusJobId !== undefined;
+  const { user, verified } = useAuth();
+  const spoolmanSession = useSpoolmanAdministrator();
+  const canCheckStock = verified === true && spoolmanSession !== null;
+  // Configuration admission is independent of the live Fleet and stock review queries.
+  const spoolman = useSpoolmanStatus({ enabled: canCheckStock });
+  const canReviewStock =
+    canCheckStock && spoolman.isSuccess && spoolman.data?.enabled && !!spoolman.data.base_url;
+  const [stockReview, setStockReview] = useState<{
+    session: number;
+    instance: number;
+    jobId?: number;
+    open: boolean;
+  } | null>(null);
+  const reviewTrigger = useRef<HTMLElement | null>(null);
+  const reviewFallback = useRef<HTMLButtonElement>(null);
+  const focusedQueue = useRef<HTMLDivElement>(null);
+  const stockReviewOpen = !!(
+    canReviewStock &&
+    stockReview?.open &&
+    stockReview.session === spoolmanSession
+  );
+  const stockDialog = useMountTransition(stockReviewOpen, DURATION.fast);
+  if (stockReview?.open && !stockReviewOpen) setStockReview(null);
+
+  function openStockReview(trigger: HTMLElement, jobId?: number) {
+    if (!canReviewStock || spoolmanSession === null) return;
+    reviewTrigger.current = trigger;
+    setStockReview((previous) => ({
+      session: spoolmanSession,
+      instance: (previous?.instance ?? 0) + 1,
+      jobId,
+      open: true,
+    }));
+  }
+
+  function closeStockReview() {
+    setStockReview((current) => current && { ...current, open: false });
+    queueMicrotask(() => {
+      if (!reviewTrigger.current?.isConnected) {
+        (reviewFallback.current ?? focusedQueue.current)?.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  function stockReviewAction(job: PrintJobRead) {
+    if (!canReviewStock || !job.stock_held) return null;
+    const label = uiText("fleet.reservations.reviewFor", {
+      name: dispatchName(job.remote_filename),
+    });
+    return (
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={label}
+        title={label}
+        onClick={(event) => openStockReview(event.currentTarget, job.id)}
+      >
+        <PackageSearch className="h-3.5 w-3.5" aria-hidden />
+      </Button>
+    );
+  }
+  const normalQueue = useFleetQueue({
+    refetchInterval: FLEET_LIVE_REFRESH_MS,
+    historyLimit,
+    enabled: !focusMode,
+  });
+  const focused = useQuery({
+    queryKey: [...queryKeys.fleetQueue, "focus", user?.id, focusJobId],
+    queryFn: ({ signal }) => {
+      if (focusJobId === undefined) throw new Error("A focused job ID is required.");
+      return getFocusedFleetJob(focusJobId, { signal });
+    },
+    enabled: focusMode && user !== null && verified === true,
+    staleTime: 0,
+    gcTime: 0,
+    refetchInterval: FLEET_LIVE_REFRESH_MS,
+  });
+  const queueQuery = focusMode ? focused : normalQueue;
+  const summaryQuery = useFleetSummary({
+    enabled: !focusMode,
+    refetchInterval: FLEET_LIVE_REFRESH_MS,
+  });
   const [deleteTarget, setDeleteTarget] = useState<PrintJobRead | null>(null);
   const [editTarget, setEditTarget] = useState<PrintJobRead | null>(null);
+  const [editSession, setEditSession] = useState<number | null>(null);
+  const sessionVersion = useSyncExternalStore(onAuthChange, getSessionVersion, getSessionVersion);
+  const [editReview, setEditReview] = useState<{
+    draft: symbol;
+    payload: QueueJobUpdate;
+    mismatch: ReviewedMismatch;
+  } | null>(null);
+  const savingEdit = useRef(false);
   const [resolveTarget, setResolveTarget] = useState<PrintJobRead | null>(null);
   const [draft, setDraft] = useState<QueueEditDraft | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
-  const jobs = queueQuery.data ?? [];
+  const jobs = focusMode
+    ? (focused.isError || !focused.isFetchedAfterMount ? [] : (focused.data ?? [])).filter(
+        ({ id }) => id === focusJobId,
+      )
+    : (queueQuery.data ?? []);
+  const didFocus = useRef(false);
+  const focusRow = useCallback((element: HTMLDivElement | null) => {
+    if (!element || didFocus.current) return;
+    didFocus.current = true;
+    if (document.activeElement === document.body) element.focus();
+  }, []);
   const printerNames = useMemo(
     () => new Map(printers.map((printer) => [printer.id, printer.name])),
     [printers],
@@ -319,6 +446,13 @@ export function FleetQueuePanel({
     () => new Set(printers.filter((printer) => printer.access.can_control).map(({ id }) => id)),
     [printers],
   );
+  function canActOnFocus(job: PrintJobRead) {
+    if (!focusCatalogReady) return false;
+    if (job.printer_id === null) return user?.is_superuser === true && job.state === "queued";
+    if (job.error === "dispatch_outcome_unknown") return controllablePrinterIds.has(job.printer_id);
+    return printerNames.has(job.printer_id);
+  }
+
   const groups = [
     ...new Set(printers.flatMap((printer) => (printer.group ? [printer.group] : []))),
   ].sort();
@@ -371,17 +505,26 @@ export function FleetQueuePanel({
       {uiText("Add to queue")}
     </Button>
   ) : null;
-  async function mutate<T>(jobId: number, action: () => Promise<T>): Promise<boolean> {
+  async function mutate<T>(
+    jobId: number,
+    action: () => Promise<T>,
+    onError?: (error: ApiError) => Promise<void>,
+  ): Promise<boolean> {
+    if (focusMode && !jobs.some((job) => job.id === jobId && canActOnFocus(job))) return false;
     const session = getSessionVersion();
     setBusy(jobId);
     try {
       await action();
       if (session !== getSessionVersion()) return false;
       refreshFleet(commandClient, session);
-      await Promise.all([queueQuery.refetch(), summaryQuery.refetch()]);
-      return true;
+      if (focusMode) await focused.refetch();
+      else await Promise.all([normalQueue.refetch(), summaryQuery.refetch()]);
+      return session === getSessionVersion();
     } catch (error) {
-      toast.error(error);
+      if (session === getSessionVersion()) {
+        if (onError) await onError(parseApiError(error));
+        else toast.error(error);
+      }
       return false;
     } finally {
       setBusy(null);
@@ -404,7 +547,37 @@ export function FleetQueuePanel({
     draftPrinter?.id === editTarget?.printer_id ? editTarget?.feed_assignment : undefined,
   );
 
+  const editKey =
+    editTarget && draft && editSession === sessionVersion
+      ? JSON.stringify([
+          sessionVersion,
+          editTarget.id,
+          editTarget.updated_at,
+          draft,
+          draftPrinter?.access.can_print,
+          feeds.assignments,
+          feeds.loading,
+          feeds.invalid,
+        ])
+      : null;
+  const editIdentity = useMemo(() => (editKey === null ? null : Symbol()), [editKey]);
+  const latestEdit = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    latestEdit.current = editIdentity;
+    return () => {
+      latestEdit.current = null;
+    };
+  }, [editIdentity]);
+
+  function closeEdit() {
+    setEditTarget(null);
+    setDraft(null);
+    setEditReview(null);
+  }
+
   function beginEdit(job: PrintJobRead, destination?: PrinterRead) {
+    setEditSession(getSessionVersion());
+    setEditReview(null);
     setEditTarget(job);
     const initial = editDraft(job);
     setDraft(
@@ -419,8 +592,20 @@ export function FleetQueuePanel({
     );
   }
 
-  async function saveEdit() {
-    if (!editTarget || !draft || feeds.invalid) return;
+  async function saveEdit(review?: NonNullable<typeof editReview>) {
+    const submittedDraft = latestEdit.current;
+    if (
+      !editTarget ||
+      !draft ||
+      submittedDraft === null ||
+      savingEdit.current ||
+      editSession !== getSessionVersion() ||
+      feeds.loading ||
+      feeds.invalid ||
+      (review && review.draft !== submittedDraft)
+    )
+      return;
+    if (focusMode && draft.strategy === "manual" && !draftPrinter) return;
     const payload: QueueJobUpdate = { expected_updated_at: editTarget.updated_at };
     const targetGroup = draft.targetGroup.trim() || null;
     const queuePosition = Math.max(1, Number(draft.queuePosition) || 1);
@@ -435,7 +620,10 @@ export function FleetQueuePanel({
     }
     if (draft.priority !== (editTarget.priority ?? "normal")) payload.priority = draft.priority;
     if (targetGroup !== (editTarget.target_group ?? null)) payload.target_group = targetGroup;
-    if (draft.compatibilityPolicy !== (editTarget.compatibility_policy ?? "safe")) {
+    if (
+      draft.reselectedOverride ||
+      draft.compatibilityPolicy !== (editTarget.compatibility_policy ?? "safe")
+    ) {
       payload.compatibility_policy = draft.compatibilityPolicy;
     }
     if (queuePosition !== editTarget.queue_position) payload.queue_position = queuePosition;
@@ -448,11 +636,51 @@ export function FleetQueuePanel({
         payload.feed_assignment = assignment;
       }
     }
-    const saved = await mutate(editTarget.id, () => updateJob(editTarget.id, payload));
-    if (saved) {
-      setEditTarget(null);
-      setDraft(null);
-      toast.success(uiText("Queue job updated"));
+    const write = review
+      ? {
+          ...review.payload,
+          compatibility_policy: "allow_mismatch" as const,
+          compatibility_confirmation: review.mismatch.compatibility_confirmation,
+        }
+      : payload;
+    const isCurrent = () =>
+      latestEdit.current === submittedDraft && editSession === getSessionVersion();
+    savingEdit.current = true;
+    try {
+      const saved = await mutate(
+        editTarget.id,
+        () => updateJob(editTarget.id, write),
+        async (error) => {
+          if (!isCurrent()) return;
+          if (
+            draft.compatibilityPolicy !== "allow_mismatch" ||
+            !draftPrinter?.access.can_print ||
+            !compatibilityConfirmationRequired(error)
+          ) {
+            toast.error(error);
+            return;
+          }
+          try {
+            const report = await checkFleetCompatibility(
+              editTarget.file_id,
+              [draftPrinter.id],
+              draftPlate ?? undefined,
+            );
+            if (!isCurrent()) return;
+            const mismatch = reviewedMismatches(report, editTarget.file_id, [draftPrinter.id])?.[0];
+            if (mismatch) setEditReview({ draft: submittedDraft, payload, mismatch });
+            else toast.error(uiText("Compatibility check failed"));
+          } catch (readError) {
+            if (isCurrent()) toast.error(readError);
+          }
+        },
+      );
+      if (saved && isCurrent()) {
+        closeEdit();
+        toast.success(uiText("Queue job updated"));
+      }
+    } finally {
+      savingEdit.current = false;
     }
   }
 
@@ -462,7 +690,64 @@ export function FleetQueuePanel({
     if (resolved) setResolveTarget(null);
   }
 
-  if (queueQuery.isLoading) {
+  function recentActions(job: PrintJobRead) {
+    return (
+      <>
+        {job.operator_gate_state === "pending" && (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy === job.id}
+              onClick={() => void mutate(job.id, () => decideOperatorGate(job.id, "release"))}
+            >
+              {uiText("Release")}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy === job.id}
+              onClick={() => void mutate(job.id, () => decideOperatorGate(job.id, "hold"))}
+            >
+              {uiText("Hold")}
+            </Button>
+          </>
+        )}
+        {job.error === "dispatch_outcome_unknown" &&
+          printers.some(
+            (printer) => printer.id === job.printer_id && printer.access.can_control,
+          ) && (
+            <Button size="sm" variant="outline" onClick={() => setUnresolved(job)}>
+              {uiText("Resolve print outcome")}
+            </Button>
+          )}
+        {job.retryable && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy === job.id}
+            onClick={() => void mutate(job.id, () => retryJob(job.id))}
+          >
+            <RefreshCw className="h-4 w-4" aria-hidden />
+            {uiText("Retry")}
+          </Button>
+        )}
+      </>
+    );
+  }
+
+  // A fresh job or printer read can withdraw a control while its dialog is open.
+  if (focusMode) {
+    const currentJob = jobs[0];
+    const canAct = !!currentJob && canActOnFocus(currentJob);
+    if (editTarget && (!canAct || currentJob.state !== "queued")) {
+      closeEdit();
+    }
+    if (unresolved && (!canAct || currentJob.error !== "dispatch_outcome_unknown"))
+      setUnresolved(null);
+  }
+
+  if (!focusMode && queueQuery.isLoading) {
     return (
       <Localized>
         <div className="space-y-3">
@@ -477,6 +762,17 @@ export function FleetQueuePanel({
   return (
     <Localized>
       <div className="fleet-panels space-y-4">
+        {canReviewStock && stockDialog.mounted && stockReview?.session === spoolmanSession && (
+          <FleetReservationReview
+            key={stockReview.instance}
+            open={stockReviewOpen}
+            session={stockReview.session}
+            jobId={stockReview.jobId}
+            onClose={closeStockReview}
+            printers={printers}
+            jobs={jobs}
+          />
+        )}
         <ConfirmModal
           open={deleteTarget !== null}
           onClose={() => setDeleteTarget(null)}
@@ -571,12 +867,9 @@ export function FleetQueuePanel({
           }
         />
         <Modal
-          open={editTarget !== null && draft !== null}
+          open={editIdentity !== null}
           onClose={() => {
-            if (busy !== editTarget?.id) {
-              setEditTarget(null);
-              setDraft(null);
-            }
+            if (busy !== editTarget?.id) closeEdit();
           }}
           title={uiText("Edit queue job")}
           description={uiText(
@@ -585,23 +878,18 @@ export function FleetQueuePanel({
           footer={
             editTarget && draft ? (
               <>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setEditTarget(null);
-                    setDraft(null);
-                  }}
-                  disabled={busy === editTarget.id}
-                >
+                <Button variant="outline" onClick={closeEdit} disabled={busy === editTarget.id}>
                   {uiText("Cancel")}
                 </Button>
                 <Button
                   onClick={() => void saveEdit()}
                   loading={busy === editTarget.id}
                   disabled={
-                    (draft.strategy === "manual" && !draft.printerId) ||
+                    (draft.strategy === "manual" &&
+                      (!draft.printerId || (focusMode && !draftPrinter))) ||
                     !Number.isInteger(Number(draft.queuePosition)) ||
                     Number(draft.queuePosition) < 1 ||
+                    feeds.loading ||
                     feeds.invalid ||
                     (draftPlate != null &&
                       draftPrinter?.provider === "bambu_lan" &&
@@ -707,7 +995,12 @@ export function FleetQueuePanel({
                     value={draft.compatibilityPolicy}
                     onChange={(event) => {
                       const compatibilityPolicy = parseCompatibilityPolicy(event.target.value);
-                      if (compatibilityPolicy) setDraft({ ...draft, compatibilityPolicy });
+                      if (compatibilityPolicy)
+                        setDraft({
+                          ...draft,
+                          compatibilityPolicy,
+                          reselectedOverride: compatibilityPolicy === "allow_mismatch",
+                        });
                     }}
                   >
                     <option value="safe">{uiText("Require compatible material")}</option>
@@ -718,315 +1011,354 @@ export function FleetQueuePanel({
             </div>
           )}
         </Modal>
-        {summaryQuery.isError && (
-          <div role="alert">
-            {userMessage(summaryQuery.error)}{" "}
-            <Button size="sm" variant="outline" onClick={() => void summaryQuery.refetch()}>
-              {uiText("Retry")}
-            </Button>
-          </div>
-        )}
-        {!!summaryQuery.data?.printers.length && (
-          <section className="routing-map-shell" aria-label={uiText("Farm routing")}>
-            <header className="routing-map-title">
-              <h2 className="routing-map-heading">
-                <GitFork size={20} />
-                {uiText("Farm routing")}
-              </h2>
-              <div className="routing-map-actions">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-pressed={mapView}
-                  onClick={() => setMapView(true)}
-                >
-                  <Network />
-                  {uiText("Map")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-pressed={!mapView}
-                  onClick={() => setMapView(false)}
-                >
-                  <Table2 />
-                  {uiText("Table")}
-                </Button>
-              </div>
-            </header>
-            {mapView ? (
-              <FleetRoutingCanvas
-                rows={farmRows}
-                printers={printers}
-                jobs={queued.filter(matchesFilters)}
-                onEdit={beginEdit}
-                onAdd={onAdd}
-                onJobs={(id, running) => {
-                  setPrinterFilter(id);
-                  setQueueView(running ? "active" : "queued");
-                }}
+        <ConfirmModal
+          open={editReview !== null && editReview.draft === editIdentity}
+          onClose={() => setEditReview(null)}
+          onConfirm={() => {
+            setEditReview(null);
+            if (editReview) void saveEdit(editReview);
+          }}
+          title={uiText("Print with a known material mismatch?")}
+          description={uiText(
+            "The selected G-code material or nozzle does not match the printer’s known loaded state. Continuing records an audited override. Color differences alone do not block printing.",
+          )}
+          confirmLabel={uiText("Print anyway")}
+        >
+          {editReview && editTarget && (
+            <ul className="space-y-1 text-sm wrap-anywhere">
+              {mismatchReviewFacts(
+                editTarget.remote_filename,
+                draftPlate ?? null,
+                [editReview.mismatch],
+                (id) => printerNames.get(id),
+              ).map(({ key, text }) => (
+                <li key={key}>{text}</li>
+              ))}
+            </ul>
+          )}
+        </ConfirmModal>
+        {focusMode ? (
+          <div className="queue-register" ref={focusedQueue} tabIndex={-1}>
+            {focused.isError ? (
+              <ErrorState
+                message={uiText("workshop.focusUnavailable")}
+                retryLabel={uiText("Retry")}
+                onRetry={() => void focused.refetch()}
               />
+            ) : focused.isPending || !focused.isFetchedAfterMount ? (
+              <p role="status" className="p-4 text-sm text-muted-foreground">
+                {uiText("Loading…")}
+              </p>
             ) : (
-              <FarmDispatchBoard
-                queued={queued}
-                rows={farmRows}
-                selected={printerFilter}
-                onSelect={(id, view) => {
-                  setPrinterFilter(id);
-                  if (view) setQueueView(view);
-                }}
+              <QueueSection
+                title={uiText("workshop.focusJob")}
+                emptyState={uiText("workshop.focusGone")}
+                emptyAction={null}
+                jobs={jobs}
+                printerNames={printerNames}
+                busy={busy}
+                focusRow={focusRow}
+                actions={(job) =>
+                  !canActOnFocus(job) ? null : job.state === "queued" ? (
+                    <>
+                      {stockReviewAction(job)}
+                      <Button variant="outline" size="sm" onClick={() => beginEdit(job)}>
+                        {uiText("Edit")}
+                      </Button>
+                    </>
+                  ) : (
+                    recentActions(job)
+                  )
+                }
               />
             )}
-          </section>
-        )}
-        <div className="queue-register">
-          <div className="fleet-filter-row queue-register-toolbar">
-            <h2>
-              <ListOrdered size={19} />
-              {uiText("Print queue")}
-            </h2>
-            <div className="farm-queue-scopes" role="group" aria-label={uiText("fleet.queueView")}>
-              {(["queued", "active", "recent"] as const).map((view) => {
-                const label =
-                  view === "queued"
-                    ? uiText("Queued")
-                    : view === "active"
-                      ? uiText("Active")
-                      : uiText("Recent");
-                return (
-                  <Button
-                    key={view}
-                    size="sm"
-                    variant="ghost"
-                    className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-                    aria-label={label}
-                    aria-pressed={queueView === view}
-                    onClick={() => setQueueView(view)}
-                  >
-                    {label}
-                    {view !== "recent" && (
-                      <span>
-                        {(view === "queued" ? queued : active).filter(matchesFilters).length}
-                      </span>
-                    )}
-                  </Button>
-                );
-              })}
-            </div>
-            <label>
-              {uiText("Printer")}
-              <select
-                className={inputClasses}
-                aria-label={uiText("Printer")}
-                value={printerFilter}
-                onChange={(event) => setPrinterFilter(event.target.value)}
-              >
-                <option value="all">{uiText("All printers")}</option>
-                <option value="unassigned">{uiText("Unassigned")}</option>
-                {printers.map((printer) => (
-                  <option key={printer.id} value={printer.id}>
-                    {printer.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              {uiText("Group")}
-              <select
-                className={inputClasses}
-                aria-label={uiText("Group")}
-                value={groupFilter}
-                onChange={(event) => {
-                  setGroupFilter(event.target.value);
-                  setPrinterFilter("all");
-                }}
-              >
-                <option value="all">{uiText("All groups")}</option>
-                {groups.map((group) => (
-                  <option key={group} value={group}>
-                    {group}
-                  </option>
-                ))}
-              </select>
-            </label>
           </div>
-          {queueQuery.isError && (
-            <div role="alert" className="space-y-2 text-sm text-destructive">
-              <p>{userMessage(queueQuery.error)}</p>
-              <Button variant="outline" size="sm" onClick={() => void queueQuery.refetch()}>
-                {uiText("Retry")}
-              </Button>
-            </div>
-          )}
-          {queueView === "queued" && (
-            <QueueSection
-              emptyState={emptyState}
-              emptyAction={emptyAction}
-              title={uiText("Queued")}
-              jobs={queued.filter(matchesFilters)}
-              printerNames={printerNames}
-              busy={busy}
-              actions={(job) => (
-                <>
-                  {(() => {
-                    const lane = queued.filter(
-                      (row) => (row.priority ?? "normal") === (job.priority ?? "normal"),
-                    );
-                    const laneIndex = lane.findIndex((row) => row.id === job.id);
+        ) : (
+          <>
+            {summaryQuery.isError && (
+              <div role="alert">
+                {userMessage(summaryQuery.error)}{" "}
+                <Button size="sm" variant="outline" onClick={() => void summaryQuery.refetch()}>
+                  {uiText("Retry")}
+                </Button>
+              </div>
+            )}
+            {!!summaryQuery.data?.printers.length && (
+              <section className="routing-map-shell" aria-label={uiText("Farm routing")}>
+                <header className="routing-map-title">
+                  <h2 className="routing-map-heading">
+                    <GitFork size={20} />
+                    {uiText("Farm routing")}
+                  </h2>
+                  <div className="routing-map-actions">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-pressed={mapView}
+                      onClick={() => setMapView(true)}
+                    >
+                      <Network />
+                      {uiText("Map")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-pressed={!mapView}
+                      onClick={() => setMapView(false)}
+                    >
+                      <Table2 />
+                      {uiText("Table")}
+                    </Button>
+                  </div>
+                </header>
+                {mapView ? (
+                  <FleetRoutingCanvas
+                    rows={farmRows}
+                    printers={printers}
+                    jobs={queued.filter(matchesFilters)}
+                    onEdit={beginEdit}
+                    onAdd={onAdd}
+                    onJobs={(id, running) => {
+                      setPrinterFilter(id);
+                      setQueueView(running ? "active" : "queued");
+                    }}
+                  />
+                ) : (
+                  <FarmDispatchBoard
+                    queued={queued}
+                    rows={farmRows}
+                    selected={printerFilter}
+                    onSelect={(id, view) => {
+                      setPrinterFilter(id);
+                      if (view) setQueueView(view);
+                    }}
+                  />
+                )}
+              </section>
+            )}
+            <div className="queue-register">
+              <div className="fleet-filter-row queue-register-toolbar">
+                <h2>
+                  <ListOrdered size={19} />
+                  {uiText("Print queue")}
+                </h2>
+                <div
+                  className="farm-queue-scopes"
+                  role="group"
+                  aria-label={uiText("fleet.queueView")}
+                >
+                  {(["queued", "active", "recent"] as const).map((view) => {
+                    const label =
+                      view === "queued"
+                        ? uiText("Queued")
+                        : view === "active"
+                          ? uiText("Active")
+                          : uiText("Recent");
                     return (
-                      <>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={uiText("Move {value1} up", {
-                            value1: String(job.remote_filename),
-                          })}
-                          disabled={busy === job.id || laneIndex === 0}
-                          onClick={() =>
-                            void mutate(job.id, () =>
-                              updateJob(job.id, {
-                                queue_position: laneIndex,
-                                expected_updated_at: job.updated_at,
-                              }),
-                            )
-                          }
-                        >
-                          <ArrowUp className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={uiText("Move {value1} down", {
-                            value1: String(job.remote_filename),
-                          })}
-                          disabled={busy === job.id || laneIndex === lane.length - 1}
-                          onClick={() =>
-                            void mutate(job.id, () =>
-                              updateJob(job.id, {
-                                queue_position: laneIndex + 2,
-                                expected_updated_at: job.updated_at,
-                              }),
-                            )
-                          }
-                        >
-                          <ArrowDown className="h-3.5 w-3.5" />
-                        </Button>
-                      </>
-                    );
-                  })()}
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={uiText("Edit {value1}", { value1: String(job.remote_filename) })}
-                    disabled={busy === job.id}
-                    onClick={() => beginEdit(job)}
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={uiText("Delete {value1}", { value1: String(job.remote_filename) })}
-                    disabled={busy === job.id}
-                    onClick={() => setDeleteTarget(job)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
-                </>
-              )}
-            />
-          )}
-          {queueView === "active" && (
-            <QueueSection
-              emptyState={emptyState}
-              emptyAction={emptyAction}
-              title={uiText("Active")}
-              jobs={active.filter(matchesFilters)}
-              printerNames={printerNames}
-              busy={busy}
-              actions={(job) =>
-                job.printer_id != null && controllablePrinterIds.has(job.printer_id) ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={busy === job.id}
-                    onClick={() => setResolveTarget(job)}
-                  >
-                    {uiText("Resolve")}
-                  </Button>
-                ) : null
-              }
-            />
-          )}
-          {queueView === "recent" && (
-            <QueueSection
-              emptyState={emptyState}
-              emptyAction={emptyAction}
-              title={uiText("Recent")}
-              jobs={recent.filter(matchesFilters)}
-              printerNames={printerNames}
-              busy={busy}
-              actions={(job) => (
-                <>
-                  {job.operator_gate_state === "pending" && (
-                    <>
                       <Button
-                        variant="outline"
+                        key={view}
                         size="sm"
-                        disabled={busy === job.id}
-                        onClick={() =>
-                          void mutate(job.id, () => decideOperatorGate(job.id, "release"))
-                        }
+                        variant="ghost"
+                        className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                        aria-label={label}
+                        aria-pressed={queueView === view}
+                        onClick={() => setQueueView(view)}
                       >
-                        {uiText("Release")}
+                        {label}
+                        {view !== "recent" && (
+                          <span>
+                            {(view === "queued" ? queued : active).filter(matchesFilters).length}
+                          </span>
+                        )}
+                      </Button>
+                    );
+                  })}
+                </div>
+                <label>
+                  {uiText("Printer")}
+                  <select
+                    className={inputClasses}
+                    aria-label={uiText("Printer")}
+                    value={printerFilter}
+                    onChange={(event) => setPrinterFilter(event.target.value)}
+                  >
+                    <option value="all">{uiText("All printers")}</option>
+                    <option value="unassigned">{uiText("Unassigned")}</option>
+                    {printers.map((printer) => (
+                      <option key={printer.id} value={printer.id}>
+                        {printer.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {uiText("Group")}
+                  <select
+                    className={inputClasses}
+                    aria-label={uiText("Group")}
+                    value={groupFilter}
+                    onChange={(event) => {
+                      setGroupFilter(event.target.value);
+                      setPrinterFilter("all");
+                    }}
+                  >
+                    <option value="all">{uiText("All groups")}</option>
+                    {groups.map((group) => (
+                      <option key={group} value={group}>
+                        {group}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {canReviewStock && (
+                  <Button
+                    ref={reviewFallback}
+                    size="sm"
+                    variant="outline"
+                    onClick={(event) => openStockReview(event.currentTarget)}
+                  >
+                    {uiText("fleet.reservations.review")}
+                  </Button>
+                )}
+              </div>
+              {queueQuery.isError && (
+                <div role="alert" className="space-y-2 text-sm text-destructive">
+                  <p>{userMessage(queueQuery.error)}</p>
+                  <Button variant="outline" size="sm" onClick={() => void queueQuery.refetch()}>
+                    {uiText("Retry")}
+                  </Button>
+                </div>
+              )}
+              {queueView === "queued" && (
+                <QueueSection
+                  emptyState={emptyState}
+                  emptyAction={emptyAction}
+                  title={uiText("Queued")}
+                  jobs={queued.filter(matchesFilters)}
+                  printerNames={printerNames}
+                  busy={busy}
+                  actions={(job) => (
+                    <>
+                      {stockReviewAction(job)}
+                      {(() => {
+                        const lane = queued.filter(
+                          (row) => (row.priority ?? "normal") === (job.priority ?? "normal"),
+                        );
+                        const laneIndex = lane.findIndex((row) => row.id === job.id);
+                        return (
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={uiText("Move {value1} up", {
+                                value1: String(job.remote_filename),
+                              })}
+                              disabled={busy === job.id || laneIndex === 0}
+                              onClick={() =>
+                                void mutate(job.id, () =>
+                                  updateJob(job.id, {
+                                    queue_position: laneIndex,
+                                    expected_updated_at: job.updated_at,
+                                  }),
+                                )
+                              }
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={uiText("Move {value1} down", {
+                                value1: String(job.remote_filename),
+                              })}
+                              disabled={busy === job.id || laneIndex === lane.length - 1}
+                              onClick={() =>
+                                void mutate(job.id, () =>
+                                  updateJob(job.id, {
+                                    queue_position: laneIndex + 2,
+                                    expected_updated_at: job.updated_at,
+                                  }),
+                                )
+                              }
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </Button>
+                          </>
+                        );
+                      })()}
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={uiText("Edit {value1}", {
+                          value1: String(job.remote_filename),
+                        })}
+                        disabled={busy === job.id}
+                        onClick={() => beginEdit(job)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
                       </Button>
                       <Button
-                        variant="outline"
-                        size="sm"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={uiText("Delete {value1}", {
+                          value1: String(job.remote_filename),
+                        })}
                         disabled={busy === job.id}
-                        onClick={() =>
-                          void mutate(job.id, () => decideOperatorGate(job.id, "hold"))
-                        }
+                        onClick={() => setDeleteTarget(job)}
                       >
-                        {uiText("Hold")}
+                        <Trash2 className="h-3.5 w-3.5" />
                       </Button>
                     </>
                   )}
-                  {job.error === "dispatch_outcome_unknown" &&
-                    printers.some(
-                      (printer) => printer.id === job.printer_id && printer.access.can_control,
-                    ) && (
-                      <Button size="sm" variant="outline" onClick={() => setUnresolved(job)}>
-                        {uiText("Resolve print outcome")}
-                      </Button>
-                    )}
-                  {job.retryable && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={busy === job.id}
-                      onClick={() => void mutate(job.id, () => retryJob(job.id))}
-                    >
-                      <RefreshCw className="h-4 w-4" aria-hidden />
-                      {uiText("Retry")}
-                    </Button>
-                  )}
-                </>
+                />
               )}
-            />
-          )}
-          {queueView === "recent" && recent.length >= historyLimit && historyLimit < 100 && (
-            <div className="flex justify-center">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setHistoryLimit((value) => Math.min(value + 20, 100))}
-              >
-                {uiText("Load older jobs")}
-              </Button>
+              {queueView === "active" && (
+                <QueueSection
+                  emptyState={emptyState}
+                  emptyAction={emptyAction}
+                  title={uiText("Active")}
+                  jobs={active.filter(matchesFilters)}
+                  printerNames={printerNames}
+                  busy={busy}
+                  actions={(job) =>
+                    job.printer_id != null && controllablePrinterIds.has(job.printer_id) ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busy === job.id}
+                        onClick={() => setResolveTarget(job)}
+                      >
+                        {uiText("Resolve")}
+                      </Button>
+                    ) : null
+                  }
+                />
+              )}
+              {queueView === "recent" && (
+                <QueueSection
+                  emptyState={emptyState}
+                  emptyAction={emptyAction}
+                  title={uiText("Recent")}
+                  jobs={recent.filter(matchesFilters)}
+                  printerNames={printerNames}
+                  busy={busy}
+                  actions={recentActions}
+                />
+              )}
+              {queueView === "recent" && recent.length >= historyLimit && historyLimit < 100 && (
+                <div className="flex justify-center">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setHistoryLimit((value) => Math.min(value + 20, 100))}
+                  >
+                    {uiText("Load older jobs")}
+                  </Button>
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </>
+        )}
       </div>
     </Localized>
   );
@@ -1040,6 +1372,7 @@ function QueueSection({
   printerNames,
   busy,
   actions,
+  focusRow,
 }: {
   title: string;
   emptyState: string;
@@ -1048,6 +1381,7 @@ function QueueSection({
   printerNames: Map<number, string>;
   busy: number | null;
   actions?: (job: PrintJobRead, index: number) => React.ReactNode;
+  focusRow?: (element: HTMLDivElement | null) => void;
 }) {
   useUiLocale();
   const groups = Array.from(
@@ -1060,7 +1394,12 @@ function QueueSection({
     }, new Map<string, Array<{ job: PrintJobRead; index: number }>>()),
   );
   const row = (job: PrintJobRead, index: number) => (
-    <div key={job.id} className="queue-register-row">
+    <div
+      key={job.id}
+      ref={focusRow}
+      tabIndex={focusRow ? -1 : undefined}
+      className="queue-register-row"
+    >
       <div className="queue-register-name">
         <span className="queue-file-mark">
           <FileBox size={17} />
@@ -1099,7 +1438,10 @@ function QueueSection({
       <div
         className="queue-register-state"
         data-state={
-          job.hold_reason || job.blocked_reason || job.operator_gate_state === "pending"
+          job.stock_held ||
+          job.hold_reason ||
+          job.blocked_reason ||
+          job.operator_gate_state === "pending"
             ? "held"
             : job.state
         }
@@ -1108,6 +1450,7 @@ function QueueSection({
           <i />
           {knownUiText(job.state)}
         </strong>
+        {job.stock_held && <small>{uiText("fleet.reservations.held")}</small>}
         {job.hold_reason && <small>{feedHoldLabel(job.hold_reason)}</small>}
         {job.blocked_reason && <small>{knownUiText(job.blocked_reason)}</small>}
         {job.error === "dispatch_outcome_unknown" && (
@@ -1124,7 +1467,10 @@ function QueueSection({
           </div>
         )}
       </div>
-      <div className="queue-register-actions" aria-busy={busy === job.id}>
+      <div
+        className={job.stock_held ? "queue-register-actions flex-wrap" : "queue-register-actions"}
+        aria-busy={busy === job.id}
+      >
         {actions?.(job, index)}
       </div>
     </div>

@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, cast
 
+from printstash_core.gcode.print_demand import read_print_demand
 from printstash_core.gcode.settings import CapturedSettings, capture_settings
 from printstash_core.mesh.measurements import (
     VolumeNotCalculated,
@@ -106,7 +107,7 @@ from app.modules.storage.storage_ownership import (
 from app.modules.work.contracts import JobExecution
 from app.runtime.native_admission import AdmissionTooLarge
 
-from . import records
+from . import gcode_demand, records
 from .kinds import group
 
 logger = get_logger(__name__)
@@ -181,23 +182,9 @@ def _begin(
             file_row = _live_file(session, file_id)
         except ArtifactGone:
             return None
-        kinds = group(definition).recipes_for(file_row.file_type)
-        needed = records.needed(session, file_row, kinds, now=now)
-        if definition is JobKind.DERIVATIVES_PREVIEWS and execution is not None:
-            # This exact Job execution owns the active-subject claim. A DBOS
-            # replay after process death must fence its stranded RUNNING token,
-            # rather than treating it as somebody else's recent work.
-            needed.update(
-                kind
-                for kind, row in records.rows_for(session, file_row).items()
-                if kind in kinds and row.state is DerivativeState.RUNNING
-            )
-        attempts = {}
-        for kind in needed:
-            row = records.begin(session, file_row, kind, kinds[kind], now=now)
-            attempts[kind] = records.attempt(
-                session, file_row, row, execution=execution
-            )
+        attempts = records.begin_group(
+            session, file_row, definition, now=now, execution=execution
+        )
         if claimed is not None:
             claimed(session, file_row, attempts)
         # Load what the caller reads while this transaction is still open: a
@@ -934,6 +921,7 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
     started = time.monotonic()
     meta: dict[str, Any] = {}
     captured = CapturedSettings()
+    plain_demand = None
     plate_metadata: list[dict[str, Any]] = []
     image: bytes | None = None
     embedded_kind = PreviewImageKind.SLICER_RENDER
@@ -1008,6 +996,12 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
                     else:
                         meta = gcode_parser.parse(source)
                         captured = capture_settings(source)
+                        if gcode_demand.plain_gcode(file_row):
+                            plain_demand = read_print_demand(
+                                source,
+                                source_sha256=file_row.sha256,
+                                checkpoint=checkpoint,
+                            )
                 except ResinFormatError, EmbeddedGcodeError:
                     _fail(
                         attempts[DerivativeKind.METADATA],
@@ -1044,10 +1038,12 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
     duration_ms = int((time.monotonic() - started) * 1000)
 
     if DerivativeKind.METADATA in needed and DerivativeKind.METADATA not in outcome:
+        from app.modules.printing.expenses import jobs as settlement_jobs
+        from app.modules.printing.expenses import late_material
         from app.modules.printing.profile_detection import upsert_detected_profiles
 
         with get_session_factory().scoped_session() as session:
-            records.mark_ready(
+            published_file = records.mark_ready(
                 session,
                 attempts[DerivativeKind.METADATA],
                 now=utcnow(),
@@ -1055,6 +1051,11 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
                     "slicer": meta.get("slicer_name"),
                     "slicer_settings": asdict(captured),
                     "plate_metadata": plate_metadata,
+                    **(
+                        gcode_demand.publication(file_row, plain_demand)
+                        if plain_demand is not None
+                        else {}
+                    ),
                     **(_sliced_output(file_row, sliced) if sliced is not None else {}),
                 },
                 duration_ms=duration_ms,
@@ -1096,6 +1097,15 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
                         session.add(
                             FilePlateMaterialRequirement(plate_id=plate.id, **entry)
                         )
+            if published_file.file_type is FileType.GCODE:
+                late_material.publish(
+                    session,
+                    published_file,
+                    meta,
+                    plate_metadata,
+                    slice_filaments,
+                    request=settlement_jobs.request,
+                )
             session.commit()
             try:
                 if file_row.file_type is not FileType.RESIN:

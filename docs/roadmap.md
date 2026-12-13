@@ -143,10 +143,38 @@ Shipped in 0.8.0:
   `filament_used_g` (reuses the existing `print_results` + `mm_to_grams`
   pipeline). Moonraker-measured prints only — Bambu does not report live
   consumption
-- Double-count safety: at write time, skip our own decrement when Spoolman
-  reports an active spool that Moonraker's native hook is already counting (with
-  a manual "write back anyway" override), plus a UI warning — so a print is
-  never counted twice
+- The original integration checked a global active-spool setting. Current
+  builds use [per-printer tracking and consumption review](provider-support.md#spoolman-consumption).
+
+### Inventory ownership
+
+[Materials](provider-support.md#find-a-spool) reads physical spools from
+Spoolman. Registration, labels, shelf moves, weighing and retirement stay
+there. The saved printer feed describes where an operator loaded material.
+A filament profile describes a reusable preset. Neither owns a balance.
+Installations without Spoolman can keep using manual feeds and local profiles.
+
+[Queue reservations](provider-support.md#reserve-filament-for-the-queue)
+use the selected plate's estimated demand and a fresh inventory reading.
+PrintStash keeps the queue order, stock holds and accounting decisions.
+Only a separate, verified consumption action can change the balance in
+Spoolman.
+
+We are keeping one editable inventory. Before adding a standalone local
+inventory, we need evidence from operators who work without Spoolman that
+the shorter setup justifies maintaining a second implementation. A label
+can identify a spool without conveying what it weighs or which installation
+issued its number.
+
+Any future transfer would need an export with the source identity, stable
+spool references, net weight, tare, units, observation time and retirement
+state. An import preview should match previously transferred references,
+flag conflicts and missing measurements, and require review for ambiguous
+matches. Name, color or a reused number alone cannot establish identity.
+Switching sources would require pausing writes, reconciling pending
+consumption, comparing balances and retaining a recovery export before
+enabling the new writer. These transfer and switching controls are not
+available today.
 
 ## 0.9 — Provider Maturity (delivered in 0.9.0)
 

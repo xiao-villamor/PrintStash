@@ -145,6 +145,36 @@ class TestRejection:
         assert cloud.alignment_score(surface, surface) == pytest.approx(0, abs=1e-9)
 
 
+class TestCloudIndex:
+    def test_uses_the_supplied_index_for_all_alignment_steps(self, box):
+        from scipy.spatial import KDTree
+
+        source = surface_of(*box(10, 12, 14))
+        target = surface_of(*box(10, 12, 9))
+        queries = []
+
+        class Index:
+            def __init__(self, points):
+                self.points = points
+                self.tree = KDTree(points)
+
+            def query(self, samples, *, workers):
+                queries.append((self.points is source.points, samples.shape, workers))
+                return self.tree.query(samples, workers=workers)
+
+        for score in (cloud.rank_score, cloud.alignment_score, cloud.rejects):
+            queries.clear()
+            assert score(source, target, index_factory=Index) == score(source, target)
+            assert queries[0] == (True, (49, 128, 3), 1)
+            if score is cloud.rank_score:
+                assert set(queries[1:]) == {(True, (256, 3), 1)}
+            else:
+                assert set(queries[1:]) == {
+                    (True, (512, 3), 1),
+                    (False, (512, 3), 1),
+                }
+
+
 class TestRankScore:
     @pytest.mark.parametrize(
         "transform",

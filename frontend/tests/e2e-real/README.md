@@ -35,7 +35,27 @@ caption conflict handling remains covered by the caption API and component suite
 `account.spec.ts` verifies password confirmation, password visibility, optional email,
 account deletion across reloads, and the API key receipt.
 
-`print-spools.spec.ts` prints a revision on the Moonraker emulator with a Spoolman spool active, imports the run, checks the reported spool in Model Activity, and queues a repeat whose confirmed spool plan is stored on a new attempt.
+`materials.spec.ts` opens Materials from Spoolman settings, checks the
+conditional inventory read, searches a real proxy response, and verifies
+that a member cannot open the page or trigger an inventory request.
+
+`print-spools.spec.ts` finds a spool by number in Prepare print and checks
+the saved queue selection against its inventory. It also prints a revision
+on the Moonraker emulator with a Spoolman spool active, imports the run,
+checks the unverified number in printer details and Model Activity, and
+confirms that Queue again keeps the picker empty until the operator
+selects a spool. The test reads the saved plan back from the new attempt.
+
+`spool-reservations.spec.ts` imports a sliced project with two 60 g plates
+and uses a loopback inventory with 100 g on the selected spool. It verifies
+the shortage, replacement, persisted hold and explicit release with the
+emulated printer in drain mode. The inventory records any unexpected write.
+
+`spoolman-consumption.spec.ts` starts a dedicated loopback emulator on an
+OS-assigned port. It applies the deduction once and drops the success
+acknowledgement. The test checks the balance before and after the operator
+reconciles the record, reloads Settings, and verifies that a printer grant
+alone cannot expose vault administration controls.
 
 `settings.spec.ts` verifies that shortening printer telemetry retention requires confirmation and that the confirmed policy survives reload.
 
@@ -281,6 +301,9 @@ AI Search settings: the Settings browser flow waits for loaded AI data, visits g
 `provenance.spec.ts` imports an actual browser capture, edits its Source metadata,
 creates a competing conditional edit, and verifies that the retained draft is
 persisted only after reviewing the current source version and explicitly retrying.
+
+`workshop-home.spec.ts` exercises the per-account startup choice, direct Library
+links, keyboard navigation to an emulated printer and visibility across sign-ins.
 
 `library-navigation.spec.ts` returns from real Model detail to a paginated Library,
 checking entry identity and scroll geometry in desktop grid and mobile list layouts,

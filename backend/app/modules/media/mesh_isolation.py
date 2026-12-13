@@ -308,12 +308,13 @@ class _CallbackWatchdog:
 
     def __init__(
         self,
-        pid: int,
+        rss: native_process.WorkerRSS,
         deadline: float,
         memory_budget: int,
         lifecycle: WorkerLifecycle = WorkerLifecycle.PROCESS_GROUP,
     ) -> None:
-        self.pid: Final[int] = pid
+        self.pid: Final[int] = rss.pid
+        self.sample_rss = rss.sample
         self.deadline: Final[float] = deadline
         self.memory_budget: Final[int] = memory_budget
         self.worker_lifecycle: Final[WorkerLifecycle] = lifecycle
@@ -330,7 +331,7 @@ class _CallbackWatchdog:
             # Sampling outside the lifecycle lock lets cleanup withdraw the
             # monitor even if a filesystem read is delayed. Check withdrawal
             # again under the lock before recording a cause or signalling.
-            rss = native_process.process_tree_rss_bytes(self.pid)
+            rss = self.sample_rss()
             with self.lifecycle:
                 if self.stopped.is_set():
                     return
@@ -487,10 +488,11 @@ def supervise_result(
         assert process.stdout is not None
         os.set_blocking(process.stdout.fileno(), False)
         deadline = time.monotonic() + timeout_seconds
+        worker_rss = native_process.WorkerRSS(
+            process.pid, spawned=not isinstance(process, worker_launch.ForkedWorker)
+        )
         if on_chunk is not None:
-            watchdog = _CallbackWatchdog(
-                process.pid, deadline, memory_budget, lifecycle
-            )
+            watchdog = _CallbackWatchdog(worker_rss, deadline, memory_budget, lifecycle)
             watchdog.thread.start()
         exit_descriptor = _exit_descriptor(process.pid)
         with selectors.DefaultSelector() as selector:
@@ -516,7 +518,7 @@ def supervise_result(
                 # Keep a single sampler for that tree, including while callbacks
                 # block; duplicate /proc walks only contend with useful work.
                 if watchdog is None:
-                    rss = native_process.process_tree_rss_bytes(process.pid)
+                    rss = worker_rss.sample()
                     if rss is not None:
                         peak_rss = rss if peak_rss is None else max(peak_rss, rss)
                         if rss > memory_budget:

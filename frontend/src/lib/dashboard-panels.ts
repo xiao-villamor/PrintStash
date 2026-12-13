@@ -7,14 +7,18 @@
  * header can never produce a panel the server would refuse.
  */
 import type { BusinessMetric, BusinessMetricRow } from "@/lib/api/analytics";
-import type {
-  CatalogMetric,
-  DashboardMeasure,
-  DashboardPanel,
-  ListOrder,
-  PanelWidth,
-  PrinterMeasure,
-  TrendPanel,
+import {
+  COST_REPORT_METRICS,
+  type AnalyticsPanel,
+  type CatalogMetric,
+  type CostReportMetric,
+  type CostReportPanel,
+  type DashboardMeasure,
+  type DashboardPanel,
+  type ListOrder,
+  type PanelWidth,
+  type PrinterMeasure,
+  type TrendPanel,
 } from "@/lib/api/dashboards";
 import {
   CATALOG_METRICS,
@@ -24,7 +28,27 @@ import {
 } from "@/lib/catalog-panels";
 import { formatCurrency } from "@/lib/currency";
 import { formatNumber } from "@/lib/format";
-import { uiText, type MessageKey } from "@/lib/locale";
+import { isMessageKey, uiText, type MessageKey, type MessageValues } from "@/lib/locale";
+
+export function costDashboardText(key: `costDashboards.${string}`, values?: MessageValues) {
+  return isMessageKey(key) ? uiText(key, values) : key;
+}
+
+export function costMetricLabel(metric: CostReportMetric) {
+  return costDashboardText(`costDashboards.${metric}`);
+}
+
+const COST_CLOCKS = {
+  attempt_energy: "costDashboards.finishedClock",
+  manufacturing: "costDashboards.closedClock",
+  loss: "costDashboards.closedClock",
+  delivery: "costDashboards.dispatchClock",
+  period_expenses: "costDashboards.effectiveClock",
+} as const satisfies Record<CostReportMetric, `costDashboards.${string}`>;
+
+export function costMetricClock(metric: CostReportMetric) {
+  return costDashboardText(COST_CLOCKS[metric]);
+}
 
 export type PanelSubject =
   | DashboardMeasure
@@ -91,7 +115,7 @@ function isPrinterMeasure(measure: DashboardMeasure): measure is PrinterMeasure 
   return measure !== "print_hours";
 }
 
-export function subjectOf(panel: DashboardPanel): PanelSubject {
+export function subjectOf(panel: AnalyticsPanel): PanelSubject {
   if (panel.kind === "catalog") return panel.metric;
   return "measure" in panel ? panel.measure : panel.kind;
 }
@@ -130,7 +154,7 @@ export function groupingsFor(subject: PanelSubject): readonly PanelGrouping[] {
 const PRINT_SCOPES: readonly PanelScope[] = ["printer", "collection", "material"];
 
 /** The filters a panel's metric accepts. */
-export function scopesOf(panel: DashboardPanel): readonly PanelScope[] {
+export function scopesOf(panel: AnalyticsPanel): readonly PanelScope[] {
   if (panel.kind === "catalog") return CATALOG_SPECS[panel.metric].scopes;
   // A panel that compares printers cannot also be narrowed to one.
   return panel.kind === "by_printer" || panel.kind === "printers"
@@ -139,7 +163,7 @@ export function scopesOf(panel: DashboardPanel): readonly PanelScope[] {
 }
 
 /** The printer a panel is narrowed to; `undefined` when it cannot be narrowed to one. */
-export function printerOf(panel: DashboardPanel): number | null | undefined {
+export function printerOf(panel: AnalyticsPanel): number | null | undefined {
   if (panel.kind === "by_printer" || panel.kind === "printers") return undefined;
   if (!scopesOf(panel).includes("printer")) return undefined;
   return panel.printer_id;
@@ -151,7 +175,7 @@ interface Scope {
   materialType: string | null;
 }
 
-function scopeOf(panel: DashboardPanel): Scope {
+function scopeOf(panel: AnalyticsPanel): Scope {
   return {
     printerId: printerOf(panel) ?? null,
     collectionId: panel.collection_id,
@@ -181,7 +205,7 @@ function measurePanel(
   printerId: number | null,
   chart: TrendPanel["chart"],
   order: ListOrder,
-): DashboardPanel {
+): AnalyticsPanel {
   if (grouping === "total") return { ...base, kind: "figure", measure, printer_id: printerId };
   if (grouping === "printer" && isPrinterMeasure(measure))
     return { ...base, ...order, kind: "by_printer", measure };
@@ -193,7 +217,7 @@ function chartOf(panel: DashboardPanel): TrendPanel["chart"] {
   return panel.kind === "trend" ? panel.chart : "line";
 }
 
-export function withSubject(panel: DashboardPanel, subject: PanelSubject): DashboardPanel {
+export function withSubject(panel: AnalyticsPanel, subject: PanelSubject): AnalyticsPanel {
   const scope = scopeOf(panel);
   if (isCatalogMetric(subject)) {
     const scopes = CATALOG_SPECS[subject].scopes;
@@ -215,7 +239,7 @@ export function withSubject(panel: DashboardPanel, subject: PanelSubject): Dashb
   return measurePanel(base, subject, grouping, scope.printerId, chartOf(panel), order);
 }
 
-export function withGrouping(panel: DashboardPanel, grouping: PanelGrouping): DashboardPanel {
+export function withGrouping(panel: AnalyticsPanel, grouping: PanelGrouping): AnalyticsPanel {
   if (!("measure" in panel)) return panel;
   const scope = scopeOf(panel);
   return measurePanel(
@@ -228,17 +252,17 @@ export function withGrouping(panel: DashboardPanel, grouping: PanelGrouping): Da
   );
 }
 
-export function withPrinter(panel: DashboardPanel, printerId: number | null): DashboardPanel {
+export function withPrinter(panel: AnalyticsPanel, printerId: number | null): AnalyticsPanel {
   if (panel.kind === "by_printer" || panel.kind === "printers" || printerOf(panel) === undefined)
     return panel;
   return { ...panel, printer_id: printerId };
 }
 
-export function withCollection(panel: DashboardPanel, collectionId: number | null): DashboardPanel {
+export function withCollection(panel: AnalyticsPanel, collectionId: number | null): AnalyticsPanel {
   return scopesOf(panel).includes("collection") ? { ...panel, collection_id: collectionId } : panel;
 }
 
-export function withMaterial(panel: DashboardPanel, materialType: string | null): DashboardPanel {
+export function withMaterial(panel: AnalyticsPanel, materialType: string | null): AnalyticsPanel {
   return scopesOf(panel).includes("material") ? { ...panel, material_type: materialType } : panel;
 }
 
@@ -281,6 +305,7 @@ export function newPanelId(taken: Iterable<string>, random: () => number = Math.
 }
 
 export function panelTitle(panel: DashboardPanel) {
+  if (panel.kind === "cost_report") return costMetricLabel(panel.metric);
   const grouping = groupingOf(panel);
   const subject = subjectLabel(subjectOf(panel));
   return grouping === null
@@ -433,14 +458,15 @@ export const TOPIC_LABELS = {
 type WithoutId<T> = T extends unknown ? Omit<T, "id"> : never;
 export type PanelDraft = WithoutId<DashboardPanel>;
 
-export interface PanelTemplate {
+export type PanelTemplate = {
   key: string;
   topic: PanelTopic;
-  note: MessageKey;
   /** Shown only to administrators, who alone may read it. */
   admin: boolean;
-  panel: PanelDraft;
-}
+} & (
+  | { panel: WithoutId<AnalyticsPanel>; note: MessageKey }
+  | { panel: WithoutId<CostReportPanel> }
+);
 
 const PRINT_TEMPLATES: readonly PanelTemplate[] = [
   {
@@ -683,6 +709,24 @@ export const PANEL_TEMPLATES: readonly PanelTemplate[] = [
     };
   }),
 ];
+
+export function costPanelTemplates(currency: string | null): PanelTemplate[] {
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  return COST_REPORT_METRICS.map((metric) => ({
+    key: `cost-report-${metric}`,
+    topic: "cost",
+    admin: true,
+    panel: {
+      kind: "cost_report",
+      metric,
+      width: 1,
+      scope: "global",
+      days: 30,
+      currency: currency && /^[A-Z]{3}$/.test(currency) ? currency : "USD",
+      timezone,
+    },
+  }));
+}
 
 /** Give each draft an id the dashboard does not use yet. */
 export function placePanels(
