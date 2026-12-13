@@ -284,6 +284,7 @@ const offlineTitle = requiredElement("#offline-title", HTMLElement);
 const offlineDetail = requiredElement("#offline-detail", HTMLElement);
 const offlineOpen = requiredElement("#offline-open", HTMLButtonElement);
 const manualFileInput = requiredElement("#manual-file", HTMLInputElement);
+const attachDownload = requiredElement("#attach-download", HTMLButtonElement);
 const manualFileName = requiredElement("#manual-file-name", HTMLElement);
 const connectionStatus = requiredElement("#connection-status", HTMLElement);
 const connectionTitle = requiredElement("#connection-title", HTMLElement);
@@ -628,22 +629,38 @@ function showCaptureOutcome(
   inboxButton.focus();
 }
 
+function refreshOpenCapture(mode: "refresh" | "return") {
+  const authorization = accessToken || connectedConfig?.deviceCredential;
+  if (
+    !connectedConfig ||
+    !authorization ||
+    !importIntentSupported ||
+    importBusy ||
+    editingConnection
+  )
+    return;
+  void primeImportContext(connectedConfig, authorization, mode);
+}
+
 const announceCapture = sourceUpdates(
   extensionApi.runtime,
   () => activePage?.url,
-  () => {
-    const authorization = accessToken || connectedConfig?.deviceCredential;
-    if (
-      !connectedConfig ||
-      !authorization ||
-      !importIntentSupported ||
-      importBusy ||
-      editingConnection
-    )
-      return;
-    void primeImportContext(connectedConfig, authorization, "refresh");
-  },
+  () => refreshOpenCapture("refresh"),
 );
+
+// A review completed in PrintStash itself sends no extension message. Check
+// the receipt when the source tab returns, leaving an unsent selection alone.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !captureView.isConnected) return;
+  if (activeTab === "history") void refreshCaptureHistory(true);
+  if (
+    !checkingImportContext &&
+    importAgainButton.hidden &&
+    connectedConfig &&
+    inboxButton.dataset.url?.startsWith(connectedConfig.vault + "/inbox/")
+  )
+    refreshOpenCapture("return");
+});
 
 async function confirmCapture(
   url: string,
@@ -721,7 +738,7 @@ async function confirmCapture(
 async function primeImportContext(
   config: Config,
   authorization: string,
-  mode: "initial" | "refresh" = "initial",
+  mode: "initial" | "refresh" | "return" = "initial",
 ) {
   const controller = new AbortController();
   importContext?.abort();
@@ -748,6 +765,14 @@ async function primeImportContext(
     if (!activePage?.url || !activeSource) return;
     const items = await previousCaptures(config.vault, authorization, activePage.url);
     if (controller.signal.aborted) return;
+    if (mode === "return" && items.length === 0) {
+      // Dismissed items disappear from source status. An unavailable server
+      // throws instead, so a failed read leaves the existing link intact.
+      clearInboxAction();
+      clearReview();
+      showStatus();
+      return;
+    }
     const previous = items.find((item) => item.state !== "failed" && item.state !== "dismissed");
     if (previous) {
       if (
@@ -758,14 +783,21 @@ async function primeImportContext(
         return;
       }
       if (controller.signal.aborted) return;
-      if (mode === "refresh") {
+      const url = captureHistoryUrl(config.vault, previous);
+      if (
+        mode === "return" &&
+        previous.state === "review" &&
+        url === inboxButton.dataset.url &&
+        statusLabel.dataset.kind === "error"
+      )
+        return;
+      if (mode !== "initial") {
         // Repeating a completed capture must open a new review. A hidden
         // panel can still hold an older, broader selection for the same model.
         clearInboxAction();
         clearReview();
         importAgain = false;
       }
-      const url = captureHistoryUrl(config.vault, previous);
       // Only a completed import can be repeated. The server rejects a second
       // submission while the first one is pending, including during review.
       if (previous.completion === "partial") {
@@ -867,18 +899,25 @@ async function restoreDetachedCapture(signal: AbortSignal) {
 }
 
 /** Open the capture in its own window before a file dialog would close the toolbar popup. */
-async function detachForFileDialog(): Promise<void> {
+async function detachForFileDialog(input: HTMLInputElement): Promise<void> {
   const tabId = activePage?.id;
   const pageUrl = activePage?.url;
   if (tabId === undefined || !pageUrl) return;
+  // Choosing a local file replaces the online selection. A cover keeps it.
+  const manual: ManualCapture | null =
+    input === manualFileInput && pendingSelection
+      ? { kind: "publication", draft: pendingSelection.draft }
+      : pendingManualCapture;
   await holdDetachedCapture(sessionStore, {
     tabId,
     pageUrl,
     manual:
-      pendingManualCapture?.kind === "publication"
-        ? { ...pendingManualCapture, draft: { ...pendingManualCapture.draft, candidates: [] } }
-        : pendingManualCapture,
-    ...(pendingSelection ? { fileIds: files.selectedFiles().map((file) => file.id) } : {}),
+      manual?.kind === "publication"
+        ? { ...manual, draft: { ...manual.draft, candidates: [] } }
+        : manual,
+    ...(!manual && pendingSelection
+      ? { fileIds: files.selectedFiles().map((file) => file.id) }
+      : {}),
     ...(gallerySelection
       ? { imageIds: gallerySelection.selectedImages().map((image) => image.id) }
       : {}),
@@ -906,7 +945,7 @@ for (const input of [manualFileInput, coverInput]) {
   input.addEventListener("click", (event) => {
     if (!detachFilePickers || panelMode || windowTabId !== null || !activePage?.id) return;
     event.preventDefault();
-    void detachForFileDialog().catch((error) =>
+    void detachForFileDialog(input).catch((error) =>
       showStatus(messageFrom(error), "error", "capture_file_window_failed"),
     );
   });
@@ -1185,6 +1224,8 @@ function renderImportAvailability() {
   coverPicker.hidden = activeSource === "Direct file";
   captureButton.hidden = !canCapture;
   const draft = pendingSelection?.draft;
+  attachDownload.hidden = !canCapture || !draft;
+  attachDownload.disabled = importBusy || checkingImportContext;
   const selected = draft ? files.selectedFiles() : [];
   const count = selected.length;
   const packageSource = isPackageSource(activeSource);
@@ -1244,7 +1285,10 @@ function renderImportAvailability() {
   cancelImportButton.hidden = !importBusy;
   importHint.hidden =
     !importBusy &&
-    (!pendingManualCapture || needsDirectFile || Boolean(manualFileInput.files?.length));
+    (!pendingManualCapture ||
+      needsDirectFile ||
+      windowTabId !== null ||
+      Boolean(manualFileInput.files?.length));
   if (importBusy) {
     importHint.textContent = panelMode
       ? "You can hide this panel. Keep the source tab open."
@@ -1759,7 +1803,13 @@ async function takePreparedSetup(page: Page) {
 
 pairingMethod.addEventListener("change", renderCredentialFields);
 apiKeyMethod.addEventListener("change", renderCredentialFields);
+attachDownload.addEventListener("click", () => manualFileInput.click());
 manualFileInput.addEventListener("change", () => {
+  // Keep the reviewed file selection until the native dialog returns a file.
+  if (pendingSelection && !importBusy && manualFileInput.files?.length) {
+    renderManualFileSelection(pendingSelection.draft);
+    manualFileInput.focus();
+  }
   renderFileName(manualFileInput, manualFileName);
   if (pendingManualCapture && !importBusy) {
     captureButton.textContent = manualActionLabel();

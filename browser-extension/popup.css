@@ -220,8 +220,7 @@ input:not([type="radio"], [type="checkbox"]):focus-visible {
   font-weight: var(--popup-strong);
 }
 
-.connection-host,
-.file-picker-name {
+.connection-host {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -515,8 +514,6 @@ input::placeholder {
 .cover-picker .file-picker-name {
   min-width: 0;
   flex: 1;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 
 label.file-picker-button.text-action,
@@ -541,6 +538,7 @@ button.text-button.text-action:hover:not(:disabled),
 .file-picker-name {
   color: var(--muted-foreground);
   font-size: var(--popup-secondary);
+  overflow-wrap: anywhere;
 }
 
 .file-tools {
@@ -1573,10 +1571,21 @@ button.row-open:active:not(:disabled) {
   order: -1;
 }
 
-/* A custom cover is one more row, not a loose button. */
+.cover-picker:has(#attach-download:not([hidden])) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-8);
+}
+
+.cover-picker #remove-cover {
+  justify-self: end;
+}
+
+.cover-picker button#attach-download,
 .cover-picker label.file-picker-button.text-action {
   justify-self: stretch;
   justify-content: flex-start;
+  text-align: start;
   width: 100%;
   min-height: 44px;
   border: 0;
@@ -1587,6 +1596,7 @@ button.row-open:active:not(:disabled) {
   font-weight: var(--popup-regular);
 }
 
+.cover-picker button#attach-download:hover:not(:disabled),
 .cover-picker label.file-picker-button.text-action:hover {
   background: color-mix(in srgb, var(--foreground) 6%, var(--muted));
 }

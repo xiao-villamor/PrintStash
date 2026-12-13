@@ -5,6 +5,7 @@
 ### Added
 
 - Browser extension users can search files and print profiles, select matching items and see how many selected files are outside the search.
+- Choose **Use downloaded file** to attach a model or ZIP directly from the extension's review and keep the selected photos.
 - The browser extension previews local covers and keeps file and photo choices when the file picker needs its own window.
 - The browser extension can import free MyMiniFactory parts offered to guests and convert AVIF gallery photos to PNG before upload.
 - Browser extension: the review step is a one-screen summary with the cover, and **Files** and **Images** open their own pages. Each image has its own **Set cover** button.
@@ -37,6 +38,7 @@
 - Attaching a downloaded file after an automatic download fails keeps the selected photos and cover. Collection suggestions stay visible above the action button.
 - The extension shows which model needs review and opens its existing Pending Import. Changing **Review before importing** updates other open panels.
 - When you import from the toolbar or a separate window, an open panel for the same model shows the result. **Import again** starts a fresh review.
+- Returning to a model page after finishing a review in PrintStash refreshes the panel and its open history.
 - Browser extension: moving to another model without reloading the page opens a fresh panel. The panel used to keep the previous model, and an attached file was saved under it.
 - Browser extension: files the server received are no longer discarded when its reply gets lost.
 - Replacing or removing the browser extension's connection clears its local history and stops other windows from using the old connection. Reopening a model's panel picks up the new connection.

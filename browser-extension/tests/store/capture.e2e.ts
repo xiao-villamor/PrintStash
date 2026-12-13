@@ -414,6 +414,51 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
     });
   });
 
+  it("uses a downloaded model directly from the review", async () => {
+    await withFixture(makerWorldFixture, { sourceId: "1239", challenge: true }, async () => {
+      await reviewPackages(["selected.3mf"]);
+      // Supply the native picker's result at its click boundary. The installed
+      // extension owns the review transition, transfer and server receipt.
+      const size = await browser.execute(() => {
+        const input = document.querySelector<HTMLInputElement>("#manual-file");
+        if (!input) throw new Error("Missing file picker");
+        const file = new File(["solid cube\nendsolid cube\n"], "downloaded.stl");
+        input.addEventListener(
+          "click",
+          (event) => {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            const selection = new DataTransfer();
+            selection.items.add(file);
+            input.files = selection.files;
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+          },
+          { capture: true, once: true },
+        );
+        return file.size;
+      });
+      await browser.$("#attach-download").click();
+      assert.equal(await browser.$("#manual-file-name").getText(), "downloaded.stl");
+      assert.deepEqual(await savedFor("1239"), []);
+      await browser.$("#capture").click();
+      const saved = await persistedReview();
+      assert.equal(saved.manifest.source.source_item_id, "1239");
+      try {
+        assert.deepEqual(
+          saved.manifest.files.map(({ name, size }) => ({ name, size })),
+          [{ name: "downloaded.stl", size }],
+        );
+      } finally {
+        // The published servers share a four-capture staging limit per user.
+        const dismissed = await fetch(`${vault}/api/v1/inbox/${saved.id}`, {
+          method: "DELETE",
+          headers,
+        });
+        assert.equal(dismissed.status, 204, await dismissed.text());
+      }
+    });
+  });
+
   it("persists a filtered package with its selected gallery", async () => {
     const avif = release === "0.17.1";
     await withFixture(makerWorldFixture, { sourceId: "1234", avif }, async () => {

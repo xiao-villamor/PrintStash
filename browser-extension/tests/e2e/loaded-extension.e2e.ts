@@ -392,6 +392,22 @@ describe("loaded extension", () => {
 
     assert.match(await browser.getUrl(), /^(?:chrome|moz)-extension:\/\/[^/]+\/help\.html$/);
     assert.equal(await browser.$("h1").getText(), "PrintStash");
+    const setup = await browser.$('section[aria-labelledby="setup"]').getText();
+    assert.match(setup, /Review files and images/);
+    assert.match(setup, /Use downloaded file/);
+    const sources = await browser.$('section[aria-labelledby="sources"]').getText();
+    for (const site of [
+      "Printables",
+      "MakerWorld",
+      "Thingiverse",
+      "MyMiniFactory",
+      "Creality Cloud",
+      "MakerOnline",
+      "Cults",
+      "Thangs",
+    ]) {
+      assert.ok(sources.includes(site), `Missing guidance for ${site}`);
+    }
     assert.equal(await browser.$("#privacy").getText(), "Privacy policy");
     assert.match(
       await browser.$("body").getText(),

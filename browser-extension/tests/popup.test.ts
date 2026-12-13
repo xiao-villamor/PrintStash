@@ -45,6 +45,11 @@ async function settle() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+function changeVisibility(hidden: boolean) {
+  vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
 /**
  * A Printables tab: it answers the visible-page read, and runs the link
  * mutation in its own world, through the stubbed fetch, as Chrome would.
@@ -654,6 +659,26 @@ describe("popup browser adapters", () => {
       );
     });
 
+    it("refreshes visible History after a review in PrintStash", async () => {
+      let completed = false;
+      await openHistory(() =>
+        response(
+          completed
+            ? { state: "completed", completion: "complete", resulting_model_id: 37 }
+            : { state: "review", completion: null },
+        ),
+      );
+      await vi.waitFor(() =>
+        expect(element("#history-list").textContent).toContain("Needs review"),
+      );
+      changeVisibility(true);
+      completed = true;
+      changeVisibility(false);
+      await vi.waitFor(() => expect(element("#history-list").textContent).toContain("Imported"));
+      button("#history-list button").click();
+      expect(fakeBrowser.tabs.create).toHaveBeenCalledWith({ url: pairedVault + "/models/37" });
+    });
+
     it("opens the whole partial import from recent history", async () => {
       await openHistory(() =>
         response({ state: "completed", completion: "partial", resulting_model_id: 37 }),
@@ -959,6 +984,42 @@ describe("popup browser adapters", () => {
     expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/inbox/12");
     expect(element("#status").dataset.kind).not.toBe("success");
     expect(button("#import-again").hidden).toBe(true);
+    expect(button("#capture").hidden).toBe(true);
+  });
+
+  it("opens the imported Model on return from Pending Imports", async () => {
+    const item: Record<string, unknown> = { state: "review" };
+    await openExisting(item);
+    button("#open-inbox").click();
+    expect(fakeBrowser.tabs.create).toHaveBeenCalledWith({ url: pairedVault + "/inbox/12" });
+    Object.assign(item, { state: "completed", completion: "complete", resulting_model_id: 37 });
+    changeVisibility(true);
+    await settle();
+    expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/inbox/12");
+    changeVisibility(false);
+    await vi.waitFor(() =>
+      expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/models/37"),
+    );
+    expect(button("#import-again").hidden).toBe(false);
+  });
+
+  it("allows a new review after dismissal in PrintStash", async () => {
+    await openExisting({ state: "review" });
+    vi.stubGlobal("fetch", async () => response([]));
+    changeVisibility(false);
+    await vi.waitFor(() => expect(button("#open-inbox").hidden).toBe(true));
+    expect(button("#capture").hidden).toBe(false);
+    expect(button("#capture").disabled).toBe(false);
+  });
+
+  it("keeps the existing review link while the server is unreachable", async () => {
+    await openExisting({ state: "review" });
+    const unavailable = vi.fn(async () => response({}, 503));
+    vi.stubGlobal("fetch", unavailable);
+    changeVisibility(false);
+    await vi.waitFor(() => expect(unavailable).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/inbox/12");
     expect(button("#capture").hidden).toBe(true);
   });
 
@@ -4797,6 +4858,52 @@ describe("popup browser adapters", () => {
       expect(sessions).toEqual([]);
     });
 
+    it("leaves an unsent review alone when returning from another tab", async () => {
+      const status = vi.fn(() => response([]));
+      await reviewedModel(["19"], 3, status);
+      changeVisibility(true);
+      changeVisibility(false);
+      await settle();
+      expect(status).toHaveBeenCalledTimes(1);
+      expect(element("#image-count").textContent).toBe("2 of 3");
+    });
+
+    it("preserves the reviewed files when a local choice is cancelled", async () => {
+      const sessions = await reviewedModel(["19", "20"]);
+      requiredElement("#candidate-list input", HTMLInputElement).click();
+      const input = requiredElement("#manual-file", HTMLInputElement);
+      const picker = vi.spyOn(input, "click").mockImplementation(() => {});
+      button("#attach-download").click();
+      expect(picker).toHaveBeenCalledOnce();
+      input.dispatchEvent(new Event("cancel"));
+      expect(element("#file-count").textContent).toBe("1 of 2");
+      expect(element("#image-count").textContent).toBe("2 of 3");
+      expect(element("#manual-file-panel").hidden).toBe(true);
+      expect(sessions).toEqual([]);
+    });
+
+    it("uses a local ZIP before any automatic download", async () => {
+      const sessions = await reviewedModel();
+      const input = requiredElement("#manual-file", HTMLInputElement);
+      const file = new File(["archive"], "all-model-files.zip");
+      Object.defineProperty(input, "files", { value: { 0: file, item: () => file, length: 1 } });
+      input.dispatchEvent(new Event("change"));
+      expect(element("#file-summary").hidden).toBe(true);
+      expect(button("#attach-download").hidden).toBe(true);
+      expect(element("#manual-file-name").textContent).toBe(file.name);
+      expect(element("#image-count").textContent).toBe("2 of 3");
+      expect(button("#capture").textContent).toBe("Upload selected file");
+      expect(sessions).toEqual([]);
+      button("#capture").click();
+      await vi.waitFor(() => expect(button("#open-inbox").hidden).toBe(false));
+      expect(sessions).toMatchObject([
+        {
+          files: [{ name: file.name }],
+          gallery: [{ name: "source-image-3" }, { name: "source-image-1" }],
+        },
+      ]);
+    });
+
     async function blockedReview() {
       const sessions = await reviewedModel();
       button("#capture").click();
@@ -4857,6 +4964,18 @@ describe("popup browser adapters", () => {
         history.replaceState(null, "", previous);
       }
     }
+
+    it("opens a local file window without offering the entire listing", async () => {
+      const sessions = await reviewedModel(["19", "20"]);
+      await inFileWindow("#manual-file", async () => {
+        await vi.waitFor(() => expect(element("#manual-file-panel").hidden).toBe(false));
+        await vi.waitFor(() => expect(element("#image-count").textContent).toBe("2 of 3"));
+        expect(element("#file-summary").hidden).toBe(true);
+        expect(button("#capture").textContent).toBe("Check for files again");
+        expect(element("#import-hint").hidden).toBe(true);
+        expect(sessions).toEqual([]);
+      });
+    });
 
     it("restores reviewed photos when a file dialog needs a separate window", async () => {
       await blockedReview();

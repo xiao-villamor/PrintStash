@@ -64,8 +64,10 @@ Reopen any panels you had open to use the new connection. You can hide and
 reopen the panel during a transfer. Keep the source tab open.
 
 If you import from another extension window, the panel for that model
-checks the result with your server, even while hidden. Choose **Open** to
-see the imported model or **Import again** to review a fresh selection.
+checks the result with your server, even while hidden. After you finish a
+review in PrintStash, return to the source tab to refresh the result.
+Choose **Open** to see the imported model or **Import again** to review a
+fresh selection.
 
 Open **Files** or **Packages** to check the selection. With several choices,
 search by filename, profile name, printer or material when available.
@@ -74,6 +76,12 @@ apply to all matching pages. The total includes checked rows outside the
 search. Choose **Show all** or press Escape in the search box to see the full
 list. To import only matching files, clear the selection before searching,
 then choose **Select matches** and **Done**.
+
+Already have the file? In the summary, choose **Use downloaded file**.
+The local model or ZIP replaces the online file selection. Your gallery,
+cover, collection and tags stay in the review. Check the filename, then
+choose **Upload selected file**. A ZIP can contain several models.
+PrintStash may ask you to confirm the archive in **Pending Imports**.
 
 You can import up to 64 files at a time. On larger Printables publications,
 you can still search individual files or choose a ZIP when Printables
@@ -113,7 +121,7 @@ file in the panel. The photos and cover you reviewed stay selected. You can
 change them in **Images** before uploading the file.
 
 Chrome on Linux and macOS, and Firefox, close the toolbar popup when a file
-dialog opens. There, **Choose file** and **Add cover image** first open the
+dialog opens. There, **Use downloaded file**, **Choose file** and **Add cover image** first open the
 import in a separate PrintStash window for the same tab. It keeps the title,
 creator, collection and tags, then restores your file and photo choices from
 the page. If a selected file disappeared, choose the files again. Choose
