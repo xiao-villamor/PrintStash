@@ -63,6 +63,11 @@ connection. Disconnecting or saving a new connection clears this local list.
 Reopen any panels you had open to use the new connection. You can hide and
 reopen the panel during a transfer. Keep the source tab open.
 
+If you decline download access, use **Check for files again** to retry or
+attach a downloaded file. If the browser asks for photo access after you
+attach a local file, declining leaves the file and photo choices in place.
+Retry with **Upload selected file** or deselect the photos under **Images**.
+
 If you import from another extension window, the panel for that model
 checks the result with your server, even while hidden. After you finish a
 review in PrintStash, return to the source tab to refresh the result.

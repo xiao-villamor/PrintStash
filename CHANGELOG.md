@@ -37,6 +37,7 @@
 - The extension recognizes translated Cults pages, keeps the displayed title and finds earlier imports across languages. For a Cults model that requires manual attachment, you can choose which photos to include.
 - Thangs models with a display title for the part now show the original filename. The image picker excludes unrelated photos on Thangs, includes more photos from Cults and Creality Cloud and removes duplicate sizes on MyMiniFactory.
 - Attaching a downloaded file after an automatic download fails keeps the selected photos and cover. Collection suggestions stay visible above the action button.
+- Declining photo access keeps your attached file and photo selections ready to retry. The extension points to the available action when a browser permission is missing.
 - The extension shows which model needs review and opens its existing Pending Import. Changing **Review before importing** updates other open panels.
 - When you import from the toolbar or a separate window, an open panel for the same model shows the result. **Import again** starts a fresh review.
 - Returning to a model page after finishing a review in PrintStash refreshes the panel and its open history.

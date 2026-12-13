@@ -81,7 +81,11 @@ describe("provider page", () => {
   it("does not open a permission prompt during a transfer", async () => {
     const provider = page(async () => [], { contains: false });
     await expect(provider.requireOrigins(["https://files.printables.com/*"])).rejects.toMatchObject(
-      { diagnosticCode: "capture_permission_denied", recovery: "attach_file" },
+      {
+        diagnosticCode: "capture_permission_denied",
+        message: expect.stringContaining("Check for files again"),
+        recovery: "attach_file",
+      },
     );
     await expect(page(async () => []).requireOrigins(["https://a.test/*"])).resolves.toBe(
       undefined,

@@ -2011,6 +2011,41 @@ describe("popup browser adapters", () => {
     expect(element("#capture-action-bar #status").getAttribute("aria-live")).toBe("polite");
   });
 
+  it.each(["denied", "request failed", "check failed"])(
+    "keeps the short title on the file access recovery screen (%s)",
+    async (problem) => {
+      await fakeBrowser.storage.local.set(pairedDevice);
+      fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
+        {
+          id: 21,
+          title: "Cable-Clip・Archivo STL Gratis para Impresión 3D・Cults",
+          url: "https://cults3d.com/es/modelo-3d/casa/cable-clip",
+        },
+      ]);
+      fakeBrowser.scripting.executeScript = vi
+        .fn()
+        .mockResolvedValue([{ result: "https://cults3d.com/en/3d-model/home/cable-clip" }]);
+      vi.stubGlobal("fetch", async () => readyVault());
+      await import("../popup.ts");
+      await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+      expect(element("#page").textContent).toBe("Cable-Clip");
+      fakeBrowser.permissions.contains =
+        problem === "check failed"
+          ? vi.fn().mockRejectedValue(new Error("private browser detail"))
+          : vi.fn().mockResolvedValue(false);
+      fakeBrowser.permissions.request =
+        problem === "request failed"
+          ? vi.fn().mockRejectedValue(new Error("private browser detail"))
+          : vi.fn().mockResolvedValue(false);
+      button("#capture").click();
+      await vi.waitFor(() => expect(element("#manual-file-panel").hidden).toBe(false));
+      expect(element("#page").textContent).toBe("Cable-Clip");
+      expect(button("#capture").textContent).toBe("Check for files again");
+      expect(element("#status-message").textContent).toContain("Check for files again");
+      expect(element("#status").textContent).not.toMatch(/cors_failure|private browser detail/i);
+    },
+  );
+
   it("reports a safe code and falls back when Printables permission checking times out", async () => {
     vi.stubGlobal("__PRINTSTASH_CAPTURE_TIMEOUT_MS__", 5);
     await fakeBrowser.storage.local.set({
@@ -2042,6 +2077,7 @@ describe("popup browser adapters", () => {
 
     expect(element("#manual-file-panel").hidden).toBe(false);
     expect(element("#status").textContent).toContain("capture_permission_contains_timeout");
+    expect(element("#status-message").textContent).toContain("Check for files again");
     expect(fetchImpl.mock.calls.some(([url]) => url.includes("api.printables.com"))).toBe(false);
     expect(fakeBrowser.scripting.executeScript).not.toHaveBeenCalled();
   });
@@ -4893,6 +4929,46 @@ describe("popup browser adapters", () => {
       expect(element("#manual-file-panel").hidden).toBe(true);
       expect(sessions).toEqual([]);
     });
+
+    it.each(["allow photos", "deselect photos"])(
+      "preserves the local upload after denied photo access (%s)",
+      async (nextStep) => {
+        const sessions = await reviewedModel();
+        const input = requiredElement("#manual-file", HTMLInputElement);
+        const file = new File(["archive"], "local.zip");
+        Object.defineProperty(input, "files", { value: { 0: file, item: () => file, length: 1 } });
+        input.dispatchEvent(new Event("change"));
+        fakeBrowser.permissions.contains = vi.fn().mockResolvedValue(false);
+        fakeBrowser.permissions.request = vi.fn().mockResolvedValue(false);
+        button("#capture").click();
+        await vi.waitFor(() =>
+          expect(element("#status").textContent).toContain("capture_permission_denied"),
+        );
+        expect(element("#image-count").textContent).toBe("2 of 3");
+        expect(element("#manual-file-name").textContent).toBe("local.zip");
+        expect(element("#status-message").textContent).toContain("Upload selected file");
+        expect(element("#status-message").textContent).toContain("Images");
+        expect(sessions).toEqual([]);
+        if (nextStep === "allow photos") {
+          fakeBrowser.permissions.request = vi.fn().mockResolvedValue(true);
+        } else {
+          button("#change-images").click();
+          button(".gallery-toggle").click();
+          button(".gallery-toggle").click();
+          button("#page-done").click();
+          expect(element("#image-count").textContent).toBe("0 of 3");
+        }
+        button("#capture").click();
+        await vi.waitFor(() => expect(button("#open-inbox").hidden).toBe(false));
+        expect(sessions).toMatchObject([{ files: [{ name: "local.zip" }] }]);
+        if (nextStep === "allow photos")
+          expect(sessions[0].gallery).toMatchObject([
+            { name: "source-image-3" },
+            { name: "source-image-1" },
+          ]);
+        else expect(sessions[0]).not.toHaveProperty("gallery");
+      },
+    );
 
     it("uses a local ZIP before any automatic download", async () => {
       const sessions = await reviewedModel();

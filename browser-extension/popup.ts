@@ -89,6 +89,7 @@ import {
 } from "./core.ts";
 import { manualFileInstruction, type BrowserCaptureMessage } from "./capture-adapter.ts";
 import { CaptureFailure, isAbort } from "./capture-failure.ts";
+import { ensureOriginPermissions, RECHECK_FILES, UPLOAD_FILE } from "./capture-permissions.ts";
 import {
   transferManualFile,
   transferSelection,
@@ -989,8 +990,8 @@ function offerManualFile(capture: ManualCapture) {
  */
 function manualActionLabel() {
   return pendingManualCapture?.kind === "publication" && !manualFileInput.files?.length
-    ? "Check for files again"
-    : "Upload selected file";
+    ? RECHECK_FILES
+    : UPLOAD_FILE;
 }
 
 function selectedManualFile(): File {
@@ -1666,67 +1667,6 @@ async function establishConnection(
   }
 }
 
-/**
- * Whether the browser already granted `origins`. The check normally answers at
- * once; a browser that never answers must not hold the import open.
- */
-async function permissionsContain(origins: string[]): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      browser.permissions.contains({ origins }),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(
-          () =>
-            reject(
-              new CaptureFailure(
-                "capture_permission_contains_timeout",
-                "The browser did not confirm file access in time. Click import again, or choose a downloaded file.",
-                "attach_file",
-                { providerCode: "timeout" },
-              ),
-            ),
-          captureTimeoutMs(PERMISSION_CHECK_DEADLINE_MS),
-        );
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
-/**
- * Ask for every origin the import needs. The native prompt is not bounded: the
- * user may take as long as they need to read it.
- */
-async function ensureOriginPermissions(origins: string[]) {
-  if (await permissionsContain(origins)) return;
-  const missing = (
-    await Promise.all(
-      origins.map(async (origin) => ((await permissionsContain([origin])) ? null : origin)),
-    )
-  ).filter((origin) => origin !== null);
-  if (!missing.length) return;
-  let granted = false;
-  try {
-    granted = await browser.permissions.request({ origins: missing });
-  } catch (error) {
-    throw new CaptureFailure(
-      "capture_permission_request_failed",
-      "The browser could not request file access. Click import again to grant access, or choose a downloaded file.",
-      "attach_file",
-      { providerCode: "cors_failure", cause: error },
-    );
-  }
-  if (!granted)
-    throw new CaptureFailure(
-      "capture_permission_denied",
-      "Permission to download the selected source files was not granted. Click import again to grant access, or choose a downloaded file.",
-      "attach_file",
-      { providerCode: "cors_failure" },
-    );
-}
-
 function isRichProvider(source: Source): source is Exclude<Source, "Direct file" | null> {
   return (
     source === "Printables" ||
@@ -2167,12 +2107,24 @@ async function runCapture() {
     // still open Chrome's prompt. A prompt shown after a lookup can retire the
     // toolbar popup or arrive after the click's activation has expired.
     const provider = activePage?.url ? sourcePublication(activePage.url)?.code : undefined;
+    const permissionDeadline = captureTimeoutMs(PERMISSION_CHECK_DEADLINE_MS);
     if (provider && !pendingManualCapture)
-      await ensureOriginPermissions(marketplaceAccessOrigins(provider));
+      await ensureOriginPermissions(
+        browser.permissions,
+        marketplaceAccessOrigins(provider),
+        "publication",
+        permissionDeadline,
+      );
     const imageOrigins = [
       ...new Set(selectedImages.map((image) => `${new URL(image.url).origin}/*`)),
     ];
-    if (imageOrigins.length) await ensureOriginPermissions(imageOrigins);
+    if (imageOrigins.length)
+      await ensureOriginPermissions(
+        browser.permissions,
+        imageOrigins,
+        pendingManualCapture ? "local_file_photos" : "publication",
+        permissionDeadline,
+      );
     capture.assertCurrent();
     // After the permission prompt, which needs the click's activation.
     if (await followMovedTab()) return;
