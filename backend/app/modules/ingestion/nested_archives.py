@@ -152,12 +152,39 @@ def archive_name(name: str) -> bool:
 
 @dataclass(frozen=True)
 class _Copy:
-    """One member of the view: *name* is copied from *member* of *source*."""
+    """One file copied from its layer into the review ZIP."""
 
     name: str
-    source: Path
     member: str
     size: int
+
+    @property
+    def stored_bytes(self) -> int:
+        return archive_formats.stored_member_bytes(self.name, self.size)
+
+
+@dataclass
+class _Layer:
+    """Keep directory order so assembly needs a reader only for each active layer."""
+
+    source: Path
+    members: list[_Copy | _Layer] = field(default_factory=list)
+
+    @property
+    def stored_bytes(self) -> int:
+        return sum(member.stored_bytes for member in self.members)
+
+    def write_to(self, output: archive_formats.StoredZip) -> None:
+        with zipfile.ZipFile(self.source) as archive:
+            for member in self.members:
+                if isinstance(member, _Layer):
+                    member.write_to(output)
+                    continue
+                try:
+                    with archive.open(member.member) as data:
+                        output.add(member.name, member.size, data)
+                except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+                    raise ArchivePolicyError("archive_invalid") from exc
 
 
 @dataclass
@@ -172,42 +199,44 @@ class _Expansion:
     expanded: list[ExpandedArchive] = field(default_factory=list)
     skipped: list[SkippedArchive] = field(default_factory=list)
 
-    def expand(self, source: Path, prefix: str, layer: int) -> list[_Copy]:
-        """The view members of the ZIP *source*, whose own layer is *layer*."""
-        copies: list[_Copy] = []
+    def expand(self, source: Path, prefix: str, layer: int) -> _Layer:
+        """Read the central directory once for all siblings in this layer."""
+        result = _Layer(source)
         with zipfile.ZipFile(source) as archive:
-            members = [
-                (info.filename, info.file_size)
-                for info in archive.infolist()
-                if not info.is_dir()
-            ]
-        for member, size in members:
-            name = prefix + member.replace("\\", "/")
-            if not archive_name(member):
-                copies.append(_Copy(name, source, member, size))
-                continue
-            try:
-                if unsupported_archive_name(member):
-                    raise _Skip(ArchiveSkipReason.UNSUPPORTED_FORMAT)
-                if layer + 1 > self.limits.layers:
-                    raise _Skip(ArchiveSkipReason.LAYER_LIMIT)
-                child = self._open(source, member, size, name)
-            except _Skip as skip:
-                self.skipped.append(SkippedArchive(name, layer + 1, size, skip.reason))
-                continue
-            self.expanded.append(ExpandedArchive(name, layer + 1))
-            copies.extend(self.expand(child, name + "/", layer + 1))
-        return copies
+            for info in archive.infolist():
+                if info.is_dir():
+                    continue
+                name = prefix + info.filename.replace("\\", "/")
+                if not archive_name(info.filename):
+                    result.members.append(_Copy(name, info.filename, info.file_size))
+                    continue
+                try:
+                    if unsupported_archive_name(info.filename):
+                        raise _Skip(ArchiveSkipReason.UNSUPPORTED_FORMAT)
+                    if layer + 1 > self.limits.layers:
+                        raise _Skip(ArchiveSkipReason.LAYER_LIMIT)
+                    child = self._open(archive, info, name)
+                except _Skip as skip:
+                    self.skipped.append(
+                        SkippedArchive(name, layer + 1, info.file_size, skip.reason)
+                    )
+                    continue
+                self.expanded.append(ExpandedArchive(name, layer + 1))
+                result.members.append(self.expand(child, name + "/", layer + 1))
+        return result
 
-    def _open(self, source: Path, member: str, size: int, name: str) -> Path:
+    def _open(
+        self, source: zipfile.ZipFile, member: zipfile.ZipInfo, name: str
+    ) -> Path:
         """Transcode one inner archive into its own workspace, or raise _Skip."""
-        archive = archive_formats.named_format(member)
+        size = member.file_size
+        archive = archive_formats.named_format(member.filename)
         assert archive is not None
         with ExitStack() as owned:
             try:
                 with self.workspace(max(size, 1)) as raw_directory:
                     raw = raw_directory / "inner"
-                    self._extract(source, member, size, raw)
+                    self._extract(source, member, raw)
                     plan = archive_formats.plan_zip(
                         raw,
                         archive,
@@ -238,22 +267,23 @@ class _Expansion:
             self.stack.enter_context(owned.pop_all())
         return output
 
-    def _extract(self, source: Path, member: str, size: int, target: Path) -> None:
+    def _extract(
+        self, source: zipfile.ZipFile, member: zipfile.ZipInfo, target: Path
+    ) -> None:
+        if member.flag_bits & _ZIP_ENCRYPTED:
+            raise ArchivePolicyError("archive_encrypted")
         written = 0
         try:
-            with zipfile.ZipFile(source) as archive:
-                if archive.getinfo(member).flag_bits & _ZIP_ENCRYPTED:
-                    raise ArchivePolicyError("archive_encrypted")
-                with archive.open(member) as data, target.open("wb") as output:
-                    while chunk := data.read(_CHUNK):
-                        self.on_chunk()
-                        written += len(chunk)
-                        if written > size:
-                            raise ArchivePolicyError("archive_entry_too_large")
-                        output.write(chunk)
+            with source.open(member) as data, target.open("wb") as output:
+                while chunk := data.read(_CHUNK):
+                    self.on_chunk()
+                    written += len(chunk)
+                    if written > member.file_size:
+                        raise ArchivePolicyError("archive_entry_too_large")
+                    output.write(chunk)
         except (zipfile.BadZipFile, NotImplementedError, zlib.error, EOFError) as exc:
             raise ArchivePolicyError("archive_invalid") from exc
-        if written != size:
+        if written != member.file_size:
             raise ArchivePolicyError("archive_invalid")
 
     def _admit(self, plan: archive_formats.ZipPlan, compressed: int) -> None:
@@ -317,6 +347,9 @@ def nested_view(
         image_suffixes=frozenset(),
         include_unsupported=True,
     )
+    if not any(archive_name(entry.name) for entry in entries):
+        yield ArchiveView(outer, (), ())
+        return
     with ExitStack() as stack:
         expansion = _Expansion(
             limits=limits,
@@ -327,32 +360,16 @@ def nested_view(
             inflated=sum(entry.size_bytes for entry in entries),
             names={_fold(entry.name) for entry in entries},
         )
-        copies = expansion.expand(outer, "", 1)
+        root = expansion.expand(outer, "", 1)
         expanded = tuple(expansion.expanded)
         skipped = tuple(expansion.skipped)
         if not expanded:
             yield ArchiveView(outer, expanded, skipped)
             return
-        planned = archive_formats.STORED_DIRECTORY_BYTES + sum(
-            archive_formats.stored_member_bytes(copy.name, copy.size) for copy in copies
-        )
+        planned = archive_formats.STORED_DIRECTORY_BYTES + root.stored_bytes
         with workspace(planned) as directory:
             view = directory / "archive.zip"
-            _assemble(view, copies, on_chunk)
+            with archive_formats.stored_zip(view, on_chunk) as output:
+                root.write_to(output)
             stack.close()
             yield ArchiveView(view, expanded, skipped)
-
-
-def _assemble(view: Path, copies: list[_Copy], on_chunk: Callable[[], None]) -> None:
-    with ExitStack() as readers, archive_formats.stored_zip(view, on_chunk) as output:
-        opened: dict[Path, zipfile.ZipFile] = {}
-        for copy in copies:
-            if copy.source not in opened:
-                opened[copy.source] = readers.enter_context(
-                    zipfile.ZipFile(copy.source)
-                )
-            try:
-                with opened[copy.source].open(copy.member) as data:
-                    output.add(copy.name, copy.size, data)
-            except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
-                raise ArchivePolicyError("archive_invalid") from exc

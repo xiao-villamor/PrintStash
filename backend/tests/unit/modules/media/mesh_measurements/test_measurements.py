@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import numpy as np
 import pytest
 import trimesh
@@ -97,9 +95,9 @@ class TestGeometryFromMesh:
     def test_refuses_nonfinite_volume(self, monkeypatch, volume):
         mesh = trimesh.creation.box(extents=[10, 10, 10])
         monkeypatch.setattr(
-            trimesh.triangles,
-            "mass_properties",
-            lambda *a, **kw: SimpleNamespace(volume=volume),
+            mesh_measurements,
+            "signed_batch_volume",
+            lambda *a, **kw: volume,
         )
 
         geometry = mesh_measurements.geometry_from_mesh(mesh).geometry
@@ -112,8 +110,8 @@ class TestGeometryFromMesh:
         mesh = trimesh.creation.box(extents=[1, 1, 1])
         mesh.unmerge_vertices()
         monkeypatch.setattr(
-            trimesh.triangles,
-            "mass_properties",
+            mesh_measurements,
+            "signed_batch_volume",
             lambda *a, **kw: (_ for _ in ()).throw(ValueError("non-watertight")),
         )
         geometry = mesh_measurements.geometry_from_mesh(mesh).geometry
@@ -130,13 +128,34 @@ class TestGeometryFromMesh:
             VolumeUnavailableCause.INCONSISTENT_WINDING
         )
 
-    def test_reports_open_surface_volume_evidence(self):
+    @pytest.mark.parametrize("removed", [1, 2])
+    def test_reports_open_surface_volume_evidence(self, removed):
         mesh = trimesh.creation.box(extents=[10, 10, 10])
-        mesh.faces = mesh.faces[:-1]
+        mesh.faces = mesh.faces[:-removed]
 
         result = mesh_measurements.geometry_from_mesh(mesh)
 
         assert result.volume == VolumeUnavailable(VolumeUnavailableCause.NOT_WATERTIGHT)
+
+    def test_skips_topology_for_an_odd_triangle_count(self, monkeypatch):
+        mesh = trimesh.creation.box(extents=[10, 25, 50])
+        mesh.faces = mesh.faces[:-1]
+
+        def unexpected(_mesh):
+            pytest.fail("an odd number of edges cannot form pairs")
+
+        monkeypatch.setattr(trimesh.Trimesh, "is_watertight", property(unexpected))
+
+        result = mesh_measurements.geometry_from_mesh(mesh)
+
+        assert result.volume == VolumeUnavailable(VolumeUnavailableCause.NOT_WATERTIGHT)
+        assert result.geometry == {
+            "bbox_x_mm": 10.0,
+            "bbox_y_mm": 25.0,
+            "bbox_z_mm": 50.0,
+            "volume_mm3": None,
+            "triangle_count": 11,
+        }
 
     def test_reports_negative_integral_volume_evidence(self):
         mesh = trimesh.creation.box(extents=[10, 10, 10])
@@ -152,9 +171,9 @@ class TestGeometryFromMesh:
     def test_reports_nonfinite_integral_volume_evidence(self, monkeypatch, volume):
         mesh = trimesh.creation.box(extents=[10, 10, 10])
         monkeypatch.setattr(
-            trimesh.triangles,
-            "mass_properties",
-            lambda *a, **kw: SimpleNamespace(volume=volume),
+            mesh_measurements,
+            "signed_batch_volume",
+            lambda *a, **kw: volume,
         )
 
         result = mesh_measurements.geometry_from_mesh(mesh)
@@ -166,9 +185,9 @@ class TestGeometryFromMesh:
     def test_reports_zero_integral_volume_evidence(self, monkeypatch):
         mesh = trimesh.creation.box(extents=[10, 10, 10])
         monkeypatch.setattr(
-            trimesh.triangles,
-            "mass_properties",
-            lambda *a, **kw: SimpleNamespace(volume=0.0),
+            mesh_measurements,
+            "signed_batch_volume",
+            lambda *a, **kw: 0.0,
         )
 
         result = mesh_measurements.geometry_from_mesh(mesh)
@@ -201,7 +220,7 @@ class TestGeometryFromMesh:
         def fail_volume(*_args, **_kwargs):
             raise RuntimeError("integral kernel failed")
 
-        monkeypatch.setattr(trimesh.triangles, "mass_properties", fail_volume)
+        monkeypatch.setattr(mesh_measurements, "signed_batch_volume", fail_volume)
         result = mesh_measurements.geometry_from_mesh(mesh)
         assert result.volume == VolumeUnavailable(
             VolumeUnavailableCause.MEASUREMENT_FAILED

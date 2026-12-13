@@ -19,8 +19,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from .budgets import MAX_ANALYSIS_FACES, MAX_ANALYSIS_VERTICES
+from .surface import Surface, center_surface
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import numpy as np
     from numpy.typing import NDArray
 
@@ -109,6 +112,37 @@ class MeshFingerprint:
     state: Literal["partial"] = "partial"
 
 
+@dataclass(frozen=True)
+class SampleMesh:
+    """Oriented positions and exact face order shared by sampling and views."""
+
+    vertices: FloatArray
+    faces: IntArray
+
+    def triangles(self) -> FloatArray:
+        return self.vertices[self.faces]
+
+
+if TYPE_CHECKING:
+    # One invocation owns the grid scratch across frames. The portable
+    # recipe supplies the grid step, version and exact physical scale token.
+    CanonicalKernel = Callable[
+        [FloatArray, IntArray, float, bytes, bytes],
+        tuple[CanonicalKeys, SampleMesh, int],
+    ]
+    # Distinct undirected edges, watertightness and winding consistency.
+    EdgeCounter = Callable[[IntArray, int], tuple[int, bool, bool]]
+
+
+@dataclass(frozen=True)
+class MeshAnalysis:
+    """Transient inputs for additional descriptors. Only the fingerprint persists."""
+
+    fingerprint: MeshFingerprint
+    surface: Surface
+    canonical_mesh: SampleMesh | None
+
+
 def fingerprint_mesh(
     vertices: NDArray[Any],
     faces: NDArray[Any],
@@ -122,12 +156,25 @@ def fingerprint_mesh(
     support it. Even a closed, oriented mesh is not checked for self-intersection,
     so its volume is only a retrieval descriptor, not proof of a valid solid.
     """
+    return analyze_mesh(vertices, faces, budget=budget).fingerprint
+
+
+def analyze_mesh(
+    vertices: NDArray[Any],
+    faces: NDArray[Any],
+    *,
+    budget: FingerprintBudget = _DEFAULT_BUDGET,
+    canonical_kernel: CanonicalKernel | None = None,
+    edge_counter: EdgeCounter | None = None,
+) -> MeshAnalysis:
+    """Compute keys and retain the exact surface and view order used by D2."""
     import numpy as np
 
+    vertices, faces = np.asarray(vertices), np.asarray(faces)
     validate_mesh_arrays(vertices, faces, budget)
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise"):
-            return _fingerprint(vertices, faces)
+            return _fingerprint(vertices, faces, canonical_kernel, edge_counter)
     except (FloatingPointError, np.linalg.LinAlgError) as exc:
         raise GeometryError("numeric_range") from exc
 
@@ -174,26 +221,60 @@ def _unique_rows(values: NDArray[Any]) -> tuple[NDArray[Any], IntArray]:
     return ordered[first], inverse
 
 
-def clean_mesh(
+def _weld_referenced(
     vertices: NDArray[Any], faces: NDArray[Any]
 ) -> tuple[FloatArray, IntArray]:
     import numpy as np
 
-    # Work only on referenced vertices: a stray unused coordinate must not
-    # change cleanup tolerances, centering, PCA, or any surface descriptor.
-    used, remap = np.unique(faces, return_inverse=True)
-    verts, welded = _unique_rows(vertices[used].astype(np.float64))
-    tris = welded[remap].reshape((-1, 3))
-    # Canonical cyclic order keeps winding, including when duplicate faces
-    # arrive with opposite winding. Lexical order makes that choice repeatable.
+    # For a sparse selection the remap must scale with the referenced
+    # corners, even if the source retains millions of unused vertices.
+    if len(vertices) > 3 * faces.size:
+        used, inverse = np.unique(faces, return_inverse=True)
+        verts, welded = _unique_rows(vertices[used].astype(np.float64, copy=False))
+        return verts, welded[inverse].reshape(-1, 3)
+
+    # Validated indices are bounded by the vertex budget. Mark and scatter
+    # directly instead of sorting all three corners of every face for an inverse.
+    used = np.zeros(len(vertices), dtype=np.bool_)
+    used[faces] = True
+    verts, welded = _unique_rows(vertices[used].astype(np.float64, copy=False))
+    remap = np.empty(len(vertices), dtype=np.int64)
+    remap[used] = welded
+    return verts, remap[faces]
+
+
+def _unique_faces(tris: IntArray) -> IntArray:
+    import numpy as np
+
+    # Compare both windings for duplicates, keeping the lexically first
+    # rotation. Equal unoriented keys stay in that order under stable lexsort.
     tris = np.take_along_axis(
         tris, (tris.argmin(axis=1)[:, None] + np.arange(3)) % 3, axis=1
     )
     tris = tris[np.lexsort(tris.T[::-1])]
-    _, unique = np.unique(np.sort(tris, axis=1), axis=0, return_index=True)
-    tris = tris[np.sort(unique)]
-    # Translation before products avoids avoidable precision loss at an offset.
-    verts = verts - verts[0]
+    unoriented = np.sort(tris, axis=1)
+    order = np.lexsort(unoriented.T[::-1])
+    ordered = unoriented[order]
+    duplicate = np.all(ordered[1:] == ordered[:-1], axis=1)
+    if not duplicate.any():
+        return tris
+    keep = np.ones(len(tris), dtype=np.bool_)
+    keep[order[1:][duplicate]] = False
+    return tris[keep]
+
+
+def clean_mesh(
+    vertices: NDArray[Any], faces: NDArray[Any]
+) -> tuple[FloatArray, IntArray, FloatArray]:
+    """Weld a validated mesh, retaining its translation even if a face collapses."""
+    import numpy as np
+
+    verts, tris = _weld_referenced(vertices, faces)
+    tris = _unique_faces(tris)
+    # The first welded position is the smallest referenced point. An unused
+    # coordinate cannot change the origin, area tolerance or any descriptor.
+    origin = verts[0].copy()
+    verts -= origin
     tri = verts[tris]
     twice_area = np.linalg.norm(
         np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1
@@ -202,40 +283,30 @@ def clean_mesh(
     tris = tris[twice_area > diagonal_squared * _AREA_RELATIVE]
     if not len(tris):
         raise GeometryError("degenerate_surface")
-    used, remap = np.unique(tris, return_inverse=True)
-    return verts[used], remap.reshape((-1, 3))
+    used = np.zeros(len(verts), dtype=np.bool_)
+    used[tris] = True
+    if used.all():
+        return verts, tris, origin
+    remap = np.cumsum(used, dtype=np.int64) - 1
+    return verts[used], remap[tris], origin
 
 
-def _fingerprint(vertices: NDArray[Any], faces: NDArray[Any]) -> MeshFingerprint:
+def _fingerprint(
+    vertices: NDArray[Any],
+    faces: NDArray[Any],
+    canonical_kernel: CanonicalKernel | None,
+    edge_counter: EdgeCounter | None,
+) -> MeshAnalysis:
     import numpy as np
 
-    verts, tris = clean_mesh(vertices, faces)
-    tri = verts[tris]
-    areas = (
-        np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1)
-        / 2
-    )
-    area = float(areas.sum())
-    weights = areas / area
-    centroid = np.sum(tri.mean(axis=1) * weights[:, None], axis=0)
-    verts -= centroid
-    tri = verts[tris]
-    # Exact second moment of uniform points on each triangle, weighted by area;
-    # vertex PCA would overweight densely tessellated patches of the surface.
-    sums = tri.sum(axis=1)
-    moment = (
-        np.einsum("fvi,fvj,f->ij", tri, tri, weights)
-        + np.einsum("fi,fj,f->ij", sums, sums, weights)
-    ) / 12
-    eigenvalues, frame = np.linalg.eigh(moment)
+    surface, eigenvalues = center_surface(*clean_mesh(vertices, faces))
+    verts, tris = surface.vertices, surface.faces
+    area = float(surface.areas.sum())
     ambiguous = bool(
         np.any(np.diff(eigenvalues) <= eigenvalues[-1] * _PCA_GAP_RELATIVE)
     )
-    # eigh may return an improper basis. Keep reflection hypotheses separate.
-    frame[:, 0] *= np.linalg.det(frame)
-    oriented = verts @ frame
+    oriented = verts @ surface.frame
     diagonal = float(np.linalg.norm(np.ptp(oriented, axis=0)))
-    normalized = oriented / diagonal
 
     keys: CanonicalKeys | None = None
     unavailable = [
@@ -249,21 +320,26 @@ def _fingerprint(vertices: NDArray[Any], faces: NDArray[Any]) -> MeshFingerprint
         unavailable.append(("canonical_keys", "ambiguous_frame"))
         # Eigenvalue ratios and normalized areas are content-derived invariants,
         # including when no orientation can be chosen reliably.
+        weights = surface.areas / area
         seed_data = (
             np.round(np.r_[eigenvalues / eigenvalues[-1], np.sort(weights)], 6)
             .astype("<f8")
             .tobytes()
         )
-        sample_tri = tri / diagonal
+        seed = _sampling_seed(seed_data)
+        del seed_data
+        sample = SampleMesh(verts / diagonal, tris)
     else:
-        keys, sample_tri, seed_data = canonical_geometry_keys(
-            normalized, tris, diagonal
+        keys, sample, seed = _canonical_geometry_keys(
+            oriented / diagonal, tris, diagonal, kernel=canonical_kernel
         )
 
-    seed = int.from_bytes(hashlib.sha256(seed_data).digest()[:8], "little")
-    d2 = _d2(sample_tri, seed, diagonal)
-    metrics = measure_triangles(verts, tris, area, diagonal, eigenvalues)
-    return MeshFingerprint(
+    del oriented
+    d2 = _d2(sample, seed, diagonal)
+    metrics = measure_triangles(
+        verts, tris, area, diagonal, eigenvalues, edge_counter=edge_counter
+    )
+    fingerprint = MeshFingerprint(
         ALGORITHM_VERSION,
         np.__version__,
         keys,
@@ -272,23 +348,15 @@ def _fingerprint(vertices: NDArray[Any], faces: NDArray[Any]) -> MeshFingerprint
         d2,
         tuple(unavailable),
     )
+    # With an ambiguous frame D2 samples unrotated triangles. Views must
+    # still use the PCA projection, so they cannot reuse those samples.
+    return MeshAnalysis(fingerprint, surface, None if ambiguous else sample)
 
 
-def measure_triangles(
-    verts: FloatArray,
-    tris: IntArray,
-    area: float,
-    diagonal: float,
-    eigenvalues: FloatArray,
-) -> SurfaceMetrics:
-    """Topology and physical measurements of an already-cleaned surface.
-
-    Verification needs these measurements, not retrieval hashes or D2 samples.
-    Keep one implementation so the two consumers cannot disagree about volume.
-    """
+def _edge_counts(tris: IntArray) -> tuple[int, bool, bool]:
+    """Release the portable edge arrays before expanding triangles for volume."""
     import numpy as np
 
-    tri = verts[tris]
     edges = tris[:, ((0, 1), (1, 2), (2, 0))].reshape((-1, 2))
     unique_edges, inverse = _unique_rows(np.sort(edges, axis=1))
     counts = np.bincount(inverse)
@@ -299,6 +367,28 @@ def measure_triangles(
     winding_consistent = bool(
         np.all(direction_sums[counts == 2] == 0) and np.all(counts <= 2)
     )
+    return len(unique_edges), watertight, winding_consistent
+
+
+def measure_triangles(
+    verts: FloatArray,
+    tris: IntArray,
+    area: float,
+    diagonal: float,
+    eigenvalues: FloatArray,
+    *,
+    edge_counter: EdgeCounter | None = None,
+) -> SurfaceMetrics:
+    """Share topology and physical measurements across retrieval and verification.
+
+    A boundary edge keeps a surface open. Only paired edges constrain winding,
+    and an edge shared by three or more faces invalidates both flags.
+    """
+    import numpy as np
+
+    edges, watertight, winding_consistent = (
+        _edge_counts(tris) if edge_counter is None else edge_counter(tris, len(verts))
+    )
     volume: float | None = None
     volume_reason: str | None = None
     if not watertight:
@@ -306,6 +396,7 @@ def measure_triangles(
     elif not winding_consistent:
         volume_reason = "inconsistent_winding"
     else:
+        tri = verts[tris]
         estimate = abs(
             float(
                 np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum()
@@ -319,7 +410,7 @@ def measure_triangles(
     return SurfaceMetrics(
         vertex_count=len(verts),
         face_count=len(tris),
-        euler_characteristic=len(verts) - len(unique_edges) + len(tris),
+        euler_characteristic=len(verts) - edges + len(tris),
         watertight=watertight,
         winding_consistent=winding_consistent,
         surface_area=area,
@@ -333,102 +424,159 @@ def measure_triangles(
     )
 
 
+def _grid_keys(quantized: IntArray) -> IntArray:
+    """Map quantized positions to exact lexicographic keys.
+
+    The normalized mesh has a unit diagonal. Each axis therefore spans at most
+    10,001 grid steps including rounding. With a larger radix, signed x/y/z
+    keys sort exactly like the triples and preserve ties without welding again.
+    """
+    radix = int(1 / _GRID_RELATIVE) + 2
+    x, y, z = quantized.T
+    return (x * radix + y) * radix + z
+
+
+def _ordered_faces(ids: IntArray, faces: IntArray, *, insensitive: bool) -> IntArray:
+    """Order by grid cells but keep the exact vertex indices for sampling."""
+    import numpy as np
+
+    if insensitive:
+        corners = np.argsort(ids, axis=1, kind="stable")
+    else:
+        corners = (ids.argmin(axis=1)[:, None] + np.arange(3)) % 3
+    ordered = np.take_along_axis(ids, corners, axis=1)
+    order = np.lexsort(ordered.T[::-1])
+    return np.take_along_axis(faces, corners, axis=1)[order]
+
+
 def canonical_geometry_keys(
     vertices: FloatArray, faces: IntArray, diagonal: float
 ) -> tuple[CanonicalKeys, FloatArray, bytes]:
+    """Return the expanded sample for callers of the array interface."""
+    keys, mesh, seed_data = _canonical_rows(vertices, faces, _scale_token(diagonal))
+    return keys, mesh.triangles(), seed_data
+
+
+def _scale_token(diagonal: float) -> bytes:
+    # Six significant digits tolerate common ASCII STL precision without
+    # dropping scale. This is a retrieval key, not an equality tolerance.
+    return format(diagonal, ".6g").encode("ascii")
+
+
+def _sampling_seed(data: bytes) -> int:
+    return int.from_bytes(hashlib.sha256(data).digest()[:8], "little")
+
+
+def _canonical_geometry_keys(
+    vertices: FloatArray,
+    faces: IntArray,
+    diagonal: float,
+    *,
+    kernel: CanonicalKernel | None,
+) -> tuple[CanonicalKeys, SampleMesh, int]:
+    scale = _scale_token(diagonal)
+    if kernel is not None:
+        return kernel(
+            vertices, faces, _GRID_RELATIVE, ALGORITHM_VERSION.encode("ascii"), scale
+        )
+    keys, mesh, data = _canonical_rows(vertices, faces, scale)
+    return keys, mesh, _sampling_seed(data)
+
+
+def _canonical_rows(
+    vertices: FloatArray, faces: IntArray, scale: bytes
+) -> tuple[CanonicalKeys, SampleMesh, bytes]:
     import numpy as np
 
-    # Relative grid + absolute diagonal token retains physical scale. Six
-    # significant digits tolerate common ASCII STL precision without dropping
-    # the scale entirely. This is a retrieval key, not an equality tolerance.
-    scale = format(diagonal, ".6g").encode("ascii")
     physical: list[list[str]] = [[], [], [], []]
     normalized: list[list[str]] = [[], [], [], []]
     sample_data: bytes | None = None
-    sample_tri: FloatArray | None = None
+    sample: SampleMesh | None = None
     for signs in ((1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1)):
         oriented = vertices * signs
         for offset in (0.0, 0.5):
-            quantized = np.floor(oriented / _GRID_RELATIVE + offset).astype(np.int64)
-            # Winding changes corner ordering, never the welded positions. Reuse
-            # that sort for both keys instead of sorting all vertices twice.
-            positions, ids = _unique_rows(quantized)
-            face_ids = ids[faces]
+            quantized = np.floor(oriented / _GRID_RELATIVE + offset).astype("<i8")
+            ids = _grid_keys(quantized)[faces]
             for insensitive in (False, True):
-                if insensitive:
-                    corners = np.argsort(face_ids, axis=1, kind="stable")
-                else:
-                    corners = (face_ids.argmin(axis=1)[:, None] + np.arange(3)) % 3
-                ordered = np.take_along_axis(face_ids, corners, axis=1)
-                order = np.lexsort(ordered.T[::-1])
-                data = positions[ordered[order]].astype("<i8").tobytes()
+                ordered = _ordered_faces(ids, faces, insensitive=insensitive)
                 slot = 2 * int(insensitive) + int(offset != 0)
                 prefix = f"{ALGORITHM_VERSION}:{slot}:".encode("ascii")
                 normalized_hash = hashlib.sha256(prefix)
-                normalized_hash.update(data)
-                normalized[slot].append(normalized_hash.hexdigest())
                 physical_hash = hashlib.sha256(prefix + scale + b":")
-                physical_hash.update(data)
+                # Only the base unoriented slot needs a bytewise comparison
+                # for D2. Stream all other rows in bounded, contiguous chunks.
+                if insensitive and offset == 0:
+                    data = quantized[ordered].tobytes()
+                    normalized_hash.update(data)
+                    physical_hash.update(data)
+                    if sample_data is None or data < sample_data:
+                        sample_data = data
+                        sample = SampleMesh(oriented, ordered)
+                    del data
+                else:
+                    for start in range(0, len(ordered), 16_384):
+                        block = quantized[ordered[start : start + 16_384]]
+                        normalized_hash.update(block)
+                        physical_hash.update(block)
+                normalized[slot].append(normalized_hash.hexdigest())
                 physical[slot].append(physical_hash.hexdigest())
-                if (
-                    insensitive
-                    and offset == 0
-                    and (sample_data is None or data < sample_data)
-                ):
-                    sample_data = data
-                    sample_tri = np.take_along_axis(
-                        oriented[faces], corners[:, :, None], axis=1
-                    )[order]
-    assert sample_data is not None and sample_tri is not None
+    assert sample_data is not None and sample is not None
     return (
         CanonicalKeys(
             tuple(min(x) for x in physical), tuple(min(x) for x in normalized)
         ),
-        sample_tri,
+        sample,
         sample_data,
     )
 
 
 def canonical_sample_triangles(vertices: FloatArray, faces: IntArray) -> FloatArray:
-    """The canonical view frame without computing 32 unused retrieval hashes.
+    """Return the canonical view frame as an expanded triangle array."""
+    return canonical_sample_mesh(vertices, faces).triangles()
 
-    Use exactly the same unoriented base-grid ordering as canonical_geometry_keys.
-    Keep only the best candidate's arrays, so four orientation hypotheses do not
-    retain four full copies of a dense mesh.
-    """
+
+def canonical_sample_mesh(vertices: FloatArray, faces: IntArray) -> SampleMesh:
+    """Choose the canonical view frame without computing the retrieval hashes."""
     import numpy as np
 
     chosen: bytes | None = None
-    triangles: FloatArray | None = None
+    sample: SampleMesh | None = None
     for signs in ((1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1)):
         oriented = vertices * signs
-        quantized = np.floor(oriented / _GRID_RELATIVE).astype(np.int64)
-        positions, ids = _unique_rows(quantized)
-        face_ids = ids[faces]
-        corners = np.argsort(face_ids, axis=1, kind="stable")
-        ordered = np.take_along_axis(face_ids, corners, axis=1)
-        order = np.lexsort(ordered.T[::-1])
-        data = positions[ordered[order]].astype("<i8").tobytes()
+        quantized = np.floor(oriented / _GRID_RELATIVE).astype("<i8")
+        ordered = _ordered_faces(_grid_keys(quantized)[faces], faces, insensitive=True)
+        data = quantized[ordered].tobytes()
         if chosen is None or data < chosen:
             chosen = data
-            triangles = np.take_along_axis(
-                oriented[faces], corners[:, :, None], axis=1
-            )[order]
-    assert triangles is not None
-    return triangles
+            sample = SampleMesh(oriented, ordered)
+    assert sample is not None
+    return sample
 
 
-def _d2(triangles: FloatArray, seed: int, diagonal: float) -> D2Descriptor:
+def _d2(mesh: SampleMesh, seed: int, diagonal: float) -> D2Descriptor:
     import numpy as np
 
-    areas = np.linalg.norm(
-        np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]),
-        axis=1,
-    )
+    # Keep one scalar per face. The CDF must still be accumulated globally
+    # in the canonical order, with exactly the original normalized weights.
+    areas = np.empty(len(mesh.faces), dtype=np.float64)
+    block_size = 32_768
+    for start in range(0, len(mesh.faces), block_size):
+        block = slice(start, start + block_size)
+        triangles = mesh.vertices[mesh.faces[block]]
+        areas[block] = np.linalg.norm(
+            np.cross(
+                triangles[:, 1] - triangles[:, 0],
+                triangles[:, 2] - triangles[:, 0],
+            ),
+            axis=1,
+        )
+        del triangles
     cdf = np.cumsum(areas / areas.sum())
     cdf[-1] = 1.0
     rng = np.random.Generator(np.random.PCG64(seed))
-    selected = triangles[np.searchsorted(cdf, rng.random(_D2_PAIRS * 2))]
+    selected = mesh.vertices[
+        mesh.faces[np.searchsorted(cdf, rng.random(_D2_PAIRS * 2))]
+    ]
     uv = rng.random((_D2_PAIRS * 2, 2))
     root = np.sqrt(uv[:, 0])
     weights = np.asarray(

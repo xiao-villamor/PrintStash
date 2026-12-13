@@ -4,8 +4,6 @@ Bounds/counts describe referenced placed surfaces. Signed volume is additive
 for raw closed resources, while unresolved welding is an explicit later phase.
 """
 
-from types import SimpleNamespace
-
 import numpy as np
 import pytest
 import trimesh
@@ -21,6 +19,7 @@ from printstash_core.mesh.similarity.components import (
     MeshResource,
 )
 
+from app.modules.media import mesh_measurements
 from app.modules.media.mesh_measurements import geometry_from_mesh
 from app.modules.media.mesh_resources import materialize_scene
 from app.modules.media.scene_measurements import (
@@ -386,7 +385,7 @@ class TestMeasureScene:
         def broken_integral(*args, **kwargs):
             raise ArithmeticError("kernel_failed")
 
-        monkeypatch.setattr(trimesh.triangles, "mass_properties", broken_integral)
+        monkeypatch.setattr(mesh_measurements, "signed_batch_volume", broken_integral)
         scene = ExpandedScene((resource,), (Instance("part", np.eye(4)),))
         measured = measure_scene(scene)
         assert measured.geometry == {
@@ -406,7 +405,9 @@ class TestMeasureScene:
         def unavailable_integral(*args, **kwargs):
             raise MemoryError("volume_budget")
 
-        monkeypatch.setattr(trimesh.triangles, "mass_properties", unavailable_integral)
+        monkeypatch.setattr(
+            mesh_measurements, "signed_batch_volume", unavailable_integral
+        )
         scene = ExpandedScene((resource,), (Instance("part", np.eye(4)),))
         measured = measure_scene(scene)
         assert measured.geometry == {
@@ -499,9 +500,11 @@ class TestMeasureScene:
         self, resource, monkeypatch
     ):
         def nonfinite_integral(*args, **kwargs):
-            return SimpleNamespace(volume=float("nan"))
+            return float("nan")
 
-        monkeypatch.setattr(trimesh.triangles, "mass_properties", nonfinite_integral)
+        monkeypatch.setattr(
+            mesh_measurements, "signed_batch_volume", nonfinite_integral
+        )
         scene = ExpandedScene((resource,), (Instance("part", np.eye(4)),))
         original = resource.vertices.tobytes(), resource.faces.tobytes()
 

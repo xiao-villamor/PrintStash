@@ -6,6 +6,8 @@ quantized retrieval keys cannot substitute for full geometric equivalence.
 
 from __future__ import annotations
 
+from weakref import WeakSet
+
 import numpy as np
 import pytest
 
@@ -16,6 +18,27 @@ from printstash_core.mesh.similarity.verification import verify_meshes
 
 
 class TestVerifyMeshes:
+    @pytest.mark.parametrize("stretch", [1, 1.002], ids=["exact", "near-shape"])
+    def test_holds_one_proximity_index_at_a_time(self, tetra, stretch, monkeypatch):
+        vertices, faces = tetra
+        live = WeakSet()
+        counts = []
+        original = verification.SurfaceProximity
+
+        def track(*args, **kwargs):
+            index = original(*args, **kwargs)
+            live.add(index)
+            counts.append(len(live))
+            return index
+
+        monkeypatch.setattr(verification, "SurfaceProximity", track)
+
+        verify_meshes(
+            vertices, faces, vertices * [1, 1, stretch], faces, sample_points=256
+        )
+
+        assert counts == [1, 1]
+
     @pytest.mark.parametrize("stretch", [1, 1.002], ids=["exact", "near-shape"])
     def test_preserves_evidence_with_available_verification_time(self, tetra, stretch):
         vertices, faces = tetra

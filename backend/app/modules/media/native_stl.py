@@ -1,4 +1,4 @@
-"""Optional native ASCII STL decoding (``printstash_native.AsciiStlReader``).
+"""Optional native STL decoding and measurement topology.
 
 The native reader applies the Python reader's grammar and limits (line length,
 line count, source bytes, triangles and the deadline) and yields the same
@@ -13,6 +13,9 @@ import os
 import time
 from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, BinaryIO, Protocol
+
+from printstash_core.mesh.measurements import VolumeUnavailable, VolumeUnavailableCause
+from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_FACES
 
 from app.modules.media import native_render
 
@@ -89,3 +92,33 @@ def _blocks(
             yield block if count == len(block) else block[:count].copy()
     finally:
         reader.close()
+
+
+def facet_topology(
+    vertices: NDArray[np.float64], faces: NDArray[np.int64]
+) -> tuple[NDArray[np.int64], NDArray[np.int64]] | VolumeUnavailable | None:
+    """Weld independent facet corners for measurement when supported.
+
+    Return indices into the original float64 positions and the first face of
+    each component. An older extension may support only the STL reader.
+    """
+    import numpy as np
+
+    if (
+        len(faces) > MAX_ANALYSIS_FACES
+        or vertices.dtype != np.float64
+        or faces.dtype != np.int64
+        or not vertices.flags.c_contiguous
+        or not faces.flags.c_contiguous
+    ):
+        return None
+    kernel = getattr(native_render.kernels(), "facet_topology", None)
+    if kernel is None:
+        return None
+    result = kernel(vertices, faces)
+    if isinstance(result, str):
+        return VolumeUnavailable(VolumeUnavailableCause(result))
+    mapped, roots = result
+    return np.frombuffer(mapped, np.int64).reshape(-1, 3), np.frombuffer(
+        roots, np.int64
+    )

@@ -217,6 +217,57 @@ class TestInspectArchive:
 
 
 class TestVerifyArchiveContents:
+    def test_bounds_review_blocks_before_reporting_each_entry(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "bundle.zip"
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("a.stl", b"a" * (256 * 1024 + 1))
+            archive.writestr("b.stl", b"b")
+        limit = 512 * 1024
+        events = []
+
+        verify_archive_contents(
+            path,
+            _inspect(path, max_entry_bytes=limit, max_total_bytes=limit),
+            max_entry_bytes=limit,
+            on_chunk=lambda: events.append("chunk"),
+            on_entry=lambda i, total: events.append((i, total)),
+        )
+
+        assert events == ["chunk", "chunk", (1, 2), "chunk", (2, 2)]
+        assert list(tmp_path.iterdir()) == [path]
+
+    def test_cancellation_between_review_blocks_stops_before_progress(
+        self, tmp_path: Path
+    ) -> None:
+        path = _archive(
+            tmp_path / "bundle.zip", {"a.stl": bytes(512 * 1024), "b.stl": b"next"}
+        )
+        limit = 1024 * 1024
+        chunks = 0
+
+        class Cancelled(BaseException):
+            pass
+
+        def cancel_on_second_block() -> None:
+            nonlocal chunks
+            chunks += 1
+            if chunks == 2:
+                raise Cancelled
+
+        with pytest.raises(Cancelled):
+            verify_archive_contents(
+                path,
+                _inspect(path, max_entry_bytes=limit, max_total_bytes=limit),
+                max_entry_bytes=limit,
+                on_chunk=cancel_on_second_block,
+                on_entry=lambda *_: pytest.fail("reported an unfinished entry"),
+            )
+
+        assert chunks == 2
+        assert list(tmp_path.iterdir()) == [path]
+
     def test_decompresses_supported_files_before_review(self, tmp_path: Path) -> None:
         path = _archive(
             tmp_path / "bundle.zip",

@@ -8,6 +8,7 @@ from sqlmodel import select
 
 from app.db.models import CollectionRole, File, GeometryFingerprint
 from app.modules.similarity import retrieval
+from tests._statements import StatementLog
 from tests.factories import build_geometry_fingerprint, surface_cloud_blob
 
 
@@ -238,6 +239,38 @@ class TestRetrieval:
         ).fingerprint_ids == (matching.id,)
 
 
+class TestViewDistance:
+    @pytest.fixture
+    def views(self, make_geometry_fingerprint, make_file, make_model):
+        return make_geometry_fingerprint(
+            make_file(make_model()),
+            state="ready",
+            view_blob=struct.pack("<6Q", 1, 2, 4, 8, 16, 32),
+        )
+
+    def test_matches_flipped_views_after_axis_permutation(self, views, cloud_target):
+        target = cloud_target(None, 0, view_blob=struct.pack("<6Q", 32, 16, 1, 2, 8, 4))
+
+        assert retrieval.descriptor_distance(views, target) == 0
+
+    def test_assigns_each_opposite_pair_only_once(self, views, cloud_target):
+        views.view_blob = bytes(48)
+        target = cloud_target(None, 0, view_blob=bytes(32) + bytes([255]) * 16)
+
+        assert retrieval.descriptor_distance(views, target) == pytest.approx(1 / 3)
+
+    def test_preserves_each_mismatched_bit(self, views, cloud_target):
+        target = cloud_target(None, 0, view_blob=struct.pack("<6Q", 33, 16, 1, 2, 8, 4))
+
+        assert retrieval.descriptor_distance(views, target) == pytest.approx(1 / 384)
+
+    @pytest.mark.parametrize("blob", [None, bytes(47)], ids=["absent", "truncated"])
+    def test_ignores_unavailable_views(self, views, cloud_target, blob):
+        target = cloud_target(None, 0, view_blob=blob)
+
+        assert retrieval.descriptor_distance(views, target) is None
+
+
 class TestSingleBodyComponents:
     """A single-body file's Component 1 repeats its whole row."""
 
@@ -386,6 +419,45 @@ def cloud_source(db_session, source, shapes):
 
 
 class TestCloudOrdering:
+    @pytest.mark.parametrize(
+        ("count", "has_cloud"),
+        [(3, True), (8, True), (8, False)],
+        ids=["fits", "overflows", "legacy"],
+    )
+    def test_limits_cloud_reads_to_the_ranked_pool(
+        self,
+        db_session,
+        make_user,
+        cloud_source,
+        cloud_target,
+        shapes,
+        count,
+        has_cloud,
+    ):
+        # The best D2 distances arrive last. A database-order cap would load
+        # the wrong clouds even if it read the correct number of them.
+        for i in reversed(range(1, count)):
+            cloud_target(shapes["slab"], i * 0.001)
+        match = cloud_target(shapes["copy"], 0.0)
+        actor = make_user(superuser=True)
+        if not has_cloud:
+            cloud_source.cloud_blob = None
+            db_session.commit()
+        db_session.refresh(cloud_source)
+
+        with StatementLog().recording() as log:
+            result = retrieval.find_candidates(db_session, cloud_source, actor, limit=1)
+
+        sizes = [
+            query.bound_parameters
+            for query in log.statements
+            if "cloud_blob" in query.sql
+        ]
+        assert sizes == ([min(count, 5)] if has_cloud else [])
+        assert result.cloud_cleared == (
+            frozenset({match.id}) if has_cloud else frozenset()
+        )
+
     def test_shortlists_a_cloud_match_ranked_past_the_budget(
         self, db_session, make_user, cloud_source, cloud_target, shapes
     ):
@@ -397,6 +469,18 @@ class TestCloudOrdering:
         )
 
         assert result.fingerprint_ids == (match.id,)
+
+    def test_breaks_equal_confirmed_scores_by_fingerprint_id(
+        self, db_session, make_user, cloud_source, cloud_target, shapes
+    ):
+        first = cloud_target(shapes["copy"], 0.004)
+        second = cloud_target(shapes["copy"], 0.0)
+
+        result = retrieval.find_candidates(
+            db_session, cloud_source, make_user(superuser=True), limit=2
+        )
+
+        assert result.fingerprint_ids == (first.id, second.id)
 
     def test_drops_a_clearly_different_candidate(
         self, db_session, make_user, cloud_source, cloud_target, shapes

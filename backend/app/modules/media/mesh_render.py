@@ -16,6 +16,7 @@ from printstash_core.mesh.render_geometry import (
     PreparedRender,
     PreparedRenderGeometry,
     RenderableMesh,
+    normal_kernels,
     prepare_frozen_mesh_render,
     prepare_mesh,
     prepare_normals,
@@ -65,7 +66,10 @@ def _cpu_kernels(*, studio: bool) -> Iterator[_core.Rasteriser]:
     if not studio or native_render.kernels() is None:
         yield _rasterise_triangles
         return
-    with floor_grid_painter(native_render.paint_floor_grid):
+    with (
+        floor_grid_painter(native_render.paint_floor_grid),
+        normal_kernels(native_render),
+    ):
         yield native_render.rasterise
 
 

@@ -68,6 +68,27 @@ class TestFingerprintExtraction:
         assert loaded
         assert released[-1] is True
 
+    def test_keeps_placements_in_source_order_per_resource(self, tmp_path):
+        path = tmp_path / "assembly.3mf"
+        path.write_bytes(
+            three_mf(
+                meshes={1: tetrahedron(), 2: tetrahedron()},
+                build=tuple(
+                    (resource, f"1 0 0 0 1 0 0 0 1 {x} 0 0")
+                    for resource, x in [(2, 60), (1, 20), (2, 40), (1, 0)]
+                ),
+            )
+        )
+
+        result = ThumbnailEngine().generate(
+            ThumbnailRequest(path, include_fingerprint=True, include_thumbnail=False)
+        )
+
+        whole, first, second = result.fingerprint_result.records
+        assert whole.values["component_count"] == 4
+        assert [p["transform"][0][3] for p in first.instances] == [20, 0]
+        assert [p["transform"][0][3] for p in second.instances] == [60, 40]
+
     def test_preserves_transformed_component_measurements(self, tmp_path):
         path = tmp_path / "scaled.3mf"
         path.write_bytes(three_mf(build=((1, "2 0 0 0 2 0 0 0 2 0 0 0"),)))

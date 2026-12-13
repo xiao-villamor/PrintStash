@@ -123,16 +123,35 @@ class TestResolutionReads:
     def _counted(db_session):
         from sqlalchemy import event
 
-        reads: list[str] = []
+        reads: list[set[str]] = []
 
-        def record(_conn, _cursor, statement, *_args):
+        def record(_conn, cursor, statement, *_args):
             if "FROM system_config" in statement:
-                reads.append(statement)
+                reads.append({column[0] for column in cursor.description})
 
-        event.listen(db_session.get_bind(), "before_cursor_execute", record)
+        event.listen(db_session.get_bind(), "after_cursor_execute", record)
         return reads, lambda: event.remove(
-            db_session.get_bind(), "before_cursor_execute", record
+            db_session.get_bind(), "after_cursor_execute", record
         )
+
+    def test_reads_only_the_producer_switches(self, db_session, make_system_config):
+        make_system_config(
+            derivatives_mesh_enabled=False,
+            derivatives_previews_enabled=True,
+            derivatives_gcode_enabled=True,
+            derivatives_toolpath_enabled=False,
+        )
+        reads, stop = self._counted(db_session)
+        try:
+            controls = policy.resolve(db_session)
+        finally:
+            stop()
+
+        assert reads == [set(policy.SETTINGS.values())]
+        assert {kind for kind, control in controls.items() if control.enabled} == {
+            JobKind.DERIVATIVES_PREVIEWS,
+            JobKind.DERIVATIVES_GCODE,
+        }
 
     def test_reads_the_controls_once_per_transaction(
         self, db_session, make_system_config

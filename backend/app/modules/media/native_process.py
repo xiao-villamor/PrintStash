@@ -11,6 +11,7 @@ from app.runtime.native_admission import Resources
 
 # Only read with /proc, which exists only where sysconf does.
 _PAGE_BYTES = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 0
+_PF_FORKNOEXEC = 0x40  # Linux include/linux/sched.h
 
 
 def memory_limit_bytes() -> int | None:
@@ -68,6 +69,34 @@ def process_tree_rss_bytes(pid: int) -> int | None:
             # A process can exit between the two reads.
             continue
     return total if found else None
+
+
+def _forked_without_exec(pid: int) -> bool:
+    try:
+        # Field 9 is flags. Field 2 (comm) can contain spaces and parentheses.
+        fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()
+        flags = fields[6]
+        return flags.isdigit() and bool(int(flags) & _PF_FORKNOEXEC)
+    except OSError, IndexError, ValueError:
+        # Without positive evidence of an inherited image, charge the RSS.
+        return False
+
+
+class WorkerRSS:
+    """Sample one worker tree, excluding the parent's image during spawn."""
+
+    def __init__(self, pid: int, *, spawned: bool) -> None:
+        self.pid = pid
+        self._check_exec = spawned
+
+    def sample(self) -> int | None:
+        # The first /proc snapshot can still describe the launching process.
+        # Template forks run in the inherited image and must count immediately.
+        if self._check_exec:
+            self._check_exec = False
+            if _forked_without_exec(self.pid):
+                return None
+        return process_tree_rss_bytes(self.pid)
 
 
 def native_memory_budget_bytes() -> int:
