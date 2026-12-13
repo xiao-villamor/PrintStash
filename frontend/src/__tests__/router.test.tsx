@@ -37,6 +37,7 @@ describe("router", () => {
 
   it.each([
     { path: "/", route: "/_app/" },
+    { path: "/home", route: "/_app/home" },
     { path: "/search", route: "/_app/search" },
     { path: "/models/42", route: "/_app/models/$id" },
     { path: "/library/similar", route: "/_app/library/similar" },
@@ -49,6 +50,7 @@ describe("router", () => {
     { path: "/inbox/42", route: "/_app/inbox_/$id" },
     { path: "/printers", route: "/_app/printers" },
     { path: "/printers/42", route: "/_app/printers_/$id" },
+    { path: "/materials", route: "/_app/materials" },
     { path: "/profiles", route: "/_app/profiles" },
     { path: "/statistics", route: "/_app/statistics" },
     { path: "/settings", route: "/_app/settings" },

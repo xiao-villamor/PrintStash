@@ -10,6 +10,21 @@ from app.modules.search.reconciliation import reconcile_partition
 
 
 class TestReconciliation:
+    def test_repairs_multipart_tag_text_without_a_timestamp_change(
+        self, db_session, make_multipart_model, make_tag, tag_multipart_model
+    ):
+        aggregate = make_multipart_model("Assembly")
+        reconcile_partition(db_session, SubjectType.MULTIPART_MODEL)
+        db_session.commit()
+        assert db_session.exec(select(SearchPassage.tags_text)).one() == ""
+        tag_multipart_model(aggregate, make_tag("Workshop Quartz"))
+
+        reconcile_partition(db_session, SubjectType.MULTIPART_MODEL)
+
+        assert (
+            db_session.exec(select(SearchPassage.tags_text)).one() == "Workshop Quartz"
+        )
+
     @pytest.mark.parametrize("change", ["rename", "move"])
     def test_repairs_ancestor_context_without_touching_model_timestamp(
         self, client, db_session, make_user, make_collection, make_model, change

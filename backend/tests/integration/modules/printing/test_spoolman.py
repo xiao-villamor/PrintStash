@@ -11,14 +11,11 @@ from sqlmodel import Session
 
 from app.db.models import PrintJob, PrintJobState
 from app.modules.administration import runtime_config
-from app.modules.printing import print_results
 from app.modules.printing.spoolman import (
     SpoolmanClient,
     SpoolmanError,
     SpoolmanFailure,
-    active_spool_sync,
     get_spoolman_client,
-    use_spool_weight_sync,
 )
 from tests.factories import print_job_config
 
@@ -32,15 +29,129 @@ def _mock_resp(status_code: int, json_value=None, text: str = ""):
 
 
 class TestSpoolmanClient:
-    def test_list_spools_unwraps_the_providers_envelope(self):
+    def test_list_spools_accepts_an_empty_array(self):
         client = SpoolmanClient("http://spoolman.local:7912")
-        resp = _mock_resp(200, [{"id": 1}, {"id": 2}])
+        with patch("app.modules.printing.spoolman.get_http_client") as mock_get_client:
+            mock_get_client.return_value.request = AsyncMock(
+                return_value=_mock_resp(200, [])
+            )
+            assert asyncio.run(client.list_spools()) == []
+
+    def test_list_spools_returns_provider_facts(self):
+        client = SpoolmanClient("http://spoolman.local:7912")
+        rows = [
+            {"id": 1, "archived": False, "filament": {"id": 1}, "used_weight": 0.0},
+            {
+                "id": 2**31 - 1,
+                "archived": False,
+                "filament": {
+                    "id": 2**31 - 1,
+                    "name": "Azul profundo",
+                    "color_hex": "294FAA",
+                    "vendor": {"name": "Estuario", "extra": {}},
+                    "registered": "2026-12-12T11:40:30Z",
+                },
+                "remaining_weight": 0.14999999999997726,
+                "location": "Cajón 3 🧵",
+                "tags": [],
+            },
+            {"id": 3, "remaining_weight": -0.02, "filament": None, "location": None},
+        ]
+        with patch("app.modules.printing.spoolman.get_http_client") as mock_get_client:
+            mock_get_client.return_value.request = AsyncMock(
+                return_value=_mock_resp(200, rows)
+            )
+            assert asyncio.run(client.list_spools()) == rows
+
+    @pytest.mark.parametrize(
+        ("include_archived", "expected_ids"),
+        [(False, [1]), (True, [1, 2])],
+        ids=["active", "include-archived"],
+    )
+    def test_list_spools_respects_the_archived_filter(
+        self, include_archived, expected_ids
+    ):
+        client = SpoolmanClient("http://spoolman.local:7912")
+        resp = _mock_resp(
+            200, [{"id": 1, "archived": False}, {"id": 2, "archived": True}]
+        )
         with patch("app.modules.printing.spoolman.get_http_client") as mock_get_client:
             mock_get_client.return_value.request = AsyncMock(return_value=resp)
-            result = asyncio.run(client.list_spools())
-            assert [s["id"] for s in result] == [1, 2]
+            result = asyncio.run(client.list_spools(include_archived=include_archived))
+            assert [s["id"] for s in result] == expected_ids
             call = mock_get_client.return_value.request.call_args
-            assert call.kwargs["params"] == {"allow_archived": "false"}
+            assert call.kwargs["params"] == {
+                "allow_archived": "true" if include_archived else "false"
+            }
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param({"spools": []}, id="wrong-envelope"),
+            pytest.param([{"id": 1}, "broken"], id="non-object-row"),
+            pytest.param([{"id": 1}, {}], id="missing-id"),
+            pytest.param([{"id": 1}, {"id": None}], id="null-id"),
+            pytest.param([{"id": 1}, {"id": True}], id="boolean-id"),
+            pytest.param([{"id": 1}, {"id": "2"}], id="numeric-string-id"),
+            pytest.param([{"id": 1}, {"id": 2.0}], id="float-id"),
+            pytest.param([{"id": 1}, {"id": 0}], id="zero-id"),
+            pytest.param([{"id": 1}, {"id": -1}], id="negative-id"),
+            pytest.param([{"id": 1}, {"id": 2**53}], id="unsafe-js-id"),
+            pytest.param([{"id": 1}, {"id": 2**31}], id="oversized-spool-id"),
+            pytest.param(
+                [{"id": 7, "filament": {"id": 2**31}}], id="oversized-filament-id"
+            ),
+            pytest.param([{"id": 1}, {"id": 1}], id="duplicate-id"),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "archived": "false"}], id="invalid-archive"
+            ),
+            pytest.param([{"id": 1}, {"id": 2, "filament": []}], id="invalid-filament"),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "filament": {"id": "4"}}],
+                id="invalid-filament-id",
+            ),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "filament": {"vendor": True}}],
+                id="invalid-vendor",
+            ),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "location": ["shelf"]}], id="invalid-text"
+            ),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "location": "\ud800"}], id="invalid-unicode"
+            ),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "remaining_weight": "0"}], id="string-weight"
+            ),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "used_weight": True}], id="boolean-weight"
+            ),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "remaining_weight": float("inf")}],
+                id="nonfinite-weight",
+            ),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "price": 2**1024}], id="out-of-range-price"
+            ),
+            pytest.param(
+                [{"id": 1}, {"id": 2, "filament": {"weight": float("nan")}}],
+                id="nonfinite-filament-weight",
+            ),
+        ],
+    )
+    def test_list_spools_rejects_an_invalid_snapshot(self, payload):
+        client = SpoolmanClient("http://spoolman.local:7912")
+        with patch("app.modules.printing.spoolman.get_http_client") as mock_get_client:
+            mock_get_client.return_value.request = AsyncMock(
+                return_value=_mock_resp(200, payload)
+            )
+            with pytest.raises(SpoolmanError) as exc:
+                asyncio.run(client.list_spools())
+        assert exc.value.public_detail() == {
+            "code": "spoolman_unavailable",
+            "reason": "malformed_inventory",
+            "http_status": None,
+        }
 
     def test_use_spool_weight_puts_use_weight(self):
         client = SpoolmanClient("http://spoolman.local:7912")
@@ -75,35 +186,6 @@ class TestSpoolmanClient:
         headers = client._headers()
         assert headers["Authorization"] == "Bearer secret"
         assert headers["X-Api-Key"] == "secret"
-
-    def test_active_spool_parses_setting(self):
-        client = SpoolmanClient("http://spoolman.local:7912")
-        resp = _mock_resp(200, {"value": "7"})
-        with patch("app.modules.printing.spoolman.get_http_client") as mock_get_client:
-            mock_get_client.return_value.request = AsyncMock(return_value=resp)
-            assert asyncio.run(client.active_spool()) == 7
-
-    def test_active_spool_none_when_unset(self):
-        client = SpoolmanClient("http://spoolman.local:7912")
-        resp = _mock_resp(200, {"value": "null"})
-        with patch("app.modules.printing.spoolman.get_http_client") as mock_get_client:
-            mock_get_client.return_value.request = AsyncMock(return_value=resp)
-            assert asyncio.run(client.active_spool()) is None
-
-    def test_active_spool_swallows_spoolman_error(self):
-        client = SpoolmanClient("http://spoolman.local:7912")
-        with patch("app.modules.printing.spoolman.get_http_client") as mock_get_client:
-            mock_get_client.return_value.request = AsyncMock(
-                return_value=_mock_resp(500, text="down")
-            )
-            assert asyncio.run(client.active_spool()) is None
-
-    def test_active_spool_unparseable_value_returns_none(self):
-        client = SpoolmanClient("http://spoolman.local:7912")
-        resp = _mock_resp(200, {"value": "not-an-int"})
-        with patch("app.modules.printing.spoolman.get_http_client") as mock_get_client:
-            mock_get_client.return_value.request = AsyncMock(return_value=resp)
-            assert asyncio.run(client.active_spool()) is None
 
     @pytest.mark.parametrize(
         ("failure", "code"),
@@ -219,160 +301,3 @@ def _completed_job(spool_id=None, grams=None) -> PrintJob:
         spool_id=spool_id,
         filament_used_g=grams,
     )
-
-
-class TestRecordSpoolUsage:
-    def _enable(self, session: Session, *, write=True):
-        runtime_config.set_spoolman_config(session, base_url="http://spoolman.local")
-        runtime_config.set_spoolman_enabled(session, True)
-        runtime_config.set_spoolman_write_enabled(session, write)
-
-    def test_decrements_when_configured(self, db_session: Session):
-        self._enable(db_session)
-        job = _completed_job(spool_id=3, grams=10.0)
-        with (
-            patch("app.modules.printing.spoolman.active_spool_sync", return_value=None),
-            patch("app.modules.printing.spoolman.use_spool_weight_sync") as mock_use,
-        ):
-            assert print_results.record_spool_usage(db_session, job) is True
-            mock_use.assert_called_once()
-            args = mock_use.call_args.args
-            assert args[2] == 3 and args[3] == 10.0
-
-    def test_skips_when_native_hook_active(self, db_session: Session):
-        # Moonraker's native hook is decrementing the active spool — PrintStash
-        # must not write its own decrement (would double-count).
-        self._enable(db_session)
-        job = _completed_job(spool_id=3, grams=10.0)
-        with (
-            patch("app.modules.printing.spoolman.active_spool_sync", return_value=7),
-            patch("app.modules.printing.spoolman.use_spool_weight_sync") as mock_use,
-        ):
-            assert print_results.record_spool_usage(db_session, job) is False
-            mock_use.assert_not_called()
-
-    def test_force_overrides_native_hook(self, db_session: Session):
-        # With write-force set, the operator has disabled Moonraker's decrement,
-        # so PrintStash writes back even when an active spool is reported.
-        self._enable(db_session)
-        runtime_config.set_spoolman_write_force(db_session, True)
-        job = _completed_job(spool_id=3, grams=10.0)
-        with (
-            patch(
-                "app.modules.printing.spoolman.active_spool_sync", return_value=7
-            ) as mock_active,
-            patch("app.modules.printing.spoolman.use_spool_weight_sync") as mock_use,
-        ):
-            assert print_results.record_spool_usage(db_session, job) is True
-            mock_use.assert_called_once()
-            # Forced path short-circuits the probe entirely.
-            mock_active.assert_not_called()
-
-    def test_noop_without_spool(self, db_session: Session):
-        self._enable(db_session)
-        job = _completed_job(spool_id=None, grams=10.0)
-        with patch("app.modules.printing.spoolman.use_spool_weight_sync") as mock_use:
-            assert print_results.record_spool_usage(db_session, job) is False
-            mock_use.assert_not_called()
-
-    def test_noop_without_grams(self, db_session: Session):
-        self._enable(db_session)
-        job = _completed_job(spool_id=3, grams=None)
-        with patch("app.modules.printing.spoolman.use_spool_weight_sync") as mock_use:
-            assert print_results.record_spool_usage(db_session, job) is False
-            mock_use.assert_not_called()
-
-    def test_noop_when_disabled(self, db_session: Session):
-        runtime_config.set_spoolman_config(db_session, base_url="http://spoolman.local")
-        runtime_config.set_spoolman_enabled(db_session, False)
-        job = _completed_job(spool_id=3, grams=10.0)
-        with patch("app.modules.printing.spoolman.use_spool_weight_sync") as mock_use:
-            assert print_results.record_spool_usage(db_session, job) is False
-            mock_use.assert_not_called()
-
-    def test_noop_when_write_disabled(self, db_session: Session):
-        self._enable(db_session, write=False)
-        job = _completed_job(spool_id=3, grams=10.0)
-        with patch("app.modules.printing.spoolman.use_spool_weight_sync") as mock_use:
-            assert print_results.record_spool_usage(db_session, job) is False
-            mock_use.assert_not_called()
-
-    def test_swallows_spoolman_error(self, db_session: Session):
-        self._enable(db_session)
-        job = _completed_job(spool_id=3, grams=10.0)
-        with (
-            patch("app.modules.printing.spoolman.active_spool_sync", return_value=None),
-            patch(
-                "app.modules.printing.spoolman.use_spool_weight_sync",
-                side_effect=SpoolmanError("down", code="transport"),
-            ),
-        ):
-            # Never raises — a Spoolman outage must not block the print path.
-            assert print_results.record_spool_usage(db_session, job) is False
-
-
-class TestUseSpoolWeightSync:
-    def test_raises_on_non_2xx(self):
-        with patch("app.modules.printing.spoolman.httpx.put") as mock_put:
-            mock_put.return_value = _mock_resp(404, text="no spool")
-            with pytest.raises(SpoolmanError, match="spoolman 404") as exc:
-                use_spool_weight_sync("http://spoolman.local", None, 9, 5.0)
-            assert exc.value.http_status == 404
-
-    def test_raises_on_transport_error(self):
-        with patch("app.modules.printing.spoolman.httpx.put") as mock_put:
-            mock_put.side_effect = httpx.ConnectError("refused")
-            with pytest.raises(SpoolmanError, match="transport error") as exc:
-                use_spool_weight_sync("http://spoolman.local", None, 9, 5.0)
-            assert exc.value.code is SpoolmanFailure.UNREACHABLE
-
-    def test_sets_auth_headers_when_api_key_given(self):
-        with patch("app.modules.printing.spoolman.httpx.put") as mock_put:
-            mock_put.return_value = _mock_resp(200, {"id": 9})
-            use_spool_weight_sync("http://spoolman.local", "secret", 9, 5.0)
-            call = mock_put.call_args
-            assert call.kwargs["headers"]["Authorization"] == "Bearer secret"
-            assert call.kwargs["headers"]["X-Api-Key"] == "secret"
-
-
-class TestActiveSpoolSync:
-    def test_returns_parsed_value(self):
-        with patch("app.modules.printing.spoolman.httpx.get") as mock_get:
-            mock_get.return_value = _mock_resp(200, {"value": "12"})
-            assert active_spool_sync("http://spoolman.local", None) == 12
-
-    def test_returns_none_on_non_2xx(self):
-        with patch("app.modules.printing.spoolman.httpx.get") as mock_get:
-            mock_get.return_value = _mock_resp(500, text="down")
-            assert active_spool_sync("http://spoolman.local", None) is None
-
-    def test_returns_none_on_transport_error(self):
-        with patch("app.modules.printing.spoolman.httpx.get") as mock_get:
-            mock_get.side_effect = httpx.ConnectError("refused")
-            assert active_spool_sync("http://spoolman.local", None) is None
-
-    def test_returns_none_on_invalid_json(self):
-        with patch("app.modules.printing.spoolman.httpx.get") as mock_get:
-            resp = MagicMock()
-            resp.status_code = 200
-            resp.json.side_effect = ValueError("bad json")
-            mock_get.return_value = resp
-            assert active_spool_sync("http://spoolman.local", None) is None
-
-    def test_returns_none_when_value_unset(self):
-        with patch("app.modules.printing.spoolman.httpx.get") as mock_get:
-            mock_get.return_value = _mock_resp(200, {"value": None})
-            assert active_spool_sync("http://spoolman.local", None) is None
-
-    def test_returns_none_on_unparseable_value(self):
-        with patch("app.modules.printing.spoolman.httpx.get") as mock_get:
-            mock_get.return_value = _mock_resp(200, {"value": "garbage"})
-            assert active_spool_sync("http://spoolman.local", None) is None
-
-    def test_sets_auth_headers_when_api_key_given(self):
-        with patch("app.modules.printing.spoolman.httpx.get") as mock_get:
-            mock_get.return_value = _mock_resp(200, {"value": "3"})
-            active_spool_sync("http://spoolman.local", "secret")
-            call = mock_get.call_args
-            assert call.kwargs["headers"]["Authorization"] == "Bearer secret"
-            assert call.kwargs["headers"]["X-Api-Key"] == "secret"

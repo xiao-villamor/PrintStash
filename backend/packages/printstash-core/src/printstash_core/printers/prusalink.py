@@ -384,9 +384,16 @@ class PrusaLinkClient:
         storage = await self._storage(writable=True)
         return await self._request("DELETE", f"/api/v1/files/{storage}/{target}")
 
-    async def start(self, remote_filename: str) -> dict[str, Any]:
+    async def start(
+        self,
+        remote_filename: str,
+        *,
+        before_publish: Callable[[], Awaitable[None]] | None = None,
+    ) -> dict[str, Any]:
         target = self._file_path(remote_filename)
         storage = await self._storage(prefer_writable=True)
+        if before_publish is not None:
+            await before_publish()
         return await self._request("POST", f"/api/v1/files/{storage}/{target}")
 
     async def _active_job_id(self) -> str:

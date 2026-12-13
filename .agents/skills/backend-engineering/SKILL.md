@@ -1,6 +1,6 @@
 ---
 name: backend-engineering
-description: Plan, implement, or review PrintStash FastAPI, SQLModel, storage, configuration, printer providers, durable work, read projections, and backend contracts.
+description: Plan, implement, or review PrintStash FastAPI, SQLModel, storage, configuration, packaging, printer providers, durable work, read projections, and backend contracts.
 ---
 
 # Backend engineering
@@ -52,6 +52,7 @@ Read all applicable rows before planning, editing, or reviewing the surface.
 | Storage transports: a new remote storage service, OpenDAL bump, or provider catalogue | [Storage transports](references/storage-transports.md) |
 | Artifact uploads, delivery, previews, external libraries, or compute | The corresponding [operator guide](../../../docs/README.md) for the behavior and the [backend reference](references/backend.md) for its owner |
 | Printer protocols, capabilities, work status, or emulators | [Providers](references/providers.md) |
+| Docker images, Compose files, a new runtime dependency or service, or how the API finds an integration | [Distribution and packaging](references/distribution.md) |
 | Pending Imports, provenance, URL capture, or provider connections | [Capture engineering](../capture-engineering/SKILL.md) |
 | API requests, responses, errors, or events consumed by the UI | [Frontend-backend integration](../frontend-backend-integration/SKILL.md) |
 

@@ -18,7 +18,7 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -50,10 +50,16 @@ function renderButton(options: RenderAppOptions & { fileType?: string } = {}) {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   window.localStorage.clear();
 });
 
 afterEach(() => {
+  // Sonner schedules a delayed removal after its exit animation, even if the
+  // toaster unmounts first. Keep those callbacks inside this test's timeline.
+  cleanup();
+  vi.clearAllTimers();
+  vi.useRealTimers();
   Object.defineProperty(window, "location", { configurable: true, value: realLocation });
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -179,30 +185,45 @@ describe("SlicerOpenButton project conversion", () => {
     );
   });
 
-  it("opens the converted project once it is ready", async () => {
+  it("requires review before opening the converted project", async () => {
     const user = userEvent.setup();
     const assign = captureNavigation();
-    let asked = 0;
     renderButton({
       fileType: "3mf",
       routes: {
-        "GET /api/v1/files/20/slicer-url": () =>
-          (asked += 1) === 1
-            ? json({ kind: "project_conversion", state: "queued" }, 202)
-            : json({ url: CONVERTED_URL, converted_for: "bambu_studio" }),
+        "GET /api/v1/files/20/slicer-url": (request) =>
+          request.includes("acknowledged_report=digest")
+            ? json({ url: CONVERTED_URL, converted_for: "bambu_studio" })
+            : json({
+                target: "bambu_studio",
+                digest: "digest",
+                report: {
+                  direction: "orca_to_bambu",
+                  properties: [
+                    {
+                      scope: "painting",
+                      member: "3D/3dmodel.model",
+                      key: "seam",
+                      status: "unverified",
+                    },
+                  ],
+                },
+              }),
       },
     });
     await user.click(screen.getByRole("button", { name: "Open in slicer" }));
-
     await user.click(screen.getByRole("menuitem", { name: "Bambu Studio" }));
 
-    expect(await screen.findByText("Preparing this project for Bambu Studio…")).toBeVisible();
-    await waitFor(
-      () =>
-        expect(assign).toHaveBeenCalledWith(
-          expect.stringContaining(encodeURIComponent("project-conversion")),
-        ),
-      { timeout: 3000 },
+    const action = await screen.findByRole("button", { name: "Open in Bambu Studio" });
+    expect(action).toBeDisabled();
+    expect(assign).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("checkbox", { name: /I understand/ }));
+    await user.click(action);
+
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith(
+        expect.stringContaining(encodeURIComponent("project-conversion")),
+      ),
     );
   });
 

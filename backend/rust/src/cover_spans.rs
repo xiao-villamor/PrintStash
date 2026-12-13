@@ -53,46 +53,49 @@ pub fn spans(
     }
     let mut next = 0;
     for (face, (triangle, &[x0, x1, y0, y1])) in triangles.iter().zip(bounds).enumerate() {
-        let edges = [
-            (triangle[0], triangle[1]),
-            (triangle[1], triangle[2]),
-            (triangle[2], triangle[0]),
-        ];
         for y in y0..=y1 {
-            let center = f64::from(y) + 0.5;
-            let mut low = f64::INFINITY;
-            let mut high = f64::NEG_INFINITY;
-            for ([ax, ay, _], [bx, by, _]) in edges {
-                let rise = f64::from(by - ay);
-                if rise != 0.0 {
-                    let t = (center - f64::from(ay)) / rise;
-                    if (0.0..=1.0).contains(&t) {
-                        let x = f64::from(ax) + t * f64::from(bx - ax);
-                        low = low.min(x);
-                        high = high.max(x);
-                    }
-                } else if f64::from(ay) == center {
-                    low = low.min(f64::from(ax.min(bx)));
-                    high = high.max(f64::from(ax.max(bx)));
-                }
-            }
-            let (left, count) = if low.is_finite() {
-                let left = ((low - 0.5).ceil() as i32 - 1).max(x0);
-                let right = ((high - 0.5).floor() as i32 + 1).min(x1);
-                (left, (right - left + 1).max(0))
-            } else {
-                (x0, 0)
-            };
-            spans[next] = Span {
-                face: face as u32,
-                y: y as u32,
-                left: left as u32,
-                count: count as u32,
-            };
+            spans[next] = scanline(*triangle, x0, x1, y, face as u32);
             next += 1;
         }
     }
     Ok(next)
+}
+
+/// Use the same half-pixel guard for materialized cover spans and streamed
+/// descriptor rows. The barycentric test below decides actual coverage.
+#[inline]
+pub(crate) fn scanline([a, b, c]: [[f32; 3]; 3], x0: i32, x1: i32, y: i32, face: u32) -> Span {
+    let edges = [(a, b), (b, c), (c, a)];
+    let center = f64::from(y) + 0.5;
+    let mut low = f64::INFINITY;
+    let mut high = f64::NEG_INFINITY;
+    for ([ax, ay, _], [bx, by, _]) in edges {
+        let rise = f64::from(by - ay);
+        if rise != 0.0 {
+            let t = (center - f64::from(ay)) / rise;
+            if (0.0..=1.0).contains(&t) {
+                let x = f64::from(ax) + t * f64::from(bx - ax);
+                low = low.min(x);
+                high = high.max(x);
+            }
+        } else if f64::from(ay) == center {
+            low = low.min(f64::from(ax.min(bx)));
+            high = high.max(f64::from(ax.max(bx)));
+        }
+    }
+    let (left, count) = if low.is_finite() {
+        let left = ((low - 0.5).ceil() as i32).saturating_sub(1).max(x0);
+        let right = ((high - 0.5).floor() as i32).saturating_add(1).min(x1);
+        (left, right.saturating_sub(left).saturating_add(1).max(0))
+    } else {
+        (x0, 0)
+    };
+    Span {
+        face,
+        y: y as u32,
+        left: left as u32,
+        count: count as u32,
+    }
 }
 
 /// The per-pixel depth state one block updates.
@@ -175,51 +178,63 @@ fn resolve(
     weights: &mut [[f64; 3]],
     next: &mut usize,
 ) -> Result<(), InvalidInput> {
-    for &Span {
-        face,
-        y,
-        left,
-        count,
-    } in spans.iter().filter(|span| span.count > 0)
-    {
-        let [[ax, ay, az], [bx, by, bz], [cx, cy, cz]] = triangles[face as usize];
-        let dx0 = f64::from(by - cy);
-        let dy0 = f64::from(cx - bx);
-        let dx1 = f64::from(cy - ay);
-        let dy1 = f64::from(ax - cx);
-        let delta_y = f64::from(y) + 0.5 - f64::from(cy);
-        let denom = f64::from(denominators[face as usize]);
-        for x in left..left + count {
-            let delta_x = f64::from(x) + 0.5 - f64::from(cx);
-            let w0 = (dx0 * delta_x + dy0 * delta_y) / denom;
-            let w1 = (dx1 * delta_x + dy1 * delta_y) / denom;
-            let w2 = (1.0 - w0) - w1;
-            if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
-                let z = (w0 * f64::from(az) + w1 * f64::from(bz)) + w2 * f64::from(cz);
-                let pixel = y as usize * width + x as usize;
-                if z < depth[pixel] {
-                    let slot = if slots[pixel] < 0 {
-                        if *next == winners.len() {
-                            return Err(InvalidInput("cover depth hits exceed the capacity"));
-                        }
-                        slots[pixel] = *next as i32;
-                        *next += 1;
-                        *next - 1
-                    } else {
-                        let slot = slots[pixel] as usize;
-                        if slot >= *next {
-                            return Err(InvalidInput("cover depth slots were not reset"));
-                        }
-                        slot
-                    };
-                    depth[pixel] = z;
-                    winners[slot] = [pixel as u32, face];
-                    weights[slot] = [w0, w1, w2];
-                }
+    for &span in spans.iter().filter(|span| span.count > 0) {
+        let Span { face, y, .. } = span;
+        for (x, z, barycentric) in
+            fragments(triangles[face as usize], denominators[face as usize], span)
+        {
+            let pixel = y as usize * width + x as usize;
+            if z < depth[pixel] {
+                let slot = if slots[pixel] < 0 {
+                    if *next == winners.len() {
+                        return Err(InvalidInput("cover depth hits exceed the capacity"));
+                    }
+                    slots[pixel] = *next as i32;
+                    *next += 1;
+                    *next - 1
+                } else {
+                    let slot = slots[pixel] as usize;
+                    if slot >= *next {
+                        return Err(InvalidInput("cover depth slots were not reset"));
+                    }
+                    slot
+                };
+                depth[pixel] = z;
+                winners[slot] = [pixel as u32, face];
+                weights[slot] = barycentric;
             }
         }
     }
     Ok(())
+}
+
+/// Subtract in float32 before promoting the pixel math to float64, exactly
+/// as in the portable rasterizer. Both cameras resolve equal depths in order.
+#[inline]
+pub(crate) fn fragments(
+    triangle: [[f32; 3]; 3],
+    denominator: f32,
+    Span { y, left, count, .. }: Span,
+) -> impl Iterator<Item = (u32, f64, [f64; 3])> {
+    let [[ax, ay, az], [bx, by, bz], [cx, cy, cz]] = triangle;
+    let dx0 = f64::from(by - cy);
+    let dy0 = f64::from(cx - bx);
+    let dx1 = f64::from(cy - ay);
+    let dy1 = f64::from(ax - cx);
+    let delta_y = f64::from(y) + 0.5 - f64::from(cy);
+    let denom = f64::from(denominator);
+    (left..left + count).filter_map(move |x| {
+        let delta_x = f64::from(x) + 0.5 - f64::from(cx);
+        let w0 = (dx0 * delta_x + dy0 * delta_y) / denom;
+        let w1 = (dx1 * delta_x + dy1 * delta_y) / denom;
+        let w2 = (1.0 - w0) - w1;
+        if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
+            let z = (w0 * f64::from(az) + w1 * f64::from(bz)) + w2 * f64::from(cz);
+            Some((x, z, [w0, w1, w2]))
+        } else {
+            None
+        }
+    })
 }
 
 #[cfg(test)]

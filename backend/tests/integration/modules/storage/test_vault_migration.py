@@ -6,6 +6,7 @@ import pytest
 
 from app.core.config import _overlay
 from app.modules.storage.storage_backend.local import LocalStorageBackend
+from app.runtime.maintenance import inspect_migration_recovery
 
 
 @pytest.fixture
@@ -65,8 +66,6 @@ def migration_owner(db_session, tmp_path, monkeypatch):
         lambda *args, **kwargs: original_preflight(*args, actor_id=actor.id, **kwargs),
     )
     yield owner
-    for run_id in list(vault_migration._retentions):
-        vault_migration._release(run_id)
     end_restore_maintenance()
 
 
@@ -640,7 +639,7 @@ class TestVaultMigrations:
             fault.setattr(migration_journal, "append", crash)
             with pytest.raises(Crash):
                 migration_owner.advance(plan["id"])
-        assert migration_journal.inspect_before_writes()
+        assert inspect_migration_recovery()
         assert migration_owner.recover(plan["id"])["state"] == "paused"
         migration_owner.resume(plan["id"])
 
@@ -988,7 +987,6 @@ class TestVaultMigrations:
     def test_restart_before_activation_requires_explicit_resume(
         self, db_session, tmp_path, migration_owner, monkeypatch, phase
     ):
-        from app.modules.storage import migration_journal
         from app.modules.storage.storage_backend.runtime import get_backend
         from tests.factories import build_model, build_stored_file
 
@@ -1016,7 +1014,7 @@ class TestVaultMigrations:
             crash.setattr(migration_owner, "_phase", crash_after_phase)
             with pytest.raises(SimulatedCrash):
                 migration_owner.cutover(plan["id"])
-        assert migration_journal.inspect_before_writes()
+        assert inspect_migration_recovery()
         result = migration_owner.recover(plan["id"])
         assert result["state"] == "paused"
         assert get_backend().read_bytes(key) == b"restart"
@@ -1056,7 +1054,7 @@ class TestVaultMigrations:
             crash.setattr(migration_journal, "append", crash_after_commit)
             with pytest.raises(SimulatedCrash):
                 migration_owner.cutover(plan["id"])
-        assert migration_journal.inspect_before_writes()
+        assert inspect_migration_recovery()
         result = migration_owner.recover(plan["id"])
         assert result["state"] == "active"
         db_session.expire_all()
@@ -1072,7 +1070,7 @@ class TestVaultMigrations:
 
         from app.db.models import Model, OwnedStorageObject, StorageDeleteIntent
         from app.modules.library.trash import hard_delete_model
-        from app.modules.storage import migration_journal, vault_migration
+        from app.modules.storage import vault_migration
         from app.modules.storage.storage_backend.runtime import get_backend
         from app.modules.storage.storage_deletion import process_storage_delete_intents
         from app.modules.storage.storage_ownership import provider_ref_for_backend
@@ -1120,7 +1118,7 @@ class TestVaultMigrations:
         )
         assert db_session.get(Model, model_id) is None
         assert source.read_bytes(source_key) == b"deleted later"
-        assert not migration_journal.inspect_before_writes()
+        assert not inspect_migration_recovery()
 
     def test_destination_recovery_refuses_corrupted_current_artifact(
         self, db_session, tmp_path, migration_owner
@@ -1759,3 +1757,23 @@ class TestVaultGenerationMiddleware:
             end_restore_maintenance()
             drain.join(timeout=2)
             assert not drain.is_alive()
+
+
+class TestDurableRetention:
+    def test_migration_protects_source_without_process_memory(
+        self, migration_owner, tmp_path
+    ):
+        from app.runtime import maintenance
+
+        plan = migration_owner.preflight(
+            migration_candidate(tmp_path), backup_id="verified"
+        )
+        migration_owner.start(plan["id"], plan["plan_digest"])
+        maintenance.reset_for_tests()
+        with pytest.raises(
+            maintenance.OperationError, match="storage_snapshot_retained"
+        ):
+            with maintenance.destructive_operation():
+                pytest.fail(
+                    "lost migration retention when process memory was discarded"
+                )

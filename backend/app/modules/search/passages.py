@@ -11,6 +11,7 @@ import json
 import secrets
 import unicodedata
 from dataclasses import dataclass, replace
+from itertools import batched
 
 from printstash_core.search.passages import (
     RECIPE_VERSION,
@@ -20,6 +21,7 @@ from printstash_core.search.passages import (
     render_passages,
 )
 from printstash_core.search.text_inputs import TextRecipe
+from sqlalchemy import insert
 from sqlmodel import Session, select
 
 from app.core.time import utcnow
@@ -66,24 +68,27 @@ def prepare_subjects(
         session,
         tuple(s.subject_id for s in subjects if s.subject_type is SubjectType.MODEL),
     )
-    dependencies = model_dependencies(session, models)
+    model_refs = model_dependencies(session, models)
     prepared = []
     for subject in subjects:
         if subject.subject_type is SubjectType.MODEL:
             model = models.get(subject.subject_id)
             value = (
-                PreparedSubject(model.projection, dependencies[subject.subject_id])
+                PreparedSubject(model.projection, model_refs[subject.subject_id])
                 if model is not None
                 else PreparedSubject(None, frozenset())
             )
         else:
             projection = project_subject(session, subject)
-            value = PreparedSubject(
-                projection,
-                frozenset(extraction_dependencies(session, subject))
-                if projection
-                else frozenset(),
-            )
+            if projection is None:
+                value = PreparedSubject(None, frozenset())
+            else:
+                refs = extraction_dependencies(session, subject)
+                # Tag links may already be gone when a catalog deletion is processed.
+                refs.update(
+                    ContentSource("tag", tag_id) for tag_id in projection.tag_ids
+                )
+                value = PreparedSubject(projection, frozenset(refs))
         prepared.append((subject, value))
     return tuple(prepared)
 
@@ -145,14 +150,20 @@ def sync_subject(
             dependencies.remove(key)
         else:
             session.delete(dependency)
-    for dependency in dependencies:
-        session.add(
-            SearchDependency(
-                subject_type=subject.subject_type.value,
-                subject_id=subject.subject_id,
-                source_kind=dependency.kind,
-                source_id=dependency.id,
-            )
+    # A model with many files can add many links at once. No consumer needs
+    # their generated IDs, so keep only one batch of parameters in memory.
+    for batch in batched(dependencies, 128, strict=False):
+        session.connection().execute(
+            insert(SearchDependency),
+            [
+                {
+                    "subject_type": subject.subject_type.value,
+                    "subject_id": subject.subject_id,
+                    "source_kind": dependency.kind,
+                    "source_id": dependency.id,
+                }
+                for dependency in batch
+            ],
         )
     statement = select(SearchPassage).where(
         SearchPassage.subject_type == subject.subject_type.value,
@@ -272,7 +283,6 @@ def sync_subject(
                     or old_lexical != lexical_index.snapshot(row)
                     or deleted != (version != previous_latest)
                 ):
-                    session.flush()
                     lexical_index.replace(session, row, old_lexical, deleted=deleted)
     for row in existing.values():
         invalidate_passage(session, row.id)

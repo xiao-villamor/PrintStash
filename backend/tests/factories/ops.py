@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -45,6 +45,7 @@ from app.db.models import (
     Job,
     JobKind,
     JobState,
+    LibraryRevision,
     LibrarySourceKind,
     Model,
     NotificationChannel,
@@ -72,6 +73,11 @@ from app.db.models import (
     WorkExecutor,
     WorkFence,
 )
+from app.db.models.spool_consumption import (
+    SpoolConsumptionReason,
+    SpoolConsumptionReceipt,
+    SpoolConsumptionState,
+)
 from app.modules.storage.storage_identity import StorageTargetIdentity
 from tests.factories._support import nth, reject_aliases, save, unique_hash
 
@@ -93,6 +99,35 @@ def build_failure_domain_declaration(
             target_identity=target.model_dump_json(),
             failure_domain=failure_domain,
             revision=unique_hash("failure-domain-revision")[:32],
+            **overrides,
+        ),
+    )
+
+
+def build_spool_consumption_receipt(
+    session: Session,
+    printer_id: int,
+    *,
+    finished_at: datetime | None,
+    state: SpoolConsumptionState = SpoolConsumptionState.NEEDS_REVIEW,
+    reason: SpoolConsumptionReason = SpoolConsumptionReason.PROVIDER_UNAVAILABLE,
+    **overrides: Any,
+) -> SpoolConsumptionReceipt:
+    """A retained receipt whose live Print Job reference is already absent."""
+    history = session.get_one(LibraryRevision, 1)
+    overrides.setdefault("settings_epoch", history.epoch)
+    overrides.setdefault("settings_version", 1)
+    overrides.setdefault("print_job_id", nth("spool-consumption-job"))
+    overrides.setdefault("printer_name", "Historical printer")
+    overrides.setdefault("spool_id", 9)
+    overrides.setdefault("grams", None if finished_at is None else 12.5)
+    return save(
+        session,
+        SpoolConsumptionReceipt(
+            printer_id=printer_id,
+            state=state,
+            reason=reason,
+            finished_at=finished_at,
             **overrides,
         ),
     )

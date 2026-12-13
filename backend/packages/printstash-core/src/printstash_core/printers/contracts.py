@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from .bambu_feeds import ProjectFeeds
 from .history import HistoryPage
 from .models import (
     MotionAxis,
@@ -66,7 +67,13 @@ class PrinterClient(Protocol):
 @runtime_checkable
 class ProjectPrintClient(Protocol):
     async def start_project(
-        self, remote_filename: str, plate_index: int, subtask_id: str
+        self,
+        remote_filename: str,
+        plate_index: int,
+        subtask_id: str,
+        *,
+        feeds: ProjectFeeds | None = None,
+        on_validated: Callable[[dict[str, Any]], None] | None = None,
     ) -> Mapping[str, Any]: ...
 
 

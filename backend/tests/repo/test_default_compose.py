@@ -122,6 +122,19 @@ class TestDefaultCompose:
         assert service["environment"]["VAULT_RESTART_ENABLED"] == "true"
         assert service["restart"] == "unless-stopped"
 
+    def test_keeps_the_bundled_camera_gateway(self, compose_dir: Path) -> None:
+        # The image points the API at its own gateway. An upgrader's .env from
+        # the retired `cameras` profile must not redirect it to a missing one.
+        config = _render(
+            compose_dir, VAULT_CAMERA_GATEWAY_URL="http://camera-gateway:1984"
+        )
+
+        assert set(config["services"]) == {"printstash"}
+        assert (
+            "VAULT_CAMERA_GATEWAY_URL"
+            not in config["services"]["printstash"]["environment"]
+        )
+
     def test_rotates_its_logs(self, default_config: dict[str, Any]) -> None:
         # A long-running install must not fill its disk with container logs.
         logging = default_config["services"]["printstash"].get("logging", {})

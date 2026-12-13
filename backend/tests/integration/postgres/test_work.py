@@ -551,3 +551,98 @@ class TestPriorityAdmission:
         assert execution.submission.attempt == 1
         assert execution.submission.priority is WorkPriority.BACKFILL
         assert execution.status is EngineStatus.QUEUED
+
+
+class TestSharedTicket:
+    def test_concurrent_redemption_succeeds_once(self, pg):
+        from app.modules.identity import ws_tickets
+        from tests.factories.identity import build_user
+
+        user = build_user(pg)
+        ticket = ws_tickets.issue(pg, user, ws_tickets.EVENTS_SCOPE)
+        outcomes = _race(
+            4, lambda _: ws_tickets.consume(ticket, ws_tickets.EVENTS_SCOPE)
+        )
+        assert outcomes.count(user.id) == 1
+        assert outcomes.count(None) == 3
+
+
+class TestConcurrentAdministration:
+    def test_two_demotions_leave_one_administrator(self, pg):
+        from fastapi import HTTPException
+
+        from app.api.v1.admin import update_user
+        from app.schemas.auth import UserUpdate
+        from tests.factories.identity import build_user
+
+        ids = [build_user(pg, name, superuser=True).id for name in ("alex", "sam")]
+
+        def demote(index):
+            with get_session_factory().scoped_session() as session:
+                try:
+                    update_user(ids[index], UserUpdate(is_superuser=False), session)
+                except HTTPException as error:
+                    return error.detail
+                return "saved"
+
+        assert sorted(_race(2, demote)) == ["last_superuser_required", "saved"]
+        pg.expire_all()
+        from app.db.models import User
+
+        assert sum(pg.get(User, user_id).is_superuser for user_id in ids) == 1
+
+
+class TestProviderEvidence:
+    def test_late_frame_does_not_replace_newer_readings(self, pg):
+        from app.modules.printing.observations import snapshots
+        from tests.factories.printers import build_printer, record_observation
+
+        printer = build_printer(pg)
+        now = utcnow()
+        record_observation(pg, printer, {"fan": {"speed": 0.1}}, received=now)
+        record_observation(
+            pg, printer, {"fan": {"speed": 0.9}}, received=now - timedelta(seconds=1)
+        )
+        with get_session_factory().scoped_session() as other:
+            assert snapshots(other, {printer.id}) == {
+                printer.id: {"fan": {"speed": 0.1}}
+            }
+
+
+class TestSessionVersion:
+    def test_stale_logout_cannot_resurrect_a_newer_session(self, pg):
+        from app.db.models import User
+        from app.modules.identity.auth import invalidate_user_sessions
+        from tests.factories.identity import build_user
+
+        user = build_user(pg, "reader")
+        before = user.auth_version
+        with get_session_factory().scoped_session() as other:
+            stale = other.get(User, user.id)
+            invalidate_user_sessions(pg, user)
+            pg.commit()
+            invalidate_user_sessions(other, stale)
+            other.commit()
+        pg.refresh(user)
+        assert user.auth_version == before + 2
+
+
+class TestRuntimeBindings:
+    def test_storage_setup_releases_the_database_connection(self, pg):
+        from app.bootstrap.vault_settings import VaultSettings
+        from app.modules.storage.storage_backend.runtime import get_bound_backend
+        from tests.factories.ops import build_system_config
+
+        pool = pg.get_bind().pool
+        held = []
+
+        def compose():
+            held.append(pool.checkedout())
+            return get_bound_backend()
+
+        bindings = VaultSettings(compose)
+        build_system_config(pg, id=1, storage_identity="b" * 64, jwt_secret="s" * 64)
+        pg.commit()
+        bindings.refresh()
+        bindings.refresh()
+        assert held == [0]

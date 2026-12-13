@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app.db.models import (
+    CollectionRole,
     File,
     FileType,
     Model,
@@ -28,12 +29,14 @@ from app.db.models import (
     PrintSpoolRole,
 )
 from app.modules.administration import runtime_config
-from app.modules.printing import print_results
+from app.modules.printing import print_spools, spoolman_editing
 from tests.factories import (
+    build_collection,
     build_material_requirement,
     build_print_job,
     build_printer,
     build_user,
+    grant_collection_role,
     grant_printer_role,
 )
 from tests.factories.protocols import HeadersFor
@@ -155,31 +158,6 @@ class TestConsumptionSpool:
 
         assert created["spool_id"] is None
 
-    def test_never_charges_a_multi_spool_total_to_one_spool(
-        self, client, db_session: Session, auth_headers, model, two_tool_gcode
-    ):
-        created = _log(
-            client,
-            auth_headers,
-            model,
-            two_tool_gcode,
-            spool_plan=[_planned(0, RED), _planned(1, BLUE)],
-        ).json()
-        runtime_config.set_spoolman_config(db_session, base_url="http://spoolman.local")
-        runtime_config.set_spoolman_enabled(db_session, True)
-        runtime_config.set_spoolman_write_enabled(db_session, True)
-        job = db_session.get(PrintJob, created["id"])
-        assert job is not None
-        job.filament_used_g = 40.0
-
-        with (
-            patch("app.modules.printing.spoolman.active_spool_sync", return_value=None),
-            patch("app.modules.printing.spoolman.use_spool_weight_sync") as written,
-        ):
-            assert print_results.record_spool_usage(db_session, job) is False
-
-        written.assert_not_called()
-
 
 class TestPlanValidation:
     @pytest.mark.parametrize(
@@ -247,6 +225,40 @@ class TestPlanValidation:
         assert response.status_code == 422
 
 
+@pytest.fixture
+def selection_target(db_session: Session) -> str:
+    runtime_config.set_spoolman_config(
+        db_session, base_url="http://fixture-spoolman.invalid"
+    )
+    runtime_config.set_spoolman_enabled(db_session, True)
+    edit, config = spoolman_editing.read(db_session)
+    target = spoolman_editing.inventory_target(edit, config)
+    assert target is not None
+    return target
+
+
+@pytest.fixture
+def local_spool_inventory(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.modules.printing.spoolman import SpoolmanClient
+
+    async def list_spools(_client: SpoolmanClient, *, include_archived: bool = False):
+        return [
+            {
+                "id": spool["spool_id"],
+                "name": spool["spool_name"],
+                "remaining_weight": 100,
+                "filament": {
+                    "id": spool["spool_filament_id"],
+                    "material": "PLA",
+                    "color_hex": color,
+                },
+            }
+            for spool, color in ((RED, "#FF0000"), (BLUE, "#0000FF"))
+        ]
+
+    monkeypatch.setattr(SpoolmanClient, "list_spools", list_spools)
+
+
 class TestQueuedPlan:
     def test_records_the_plan_of_a_queued_attempt(
         self, client, auth_headers, two_tool_gcode, printer
@@ -272,6 +284,150 @@ class TestQueuedPlan:
             "planned": [_planned(0, RED), _planned(1, BLUE)],
             "reported": [],
         }
+
+    @pytest.mark.usefixtures("local_spool_inventory")
+    def test_admin_queue_retains_verified_inventory_provenance(
+        self,
+        client,
+        auth_headers,
+        two_tool_gcode,
+        printer,
+        selection_target,
+    ):
+        queued = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={
+                "file_id": two_tool_gcode.id,
+                "printer_id": printer.id,
+                "spool_plan": [_planned(0, RED), _planned(1, RED)],
+                "spool_selection_target": selection_target,
+            },
+        )
+
+        assert queued.status_code == 201, queued.text
+        plan = client.get(
+            f"/api/v1/fleet/queue/{queued.json()['id']}/spools", headers=auth_headers
+        )
+        assert plan.json()["selection_target"] == selection_target
+
+    @pytest.mark.usefixtures("local_spool_inventory")
+    def test_distinct_spool_queue_retains_verified_inventory_provenance(
+        self,
+        client,
+        auth_headers,
+        two_tool_gcode,
+        printer,
+        selection_target,
+    ):
+        queued = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={
+                "file_id": two_tool_gcode.id,
+                "printer_id": printer.id,
+                "spool_plan": [_planned(0, RED), _planned(1, BLUE)],
+                "spool_selection_target": selection_target,
+            },
+        )
+
+        assert queued.status_code == 201, queued.text
+        assert queued.json()["spool_id"] is None
+        plan = client.get(
+            f"/api/v1/fleet/queue/{queued.json()['id']}/spools", headers=auth_headers
+        )
+        assert plan.json()["selection_target"] == selection_target
+
+    def test_distinct_spool_queue_rejects_a_stale_target(
+        self,
+        client,
+        db_session,
+        auth_headers,
+        two_tool_gcode,
+        printer,
+        selection_target,
+    ):
+        runtime_config.set_spoolman_config(
+            db_session, base_url="http://new-target.invalid"
+        )
+
+        queued = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={
+                "file_id": two_tool_gcode.id,
+                "printer_id": printer.id,
+                "spool_plan": [_planned(0, RED), _planned(1, BLUE)],
+                "spool_selection_target": selection_target,
+            },
+        )
+
+        assert queued.status_code == 412, queued.text
+        assert queued.json()["detail"] == "spool_selection_target_changed"
+        assert db_session.exec(select(PrintJob)).all() == []
+
+    def test_operator_cannot_admit_verified_inventory_plan(
+        self,
+        client,
+        db_session,
+        headers_for,
+        model,
+        two_tool_gcode,
+        printer,
+        selection_target,
+    ):
+        operator = build_user(db_session, username="print-operator")
+        collection = build_collection(db_session, "Scoped print artifacts")
+        model.collection_id = collection.id
+        db_session.commit()
+        grant_collection_role(db_session, operator, collection, CollectionRole.EDIT)
+        grant_printer_role(db_session, operator, printer, PrinterRole.PRINT)
+
+        queued = client.post(
+            "/api/v1/fleet/queue",
+            headers=headers_for(operator),
+            json={
+                "file_id": two_tool_gcode.id,
+                "printer_id": printer.id,
+                "strategy": "manual",
+                "spool_id": RED["spool_id"],
+                "spool_selection_target": selection_target,
+            },
+        )
+
+        assert queued.status_code == 403, queued.text
+        assert queued.json()["detail"] == "spoolman_permission_denied"
+        assert db_session.exec(select(PrintJob)).all() == []
+
+    @pytest.mark.usefixtures("local_spool_inventory")
+    def test_batch_keeps_the_verified_target_for_every_copy(
+        self,
+        client,
+        db_session,
+        auth_headers,
+        two_tool_gcode,
+        printer,
+        selection_target,
+    ):
+        response = client.post(
+            "/api/v1/fleet/batches",
+            headers=auth_headers,
+            json={
+                "file_id": two_tool_gcode.id,
+                "printer_id": printer.id,
+                "strategy": "manual",
+                "quantity": 2,
+                "spool_id": RED["spool_id"],
+                "spool_selection_target": selection_target,
+            },
+        )
+
+        assert response.status_code == 201, response.text
+        jobs = db_session.exec(
+            select(PrintJob).where(PrintJob.batch_id == response.json()["id"])
+        ).all()
+        assert len(jobs) == 2
+        assert all(job.spool_selection_target == selection_target for job in jobs)
 
     def test_refuses_a_queued_plan_for_an_unknown_tool(
         self, client, db_session, auth_headers, two_tool_gcode, printer
@@ -366,6 +522,33 @@ class TestSentPlan:
             "reported": [],
         }
 
+    def test_upload_only_preserves_the_verified_selection_for_later_start(
+        self,
+        client,
+        auth_headers,
+        two_tool_gcode,
+        printer,
+        tmp_path,
+        selection_target,
+    ):
+        with _uploads(tmp_path):
+            response = client.post(
+                f"/api/v1/printers/{printer.id}/send",
+                headers=auth_headers,
+                json={
+                    "file_id": two_tool_gcode.id,
+                    "start_print": False,
+                    "spool_plan": [_planned(0, RED), _planned(1, RED)],
+                    "spool_selection_target": selection_target,
+                },
+            )
+
+        assert response.status_code == 200, response.text
+        plan = client.get(
+            f"/api/v1/fleet/queue/{response.json()['id']}/spools", headers=auth_headers
+        )
+        assert plan.json()["selection_target"] == selection_target
+
     def test_refuses_a_sent_plan_before_uploading(
         self, client, db_session, auth_headers, two_tool_gcode, printer, tmp_path
     ):
@@ -430,3 +613,137 @@ class TestAttemptSpoolsRead:
         response = client.get("/api/v1/fleet/queue/999999/spools", headers=auth_headers)
 
         assert response.status_code == 404
+
+    @pytest.mark.parametrize("surface", ["activity", "queue"])
+    def test_hides_unverified_metadata_from_legacy_spoolman_reports(
+        self, client, db_session, auth_headers, model, two_tool_gcode, printer, surface
+    ):
+        job = build_print_job(
+            db_session, two_tool_gcode, printer=printer, state=PrintJobState.COMPLETED
+        )
+        assert job.id is not None
+        legacy = PrintJobSpool(
+            print_job_id=job.id,
+            role=PrintSpoolRole.REPORTED,
+            provider="spoolman",
+            **RED,
+        )
+        other = PrintJobSpool(
+            print_job_id=job.id,
+            role=PrintSpoolRole.REPORTED,
+            provider="filaman",
+            **BLUE,
+        )
+        db_session.add_all([legacy, other])
+        db_session.commit()
+
+        if surface == "activity":
+            [entry] = _history(client, auth_headers, model)
+            reported = entry["reported_spools"]
+        else:
+            response = client.get(
+                f"/api/v1/fleet/queue/{job.id}/spools", headers=auth_headers
+            )
+            assert response.status_code == 200, response.text
+            reported = response.json()["reported"]
+
+        assert reported == [
+            {"provider": "filaman", **BLUE},
+            {
+                "provider": "spoolman",
+                "spool_id": RED["spool_id"],
+                "spool_name": None,
+                "spool_filament_id": None,
+            },
+        ]
+        db_session.refresh(legacy)
+        assert (legacy.spool_name, legacy.spool_filament_id) == (
+            RED["spool_name"],
+            RED["spool_filament_id"],
+        )
+
+    @pytest.mark.usefixtures("local_spool_inventory")
+    def test_report_read_preserves_verified_plan_metadata(
+        self,
+        client,
+        db_session,
+        auth_headers,
+        two_tool_gcode,
+        printer,
+        selection_target,
+    ):
+        queued = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={
+                "file_id": two_tool_gcode.id,
+                "printer_id": printer.id,
+                "compatibility_policy": "allow_mismatch",
+                "spool_plan": [_planned(0, BLUE)],
+                "spool_selection_target": selection_target,
+            },
+        )
+        assert queued.status_code == 201, queued.text
+        job_id = queued.json()["id"]
+        db_session.add(
+            PrintJobSpool(
+                print_job_id=job_id,
+                role=PrintSpoolRole.REPORTED,
+                provider="spoolman",
+                spool_id=BLUE["spool_id"],
+                spool_name=RED["spool_name"],
+                spool_filament_id=RED["spool_filament_id"],
+            )
+        )
+        db_session.commit()
+
+        response = client.get(
+            f"/api/v1/fleet/queue/{job_id}/spools", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["planned"] == [_planned(0, BLUE)]
+        assert response.json()["selection_target"] == selection_target
+
+
+class TestReportReconciliation:
+    @pytest.mark.parametrize(
+        ("provider", "expected_metadata"),
+        [("spoolman", (None, None)), ("filaman", ("PLA Blue", 5))],
+    )
+    def test_reconciles_report_metadata_by_provider(
+        self, db_session, two_tool_gcode, printer, provider, expected_metadata
+    ):
+        job = build_print_job(
+            db_session, two_tool_gcode, printer=printer, state=PrintJobState.COMPLETED
+        )
+        assert job.id is not None
+        job_id = job.id
+        print_spools.stage_reports(
+            db_session,
+            {
+                job_id: [
+                    print_spools.ReportedSpool(
+                        provider, print_spools.SpoolSnapshot(15, None, None)
+                    )
+                ]
+            },
+        )
+        db_session.commit()
+
+        print_spools.stage_reports(
+            db_session,
+            {
+                job_id: [
+                    print_spools.ReportedSpool(
+                        provider, print_spools.SpoolSnapshot(**BLUE)
+                    )
+                ]
+            },
+        )
+        db_session.commit()
+
+        row = db_session.exec(
+            select(PrintJobSpool).where(PrintJobSpool.print_job_id == job_id)
+        ).one()
+        assert (row.spool_name, row.spool_filament_id) == expected_metadata

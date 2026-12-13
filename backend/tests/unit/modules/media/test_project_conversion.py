@@ -92,15 +92,15 @@ class TestTargets:
     @pytest.mark.parametrize(
         ("target", "name"),
         [
-            (ProjectSlicer.BAMBU_STUDIO, "bracket (Bambu Studio).3mf"),
-            (ProjectSlicer.ORCA_SLICER, "bracket (OrcaSlicer).3mf"),
+            (ProjectSlicer.BAMBU_STUDIO, "bracket (Converted for Bambu Studio).3mf"),
+            (ProjectSlicer.ORCA_SLICER, "bracket (Converted for OrcaSlicer).3mf"),
         ],
     )
     def test_names_the_download_for_its_target(self, target, name):
         assert project_conversion.converted_filename("bracket.3mf", target) == name
 
     def test_leaves_room_for_rewritten_settings(self):
-        assert project_conversion.output_limit(100) == 100 + 4 * 1024 * 1024
+        assert project_conversion.output_limit(100) == 100 + 6 * 1024 * 1024
 
 
 class TestUnavailable:

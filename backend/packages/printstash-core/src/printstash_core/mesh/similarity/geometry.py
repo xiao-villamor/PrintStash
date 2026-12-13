@@ -6,7 +6,6 @@ the target's physical units; point samples always record their deterministic see
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .fingerprint import (
@@ -17,25 +16,18 @@ from .fingerprint import (
     measure_triangles,
     validate_mesh_arrays,
 )
+from .surface import Surface as Surface
+from .surface import center_surface
 from .time_budget import check_deadline
 
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
+    from .fingerprint import EdgeCounter
+
     FloatArray = NDArray[np.float64]
     IntArray = NDArray[np.int64]
-
-
-@dataclass(frozen=True)
-class Surface:
-    vertices: FloatArray
-    faces: IntArray
-    areas: FloatArray
-    centroid: FloatArray
-    frame: FloatArray
-    eigenvalues: FloatArray
-    radius: float
 
 
 def prepare_surface(vertices: NDArray[Any], faces: NDArray[Any]) -> Surface:
@@ -48,45 +40,16 @@ def prepare_surface(vertices: NDArray[Any], faces: NDArray[Any]) -> Surface:
     validate_mesh_arrays(vertices, faces, FingerprintBudget())
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise"):
-            used = vertices[np.unique(faces)]
-            origin = used[np.lexsort(used.T[::-1])[0]].astype(np.float64)
-            verts, tris = clean_mesh(vertices, faces)
-            triangles = verts[tris]
-            areas = (
-                np.linalg.norm(
-                    np.cross(
-                        triangles[:, 1] - triangles[:, 0],
-                        triangles[:, 2] - triangles[:, 0],
-                    ),
-                    axis=1,
-                )
-                / 2
-            )
-            weights = areas / areas.sum()
-            center = np.sum(triangles.mean(axis=1) * weights[:, None], axis=0)
-            verts -= center
-            triangles = verts[tris]
-            sums = triangles.sum(axis=1)
-            moment = (
-                np.einsum("fvi,fvj,f->ij", triangles, triangles, weights)
-                + np.einsum("fi,fj,f->ij", sums, sums, weights)
-            ) / 12
-            eigenvalues, frame = np.linalg.eigh(moment)
-            frame[:, 0] *= np.linalg.det(frame)
-            return Surface(
-                verts,
-                tris,
-                areas,
-                origin + center,
-                frame,
-                np.maximum(eigenvalues, 0),
-                float(np.sqrt(np.trace(moment))),
-            )
+            verts, tris, origin = clean_mesh(vertices, faces)
+            surface, _ = center_surface(verts, tris, origin)
+            return surface
     except (FloatingPointError, np.linalg.LinAlgError) as exc:
         raise GeometryError("numeric_range") from exc
 
 
-def measure_surface(surface: Surface) -> SurfaceMetrics:
+def measure_surface(
+    surface: Surface, *, edge_counter: EdgeCounter | None = None
+) -> SurfaceMetrics:
     """Measure a prepared surface without re-cleaning or computing retrieval keys."""
     import numpy as np
 
@@ -97,6 +60,7 @@ def measure_surface(surface: Surface) -> SurfaceMetrics:
         float(surface.areas.sum()),
         diagonal,
         surface.eigenvalues,
+        edge_counter=edge_counter,
     )
 
 

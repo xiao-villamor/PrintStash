@@ -34,9 +34,10 @@ export function SettingsCard({
   tone?: "default" | "danger";
 }) {
   useUiLocale();
+  const generatedId = React.useId();
   return (
     <section
-      id={id}
+      id={id ?? `settings-group-${generatedId}`}
       role="group"
       aria-label={title}
       className={cn("settings-card scroll-mt-4", className)}
@@ -204,7 +205,11 @@ export function SettingsGroupHead({
         <Heading id={id} className="text-sm font-semibold text-foreground">
           {title}
         </Heading>
-        {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
+        {description && (
+          <p className="mt-0.5 text-sm text-muted-foreground [&:lang(ja)]:leading-relaxed">
+            {description}
+          </p>
+        )}
       </div>
       {action && (
         <div

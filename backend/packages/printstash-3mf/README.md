@@ -130,7 +130,9 @@ slicer that saved the project. A refusal raises
 `ProjectConversionError(class, code)`: the reader's codes, `invalid_archive`,
 `output_limit`, `invalid_project_profile`, or, with the class
 `unsupported_project`, `sliced_project`, `signed_project` and
-`unsupported_project_setting`. Its contract is `PROJECT_CONVERSION_ABI`.
+`unsupported_project_setting`. The current `PROJECT_CONVERSION_ABI` is 2.
+On success it returns the JSON report also embedded under
+`Metadata/printstash_conversion.json`.
 
 ## Scene contract for consumers replacing lib3mf
 
@@ -218,24 +220,20 @@ printstash-3mf bambu-to-orca bambu-project.3mf > orca-project.3mf
 ```
 
 The Rust entry point is `convert_project(source, output, direction, &control)`.
-It retains geometry, placements, plate metadata, embedded profiles and
-settings other than the audited representations. For Orca → Bambu, it
-converts the skin and skeleton infill widths from percentage of nozzle
-diameter to millimetres. It also resolves automatic top and bottom paint
-penetration to the corresponding shell layer counts. These settings become
-absolute values in Bambu Studio. Orca accepts Bambu's absolute values.
-The enabled vertical-shell rule is translated between Bambu's `enabled`
-and Orca's `ensure_all`. Other fields are copied as saved.
+It returns the report and writes it into the output ZIP. The report inventories
+the source archive and settings. It distinguishes byte preservation from
+verified settings translations and records target losses and unverified data.
 
-The converter refuses ambiguous percentages on mixed nozzle diameters,
-unrepresentable zero layer counts and relevant object overrides. It also
-refuses missing or invalid project settings, projects containing G-code
-and conventional OPC signature parts. Other settings are carried through as
-saved. Which of those settings the destination applies depends on its version
-and printer profile. The verified pair is OrcaSlicer 2.5.3 and Bambu Studio
-02.09.02.62. A newer Bambu producer version may require Orca's
-`--allow-newer-file` when importing from the CLI. Broader profile and printer
-compatibility still requires tests with both slicers.
+For Orca → Bambu, it resolves percent skin and skeleton infill widths and
+first-layer travel acceleration to absolute values. Automatic top and bottom
+paint penetration becomes its corresponding shell layer count. Equivalent
+vertical-shell modes are translated in either direction. The converter refuses
+missing or ambiguous calculation inputs, non-equivalent shell modes, relevant
+object overrides, sliced projects and conventional OPC signature parts.
+
+See the [PrintStash fidelity matrix](../../../docs/3mf-capabilities.md#converting-slicer-projects)
+for the tested versions and what the target applied. Orca 2.5.3's CLI required
+`--allow-newer-file` for the Bambu Studio 02.09.02.65 source stamp.
 
 ## Build and test
 

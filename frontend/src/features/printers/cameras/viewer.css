@@ -1,0 +1,4 @@
+.printer-camera-frame[data-outdated="true"] {
+  filter: grayscale(1);
+  opacity: 0.6;
+}

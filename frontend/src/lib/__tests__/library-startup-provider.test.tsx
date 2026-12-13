@@ -28,6 +28,9 @@ function Probe() {
       <button onClick={() => previous("media", "ready")}>old media</button>
       <button onClick={() => startup.settle("media", "ready")}>media</button>
       <button onClick={() => startup.settle("cards", "ready")}>cards</button>
+      <button onClick={() => startup.settle("tree", "pending")}>open tree</button>
+      <button onClick={() => startup.settle("primary-media", "ready")}>first row</button>
+      <output>{startup.canLoad("card-details") ? "details enabled" : "details deferred"}</output>
       <button onClick={() => startup.settle("tree", "ready")}>tree</button>
       <button onClick={() => startup.settle("cards", "failed")}>fail</button>
       <button onClick={() => startup.request("filters")}>open filters</button>
@@ -47,6 +50,28 @@ describe("LibraryStartupProvider", () => {
     expect(screen.getByText("view pending")).toBeVisible();
     await userEvent.click(screen.getByText("media"));
     expect(await screen.findByText("view complete")).toBeVisible();
+  });
+  it("keeps the view complete when the sidebar first opens after startup", async () => {
+    renderApp(
+      <LibraryStartupProvider active>
+        <Probe />
+      </LibraryStartupProvider>,
+    );
+    for (const part of ["cards", "tree", "media"]) await userEvent.click(screen.getByText(part));
+    await screen.findByText("view complete");
+    await userEvent.click(screen.getByText("open tree"));
+    expect(screen.getByText("view complete")).toBeVisible();
+  });
+  it("admits card details after only the first row is ready", async () => {
+    renderApp(
+      <LibraryStartupProvider active>
+        <Probe />
+      </LibraryStartupProvider>,
+    );
+    expect(screen.getByText("details deferred")).toBeVisible();
+    await userEvent.click(screen.getByText("first row"));
+    expect(screen.getByText("details enabled")).toBeVisible();
+    expect(screen.getByText("filters deferred")).toBeVisible();
   });
   it("rejects the previous navigation's late completion", async () => {
     renderApp(

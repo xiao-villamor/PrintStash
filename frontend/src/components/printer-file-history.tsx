@@ -25,6 +25,7 @@ import {
   printerFileTitle,
   remoteFileName,
 } from "@/features/printers/artifact-identity";
+import { AttemptHistoryAction } from "@/features/printers/attempts";
 import { printerKeys } from "@/features/printers/queries";
 import { formatBytes, formatDuration, formatNumber, parseApiInstant } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
@@ -641,6 +642,9 @@ export function PrinterRecentRuns({
                     {elapsed !== null && ` · ${formatDuration(elapsed)}`}
                   </div>
                   {job.production_cost && <PrintJobCost cost={job.production_cost} />}
+                  <div className="mt-1">
+                    <AttemptHistoryAction jobId={job.id} />
+                  </div>
                 </div>
                 <div
                   className={
@@ -820,6 +824,21 @@ export function PrinterJobHistory({
               <Details
                 fields={[
                   [uiText("Result"), <JobOutcome key="result" job={selected.job} />],
+                  ...(selected.job.feed_assignment?.some((feed) => feed.spool_replaced)
+                    ? [[uiText("Filament feeds"), uiText("Spool replaced")] as const]
+                    : []),
+                  ...(selected.job.feed_assignment ?? []).flatMap((feed) =>
+                    feed.printer_estimated_usage_pct_points == null
+                      ? []
+                      : [
+                          [
+                            uiText("Filament {value1}", { value1: feed.filament_index + 1 }),
+                            uiText("Used about {value1}% of the spool (printer estimate)", {
+                              value1: formatNumber(feed.printer_estimated_usage_pct_points),
+                            }),
+                          ] as const,
+                        ],
+                  ),
                   [uiText("Created"), dateValue(selected.job.created_at)],
                   [uiText("Started"), dateValue(selected.job.started_at)],
                   [uiText("Finished"), dateValue(selected.job.finished_at)],
@@ -843,6 +862,7 @@ export function PrinterJobHistory({
                 ]}
               />
               <div className="printer-explorer-actions">
+                <AttemptHistoryAction jobId={selected.job.id} />
                 <Suspense fallback={null}>
                   <QueueAgain key={selected.job.id} job={selected.job} printer={printer} />
                 </Suspense>

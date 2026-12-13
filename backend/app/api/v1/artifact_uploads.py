@@ -21,10 +21,10 @@ from fastapi import (
 )
 from sqlmodel import Session, select
 
+from app.api.admission import RequestLimit
 from app.api.command_actor import CommandActor, command_session, require_command_user
 from app.api.command_execution import bounded_command, run_command
 from app.core.config import settings
-from app.core.ratelimit import rate_limit
 from app.core.time import utcnow
 from app.db.models import (
     ArtifactUploadPart,
@@ -74,11 +74,11 @@ router = APIRouter(prefix="/artifact-uploads", tags=["artifact-uploads"])
 # Thirty sessions a minute held a 200-file drop to one file every two seconds
 # and, without a client retry, failed the files that arrived faster.
 CREATE_SESSIONS_PER_MINUTE = 600
-_create_limit = rate_limit(CREATE_SESSIONS_PER_MINUTE, 60.0)
-_plan_limit = rate_limit(1200, 60.0)
-_chunk_limit = rate_limit(600, 60.0)
-_finalize_limit = rate_limit(600, 60.0)
-_native_part_limit = rate_limit(600, 60.0)
+_create_limit = RequestLimit("upload.create", CREATE_SESSIONS_PER_MINUTE)
+_plan_limit = RequestLimit("upload.plan", 1200)
+_chunk_limit = RequestLimit("upload.chunk", 600)
+_finalize_limit = RequestLimit("upload.finalize", 600)
+_native_part_limit = RequestLimit("upload.part", 600)
 
 
 def _manager(session: Session) -> SqlArtifactUploadManager:

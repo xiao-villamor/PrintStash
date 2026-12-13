@@ -12,6 +12,19 @@
 - Browser extension: the popup and the page panel keep one size on every tab.
 - Browser extension: while an import runs, a progress view replaces the form, with a link to open it in PrintStash without waiting.
 - Browser extension: **History** lists the last ten captures sent from this browser on any page and follows the ones still importing.
+- **Spool reservations.** Prepare print and the queue show the first plate that needs more filament, the available grams and compatible replacements. A stock hold pauses that job for review. PrintStash rechecks the roll before starting. Making a reservation leaves the Spoolman balance unchanged. [Review stock](docs/provider-support.md#reserve-filament-for-the-queue)
+- **[Stateless backend](docs/deployment.md#stateless-backend).** The full API uses durable sessions, request limits, printer observations and upload state. PostgreSQL deployments with shared storage can continue requests across process changes. SQLite keeps its single-process default.
+- **Materials.** Administrators can search the connected Spoolman inventory by spool number, material, color, manufacturer or location. Check remaining weight and the last successful read, then find the same spool in Prepare print. Recorded printer feeds appear separately. [Find a spool](docs/provider-support.md#find-a-spool)
+- **Printer electricity.** Link Home Assistant sensors to printers, review measured and estimated energy for each print attempt, and set local tariff schedules and optional alerts. Direct Shelly Gen2 and Tasmota MQTT connections are experimental.
+- **Production and delivery costs.** Save expense templates, track workshop expenses, and close production lots. Add packaging and postage once per shipment and see the share assigned to each piece. Administrators can review receipts, save dashboard panels and export the breakdown as CSV.
+- **Optional Home view.** See prints and imports that need attention, follow running prints, and reopen a recent Model or collection. Choose Home or Library in Settings for this browser. Library remains the default.
+- **Printer cameras.** Add multiple cameras per printer with a primary view, fresh camera tests, separate camera grants, and a go2rtc gateway for network video protocols and live feeds. The all-in-one image includes the gateway, and the advanced Compose stack runs it as a separate service.
+- French (**Français**) and Japanese (**日本語**) interface languages. Choose a language from the workspace menu, the sign-in screen or Settings.
+- **Bambu AMS feed assignments.** Choose the physical feeds for a sliced plate in Prepare print, Send, or printer Files. Queued prints stop for review if their assigned feeds change. The plate's filament weights are labeled as slicer estimates.
+
+### Changed
+
+- At startup, PrintStash removes access for other host users from its data directories. The `PGID` group keeps its access. The all-in-one image runs its camera gateway as the reserved user `10002`, which cannot read the data. That image must start as root, and `PUID`/`PGID` cannot be `10002`. To run the image as a non-root Docker user, set `VAULT_CAMERA_GATEWAY_URL=` to run without the gateway.
 
 ### Fixed
 
@@ -22,6 +35,22 @@
 - Browser extension: the cross on the page button is centred.
 - Browser extension: when the server is down or silent, the popup stops after 10 seconds and offers **Try again** instead of loading for minutes.
 - Browser extension: **Stop waiting** during an import no longer reports it as cancelled, and a server that never answers no longer leaves **Import** disabled.
+- **Moonraker spool numbers.** A reported number can refer to a different Spoolman server. PrintStash now shows it as an unverified reference in printer details, Activity and Queue again. Material checks and automatic routing no longer infer a physical spool from that number.
+- **Printer feeds.** Changing one feed preserves other tool assignments and manual records hidden by a current printer report. An unchanged heartbeat no longer interrupts edits. PrintStash still warns you about concurrent edits and changes reported by the printer. Switching Spoolman servers preserves recorded spool details even when the new server reuses a number.
+- On Linux, PrintStash no longer rejects a mesh job at startup when the first memory reading belongs to the parent process.
+- **Spoolman consumption.** PrintStash now checks the individual Moonraker printer before deducting material. A missing setting or a timeout can no longer authorize a second deduction. Administrators can check tracking under **Materials & maintenance** and reconcile uncertain records in **Settings → Spoolman**. The old force override no longer applies. [Configuration and recovery](docs/provider-support.md#spoolman-consumption)
+- A Bambu start uses fresh printer status, refuses to start while slicing, and avoids replaying a start if the MQTT connection drops. The queue keeps an uncertain start visible for operator resolution.
+- 3MF conversions identify the slicer that saved a project and refuse conflicting signatures. Review what the target slicer may change before downloading a conversion or opening it in a slicer.
+- Multipart Model details are beside the parts list when the editor has room, and long part lists stay within the editor's scroll area. ([#784](https://github.com/xiao-villamor/PrintStash/issues/784))
+- Tag suggestions include Multipart Models in their counts, and searching for a Multipart Model's tag finds the set. ([#783](https://github.com/xiao-villamor/PrintStash/issues/783))
+
+### Performance
+
+- Large Library grids keep Model cards and thumbnails in place when the sidebar changes the column count. Scrolling and selecting more Models update fewer cards, and each card loads its menu on first use. Upload loads when you point to it, focus it or open it.
+- **Similar Models.** Scans reuse prepared geometry for fingerprints and views. The bundled CPU extension computes geometry hashes in small blocks, skips hidden faces when shading fingerprint views and speeds up surface comparisons. Existing fingerprints and review decisions remain valid.
+- **Model imports.** The bundled CPU extension speeds up STL volume checks and smooths thumbnail surfaces in small groups of neighboring faces. Measuring closed meshes skips unused mass calculations. CPU thumbnail rendering skips corner normals for hidden faces and uses less temporary memory when shading the final image.
+- A collapsed sidebar loads the collection tree when you first open it. Settings loads library totals only on Overview.
+- Printer pages keep form fields and job history stable during temperature updates. Configuration and diagnostics load when you open their tabs.
 
 ## 0.17.1
 

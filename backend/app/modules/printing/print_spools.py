@@ -19,18 +19,22 @@ one spool. Reported spools never feed it.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
+from sqlalchemy import delete
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
-from app.db.models import ArtifactMaterialRequirement, PrintJob, PrintJobSpool
+from app.db.models import ArtifactMaterialRequirement, PrintJob, PrintJobSpool, User
 from app.db.models import PrintSpoolRole as Role
+from app.modules.media.sliced_gcode import plate_requirements
+from app.modules.printing import spoolman_editing
 
 # One spool per G-code tool, and printers report a short flat list. The bound
 # keeps a malformed request or history entry from writing unbounded rows.
 MAX_SPOOLS = 64
+_SPOOLMAN_PROVIDER = "spoolman"
 
 
 class SpoolPlanError(OperationError):
@@ -69,6 +73,14 @@ class ReportedSpool:
     spool: SpoolSnapshot
 
 
+def _reported_snapshot(provider: str, spool: SpoolSnapshot) -> SpoolSnapshot:
+    # Spoolman history carries no inventory identity. Legacy labels may
+    # describe a different spool with the same number on another server.
+    if provider == _SPOOLMAN_PROVIDER:
+        return SpoolSnapshot(spool.spool_id, None, None)
+    return spool
+
+
 @dataclass(frozen=True)
 class AttemptSpools:
     """Both records of one attempt, in their promised order.
@@ -100,8 +112,15 @@ def plan_from_legacy(
     )
 
 
-def artifact_tools(session: Session, file_id: int) -> frozenset[int]:
+def artifact_tools(
+    session: Session, file_id: int, plate_index: int | None = None
+) -> frozenset[int]:
     """The G-code tools the Artifact's slicer metadata declares."""
+    if plate_index is not None:
+        return frozenset(
+            row.tool_index
+            for row in plate_requirements(session, file_id, plate_index)[1]
+        )
     return frozenset(
         session.exec(
             select(ArtifactMaterialRequirement.tool_index).where(
@@ -131,10 +150,15 @@ def validate_plan(plan: Sequence[PlannedSpool], tools: Collection[int]) -> None:
         raise SpoolPlanError("spool_plan_unknown_tool")
 
 
-def check_plan(session: Session, file_id: int, plan: Sequence[PlannedSpool]) -> None:
+def check_plan(
+    session: Session,
+    file_id: int,
+    plan: Sequence[PlannedSpool],
+    plate_index: int | None = None,
+) -> None:
     """Validate ``plan`` against the tools of the Artifact it will print."""
     tools = (
-        artifact_tools(session, file_id)
+        artifact_tools(session, file_id, plate_index)
         if any(entry.tool_index is not None for entry in plan)
         else frozenset()
     )
@@ -149,7 +173,56 @@ def consumption_spool(plan: Sequence[PlannedSpool]) -> SpoolSnapshot | None:
     return next(iter(distinct.values()))
 
 
-def stage_plan(session: Session, job: PrintJob, plan: Sequence[PlannedSpool]) -> None:
+@dataclass(frozen=True)
+class VerifiedSpoolTarget:
+    token: str
+
+
+def verify_selection_target(
+    session: Session,
+    actor: User,
+    supplied: str | None,
+) -> VerifiedSpoolTarget | None:
+    if supplied is None or actor.id is None:
+        return None
+    # Fence authority changes while allowing foreign keys to reference the actor.
+    authority = session.execute(
+        select(
+            col(User.is_active),
+            col(User.is_superuser),
+            col(User.auth_version),
+            col(User.deleted_at),
+        )
+        .where(col(User.id) == actor.id)
+        .with_for_update(read=True)
+    ).one_or_none()
+    if (
+        authority is None
+        or not authority.is_active
+        or not authority.is_superuser
+        or authority.auth_version != actor.auth_version
+        or authority.deleted_at is not None
+    ):
+        return None
+    edit, config = spoolman_editing.read(session)
+    if (
+        config is None
+        or not config.spoolman_enabled
+        or supplied != spoolman_editing.inventory_target(edit, config)
+    ):
+        raise OperationError(
+            "spool_selection_target_changed", kind=ErrorKind.PRECONDITION_FAILED
+        )
+    return VerifiedSpoolTarget(supplied)
+
+
+def stage_plan(
+    session: Session,
+    job: PrintJob,
+    plan: Sequence[PlannedSpool],
+    *,
+    selection_target: VerifiedSpoolTarget | None = None,
+) -> None:
     """Record a new attempt's validated plan and its consumption spool.
 
     The caller validated ``plan`` for the attempt's Artifact and owns the
@@ -157,6 +230,11 @@ def stage_plan(session: Session, job: PrintJob, plan: Sequence[PlannedSpool]) ->
     """
     assert job.id is not None
     spool = consumption_spool(plan)
+    # A repeat can reuse verified assignments for several spools. Only the
+    # single-spool projection below can authorize charging the measured total.
+    job.spool_selection_target = (
+        selection_target.token if plan and selection_target is not None else None
+    )
     job.spool_id = spool.spool_id if spool else None
     job.spool_name = spool.spool_name if spool else None
     job.spool_filament_id = spool.spool_filament_id if spool else None
@@ -174,6 +252,46 @@ def stage_plan(session: Session, job: PrintJob, plan: Sequence[PlannedSpool]) ->
     )
 
 
+def replace_plan(
+    session: Session,
+    job: PrintJob,
+    plan: Sequence[PlannedSpool],
+    *,
+    selection_target: VerifiedSpoolTarget,
+) -> None:
+    """Replace only the operator plan, retaining independent printer reports."""
+    assert job.id is not None
+    session.flush()
+    session.exec(
+        delete(PrintJobSpool).where(
+            col(PrintJobSpool.print_job_id) == job.id,
+            col(PrintJobSpool.role) == Role.PLANNED,
+        )
+    )
+    stage_plan(session, job, plan, selection_target=selection_target)
+
+
+def bind_verified_identity(
+    session: Session,
+    job: PrintJob,
+    plan: Sequence[PlannedSpool],
+    snapshots: Mapping[int, SpoolSnapshot],
+) -> None:
+    """Replace submitted inventory labels and filament IDs with resolved facts."""
+    assert job.spool_selection_target is not None
+    bound = tuple(
+        PlannedSpool(entry.tool_index, snapshots[entry.spool.spool_id])
+        for entry in plan
+    )
+    if tuple(plan) != bound:
+        replace_plan(
+            session,
+            job,
+            bound,
+            selection_target=VerifiedSpoolTarget(job.spool_selection_target),
+        )
+
+
 def stage_reports(
     session: Session, reports: dict[int, Sequence[ReportedSpool]]
 ) -> None:
@@ -183,7 +301,8 @@ def stage_reports(
     absent from it keeps its stored rows: a history entry that no longer
     carries a provider's field is not evidence those spools were not used.
     For each provider present, rows not reported any more are removed and new
-    ones added; a kept row gains a label it lacked. The plan is not touched.
+    ones added. Metadata from other providers may fill a missing label.
+    Existing Spoolman metadata stays on disk and is omitted from the read.
     """
     if not reports:
         return
@@ -201,7 +320,10 @@ def stage_reports(
             by_provider[entry.provider].append(entry)
         for provider, entries in by_provider.items():
             current = stored.get((job_id, provider), {})
-            wanted = {entry.spool.spool_id: entry.spool for entry in entries}
+            wanted = {
+                entry.spool.spool_id: _reported_snapshot(provider, entry.spool)
+                for entry in entries
+            }
             for spool_id, row in current.items():
                 if spool_id not in wanted:
                     session.delete(row)
@@ -254,7 +376,9 @@ def spools_for_jobs(
             planned[row.print_job_id].append(PlannedSpool(row.tool_index, spool))
         else:
             assert row.provider is not None
-            reported[row.print_job_id].append(ReportedSpool(row.provider, spool))
+            reported[row.print_job_id].append(
+                ReportedSpool(row.provider, _reported_snapshot(row.provider, spool))
+            )
     return {
         job_id: AttemptSpools(
             planned=tuple(planned.get(job_id, ())),

@@ -38,6 +38,7 @@ from app.db import (
 from app.db import (
     spoolman_edit_contracts_v1 as _spoolman_edit_contracts_v1,  # noqa: F401, E402
 )
+from app.db import spoolman_target_contract as _spoolman_target_contract  # noqa: F401, E402
 
 from .administration import (
     AuditLog as AuditLog,
@@ -71,6 +72,9 @@ from .analytics import StatisticsDashboard as StatisticsDashboard
 from .analytics import StatisticsOverview as StatisticsOverview
 from .artifact_uploads import ArtifactUploadPart as ArtifactUploadPart
 from .artifact_uploads import ArtifactUploadSession as ArtifactUploadSession
+from .attempt_receipts import AttemptBackfill as AttemptBackfill
+from .attempt_receipts import AttemptReceipt as AttemptReceipt
+from .attempt_receipts import AttemptSettlement as AttemptSettlement
 from .backups import (
     BackupDestinationResult as BackupDestinationResult,
 )
@@ -89,14 +93,37 @@ from .backups import (
 from .base import (
     SQLModel as SQLModel,
 )
+from .cameras import PrinterCamera as PrinterCamera
+from .cameras import PrinterCameraPermission as PrinterCameraPermission
 from .capacity import CapacityAdmissionEvent as CapacityAdmissionEvent
 from .capacity import CapacityLock as CapacityLock
 from .capacity import CapacityReservation as CapacityReservation
 from .capacity import StorageInventorySample as StorageInventorySample
 from .captions import SubjectCaption as SubjectCaption
+from .cost_lots import CostLot as CostLot
+from .cost_lots import CostLotAttempt as CostLotAttempt
+from .cost_lots import CostLotCommand as CostLotCommand
+from .energy import EnergyBinding as EnergyBinding
+from .energy import EnergyConnection as EnergyConnection
+from .energy import EnergyCredential as EnergyCredential
+from .energy import EnergyReading as EnergyReading
+from .energy import EnergyWork as EnergyWork
+from .energy_alerts import EnergyAlertCostReference as EnergyAlertCostReference
+from .energy_alerts import EnergyAlertEpisode as EnergyAlertEpisode
+from .energy_alerts import EnergyAlertRule as EnergyAlertRule
+from .energy_alerts import EnergyIdleInterval as EnergyIdleInterval
+from .energy_rollups import EnergyRetentionPosition as EnergyRetentionPosition
+from .energy_rollups import EnergyRollup as EnergyRollup
+from .energy_tariffs import EnergyTariff as EnergyTariff
+from .expense_catalog import ExpenseCatalogCommand as ExpenseCatalogCommand
+from .expense_catalog import ExpenseItem as ExpenseItem
+from .expense_catalog import ExpensePeriod as ExpensePeriod
+from .expense_catalog import ExpensePeriodLine as ExpensePeriodLine
+from .expense_catalog import ExpenseVersion as ExpenseVersion
 from .identity import (
     ApiKey as ApiKey,
 )
+from .identity import AuthAdmission as AuthAdmission
 from .identity import (
     BrowserDevice as BrowserDevice,
 )
@@ -126,6 +153,7 @@ from .identity import (
 from .identity import (
     User as User,
 )
+from .identity import WebSocketTicket as WebSocketTicket
 from .inference import EmbeddingSpace as EmbeddingSpace
 from .inference import IndexGeneration as IndexGeneration
 from .inference import InferenceEndpoint as InferenceEndpoint
@@ -167,6 +195,7 @@ from .library import (
 from .library import (
     FilePlate as FilePlate,
 )
+from .library import FilePlateMaterialRequirement as FilePlateMaterialRequirement
 from .library import (
     FileTagLink as FileTagLink,
 )
@@ -247,7 +276,13 @@ from .printing import (
     PrintBatch as PrintBatch,
 )
 from .printing import (
+    PrintDispatchResolution as PrintDispatchResolution,
+)
+from .printing import (
     Printer as Printer,
+)
+from .printing import (
+    PrinterDispatchLease as PrinterDispatchLease,
 )
 from .printing import (
     PrinterFile as PrinterFile,
@@ -265,6 +300,9 @@ from .printing import (
     PrinterMaterialSlot as PrinterMaterialSlot,
 )
 from .printing import (
+    PrinterObservation as PrinterObservation,
+)
+from .printing import (
     PrinterProfile as PrinterProfile,
 )
 from .printing import (
@@ -277,8 +315,12 @@ from .printing import (
     PrintJob as PrintJob,
 )
 from .printing import (
+    PrintJobFeedAssignment as PrintJobFeedAssignment,
+)
+from .printing import (
     PrintJobSpool as PrintJobSpool,
 )
+from .production_attempts import ProductionAttempt as ProductionAttempt
 from .provenance import (
     ArtifactProvenanceLink as ArtifactProvenanceLink,
 )
@@ -304,6 +346,10 @@ from .search import SearchReconciliationState as SearchReconciliationState
 from .search_expansion import SearchExpansion as SearchExpansion
 from .search_expansion import SearchExpansionTerm as SearchExpansionTerm
 from .search_preferences import UserSearchPreferences as UserSearchPreferences
+from .shipments import Shipment as Shipment
+from .shipments import ShipmentClaim as ShipmentClaim
+from .shipments import ShipmentCommand as ShipmentCommand
+from .shipments import ShipmentRevision as ShipmentRevision
 from .similarity import GeometryFingerprint as GeometryFingerprint
 from .similarity import SimilarityCandidate as SimilarityCandidate
 from .similarity import SimilarityCandidateObservation as SimilarityCandidateObservation
@@ -342,6 +388,13 @@ from .sources import (
 from .sources import (
     SourceArchive as SourceArchive,
 )
+from .spool_consumption import SpoolConsumptionReceipt as SpoolConsumptionReceipt
+from .spool_reservations import SpoolReservationAttempt as SpoolReservationAttempt
+from .spool_reservations import SpoolReservationFence as SpoolReservationFence
+from .spool_reservations import SpoolReservationPlan as SpoolReservationPlan
+from .spool_reservations import SpoolReservationSettings as SpoolReservationSettings
+from .spool_reservations import StockAttemptState as StockAttemptState
+from .spool_reservations import StockReason as StockReason
 from .storage import (
     OwnedStorageObject as OwnedStorageObject,
 )
@@ -390,6 +443,7 @@ from .types import (
 from .types import (
     DerivativeState as DerivativeState,
 )
+from .types import DispatchResolution as DispatchResolution
 from .types import (
     DocumentKind as DocumentKind,
 )
@@ -408,6 +462,7 @@ from .types import (
 from .types import (
     FailureCategory as FailureCategory,
 )
+from .types import FeedHoldReason as FeedHoldReason
 from .types import (
     FileRevisionStatus as FileRevisionStatus,
 )

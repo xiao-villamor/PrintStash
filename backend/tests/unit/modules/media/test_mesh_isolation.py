@@ -1704,7 +1704,10 @@ class TestCallbackWatchdog:
 
         monkeypatch.setattr(os, "killpg", forbidden_group_signal)
         monitor = mesh_isolation._CallbackWatchdog(
-            123, time.monotonic() + 30, 1, mesh_isolation.WorkerLifecycle.GUARDED
+            mesh_isolation.native_process.WorkerRSS(123, spawned=False),
+            time.monotonic() + 30,
+            1,
+            mesh_isolation.WorkerLifecycle.GUARDED,
         )
 
         monitor._monitor()
@@ -1722,7 +1725,10 @@ class TestCallbackWatchdog:
         )
         monkeypatch.setattr(os, "killpg", lambda pid, sig: groups.append((pid, sig)))
         monitor = mesh_isolation._CallbackWatchdog(
-            123, time.monotonic() + 30, 1, mesh_isolation.WorkerLifecycle.GUARDED
+            mesh_isolation.native_process.WorkerRSS(123, spawned=False),
+            time.monotonic() + 30,
+            1,
+            mesh_isolation.WorkerLifecycle.GUARDED,
         )
 
         monitor._monitor()

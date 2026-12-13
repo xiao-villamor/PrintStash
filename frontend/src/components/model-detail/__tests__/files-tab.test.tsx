@@ -358,7 +358,24 @@ describe("FilesTab", () => {
             profile: aProjectProfile({ slicer: "orca_slicer" }),
             failure_reason: null,
           }),
-          "GET /api/v1/files/7/project-conversion": new Response("PK"),
+          "GET /api/v1/files/7/project-conversion": (request) =>
+            request.includes("acknowledged_report=digest")
+              ? new Response("PK")
+              : json({
+                  target: "bambu_studio",
+                  digest: "digest",
+                  report: {
+                    direction: "orca_to_bambu",
+                    properties: [
+                      {
+                        scope: "painting",
+                        member: "3D/3dmodel.model",
+                        key: "seam",
+                        status: "unverified",
+                      },
+                    ],
+                  },
+                }),
         },
       },
     );
@@ -368,7 +385,13 @@ describe("FilesTab", () => {
       await screen.findByRole("menuitem", { name: "Download for Bambu Studio" }),
     );
 
-    await waitFor(() => expect(saved).toEqual(["bracket (Bambu Studio).3mf"]));
+    const action = await screen.findByRole("button", { name: "Download converted project" });
+    expect(action).toBeDisabled();
+    expect(saved).toEqual([]);
+    await userEvent.click(screen.getByRole("checkbox", { name: /I understand/ }));
+    await userEvent.click(action);
+
+    await waitFor(() => expect(saved).toEqual(["bracket (Converted for Bambu Studio).3mf"]));
   });
 
   it("offers a Bambu Studio project for OrcaSlicer", async () => {

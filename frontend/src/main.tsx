@@ -12,6 +12,8 @@ import { startTaskCenterSessionScope } from "@/lib/task-center";
 import "@/fonts.css";
 import "@/globals.css";
 import { router } from "@/router";
+import { captureDocumentEntry } from "@/features/workshop-home/entry";
+import { clearOidcReturn } from "@/features/auth/return-destination";
 
 const ReactQueryDevtools =
   import.meta.env.DEV && import.meta.env.VITE_QUERY_DEVTOOLS === "true"
@@ -21,6 +23,10 @@ const ReactQueryDevtools =
         })),
       )
     : null;
+
+const initialLocation = router.history.location;
+captureDocumentEntry(initialLocation.href, initialLocation.state.__TSR_key);
+if (initialLocation.pathname !== "/login") clearOidcReturn();
 
 const stopTaskScope = startTaskCenterSessionScope();
 import.meta.hot?.dispose(stopTaskScope);

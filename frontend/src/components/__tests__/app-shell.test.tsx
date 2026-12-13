@@ -6,10 +6,9 @@
  * chrome, because a nav rail full of links that will all bounce them reads as
  * the app being broken.
  *
- * The second is RBAC over routes. A member reaching /printers or /statistics is
- * put back on the vault: those pages are admin-only, and hiding the nav links is
- * not enough — a bookmark, a shared URL and the back button all arrive without
- * ever touching the nav.
+ * The second is route access. Members need a printer grant for fleet or a
+ * corresponding printer or camera grant for detail. Statistics is admin-only.
+ * Shared links and browser history must apply the same rules as navigation.
  *
  * Login and setup are deliberately chromeless. They are the two screens where
  * there is no session yet, so the nav would advertise pages the visitor cannot
@@ -20,10 +19,11 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { StrictMode } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createTask, listTasks, resetTasksForNewSetup } from "@/lib/task-center";
 import { storeLogin } from "@/lib/auth-store";
 import { act, screen, waitFor } from "@testing-library/react";
+import { captureDocumentEntry, setStartupPage } from "@/features/workshop-home/entry";
 import { useLocation } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -32,6 +32,7 @@ import { toast } from "@/lib/toast";
 import { AppShell } from "@/components/app-shell";
 import { queryClient, queryKeys } from "@/lib/query-client";
 import { aJob } from "@/test-support/factories";
+import { aPrinter } from "@/test-support/factories";
 import {
   adminSession,
   json,
@@ -58,6 +59,7 @@ function renderShell(options: RenderAppOptions = {}) {
     {
       routes: {
         "GET /api/v1/inbox": json([]),
+        "GET /api/v1/printers": json([]),
         "GET /api/v1/models/stats": json({ model_count: 0, file_count: 0, total_size_bytes: 0 }),
         ...routes,
       },
@@ -75,6 +77,103 @@ afterEach(() => {
 });
 
 describe("AppShell", () => {
+  it("opens opted-in Home for the initial document entry", async () => {
+    setStartupPage(1, "/home");
+    function InitialEntry() {
+      const location = useLocation();
+      useState(() => captureDocumentEntry(location.href, location.state.__TSR_key));
+      return (
+        <AppShell>
+          <WhereAmI />
+        </AppShell>
+      );
+    }
+    renderApp(<InitialEntry />, { auth: adminSession({ verified: true }) });
+    expect(await screen.findByText("at /home")).toBeInTheDocument();
+  });
+
+  it("keeps an explicit Library visit for a Home-preferring user", async () => {
+    setStartupPage(1, "/home");
+    renderShell({ at: "/", auth: adminSession({ verified: true }) });
+    expect(await screen.findByText("at /")).toBeInTheDocument();
+  });
+
+  it("carries a local deep link through the authentication boundary", async () => {
+    function SignInReturn() {
+      const resume = useLocation({ select: ({ state }) => state.signInReturn });
+      return <output>{resume}</output>;
+    }
+    const resume = "/?tag=a&tag=b&c=parts";
+    renderApp(
+      <AppShell>
+        <SignInReturn />
+      </AppShell>,
+      {
+        at: resume,
+        auth: adminSession({ user: null }),
+      },
+    );
+    expect(await screen.findByText(resume)).toBeInTheDocument();
+  });
+
+  it("retains the Materials deep link for sign-in", async () => {
+    function SignInReturn() {
+      const resume = useLocation({ select: ({ state }) => state.signInReturn });
+      return <output>{resume}</output>;
+    }
+    renderApp(
+      <AppShell>
+        <SignInReturn />
+      </AppShell>,
+      { at: "/materials", auth: adminSession({ user: null }) },
+    );
+
+    expect(await screen.findByText("/materials")).toBeInTheDocument();
+  });
+
+  it("redirects a member before the direct Materials route can mount", async () => {
+    const mountedMaterials = vi.fn<() => void>();
+    function PrivateContent() {
+      const { pathname } = useLocation();
+      useEffect(() => {
+        if (pathname === "/materials") mountedMaterials();
+      }, [pathname]);
+      return <p>at {pathname}</p>;
+    }
+    renderApp(
+      <AppShell>
+        <PrivateContent />
+      </AppShell>,
+      {
+        at: "/materials",
+        auth: memberSession({ verified: true }),
+        routes: { "GET /api/v1/printers": json([]) },
+      },
+    );
+
+    expect(await screen.findByText("at /")).toBeInTheDocument();
+    expect(mountedMaterials).not.toHaveBeenCalled();
+  });
+
+  it("offers external session recovery without mounting private content", async () => {
+    const retry = vi.fn<() => void>();
+    renderShell({
+      at: "/settings",
+      auth: adminSession({
+        user: null,
+        verified: false,
+        externalSessionCheck: { phase: "unavailable", retry },
+      }),
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The account could not be verified.",
+    );
+    expect(screen.queryByText("at /settings")).not.toBeInTheDocument();
+    expect(screen.queryByText("at /login")).not.toBeInTheDocument();
+    screen.getByRole("button", { name: "Retry" }).click();
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
   it("preserves recovery across StrictMode shell mount", async () => {
     const user = adminSession().user;
     if (!user) throw new Error("missing_admin_fixture");
@@ -243,6 +342,34 @@ describe("AppShell", () => {
       renderShell({ at: "/printers", auth: memberSession() });
 
       expect(await screen.findByText("at /")).toBeInTheDocument();
+    });
+
+    it("opens the printer fleet for a member with printer access", async () => {
+      renderShell({
+        at: "/printers",
+        auth: memberSession(),
+        routes: { "GET /api/v1/printers": json([aPrinter({ id: 8 })]) },
+      });
+      expect(await screen.findByText("at /printers")).toBeVisible();
+      expect(screen.getAllByRole("link", { name: "Printers" }).length).toBeGreaterThan(0);
+    });
+
+    it("opens the specific printer for a camera-only grant", async () => {
+      renderShell({
+        at: "/printers/8?tab=cameras",
+        auth: memberSession(),
+        routes: {
+          "GET /api/v1/printers/8/cameras": json({
+            printer_name: "Operator camera",
+            role: "view",
+            can_configure_source: false,
+            gateway_configured: false,
+            sources_enabled: true,
+            cameras: [],
+          }),
+        },
+      });
+      expect(await screen.findByText("at /printers/8")).toBeVisible();
     });
 
     it("keeps a member off the statistics page too", async () => {

@@ -1,10 +1,12 @@
 /** Repeating a completed print must keep its saved Revision, plate and destination through explicit operator confirmation. */
 import "@testing-library/jest-dom/vitest";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
-import { FleetQueueAgainAction } from "@/components/fleet-add-job";
+import { FleetAddJobDialog, FleetQueueAgainAction } from "@/components/fleet-add-job";
 import { clearLogin } from "@/lib/auth-store";
+import { queryKeys } from "@/lib/query-client";
+import { getSessionVersion } from "@/lib/session-transport";
 import {
   aModel,
   aPrinter,
@@ -16,7 +18,13 @@ import {
   printerAccess,
   printerCapabilities,
 } from "@/test-support/factories";
-import { json, memberSession, renderApp, type RouteTable } from "@/test-support/render";
+import {
+  adminSession,
+  json,
+  memberSession,
+  renderApp,
+  type RouteTable,
+} from "@/test-support/render";
 import type {
   CompatibilityRead,
   PrinterMaterialStateRead,
@@ -66,9 +74,10 @@ function setup(
   job: PrintJobRead = completed,
   routes: RouteTable = {},
   destination: PrinterRead = printer,
+  auth = memberSession(),
 ) {
   return renderApp(<FleetQueueAgainAction job={job} printer={destination} />, {
-    auth: memberSession(),
+    auth,
     routes: {
       "GET /api/v1/models/13": json(model),
       "POST /api/v1/fleet/compatibility": json(compatibility),
@@ -246,8 +255,14 @@ describe("Queue again", () => {
 });
 
 describe("Queue again with spools", () => {
-  const red = aSpool();
-  const blue = aSpool({ id: 15, filament_id: 5, filament_name: "PLA Blue" });
+  const selectionTarget = `spoolman-target-e${"a".repeat(32)}-v2`;
+  const red = aSpool({ selection_target: selectionTarget });
+  const blue = aSpool({
+    id: 15,
+    filament_id: 5,
+    filament_name: "PLA Blue",
+    selection_target: selectionTarget,
+  });
   const twoTools: CompatibilityRead = {
     ...compatibility,
     requirements: [
@@ -256,6 +271,7 @@ describe("Queue again with spools", () => {
     ],
   };
   const previousPlan: PrintJobSpoolsRead = {
+    selection_target: selectionTarget,
     planned: [
       { tool_index: 0, spool_id: 12, spool_name: "PLA Red", spool_filament_id: 4 },
       { tool_index: 1, spool_id: 15, spool_name: "PLA Blue", spool_filament_id: 5 },
@@ -281,13 +297,22 @@ describe("Queue again with spools", () => {
     };
   }
 
-  async function openRepeat() {
+  function setupWithInventory(job: PrintJobRead, routes: RouteTable) {
+    return setup(job, routes, printer, adminSession());
+  }
+
+  async function openDialog() {
     await waitFor(() => expect(screen.getByRole("button", { name: "Queue again" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Queue again" }));
+    return screen.findByRole("button", { name: "Add to queue" });
+  }
+
+  async function openRepeat() {
+    await openDialog();
     return screen.findByRole("group", { name: "Spools" });
   }
 
-  async function submittedQueue(app: ReturnType<typeof setup>) {
+  async function submittedQueue(app: ReturnType<typeof setupWithInventory>) {
     const save = screen.getByRole("button", { name: "Add to queue" });
     await waitFor(() => expect(save).toBeEnabled());
     await userEvent.click(save);
@@ -297,7 +322,7 @@ describe("Queue again with spools", () => {
   }
 
   it("offers each tool the spool it used last time", async () => {
-    setup(completed, spoolRoutes());
+    setupWithInventory(completed, spoolRoutes());
 
     const spools = await openRepeat();
 
@@ -308,20 +333,284 @@ describe("Queue again with spools", () => {
   });
 
   it("queues a new attempt with the confirmed plan", async () => {
-    const app = setup(completed, spoolRoutes());
+    const app = setupWithInventory(completed, spoolRoutes());
     const spools = await openRepeat();
     await waitFor(() =>
       expect(within(spools).getByRole("button", { name: /Tool 1/ })).toHaveTextContent("PLA Blue"),
     );
 
+    expect(
+      await screen.findByText("Printer-reported Spoolman numbers (unverified): #12"),
+    ).toBeVisible();
     const body = await submittedQueue(app);
 
     expect(body.spool_plan).toEqual(previousPlan.planned);
+    expect(body.spool_selection_target).toBe(selectionTarget);
     expect(body).not.toHaveProperty("spool_id");
   });
 
+  it("previews the complete per-tool plan while a shortage remains queueable", async () => {
+    const app = renderApp(
+      <FleetAddJobDialog
+        open
+        onClose={() => {}}
+        printers={[printer]}
+        fixedPrinterId={printer.id}
+        repeatRevision={{
+          modelId: model.id,
+          fileId: revision.id,
+          plateIndex: null,
+          sourceJobId: completed.id,
+        }}
+      />,
+      {
+        auth: adminSession({ verified: true }),
+        seed: [[queryKeys.model(model.id), model]],
+        routes: spoolRoutes({
+          "GET /api/v1/models/13": json(model),
+          "POST /api/v1/fleet/queue": json(aPrintJob({ ...completed, id: 11, state: "queued" })),
+          "POST /api/v1/spoolman/reservations/preview": json({
+            state: "shortage",
+            reason: "insufficient_stock",
+            file_id: revision.id,
+            plate_index: null,
+            printer_id: printer.id,
+            quantity: 1,
+            first_short_copy: 1,
+            observation: { state: "fresh", observed_at: null, fresh_until: null },
+            rolls: [
+              {
+                stock: {
+                  spool_id: 12,
+                  name: "PLA Red",
+                  filament_id: 4,
+                  material: "PLA",
+                  color_hex: null,
+                  location: null,
+                  observed_g: "100",
+                  pending_g: "60",
+                  margin_g: "0",
+                  free_g: "40",
+                },
+                tool_indexes: [0],
+                demand_g: "60",
+                shortage_g: "20",
+                replacements: [],
+              },
+            ],
+          }),
+        }),
+      },
+    );
+    expect(await screen.findByText(/Workshop.*20 g short/)).toBeVisible();
+
+    const forecast = app
+      .requestsWithMethod("POST")
+      .find((r) => r.url.endsWith("/reservations/preview"));
+    expect(JSON.parse(forecast?.body ?? "{}")).toMatchObject({
+      mode: "queue",
+      file_id: revision.id,
+      printer_id: printer.id,
+      spool_plan: previousPlan.planned,
+      spool_selection_target: selectionTarget,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    await waitFor(() => {
+      const queued = app.requestsWithMethod("POST").find((r) => r.url.endsWith("/fleet/queue"));
+      expect(JSON.parse(queued?.body ?? "{}")).toMatchObject({
+        spool_plan: previousPlan.planned,
+        spool_selection_target: selectionTarget,
+      });
+    });
+  });
+
+  const stockReads = [
+    ["status", "GET /api/v1/spoolman", () => json(aSpoolmanStatus())],
+    ["history", "GET /api/v1/fleet/queue/10/spools", () => json(previousPlan)],
+    ["inventory", "GET /api/v1/spoolman/spools", () => json([red, blue])],
+    ["tool mapping", "POST /api/v1/fleet/compatibility", () => json(twoTools)],
+  ] as const;
+
+  it.each(stockReads)(
+    "waits for repeat %s before enabling submit",
+    async (_name, route, response) => {
+      const pending = Promise.withResolvers<Response>();
+      const app = setupWithInventory(completed, spoolRoutes({ [route]: () => pending.promise }));
+      const save = await openDialog();
+      await waitFor(() =>
+        expect(app.requests().some(({ url, method }) => `${method} ${url}`.endsWith(route))).toBe(
+          true,
+        ),
+      );
+      expect(await screen.findByText("Checking previous spool selections…")).toBeVisible();
+      expect(save).toBeDisabled();
+      await act(async () => pending.resolve(response()));
+      await waitFor(() => expect(save).toBeEnabled());
+      expect(screen.getByRole("button", { name: /Tool 1/ })).toHaveTextContent("PLA Blue");
+    },
+  );
+
+  it("waits for the mounted history read even with a cached plan", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const app = setupWithInventory(
+      completed,
+      spoolRoutes({ "GET /api/v1/fleet/queue/10/spools": () => pending.promise }),
+    );
+    app.client.setQueryData(
+      ["fleet", "queue", completed.id, "spools", getSessionVersion(), printer.id],
+      previousPlan,
+    );
+    const save = await openDialog();
+    expect(await screen.findByText("Checking previous spool selections…")).toBeVisible();
+    expect(save).toBeDisabled();
+    await act(async () => pending.resolve(json(previousPlan)));
+    await waitFor(() => expect(save).toBeEnabled());
+  });
+
+  it.each(stockReads)("recovers a repeat after %s fails", async (_name, route, response) => {
+    let available = false;
+    const app = setupWithInventory(
+      completed,
+      spoolRoutes({ [route]: () => (available ? response() : json({}, 503)) }),
+    );
+    const save = await openDialog();
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(save).toBeDisabled();
+    available = true;
+    await userEvent.click(retry);
+    expect((await submittedQueue(app)).spool_plan).toEqual(previousPlan.planned);
+  });
+
+  it("holds the repeat enqueue when picker stock fails during compatibility", async () => {
+    const pending = Promise.withResolvers<Response>();
+    let checks = 0;
+    let available = true;
+    const app = setupWithInventory(
+      completed,
+      spoolRoutes({
+        "GET /api/v1/spoolman/spools": () => (available ? json([red, blue]) : json({}, 503)),
+        "POST /api/v1/fleet/compatibility": () =>
+          ++checks === 2 ? pending.promise : json(twoTools),
+      }),
+    );
+    await openRepeat();
+    const save = screen.getByRole("button", { name: "Add to queue" });
+    await userEvent.click(save);
+    await waitFor(() => expect(checks).toBe(2));
+    available = false;
+    await act(async () => app.client.refetchQueries({ queryKey: queryKeys.spools }));
+    await act(async () => pending.resolve(json(twoTools)));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Continue without spools" })).toBeEnabled(),
+    );
+    expect(
+      app.requestsWithMethod("POST").filter(({ url }) => url.endsWith("/fleet/queue")),
+    ).toEqual([]);
+    available = true;
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add to queue" })).toBeEnabled());
+    expect(screen.queryByText(/The selected spools need to be checked again/)).toBeNull();
+    expect((await submittedQueue(app)).spool_plan).toEqual(previousPlan.planned);
+  });
+
+  it("continues without spools only after an explicit choice", async () => {
+    let available = false;
+    const app = setupWithInventory(
+      completed,
+      spoolRoutes({
+        "GET /api/v1/fleet/queue/10/spools": () => (available ? json(previousPlan) : json({}, 503)),
+      }),
+    );
+    await openDialog();
+    await userEvent.click(await screen.findByRole("button", { name: "Continue without spools" }));
+    expect(
+      app.requestsWithMethod("POST").filter(({ url }) => url.endsWith("/fleet/queue")),
+    ).toEqual([]);
+    available = true;
+    await act(async () =>
+      app.client.refetchQueries({ queryKey: ["fleet", "queue", 10, "spools"] }),
+    );
+    const body = await submittedQueue(app);
+    for (const field of [
+      "spool_plan",
+      "spool_selection_target",
+      "spool_id",
+      "spool_name",
+      "spool_filament_id",
+    ]) {
+      expect(body).not.toHaveProperty(field);
+    }
+  });
+
+  it("repeats the saved plate's tool plan", async () => {
+    const app = setupWithInventory(
+      aPrintJob({ ...completed, plate_index: 2 }),
+      spoolRoutes({
+        "GET /api/v1/models/13": json({
+          ...model,
+          files: [{ ...revision, original_filename: "bracket.gcode.3mf" }],
+        }),
+        "GET /api/v1/files/7/gcode-plates": json({
+          plates: [1, 2],
+          plate_metadata: [],
+          identities: [],
+        }),
+        "POST /api/v1/fleet/compatibility": (_url, init) =>
+          json(JSON.parse(String(init?.body)).plate_index === 2 ? twoTools : compatibility),
+      }),
+    );
+    app.client.setQueryData(["fleet", "compatibility", revision.id, printer.id, 1], compatibility);
+    app.client.setQueryData(["fleet", "compatibility", revision.id, printer.id], compatibility);
+    await openDialog();
+    expect(await screen.findByRole("button", { name: /Tool 1/ })).toHaveTextContent("PLA Blue");
+    const body = await submittedQueue(app);
+    expect(body).toMatchObject({
+      plate_index: 2,
+      spool_plan: previousPlan.planned,
+      spool_selection_target: selectionTarget,
+    });
+    const mappings = app
+      .requestsWithMethod("POST")
+      .filter(({ url }) => url.endsWith("/fleet/compatibility"));
+    expect(mappings).toHaveLength(2);
+    expect(mappings.map(({ body }) => JSON.parse(body ?? "{}").plate_index)).toEqual([2, 2]);
+  });
+
+  it.each([
+    [0, { ...twoTools, requirements: twoTools.requirements.slice(0, 1) }],
+    [null, twoTools],
+  ] as const)("preserves a verified one-spool plan using tool %s", async (toolIndex, mapping) => {
+    const planned = [
+      {
+        tool_index: toolIndex,
+        spool_id: red.id,
+        spool_name: "PLA Red",
+        spool_filament_id: red.filament_id,
+      },
+    ];
+    const app = setupWithInventory(
+      completed,
+      spoolRoutes({
+        "POST /api/v1/fleet/compatibility": json(mapping),
+        "GET /api/v1/fleet/queue/10/spools": json({ ...previousPlan, planned }),
+      }),
+    );
+    await openDialog();
+    expect((await submittedQueue(app)).spool_plan).toEqual(planned);
+  });
+
+  it("requires recovery for an unmappable verified tool", async () => {
+    setupWithInventory(
+      completed,
+      spoolRoutes({ "POST /api/v1/fleet/compatibility": json(compatibility) }),
+    );
+    const save = await openDialog();
+    expect(await screen.findByRole("button", { name: "Continue without spools" })).toBeVisible();
+    expect(save).toBeDisabled();
+  });
+
   it("submits the spool the operator changed a tool to", async () => {
-    const app = setup(completed, spoolRoutes());
+    const app = setupWithInventory(completed, spoolRoutes());
     const spools = await openRepeat();
     const tool1 = within(spools).getByRole("button", { name: /Tool 1/ });
     await waitFor(() => expect(tool1).toHaveTextContent("PLA Blue"));
@@ -333,8 +622,67 @@ describe("Queue again with spools", () => {
     expect(body.spool_plan).toEqual([previousPlan.planned[0]]);
   });
 
-  it("leaves a spool that left the inventory unset", async () => {
-    const app = setup(completed, spoolRoutes({ "GET /api/v1/spoolman/spools": json([red]) }));
+  it("shows a named hint for a previous plan without proof", async () => {
+    const app = setupWithInventory(
+      completed,
+      spoolRoutes({
+        "GET /api/v1/fleet/queue/10/spools": json({
+          planned: previousPlan.planned,
+          reported: previousPlan.reported,
+        }),
+      }),
+    );
+    const spools = await openRepeat();
+
+    expect(await within(spools).findByText(/Previously selected spool: PLA Red/)).toBeVisible();
+    expect(within(spools).getByRole("button", { name: /Tool 0/ })).toHaveTextContent("No spool");
+    const body = await submittedQueue(app);
+    expect(body).not.toHaveProperty("spool_selection_target");
+    expect(body).not.toHaveProperty("spool_plan");
+  });
+
+  it("requires explicit recovery for each changed choice in a repeat plan", async () => {
+    const app = setupWithInventory(completed, spoolRoutes());
+    const spools = await openRepeat();
+    const tool0 = within(spools).getByRole("button", { name: /Tool 0/ });
+    const tool1 = within(spools).getByRole("button", { name: /Tool 1/ });
+    await waitFor(() => expect(tool0).toHaveTextContent("PLA Red"));
+    const latestTarget = `spoolman-target-e${"b".repeat(32)}-v3`;
+    act(() =>
+      app.client.setQueryData(queryKeys.spools, [
+        { ...red, selection_target: latestTarget },
+        { ...blue, selection_target: latestTarget },
+      ]),
+    );
+    const submit = screen.getByRole("button", { name: "Add to queue" });
+    expect(await within(spools).findByText(/The selection for PLA Red/)).toBeVisible();
+    expect(submit).toBeDisabled();
+
+    await userEvent.click(tool0);
+    await userEvent.click(await screen.findByRole("option", { name: /PLA Red/ }));
+    expect(submit).toBeDisabled();
+    await userEvent.click(tool1);
+    await userEvent.click(await screen.findByRole("option", { name: "No spool" }));
+
+    const body = await submittedQueue(app);
+    expect(body.spool_plan).toEqual([previousPlan.planned[0]]);
+    expect(body.spool_selection_target).toBe(latestTarget);
+  });
+
+  it("does not request private spool data for a user with only printer rights", async () => {
+    const app = setup(completed, spoolRoutes());
+    await openDialog();
+    expect(screen.queryByRole("group", { name: "Spools" })).toBeNull();
+    expect(app.requestsWithMethod("GET").some(({ url }) => url.includes("/spoolman"))).toBe(false);
+    expect(app.requests().some(({ url }) => url.endsWith("/fleet/queue/10/spools"))).toBe(false);
+    expect(await submittedQueue(app)).not.toHaveProperty("spool_plan");
+  });
+
+  it("requires a decision for a missing tool without losing the other choice", async () => {
+    const app = setupWithInventory(
+      completed,
+      spoolRoutes({ "GET /api/v1/spoolman/spools": json([red]) }),
+    );
 
     const spools = await openRepeat();
 
@@ -343,14 +691,78 @@ describe("Queue again with spools", () => {
         "Previous spool PLA Blue (#15) is no longer in the inventory.",
       ),
     ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+    await userEvent.click(within(spools).getByRole("button", { name: /Tool 1/ }));
+    await userEvent.click(await screen.findByRole("option", { name: "No spool" }));
     const body = await submittedQueue(app);
     expect(body.spool_plan).toEqual([previousPlan.planned[0]]);
   });
 
-  it("says when a previous spool is not loaded on the printer", async () => {
-    setup(
+  it("requires a decision when the refreshed inventory is empty", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const app = setupWithInventory(
       completed,
       spoolRoutes({
+        "GET /api/v1/fleet/queue/10/spools": json({
+          ...previousPlan,
+          planned: [{ ...previousPlan.planned[0], tool_index: null }],
+        }),
+        "GET /api/v1/spoolman/spools": () => pending.promise,
+        "POST /api/v1/fleet/compatibility": json(compatibility),
+      }),
+    );
+    app.client.setQueryData(queryKeys.spools, [red]);
+    await app.client.invalidateQueries({ queryKey: queryKeys.spools });
+    const save = await openDialog();
+    await screen.findByText(/Printer-reported Spoolman numbers/);
+    await waitFor(() =>
+      expect(app.client.getQueryState(queryKeys.spools)?.fetchStatus).toBe("fetching"),
+    );
+    expect(save).toBeDisabled();
+    await act(async () => pending.resolve(json([])));
+    expect(
+      await screen.findByText("Previous spool PLA Red (#12) is no longer in the inventory."),
+    ).toBeVisible();
+    expect(save).toBeDisabled();
+    expect(app.requestsWithMethod("POST").some((r) => r.url.endsWith("/fleet/queue"))).toBe(false);
+    const group = screen.getByRole("group", { name: "Spools" });
+    await userEvent.click(within(group).getByRole("button", { name: /Spool/ }));
+    await userEvent.click(await screen.findByRole("option", { name: "No spool" }));
+    expect(await submittedQueue(app)).not.toHaveProperty("spool_plan");
+  });
+
+  it("offers recovery if the inventory address is removed during review", async () => {
+    const app = setupWithInventory(completed, spoolRoutes());
+    const spools = await openRepeat();
+    await waitFor(() =>
+      expect(within(spools).getByRole("button", { name: /Tool 0/ })).toHaveTextContent("PLA Red"),
+    );
+    app.route({
+      "GET /api/v1/spoolman": json(
+        aSpoolmanStatus({ edit_version: 2, base_url: null, connected: false }),
+      ),
+    });
+    await act(async () => app.client.refetchQueries({ queryKey: queryKeys.spoolmanStatus }));
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Continue without spools" }));
+    expect(app.requestsWithMethod("POST").some((r) => r.url.endsWith("/fleet/queue"))).toBe(false);
+    expect(await submittedQueue(app)).not.toHaveProperty("spool_plan");
+  });
+
+  const reportOnly: PrintJobSpoolsRead = {
+    planned: [],
+    reported: [
+      { provider: "spoolman", spool_id: 12, spool_name: "Untrusted PETG", spool_filament_id: 4 },
+    ],
+  };
+  const reportLabel = "Printer-reported Spoolman numbers (unverified): #12";
+
+  it("shows recorded Moonraker slots when inventory is off", async () => {
+    const app = setup(
+      completed,
+      spoolRoutes({
+        "GET /api/v1/spoolman": json(aSpoolmanStatus({ enabled: false })),
         "GET /api/v1/printers/8/material-state": json({
           ...noSlots,
           slots: [
@@ -363,27 +775,119 @@ describe("Queue again with spools", () => {
               confidence: "externally_tracked",
               material_type: "PLA",
               material_brand: null,
-              color_hex: null,
+              color_hex: "#FF0000",
+              external_spool_id: 12,
               spool_id: 12,
-              spool_name: "PLA Red",
+              spool_name: "Unrelated PETG",
               spool_filament_id: 4,
-              observed_at: FROZEN_NOW,
-              stale: false,
+              observed_at: "2026-01-01T04:30:00",
+              stale: true,
             },
           ],
         }),
       }),
     );
 
-    const spools = await openRepeat();
+    await userEvent.click(await screen.findByRole("button", { name: "Queue again" }));
+    const disclosure = await screen.findByRole("button", { name: "Recorded printer slots" });
+    disclosure.focus();
+    await userEvent.keyboard("{Enter}");
+    const report = screen.getByText("Moonraker reported Spoolman #12 (unverified)");
+    expect(report).toBeVisible();
+    expect(report.parentElement).toHaveTextContent("Stale");
+    const observedAt = "2026-01-01T04:30:00.000Z";
+    expect(screen.getByText(new Date(observedAt).toLocaleString("en"))).toHaveAttribute(
+      "datetime",
+      observedAt,
+    );
+    expect(screen.queryByText(/Unrelated PETG/)).not.toBeInTheDocument();
+    expect(app.requestsWithMethod("GET").some(({ url }) => url.endsWith("/spools"))).toBe(false);
+  });
 
-    expect(
-      await within(spools).findByText("Spool #15 is not loaded on this printer."),
-    ).toBeVisible();
+  it.each(["off", "empty", "unavailable"] as const)(
+    "shows a numeric repeat hint with inventory %s",
+    async (inventory) => {
+      setupWithInventory(
+        completed,
+        spoolRoutes({
+          "GET /api/v1/spoolman": json(aSpoolmanStatus({ enabled: inventory !== "off" })),
+          "GET /api/v1/spoolman/spools": inventory === "unavailable" ? json({}, 503) : json([]),
+          "GET /api/v1/fleet/queue/10/spools": json(reportOnly),
+        }),
+      );
+      await userEvent.click(await screen.findByRole("button", { name: "Queue again" }));
+      expect(await screen.findByText(reportLabel)).toBeVisible();
+      expect(
+        screen.queryByText(/Untrusted PETG|no longer in the inventory/i),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("submits a repeat without a spool from the report alone", async () => {
+    const app = setupWithInventory(
+      completed,
+      spoolRoutes({
+        "POST /api/v1/fleet/compatibility": json(compatibility),
+        "GET /api/v1/fleet/queue/10/spools": json(reportOnly),
+      }),
+    );
+    const spools = await openRepeat();
+    expect(await screen.findByText(reportLabel)).toBeVisible();
+    expect(within(spools).getByRole("button", { name: /^Spool/ })).toHaveTextContent("No spool");
+    expect(screen.queryByText(/Untrusted PETG/)).not.toBeInTheDocument();
+    const body = await submittedQueue(app);
+    for (const field of [
+      "spool_plan",
+      "spool_selection_target",
+      "spool_id",
+      "spool_name",
+      "spool_filament_id",
+    ])
+      expect(body).not.toHaveProperty(field);
+  });
+
+  it("allows a repeat without a prior plan when inventory fails", async () => {
+    const app = setupWithInventory(
+      completed,
+      spoolRoutes({
+        "GET /api/v1/fleet/queue/10/spools": json(reportOnly),
+        "GET /api/v1/spoolman/spools": json({}, 503),
+      }),
+    );
+    await openDialog();
+    expect(await screen.findByText("Couldn't load Spoolman spools.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Continue without spools" })).toBeNull();
+    expect(await submittedQueue(app)).not.toHaveProperty("spool_plan");
+  });
+
+  it("withholds denied repeat observations", async () => {
+    let allowed = true;
+    const app = setupWithInventory(
+      completed,
+      spoolRoutes({
+        "GET /api/v1/fleet/queue/10/spools": () => (allowed ? json(previousPlan) : json({}, 403)),
+      }),
+    );
+    const spools = await openRepeat();
+    expect(await screen.findByText(reportLabel)).toBeVisible();
+    await waitFor(() =>
+      expect(within(spools).getByRole("button", { name: /Tool 0/ })).toHaveTextContent("PLA Red"),
+    );
+
+    allowed = false;
+    await act(async () =>
+      app.client.refetchQueries({ queryKey: ["fleet", "queue", 10, "spools"] }),
+    );
+
+    await waitFor(() => expect(screen.queryByText(reportLabel)).not.toBeInTheDocument());
+    expect(within(spools).getByRole("button", { name: /Tool 0/ })).toHaveTextContent("No spool");
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+    await userEvent.click(await screen.findByRole("button", { name: "Continue without spools" }));
+    expect(await submittedQueue(app)).not.toHaveProperty("spool_plan");
   });
 
   it("creates no attempt until the operator submits", async () => {
-    const app = setup(completed, spoolRoutes());
+    const app = setupWithInventory(completed, spoolRoutes());
 
     await openRepeat();
 
@@ -392,7 +896,7 @@ describe("Queue again with spools", () => {
 
   it("offers a retry when the spool list cannot be read", async () => {
     let reads = 0;
-    setup(
+    setupWithInventory(
       completed,
       spoolRoutes({
         "GET /api/v1/spoolman/spools": () =>
@@ -421,7 +925,7 @@ describe("Queue again with spools", () => {
   });
 
   it("leaves the spool section out when Spoolman is off", async () => {
-    const app = setup(
+    const app = setupWithInventory(
       completed,
       spoolRoutes({ "GET /api/v1/spoolman": json(aSpoolmanStatus({ enabled: false })) }),
     );
@@ -430,6 +934,7 @@ describe("Queue again with spools", () => {
     await screen.findByRole("button", { name: "Add to queue" });
 
     expect(screen.queryByRole("group", { name: "Spools" })).not.toBeInTheDocument();
-    expect(app.requests().some((r) => r.url.endsWith("/spools"))).toBe(false);
+    expect(app.requests().some((r) => r.url.endsWith("/spoolman/spools"))).toBe(false);
+    expect(await submittedQueue(app)).not.toHaveProperty("spool_plan");
   });
 });

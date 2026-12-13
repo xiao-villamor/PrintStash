@@ -589,6 +589,14 @@ class TestPutModelSourceCover:
         assert response.status_code == 200, response.text
         db_session.expire_all()
         assert len(db_session.exec(select(ModelSourceCover)).all()) == 1
+        db_session.rollback()
+
+        served = client.get(f"{uploaded_cover}/content", headers=auth_headers)
+        assert served.status_code == 200
+        assert (
+            served.content
+            == process_source_cover_upload(_png("crimson"), "image/png").data
+        )
 
     def test_refuses_bytes_that_are_not_an_image(
         self, client: TestClient, db_session: Session, cover_url: str, auth_headers

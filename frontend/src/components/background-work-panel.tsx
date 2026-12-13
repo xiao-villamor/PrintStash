@@ -97,6 +97,10 @@ const JOB_LABELS = {
   "notifications.retention": "Notification history retention",
   "printing.dispatch": "Fleet dispatch",
   "printing.history_sync": "Printer history sync",
+  "printing.energy": "energy.jobLabel",
+  "printing.settle": "energy.settleLabel",
+  "printing.backfill": "energy.backfillLabel",
+  "printing.energy_retention": "energy.retentionLabel",
   "search.caption": "Captions",
   "search.caption_queue": "Caption queue",
   "search.expand": "Search expansion",
@@ -534,7 +538,10 @@ function BackgroundWorkView({
             title={uiText("Checking a model's preview?")}
             description={uiText("This page shows totals for the whole vault.")}
             action={
-              <Link href="/" className={buttonVariants({ variant: "outline", size: "sm" })}>
+              <Link
+                href="/?type=all"
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
                 {uiText("Browse models")}
               </Link>
             }

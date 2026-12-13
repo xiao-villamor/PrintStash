@@ -2,3 +2,5 @@
 !Dockerfile
 !nginx.conf
 !run.sh
+!app.sh
+!go2rtc.yaml

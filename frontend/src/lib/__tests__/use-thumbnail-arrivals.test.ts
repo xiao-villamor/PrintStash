@@ -79,6 +79,16 @@ describe("useThumbnailArrivals", () => {
     expect(socket.subscriptions()).toHaveLength(MAX_FOLLOWED);
   });
 
+  it("counts a repeated Model only once towards the limit", async () => {
+    const models = Array.from({ length: MAX_FOLLOWED }, (_, index) => card(index + 1));
+    renderHook(() => useThumbnailArrivals([card(1), ...models], vi.fn()));
+    await opened();
+
+    expect(socket.subscriptions()).toEqual(
+      models.map(({ id }) => JSON.stringify({ subscribe: `model:${id}` })),
+    );
+  });
+
   it("opens no socket when every card has its preview", async () => {
     const factory = vi.fn<() => Promise<EventSocket>>(async () => socket);
     setEventSocketFactory(factory);
@@ -171,4 +181,67 @@ describe("useThumbnailArrivals", () => {
 
     expect(socket.subscriptions()).toHaveLength(1);
   });
+
+  it("releases a finished card before admitting the next waiting Model", async () => {
+    const models = Array.from({ length: MAX_FOLLOWED + 1 }, (_, index) => card(index + 1));
+    const { rerender } = renderHook((page) => useThumbnailArrivals(page, vi.fn()), {
+      initialProps: models,
+    });
+    await opened();
+    socket.send.mockClear();
+
+    rerender([card(1, "/thumb"), ...models.slice(1)]);
+
+    expect(socket.send.mock.calls).toEqual([
+      [JSON.stringify({ unsubscribe: "model:1" })],
+      [JSON.stringify({ subscribe: `model:${MAX_FOLLOWED + 1}` })],
+    ]);
+  });
+
+  it("keeps the existing channels when waiting cards move", async () => {
+    const { rerender } = renderHook((page) => useThumbnailArrivals(page, vi.fn()), {
+      initialProps: [card(1), card(2)],
+    });
+    await opened();
+    socket.send.mockClear();
+
+    rerender([card(2), card(1)]);
+
+    expect(socket.send).not.toHaveBeenCalled();
+  });
+
+  it("delivers a retained Model's pending arrival to the current callback", async () => {
+    const previous = vi.fn<() => void>();
+    const current = vi.fn<() => void>();
+    const { rerender } = renderHook(({ page, refresh }) => useThumbnailArrivals(page, refresh), {
+      initialProps: { page: [card(1), card(2)], refresh: previous },
+    });
+    await opened();
+
+    deliver({ type: "derivative", model_id: 2, kind: "previews", state: "ready" });
+    rerender({ page: [card(2), card(3)], refresh: current });
+
+    await waitFor(() => expect(current).toHaveBeenCalledTimes(1));
+    expect(previous).not.toHaveBeenCalled();
+  });
+
+  it.each(["replacement", "empty page", "unmount"])(
+    "discards a pending arrival on %s",
+    async (change) => {
+      const refresh = vi.fn<() => void>();
+      const { rerender, unmount } = renderHook((page) => useThumbnailArrivals(page, refresh), {
+        initialProps: [card(1)],
+      });
+      await opened();
+      socket.send.mockClear();
+
+      deliver({ type: "derivative", model_id: 1, kind: "thumbnail", state: "ready" });
+      if (change === "unmount") unmount();
+      else rerender(change === "replacement" ? [card(2)] : []);
+
+      await settled();
+      expect(refresh).not.toHaveBeenCalled();
+      expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ unsubscribe: "model:1" }));
+    },
+  );
 });

@@ -1,11 +1,13 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
-import { useRef, useState } from "react";
+import { memo, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getJson, sendJson } from "@/lib/api/request";
-import { currentLocale, uiText } from "@/lib/locale";
+import { onAuthChange } from "@/lib/auth-store";
+import { useUiLocale } from "@/lib/i18n";
+import { uiText } from "@/lib/locale";
 import { getSessionVersion } from "@/lib/session-transport";
 
 interface ConsoleEntry {
@@ -14,7 +16,7 @@ interface ConsoleEntry {
   message: string;
 }
 
-export function PrinterConsole({
+export const PrinterConsole = memo(function PrinterConsole({
   printerId,
   live,
   busy,
@@ -24,7 +26,9 @@ export function PrinterConsole({
   busy: boolean;
 }) {
   const base = `/api/v1/printers/${printerId}`;
-  const scope = ["printer-console", getSessionVersion(), printerId];
+  const locale = useUiLocale();
+  const session = useSyncExternalStore(onAuthChange, getSessionVersion, getSessionVersion);
+  const scope = ["printer-console", session, printerId];
   const input = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState("");
   const history = useQuery({
@@ -119,7 +123,7 @@ export function PrinterConsole({
               .map((entry, index) => (
                 <li key={`${entry.time}-${index}`} className="flex items-baseline gap-2 py-1">
                   <time className="shrink-0 text-muted-foreground">
-                    {new Date(entry.time * 1000).toLocaleTimeString(currentLocale())}
+                    {new Date(entry.time * 1000).toLocaleTimeString(locale)}
                   </time>
                   {entry.type === "command" ? (
                     <button
@@ -183,4 +187,4 @@ export function PrinterConsole({
       </section>
     </>
   );
-}
+});

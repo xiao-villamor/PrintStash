@@ -6,17 +6,14 @@ import pytest
 from sqlmodel import select
 
 from app.db.models import File, Model
-from app.modules.storage import migration_journal, vault_migration
 from app.modules.storage.storage_backend.runtime import get_backend
-from app.runtime.maintenance import end_restore_maintenance
+from app.runtime.maintenance import end_restore_maintenance, inspect_migration_recovery
 from tests.e2e._jobs import completed_job, create_backup, settle
 
 
 @pytest.fixture
 def migration_runtime():
     yield
-    for run_id in list(vault_migration._retentions):
-        vault_migration._release(run_id)
     end_restore_maintenance()
 
 
@@ -86,7 +83,7 @@ class TestRestartMidCopy:
         assert paused.status_code == 200, paused.text
         # The restarted process: a new engine, held behind the journal.
         catalog_module.bind(None, None)
-        assert migration_journal.inspect_before_writes()
+        assert inspect_migration_recovery()
         work_bootstrap.hold(engine=InlineJobEngine(work_catalog), catalog=work_catalog)
 
         recovered = await api.post(base + "/recover", headers=headers)
@@ -198,7 +195,7 @@ class TestVaultMigrationWorkflow:
         await ingest(api, headers, "delta", payload + b"\n; migration delta\n")
         # Invoke the same durable journal admission used on process startup, then
         # use HTTP recovery to prove the source epoch before explicit resume.
-        assert migration_journal.inspect_before_writes()
+        assert inspect_migration_recovery()
         blocked = await api.post("/api/v1/backups", headers=headers)
         assert blocked.status_code == 503
         assert blocked.headers["retry-after"] == "5"

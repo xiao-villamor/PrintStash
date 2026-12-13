@@ -10,7 +10,8 @@ import { ChevronDown, ExternalLink } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { getSessionVersion } from "@/lib/session-transport";
 import { downloadAuthenticatedFile } from "@/lib/api/request";
-import { slicerLink, type ProjectSlicer } from "@/lib/project-conversion";
+import { slicerLink, type ConversionReview, type ProjectSlicer } from "@/lib/project-conversion";
+import { ConversionReviewDialog } from "@/components/conversion-review-dialog";
 import { toast } from "@/lib/toast";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 
@@ -78,6 +79,12 @@ export function SlicerOpenButton({
 }) {
   useUiLocale();
   const [open, setOpen] = useState(false);
+  const [review, setReview] = useState<{
+    fileId: number;
+    slicer: Slicer;
+    conversion: ConversionReview;
+    session: ReturnType<typeof getSessionVersion>;
+  } | null>(null);
   const { user } = useAuth();
   const preferenceKey = user ? `printstash.slicer.${window.location.origin}.${user.id}` : null;
   const [preference, setPreference] = useState<{ key: string | null; scheme: string } | null>(null);
@@ -110,7 +117,8 @@ export function SlicerOpenButton({
     }
   }
 
-  async function openInSlicer({ scheme, project, name }: Slicer) {
+  async function openInSlicer(slicer: Slicer, acknowledgedReport?: string) {
+    const { scheme, project, name } = slicer;
     setOpen(false);
     const session = getSessionVersion();
     const notice = `slicer-conversion:${fileId}`;
@@ -122,6 +130,7 @@ export function SlicerOpenButton({
       // detect the format) with a file-scoped token embedded. Naming the
       // slicer lets it convert a project the other slicer saved first.
       outcome = await slicerLink(fileId, project, {
+        acknowledgedReport,
         onPreparing: () =>
           toast.progress(uiText("Preparing this project for {value1}…", { value1: name }), notice),
       });
@@ -137,6 +146,10 @@ export function SlicerOpenButton({
     if (getSessionVersion() !== session) return;
     if (!outcome.ready) {
       toast.error(outcome.message);
+      return;
+    }
+    if ("review" in outcome) {
+      setReview({ fileId, slicer, conversion: outcome.review, session });
       return;
     }
     if (preferenceKey) localStorage.setItem(preferenceKey, scheme);
@@ -156,73 +169,90 @@ export function SlicerOpenButton({
   }
 
   return (
-    <DropdownMenu
-      open={open}
-      onOpenChange={setOpen}
-      portal
-      align="end"
-      role="menu"
-      aria-label={uiText("Open in slicer")}
-      trigger={
-        primary || outline ? (
-          <Button
-            type="button"
-            variant={outline ? "outline" : "default"}
-            size={outline && size === "sm" ? "sm" : undefined}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            onClick={() => setOpen((value) => !value)}
-          >
-            {uiText("Open in slicer")}
-            <ChevronDown className={chevronSize} aria-hidden />
-          </Button>
-        ) : (
+    <>
+      {review?.fileId === fileId && (
+        <ConversionReviewDialog
+          key={review.conversion.digest}
+          review={review.conversion}
+          actionLabel={uiText("Open in {value1}", { value1: review.slicer.name })}
+          onClose={() => setReview(null)}
+          onConfirm={() => {
+            setReview(null);
+            if (getSessionVersion() === review.session)
+              void openInSlicer(review.slicer, review.conversion.digest);
+          }}
+        />
+      )}
+      <DropdownMenu
+        open={open}
+        onOpenChange={setOpen}
+        portal
+        align="end"
+        role="menu"
+        aria-label={uiText("Open in slicer")}
+        trigger={
+          primary || outline ? (
+            <Button
+              type="button"
+              variant={outline ? "outline" : "default"}
+              size={outline && size === "sm" ? "sm" : undefined}
+              aria-haspopup="menu"
+              aria-expanded={open}
+              onClick={() => setOpen((value) => !value)}
+            >
+              {uiText("Open in slicer")}
+              <ChevronDown className={chevronSize} aria-hidden />
+            </Button>
+          ) : (
+            <button
+              type="button"
+              data-menu-trigger
+              onClick={() => setOpen((o) => !o)}
+              title={uiText("Open in slicer")}
+              aria-label={uiText("Open in slicer")}
+              aria-haspopup="menu"
+              aria-expanded={open}
+              className="inline-flex items-center gap-0.5 text-on-surface-variant hover:text-primary p-2 rounded hover:bg-surface-container-high transition-colors"
+            >
+              <ExternalLink className={iconSize} />
+              {showLabel && <span className="px-1 text-xs">{uiText("Open in slicer")}</span>}
+              <ChevronDown className={chevronSize} />
+            </button>
+          )
+        }
+        contentClassName="w-48 border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      >
+        <p className="px-3 py-2 text-xs text-muted-foreground">
+          {slicers.length === 0
+            ? uiText("No supported slicer handoff for this format. Download the original file.")
+            : uiText(
+                "Opening requires a registered slicer protocol and an address and certificate the slicer accepts.",
+              )}
+          {fileType === "3mf" && ` ${uiText("Opens the whole project, including all plates.")}`}
+        </p>
+        {slicers.map((slicer) => (
           <button
+            key={slicer.scheme}
             type="button"
-            data-menu-trigger
-            onClick={() => setOpen((o) => !o)}
-            title={uiText("Open in slicer")}
-            aria-label={uiText("Open in slicer")}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            className="inline-flex items-center gap-0.5 text-on-surface-variant hover:text-primary p-2 rounded hover:bg-surface-container-high transition-colors"
+            role="menuitem"
+            onClick={() => void openInSlicer(slicer)}
+            className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:bg-popover-hover outline-none transition-colors"
           >
-            <ExternalLink className={iconSize} />
-            {showLabel && <span className="px-1 text-xs">{uiText("Open in slicer")}</span>}
-            <ChevronDown className={chevronSize} />
-          </button>
-        )
-      }
-      contentClassName="w-48 border border-border bg-popover p-1 text-popover-foreground shadow-lg"
-    >
-      <p className="px-3 py-2 text-xs text-muted-foreground">
-        {slicers.length === 0
-          ? uiText("No supported slicer handoff for this format. Download the original file.")
-          : uiText(
-              "Opening requires a registered slicer protocol and an address and certificate the slicer accepts.",
+            {slicer.name}
+            {slicer.scheme === preferred && (
+              <span className="sr-only">{uiText(" (preferred)")}</span>
             )}
-        {fileType === "3mf" && ` ${uiText("Opens the whole project, including all plates.")}`}
-      </p>
-      {slicers.map((slicer) => (
+          </button>
+        ))}
         <button
-          key={slicer.scheme}
           type="button"
           role="menuitem"
-          onClick={() => void openInSlicer(slicer)}
+          onClick={() => void download()}
           className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:bg-popover-hover outline-none transition-colors"
         >
-          {slicer.name}
-          {slicer.scheme === preferred && <span className="sr-only">{uiText(" (preferred)")}</span>}
+          {uiText("Download original file")}
         </button>
-      ))}
-      <button
-        type="button"
-        role="menuitem"
-        onClick={() => void download()}
-        className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:bg-popover-hover outline-none transition-colors"
-      >
-        {uiText("Download original file")}
-      </button>
-    </DropdownMenu>
+      </DropdownMenu>
+    </>
   );
 }

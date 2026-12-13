@@ -1,3 +1,4 @@
+import { feedHoldLabel } from "./project-feed-picker";
 import { useEffect, useRef, useState } from "react";
 import {
   Background,
@@ -300,10 +301,12 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
       kind: "rule",
       label: uiText("Routing rule"),
       title: strategyLabel(job.routing_strategy),
-      detail: job.blocked_reason
-        ? knownUiText(job.blocked_reason)
-        : job.target_group || uiText("All groups"),
-      held: !!job.blocked_reason,
+      detail: job.hold_reason
+        ? feedHoldLabel(job.hold_reason)
+        : job.blocked_reason
+          ? knownUiText(job.blocked_reason)
+          : job.target_group || uiText("All groups"),
+      held: !!(job.hold_reason || job.blocked_reason),
     });
     edge(id, rule, false, chosen);
     if (rows.some((r) => r.printer_id === job.printer_id)) edge(rule, target, false, chosen);
@@ -478,10 +481,14 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
                 <dd>{selectedMachine?.name ?? uiText("Unassigned")}</dd>
                 <dt>{uiText("Priority")}</dt>
                 <dd>{knownUiText(selectedJob.priority ?? "normal")}</dd>
-                {selectedJob.blocked_reason && (
+                {(selectedJob.hold_reason || selectedJob.blocked_reason) && (
                   <>
                     <dt>{uiText("Status")}</dt>
-                    <dd>{knownUiText(selectedJob.blocked_reason)}</dd>
+                    <dd>
+                      {selectedJob.hold_reason
+                        ? feedHoldLabel(selectedJob.hold_reason)
+                        : knownUiText(selectedJob.blocked_reason ?? "")}
+                    </dd>
                   </>
                 )}
               </dl>

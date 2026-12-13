@@ -20,6 +20,29 @@ from printstash_core.mesh.similarity.components import (
 
 
 class TestSplitComponents:
+    def test_returns_one_compact_piece_after_cleanup(self):
+        vertices = np.array(
+            [
+                [12.0, 22, 30],
+                [10, 20, 30],
+                [12, 20, 30],
+                [10, 22, 30],
+                [12, 22, 30],
+                [90, 90, 90],
+                [9, 9, 9],
+            ]
+        )
+        # The final face collapses when its two coincident corners weld.
+        faces = np.array([[4, 3, 1], [2, 0, 1], [6, 4, 0]])
+
+        (piece,) = split_components(vertices, faces, max_components=1)
+
+        assert piece.resource_id == "1"
+        np.testing.assert_array_equal(piece.vertices, vertices[[1, 3, 2, 0]])
+        np.testing.assert_array_equal(piece.faces, [[0, 2, 3], [0, 3, 1]])
+        assert not np.shares_memory(piece.vertices, vertices)
+        assert not np.shares_memory(piece.faces, faces)
+
     def test_splits_six_copies_without_changing_source(self, tetra):
         vertices, faces = tetra
         points = np.vstack([vertices + [i * 50, 0, 0] for i in range(6)])

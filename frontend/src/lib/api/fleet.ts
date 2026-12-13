@@ -1,3 +1,4 @@
+import type { WorkshopFleet } from "@/types/fleet-overview";
 import {
   getJson,
   requestApi,
@@ -20,6 +21,10 @@ import type {
   PrintJobSpoolsRead,
 } from "@/types";
 
+export function getFleetOverview(options: GetJsonOptions): Promise<WorkshopFleet> {
+  return getJson<WorkshopFleet>("/api/v1/fleet/overview", options);
+}
+
 export function getFleetSummary(options: GetJsonOptions = {}): Promise<FleetSummary> {
   return getJson<FleetSummary>("/api/v1/fleet/summary", options);
 }
@@ -34,6 +39,13 @@ export function listFleetQueue(
     history_offset: String(historyOffset),
   });
   return getJson<PrintJobRead[]>(`/api/v1/fleet/queue?${params}`, options);
+}
+
+export function getFocusedFleetJob(
+  jobId: number,
+  options: GetJsonOptions,
+): Promise<PrintJobRead[]> {
+  return getJson<PrintJobRead[]>(`/api/v1/fleet/queue?focus_job_id=${jobId}`, options);
 }
 
 /** The planned and printer-reported spools of one attempt, to repeat it from. */
@@ -51,10 +63,12 @@ export function enqueueFleetJob(payload: QueueJobCreate): Promise<PrintJobRead> 
 export function checkFleetCompatibility(
   fileId: number,
   printerIds: number[],
+  plateIndex?: number,
 ): Promise<CompatibilityRead> {
   return sendJson<CompatibilityRead>("/api/v1/fleet/compatibility", "POST", {
     file_id: fileId,
     printer_ids: printerIds,
+    plate_index: plateIndex,
   });
 }
 
@@ -86,6 +100,15 @@ export function resolveFleetJob(
   resolution: "cancelled" | "failed",
 ): Promise<PrintJobRead> {
   return sendJson<PrintJobRead>(`/api/v1/fleet/queue/${id}/resolve`, "POST", { resolution });
+}
+
+export function resolveDispatchOutcome(
+  id: number,
+  resolution: "printed" | "did_not_print",
+): Promise<PrintJobRead> {
+  return sendJson<PrintJobRead>(`/api/v1/fleet/queue/${id}/resolve-dispatch`, "POST", {
+    resolution,
+  });
 }
 
 export function updatePrinterRouting(id: number, payload: PrinterRoutingUpdate) {

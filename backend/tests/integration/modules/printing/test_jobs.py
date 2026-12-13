@@ -27,6 +27,8 @@ from app.db.models import (
     JobState,
     PrintJobState,
     ReconcileCursor,
+    SpoolReservationPlan,
+    StockReason,
     WorkPriority,
 )
 from app.modules.printing import jobs as dispatch_jobs
@@ -49,6 +51,17 @@ def artifact(db_session: Session):
 
 class TestDispatchSource:
     def test_an_empty_queue_needs_no_dispatcher(self, db_session: Session) -> None:
+        assert _pending(db_session) == []
+
+    def test_stock_held_work_needs_no_dispatcher(self, db_session: Session, artifact):
+        job = build_print_job(db_session, artifact, spool_selection_target="fixture")
+        db_session.add(
+            SpoolReservationPlan(
+                job_id=job.id, identities={}, hold_reason=StockReason.REVIEW_REQUIRED
+            )
+        )
+        db_session.flush()
+
         assert _pending(db_session) == []
 
     def test_queued_work_needs_one_dispatcher(
@@ -198,7 +211,7 @@ class TestDispatchJob:
         build_print_job(db_session, artifact)
         routed = [11]
 
-        async def dispatch_one(_builder) -> int | None:
+        async def dispatch_one(_builder, *, deadline=None) -> int | None:
             if not routed:
                 return None
             job_id = routed.pop()
@@ -233,7 +246,7 @@ class TestDispatchJob:
         # stops the completion nudge from resubmitting the pass forever.
         build_print_job(db_session, artifact)
 
-        async def nothing_eligible(_builder) -> int | None:
+        async def nothing_eligible(_builder, *, deadline=None) -> int | None:
             return None
 
         monkeypatch.setattr(printer_jobs, "dispatch_next", nothing_eligible)

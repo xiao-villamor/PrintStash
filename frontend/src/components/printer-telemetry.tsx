@@ -11,16 +11,7 @@ import { formatDuration, formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import type { PrinterSnapshot } from "@/types";
 
-export function PrinterProgress({ value }: { value: number }) {
-  return (
-    <div aria-hidden="true" className="h-1.5 overflow-hidden bg-muted">
-      <div
-        className="h-full origin-left bg-chart-blue transition-transform duration-fast ease-out motion-reduce:transition-none"
-        style={{ transform: `scaleX(${Math.max(0, Math.min(100, value)) / 100})` }}
-      />
-    </div>
-  );
-}
+import { PrinterProgress } from "@/components/printer-progress";
 
 const degrees = (value: number) => `${formatNumber(value, { maximumFractionDigits: 1 })} °C`;
 

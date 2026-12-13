@@ -26,6 +26,7 @@ from sqlmodel import Session
 from app.db.models import (
     CompatibilityPolicy,
     File,
+    MaterialSource,
     Printer,
     PrinterProvider,
     PrinterStatus,
@@ -38,7 +39,13 @@ from app.schemas.materials import (
     MaterialSlotWrite,
     MaterialToolWrite,
 )
-from tests.factories import build_material_requirement, build_printer, printer_config
+from tests.factories import (
+    build_material_requirement,
+    build_material_slot,
+    build_printer,
+    build_printer_tool,
+    printer_config,
+)
 from tests.integration.modules.printing.fleet.conftest import (
     drain,
     load_manual_state,
@@ -384,6 +391,26 @@ class TestCompatibilityRank:
                 ],
             ),
             operator,
+        )
+
+    @pytest.mark.parametrize("material", ["PLA", "ABS"])
+    def test_ranks_moonraker_reference_as_unproven(
+        self, db_session: Session, printer: Printer, pla_artifact: File, material: str
+    ) -> None:
+        build_printer_tool(db_session, printer)
+        build_material_slot(
+            db_session,
+            printer,
+            source=MaterialSource.MOONRAKER_SPOOLMAN,
+            material_type=material,
+            spool_id=7,
+        )
+
+        assert (
+            fleet._compatibility_rank(
+                printer, int(pla_artifact.id), snapshot_for(db_session, pla_artifact)
+            )
+            == 1
         )
 
     def test_ranks_a_multi_material_job_on_a_shared_tool_as_compatible(

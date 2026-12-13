@@ -114,6 +114,7 @@ from app.modules.library.model_views import browse as models_browse
 from app.modules.library.trash import (
     PurgeConflictError,
     SourceFileLifecycleError,
+    StockPurgeConflictError,
     StorageRiskConfirmationRequired,
     hard_delete_expired_models,
     hard_delete_model,
@@ -126,7 +127,12 @@ from app.modules.library.trash import (
 )
 from app.modules.media.preview_contracts import PreviewSize, ViewId
 from app.modules.media.source_cover_processing import MAX_SOURCE_COVER_BYTES
-from app.modules.printing import job_import, print_results, print_spools
+from app.modules.printing import (
+    job_import,
+    print_results,
+    print_spools,
+    production_attempts,
+)
 from app.modules.printing.failure_categories import set_failure_category
 from app.modules.printing.printer_jobs import reproducibility_payload
 from app.modules.printing.printer_provider import get_provider_client
@@ -946,6 +952,9 @@ def purge_expired_trash(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=exc.detail
         ) from exc
+    except StockPurgeConflictError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except UnsafeStorageDeleteError as exc:
         session.rollback()
         raise HTTPException(
@@ -1593,6 +1602,7 @@ def create_manual_print_job(
         )
         set_failure_category(session, job.id, category)
         session.flush()
+    production_attempts.record(session, job, observed=True)
     receipt = revision_receipt(session, job.id)
     session.commit()
     if receipt is not None:
@@ -2051,6 +2061,9 @@ def purge_model(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=exc.detail
         ) from exc
+    except StockPurgeConflictError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except UnsafeStorageDeleteError as exc:
         session.rollback()
         raise HTTPException(

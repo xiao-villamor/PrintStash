@@ -1,18 +1,29 @@
 from __future__ import annotations
 
 from datetime import datetime
+from enum import StrEnum
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.db.models import CompatibilityPolicy, JobPriority, RoutingStrategy
-from app.schemas.print_spools import SpoolPlanRequest
+from app.db.models import (
+    CompatibilityPolicy,
+    JobPriority,
+    PrinterStatus,
+    PrintJobState,
+    RoutingStrategy,
+)
+from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN as UNKNOWN_DISPATCH_CODE
+from app.schemas.feed_assignments import FeedSelection
+from app.schemas.materials import CompatibilityConfirmation
+from app.schemas.print_spools import SpoolPlanRequest, SpoolSelectionTarget
 from app.schemas.printers import PrintJobRead
 
 
 class QueueJobCreate(SpoolPlanRequest):
     model_config = ConfigDict(extra="forbid")
 
+    feed_assignment: list[FeedSelection] = Field(default_factory=list, max_length=256)
     file_id: int = Field(gt=0)
     plate_index: int | None = Field(default=None, ge=0)
     strategy: RoutingStrategy = RoutingStrategy.MANUAL
@@ -20,6 +31,7 @@ class QueueJobCreate(SpoolPlanRequest):
     priority: JobPriority = JobPriority.NORMAL
     target_group: Optional[str] = Field(default=None, max_length=128)
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE
+    compatibility_confirmation: CompatibilityConfirmation | None = None
 
     @model_validator(mode="after")
     def manual_requires_printer(self) -> "QueueJobCreate":
@@ -31,6 +43,7 @@ class QueueJobCreate(SpoolPlanRequest):
 class QueueJobUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    feed_assignment: list[FeedSelection] | None = Field(default=None, max_length=256)
     strategy: Optional[RoutingStrategy] = None
     printer_id: Optional[int] = Field(default=None, gt=0)
     queue_position: Optional[int] = Field(default=None, ge=1)
@@ -38,12 +51,17 @@ class QueueJobUpdate(BaseModel):
     priority: Optional[JobPriority] = None
     target_group: Optional[str] = Field(default=None, max_length=128)
     compatibility_policy: Optional[CompatibilityPolicy] = None
+    compatibility_confirmation: CompatibilityConfirmation | None = None
 
 
 class ActiveJobResolution(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     resolution: Literal["cancelled", "failed"]
+
+
+class DispatchOutcomeResolution(BaseModel):
+    resolution: Literal["printed", "did_not_print"]
 
 
 class BatchRouting(BaseModel):
@@ -54,9 +72,11 @@ class BatchRouting(BaseModel):
     target_group: Optional[str] = Field(default=None, max_length=128)
     priority: JobPriority = JobPriority.NORMAL
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE
+    compatibility_confirmation: CompatibilityConfirmation | None = None
     spool_id: Optional[int] = None
     spool_name: Optional[str] = Field(default=None, max_length=256)
     spool_filament_id: Optional[int] = None
+    spool_selection_target: SpoolSelectionTarget | None = None
 
     @model_validator(mode="after")
     def validate_target(self) -> "BatchRouting":
@@ -68,6 +88,7 @@ class BatchRouting(BaseModel):
 
 
 class BatchCreate(BatchRouting):
+    feed_assignment: list[FeedSelection] = Field(default_factory=list, max_length=256)
     file_id: int = Field(gt=0)
     plate_index: int | None = Field(default=None, ge=0)
     quantity: int = Field(gt=0)
@@ -219,3 +240,51 @@ class FleetSummary(BaseModel):
     maintenance_printers: int
     attention_jobs: int
     printers: list[FleetPrinterBoardRead] = Field(default_factory=list)
+
+
+class FleetAttentionKind(StrEnum):
+    DISPATCH_OUTCOME_UNKNOWN = UNKNOWN_DISPATCH_CODE
+    PAUSED = "paused"
+    ERROR = "error"
+    PENDING_RELEASE = "pending_release"
+    BLOCKED = "blocked"
+
+
+class FleetOverviewPrinter(BaseModel):
+    id: int
+    name: str
+
+
+class FleetOverviewModel(BaseModel):
+    id: int
+    name: str
+    thumbnail_url: str | None
+
+
+class FleetOverviewJob(BaseModel):
+    id: int
+    state: PrintJobState
+    model: FleetOverviewModel | None
+
+
+class FleetAttentionRead(BaseModel):
+    kind: FleetAttentionKind
+    updated_at: datetime
+    printer: FleetOverviewPrinter | None
+    job: FleetOverviewJob | None
+
+
+class FleetRunningRead(BaseModel):
+    printer: FleetOverviewPrinter
+    status: PrinterStatus
+    progress: float | None = Field(ge=0, le=1)
+    observed_at: datetime | None
+    estimated_finish_at: datetime | None
+    current_job: FleetOverviewJob | None
+    next_job: FleetOverviewJob | None
+
+
+class FleetOverviewRead(BaseModel):
+    has_printers: bool
+    attention: list[FleetAttentionRead]
+    running: list[FleetRunningRead]

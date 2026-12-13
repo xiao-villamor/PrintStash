@@ -1,0 +1,160 @@
+"""A migrated verified direct send retains stock until dispatch is resolved."""
+
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlmodel import Session, create_engine, select
+
+from alembic import command
+from app.core.time import utcnow
+from app.db.migrate import _alembic_config, run_migrations
+from app.db.models import (
+    DispatchResolution,
+    File,
+    PrintDispatchResolution,
+    PrinterDispatchLease,
+    PrintJob,
+    PrintJobState,
+    SpoolReservationAttempt,
+    StockAttemptState,
+    StockReason,
+    User,
+)
+from app.db.session import (
+    SQLiteSessionFactory,
+    get_session_factory,
+    override_session_factory,
+)
+from app.db.url import normalize_database_url
+from app.modules.printing import (
+    dispatch_leases,
+    fleet,
+    print_spools,
+    spool_reservations,
+    spoolman,
+    spoolman_editing,
+)
+from tests.containers import fresh_postgres_database
+from tests.factories import (
+    a_gcode_artifact,
+    build_print_job,
+    build_printer,
+    build_system_config,
+    build_user,
+)
+from tests.factories.stock_reservations import build_plain_demand
+
+
+class TestSettleUnknown:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "dialect", ["sqlite", pytest.param("postgres", marks=pytest.mark.postgres)]
+    )
+    async def test_upgraded_direct_resolution_frees_the_same_spool(
+        self, dialect: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        url = (
+            fresh_postgres_database("upgrade_direct_resolution")
+            if dialect == "postgres"
+            else f"sqlite:///{tmp_path / 'direct.sqlite'}"
+        )
+        config = _alembic_config(url)
+        previous_factory = get_session_factory()
+        if dialect == "postgres":
+            run_migrations(url)
+            command.downgrade(config, "d894076ee590")
+        else:
+            command.upgrade(config, "d894076ee590")
+        engine = create_engine(normalize_database_url(url))
+        monkeypatch.setattr(
+            spoolman.SpoolmanClient,
+            "list_spools",
+            AsyncMock(
+                return_value=[
+                    {
+                        "id": 7,
+                        "filament": {"id": 42, "material": "PLA"},
+                        "remaining_weight": 100,
+                    }
+                ]
+            ),
+        )
+        try:
+            with Session(engine) as session:
+                user = build_user(session, superuser=True)
+                system = build_system_config(
+                    session,
+                    spoolman_enabled=True,
+                    spoolman_base_url="http://stock.test",
+                )
+                artifact = a_gcode_artifact(session, "Legacy direct send")
+                printer = build_printer(session)
+                job = build_print_job(
+                    session,
+                    artifact,
+                    printer=printer,
+                    source="vault",
+                    state=PrintJobState.FAILED,
+                    error=dispatch_leases.OUTCOME_UNKNOWN,
+                    finished_at=utcnow(),
+                    requested_by=None,
+                    dispatch_claimed_at=None,
+                )
+                assert user.id and job.id and printer.id and artifact.id
+                actor = spool_reservations.StockActor(user.id, user.auth_version)
+                job_id, printer_id, file_id = job.id, printer.id, artifact.id
+                edit, _ = spoolman_editing.read(session)
+                target = spoolman_editing.inventory_target(edit, system)
+                assert target is not None
+                plan = print_spools.plan_from_legacy(7, "Black PLA", 42)
+                print_spools.stage_plan(
+                    session,
+                    job,
+                    plan,
+                    selection_target=print_spools.VerifiedSpoolTarget(target),
+                )
+                assert dispatch_leases.acquire(session, printer_id, job_id)
+                session.commit()
+
+            command.upgrade(config, "head")
+            override_session_factory(SQLiteSessionFactory(engine))
+            candidate = spool_reservations.StockCandidate(file_id, None, plan, target)
+            with Session(engine) as session:
+                build_plain_demand(session, session.get_one(File, file_id), 60)
+                retained = session.exec(select(SpoolReservationAttempt)).one()
+                assert retained.job_id == job_id
+                assert retained.state is StockAttemptState.COMMAND_PENDING
+                assert retained.demands_g == {"7": None}
+
+            observation = await spool_reservations.observe(actor, target)
+            with Session(engine) as session:
+                before = spool_reservations.evaluate(
+                    session, actor, candidate, observation, direct=True
+                )
+                assert before.reason is StockReason.ACCOUNTING_PENDING
+                job = session.get_one(PrintJob, job_id)
+                assert job.requested_by is None
+                assert job.dispatch_claimed_at is None
+                fleet.resolve_dispatch(
+                    session,
+                    job,
+                    DispatchResolution.DID_NOT_PRINT,
+                    session.get_one(User, actor.user_id),
+                )
+
+            fresh = await spool_reservations.observe(actor, target)
+            with Session(engine) as session:
+                assert session.get(PrinterDispatchLease, printer_id) is None
+                resolution = session.exec(select(PrintDispatchResolution)).one()
+                assert resolution.resolution is DispatchResolution.DID_NOT_PRINT
+                after = spool_reservations.evaluate(
+                    session, actor, candidate, fresh, direct=True
+                )
+                assert after.granted, after
+                assert after.required_g == {7: Decimal("60")}
+                assert session.exec(select(SpoolReservationAttempt)).all() == []
+        finally:
+            override_session_factory(previous_factory)
+            engine.dispose()

@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
-from typing import BinaryIO, Protocol
+from typing import IO
 
 from app.core.logging import get_logger
 from app.modules.media import worker_template
@@ -41,21 +41,7 @@ _RETRY_SECONDS = 60.0
 _CEILING_FACTOR = 1.5
 
 
-class Worker(Protocol):
-    """The part of ``subprocess.Popen`` the supervisor uses."""
-
-    pid: int
-    stdout: BinaryIO | None
-    returncode: int | None
-
-    def poll(self) -> int | None: ...
-
-    def wait(self) -> int: ...
-
-    def kill(self) -> None: ...
-
-
-def _readable(stream: BinaryIO | socket.socket, timeout: float) -> bool:
+def _readable(stream: IO[bytes] | socket.socket, timeout: float) -> bool:
     # select() has a fixed fd-set ceiling even when RLIMIT_NOFILE is higher.
     with selectors.DefaultSelector() as selector:
         selector.register(stream, selectors.EVENT_READ)
@@ -70,9 +56,9 @@ class ForkedWorker:
     without one means the template died, and its workers with it.
     """
 
-    def __init__(self, pid: int, output: BinaryIO, connection: socket.socket) -> None:
+    def __init__(self, pid: int, output: IO[bytes], connection: socket.socket) -> None:
         self.pid = pid
-        self.stdout: BinaryIO | None = output
+        self.stdout: IO[bytes] | None = output
         self.returncode: int | None = None
         self._connection = connection
         self._received = b""
@@ -108,6 +94,9 @@ class ForkedWorker:
                 os.kill(self.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+type Worker = subprocess.Popen[bytes] | ForkedWorker
 
 
 # What decides which code an interpreter imports. A fork runs the template's

@@ -1,3 +1,10 @@
+export interface WorkshopImport {
+  id: number;
+  display_title: string | null;
+  state: Extract<InboxItemState, "review" | "failed">;
+  updated_at: string;
+}
+
 export type InboxItemState =
   | "captured"
   | "resolving"

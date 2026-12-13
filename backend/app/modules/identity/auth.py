@@ -11,7 +11,8 @@ from pwdlib import PasswordHash
 from pwdlib.exceptions import PwdlibError
 from pwdlib.hashers.argon2 import Argon2Hasher
 from pwdlib.hashers.bcrypt import BcryptHasher
-from sqlmodel import Session, delete, select, update
+from sqlalchemy.orm.attributes import set_committed_value
+from sqlmodel import Session, col, delete, select, update
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -20,7 +21,6 @@ from app.db.models import ApiKey, ApiKeyAccess, RefreshToken, User
 from app.db.session import get_session_factory
 
 logger = get_logger(__name__)
-ACCESS_BLOCKLIST: set[str] = set()
 _PASSWORD_HASH = PasswordHash((Argon2Hasher(), BcryptHasher()))
 _BCRYPT_HASHER = BcryptHasher()
 
@@ -87,16 +87,15 @@ def verify_access_token(token: str) -> Optional[dict]:
         payload = jwt.decode(
             token, settings.jwt_secret, algorithms=[settings.jwt_algorithm]
         )
-        token_id = payload.get("jti")
-        if isinstance(token_id, str) and token_id in ACCESS_BLOCKLIST:
-            return None
         return payload
     except InvalidTokenError as exc:
         logger.debug("jwt verification failed: %s", exc)
         return None
 
 
-def create_file_download_token(file_id: int) -> str:
+def create_file_download_token(
+    file_id: int, *, report_digest: str | None = None
+) -> str:
     """Mint a short-lived, file-scoped token for "Open in slicer" downloads.
 
     An external slicer process opens the download URL with no Authorization
@@ -108,29 +107,25 @@ def create_file_download_token(file_id: int) -> str:
     )
     payload = {
         "scope": "file_download",
+        "report_digest": report_digest,
         "file_id": int(file_id),
         "exp": expire,
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def verify_file_download_token(token: str, file_id: int) -> bool:
+def verify_file_download_token(
+    token: str, file_id: int, *, report_digest: str | None = None
+) -> bool:
     """True iff *token* is a valid, unexpired download token for *file_id*."""
     payload = verify_access_token(token)
     if not payload:
         return False
     if payload.get("scope") != "file_download":
         return False
-    return payload.get("file_id") == int(file_id)
-
-
-def revoke_access_token(token: str) -> None:
-    payload = verify_access_token(token)
-    if not payload:
-        return
-    token_id = payload.get("jti")
-    if isinstance(token_id, str):
-        ACCESS_BLOCKLIST.add(token_id)
+    return payload.get("file_id") == int(file_id) and (
+        report_digest is None or payload.get("report_digest") == report_digest
+    )
 
 
 def create_refresh_token(
@@ -219,8 +214,16 @@ def invalidate_user_sessions(session: Session, user: User) -> None:
     if user.id is None:
         raise ValueError("cannot invalidate sessions for an unpersisted user")
     now = utcnow()
-    user.auth_version += 1
-    session.add(user)
+    # The request may have authenticated before another login or logout
+    # committed. Increment the stored version, never a stale Python value.
+    version = session.execute(
+        update(User)
+        .where(col(User.id) == user.id)
+        .values(auth_version=col(User.auth_version) + 1)
+        .returning(col(User.auth_version))
+        .execution_options(synchronize_session=False)
+    ).scalar_one()
+    set_committed_value(user, "auth_version", version)
     session.exec(
         update(RefreshToken)
         .where(

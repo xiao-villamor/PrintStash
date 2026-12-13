@@ -17,7 +17,7 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -51,24 +51,13 @@ function renderCard(
   options: RenderAppOptions & {
     status?: SpoolmanStatus;
     canEdit?: boolean;
-    /** Off to make the card read the inventory instead of starting with one. */
-    seedSpools?: boolean;
   } = {},
 ) {
-  const {
-    status = aStatus(),
-    canEdit = true,
-    seed = [],
-    routes = {},
-    seedSpools = true,
-    ...rest
-  } = options;
-  const spoolSeed: [readonly unknown[], unknown][] = seedSpools ? [[queryKeys.spools, []]] : [];
+  const { status = aStatus(), canEdit = true, seed = [], routes = {}, ...rest } = options;
   return renderApp(<SpoolmanConnectCard canEdit={canEdit} />, {
-    seed: [[queryKeys.spoolmanStatus, status], ...spoolSeed, ...seed],
+    seed: [[queryKeys.spoolmanStatus, status], ...seed],
     routes: {
       "GET /api/v1/spoolman": json(status),
-      "GET /api/v1/spoolman/spools": json([]),
       "PUT /api/v1/spoolman": json({ ...status, edit_version: status.edit_version + 1 }),
       "POST /api/v1/spoolman/test": json({ connected: true, version: "0.18.0", error: null }),
       ...routes,
@@ -304,22 +293,13 @@ describe("SpoolmanConnectCard", () => {
     });
   });
   describe("saving the connection", () => {
-    it("revalidates spools after changing the connection", async () => {
-      renderCard({
-        seed: [[queryKeys.spools, []]],
-        routes: {
-          "GET /api/v1/spoolman/spools": json([
-            {
-              id: 7,
-              filament_name: "Replacement PETG",
-              vendor_name: "Test",
-              remaining_weight: 800,
-            },
-          ]),
-        },
-      });
+    it("invalidates previous spool reads after changing the connection", async () => {
+      const { client } = renderCard({ seed: [[queryKeys.spools, []]] });
+      expect(client.getQueryState(queryKeys.spools)?.isInvalidated).toBe(false);
+
       await userEvent.click(screen.getByRole("button", { name: /Save/ }));
-      expect(await screen.findByText(/Replacement PETG/)).toBeVisible();
+
+      await waitFor(() => expect(client.getQueryState(queryKeys.spools)?.isInvalidated).toBe(true));
     });
 
     it("sends the URL the operator typed", async () => {
@@ -465,91 +445,155 @@ describe("SpoolmanConnectCard", () => {
       expect(screen.queryByRole("switch", { name: /Write consumption/ })).toBeNull();
     });
 
-    it("turns write-back on separately", async () => {
-      // It is the only part that changes data in the other system.
+    it("requires confirmation before enabling write-back", async () => {
       const user = userEvent.setup();
-      const { requestsWithMethod } = renderCard();
+      const app = renderCard();
 
       await user.click(await screen.findByRole("switch", { name: /Write consumption/ }));
 
+      expect(screen.getByRole("dialog", { name: "Enable consumption write-back?" })).toBeVisible();
+      expect(app.requestsWithMethod("PUT")).toHaveLength(0);
+    });
+
+    it("saves the confirmed write-back opt-in", async () => {
+      const user = userEvent.setup();
+      let receivedBase: string | null = null;
+      const { requestsWithMethod } = renderCard({
+        routes: {
+          "PUT /api/v1/spoolman": (_url, init) => {
+            receivedBase = new Headers(init?.headers).get("If-Match");
+            return json(aStatus({ edit_version: 2, write_enabled: true }));
+          },
+        },
+      });
+
+      await user.click(await screen.findByRole("switch", { name: /Write consumption/ }));
+      const dialog = screen.getByRole("dialog", { name: "Enable consumption write-back?" });
+      await user.click(within(dialog).getByRole("button", { name: "Enable write-back" }));
+
+      expect(requestsWithMethod("PUT").map(({ body }) => JSON.parse(body))).toEqual([
+        { write_enabled: true },
+      ]);
+      expect(receivedBase).toBe(`"spoolman-settings-e${"a".repeat(32)}-v1"`);
       await waitFor(() =>
-        expect(JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toMatchObject({
-          write_enabled: true,
-        }),
+        expect(screen.getByRole("switch", { name: /Write consumption/ })).toBeChecked(),
       );
+    });
+
+    it("offers no force override for legacy configuration", async () => {
+      renderCard({ status: aStatus({ native_hook_detected: true, write_force: true }) });
+
+      await screen.findByRole("switch", { name: /Write consumption/ });
+      expect(screen.queryByRole("checkbox", { name: /Write back anyway/ })).toBeNull();
+    });
+
+    it("excludes force from reviewed settings", async () => {
+      const user = userEvent.setup();
+      renderCard({
+        status: aStatus({ native_hook_detected: false, write_force: true }),
+        routes: { "PUT /api/v1/spoolman": json({ detail: "edit_conflict" }, 412) },
+      });
+
+      await user.click(screen.getByRole("button", { name: /^Save$/ }));
+      await user.click(await screen.findByRole("button", { name: /Review latest/ }));
+
+      await screen.findByRole("button", { name: "Use latest version" });
+      expect(screen.queryByText(/Write back anyway/)).toBeNull();
+    });
+
+    it("returns focus to the opt-in switch after Escape", async () => {
+      const user = userEvent.setup();
+      const app = renderCard();
+      const enabled = await screen.findByRole("switch", { name: /Write consumption/ });
+      await user.click(enabled);
+      const cancel = within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" });
+      await waitFor(() => expect(cancel).toHaveFocus());
+
+      await user.keyboard("{Escape}");
+
+      await waitFor(() => expect(enabled).toHaveFocus());
+      expect(app.requestsWithMethod("PUT")).toHaveLength(0);
+    });
+
+    it("turns write-back off immediately", async () => {
+      const app = renderCard({ status: aStatus({ write_enabled: true }) });
+      await userEvent.click(await screen.findByRole("switch", { name: /Write consumption/ }));
+
+      expect(app.requestsWithMethod("PUT").map(({ body }) => JSON.parse(body))).toEqual([
+        { write_enabled: false },
+      ]);
+    });
+
+    it("keeps a connection draft separate from consent for the saved target", async () => {
+      const user = userEvent.setup();
+      const app = renderCard({
+        routes: {
+          "PUT /api/v1/spoolman": json(aStatus({ edit_version: 2, write_enabled: true })),
+        },
+      });
+      const url = await screen.findByDisplayValue("http://spoolman.test:7912");
+      const key = screen.getByDisplayValue("********");
+      await user.clear(url);
+      await user.type(url, "http://draft.test:7912");
+      await user.clear(key);
+      await user.type(key, "unsaved-test-key");
+
+      await user.click(screen.getByRole("switch", { name: /Write consumption/ }));
+      const consent = within(screen.getByRole("dialog"));
+      expect(consent.getByText("Saved connection: http://spoolman.test:7912")).toBeVisible();
+      expect(consent.queryByText(/unsaved-test-key/)).toBeNull();
+      await user.click(consent.getByRole("button", { name: "Enable write-back" }));
+
+      await waitFor(() =>
+        expect(screen.getByRole("switch", { name: /Write consumption/ })).toBeChecked(),
+      );
+      expect(url).toHaveValue("http://draft.test:7912");
+      expect(key).toHaveValue("unsaved-test-key");
+      expect(app.requestsWithMethod("PUT").map(({ body }) => JSON.parse(body))).toEqual([
+        { write_enabled: true },
+      ]);
+    });
+
+    it("requires renewed consent after the saved connection changes", async () => {
+      const user = userEvent.setup();
+      const app = renderCard({
+        routes: { "PUT /api/v1/spoolman": json({ detail: "edit_conflict" }, 412) },
+      });
+      await user.click(await screen.findByRole("switch", { name: /Write consumption/ }));
+      await user.click(screen.getByRole("button", { name: "Enable write-back" }));
+      app.route({
+        "GET /api/v1/spoolman": json(
+          aStatus({ edit_version: 2, base_url: "http://latest.test:7912" }),
+        ),
+      });
+
+      await user.click(await screen.findByRole("button", { name: /Review latest/ }));
+      await user.click(
+        await screen.findByRole("button", { name: "Save my draft against this version" }),
+      );
+
+      const consent = within(screen.getByRole("dialog"));
+      expect(consent.getByText("Saved connection: http://latest.test:7912")).toBeVisible();
+      expect(app.requestsWithMethod("PUT")).toHaveLength(1);
     });
   });
 
-  describe("the inventory", () => {
-    it("lists the spools Spoolman is tracking", async () => {
-      renderCard({
-        seed: [
-          [
-            queryKeys.spools,
-            [{ id: 7, filament_name: "PETG black", vendor_name: "Prusa", remaining_weight: 800 }],
-          ],
-        ],
-        routes: {
-          "GET /api/v1/spoolman/spools": json([
-            { id: 7, filament_name: "PETG black", vendor_name: "Prusa", remaining_weight: 800 },
-          ]),
-        },
-      });
+  describe("inventory discovery", () => {
+    it("links to Materials from the connection settings", async () => {
+      const { requests } = renderCard();
 
-      expect(await screen.findByText(/PETG black/)).toBeInTheDocument();
-    });
-
-    it("shows how much is left on each", async () => {
-      // The number is the reason to look: a spool with 40 g left will not
-      // finish the print somebody is about to send.
-      renderCard({
-        seed: [[queryKeys.spools, [{ id: 7, filament_name: "PETG black", remaining_weight: 800 }]]],
-        routes: {
-          "GET /api/v1/spoolman/spools": json([
-            { id: 7, filament_name: "PETG black", remaining_weight: 800 },
-          ]),
-        },
-      });
-
-      expect(await screen.findByText(/800g left/)).toBeInTheDocument();
-    });
-
-    it("shows an inventory Spoolman could not answer as an error, not as no spools", async () => {
-      const user = userEvent.setup();
-      const outage = json(
-        { detail: { code: "spoolman_unavailable", reason: "timeout", http_status: null } },
-        503,
+      expect(await screen.findByRole("link", { name: "Open Materials" })).toHaveAttribute(
+        "href",
+        "/materials",
       );
-      const { route, requestsWithMethod } = renderCard({
-        seedSpools: false,
-        routes: { "GET /api/v1/spoolman/spools": outage },
-      });
-
-      expect(await screen.findByText("Couldn't load the Spoolman inventory.")).toBeInTheDocument();
-      expect(screen.getByText("Spoolman didn't answer in time.")).toBeInTheDocument();
-
-      route({
-        "GET /api/v1/spoolman/spools": json([
-          { id: 7, filament_name: "PETG black", remaining_weight: 800 },
-        ]),
-      });
-      await user.click(screen.getByRole("button", { name: "Retry" }));
-
-      expect(await screen.findByText(/PETG black/)).toBeInTheDocument();
-      expect(screen.queryByText("Couldn't load the Spoolman inventory.")).toBeNull();
-      expect(
-        requestsWithMethod("GET").filter(({ url }) => url.includes("/spoolman/spools")),
-      ).toHaveLength(2);
+      expect(requests().some(({ url }) => url.endsWith("/spoolman/spools"))).toBe(false);
     });
 
-    it("lists nothing while the integration is off", async () => {
-      renderCard({
-        status: aStatus({ enabled: false }),
-        seed: [[queryKeys.spools, [{ id: 7, filament_name: "PETG black", remaining_weight: 800 }]]],
-      });
+    it("does not offer inventory from read-only connection settings", async () => {
+      renderCard({ canEdit: false });
 
-      await screen.findByRole("switch", { name: /Enable Spoolman/ });
-      expect(screen.queryByText(/PETG black/)).toBeNull();
+      await screen.findByText("Only an administrator can configure Spoolman.");
+      expect(screen.queryByRole("link", { name: "Open Materials" })).toBeNull();
     });
   });
 });

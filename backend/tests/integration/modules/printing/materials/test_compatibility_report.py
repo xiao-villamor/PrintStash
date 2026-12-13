@@ -15,11 +15,22 @@ operator did not choose.
 
 from __future__ import annotations
 
+import json
+
+import pytest
 from sqlmodel import Session
 
-from app.db.models import Printer, User
+from app.core.errors import OperationError
+from app.db.models import CompatibilityPolicy, DerivativeKind, FileType, Printer, User
 from app.modules.printing import materials
-from tests.factories import build_material_requirement
+from tests.factories import (
+    build_derivative,
+    build_file,
+    build_material_requirement,
+    build_model,
+    build_printer_tool,
+)
+from tests.factories.stock_reservations import build_sliced_demand
 from tests.integration.modules.printing.materials.conftest import requiring
 
 
@@ -52,3 +63,45 @@ class TestCompatibilityReport:
         # A printer with nothing declared is unproven, not excluded: the operator
         # sees it greyed with a reason rather than missing from the list.
         assert [row.verdict for row in report.printers] == ["unknown"]
+
+    def test_scopes_confirmation_to_the_selected_plate(
+        self, db_session: Session, printer: Printer
+    ) -> None:
+        artifact = build_file(
+            db_session,
+            build_model(db_session),
+            file_type=FileType.GCODE,
+            filename="Plates.gcode.3mf",
+        )
+        build_printer_tool(db_session, printer, nozzle_diameter_mm=0.6)
+        for plate in (1, 2):
+            build_sliced_demand(db_session, artifact, plate, {0: 60})
+        build_derivative(
+            db_session,
+            artifact,
+            DerivativeKind.METADATA,
+            output_json=json.dumps(
+                {
+                    "plate_metadata": [
+                        {"number": plate, "metadata": {"nozzle_diameter_mm": 0.4}}
+                        for plate in (1, 2)
+                    ]
+                }
+            ),
+        )
+        assert artifact.id is not None and printer.id is not None
+        report = materials.compatibility_report(
+            db_session, artifact.id, [printer.id], plate_index=1
+        )
+        evidence = report.printers[0].compatibility_confirmation
+        assert evidence is not None
+
+        with pytest.raises(OperationError, match=materials.CONFIRMATION_REQUIRED):
+            materials.require_compatibility_confirmation(
+                db_session,
+                artifact.id,
+                printer.id,
+                2,
+                CompatibilityPolicy.ALLOW_MISMATCH,
+                evidence,
+            )

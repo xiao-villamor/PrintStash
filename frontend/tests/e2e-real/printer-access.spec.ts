@@ -1,5 +1,6 @@
 /** Direct printer grants keep acknowledged roles while User selection stays local. */
 import { test, expect } from "./helpers";
+import { collapseNavigationSidebar } from "./util";
 
 test.describe("printer access", () => {
   test("administers printer grants against authoritative state", async ({ page }) => {
@@ -18,7 +19,7 @@ test.describe("printer access", () => {
         data: {
           name,
           provider: "moonraker",
-          moonraker_url: `http://127.0.0.1:${process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? 7126}`,
+          moonraker_url: "http://127.0.0.1:13",
         },
       });
       expect(printer.status()).toBe(201);
@@ -32,6 +33,7 @@ test.describe("printer access", () => {
           reads.push(request.url());
       });
       await page.goto("/settings?section=access");
+      await collapseNavigationSidebar(page);
       const card = page.getByRole("group", { name: "Printer access" });
       await expect(card.getByRole("option", { name: username, exact: true })).toHaveCount(1);
       await card
@@ -65,6 +67,29 @@ test.describe("printer access", () => {
       ).json();
       expect(remaining).not.toContainEqual(expect.objectContaining({ user_id: userId }));
       expect(reads).toHaveLength(1);
+
+      const cameraAccess = card.getByRole("combobox", { name: "Camera access", exact: true });
+      await expect(cameraAccess).toBeEnabled();
+      await cameraAccess.selectOption("manage");
+      await expect(cameraAccess).toHaveValue("manage");
+      await expect
+        .poll(
+          async () =>
+            await (
+              await page.request.get(`/api/v1/printers/${printerId}/camera-permissions`)
+            ).json(),
+        )
+        .toContainEqual({ user_id: userId, role: "manage" });
+      await cameraAccess.selectOption("");
+      await expect(cameraAccess).toHaveValue("");
+      await expect
+        .poll(
+          async () =>
+            await (
+              await page.request.get(`/api/v1/printers/${printerId}/camera-permissions`)
+            ).json(),
+        )
+        .toEqual([]);
     } finally {
       if (printerId !== null)
         expect((await page.request.delete(`/api/v1/printers/${printerId}`)).status()).toBe(204);

@@ -37,6 +37,56 @@ class TestSearchPassageLifecycle:
             ]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("delete_tag", [False, True], ids=["tagged", "tag-deleted"])
+    async def test_multipart_tag_search_tracks_the_catalog(
+        self, projection, api, superuser_headers, delete_tag
+    ):
+        headers = superuser_headers
+        created = await api.post(
+            "/api/v1/multipart-models", headers=headers, json={"name": "Assembly kit"}
+        )
+        assert created.status_code == 201, created.text
+        set_id = created.json()["id"]
+        tagged = await api.put(
+            f"/api/v1/multipart-models/{set_id}/tags",
+            headers=headers,
+            json={"tags": ["Workshop Quartz"]},
+        )
+        assert tagged.status_code == 200, tagged.text
+        with get_session_factory().scoped_session() as session:
+            drain_search(session)
+
+        if delete_tag:
+            with get_session_factory().scoped_session() as session:
+                assert (
+                    session.exec(
+                        select(SearchPassage.tags_text).where(
+                            SearchPassage.subject_type == "multipart_model",
+                            SearchPassage.subject_id == set_id,
+                        )
+                    ).one()
+                    == "Workshop Quartz"
+                )
+            catalog = await api.get("/api/v1/tags", headers=headers)
+            tag_id = next(
+                tag["id"] for tag in catalog.json() if tag["slug"] == "workshop-quartz"
+            )
+            deleted = await api.delete(f"/api/v1/tags/{tag_id}", headers=headers)
+            assert deleted.status_code == 204, deleted.text
+            with get_session_factory().scoped_session() as session:
+                drain_search(session)
+
+        response = await api.get(
+            "/api/v1/search",
+            headers=headers,
+            params={"q": "Quartz", "mode": "lexical", "types[]": "multipart_model"},
+        )
+        assert response.status_code == 200, response.text
+        assert [row["subject_id"] for row in response.json()["items"]] == (
+            [] if delete_tag else [set_id]
+        )
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("fts_available", [True, False], ids=["fts5", "lost-fts5"])
     async def test_searches_all_public_subject_types(
         self, projection, api, superuser_headers, fts_available

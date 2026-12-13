@@ -137,13 +137,11 @@ for published builds. Anything marked beta here remains beta.
   snapshots, not a requirement for the built-in flow. The capability API reports
   support for both database backends. Files indexed in place from external
   Library sources remain outside PrintStash backups and need separate protection.
-- One API process per vault. Do not pass `--workers` greater than one or run
-  multiple API replicas against the same vault: rate limits, session
-  coordination and printer/folder supervisors are deliberately process-local.
-  Startup claims a vault lock and fails fast if another API process is already
-  active. Background work can be spread over `python -m app.worker` processes,
-  but only on PostgreSQL with one volume every process mounts (staged uploads
-  live on local disk); SQLite supports a single process.
+- SQLite and the default all-in-one deployment use one process per vault.
+  Shared deployments require PostgreSQL and a common filesystem with reliable
+  file locks, even with S3. See [Stateless backend](deployment.md#stateless-backend).
+  Vault accounts share a workspace. Independent customer isolation requires
+  separate vaults.
 - Realtime notices (a thumbnail landing, a Job finishing) are best effort. A
   dropped notice is recovered by the page's periodic refresh or on reconnect,
   not immediately.
@@ -212,7 +210,7 @@ for published builds. Anything marked beta here remains beta.
   have no toolpath to preview. Explicit `.gcode.3mf` files are Revisions, and
   the Send dialog separately selects the plate to send, queue or batch.
   A single sliced plate is selected automatically; multiple plates require a choice.
-  Bambu LAN sends the archive and selected plate. Other providers receive the extracted toolpath. PrintStash does not set per-print AMS mappings.
+  Bambu LAN sends the archive and selected plate. Other providers receive the extracted toolpath. Supported Bambu configurations offer [explicit AMS feed assignments](provider-support.md#assign-feeds-to-a-sliced-plate). Existing sliced Revisions show unknown per-plate filament requirements until metadata regeneration finishes.
   Multi-plate revision-wide estimates and material requirements are left unknown
   because the plates can use different settings; single-plate metadata is parsed.
 
@@ -298,8 +296,6 @@ for published builds. Anything marked beta here remains beta.
   them. Keep your install on a trusted network.
 - Delivery is at-least-once: a retried or recovered send can arrive more than
   once, so receivers should de-duplicate on the `Idempotency-Key` header.
-- The dispatcher is built for the supported single-process deployment. Its
-  database claim remains defensive, but horizontal API scaling is not supported.
 - Message formatting is fixed (no per-channel templates), the event set is the
   four above, and there is no separate "printer back online" event.
 - An auto-disabled channel is not re-enabled automatically and does not raise a
@@ -429,14 +425,17 @@ for published builds. Anything marked beta here remains beta.
 - Bambu AMS state depends on the fields exposed by the installed firmware.
   Moonraker's active Spoolman spool is tracked configuration, not physical
   detection. Other providers require manual feed state.
+- Automatic Spoolman write-back needs a live, identified Moonraker run.
+  Reconnects, incomplete controller information or a lost response may require
+  [manual reconciliation](provider-support.md#review-a-consumption-record).
 - Color differences are advisory. PrintStash does not slice files, purchase
   material, or account for consumption across multiple spools in one print.
 - A multi-material G-code needs a distinct loaded feed per material it uses.
   On a printer whose feeds share one tool (a Bambu AMS) any feed will do, so
-  two PLA requirements need two PLA feeds. PrintStash does not choose which
-  tray feeds which slicer filament; the printer applies its own mapping. On a
-  printer reporting several tools, a G-code naming a tool the printer does not
-  report remains `unknown` rather than being declared compatible or mismatched.
+  two PLA requirements need two PLA feeds in the compatibility preview.
+  PrintStash revalidates explicit Bambu assignments against the live tray
+  report before the start. On a printer reporting several tools, a G-code
+  naming a tool the printer does not report remains `unknown`.
 
 ## Storage preset evidence
 

@@ -1,15 +1,7 @@
-import { OptionPicker } from "@/components/ui/option-picker";
-import { formatGrams } from "@/lib/format";
+import { SpoolPicker } from "@/components/spool-picker";
 import { uiText } from "@/lib/locale";
-import {
-  rowKey,
-  spoolLabel,
-  type SpoolPlanNotice,
-  type SpoolPlanRow,
-} from "@/features/printers/spool-plan";
+import { rowKey, type SpoolPlanNotice, type SpoolPlanRow } from "@/features/printers/spool-plan";
 import type { SpoolRead } from "@/types";
-
-const NO_SPOOL = "none";
 
 function rowLabel(row: SpoolPlanRow): string {
   const tool =
@@ -27,12 +19,15 @@ function noticeText(notice: SpoolPlanNotice): string {
           ? `${notice.spoolName} (#${notice.spoolId})`
           : `#${notice.spoolId}`,
       });
-    case "not_loaded":
-      return uiText("Spool #{value1} is not loaded on this printer.", {
-        value1: String(notice.spoolId),
+    case "previous":
+      return uiText("spoolman.selection.plannedHint", {
+        spool: notice.spoolName || `#${notice.spoolId}`,
       });
-    case "from_report":
-      return uiText("Suggested from the spool the printer reported last time.");
+    case "selection_changed":
+      return uiText("spoolman.selection.changed", {
+        spool: notice.spoolName,
+        clear: uiText("No spool"),
+      });
   }
 }
 
@@ -50,44 +45,29 @@ export function PrintSpoolPlanField({
   notices: Readonly<Record<string, SpoolPlanNotice | null>>;
   onChange: (key: string, spoolId: number | null) => void;
 }) {
-  const options = [
-    { value: NO_SPOOL, label: uiText("No spool") } as const,
-    ...inventory.map((spool) => ({
-      value: spool.id,
-      label: spoolLabel(spool),
-      description: [
-        spool.vendor_name,
-        spool.location,
-        spool.remaining_weight != null
-          ? uiText("{value1} left", { value1: formatGrams(spool.remaining_weight) })
-          : null,
-      ]
-        .filter(Boolean)
-        .join(" · "),
-    })),
-  ];
   return (
     <fieldset className="queue-compose-group">
-      <legend>{uiText("Spools")}</legend>
+      <legend className={rows.length === 1 ? "sr-only" : undefined}>{uiText("Spools")}</legend>
       <div className="grid gap-3">
         {rows.map((row) => {
           const key = rowKey(row);
           const notice = notices[key] ?? null;
           return (
             <div key={key} className="grid gap-1">
-              <OptionPicker<number | typeof NO_SPOOL>
+              <SpoolPicker
                 label={rowLabel(row)}
-                searchPlaceholder={uiText("Search spools")}
-                value={selection[key] ?? NO_SPOOL}
-                options={options}
-                onChange={(value) => onChange(key, value === NO_SPOOL ? null : value)}
+                value={selection[key] ?? null}
+                selectionChanged={notice?.kind === "selection_changed" || notice?.requiresDecision}
+                inventory={inventory}
+                onChange={(value) => onChange(key, value)}
               />
               {notice && (
                 <p
-                  role={notice.kind === "from_report" ? undefined : "status"}
+                  role={notice.kind === "previous" ? undefined : "status"}
                   className="text-xs text-muted-foreground"
                 >
-                  {noticeText(notice)}
+                  <span>{noticeText(notice)}</span>
+                  {notice.requiresDecision && ` ${uiText("spoolman.selection.required")}`}
                 </p>
               )}
             </div>

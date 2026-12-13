@@ -24,7 +24,7 @@ const SendToButtons = lazy(() =>
   })),
 );
 import { cardRevisions } from "@/features/library/card-detail";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 function outcomes(jobs: ModelPrintJobRead[], file: FileRead) {
   const groups = new Map<
@@ -44,11 +44,12 @@ function outcomes(jobs: ModelPrintJobRead[], file: FileRead) {
 type ModelCardRevisionProps = {
   model: ModelListItem;
   detail?: ModelRead;
+  summaryRef?: Ref<HTMLDivElement>;
   admitted: boolean;
   /** The recommended revision's status; absent when no status is known. */
   status: FileRevisionStatus | null | undefined;
   statusLabel: string | null | undefined;
-  /** Bounding box, e.g. `166 × 166 × 1 mm`; unknown until the card detail loads. */
+  /** Bounding box from the list row, e.g. `166 × 166 × 1 mm`. */
   dimensions: string | null;
   /** Shown when the view spans folders; otherwise the card shows its file count. */
   collectionLabel?: string | null;
@@ -68,22 +69,32 @@ export function ModelCardRevision(props: ModelCardRevisionProps) {
     return (
       <CardContextFooter
         model={props.model}
+        summaryRef={props.summaryRef}
         dimensions={props.dimensions}
         collectionLabel={props.collectionLabel}
       />
     );
   }
-  return <CardRevisionFooter {...props} revisions={revisions} file={file} />;
+  return (
+    <CardRevisionFooter
+      {...props}
+      revisions={revisions}
+      file={file}
+      status={file?.revision_status ?? props.status}
+      statusLabel={file?.revision_label ?? props.statusLabel}
+    />
+  );
 }
 
-function CardContextFooter({
+export function CardContextFooter({
   model,
+  summaryRef,
   dimensions,
   collectionLabel,
-}: Pick<ModelCardRevisionProps, "model" | "dimensions" | "collectionLabel">) {
+}: Pick<ModelCardRevisionProps, "model" | "dimensions" | "collectionLabel" | "summaryRef">) {
   useUiLocale();
   return (
-    <div className="library-card-summary-container">
+    <div ref={summaryRef} className="library-card-summary-container">
       <div className="library-card-revision-summary">
         <span className="sr-only">{uiText("No G-code yet")}</span>
         <p className="library-card-context" title={collectionLabel ?? undefined}>
@@ -103,6 +114,7 @@ function CardContextFooter({
 
 function CardRevisionFooter({
   model,
+  summaryRef,
   detail,
   admitted,
   status,
@@ -159,7 +171,7 @@ function CardRevisionFooter({
   }
 
   return (
-    <div className="library-card-summary-container">
+    <div ref={summaryRef} className="library-card-summary-container">
       <div className="library-card-revision-summary">
         <div className="library-card-revision-line" title={resultText}>
           {status && <RevisionStatusBadge status={status} label={statusLabel} />}

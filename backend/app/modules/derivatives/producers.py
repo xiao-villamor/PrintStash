@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, cast
 
+from printstash_core.gcode.print_demand import read_print_demand
 from printstash_core.gcode.settings import CapturedSettings, capture_settings
 from printstash_core.mesh.measurements import (
     VolumeNotCalculated,
@@ -45,6 +46,7 @@ from app.db.models import (
     DerivativeState,
     File,
     FilePlate,
+    FilePlateMaterialRequirement,
     FileType,
     JobKind,
     Metadata,
@@ -77,6 +79,7 @@ from app.modules.media.sliced_archive import (
     SlicedGeometry,
     inspect_sliced_archive,
     read_archive_image,
+    read_plate_filaments,
 )
 from app.modules.media.sliced_gcode import is_container, plate_toolpath
 from app.modules.media.source_preparation import reserve_sources
@@ -104,7 +107,7 @@ from app.modules.storage.storage_ownership import (
 from app.modules.work.contracts import JobExecution
 from app.runtime.native_admission import AdmissionTooLarge
 
-from . import records
+from . import gcode_demand, records
 from .kinds import group
 
 logger = get_logger(__name__)
@@ -179,23 +182,9 @@ def _begin(
             file_row = _live_file(session, file_id)
         except ArtifactGone:
             return None
-        kinds = group(definition).recipes_for(file_row.file_type)
-        needed = records.needed(session, file_row, kinds, now=now)
-        if definition is JobKind.DERIVATIVES_PREVIEWS and execution is not None:
-            # This exact Job execution owns the active-subject claim. A DBOS
-            # replay after process death must fence its stranded RUNNING token,
-            # rather than treating it as somebody else's recent work.
-            needed.update(
-                kind
-                for kind, row in records.rows_for(session, file_row).items()
-                if kind in kinds and row.state is DerivativeState.RUNNING
-            )
-        attempts = {}
-        for kind in needed:
-            row = records.begin(session, file_row, kind, kinds[kind], now=now)
-            attempts[kind] = records.attempt(
-                session, file_row, row, execution=execution
-            )
+        attempts = records.begin_group(
+            session, file_row, definition, now=now, execution=execution
+        )
         if claimed is not None:
             claimed(session, file_row, attempts)
         # Load what the caller reads while this transaction is still open: a
@@ -932,9 +921,12 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
     started = time.monotonic()
     meta: dict[str, Any] = {}
     captured = CapturedSettings()
+    plain_demand = None
     plate_metadata: list[dict[str, Any]] = []
     image: bytes | None = None
     embedded_kind = PreviewImageKind.SLICER_RENDER
+    filament_count = None
+    slice_filaments: dict[int, list[dict[str, Any]]] = {}
     sliced = None
     try:
         with resolve(file_row).materialize() as source:
@@ -946,6 +938,9 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
                     elif is_container(file_row):
                         plates = list_embedded_gcode_plates(source)
                         if plates:
+                            filament_count, slice_filaments = read_plate_filaments(
+                                source
+                            )
                             for number in plates:
                                 with plate_toolpath(source, number) as toolpath:
                                     parsed = gcode_parser.parse(toolpath)
@@ -1001,6 +996,12 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
                     else:
                         meta = gcode_parser.parse(source)
                         captured = capture_settings(source)
+                        if gcode_demand.plain_gcode(file_row):
+                            plain_demand = read_print_demand(
+                                source,
+                                source_sha256=file_row.sha256,
+                                checkpoint=checkpoint,
+                            )
                 except ResinFormatError, EmbeddedGcodeError:
                     _fail(
                         attempts[DerivativeKind.METADATA],
@@ -1037,10 +1038,12 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
     duration_ms = int((time.monotonic() - started) * 1000)
 
     if DerivativeKind.METADATA in needed and DerivativeKind.METADATA not in outcome:
+        from app.modules.printing.expenses import jobs as settlement_jobs
+        from app.modules.printing.expenses import late_material
         from app.modules.printing.profile_detection import upsert_detected_profiles
 
         with get_session_factory().scoped_session() as session:
-            records.mark_ready(
+            published_file = records.mark_ready(
                 session,
                 attempts[DerivativeKind.METADATA],
                 now=utcnow(),
@@ -1048,6 +1051,11 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
                     "slicer": meta.get("slicer_name"),
                     "slicer_settings": asdict(captured),
                     "plate_metadata": plate_metadata,
+                    **(
+                        gcode_demand.publication(file_row, plain_demand)
+                        if plain_demand is not None
+                        else {}
+                    ),
                     **(_sliced_output(file_row, sliced) if sliced is not None else {}),
                 },
                 duration_ms=duration_ms,
@@ -1065,8 +1073,39 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
                     setattr(row, name, value)
             session.add(row)
             _replace_material_requirements(
-                session, file_id, meta.get("material_requirements")
+                session,
+                file_id,
+                None if is_container(file_row) else meta.get("material_requirements"),
             )
+            if is_container(file_row):
+                session.exec(delete(FilePlate).where(col(FilePlate.file_id) == file_id))
+                for details in plate_metadata:
+                    number = details["number"]
+                    plate = FilePlate(
+                        file_id=file_id,
+                        number=number,
+                        object_count=0,
+                        project_filament_count=filament_count,
+                    )
+                    session.add(plate)
+                    session.flush()
+                    assert plate.id is not None
+                    entries = slice_filaments.get(number)
+                    if entries is None:
+                        entries = details["metadata"].get("material_requirements") or []
+                    for entry in entries:
+                        session.add(
+                            FilePlateMaterialRequirement(plate_id=plate.id, **entry)
+                        )
+            if published_file.file_type is FileType.GCODE:
+                late_material.publish(
+                    session,
+                    published_file,
+                    meta,
+                    plate_metadata,
+                    slice_filaments,
+                    request=settlement_jobs.request,
+                )
             session.commit()
             try:
                 if file_row.file_type is not FileType.RESIN:
@@ -1627,12 +1666,23 @@ def _converted_project(
     file: File, source: Path, workspace: Path
 ) -> Iterator[tuple[PreparedSTL, dict[str, Any]]]:
     from app.modules.media import project_conversion
-    from app.modules.media.three_mf_profile import ProfileError, read_slicer
+    from app.modules.media.three_mf_profile import (
+        ProfileError,
+        ProfileFailure,
+        read_slicer,
+    )
 
     try:
         slicer = read_slicer(source)
-    except ProfileError:
-        raise ProjectConversionError(ThumbnailFailureReason.INVALID_SOURCE) from None
+    except ProfileError as exc:
+        reason = {
+            ProfileFailure.SLICER_IDENTITY_AMBIGUOUS: (
+                project_conversion.ConversionFailure.SLICER_IDENTITY_AMBIGUOUS
+            ),
+            ProfileFailure.MALFORMED: ThumbnailFailureReason.INVALID_SOURCE,
+            ProfileFailure.LIMITS: ThumbnailFailureReason.RESOURCE_LIMIT,
+        }[exc.failure]
+        raise ProjectConversionError(reason) from None
     if slicer is None:
         raise ProjectConversionError(
             project_conversion.ConversionFailure.NOT_A_SLICER_PROJECT
@@ -1640,7 +1690,15 @@ def _converted_project(
     with project_conversion.prepare(
         source, slicer=slicer, expected_sha256=file.sha256, workspace=workspace
     ) as output:
-        yield output, {"target": project_conversion.TARGETS[slicer].value}
+        report, digest = project_conversion.read_report(output.stream)
+        yield (
+            output,
+            {
+                "target": project_conversion.TARGETS[slicer].value,
+                "report": report.model_dump(mode="json", exclude_unset=True),
+                "digest": digest,
+            },
+        )
 
 
 def _derive_project_conversion(

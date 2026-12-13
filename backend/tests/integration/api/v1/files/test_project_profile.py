@@ -57,6 +57,8 @@ class TestFileProjectProfile:
                 "infill_percent": None,
                 "plates": [],
                 "slicer": None,
+                "slicer_version": None,
+                "embedded_conversion": None,
             },
         }
 

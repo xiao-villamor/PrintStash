@@ -307,7 +307,11 @@ export function DropdownMenu({
       return;
     }
     if (portal && e.key === "Tab" && triggerElement) {
-      const fields = [...(panelRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
+      // Listbox options can be buttons reached only by arrow keys. Counting
+      // them as tab stops would let Tab escape the portal after its last input.
+      const fields = [...(panelRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter(
+        (field) => field.tabIndex >= 0,
+      );
       const first = fields[0];
       const last = fields.at(-1);
       if (!e.shiftKey && e.target === triggerElement && first) {

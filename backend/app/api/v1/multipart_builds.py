@@ -3,7 +3,12 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session, select
 
-from app.core.security import require_auth, require_user
+from app.core.security import (
+    get_token_payload,
+    is_library_credential,
+    require_auth,
+    require_user,
+)
 from app.db.models import CollectionRole, MultipartBuild, User
 from app.db.session import get_session
 from app.modules.identity import rbac
@@ -103,10 +108,24 @@ async def enqueue_part(
     payload: BuildQueue,
     user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    authorization: dict | None = Depends(get_token_payload),
 ):
     build = builds.require(session, user, build_id, CollectionRole.EDIT)
+    if payload.routing.spool_selection_target is not None and is_library_credential(
+        authorization
+    ):
+        payload = payload.model_copy(
+            update={
+                "routing": payload.routing.model_copy(
+                    update={"spool_selection_target": None}
+                )
+            }
+        )
     try:
-        jobs = builds.enqueue(session, user, build, part_id, payload)
+        stock = await builds.observe_enqueue_stock(
+            session, user, build, part_id, payload
+        )
+        jobs = builds.enqueue(session, user, build, part_id, payload, stock=stock)
     except fleet.FleetError as exc:
         raise HTTPException(
             409 if exc.code == "material_mismatch_confirmation_required" else 400,

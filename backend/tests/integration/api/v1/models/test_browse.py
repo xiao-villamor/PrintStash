@@ -459,6 +459,28 @@ class TestBrowseModels:
             == []
         )
 
+    @pytest.mark.parametrize("query", ["Workshop Quartz", "workshop-quartz", "QUARTZ"])
+    def test_searches_direct_multipart_tags(
+        self,
+        client,
+        auth_headers,
+        make_multipart_model,
+        make_tag,
+        tag_multipart_model,
+        query,
+    ):
+        group = make_multipart_model("Assembly")
+        other = make_multipart_model("Unrelated assembly")
+        tag_multipart_model(group, make_tag("Workshop Quartz"))
+        tag_multipart_model(other, make_tag("Unrelated"))
+
+        response = client.get(BROWSE, params={"q": query}, headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert [row["multipart"]["id"] for row in response.json()["items"]] == [
+            group.id
+        ]
+
     def test_filters_group_favorites(self, client, auth_headers, make_multipart_model):
         group = make_multipart_model()
         make_multipart_model()

@@ -1,11 +1,11 @@
-import { useId, useState } from "react";
+import { memo, useId, useMemo, useState } from "react";
 import { ArrowDownToLine, ArrowUpFromLine } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { PrinterFeedRows } from "@/components/printer-machine";
 import type { useMachineSetup } from "@/features/printers/materials";
 import { Link } from "@/lib/link";
 import { PartCoolingFan } from "@/components/printer-telemetry";
-import { Input } from "@/components/ui/input";
+import { Input, type InputProps } from "@/components/ui/input";
 import { RadioOption } from "@/components/ui/radio-option";
 import { extrudePrinter, homePrinter, jogPrinter, tunePrinter } from "@/lib/api/printers";
 import {
@@ -330,6 +330,15 @@ function measurement(value: number | null | undefined) {
   return number === null ? "—" : millimetres(number);
 }
 
+// Telemetry changes the readings beside these drafts. Keep the inputs
+// untouched until their value, availability or display props actually change.
+const TargetInput = memo(function TargetInput({
+  onValueChange,
+  ...props
+}: Omit<InputProps, "onChange"> & { onValueChange: (value: string) => void }) {
+  return <Input {...props} onChange={(event) => onValueChange(event.target.value)} />;
+});
+
 function TuningRow({
   control,
   label,
@@ -359,7 +368,7 @@ function TuningRow({
   const valid = value !== "" && Number.isFinite(percent) && percent >= min && percent <= max;
   const controls = (
     <>
-      <Input
+      <TargetInput
         id={id}
         aria-label={uiText("{value1} target (%)", { value1: label })}
         type="number"
@@ -371,7 +380,7 @@ function TuningRow({
         className="w-full font-mono"
         disabled={disabled}
         readOnly={busy}
-        onChange={(event) => setValue(event.target.value)}
+        onValueChange={setValue}
       />
       <Button
         size="xs"
@@ -444,7 +453,7 @@ export function HeaterTarget({
       }}
     >
       <div className="flex items-center gap-2">
-        <Input
+        <TargetInput
           type="number"
           aria-label={label}
           min={0}
@@ -454,7 +463,7 @@ export function HeaterTarget({
           value={draft}
           disabled={disabled}
           readOnly={busy}
-          onChange={(event) => setDraft(event.target.value)}
+          onValueChange={setDraft}
           className="w-20 font-mono"
         />
         <Button
@@ -490,26 +499,29 @@ export function ThermalPresets({
 }) {
   const group = useId();
   const [selected, setSelected] = useState(PREHEAT_PRESETS[0]);
+  const options = useMemo(
+    () =>
+      PREHEAT_PRESETS.map((preset) => (
+        <RadioOption
+          key={preset.name}
+          name={group}
+          checked={selected === preset}
+          onChange={() => setSelected(preset)}
+        >
+          <span className="font-medium">{preset.name}</span>{" "}
+          <span className="font-mono tabular-nums">
+            {preset.hotend} / {preset.bed} °C
+          </span>
+        </RadioOption>
+      )),
+    [group, selected],
+  );
 
   return (
     <div className="space-y-1.5">
       <fieldset disabled={disabled}>
         <legend className="mb-1.5 text-xs font-medium">{uiText("Material preset")}</legend>
-        <div className="flex flex-wrap gap-1.5">
-          {PREHEAT_PRESETS.map((preset) => (
-            <RadioOption
-              key={preset.name}
-              name={group}
-              checked={selected === preset}
-              onChange={() => setSelected(preset)}
-            >
-              <span className="font-medium">{preset.name}</span>{" "}
-              <span className="font-mono tabular-nums">
-                {preset.hotend} / {preset.bed} °C
-              </span>
-            </RadioOption>
-          ))}
-        </div>
+        <div className="flex flex-wrap gap-1.5">{options}</div>
       </fieldset>
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="xs" disabled={disabled} onClick={() => preheat(selected)}>

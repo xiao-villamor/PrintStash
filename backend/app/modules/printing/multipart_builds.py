@@ -36,7 +36,7 @@ from app.db.models import (
 from app.db.scopes import live
 from app.modules.identity import printer_rbac, rbac
 from app.modules.library import multipart_models
-from app.modules.printing import fleet
+from app.modules.printing import fleet, print_spools
 from app.schemas.fleet import BatchCreate
 from app.schemas.multipart_builds import (
     BuildAttemptRead,
@@ -344,13 +344,14 @@ def select_revision(
     return build
 
 
-def enqueue(
+def _enqueue_target(
     session: Session,
     user: User,
     build: MultipartBuild,
     part_id: int,
     payload: BuildQueue,
-) -> list[PrintJob]:
+) -> tuple[MultipartBuildPart, File]:
+    routing = payload.routing
     part = _part(session, build, part_id)
     model = _model(session, user, part.selected_model_id)
     revision = _revision(session, model, part.revision_id)
@@ -359,7 +360,6 @@ def enqueue(
     rbac.require_model_collection_role(
         session, user, model.collection_id, CollectionRole.EDIT
     )
-    routing = payload.routing
     if not user.is_superuser and (
         routing.strategy != RoutingStrategy.MANUAL or routing.printer_id is None
     ):
@@ -368,6 +368,44 @@ def enqueue(
         printer_rbac.require_printer_role(
             session, user, routing.printer_id, PrinterRole.PRINT
         )
+    return part, revision
+
+
+async def observe_enqueue_stock(
+    session: Session,
+    user: User,
+    build: MultipartBuild,
+    part_id: int,
+    payload: BuildQueue,
+) -> fleet.StockAdmission | None:
+    routing = payload.routing
+    if routing.spool_selection_target is None or routing.spool_id is None:
+        return None
+    _, revision = _enqueue_target(session, user, build, part_id, payload)
+    assert revision.id is not None
+    return await fleet.observe_admission(
+        session,
+        user,
+        file_id=revision.id,
+        plate_index=None,
+        plan=print_spools.plan_from_legacy(
+            routing.spool_id, routing.spool_name, routing.spool_filament_id
+        ),
+        selection_target=routing.spool_selection_target,
+    )
+
+
+def enqueue(
+    session: Session,
+    user: User,
+    build: MultipartBuild,
+    part_id: int,
+    payload: BuildQueue,
+    *,
+    stock: fleet.StockAdmission | None = None,
+) -> list[PrintJob]:
+    part, revision = _enqueue_target(session, user, build, part_id, payload)
+    routing = payload.routing
     _claim(session, build, payload.version)
     available = read_part(session, user, part).unreserved_units
     if available == 0:
@@ -384,6 +422,7 @@ def enqueue(
         BatchCreate(file_id=revision.id, quantity=count, **routing.model_dump()),
         user,
         commit=False,
+        stock=stock,
     )
     for job in jobs:
         session.add(
@@ -391,7 +430,7 @@ def enqueue(
                 part_id=part.id,
                 job_id=job.id,
                 historical_job_id=job.id,
-                model_id=model.id,
+                model_id=revision.model_id,
                 revision_id=revision.id,
                 planned_units=payload.units_per_job,
             )
@@ -443,6 +482,8 @@ def confirm(
     if payload.valid_units > attempt.planned_units:
         raise OperationError("build_valid_units_exceed_planned", kind=ErrorKind.INVALID)
     job = session.get(PrintJob, attempt.job_id) if attempt.job_id else None
+    if job and job.error == "dispatch_outcome_unknown":
+        raise OperationError("dispatch_outcome_unknown", kind=ErrorKind.CONFLICT)
     if job and job.state not in TERMINAL:
         raise OperationError("build_job_not_finished", kind=ErrorKind.CONFLICT)
     changed = session.execute(

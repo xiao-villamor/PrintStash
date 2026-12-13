@@ -1,29 +1,73 @@
 # PrintStash native kernels
 
 This crate builds `printstash_native`, the optional CPU kernels the image
-installs as `printstash_native.abi3.so` (CPython 3.11+), and keeps the STL,
-topology and ZIP prototypes that are not part of the application.
+installs as `printstash_native.abi3.so` (CPython 3.11+), and keeps the STL and ZIP
+prototypes separate from the application.
 
 | Feature | Contents |
 | --- | --- |
-| default | The ASCII STL reader, cover spans and depth, ordered normals, the floor grid and the preview shader |
+| default | The ASCII STL reader, facet measurement topology, canonical geometry keys, cover spans and depth, ordered normals, the floor grid, the preview shader and the closest-surface index |
 | `python` | The PyO3 module over the default kernels; the image builds `--features python` |
 | `prototypes` | The C entry points `stl_weld`, `stl_group_corners`, `stl_edge_roots`, `stl_face_frame`, `stl_cover_visibility` and `stl_depth_boxes`, `indexed_binary_stl`, and the PyO3 ZIP pilots `visit_zip_fixture` and `verify_zip_selection` |
 
 | Python entry point | Operation |
 | --- | --- |
 | `AsciiStlReader` | ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
+| `facet_topology` | Weld independent corners for measurement, check edge pairing and winding, and find the first face per component |
+| `canonical_geometry` | Physical and normalized geometry keys, the exact indexed sample and the D2 seed for a normalized fingerprint mesh |
+| `matte_depth` | Front-face count and nearest pixel fragments for the six orthographic fingerprint views |
+| `face_frame` | Studio unit normals and angle cosines for a bounded batch of float32 triangles, with float64 intermediate arithmetic |
+| `crease_normals` | Angle-weighted studio corner normals and the original corner groups that require the portable crease filter |
+| `weld_ids` | Sorted studio position IDs with float32 ties-to-even rounding on the render grid |
+| `SurfaceIndex` | Stable median splits and bounded closest-point queries over a snapshot of the cleaned triangles |
 | `floor_grid_candidates` | Per-pixel studio floor-grid pass; `hypot`/`pow` stay in NumPy on the compact candidates |
 | `cover_spans` | Candidate spans of a face block inside its clipped bounds |
 | `cover_depth_normals` | One cover depth call, then hits ordered by pixel with interpolated unit normals |
 | `cover_depth_shade`, `preview_shade` | The same, shaded with the studio preview shader into the frame |
 
-`app/modules/media/native_render.py` and `native_stl.py` adapt the kernels to
+`app/modules/media/native_render.py`, `native_stl.py` and `native_proximity.py` adapt the kernels to
 the `printstash_core` callbacks and load them only when the module's `ABI`
 matches. Covers stay byte-identical: the floor grid evaluates its per-axis
 vectors with the reference NumPy expressions, and native shading is used only
 after a load-time comparison with NumPy on the running CPU (OpenBLAS `@` and
 `pow` vary by CPU); otherwise NumPy shades.
+
+STL measurement can use the native facet kernel on admitted float64 corners
+and int64 faces. Quantization groups positions, while each group keeps its
+first source coordinate. The NumPy integral still uses the first face of each
+connected component as its origin. Rendering keeps the original corners.
+Indexed meshes, noncontiguous inputs and earlier extensions keep the NumPy
+topology path. The prototype C entry points stay behind `prototypes`.
+
+The fingerprint adapter supplies the recipe version and formatted physical
+scale. Rust sorts the quantized cells with original indices as tie breakers
+and streams their little-endian bytes through SHA-256 in small blocks.
+The same byte ordering selects the frame for sampling. Only its permutation
+of the original faces and the axis signs are needed to recover the exact
+positions in Python. Older extensions use the portable recipe.
+
+The six matte views reuse the cover rasterizer's scanlines and barycentric
+test. Rust resolves depth in input order within each face chunk. Python
+checks the shared depth buffer before computing corner normals and applying
+the original lighting to surviving faces. The front-face count includes
+subpixel triangles so that an empty view keeps its original silhouette rule.
+
+Studio smoothing links the corners at each welded position in source order.
+The adapter checks that NumPy adds masked float32 weights in that order.
+Large groups and dot products near a crease or coplanarity threshold go back
+to NumPy as complete groups, retaining its rounding and bounded tile policy.
+
+Similarity verification uses the native index when it is available and the
+running NumPy build sums three-component products in the same order. Otherwise
+it uses the NumPy index. Both must visit equal-distance leaves in the same
+order and charge the initial search against the triangle budget. A different
+nearest point can change every subsequent alignment iteration.
+
+The cloud index uses the same hierarchy for the 512 stored point samples.
+Its distance reduction follows SciPy. The adapter checks compatibility on
+the running system and sends batches with tied nearest points back to
+SciPy so that the next alignment step uses the same point. A query holds
+at most 49 sets of 128 probes and uses one thread.
 
 The kernels validate the buffers they are given. A buffer that does not
 describe its frame or faces raises `ValueError`, and any panic becomes a

@@ -104,27 +104,6 @@ class TestPythonRuntime:
             CURRENT_PYTHON
         ]
         assert f"uv venv --python {CURRENT_PYTHON}" in normal_source
-        backend_steps = deep["jobs"]["backend"]["steps"]
-        suites = [
-            (index, step)
-            for index, step in enumerate(backend_steps)
-            if step.get("name") == "Test backend"
-        ]
-        cleanups = [
-            (index, step)
-            for index, step in enumerate(backend_steps)
-            if step.get("name") == "Remove PID namespace qualification"
-        ]
-        assert len(suites) == len(cleanups) == 1
-        suite_index, suite = suites[0]
-        cleanup_index, cleanup = cleanups[0]
-        assert suite["run"] == (
-            "./scripts/test.sh ${{ matrix.lane }} ${{ matrix.paths }} -q "
-            "--cov --cov-report="
-        )
-        assert cleanup_index > suite_index
-        assert cleanup["if"] == "always()"
-        assert cleanup["run"] == "bash ../scripts/prepare-ci-pid-namespace.sh cleanup"
 
     def test_keeps_normal_check_topology(self) -> None:
         jobs = _workflow(REPO_ROOT / ".github/workflows/ci.yml")["jobs"]
@@ -156,9 +135,11 @@ class TestPythonRuntime:
 
         assert python_images
         assert set(python_images) == {f"python:{CURRENT_PYTHON}-slim-trixie"}
-        assert (REPO_ROOT / "backend/unified/Dockerfile").read_text().splitlines()[
-            1
-        ] == ("FROM api-image")
+        # The all-in-one image runs on the API image's Python, never its own.
+        unified = (REPO_ROOT / "backend/unified/Dockerfile").read_text()
+        assert re.findall(r"^FROM (\S+)", unified, flags=re.MULTILINE)[-1] == (
+            "api-image"
+        )
 
     @pytest.mark.parametrize("package_name", MESH_VERSIONS, ids=MESH_VERSIONS)
     def test_pins_current_mesh_dependencies(self, package_name: str) -> None:

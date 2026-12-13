@@ -10,6 +10,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    ForeignKey,
     Index,
     Integer,
     Text,
@@ -27,8 +28,11 @@ from app.db.enum_columns import EnumText, enum_check
 from .base import SQLModel
 from .library import LibraryRevision
 from .types import (
+    DISPATCH_OUTCOME_UNKNOWN,
     CompatibilityPolicy,
+    DispatchResolution,
     FailureCategory,
+    FeedHoldReason,
     JobPriority,
     MaterialSlotState,
     MaterialSource,
@@ -296,6 +300,9 @@ class PrinterMaterialSlot(SQLModel, table=True):
         default=None, sa_column=Column(Text, nullable=True)
     )
     color_hex: Optional[str] = Field(default=None, max_length=16)
+    tray_uuid: str | None = Field(default=None, max_length=128)
+    tray_info_idx: str | None = Field(default=None, max_length=128)
+    remain_percent: float | None = None
     spool_id: Optional[int] = Field(default=None, index=True)
     spool_name: Optional[str] = Field(default=None, max_length=256)
     spool_filament_id: Optional[int] = Field(default=None, index=True)
@@ -369,11 +376,17 @@ LIVE_FAILURE_PREDICATE = text(
     f"{FAILED_PRINT_STATE_PREDICATE.text} AND deleted_at IS NULL "
     "AND dedupe_absorbed_at IS NULL"
 )
+# Keep the error as a predicate: the Home poll needs unknown dispatches,
+# while the full failure index serves the separate Fleet count.
+LIVE_UNKNOWN_DISPATCH_PREDICATE = text(
+    f"{LIVE_FAILURE_PREDICATE.text} AND error = '{DISPATCH_OUTCOME_UNKNOWN}'"
+)
 
 
 class PrintJob(SQLModel, table=True):
     __tablename__ = "print_jobs"
     __table_args__ = (
+        enum_check("hold_reason", FeedHoldReason),
         Index("ix_print_jobs_printer_history", "printer_id", "created_at"),
         Index("ix_print_jobs_model_history", "model_id", "created_at"),
         Index(
@@ -433,6 +446,15 @@ class PrintJob(SQLModel, table=True):
             "printer_id",
             sqlite_where=LIVE_FAILURE_PREDICATE,
             postgresql_where=LIVE_FAILURE_PREDICATE,
+        ),
+        Index(
+            "ix_print_jobs_live_unknown_dispatch",
+            "state",
+            "deleted_at",
+            "dedupe_absorbed_at",
+            "id",
+            sqlite_where=LIVE_UNKNOWN_DISPATCH_PREDICATE,
+            postgresql_where=LIVE_UNKNOWN_DISPATCH_PREDICATE,
         ),
         UniqueConstraint("batch_id", "copy_index", name="uq_print_jobs_batch_copy"),
         Index("uq_print_jobs_enqueue_request_key", "enqueue_request_key", unique=True),
@@ -502,7 +524,13 @@ class PrintJob(SQLModel, table=True):
     provider_job_id: Optional[str] = Field(default=None, max_length=255, index=True)
     provider_started_at: Optional[NaiveDatetime] = None
     blocked_reason: Optional[str] = Field(default=None, max_length=255)
+    hold_reason: FeedHoldReason | None = Field(
+        default=None, sa_column=Column(EnumText(FeedHoldReason), nullable=True)
+    )
     dispatch_claimed_at: Optional[NaiveDatetime] = Field(default=None, index=True)
+    # Durable command boundary survives lease release and worker reconnects.
+    start_requested_at: NaiveDatetime | None = None
+    start_confirmed_at: NaiveDatetime | None = None
     dispatch_attempts: int = Field(
         default=0, sa_column=Column(Integer, nullable=False, server_default="0")
     )
@@ -578,6 +606,9 @@ class PrintJob(SQLModel, table=True):
     # cached label keeps history readable if the spool is later renamed/archived
     # in Spoolman. On measured completion, this spool is decremented by
     # filament_used_g (when Spoolman write-back is enabled).
+    # Verified inventory generation captured with the plan. Historical and
+    # automatically inferred numeric IDs can remain useful without one.
+    spool_selection_target: str | None = Field(default=None, max_length=70)
     spool_id: Optional[int] = Field(default=None, index=True)
     spool_name: Optional[str] = Field(default=None, max_length=256)
     # The Spoolman filament (type) the selected spool belongs to. Lets a print
@@ -630,6 +661,56 @@ class PrintFailure(SQLModel, table=True):
     category: FailureCategory = Field(
         sa_column=Column(EnumText(FailureCategory), nullable=False)
     )
+
+
+class PrinterDispatchLease(SQLModel, table=True):
+    """The exclusive right to attempt a start or transfer on one printer."""
+
+    __tablename__ = "printer_dispatch_leases"
+
+    printer_id: int = Field(primary_key=True, foreign_key="printers.id")
+    job_id: int = Field(
+        sa_column=Column(
+            Integer, ForeignKey("print_jobs.id"), nullable=False, unique=True
+        )
+    )
+    acquired_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class PrintDispatchResolution(SQLModel, table=True):
+    __tablename__ = "print_dispatch_resolutions"
+    __table_args__ = (enum_check("resolution", DispatchResolution),)
+
+    job_id: int = Field(
+        sa_column=Column(
+            Integer, ForeignKey("print_jobs.id", ondelete="CASCADE"), primary_key=True
+        )
+    )
+    resolution: DispatchResolution = Field(
+        sa_column=Column(EnumText(DispatchResolution), nullable=False)
+    )
+    resolved_by: int | None = Field(default=None, foreign_key="users.id")
+    resolved_at: NaiveDatetime = Field(default_factory=utcnow, primary_key=True)
+
+
+class PrintJobFeedAssignment(SQLModel, table=True):
+    __tablename__ = "print_job_feed_assignments"
+
+    job_id: int = Field(
+        sa_column=Column(
+            Integer, ForeignKey("print_jobs.id", ondelete="CASCADE"), primary_key=True
+        )
+    )
+    filament_index: int = Field(primary_key=True)
+    slot_key: str = Field(max_length=64)
+    expected_material: str = Field(max_length=128)
+    expected_color: str = Field(max_length=7)
+    expected_tray_uuid: str | None = Field(default=None, max_length=128)
+    initial_remain_percent: float | None = None
+    printer_estimated_usage_pct_points: float | None = None
+    spool_replaced: bool = False
+    assigned_by: int = Field(foreign_key="users.id")
+    assigned_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class PrintJobSpool(SQLModel, table=True):
@@ -829,3 +910,21 @@ class MultipartBuildConfirmation(SQLModel, table=True):
     requested_version: int
     valid_units: int
     created_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class PrinterObservation(SQLModel, table=True):
+    """Last live frame for readers outside the provider connection."""
+
+    __tablename__ = "printer_observations"
+    __audit_exclude__: ClassVar[bool] = True
+
+    printer_id: int = Field(
+        sa_column=Column(
+            Integer, ForeignKey("printers.id", ondelete="CASCADE"), primary_key=True
+        )
+    )
+    edit_epoch: str = Field(max_length=64)
+    edit_version: int = Field(sa_column=Column(BigInteger, nullable=False))
+    observed_at: NaiveDatetime
+    snapshot: dict = Field(sa_column=Column(JSON, nullable=False))
+    active_print: Optional[dict] = Field(default=None, sa_column=Column(JSON))

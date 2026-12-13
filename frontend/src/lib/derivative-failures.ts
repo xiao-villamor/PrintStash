@@ -21,6 +21,7 @@ export type DerivativeFailureCause =
   | "not_a_slicer_project"
   | "sliced_project"
   | "signed_project"
+  | "slicer_identity_ambiguous"
   | "unsupported_project_setting"
   | "unknown";
 
@@ -52,6 +53,7 @@ const CAUSES = {
   not_a_slicer_project: "not_a_slicer_project",
   sliced_project: "sliced_project",
   signed_project: "signed_project",
+  slicer_identity_ambiguous: "slicer_identity_ambiguous",
   invalid_project_profile: "file",
   unsupported_project_setting: "unsupported_project_setting",
 } as const satisfies Record<string, DerivativeFailureCause>;
@@ -97,6 +99,10 @@ export function derivativeFailureDetail(cause: DerivativeFailureCause): MessageD
     case "sliced_project":
       return uiMessage(
         "This project already holds sliced G-code, which can't be moved to another slicer. Download the original instead.",
+      );
+    case "slicer_identity_ambiguous":
+      return uiMessage(
+        "The saved project disagrees about which slicer created it. Download the original file.",
       );
     case "signed_project":
       return uiMessage(

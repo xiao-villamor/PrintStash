@@ -12,6 +12,7 @@ export interface SettingsNavSection {
 }
 
 export interface SettingsNavGroup {
+  id: string;
   label: string;
   sections: SettingsNavSection[];
 }
@@ -108,7 +109,7 @@ export function SettingsNav({
           <p className="px-2 py-3 text-sm text-muted-foreground">{uiText("No settings match")}</p>
         )}
         {filtered.map((group) => (
-          <div key={group.label} className="px-1 py-2">
+          <div key={group.id} className="px-1 py-2">
             <p className="px-2 pb-1 font-mono text-2xs font-medium uppercase tracking-wider text-muted-foreground">
               {group.label}
             </p>

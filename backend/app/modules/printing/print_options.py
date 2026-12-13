@@ -1,6 +1,7 @@
 """Rank known-good revisions using the printer's stored compatibility and rates."""
 
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from decimal import Decimal
 from math import isfinite
 
@@ -11,6 +12,7 @@ from app.db.models import (
     ArtifactMaterialRequirement,
     FilamentProfile,
     File,
+    FilePlateMaterialRequirement,
     FileRevisionStatus,
     FileType,
     Metadata,
@@ -23,6 +25,7 @@ from app.modules.printing import materials
 from app.modules.printing.costing import cost_profiles, filament_rate_for_job
 from app.modules.printing.printer_provider import capabilities_for_provider
 from app.modules.printing.production_costing import printer_hourly_cost
+from app.schemas.feed_assignments import PlateFilamentRead
 from app.schemas.plates import GcodePlateMetadata
 from app.schemas.print_options import (
     MaterialCostSource,
@@ -36,7 +39,7 @@ from app.schemas.print_options import (
 def _material_estimate(
     metadata: Metadata | GcodePlateMetadata,
     profiles: list[FilamentProfile],
-    requirements: list[ArtifactMaterialRequirement],
+    requirements: Sequence[ArtifactMaterialRequirement | FilePlateMaterialRequirement],
 ) -> tuple[Decimal, MaterialCostSource] | None:
     grams = metadata.filament_weight_g
     if len(requirements) == 1 and grams is not None and isfinite(grams) and grams >= 0:
@@ -56,6 +59,7 @@ def print_options(
     *,
     cost_basis: PrintCostBasis,
     limit: int,
+    plate_index: int | None = None,
 ) -> PrintOptionsRead:
     assert printer.id is not None
     known_good = (
@@ -94,15 +98,27 @@ def print_options(
         ):
             excluded["format_unsupported"] += 1
             continue
-        plate_index = None
+        selected_index = None
+        single_plate = False
         estimate_metadata: Metadata | GcodePlateMetadata | None = metadata
         if is_container(artifact):
             plates = plate_metadata(session, artifact)
+            single_plate = len(plates) == 1
+            if plate_index is not None:
+                plates = [plate for plate in plates if plate.number == plate_index]
             if len(plates) != 1:
                 excluded["plate_selection_required"] += 1
                 continue
-            plate_index, estimate_metadata = plates[0].number, plates[0].metadata
-        needs = requirements[artifact.id]
+            selected_index, estimate_metadata = plates[0].number, plates[0].metadata
+        needs = (
+            requirements[artifact.id]
+            if selected_index is None
+            else materials.material_requirements(session, artifact.id, selected_index)
+        )
+        # A previously enriched single plate may still have its pre-upgrade
+        # requirements on the Artifact until the recipe is regenerated.
+        if not needs and single_plate:
+            needs = requirements[artifact.id]
         nozzle = (
             estimate_metadata.nozzle_diameter_mm
             if estimate_metadata is not None
@@ -146,7 +162,7 @@ def print_options(
                 PrintOption(
                     file_id=artifact.id,
                     filename=artifact.original_filename,
-                    plate_index=plate_index,
+                    plate_index=selected_index,
                     estimated_time_s=seconds,
                     filament_g=estimate_metadata.filament_weight_g,
                     material_source=source,
@@ -156,6 +172,11 @@ def print_options(
                     else None,
                     estimated_cost_per_run=float(round(price, 4)),
                     color_advisories=fit.color_advisories,
+                    filaments=[
+                        PlateFilamentRead.model_validate(row.model_dump())
+                        for row in needs
+                        if isinstance(row, FilePlateMaterialRequirement)
+                    ],
                 ),
             )
         )

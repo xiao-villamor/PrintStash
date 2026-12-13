@@ -2,43 +2,66 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import time
 from contextlib import ExitStack
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, Callable
+from datetime import datetime, timedelta
+from functools import partial
+from typing import Any, Callable, cast
 
 from printstash_core.gcode import PrintArtifactFormatError, classify_print_artifact
+from printstash_core.printers.bambu import BambuClient
+from printstash_core.printers.bambu_feeds import ProjectFeeds
 from printstash_core.printers.contracts import ProjectPrintClient
-from sqlalchemy import case, update
-from sqlmodel import select
+from sqlalchemy import bindparam, case, or_, true, update
+from sqlmodel import Session, col, select
 
+from app.core.errors import OperationError
 from app.core.logging import get_logger
 from app.core.metrics import record_fleet_dispatch
 from app.core.time import utcnow
 from app.db.models import (
     CollectionRole,
+    CompatibilityPolicy,
+    FeedHoldReason,
     File,
     FileType,
     JobPriority,
     Model,
     Printer,
+    PrinterDispatchLease,
     PrinterProvider,
     PrinterRole,
     PrintJob,
     PrintJobState,
+    RoutingStrategy,
+    StockReason,
     User,
 )
 from app.db.scopes import live
 from app.db.session import get_session_factory
+from app.db.transactions import begin_write
 from app.modules.identity import printer_rbac, rbac
 from app.modules.media.sliced_gcode import is_container, plate_toolpath
 from app.modules.media.three_mf_preview import EmbeddedGcodeError
-from app.modules.printing import fleet, production_costing
+from app.modules.printing import (
+    dispatch_leases,
+    feed_assignments,
+    fleet,
+    materials,
+    production_attempts,
+    production_costing,
+    spool_reservations,
+)
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
 )
-from app.modules.printing.printer_provider import PrinterProviderClient, ProviderError
+from app.modules.printing.printer_provider import (
+    PrinterProviderClient,
+    ProviderError,
+    PrusaLinkProvider,
+)
 from app.modules.storage.artifact_content import (
     ArtifactContentError,
     ArtifactContentMissingError,
@@ -160,18 +183,48 @@ class DispatchOutcomeUnknownError(PrinterJobError):
     """Provider I/O began, so retrying could duplicate a physical print."""
 
     def __init__(self) -> None:
-        super().__init__("dispatch_outcome_unknown")
+        super().__init__(dispatch_leases.OUTCOME_UNKNOWN)
 
 
 @dataclass(frozen=True)
 class TransferReceipt:
     size_bytes: int
     sha256: str
+    start_requested_at: datetime | None = None
 
 
-def project_subtask_id() -> str:
-    """A LAN run ID shared with firmware before the first status report."""
-    return str(secrets.randbelow(2**63 - 1) + 1)
+def project_subtask_id(session: Session, printer_id: int) -> str:
+    """Allocate below the firmware's int32 clamp while holding the printer lease."""
+    while True:
+        identity = str(secrets.randbelow(2**31 - 2) + 1)
+        if (
+            session.exec(
+                select(PrintJob.id)
+                .where(
+                    PrintJob.printer_id == printer_id,
+                    or_(
+                        PrintJob.provider_job_id == identity,
+                        PrintJob.external_subtask_id == identity,
+                    ),
+                )
+                .limit(1)
+            ).first()
+            is None
+        ):
+            return identity
+
+
+def start_failure_code(exc: Exception) -> str:
+    """The job error for a failed start command.
+
+    Providers report ``dispatch_outcome_unknown`` when they cannot confirm a
+    command that may have reached the printer. This includes Bambu failures
+    after publishing and Moonraker success statuses with malformed
+    acknowledgements. Moonraker transport errors keep their provider code.
+    """
+    if isinstance(exc, ProviderError):
+        return exc.code
+    return "provider_error"
 
 
 async def transfer_artifact(
@@ -184,6 +237,9 @@ async def transfer_artifact(
     mark_outcome_unknown: bool = False,
     subtask_id: str | None = None,
     plate_index: int | None = None,
+    feeds: ProjectFeeds | None = None,
+    job_id: int | None = None,
+    managed_start: dispatch_leases.StockStart | None = None,
 ) -> TransferReceipt:
     """Single storage-to-provider transfer seam for immediate and queued sends."""
     try:
@@ -216,31 +272,115 @@ async def transfer_artifact(
                     raise PrinterJobError("project_subtask_required")
                 if not project:
                     local = toolpath
-                receipt = TransferReceipt(
-                    size_bytes=local.stat().st_size,
-                    sha256=await asyncio.to_thread(sha256_file, local),
-                )
-                try:
-                    await provider.upload(local, remote_filename)
-                    if start_print:
+                size_bytes = local.stat().st_size
+                sha256 = await asyncio.to_thread(sha256_file, local)
+                requested_at = None
+                # An upload alone never starts a print, so its failure is definite.
+                await provider.upload(local, remote_filename)
+                if start_print:
+                    before_publish = None
+                    prusalink = (
+                        cast(PrusaLinkProvider, provider)
+                        if isinstance(provider, PrusaLinkProvider)
+                        else None
+                    )
+                    if managed_start is not None:
+                        assert job_id is not None
+                        try:
+                            observation = await spool_reservations.observe(
+                                managed_start.actor, managed_start.selection_target
+                            )
+                        except OperationError as exc:
+                            raise dispatch_leases.StockStartRefused(exc.code) from exc
+
+                        def fence() -> None:
+                            nonlocal requested_at
+                            requested_at = dispatch_leases.begin_start(
+                                job_id,
+                                stock=managed_start,
+                                observation=observation,
+                                command_feed_slots=(
+                                    spool_reservations.feed_slots(feeds.assignments)
+                                    if feeds is not None
+                                    else None
+                                ),
+                            )
+
+                        if prusalink is not None or isinstance(provider, BambuClient):
+                            before_publish = fence
+                        else:
+                            await asyncio.to_thread(fence)
+                    elif job_id is not None:
+                        requested_at = await asyncio.to_thread(
+                            dispatch_leases.begin_start, job_id
+                        )
+                    try:
                         if (
                             project
                             and plate_index is not None
                             and subtask_id is not None
                         ):
-                            await provider.start_project(
-                                remote_filename, plate_index, subtask_id
+                            evidence = (
+                                partial(feed_assignments.persist_start_evidence, job_id)
+                                if job_id is not None
+                                else None
+                            )
+                            if (
+                                isinstance(provider, BambuClient)
+                                and before_publish is not None
+                            ):
+                                await provider.start_project(
+                                    remote_filename,
+                                    plate_index,
+                                    subtask_id,
+                                    feeds=feeds,
+                                    on_validated=evidence,
+                                    before_publish=before_publish,
+                                )
+                            else:
+                                await provider.start_project(
+                                    remote_filename,
+                                    plate_index,
+                                    subtask_id,
+                                    feeds=feeds,
+                                    on_validated=evidence,
+                                )
+                        elif (
+                            isinstance(provider, BambuClient)
+                            and before_publish is not None
+                        ):
+                            await provider.start(
+                                remote_filename, before_publish=before_publish
+                            )
+                        elif prusalink is not None and before_publish is not None:
+                            await prusalink.start(
+                                remote_filename,
+                                before_publish=partial(
+                                    asyncio.to_thread, before_publish
+                                ),
                             )
                         else:
                             await provider.start(remote_filename)
-                    return receipt
-                except Exception as exc:
-                    # Upload and start are non-transactional remote operations. A
-                    # transport error can arrive after the printer accepted either
-                    # request, therefore automatic replay is unsafe.
-                    if mark_outcome_unknown:
-                        raise DispatchOutcomeUnknownError() from exc
-                    raise
+                    except Exception as exc:
+                        # A managed command that crossed the fence is ambiguous
+                        # unless the provider positively rejected it.
+                        code = start_failure_code(exc)
+                        refused_before_publish = (
+                            isinstance(provider, BambuClient)
+                            and code in FeedHoldReason._value2member_map_
+                        )
+                        if mark_outcome_unknown and (
+                            code == dispatch_leases.OUTCOME_UNKNOWN
+                            or (
+                                managed_start is not None
+                                and requested_at is not None
+                                and code != "provider_command_rejected"
+                                and not refused_before_publish
+                            )
+                        ):
+                            raise DispatchOutcomeUnknownError() from exc
+                        raise
+                return TransferReceipt(size_bytes, sha256, requested_at)
         except ArtifactContentMissingError as exc:
             raise PrinterJobError("file_blob_missing") from exc
         except ArtifactContentError as exc:
@@ -252,44 +392,51 @@ async def transfer_artifact(
 
 
 def reconcile_stranded_dispatches() -> int:
-    """Fail fleet claims interrupted before provider outcome was known."""
-    with get_session_factory().scoped_session() as session:
-        rows = list(
-            session.exec(
-                select(PrintJob).where(
-                    PrintJob.state == PrintJobState.UPLOADING,
-                    PrintJob.dispatch_claimed_at.is_not(None),  # type: ignore[union-attr]
-                    live(PrintJob),
-                )
-            ).all()
-        )
-        now = utcnow()
-        for row in rows:
-            row.state = PrintJobState.FAILED
-            # Upload/start is not transactional with our database. The printer
-            # may already be printing even though the final DB write was lost,
-            # so automatic retry could start the same job twice. Keep the row
-            # visible for operator reconciliation, but never offer one-click
-            # retry for an unknown provider outcome.
-            row.error = "dispatch_outcome_unknown"
-            row.retryable = False
-            row.finished_at = now
-            row.updated_at = now
-            session.add(row)
-        if rows:
-            session.commit()
-        return len(rows)
+    """Settle each interrupted transfer without nesting other job locks."""
+    factory = get_session_factory()
+    now = utcnow()
+    with factory.scoped_session() as session:
+        job_ids = [
+            job.id
+            for job in session.exec(dispatch_leases.stranded_attempts(now))
+            if job.id is not None
+        ]
+    count = 0
+    for job_id in sorted(job_ids):
+        with factory.scoped_session() as session:
+            job = session.get(PrintJob, job_id)
+            if job is not None and dispatch_leases.reconcile_attempt(session, job, now):
+                session.commit()
+                count += 1
+    return count
 
 
-def _claim_next_sync() -> int | None:
+@dataclass(frozen=True)
+class StockDispatchCandidate:
+    job_id: int
+    printer_id: int
+    job_version: datetime
+    selection_target: str
+    requester_id: int | None
+    actor: spool_reservations.StockActor | None
+    manual: bool
+
+
+def _claim_next_sync(
+    excluded: set[int] | None = None,
+) -> int | StockDispatchCandidate | None:
     """Resolve and claim one job using a bounded, fixed-query scheduler batch."""
     claimed_at = utcnow()
     with get_session_factory().scoped_session() as session:
+        candidate_scope = col(PrintJob.id).not_in(excluded) if excluded else true()
         candidates = list(
             session.exec(
                 select(PrintJob)
                 .where(
                     PrintJob.state == PrintJobState.QUEUED,
+                    candidate_scope,
+                    col(PrintJob.id).not_in(spool_reservations.held_jobs()),
+                    col(PrintJob.hold_reason).is_(None),
                     PrintJob.dispatch_claimed_at.is_(None),  # type: ignore[union-attr]
                     live(PrintJob),
                 )
@@ -316,6 +463,9 @@ def _claim_next_sync() -> int | None:
         file_ids = {int(row.file_id) for row in candidates}
         model_ids = {int(row.model_id) for row in candidates}
         routing = fleet.build_routing_snapshot(session, file_ids)
+        assigned_feeds = feed_assignments.selections_for_jobs(
+            session, {int(job.id) for job in candidates if job.plate_index is not None}
+        )
         users = {
             int(row.id): row
             for row in session.exec(
@@ -351,8 +501,16 @@ def _claim_next_sync() -> int | None:
                     requested_printer_id,
                     snapshot=routing,
                     file_id=row.file_id,
+                    plate_index=row.plate_index,
+                    assignments=assigned_feeds.get(int(row.id), []),
+                    check_feeds=True,
                     target_group=row.target_group,
-                    compatibility_policy=row.compatibility_policy,
+                    compatibility_policy=(
+                        CompatibilityPolicy.SAFE
+                        if row.spool_selection_target is not None
+                        else row.compatibility_policy
+                    ),
+                    check_manual_compatibility=row.spool_selection_target is None,
                 )
             except fleet.FleetError as exc:
                 printer, blocked_reason = None, exc.code
@@ -376,13 +534,16 @@ def _claim_next_sync() -> int | None:
             collection_ids,
         )
 
-        candidate: PrintJob | None = None
+        candidate: tuple[int, int, datetime] | StockDispatchCandidate | None = None
         rates, estimate = None, None
         pending_updates: list[dict[str, object]] = []
         for row, printer, blocked_reason in resolved:
             requester = users.get(int(row.requested_by)) if row.requested_by else None
             artifact = artifacts.get(int(row.file_id))
             model = models.get(int(row.model_id))
+            assigned_id = printer.id if printer else None
+            assert row.id is not None
+            routed = blocked_reason is None
             if row.requested_by is not None and (
                 requester is None
                 or not requester.is_active
@@ -415,63 +576,391 @@ def _claim_next_sync() -> int | None:
                 )
             ):
                 blocked_reason = "collection_access_revoked"
-            assigned_id = printer.id if printer else None
-            if row.printer_id != assigned_id or row.blocked_reason != blocked_reason:
-                pending_updates.append(
-                    {
-                        "id": row.id,
-                        "printer_id": assigned_id,
-                        "printer_name": printer.name if printer else None,
-                        "blocked_reason": blocked_reason,
-                        "updated_at": claimed_at,
-                    }
+            if (
+                routed
+                and assigned_id is not None
+                and row.spool_selection_target is not None
+                and artifact is not None
+                and artifact.deleted_at is None
+                and model is not None
+                and model.deleted_at is None
+            ):
+                actor = (
+                    spool_reservations.StockActor(requester.id, requester.auth_version)
+                    if blocked_reason is None
+                    and requester is not None
+                    and requester.id is not None
+                    and requester.is_superuser
+                    and requester.is_active
+                    and requester.deleted_at is None
+                    else None
                 )
-            if blocked_reason is None and printer is not None:
-                candidate = row
+                candidate = StockDispatchCandidate(
+                    row.id,
+                    assigned_id,
+                    row.updated_at,
+                    row.spool_selection_target,
+                    row.requested_by,
+                    actor,
+                    row.routing_strategy == RoutingStrategy.MANUAL,
+                )
+                break
+            hold = (
+                FeedHoldReason(blocked_reason)
+                if blocked_reason in FeedHoldReason._value2member_map_
+                else None
+            )
+            if (
+                blocked_reason is None
+                and assigned_id is not None
+                and printer is not None
+                and row.spool_selection_target is None
+            ):
+                candidate = (row.id, assigned_id, row.updated_at)
                 rates, estimate = production_costing.job_cost_snapshot(
                     session, printer, row, artifact
                 )
                 break
+            if (
+                row.printer_id != assigned_id
+                or row.blocked_reason != blocked_reason
+                or hold is not None
+            ):
+                pending_updates.append(
+                    {
+                        "job_id": row.id,
+                        "job_version": row.updated_at,
+                        "printer_id": assigned_id,
+                        "printer_name": printer.name if printer else None,
+                        "blocked_reason": None if hold else blocked_reason,
+                        "hold_reason": hold,
+                        "updated_at": claimed_at,
+                    }
+                )
         if pending_updates:
-            # ORM dirty flushing can degrade to one UPDATE per row depending on
-            # dialect/session state. Primary-key bulk mappings preserve a fixed
-            # round-trip budget for the bounded scheduler batch.
-            session.execute(update(PrintJob), pending_updates)
-        session.commit()
-        if candidate is None or candidate.id is None:
+            # One bounded batch. A concurrent queue edit can supersede an
+            # advisory routing decision, including one that would set a hold.
+            jobs = PrintJob.__table__
+            if (
+                len(pending_updates) > 1
+                and session.get_bind().dialect.name == "postgresql"
+            ):
+                # The first update takes the shared library revision. Lock
+                # all rows in the lane editor's order before that trigger can
+                # run, so an editor holding a later job can finish its write.
+                session.exec(
+                    select(col(PrintJob.id))
+                    .where(
+                        col(PrintJob.id).in_(row["job_id"] for row in pending_updates)
+                    )
+                    .order_by(col(PrintJob.id))
+                    .with_for_update()
+                ).all()
+            session.connection().execute(
+                jobs.update()
+                .where(
+                    jobs.c.id == bindparam("job_id"),
+                    jobs.c.updated_at == bindparam("job_version"),
+                    jobs.c.state == PrintJobState.QUEUED,
+                )
+                .values(
+                    printer_id=bindparam("printer_id"),
+                    printer_name=bindparam("printer_name"),
+                    blocked_reason=bindparam("blocked_reason"),
+                    hold_reason=bindparam("hold_reason"),
+                    updated_at=bindparam("updated_at"),
+                ),
+                sorted(pending_updates, key=lambda row: cast(int, row["job_id"])),
+            )
+        if candidate is None:
+            session.commit()
             return None
-        result = session.exec(
-            update(PrintJob)
-            .where(
-                PrintJob.id == candidate.id,
-                PrintJob.state == PrintJobState.QUEUED,
-                PrintJob.dispatch_claimed_at.is_(None),  # type: ignore[union-attr]
-                live(PrintJob),
-            )
-            .values(
-                state=PrintJobState.UPLOADING,
-                production_rates=rates,
-                production_cost=estimate,
-                dispatch_claimed_at=claimed_at,
-                dispatch_attempts=PrintJob.dispatch_attempts + 1,
-                updated_at=claimed_at,
-            )
+        if isinstance(candidate, StockDispatchCandidate):
+            session.commit()
+            return candidate
+        candidate_id, printer_id, expected_updated_at = candidate
+        printer_name = next(
+            row.name for row in routing.printers if row.id == printer_id
+        )
+        if pending_updates:
+            # Queue edits lock jobs by ID. The next runnable job can have a
+            # lower ID than an earlier blocked row. Release the advisory writes
+            # before taking its lock, then claim only the version we inspected.
+            session.commit()
+        if not _stage_dispatch_claim(
+            session,
+            candidate_id,
+            printer_id,
+            expected_updated_at,
+            claimed_at,
+            printer_name,
+            rates,
+            estimate,
+        ):
+            session.rollback()
+            return None
+        session.commit()
+        return candidate_id
+
+
+def _stage_dispatch_claim(
+    session: Session,
+    candidate_id: int,
+    printer_id: int,
+    expected_updated_at: datetime,
+    claimed_at: datetime,
+    printer_name: str,
+    rates: Any,
+    estimate: Any,
+    *,
+    leased: bool = False,
+) -> bool:
+    result = session.exec(
+        update(PrintJob)
+        .where(
+            col(PrintJob.id) == candidate_id,
+            col(PrintJob.updated_at) == expected_updated_at,
+            col(PrintJob.hold_reason).is_(None),
+            col(PrintJob.state) == PrintJobState.QUEUED,
+            PrintJob.dispatch_claimed_at.is_(None),  # type: ignore[union-attr]
+            live(PrintJob),
+        )
+        .values(
+            state=PrintJobState.UPLOADING,
+            printer_id=printer_id,
+            printer_name=printer_name,
+            blocked_reason=None,
+            production_rates=rates,
+            production_cost=estimate,
+            dispatch_claimed_at=claimed_at,
+            start_requested_at=None,
+            start_confirmed_at=None,
+            dispatch_attempts=PrintJob.dispatch_attempts + 1,
+            updated_at=claimed_at,
+        )
+    )
+    if result.rowcount != 1:  # type: ignore[attr-defined]
+        return False
+    if not leased and not dispatch_leases.acquire(session, printer_id, candidate_id):
+        return False
+    return True
+
+
+def _lock_stock_candidate(
+    session: Session, candidate: StockDispatchCandidate
+) -> PrintJob | None:
+    begin_write(session, immediate=True)
+    production_attempts.lock_printer(session, candidate.printer_id)
+    job = production_attempts.lock_job(session, candidate.job_id)
+    if (
+        job is None
+        or job.state != PrintJobState.QUEUED
+        or job.deleted_at is not None
+        or job.dedupe_absorbed_at is not None
+        or job.hold_reason is not None
+        or job.dispatch_claimed_at is not None
+        or job.start_requested_at is not None
+        or job.start_confirmed_at is not None
+        or job.updated_at != candidate.job_version
+        or job.spool_selection_target != candidate.selection_target
+        or job.requested_by != candidate.requester_id
+        or candidate.manual != (job.routing_strategy == RoutingStrategy.MANUAL)
+        or (candidate.manual and job.printer_id != candidate.printer_id)
+    ):
+        return None
+    return job
+
+
+def _hold_stock_candidate(
+    candidate: StockDispatchCandidate,
+    reason: StockReason,
+    *,
+    check_compatibility: bool = False,
+) -> bool:
+    with get_session_factory().scoped_session() as session:
+        job = _lock_stock_candidate(session, candidate)
+        if job is None:
+            return False
+        if check_compatibility:
+            try:
+                spool_reservations.require_saved_compatibility(
+                    session, job, candidate.printer_id
+                )
+            except OperationError as exc:
+                if exc.code != materials.CONFIRMATION_REQUIRED:
+                    return False
+            else:
+                return False
+        lease = session.exec(
+            select(col(PrinterDispatchLease.job_id))
+            .where(col(PrinterDispatchLease.job_id) == candidate.job_id)
+            .with_for_update()
+        ).one_or_none()
+        if lease is not None:
+            return False
+        if candidate.actor is None and candidate.requester_id is not None:
+            spool_reservations.lock_stock(session)
+            if spool_reservations.eligible_requesters(
+                session, [candidate.requester_id], lock=True
+            ):
+                # The candidate had no authority to observe. Scan it again
+                # with the requester's new authorization snapshot.
+                return False
+        if not spool_reservations.stage_execution_hold(session, job, reason):
+            return False
+        if check_compatibility:
+            job.blocked_reason = materials.CONFIRMATION_REQUIRED
+        job.updated_at = max(
+            utcnow().replace(tzinfo=None), job.updated_at + timedelta(microseconds=1)
         )
         session.commit()
-        if result.rowcount != 1:  # type: ignore[attr-defined]
+        return True
+
+
+def _claim_stock_dispatch(
+    candidate: StockDispatchCandidate,
+    observation: spool_reservations.StockObservation,
+) -> dispatch_leases.FleetStockClaim | StockReason | None:
+    assert candidate.actor is not None
+    with get_session_factory().scoped_session() as session:
+        job = _lock_stock_candidate(session, candidate)
+        if job is None:
             return None
-        return int(candidate.id)
+        routing = fleet.build_routing_snapshot(session, {job.file_id})
+        feeds = feed_assignments.selections_for_jobs(session, {candidate.job_id})
+        printer, reason = fleet.choose_printer(
+            session,
+            job.routing_strategy,
+            job.printer_id,
+            snapshot=routing,
+            file_id=job.file_id,
+            plate_index=job.plate_index,
+            assignments=feeds.get(candidate.job_id, []),
+            check_feeds=True,
+            target_group=job.target_group,
+            compatibility_policy=CompatibilityPolicy.SAFE,
+            check_manual_compatibility=False,
+        )
+        artifact = session.get(File, job.file_id, populate_existing=True)
+        model = session.get(Model, job.model_id, populate_existing=True)
+        if (
+            reason is not None
+            or printer is None
+            or printer.id != candidate.printer_id
+            or artifact is None
+            or artifact.deleted_at is not None
+            or model is None
+            or model.deleted_at is not None
+        ):
+            return None
+        if candidate.manual:
+            spool_reservations.require_saved_compatibility(
+                session, job, candidate.printer_id
+            )
+        if not dispatch_leases.acquire(session, candidate.printer_id, candidate.job_id):
+            return None
+        job.printer_id = candidate.printer_id
+        job.printer_name = printer.name
+        decision = spool_reservations.stage_claim(
+            session, candidate.actor, job, observation
+        )
+        if not decision.granted:
+            dispatch_leases.release(session, candidate.job_id)
+            session.commit()
+            return decision.reason
+        rates, estimate = production_costing.job_cost_snapshot(
+            session, printer, job, artifact
+        )
+        claim = dispatch_leases.FleetStockClaim(
+            candidate.job_id,
+            candidate.printer_id,
+            job.dispatch_attempts + 1,
+            candidate.selection_target,
+            candidate.actor,
+            printer.edit_version,
+        )
+        # The lease was inserted before taking the stock mutex. Commit it with
+        # the frozen allocation and the exact queue row.
+        if not _stage_dispatch_claim(
+            session,
+            candidate.job_id,
+            candidate.printer_id,
+            candidate.job_version,
+            utcnow(),
+            printer.name,
+            rates,
+            estimate,
+            leased=True,
+        ):
+            return None
+        session.commit()
+        return claim
 
 
-async def dispatch_next(provider_builder: ProviderBuilder) -> int | None:
+async def dispatch_next(
+    provider_builder: ProviderBuilder, *, deadline: float | None = None
+) -> int | None:
     """Atomically claim and dispatch oldest eligible assigned fleet job."""
-    job_id = await asyncio.to_thread(_claim_next_sync)
-    if job_id is None:
+    claimed = await asyncio.to_thread(_claim_next_sync)
+    excluded: set[int] = set()
+    claim = None
+    while isinstance(claimed, StockDispatchCandidate):
+        if deadline is not None and time.monotonic() >= deadline:
+            return None
+        held = False
+        if claimed.actor is None:
+            held = await asyncio.to_thread(
+                _hold_stock_candidate, claimed, StockReason.REVIEW_REQUIRED
+            )
+        elif claimed.manual and await asyncio.to_thread(
+            _hold_stock_candidate,
+            claimed,
+            StockReason.REVIEW_REQUIRED,
+            check_compatibility=True,
+        ):
+            held = True
+        else:
+            try:
+                observation = await spool_reservations.observe(
+                    claimed.actor, claimed.selection_target
+                )
+                result = await asyncio.to_thread(
+                    _claim_stock_dispatch, claimed, observation
+                )
+                if isinstance(result, dispatch_leases.FleetStockClaim):
+                    claim = result
+                    claimed = claimed.job_id
+                    break
+                held = result is not None
+            except OperationError as exc:
+                logger.info(
+                    "stock claim refused job=%s code=%s", claimed.job_id, exc.code
+                )
+                reason = dispatch_leases.stock_refusal_reason(exc.code)
+                if reason is not None:
+                    held = await asyncio.to_thread(
+                        _hold_stock_candidate,
+                        claimed,
+                        reason,
+                        check_compatibility=exc.code == materials.CONFIRMATION_REQUIRED,
+                    )
+        if not held:
+            excluded.add(claimed.job_id)
+        if len(excluded) >= _CANDIDATE_BATCH_SIZE:
+            return None
+        claimed = await asyncio.to_thread(_claim_next_sync, excluded)
+    if claimed is None:
         return None
+    job_id = claimed
 
     try:
-        await _dispatch_claimed(job_id, provider_builder)
+        if claim is None:
+            await _dispatch_claimed(job_id, provider_builder)
+        else:
+            await _dispatch_claimed(job_id, provider_builder, claim=claim)
         record_fleet_dispatch("started")
+    except dispatch_leases.StockHoldWriteError as exc:
+        raise exc.error from None
     except Exception as exc:  # noqa: BLE001 - terminal state must always persist
         code = (
             exc.code
@@ -480,7 +969,15 @@ async def dispatch_next(provider_builder: ProviderBuilder) -> int | None:
         )
         logger.warning("fleet dispatch failed job=%s code=%s", job_id, code)
         record_fleet_dispatch("failed")
-        await asyncio.to_thread(_mark_dispatch_failed, job_id, code)
+        if (
+            claim is not None
+            and isinstance(exc, dispatch_leases.StockStartRefused)
+            and (reason := dispatch_leases.stock_refusal_reason(code)) is not None
+        ):
+            if exc.needs_hold_check:
+                await asyncio.to_thread(dispatch_leases.hold_stock_claim, claim, reason)
+        else:
+            await asyncio.to_thread(_mark_dispatch_failed, job_id, code, claim=claim)
     return job_id
 
 
@@ -491,17 +988,44 @@ class DispatchContext:
     remote_filename: str
     plate_index: int | None
     subtask_id: str | None
+    feeds: ProjectFeeds | None
+    leased: bool
+    stock_start: dispatch_leases.StockStart | None = None
 
 
-def _load_dispatch_context(job_id: int) -> DispatchContext:
+def _load_dispatch_context(
+    job_id: int,
+    claim: dispatch_leases.FleetStockClaim | None = None,
+) -> DispatchContext:
     with get_session_factory().scoped_session() as session:
-        job = session.get(PrintJob, job_id)
+        if claim is not None:
+            job = dispatch_leases.lock_stock_claim(session, claim)
+            if (
+                job is None
+                or job.start_requested_at is not None
+                or job.start_confirmed_at is not None
+            ):
+                raise dispatch_leases.StockStartRefused(
+                    "stock_review_required", needs_hold_check=False
+                )
+        else:
+            job = session.get(PrintJob, job_id)
         if job is None or job.deleted_at is not None or job.printer_id is None:
             raise RuntimeError("queue_job_not_found")
         printer = session.get(Printer, job.printer_id)
         artifact = session.get(File, job.file_id)
+        if claim is not None and (
+            printer is None
+            or artifact is None
+            or printer.edit_version != claim.printer_version
+            or printer.deleted_at is not None
+            or artifact.deleted_at is not None
+        ):
+            raise dispatch_leases.StockStartRefused("stock_selection_changed")
         if printer is None or artifact is None:
             raise RuntimeError("queue_dependency_missing")
+        if job.spool_selection_target is not None and claim is None:
+            raise dispatch_leases.StockStartRefused("stock_review_required")
         if job.plate_index is not None:
             # Automatic routing can change the destination after the job was queued.
             job.remote_filename = build_traceable_remote_filename(
@@ -510,52 +1034,112 @@ def _load_dispatch_context(job_id: int) -> DispatchContext:
                 native_project=printer.provider == PrinterProvider.BAMBU_LAN,
             )
             if printer.provider == PrinterProvider.BAMBU_LAN:
-                job.provider_job_id = project_subtask_id()
+                job.provider_job_id = project_subtask_id(session, job.printer_id)
             session.add(job)
             session.commit()
             session.refresh(printer)
             session.refresh(artifact)
+        lease = session.get(PrinterDispatchLease, job.printer_id)
         return DispatchContext(
             printer=printer,
             artifact=artifact,
             remote_filename=job.remote_filename,
             plate_index=job.plate_index,
             subtask_id=job.provider_job_id,
+            leased=claim is not None
+            or (
+                job.dispatch_claimed_at is not None
+                and lease is not None
+                and lease.job_id == job_id
+            ),
+            stock_start=dispatch_leases.stock_start_for(
+                job,
+                printer,
+                claim.actor,
+                printer_version=claim.printer_version,
+                artifact_sha256=artifact.sha256,
+                claim=claim,
+            )
+            if claim is not None
+            else None,
+            feeds=feed_assignments.project_feeds(session, job)
+            if job.plate_index is not None
+            and printer.provider == PrinterProvider.BAMBU_LAN
+            else None,
         )
 
 
-def _mark_dispatch_failed(job_id: int, code: str) -> None:
+def _mark_dispatch_failed(
+    job_id: int, code: str, *, claim: dispatch_leases.FleetStockClaim | None = None
+) -> None:
     with get_session_factory().scoped_session() as session:
-        job = session.get(PrintJob, job_id)
-        if job is not None:
-            job.state = PrintJobState.FAILED
-            job.error = code
-            job.retryable = code != "dispatch_outcome_unknown"
-            job.finished_at = utcnow()
-            job.production_cost = None
-            job.updated_at = utcnow()
-            session.add(job)
-            session.commit()
+        job = None
+        if claim is not None:
+            job = dispatch_leases.lock_stock_claim(session, claim)
+            if job is None:
+                return
+        if code in FeedHoldReason._value2member_map_:
+            if job is None:
+                job = production_attempts.lock_job(session, job_id)
+            if job is None:
+                return
+            dispatch_leases.lock_stock_settlement(session, [job])
+            changed = (
+                session.execute(
+                    update(PrintJob)
+                    .where(
+                        PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING
+                    )
+                    .values(
+                        state=PrintJobState.QUEUED,
+                        hold_reason=FeedHoldReason(code),
+                        provider_job_id=None,
+                        dispatch_claimed_at=None,
+                        start_requested_at=None,
+                        start_confirmed_at=None,
+                        production_cost=None,
+                        production_rates=None,
+                        updated_at=utcnow(),
+                    )
+                ).rowcount
+                == 1
+            )
+            if changed:
+                dispatch_leases.release_unstarted(session, job, confirmed=True)
+        else:
+            dispatch_leases.fail(
+                session,
+                job_id,
+                code,
+                queued=True,
+                definitely_not_started=code == "provider_command_rejected",
+            )
+        session.commit()
 
 
 def _mark_dispatch_started(
     job_id: int, context: DispatchContext, receipt: TransferReceipt
 ) -> None:
     with get_session_factory().scoped_session() as session:
-        now = utcnow()
-        # MQTT progress or completion can arrive before the start acknowledgement.
-        session.exec(
-            update(PrintJob)
-            .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
-            .values(
-                state=PrintJobState.STARTED,
-                started_at=now,
-                error=None,
-                retryable=False,
-                blocked_reason=None,
-                updated_at=now,
+        if receipt.start_requested_at is not None:
+            dispatch_leases.confirm_start(session, job_id, receipt.start_requested_at)
+        else:
+            # Older locally claimed work can finish its transfer without new proof.
+            now = utcnow()
+            # MQTT progress or completion can arrive before the start acknowledgement.
+            session.exec(
+                update(PrintJob)
+                .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
+                .values(
+                    state=PrintJobState.STARTED,
+                    started_at=now,
+                    error=None,
+                    retryable=False,
+                    blocked_reason=None,
+                    updated_at=now,
+                )
             )
-        )
+            dispatch_leases.release(session, job_id)
         session.commit()
         upsert_printer_file(
             session,
@@ -569,8 +1153,17 @@ def _mark_dispatch_started(
         )
 
 
-async def _dispatch_claimed(job_id: int, provider_builder: ProviderBuilder) -> None:
-    context = await asyncio.to_thread(_load_dispatch_context, job_id)
+async def _dispatch_claimed(
+    job_id: int,
+    provider_builder: ProviderBuilder,
+    *,
+    claim: dispatch_leases.FleetStockClaim | None = None,
+) -> None:
+    context = (
+        await asyncio.to_thread(_load_dispatch_context, job_id)
+        if claim is None
+        else await asyncio.to_thread(_load_dispatch_context, job_id, claim)
+    )
     printer = context.printer
     artifact = context.artifact
     remote_filename = context.remote_filename
@@ -589,7 +1182,7 @@ async def _dispatch_claimed(job_id: int, provider_builder: ProviderBuilder) -> N
             .get("print_stats", {})
             .get("state", "")
         ).lower()
-        if state not in {"standby", "ready", "idle", "complete", "cancelled"}:
+        if state not in {"standby", "ready", "idle", "complete", "cancelled", "error"}:
             raise ProviderError("printer_not_ready", code="printer_not_ready")
 
     receipt = await transfer_artifact(
@@ -601,6 +1194,9 @@ async def _dispatch_claimed(job_id: int, provider_builder: ProviderBuilder) -> N
         mark_outcome_unknown=True,
         plate_index=context.plate_index,
         subtask_id=context.subtask_id,
+        feeds=context.feeds,
+        job_id=job_id if context.leased else None,
+        managed_start=context.stock_start,
     )
 
     await asyncio.to_thread(_mark_dispatch_started, job_id, context, receipt)
@@ -610,14 +1206,12 @@ async def drain_dispatch_queue(
     provider_builder: ProviderBuilder, *, budget_seconds: float
 ) -> int:
     """Dispatch eligible queued fleet jobs until none is eligible or time runs out."""
-    import time
-
     deadline = time.monotonic() + budget_seconds
     dispatched = 0
     while time.monotonic() < deadline:
         scheduler_status.last_tick_at = utcnow()
         try:
-            job_id = await dispatch_next(provider_builder)
+            job_id = await dispatch_next(provider_builder, deadline=deadline)
             scheduler_status.last_error = None
         except Exception as exc:  # noqa: BLE001 - one bad claim ends the slice
             logger.exception("fleet dispatch slice failed")

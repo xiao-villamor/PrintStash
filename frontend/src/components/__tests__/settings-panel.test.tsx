@@ -33,6 +33,7 @@ import { backupCatalogKeys } from "@/lib/queries/settings-backup-catalog";
 import { listTasks, syncImportJobs } from "@/lib/task-center";
 import { storageConnectionKeys } from "@/lib/queries/settings-storage";
 import { queryKeys } from "@/lib/query-client";
+import { setLocale } from "@/lib/locale";
 import { clearLogin } from "@/lib/auth-store";
 import { BROWSER_EXTENSION_SETUP_STORAGE_KEY } from "@/lib/browser-extension-setup";
 import {
@@ -127,6 +128,7 @@ function renderSettings(options: RenderAppOptions = {}) {
       "GET /api/v1/notifications": json({ enabled: false, channels: [] }),
       "GET /api/v1/notifications/deliveries": json([]),
       "GET /api/v1/auth/oidc": json({ enabled: false }),
+      "GET /api/v1/energy/connections": json({ items: [], next_cursor: null }),
       "GET /api/v1/spoolman/status": json({ enabled: false, url: null, reachable: false }),
       "GET /api/v1/maintenance/audits": json([]),
       "GET /api/v1/models/trash": json([]),
@@ -181,11 +183,509 @@ afterEach(() => {
 });
 
 describe("SettingsPanel", () => {
+  describe("Spoolman consumption review", () => {
+    const listPath = "/api/v1/spoolman/consumption-receipts";
+    const receipt = {
+      id: 83,
+      print_job_id: 321,
+      printer_id: 7,
+      printer_name: "Workshop",
+      spool_id: 45,
+      grams: 2.98,
+      state: "needs_review",
+      reason: "dispatch_outcome_unknown",
+      effect: "possible",
+      finished_at: "2026-12-11T21:16:10Z",
+      observed_at: "2026-12-11T21:16:11Z",
+      target_matches_current: true,
+      can_reconcile: true,
+      resolution: null,
+      resolved_at: null,
+      edit_epoch: "a".repeat(32),
+      edit_version: 2,
+    };
+    const tag = `"spoolman-consumption-83-e${receipt.edit_epoch}-v2"`;
+    const disabled = {
+      enabled: false,
+      base_url: null,
+      has_api_key: false,
+      write_enabled: false,
+      write_force: false,
+      connected: false,
+      version: null,
+      error: null,
+      http_status: null,
+      native_hook_detected: false,
+      edit_epoch: receipt.edit_epoch,
+      edit_version: 1,
+    };
+    const listAnswer = json({ items: [receipt], next_cursor: null });
+    const detailPath = `${listPath}/83`;
+    const reconcilePath = `${detailPath}/reconcile`;
+
+    function renderConsumption(routes: RouteTable = {}) {
+      return renderSettings({
+        at: "/?section=spoolman",
+        routes: {
+          "GET /api/v1/spoolman": json(disabled),
+          [`GET ${listPath}`]: listAnswer,
+          [`GET ${detailPath}`]: json(receipt),
+          ...routes,
+        },
+      });
+    }
+
+    async function openReceipt() {
+      await userEvent.click(await screen.findByRole("button", { name: "Review print #321" }));
+      return within(await screen.findByRole("dialog", { name: "Review filament consumption" }));
+    }
+
+    async function recordAlreadyAccounted() {
+      const dialog = await openReceipt();
+      await userEvent.click(await dialog.findByRole("radio", { name: "Already accounted for" }));
+      await userEvent.click(dialog.getByRole("button", { name: "Record resolution" }));
+      return dialog;
+    }
+
+    it("opens receipt review with Spoolman disabled", async () => {
+      renderSettings({
+        at: "/?section=spoolman",
+        routes: {
+          "GET /api/v1/spoolman": json(disabled),
+          [`GET ${listPath}`]: listAnswer,
+        },
+      });
+
+      expect(
+        await screen.findByRole("switch", { name: /Enable Spoolman integration/ }),
+      ).not.toBeChecked();
+      expect(await screen.findByRole("button", { name: /^Review/ })).toBeVisible();
+    });
+
+    it("keeps the active receipt filter above the delayed Spoolman reads", async () => {
+      const connection = Promise.withResolvers<Response>();
+      const app = renderConsumption({
+        "GET /api/v1/spoolman": () => connection.promise,
+      });
+      const filter = await screen.findByRole("combobox", { name: "Receipt filter" });
+      await screen.findByRole("button", { name: "Review print #321" });
+      filter.focus();
+
+      await act(async () =>
+        connection.resolve(
+          json({
+            ...disabled,
+            enabled: true,
+            connected: true,
+            base_url: "http://spoolman.test:7912",
+          }),
+        ),
+      );
+      const connectionField = await screen.findByLabelText("Base URL");
+      expect(
+        filter.compareDocumentPosition(connectionField) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+
+      const materials = await screen.findByRole("link", { name: "Open Materials" });
+      expect(materials).toHaveAttribute("href", "/materials");
+      expect(
+        filter.compareDocumentPosition(materials) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(app.requests().some(({ url }) => url.startsWith("/api/v1/spoolman/spools"))).toBe(
+        false,
+      );
+      expect(filter).toHaveFocus();
+    });
+
+    it.each([false, true])("adds a receipt scroll stop only on overflow (%s)", async (overflow) => {
+      const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(320);
+      const content = vi
+        .spyOn(HTMLElement.prototype, "scrollHeight", "get")
+        .mockReturnValue(overflow ? 400 : 320);
+      try {
+        renderConsumption({
+          [`GET ${listPath}`]: json({ items: [receipt], next_cursor: "opaque=/" }),
+        });
+        const group = within(await screen.findByRole("group", { name: "Consumption to review" }));
+        const more = await group.findByRole("button", { name: "Load more receipts" });
+        const region = group.queryByRole("region", { name: "Consumption receipts" });
+        const list = group.getByRole("list");
+        const filter = group.getByRole("combobox", { name: "Receipt filter" });
+        expect(list).toBeVisible();
+        expect(region?.getAttribute("tabindex") ?? null).toBe(overflow ? "0" : null);
+        expect(region?.contains(list) ?? false).toBe(overflow);
+        expect(region?.contains(more) ?? false).toBe(false);
+        expect(region?.contains(filter) ?? false).toBe(false);
+      } finally {
+        height.mockRestore();
+        content.mockRestore();
+      }
+    });
+
+    it("shows measured hundredths for a small spool deduction", async () => {
+      renderSettings({
+        at: "/?section=spoolman",
+        routes: {
+          "GET /api/v1/spoolman": json(disabled),
+          [`GET ${listPath}`]: json({ items: [{ ...receipt, grams: 0.02 }], next_cursor: null }),
+        },
+      });
+
+      expect(await screen.findByText(/Spool #45 · 0\.02\s*g measured/)).toBeVisible();
+    });
+
+    it("keeps local receipt review available during a connection outage", async () => {
+      renderConsumption({ "GET /api/v1/spoolman": json({ detail: "unavailable" }, 503) });
+
+      expect(await screen.findByRole("button", { name: "Review print #321" })).toBeVisible();
+    });
+
+    it("offers a scoped retry for a failed receipt list", async () => {
+      const app = renderConsumption({
+        [`GET ${listPath}`]: json({ detail: "unavailable" }, 503),
+      });
+      const group = within(await screen.findByRole("group", { name: "Consumption to review" }));
+      expect(await group.findByRole("alert")).toHaveTextContent(
+        "Couldn’t load consumption receipts",
+      );
+      expect(group.queryByText("No consumption needs review.")).toBeNull();
+
+      app.route({ [`GET ${listPath}`]: json({ items: [], next_cursor: null }) });
+      await userEvent.click(group.getByRole("button", { name: "Retry" }));
+
+      expect(await group.findByText("No consumption needs review.")).toBeVisible();
+    });
+
+    it("loads the next receipt page with the opaque cursor", async () => {
+      const app = renderConsumption({
+        [`GET ${listPath}`]: json({ items: [receipt], next_cursor: "opaque=/" }),
+        [`GET ${listPath}?status=needs_review&cursor=opaque%3D%2F`]: json({
+          items: [{ ...receipt, id: 84, print_job_id: 322 }],
+          next_cursor: null,
+        }),
+      });
+
+      await userEvent.click(await screen.findByRole("button", { name: "Load more receipts" }));
+
+      expect(await screen.findByRole("button", { name: "Review print #322" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Review print #321" })).toBeVisible();
+      expect(
+        app.requestsWithMethod("GET").filter(({ url }) => url.startsWith(listPath)),
+      ).toHaveLength(2);
+    });
+
+    it("refreshes an open empty receipt list without querying the connection", async () => {
+      const read = Promise.withResolvers<Response>();
+      const user = userEvent.setup();
+      const pageUrl = `${listPath}?status=needs_review`;
+      const app = renderConsumption({
+        "GET /api/v1/spoolman": json({
+          ...disabled,
+          enabled: true,
+          connected: true,
+          base_url: "http://spoolman.test:7912",
+        }),
+        [`GET ${listPath}`]: json({ items: [], next_cursor: null }),
+      });
+      await screen.findByText("No consumption needs review.");
+      await screen.findByDisplayValue("http://spoolman.test:7912");
+      expect(app.requests().some(({ url }) => url.startsWith("/api/v1/spoolman/spools"))).toBe(
+        false,
+      );
+      const refresh = screen.getByRole("button", { name: "Refresh receipts" });
+      refresh.focus();
+      app.route({ [`GET ${pageUrl}`]: () => read.promise });
+      const before = app.requests().length;
+
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(refresh).toHaveAttribute("aria-disabled", "true"));
+      await user.keyboard("{Enter}");
+      expect(refresh).toHaveFocus();
+      expect(
+        app
+          .requests()
+          .slice(before)
+          .map(({ method, url }) => [method, url]),
+      ).toEqual([["GET", pageUrl]]);
+
+      await act(async () => read.resolve(listAnswer.clone()));
+      expect(await screen.findByRole("button", { name: "Review print #321" })).toBeVisible();
+      expect(refresh).toHaveFocus();
+      expect(refresh).not.toHaveAttribute("aria-disabled", "true");
+      expect(
+        app
+          .requests()
+          .slice(before)
+          .map(({ method, url }) => [method, url]),
+      ).toEqual([["GET", pageUrl]]);
+    });
+
+    it("reloads loaded receipt pages using the new cursor", async () => {
+      const pageUrl = `${listPath}?status=needs_review`;
+      const app = renderConsumption({
+        [`GET ${pageUrl}`]: json({ items: [receipt], next_cursor: "old" }),
+        [`GET ${pageUrl}&cursor=old`]: json({
+          items: [{ ...receipt, id: 84, print_job_id: 322 }],
+          next_cursor: null,
+        }),
+      });
+      await userEvent.click(await screen.findByRole("button", { name: "Load more receipts" }));
+      await screen.findByRole("button", { name: "Review print #322" });
+      app.route({
+        [`GET ${pageUrl}`]: json({
+          items: [{ ...receipt, id: 85, print_job_id: 323 }],
+          next_cursor: "new",
+        }),
+        [`GET ${pageUrl}&cursor=new`]: json({ items: [receipt], next_cursor: null }),
+      });
+      const before = app.requests().length;
+
+      await userEvent.click(screen.getByRole("button", { name: "Refresh receipts" }));
+
+      expect(await screen.findByRole("button", { name: "Review print #323" })).toBeVisible();
+      expect(screen.getAllByRole("button", { name: "Review print #321" })).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: "Review print #322" })).toBeNull();
+      expect(screen.getByRole("combobox", { name: "Receipt filter" })).toHaveValue("needs_review");
+      expect(
+        app
+          .requests()
+          .slice(before)
+          .map(({ method, url }) => [method, url]),
+      ).toEqual([
+        ["GET", pageUrl],
+        ["GET", `${pageUrl}&cursor=new`],
+      ]);
+    });
+
+    it("directs uncertain consumption to the original spool", async () => {
+      renderConsumption({
+        [`GET ${detailPath}`]: json({ ...receipt, target_matches_current: false }),
+      });
+      const dialog = await openReceipt();
+
+      expect(await dialog.findByText(/Spoolman may have applied the deduction/)).toBeVisible();
+      expect(dialog.getByText(/original Spoolman connection could differ/)).toBeVisible();
+      expect(dialog.getByRole("button", { name: "Record resolution" })).toBeDisabled();
+    });
+
+    it("distinguishes a hold from a possible deduction", async () => {
+      renderConsumption({
+        [`GET ${detailPath}`]: json({ ...receipt, effect: "none", reason: "provider_timeout" }),
+      });
+      const dialog = await openReceipt();
+
+      expect(await dialog.findByText(/PrintStash held the deduction/)).toBeVisible();
+      expect(dialog.queryByText(/may have applied the deduction/)).toBeNull();
+    });
+
+    it("leaves an in-flight receipt unavailable for reconciliation", async () => {
+      renderConsumption({ [`GET ${detailPath}`]: json({ ...receipt, can_reconcile: false }) });
+      const dialog = await openReceipt();
+
+      expect(await dialog.findByText(/This receipt can’t be resolved yet/)).toBeVisible();
+      expect(dialog.queryByRole("button", { name: "Record resolution" })).toBeNull();
+    });
+
+    it.each([409, 412, 428, 503])(
+      "requires a current receipt before re-submitting after HTTP %i",
+      async (status) => {
+        const app = renderConsumption({
+          [`POST ${reconcilePath}`]: json({ detail: "edit_conflict" }, status),
+        });
+        const dialog = await recordAlreadyAccounted();
+        const check = await dialog.findByRole("button", { name: "Check latest receipt" });
+        expect(dialog.getByRole("button", { name: "Record resolution" })).toBeDisabled();
+
+        app.route({ [`GET ${detailPath}`]: json({ ...receipt, edit_version: 3 }) });
+        await userEvent.click(check);
+
+        expect(await dialog.findByText(/Latest receipt loaded/)).toBeVisible();
+        expect(dialog.getByRole("radio", { name: "Already accounted for" })).toBeChecked();
+        expect(dialog.getByRole("button", { name: "Record resolution" })).toBeEnabled();
+        expect(
+          app.requestsWithMethod("POST").filter(({ url }) => url === reconcilePath),
+        ).toHaveLength(1);
+      },
+    );
+
+    it("confirms a lost save response by reading the same resolved receipt", async () => {
+      const app = renderConsumption({
+        [`POST ${reconcilePath}`]: json({ detail: "unavailable" }, 503),
+      });
+      const dialog = await recordAlreadyAccounted();
+      const check = await dialog.findByRole("button", { name: "Check latest receipt" });
+      app.route({
+        [`GET ${detailPath}`]: json({
+          ...receipt,
+          state: "reconciled",
+          can_reconcile: false,
+          resolution: "already_accounted",
+          edit_version: 3,
+        }),
+      });
+
+      await userEvent.click(check);
+
+      const recorded = await screen.findByText("Resolution recorded: Already accounted for");
+      expect(recorded).toHaveFocus();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(
+        app.requestsWithMethod("POST").filter(({ url }) => url === reconcilePath),
+      ).toHaveLength(1);
+    });
+
+    it("rejects a replacement receipt after database history changes", async () => {
+      const app = renderConsumption({
+        [`POST ${reconcilePath}`]: json({ detail: "edit_conflict" }, 412),
+      });
+      const dialog = await recordAlreadyAccounted();
+      const check = await dialog.findByRole("button", { name: "Check latest receipt" });
+      app.route({
+        [`GET ${detailPath}`]: json({
+          ...receipt,
+          state: "reconciled",
+          can_reconcile: false,
+          resolution: "adjusted_externally",
+          edit_epoch: "b".repeat(32),
+        }),
+      });
+
+      await userEvent.click(check);
+
+      expect(await dialog.findByRole("alert")).toHaveTextContent("The database history changed.");
+      expect(dialog.queryByText(/Adjusted in Spoolman/)).toBeNull();
+      expect(dialog.queryByRole("button", { name: "Record resolution" })).toBeNull();
+      expect(
+        app.requestsWithMethod("POST").filter(({ url }) => url === reconcilePath),
+      ).toHaveLength(1);
+    });
+
+    it("clears cached receipts when reconciliation is forbidden", async () => {
+      renderConsumption({ [`POST ${reconcilePath}`]: json({ detail: "forbidden" }, 403) });
+      await recordAlreadyAccounted();
+
+      const group = within(screen.getByRole("group", { name: "Consumption to review" }));
+      expect(await group.findByRole("alert")).toHaveTextContent("Administrator access is required");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(group.queryByText(/Workshop · Print/)).toBeNull();
+    });
+
+    it("retires the receipt dialog when the session changes", async () => {
+      const pending = Promise.withResolvers<Response>();
+      let activeSignal: AbortSignal | null | undefined;
+      renderConsumption({
+        [`POST ${reconcilePath}`]: (_path, init) => {
+          activeSignal = init?.signal;
+          return pending.promise;
+        },
+      });
+      await recordAlreadyAccounted();
+
+      await act(async () => clearLogin());
+
+      expect(activeSignal?.aborted).toBe(true);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("group", { name: "Consumption to review" })).toBeNull();
+      await act(async () => pending.resolve(json(receipt)));
+    });
+
+    it("blocks another resolution while acknowledgement is pending", async () => {
+      const pending = Promise.withResolvers<Response>();
+      const app = renderConsumption({ [`POST ${reconcilePath}`]: () => pending.promise });
+      const dialog = await recordAlreadyAccounted();
+
+      expect(dialog.getByRole("button", { name: "Record resolution" })).toBeDisabled();
+      expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+      expect(
+        app.requestsWithMethod("POST").filter(({ url }) => url === reconcilePath),
+      ).toHaveLength(1);
+      await act(async () => pending.resolve(json({ detail: "unavailable" }, 503)));
+    });
+
+    it("saves the selected local reconciliation with its receipt version", async () => {
+      const user = userEvent.setup();
+      const detail = `${listPath}/83`;
+      const reconciled = {
+        ...receipt,
+        state: "reconciled",
+        can_reconcile: false,
+        resolution: "already_accounted",
+        resolved_at: "2026-12-11T21:17:11Z",
+        edit_version: 3,
+      };
+      let receivedBase: string | null = null;
+      const detailAnswer = json(receipt);
+      detailAnswer.headers.set("ETag", tag);
+      const app = renderSettings({
+        at: "/?section=spoolman",
+        routes: {
+          "GET /api/v1/spoolman": json(disabled),
+          [`GET ${listPath}`]: () =>
+            receivedBase === null ? listAnswer.clone() : json({ items: [], next_cursor: null }),
+          [`GET ${detail}`]: detailAnswer,
+          [`POST ${detail}/reconcile`]: (_url, init) => {
+            receivedBase = new Headers(init?.headers).get("If-Match");
+            const response = json(reconciled);
+            response.headers.set("ETag", `"spoolman-consumption-83-e${receipt.edit_epoch}-v3"`);
+            return response;
+          },
+        },
+      });
+
+      await user.click(await screen.findByRole("button", { name: /^Review/ }));
+      const review = within(await screen.findByRole("dialog"));
+      await user.click(await review.findByRole("radio", { name: "Already accounted for" }));
+      await user.click(review.getByRole("button", { name: "Record resolution" }));
+
+      await waitFor(() => expect(receivedBase).toBe(tag));
+      const writes = app.requestsWithMethod("POST").filter(({ url }) => url.startsWith(listPath));
+      expect(writes.map(({ body }) => JSON.parse(body))).toEqual([
+        { resolution: "already_accounted" },
+      ]);
+    });
+
+    it("hides consumption receipt queries from a shared account", async () => {
+      const app = renderSettings({
+        at: "/?section=spoolman",
+        auth: memberSession(),
+        routes: { [`GET ${listPath}`]: listAnswer },
+      });
+
+      expect(
+        await screen.findByText("Only an administrator can configure Spoolman."),
+      ).toBeVisible();
+      expect(screen.queryByRole("heading", { name: "Consumption to review" })).toBeNull();
+      expect(app.requestsWithMethod("GET").some(({ url }) => url.startsWith(listPath))).toBe(false);
+    });
+  });
+
   describe("choosing a section", () => {
+    it("loads vault totals only when Overview is selected", async () => {
+      const app = renderSettings({ at: "/settings?section=design" });
+      const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+      await act(async () => app.client.invalidateQueries({ queryKey: queryKeys.vaultStats }));
+      const reads = () => app.requests().filter((r) => r.url === "/api/v1/models/stats");
+      expect(reads()).toHaveLength(0);
+      await userEvent.click(within(nav).getByRole("button", { name: "Overview" }));
+      await waitFor(() => expect(reads()).toHaveLength(1));
+    });
+
+    it("does not check for releases or server health in standalone Trash", async () => {
+      const app = renderSettings({ at: "/settings?section=trash" });
+      expect(await screen.findByRole("heading", { name: "Trash" })).toBeVisible();
+      expect(app.requests().filter((r) => r.url.startsWith("/api/v1/health/"))).toHaveLength(0);
+    });
+
     it("opens the overview by default", async () => {
       renderSettings();
 
       expect(await screen.findByRole("navigation", { name: "Settings sections" })).toBeVisible();
+    });
+
+    it("opens energy connections independently of Spoolman", async () => {
+      renderSettings({ at: "/settings?section=energy" });
+      expect(await screen.findByRole("button", { name: "Add connection" })).toBeVisible();
+      expect(await screen.findByText("No energy connections yet.")).toBeVisible();
     });
 
     it("separates remote connections from Library sources", async () => {
@@ -194,6 +694,16 @@ describe("SettingsPanel", () => {
       const nav = await screen.findByRole("navigation", { name: "Settings sections" });
       expect(within(nav).getByRole("button", { name: "Library sources" })).toBeVisible();
       expect(within(nav).getByRole("button", { name: "Remote storage" })).toBeVisible();
+    });
+
+    it("keeps keyboard focus on the active Settings control when its language changes", async () => {
+      renderSettings({ at: "/settings?section=design" });
+      const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+      within(nav).getByRole("button", { name: "Appearance" }).focus();
+
+      await act(async () => setLocale("fr"));
+
+      expect(within(nav).getByRole("button", { name: "Apparence" })).toHaveFocus();
     });
 
     it.each([
@@ -207,6 +717,7 @@ describe("SettingsPanel", () => {
       "notifications",
       "sso",
       "spoolman",
+      "energy",
       "design",
       "previews",
       "pricing",

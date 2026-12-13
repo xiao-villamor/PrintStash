@@ -6,11 +6,25 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
-from printstash_core.mesh.similarity import GeometryError, fingerprint_mesh
+from printstash_core.mesh.similarity import GeometryError
+from printstash_core.mesh.similarity.fingerprint import (
+    CanonicalKeys,
+    SampleMesh,
+    analyze_mesh,
+)
 
 from .mesh_facts import CompleteGeometry, FingerprintFailureCode, FingerprintResultState
 
 if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
+    from printstash_core.mesh.rasterizer import MatteDepth
+    from printstash_core.mesh.similarity.fingerprint import (
+        CanonicalKernel,
+        FloatArray,
+        IntArray,
+    )
+
     from .mesh_resources import PreparedMesh
 
 ALGORITHM_VERSION = "geometry-v7-sh5f4577c4"
@@ -131,15 +145,18 @@ def extract(prepared: PreparedMesh) -> FingerprintResult:
             whole["recipe"]["tessellation"] = prepared.brep["recipe"]
         records.append(FingerprintRecord(0, 1, whole, ()))
         if isinstance(prepared.geometry, CompleteGeometry):
-            for index, resource in enumerate(prepared.scene.resources, 1):
-                instances = tuple(
+            placements: dict[str, list[dict[str, Any]]] = {
+                resource.resource_id: [] for resource in prepared.scene.resources
+            }
+            for instance in prepared.scene.instances:
+                placements[instance.resource_id].append(
                     {
-                        "resource_id": resource.resource_id,
+                        "resource_id": instance.resource_id,
                         "transform": instance.transform.tolist(),
                     }
-                    for instance in prepared.scene.instances
-                    if instance.resource_id == resource.resource_id
                 )
+            for index, resource in enumerate(prepared.scene.resources, 1):
+                instances = tuple(placements.pop(resource.resource_id))
                 # Preserve scale/reflection per instance; resource arrays stay in
                 # their physical source frame and are not flattened or duplicated.
                 described = (
@@ -170,6 +187,62 @@ def extract(prepared: PreparedMesh) -> FingerprintResult:
         )
 
 
+def _canonical_kernel() -> CanonicalKernel | None:
+    """Keep the portable recipe when the extension predates fused hashing."""
+    import numpy as np
+
+    from .native_render import kernels
+
+    compute = getattr(kernels(), "canonical_geometry", None)
+    if compute is None:
+        return None
+
+    def canonical(
+        vertices: FloatArray, faces: IntArray, step: float, version: bytes, scale: bytes
+    ) -> tuple[CanonicalKeys, SampleMesh, int]:
+        physical, normalized, signs, data, seed = compute(
+            np.require(vertices, dtype=np.float64, requirements=["C", "A"]),
+            np.require(faces, dtype=np.int64, requirements=["C", "A"]),
+            step,
+            version,
+            scale,
+        )
+        keys = CanonicalKeys(
+            tuple(d.hex() for d in physical), tuple(d.hex() for d in normalized)
+        )
+        # Grid ties still point at the original unquantized positions.
+        ordered = np.frombuffer(data, np.uint32).reshape(faces.shape).astype(np.int64)
+        return keys, SampleMesh(vertices * signs, ordered), seed
+
+    return canonical
+
+
+def _matte_depth() -> MatteDepth | None:
+    """Adapt the optional PyO3 rasterizer for six small fingerprint views."""
+    import numpy as np
+    from printstash_core.mesh.rasterizer import MatteHits
+
+    from .native_render import kernels
+
+    compute = getattr(kernels(), "matte_depth", None)
+    if compute is None:
+        return None
+
+    def depth(
+        view: NDArray[np.float32],
+        screen: NDArray[np.float32],
+        handedness: float,
+        width: int,
+        height: int,
+    ) -> MatteHits:
+        count, indices, samples = compute(view, screen, handedness, width, height)
+        ids = np.frombuffer(indices, np.uint32).reshape(-1, 2)
+        data = np.frombuffer(samples, np.float64).reshape(-1, 4)
+        return MatteHits(count, ids[:, 0], ids[:, 1], data[:, 0], data[:, 1:])
+
+    return depth
+
+
 def _describe(vertices: Any, faces: Any, *, partial: bool) -> dict[str, Any]:
     import numpy as np
     from printstash_core.mesh.similarity.cloud import CLOUD_RECIPE, surface_cloud
@@ -178,11 +251,17 @@ def _describe(vertices: Any, faces: Any, *, partial: bool) -> dict[str, Any]:
         VIEW_RECIPE,
         describe_surface,
     )
-    from printstash_core.mesh.similarity.geometry import prepare_surface
     from printstash_core.mesh.similarity.verification import VERIFICATION_VERSION
 
-    core = fingerprint_mesh(vertices, faces)
-    surface = prepare_surface(vertices, faces)
+    from .native_render import edge_counter
+
+    analysis = analyze_mesh(
+        vertices,
+        faces,
+        canonical_kernel=_canonical_kernel(),
+        edge_counter=edge_counter(),
+    )
+    core, surface = analysis.fingerprint, analysis.surface
     values = asdict(core.metrics)
     values["radius"] = surface.radius
     values["normalized_area"] = core.metrics.surface_area / surface.radius**2
@@ -219,7 +298,11 @@ def _describe(vertices: Any, faces: Any, *, partial: bool) -> dict[str, Any]:
         values["recipe"]["surface_area_estimated"] = True
         return values
     shape = describe_surface(
-        surface, volume=core.metrics.volume, ambiguous_frame=core.ambiguous_frame
+        surface,
+        volume=core.metrics.volume,
+        ambiguous_frame=core.ambiguous_frame,
+        canonical_mesh=analysis.canonical_mesh,
+        matte_depth=_matte_depth(),
     )
     if shape.sh_basis_digest is not None and shape.sh_basis_digest != SH_BASIS_DIGEST:
         raise GeometryError("algorithm_basis_mismatch")

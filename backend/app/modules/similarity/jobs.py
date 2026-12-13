@@ -182,6 +182,10 @@ def _verify(ctx: JobContext) -> None:
         mark_idle(JobKind.SIMILARITY_VERIFY, seconds=IDLE_SECONDS)
     else:
         clear_idle(JobKind.SIMILARITY_VERIFY)
+        # Analysis can park while the last pair is leased here. Its
+        # completion nudge would hit that same idle window, delaying the
+        # terminal checkpoint even though the pair has already settled.
+        clear_idle(JobKind.SIMILARITY_ANALYZE)
     ctx.update(result={"units": units, "sliced_at": utcnow().isoformat()})
 
 

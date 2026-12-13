@@ -20,13 +20,63 @@ once, explicitly, rather than being asked per copy.
 
 from __future__ import annotations
 
-import pytest
-from sqlmodel import Session
+from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from decimal import Decimal
+from pathlib import Path
+from threading import Barrier
 
-from app.db.models import File, FileType, Printer, PrinterStatus, RoutingStrategy, User
-from app.modules.printing import fleet
+import httpx
+import pytest
+import pytest_asyncio
+from sqlalchemy import Engine, event
+from sqlmodel import Session, create_engine, select
+
+from app.core.config import settings
+from app.core.errors import ErrorKind, OperationError
+from app.db.migrate import run_migrations
+from app.db.models import (
+    File,
+    FileType,
+    JobPriority,
+    PrintBatch,
+    Printer,
+    PrinterStatus,
+    PrintJob,
+    PrintJobSpool,
+    PrintJobState,
+    RoutingStrategy,
+    SpoolReservationPlan,
+    User,
+)
+from app.db.session import (
+    SQLiteSessionFactory,
+    _set_sqlite_pragmas,
+    get_session_factory,
+    override_session_factory,
+)
+from app.db.url import normalize_database_url
+from app.modules.identity.auth import invalidate_user_sessions
+from app.modules.printing import (
+    fleet,
+    print_spools,
+    reservation_review,
+    spoolman,
+    spoolman_editing,
+)
+from app.modules.printing import spool_reservations as stock
 from app.schemas.fleet import BatchCreate, FleetSummary
-from tests.factories import build_printer
+from tests._statements import StatementLog
+from tests.containers import fresh_postgres_database
+from tests.factories import (
+    a_gcode_artifact,
+    build_print_job,
+    build_printer,
+    build_system_config,
+    build_user,
+)
+from tests.factories.stock_reservations import build_plain_demand
 from tests.integration.modules.printing.fleet.conftest import load_manual_state
 
 
@@ -162,3 +212,340 @@ class TestCreateBatch:
         )
 
         assert [job.blocked_reason for job in jobs] == ["no_format_compatible_printer"]
+
+
+@dataclass(frozen=True)
+class BoundBatch:
+    engine: Engine
+    actor: stock.StockActor
+    target: str
+    file_id: int
+    printer_ids: tuple[int, int]
+    weights: dict[int, int]
+    requests: list[httpx.Request]
+
+    def payload(self, quantity: int, *, printer_index: int = 0) -> BatchCreate:
+        return BatchCreate(
+            file_id=self.file_id,
+            quantity=quantity,
+            strategy=RoutingStrategy.MANUAL,
+            printer_id=self.printer_ids[printer_index],
+            spool_id=7,
+            spool_selection_target=self.target,
+        )
+
+    async def observe(self) -> fleet.StockAdmission:
+        with Session(self.engine) as session:
+            admission = await fleet.observe_admission(
+                session,
+                session.get_one(User, self.actor.user_id),
+                file_id=self.file_id,
+                plate_index=None,
+                plan=print_spools.plan_from_legacy(7, None, None),
+                selection_target=self.target,
+            )
+        assert admission is not None
+        return admission
+
+    def create(
+        self, session: Session, payload: BatchCreate, admission: fleet.StockAdmission
+    ) -> list[PrintJob]:
+        _, jobs = fleet.create_batch(
+            session,
+            payload,
+            session.get_one(User, self.actor.user_id),
+            stock=admission,
+        )
+        return jobs
+
+    def seed_job(
+        self,
+        session: Session,
+        admission: fleet.StockAdmission,
+        *,
+        demand: int,
+        priority: JobPriority = JobPriority.NORMAL,
+        position: int = 1,
+        frozen: bool = False,
+    ) -> int:
+        artifact = a_gcode_artifact(session, f"Existing {demand} g print")
+        build_plain_demand(session, artifact, demand)
+        job = build_print_job(
+            session,
+            artifact,
+            printer=session.get_one(Printer, self.printer_ids[1]),
+            requested_by=self.actor.user_id,
+            priority=priority,
+            queue_position=position,
+            state=PrintJobState.UPLOADING if frozen else PrintJobState.QUEUED,
+        )
+        assert artifact.id is not None and job.id is not None
+        plan = print_spools.plan_from_legacy(7, None, None)
+        stock.lock_stock(session)
+        print_spools.stage_plan(
+            session,
+            job,
+            plan,
+            selection_target=print_spools.VerifiedSpoolTarget(self.target),
+        )
+        decision = stock.stage_admission(
+            session,
+            self.actor,
+            job,
+            stock.StockCandidate(artifact.id, None, plan, self.target),
+            admission.observation,
+            direct=frozen,
+        )
+        assert decision.granted
+        session.commit()
+        return job.id
+
+
+@pytest_asyncio.fixture
+async def bound_batch(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[BoundBatch]:
+    url = (
+        fresh_postgres_database("batch_admission")
+        if getattr(request, "param", "sqlite") == "postgres"
+        else f"sqlite:///{tmp_path / 'batch.sqlite'}"
+    )
+    run_migrations(url)
+    engine = create_engine(normalize_database_url(url))
+    if engine.dialect.name == "sqlite":
+        event.listen(engine, "connect", _set_sqlite_pragmas)
+    previous_factory = get_session_factory()
+    override_session_factory(SQLiteSessionFactory(engine))
+    weights = {7: 100, 8: 100}
+    requests: list[httpx.Request] = []
+
+    def list_spools(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET" and request.url.path == "/api/v1/spool"
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "id": spool_id,
+                    "location": f"Shelf {spool_id}",
+                    "remaining_weight": weight,
+                    "filament": {"id": 42, "material": "PLA", "color_hex": "000000"},
+                }
+                for spool_id, weight in weights.items()
+            ],
+        )
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(list_spools)
+        ) as client:
+            monkeypatch.setattr(spoolman, "get_http_client", lambda: client)
+            with Session(engine) as session:
+                operator = build_user(session, superuser=True)
+                build_system_config(
+                    session,
+                    spoolman_enabled=True,
+                    spoolman_base_url="http://spool.test",
+                )
+                artifact = a_gcode_artifact(session)
+                build_plain_demand(session, artifact, 60)
+                printer = build_printer(session, name="Batch printer")
+                other = build_printer(session, name="Competing printer")
+                edit, config = spoolman_editing.read(session)
+                target = spoolman_editing.inventory_target(edit, config)
+                assert target is not None and operator.id is not None
+                assert artifact.id is not None and printer.id is not None
+                assert other.id is not None
+                environment = BoundBatch(
+                    engine,
+                    stock.StockActor(operator.id, operator.auth_version),
+                    target,
+                    artifact.id,
+                    (printer.id, other.id),
+                    weights,
+                    requests,
+                )
+            yield environment
+    finally:
+        override_session_factory(previous_factory)
+        engine.dispose()
+
+
+class TestBoundBatchAdmission:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("quantity", [1, 10, settings.fleet_batch_max_quantity])
+    async def test_loads_stock_queue_once(
+        self, bound_batch: BoundBatch, sql_statements: StatementLog, quantity: int
+    ) -> None:
+        admission = await bound_batch.observe()
+        with Session(bound_batch.engine) as session:
+            bound_batch.seed_job(session, admission, demand=20)
+            with sql_statements.recording():
+                jobs = bound_batch.create(
+                    session, bound_batch.payload(quantity), admission
+                )
+            assert [job.copy_index for job in jobs] == list(range(1, quantity + 1))
+            assert all(job.spool_filament_id == 42 for job in jobs)
+            assert [stock.is_held(session, int(job.id)) for job in jobs] == (
+                [False] + [True] * (quantity - 1)
+            )
+        assert len(bound_batch.requests) == 1
+        reads = [
+            " ".join(statement.sql.split())
+            for statement in sql_statements.statements
+            if statement.sql.startswith("SELECT")
+        ]
+        for source in (
+            "LEFT OUTER JOIN spool_reservation_plans",
+            "FROM spool_reservation_attempts LEFT OUTER JOIN spool_consumption_receipts",
+            "FROM spool_reservation_fences",
+            "FROM print_job_spools WHERE print_job_spools.print_job_id IN",
+        ):
+            assert sum(source in read for read in reads) == 1, source
+
+    @pytest.mark.asyncio
+    async def test_admits_copies_in_fleet_order(self, bound_batch: BoundBatch) -> None:
+        bound_batch.weights[7] = 170
+        admission = await bound_batch.observe()
+        with Session(bound_batch.engine) as session:
+            bound_batch.seed_job(session, admission, demand=20, frozen=True)
+            ahead = bound_batch.seed_job(session, admission, demand=40, position=2)
+            behind = bound_batch.seed_job(
+                session, admission, demand=30, priority=JobPriority.LOW, position=1
+            )
+            first, second = bound_batch.create(
+                session, bound_batch.payload(2), admission
+            )
+            assert first.id is not None and second.id is not None
+            decisions = stock.read_queue(
+                session,
+                bound_batch.actor,
+                admission.observation,
+                job_ids={ahead, behind, first.id, second.id},
+            )
+            assert decisions[ahead].granted
+            assert decisions[first.id].granted
+            (shortage,) = decisions[second.id].shortages
+            assert shortage.balance.reserved_g == Decimal(120)
+            assert shortage.missing_g == Decimal(10)
+            assert stock.is_held(session, second.id)
+            assert decisions[behind].granted
+
+    @pytest.mark.asyncio
+    async def test_refuses_revoked_authority(self, bound_batch: BoundBatch) -> None:
+        admission = await bound_batch.observe()
+        with Session(bound_batch.engine) as session:
+            invalidate_user_sessions(
+                session, session.get_one(User, bound_batch.actor.user_id)
+            )
+            session.commit()
+            with pytest.raises(
+                OperationError, match="spoolman_permission_denied"
+            ) as error:
+                bound_batch.create(session, bound_batch.payload(2), admission)
+            assert error.value.kind is ErrorKind.FORBIDDEN
+        with Session(bound_batch.engine) as session:
+            assert session.exec(select(PrintBatch)).first() is None
+
+    @pytest.mark.asyncio
+    async def test_rolls_back_partial_admission(self, bound_batch: BoundBatch) -> None:
+        admission = await bound_batch.observe()
+        with Session(bound_batch.engine) as session:
+            _, jobs = fleet.create_batch(
+                session,
+                bound_batch.payload(2),
+                session.get_one(User, bound_batch.actor.user_id),
+                commit=False,
+                stock=admission,
+            )
+            assert jobs[1].id is not None and stock.is_held(session, jobs[1].id)
+            session.rollback()
+        with Session(bound_batch.engine) as session:
+            assert session.exec(select(PrintBatch)).first() is None
+            assert session.exec(select(PrintJob)).first() is None
+            assert session.exec(select(PrintJobSpool)).first() is None
+            assert session.exec(select(SpoolReservationPlan)).first() is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "bound_batch",
+        ["sqlite", pytest.param("postgres", marks=pytest.mark.postgres)],
+        indirect=True,
+    )
+    async def test_serializes_batches_competing_for_one_roll(
+        self, bound_batch: BoundBatch
+    ) -> None:
+        admission = await bound_batch.observe()
+        start = Barrier(2)
+
+        def enqueue(printer_index: int) -> list[int]:
+            with Session(bound_batch.engine) as session:
+                start.wait(timeout=10)
+                jobs = bound_batch.create(
+                    session,
+                    bound_batch.payload(2, printer_index=printer_index),
+                    admission,
+                )
+                return [int(job.id) for job in jobs]
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            submissions = [pool.submit(enqueue, index) for index in range(2)]
+            copies = [submission.result(timeout=20) for submission in submissions]
+        with Session(bound_batch.engine) as session:
+            holds = [
+                [stock.is_held(session, job_id) for job_id in group] for group in copies
+            ]
+        assert sorted(holds) == [[False, True], [True, True]]
+
+
+class TestBatchReservationReview:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("focus_shortage", [False, True])
+    async def test_projects_stock_queue_once(
+        self,
+        bound_batch: BoundBatch,
+        sql_statements: StatementLog,
+        focus_shortage: bool,
+    ) -> None:
+        bound_batch.weights[7] = 170
+        admission = await bound_batch.observe()
+        with Session(bound_batch.engine) as session:
+            bound_batch.seed_job(session, admission, demand=20, frozen=True)
+            bound_batch.seed_job(session, admission, demand=40)
+            bound_batch.seed_job(
+                session, admission, demand=30, priority=JobPriority.LOW, position=1
+            )
+            first, shortage = bound_batch.create(
+                session, bound_batch.payload(2), admission
+            )
+            first_id = first.id
+            shortage_id = shortage.id
+            with sql_statements.recording():
+                review = await reservation_review.queue_review(
+                    session,
+                    bound_batch.actor,
+                    job_id=shortage_id if focus_shortage else None,
+                    printer_id=bound_batch.printer_ids[0],
+                    limit=1,
+                    offset=0,
+                )
+        (row,) = review.jobs
+        assert row.job_id == (shortage_id if focus_shortage else first_id)
+        assert review.first_shortage is not None
+        assert review.first_shortage.job_id == shortage_id
+        (roll,) = review.first_shortage.rolls
+        assert roll.stock.pending_g == Decimal(120)
+        assert roll.shortage_g == Decimal(10)
+        assert [replacement.spool_id for replacement in roll.replacements] == [8]
+        if focus_shortage:
+            assert review.first_shortage.rolls == row.rolls
+        (balance,) = review.spools
+        assert balance.pending_g == Decimal(150)
+        assert balance.free_g == Decimal(20)
+        assert (
+            sum(
+                "LEFT OUTER JOIN spool_reservation_plans" in statement.sql
+                for statement in sql_statements.statements
+            )
+            == 1
+        )

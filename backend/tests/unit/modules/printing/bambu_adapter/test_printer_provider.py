@@ -278,7 +278,7 @@ class TestBambuLanProvider:
             ("FAILED", "error"),
             ("IDLE", "standby"),
             ("PREPARE", "printing"),  # Preparation occupies the printer for routing.
-            ("SLICING", "standby"),
+            ("SLICING", "printing"),
         ],
     )
     def test_normalize_status_translates_bambu_vocabulary(
