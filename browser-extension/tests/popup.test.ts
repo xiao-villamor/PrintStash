@@ -472,6 +472,18 @@ describe("popup browser adapters", () => {
     await vi.waitFor(() => expect(writes).toEqual([expect.objectContaining({ collection_id: 7 })]));
   });
 
+  it("keeps settings available when the source tab closes before startup", async () => {
+    fakeBrowser.tabs.query = vi.fn().mockResolvedValue([]);
+    await fakeBrowser.storage.local.set(pairedDevice);
+    vi.stubGlobal("fetch", async () => readyVault());
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(element("#unsupported-page").hidden).toBe(false));
+    expect(button("#capture").hidden).toBe(true);
+    expect(fakeBrowser.scripting.executeScript).not.toHaveBeenCalled();
+    button("#tab-settings").click();
+    expect(element("#tab-settings").getAttribute("aria-selected")).toBe("true");
+  });
+
   it("shows only a compact empty state for an unsupported page", async () => {
     fakeBrowser.tabs.query = vi.fn().mockResolvedValue([{ url: "https://example.com" }]);
     await fakeBrowser.storage.local.set(pairedDevice);
@@ -5542,6 +5554,145 @@ describe("popup browser adapters", () => {
       "Thingiverse blocked access to its file list. Refresh this page and try again",
     );
     expect(element("#status").textContent).not.toContain("Complete it in this tab");
+  });
+
+  describe("localized Cults listings", () => {
+    async function openTranslatedModel(alternate: unknown) {
+      await fakeBrowser.storage.local.set(pairedDevice);
+      fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
+        {
+          id: 42,
+          title: "Organizador・Archivo STL Gratis para Impresión 3D・Cults",
+          url: "https://cults3d.com/es/modelo-3d/casa/organizador",
+        },
+      ]);
+      fakeBrowser.scripting.executeScript = vi.fn().mockResolvedValue([{ result: alternate }]);
+      const sources: string[] = [];
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith("/health"))
+          return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+        if (url.pathname.endsWith("/capture-capabilities")) return response({ owner_user_id: 9 });
+        if (url.pathname.endsWith("/capture-source-status")) {
+          sources.push(url.searchParams.get("source_url")!);
+          return response([
+            { id: 14, state: "completed", completion: "complete", resulting_model_id: 34 },
+          ]);
+        }
+        throw new Error("Unexpected request");
+      });
+      await import("../popup.ts");
+      await settle();
+      return sources;
+    }
+
+    it("finds the existing import through the English link published by Cults", async () => {
+      const canonical = "https://cults3d.com/en/3d-model/home/organizador";
+      const sources = await openTranslatedModel(canonical);
+      expect(sources).toEqual([canonical]);
+      expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/models/34");
+    });
+
+    it.each([
+      null,
+      "https://cults3d.com/en/3d-model/home/other",
+      "https://cults3d.com.attacker.test/en/3d-model/home/organizador",
+      "https://cults3d.com/en/3d-model/home/organizador?token=private",
+      "https://cults3d.com/en/3d-model/../home/organizador",
+      "https://user@cults3d.com/en/3d-model/home/organizador",
+    ])("stops a translated capture with an unverified alternate %s", async (alternate) => {
+      expect(await openTranslatedModel(alternate)).toEqual([]);
+      expect(button("#capture").hidden).toBe(true);
+      expect(element("#unsupported-page").textContent).toContain("English");
+    });
+  });
+
+  describe("manual Cults gallery", () => {
+    async function openManualGallery(images: string[] | null) {
+      await fakeBrowser.storage.local.set(pairedDevice);
+      fakeBrowser.tabs.query = vi
+        .fn()
+        .mockResolvedValue([
+          { id: 42, title: "Maceta", url: "https://cults3d.com/en/3d-model/home/maceta" },
+        ]);
+      fakeBrowser.scripting.executeScript = vi.fn(async ({ args }) => {
+        if (args?.[0] === "cults") {
+          if (!images) throw new Error("Gallery unavailable");
+          return [{ frameId: 0, result: images }];
+        }
+        if (args?.[1]?.operation === "metadata")
+          return [
+            {
+              frameId: 0,
+              result: {
+                ok: false,
+                code: "manual_file_required",
+                source: { title: "Maceta", creatorName: "Ada" },
+                jsonLd: [],
+              },
+            },
+          ];
+        return [{ frameId: 0, result: null }];
+      });
+      const sessions: Record<string, unknown>[] = [];
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init: RequestInit = {}) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/health"))
+          return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+        if (path.endsWith("/capture-capabilities"))
+          return response({
+            owner_user_id: 9,
+            import_intent: true,
+            resumable_slots: true,
+            resumable_gallery: true,
+          });
+        if (path.endsWith("/capture-source-status")) return response([]);
+        if (path.endsWith("/capture-sessions")) {
+          sessions.push(JSON.parse(stringBody(init)));
+          return response({ item: { id: 90, state: "completed" }, slots: [], recoverable: false });
+        }
+        if (path.endsWith("/capture-status"))
+          return response({ state: "completed", completion: "complete", resulting_model_id: 91 });
+        throw new Error("Unexpected transfer");
+      });
+      await import("../popup.ts");
+      await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+      button("#capture").click();
+      await vi.waitFor(() => expect(element("#manual-file-panel").hidden).toBe(false));
+      return sessions;
+    }
+
+    it("includes only the opted-in photo with a manually attached Cults file", async () => {
+      const sessions = await openManualGallery([
+        "https://images.cults3d.com/one.jpg",
+        "https://images.cults3d.com/two.jpg",
+      ]);
+      expect(element("#image-count").textContent).toBe("0 of 2");
+      expect(element("#page-thumb").hidden).toBe(true);
+      button("#change-images").click();
+      document.querySelectorAll<HTMLButtonElement>(".gallery-set-cover")[1].click();
+      button("#page-done").click();
+      expect(requiredElement("#page-thumb", HTMLImageElement).src).toContain("two.jpg");
+      expect(sessions).toEqual([]);
+      const input = requiredElement("#manual-file", HTMLInputElement);
+      const file = new File(["archive"], "maceta.zip");
+      Object.defineProperty(input, "files", { value: { 0: file, item: () => file, length: 1 } });
+      input.dispatchEvent(new Event("change"));
+      button("#capture").click();
+      await vi.waitFor(() => expect(button("#open-inbox").hidden).toBe(false));
+      expect(sessions).toMatchObject([
+        { files: [{ name: "maceta.zip" }], gallery: [{ name: "source-image-2" }] },
+      ]);
+    });
+
+    it("leaves the local file chooser usable when Cults photos fail to load", async () => {
+      const sessions = await openManualGallery(null);
+      expect(element("#image-summary").hidden).toBe(false);
+      expect(element("#image-count").textContent).toBe("Unavailable");
+      expect(button("#change-images").disabled).toBe(true);
+      expect(requiredElement("#manual-file", HTMLInputElement).disabled).toBe(false);
+      expect(sessions).toEqual([]);
+    });
   });
 
   it("uploads a user-selected Cults file through slots, PUT, and finalize without URL capture or retry", async () => {

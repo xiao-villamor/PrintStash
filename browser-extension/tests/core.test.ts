@@ -643,6 +643,13 @@ describe("model title from a marketplace tab title", () => {
     ).toBe("A LITTLE BOOK OF MAGIC! - PLANTER");
   });
   it.each([
+    ["Organizador・Archivo STL Gratis para Impresión 3D・Cults", "Organizador"],
+    ["書斎・整理・無料 STL ファイル（3Dプリント用）・Cults", "書斎・整理"],
+    ["Box・Mini・Cults", "Box・Mini・Cults"],
+  ])("keeps the local Cults title in %s", (title, expected) => {
+    expect(modelTitleFromPageTitle(title, "Cults")).toBe(expected);
+  });
+  it.each([
     ["🔌 Cable Clip・Free STL File for 3D printing・Cults", "Cults", "🔌 Cable Clip"],
     [
       "3D BENCHY by Prusa Research | Download free STL model | Printables.com",

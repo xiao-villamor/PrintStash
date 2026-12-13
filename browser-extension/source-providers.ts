@@ -1,3 +1,5 @@
+import { CULTS_MODEL_PATH } from "./cults-routes.ts";
+
 /** Page identities, never download hosts or provider credentials. */
 export const SOURCE_PROVIDERS = [
   {
@@ -28,7 +30,7 @@ export const SOURCE_PROVIDERS = [
     code: "cults",
     label: "Cults",
     hosts: ["cults3d.com", "www.cults3d.com"],
-    path: /^\/(?:[a-z]{2}\/)?3d-model\/[^/]+\/([^/]+)\/?$/i,
+    path: CULTS_MODEL_PATH,
   },
   {
     code: "thangs",

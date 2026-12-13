@@ -6,36 +6,47 @@ import {
 } from "./capture-adapter.ts";
 import { MarketplaceDownloadError, downloadMarketplaceFile } from "./marketplace-download.ts";
 import type { ProviderAdapter, ProviderPage, VisiblePage } from "./provider-adapter.ts";
+import { CULTS_ROUTES } from "./cults-routes.ts";
 
 export const CULTS_DOWNLOAD_ORIGINS = ["https://cults3d.com/*", "https://download.cults3d.com/*"];
+type CultsMetadata = { source: BrowserSourceMetadata; jsonLd: string[] };
 export type CultsPageResult =
-  | {
+  | (CultsMetadata & {
       ok: true;
       publicationId: string;
-      source: BrowserSourceMetadata;
-      jsonLd: string[];
       downloadUrl: string | null;
-    }
+    })
+  | (CultsMetadata & { ok: false; code: "manual_file_required" })
   | {
       ok: false;
       code: "contract_changed" | "native_download_required" | "request_failed" | "sign_in_required";
     };
 
 /** Native free-order CSRF stays in the source page; no checkout or payment is performed. */
-export async function requestCultsInMainWorld(args: {
-  publicationId: string;
-  operation: "metadata" | "download";
-}): Promise<CultsPageResult> {
+export async function requestCultsInMainWorld(
+  routes: typeof CULTS_ROUTES,
+  args: {
+    publicationId: string;
+    canonicalUrl: string;
+    operation: "metadata" | "download";
+  },
+): Promise<CultsPageResult> {
   const invalid = { ok: false, code: "contract_changed" } as const;
   if (
     location.hostname !== "cults3d.com" ||
     !/^[a-z0-9][a-z0-9_-]{0,200}$/i.test(args.publicationId)
   )
     return invalid;
-  const match = location.pathname.match(/^\/([a-z]{2})\/3d-model\/[^/]+\/([^/]+)\/?$/);
-  if (!match || match[2] !== args.publicationId) return invalid;
+  const match = location.pathname.match(/^\/([a-z]{2})\/([^/]+)\/[^/]+\/([^/]+)\/?$/);
+  if (!match || match[3] !== args.publicationId) return invalid;
   const pagePath = location.pathname;
   const locale = match[1];
+  const route = routes[locale];
+  if (!route || route.model.toLowerCase() !== match[2].toLowerCase()) return invalid;
+  if (locale !== "en") {
+    const links = document.head.querySelectorAll('link[rel="alternate"][hreflang="en"]');
+    if (links.length !== 1 || links[0].getAttribute("href") !== args.canonicalUrl) return invalid;
+  }
   const forms = [...document.querySelectorAll<HTMLFormElement>("main form")];
   const form = forms.find((f) => {
     const url = new URL(f.getAttribute("action") || "", location.origin);
@@ -50,14 +61,23 @@ export async function requestCultsInMainWorld(args: {
       !url.password
     );
   });
-  if (!form) return { ok: false, code: "native_download_required" };
+  if (!form && args.operation === "download")
+    return { ok: false, code: "native_download_required" };
   const source: BrowserSourceMetadata = {};
-  const author = document.querySelector<HTMLAnchorElement>(`main h2 a[href^="/${locale}/users/"]`);
+  // The MediaObject name can be in a different language from the visible listing.
+  const title =
+    document.querySelector("main h1")?.textContent?.trim() ||
+    document.querySelector<HTMLMetaElement>('meta[property="og:title"]')?.content.trim();
+  if (title && title.length <= 512) source.title = title;
+  const author = document.querySelector<HTMLAnchorElement>(
+    `main h2 a[href^="/${locale}/${route.users}/"]`,
+  );
   if (author?.textContent?.trim() && author.textContent.trim().length <= 512) {
     const url = new URL(author.getAttribute("href")!, location.origin);
     if (
       url.origin === location.origin &&
-      /^\/[a-z]{2}\/users\/[^/]+$/.test(url.pathname) &&
+      url.pathname.startsWith(`/${locale}/${route.users}/`) &&
+      /^\/[^/]+\/[^/]+\/[^/]+$/.test(url.pathname) &&
       !url.search &&
       !url.hash
     ) {
@@ -65,7 +85,9 @@ export async function requestCultsInMainWorld(args: {
       source.creatorUrl = url.href;
     }
   }
-  const license = document.querySelector<HTMLAnchorElement>(`main a[href^="/${locale}/licenses#"]`);
+  const license = document.querySelector<HTMLAnchorElement>(
+    `main a[href^="/${locale}/${route.licenses}#"]`,
+  );
   if (license?.textContent?.trim() && license.textContent.trim().length <= 1024) {
     const terms = license.closest("ul")?.cloneNode(true) as HTMLElement | undefined;
     terms?.querySelectorAll("svg").forEach((node) => node.remove());
@@ -87,6 +109,7 @@ export async function requestCultsInMainWorld(args: {
     jsonLd.reduce((n, s) => n + s.length, 0) > 1024 * 1024
   )
     return invalid;
+  if (!form) return { ok: false, code: "manual_file_required", source, jsonLd };
   const result = {
     ok: true,
     publicationId: args.publicationId,
@@ -108,7 +131,7 @@ export async function requestCultsInMainWorld(args: {
       body: new URLSearchParams({ authenticity_token: csrf }),
     });
     const final = new URL(response.url);
-    if (final.origin === location.origin && final.pathname === `/${locale}/log-in-choice`) {
+    if (final.origin === location.origin && final.pathname === `/${locale}/${route.signIn}`) {
       await response.body?.cancel();
       return { ok: false, code: "sign_in_required" };
     }
@@ -143,13 +166,11 @@ export async function requestCultsInMainWorld(args: {
     if (location.pathname !== pagePath) return invalid;
     const doc = new DOMParser().parseFromString(html, "text/html");
     const publication = doc.querySelector<HTMLAnchorElement>(
-      'main a[data-turbo-target][href*="/3d-model/"]',
+      `main a[data-turbo-target][href*="/${route.model}/"]`,
     );
-    if (
-      !publication ||
-      new URL(publication.getAttribute("href")!, location.origin).pathname !== pagePath
-    )
-      return invalid;
+    if (!publication) return invalid;
+    const ordered = new URL(publication.getAttribute("href")!, location.origin);
+    if (ordered.origin !== location.origin || ordered.pathname !== pagePath) return invalid;
     const links = [...doc.querySelectorAll<HTMLAnchorElement>('main a[data-turbo="false"]')]
       .map((a) => new URL(a.getAttribute("href") || "", location.origin))
       .filter(
@@ -197,10 +218,14 @@ export function cultsCaptureFromPage(
   const capture = buildBrowserCaptureMessage({
     provider: "Cults",
     pageUrl,
-    jsonLd: result.ok ? result.jsonLd : [],
-    sourceMetadata: result.ok ? result.source : undefined,
+    jsonLd: "jsonLd" in result ? result.jsonLd : [],
+    sourceMetadata: "source" in result ? result.source : undefined,
   });
-  if (!result.ok) return capture;
+  if (!result.ok) {
+    if (result.code === "manual_file_required" && capture.manual_file)
+      capture.manual_file.gallery = "opt_in";
+    return capture;
+  }
   return {
     ...capture,
     state: "ready",
@@ -291,7 +316,8 @@ export function cultsProvider(
       const publicationId = capture.source.source_item_id;
       if (!publicationId) return capture;
       const result = await page.inPage(requestCultsInMainWorld, [
-        { publicationId, operation: "metadata" },
+        CULTS_ROUTES,
+        { publicationId, operation: "metadata", canonicalUrl: capture.source.canonical_url },
       ]);
       return result ? cultsCaptureFromPage(page.url, result) : capture;
     },
@@ -300,7 +326,8 @@ export function cultsProvider(
       if (!publicationId)
         throw new MarketplaceDownloadError("Reopen the Cults publication to continue.");
       const result = await page.inPage(requestCultsInMainWorld, [
-        { publicationId, operation: "download" },
+        CULTS_ROUTES,
+        { publicationId, operation: "download", canonicalUrl: draft.source.canonical_url },
       ]);
       if (!result) throw new MarketplaceDownloadError("Cults download could not be checked.");
       for (const candidate of selected) cultsDownloadUrl(candidate, result);

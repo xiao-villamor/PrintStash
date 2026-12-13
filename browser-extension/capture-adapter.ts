@@ -305,7 +305,12 @@ export interface BrowserCaptureMessage {
   kind: "browser_source";
   state: "ready" | "manual_file_required";
   message?: string;
-  manual_file?: { mapping: "user_selected_file"; source_item_id: string | null };
+  manual_file?: {
+    mapping: "user_selected_file";
+    source_item_id: string | null;
+    /** A verified listing can offer its photos even when the file is local. */
+    gallery?: "opt_in";
+  };
   source: CaptureSourceDraft;
   candidates: Array<{
     id: string;

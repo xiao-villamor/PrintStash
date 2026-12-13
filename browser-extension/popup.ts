@@ -104,6 +104,7 @@ import {
   type ProviderPage,
 } from "./provider-adapter.ts";
 import { providerAdapter } from "./providers.ts";
+import { cultsSourceUrl } from "./cults-routes.ts";
 import { UploadTooLargeError } from "./slot-upload.ts";
 import {
   createBrowserProviderAdapter,
@@ -179,7 +180,7 @@ if (panelMode) {
   );
 }
 
-type Page = { id?: number; title?: string; url?: string };
+type Page = { id?: number; title?: string; url?: string; unsupportedReason?: string };
 type Source = SourceProviderLabel | "Direct file" | null;
 type Config = {
   vault: string;
@@ -206,6 +207,8 @@ const runtimeMarker = requiredElement("#runtime-marker", HTMLElement);
 const pageLabel = requiredElement("#page", HTMLElement);
 const pageHost = requiredElement("#page-host", HTMLElement);
 const unsupportedPage = requiredElement("#unsupported-page", HTMLElement);
+const unsupportedDescription = requiredElement("#unsupported-page p", HTMLElement);
+const defaultUnsupportedDescription = unsupportedDescription.textContent;
 const pageContext = requiredElement("#page-context", HTMLElement);
 const sourceActions = requiredElement("#source-actions", HTMLElement);
 const sourceLabel = requiredElement("#source", HTMLElement);
@@ -1386,6 +1389,8 @@ function renderConnection(
 }
 
 function renderActivePage() {
+  unsupportedDescription.textContent =
+    activePage?.unsupportedReason ?? defaultUnsupportedDescription;
   const classified = activePage?.url ? classifyModelPage(activePage.url) : null;
   activeSource =
     classified === "Printables" ||
@@ -1734,13 +1739,13 @@ function isRichProvider(source: Source): source is Exclude<Source, "Direct file"
     source === "MakerOnline"
   );
 }
-function providerPage(signal: AbortSignal): ProviderPage | null {
-  if (!activePage?.id || !activePage.url) return null;
+function providerPage(signal: AbortSignal, tab = activePage): ProviderPage | null {
+  if (!tab?.id || !tab.url) return null;
   return createProviderPage({
     browser,
-    tabId: activePage.id,
-    url: activePage.url,
-    title: activePage.title ?? "",
+    tabId: tab.id,
+    url: tab.url,
+    title: tab.title ?? "",
     signal,
     defaultDeadlineMs: captureTimeoutMs(PAGE_REQUEST_DEADLINE_MS),
     notify: (message) => showStatus(message),
@@ -2252,26 +2257,33 @@ async function runCapture() {
       : null;
     capture.assertCurrent();
     const captureRoute = browserCaptureRoute(visibleCapture);
+    let images: SourceGalleryImage[] | null = [];
+    if (
+      visibleCapture &&
+      importIntentSupported &&
+      activePage?.id &&
+      (captureRoute === "candidate_confirmation" ||
+        visibleCapture.manual_file?.gallery === "opt_in")
+    ) {
+      const tabId = activePage.id;
+      try {
+        images = await capture.run((signal) => readGallery(visibleCapture, tabId, signal));
+      } catch {
+        capture.assertCurrent();
+        images = null;
+      }
+      capture.assertCurrent();
+    }
     if (captureRoute === "manual_file") {
       if (!visibleCapture) throw new Error("The active tab has no normalized capture source.");
       renderManualFileSelection(visibleCapture);
+      renderGallery(images, []);
       showStatus(visibleCapture.message || manualFileInstruction());
       return;
     }
     if (captureRoute === "candidate_confirmation") {
       if (!visibleCapture || !adapter)
         throw new Error("The active tab has no normalized capture source.");
-      let images: SourceGalleryImage[] | null = [];
-      if (importIntentSupported && activePage?.id) {
-        const tabId = activePage.id;
-        try {
-          images = await capture.run((signal) => readGallery(visibleCapture, tabId, signal));
-        } catch {
-          capture.assertCurrent();
-          images = null;
-        }
-        capture.assertCurrent();
-      }
       if (!activePage?.url) throw new Error("The active tab has no capture URL.");
       const defaults = defaultCaptureSelection(visibleCapture, activePage.url);
       try {
@@ -2446,13 +2458,13 @@ async function followMovedTab(): Promise<boolean> {
   if (!shownUrl) return false;
   const shown = sourcePublication(shownUrl);
   if (!shown) return false;
-  const [page] = await captureTabs();
+  const page = await capturePage();
   const current = page?.url ? sourcePublication(page.url) : null;
   const sameModel = current?.code === shown.code && current.itemId === shown.itemId;
   if (sameModel && page?.url && sourceFileId(page.url) === sourceFileId(shownUrl)) return false;
   retireCapture();
   clearInboxAction();
-  activePage = current ? page : null;
+  activePage = current || page?.unsupportedReason ? page : null;
   renderActivePage();
   if (!current) {
     showStatus("The model page is no longer available. Reopen it to import.", "error");
@@ -2774,9 +2786,22 @@ async function captureTabs(): Promise<Page[]> {
   ];
 }
 
+async function capturePage(): Promise<Page | null> {
+  const [tab] = await captureTabs();
+  const publication = tab?.url ? sourcePublication(tab.url) : null;
+  if (publication?.code !== "cults") return tab ?? null;
+  const page = providerPage(AbortSignal.timeout(captureTimeoutMs(PAGE_REQUEST_DEADLINE_MS)), tab);
+  const url = page && (await cultsSourceUrl(page, publication.itemId).catch(() => null));
+  if (url) return { ...tab, url };
+  return {
+    unsupportedReason:
+      "PrintStash could not verify the link to this model. Reload the page or open this design in English on Cults.",
+  };
+}
+
 async function initialize() {
   lockConnection(true);
-  const [stored, openTabs] = await Promise.all([
+  const [stored, page] = await Promise.all([
     browser.storage.get([
       "vault",
       "username",
@@ -2785,12 +2810,12 @@ async function initialize() {
       "deviceName",
       "popupTab",
     ]),
-    captureTabs(),
+    capturePage(),
   ]);
   reviewBeforeImporting.checked = await importPreferences
     .reviewBeforeImporting()
     .catch(() => false);
-  activePage = openTabs[0] || null;
+  activePage = page;
   if (windowTabId !== null && activePage?.url) {
     restoredCapture = await takeDetachedCapture(
       sessionStore,
@@ -2815,7 +2840,7 @@ async function initialize() {
   await renderMarketplaceAccess();
   const pending = await takePendingConnection(sessionStore).catch(() => null);
   if (pending && (await resumePendingConnection(pending))) return;
-  const prepared = await takePreparedSetup(activePage);
+  const prepared = activePage && (await takePreparedSetup(activePage));
   if (prepared) {
     fillConnectionForm(prepared);
     connectionPanel.hidden = false;
