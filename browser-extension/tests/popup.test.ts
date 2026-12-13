@@ -321,7 +321,7 @@ describe("popup browser adapters", () => {
     expect(element("#selection-message").hidden).toBe(true);
   });
 
-  it("starts a large model on its ZIP and refuses more files than one import takes", async () => {
+  it("bounds the selection on a ZIP-backed publication", async () => {
     await reviewLargeModel();
     expect(element("#files-title").textContent).toBe("1 of 66 files");
     expect(element("#candidate-list").textContent).toContain("Model files.zip89.7 MB");
@@ -962,7 +962,7 @@ describe("popup browser adapters", () => {
     expect(button("#capture").hidden).toBe(true);
   });
 
-  it("takes partial imports to review from Capture and History", async () => {
+  it("takes partial imports to review from both tabs", async () => {
     await openExisting({ state: "completed", completion: "partial", resulting_model_id: 37 });
     expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/inbox/12");
     expect(element("#status-message").textContent).toContain("Partially imported");
@@ -1476,6 +1476,17 @@ describe("popup browser adapters", () => {
   });
 
   const pairedDevice = { vault: "https://prints.example.com", deviceCredential: "test-device" };
+
+  function sourceUpdate(
+    provider = "printables",
+    itemId = "3161",
+    sender = { id: fakeBrowser.runtime.id, url: fakeBrowser.runtime.getURL("/popup.html?tab=42") },
+  ) {
+    return fakeBrowser.runtime.onMessage.trigger(
+      { type: "printstash-source-updated", provider, itemId },
+      sender,
+    );
+  }
   const readyVault = () => response({ status: "ok", name: "PrintStash" });
 
   it("asks to pair again when the server no longer knows this browser", async () => {
@@ -2435,7 +2446,7 @@ describe("popup browser adapters", () => {
     ).toBe(false);
   });
 
-  it("distinguishes and filters named print settings with identical filenames", async () => {
+  it("filters by print setting when filenames match", async () => {
     await fakeBrowser.storage.local.set({ vault: pairedVault, deviceCredential: "device-secret" });
     fakeBrowser.tabs.query = vi
       .fn()
@@ -4267,6 +4278,35 @@ describe("popup browser adapters", () => {
       });
     });
 
+    it("notifies other extension views using only the publication identity", async () => {
+      const announce = vi.fn().mockResolvedValue(false);
+      fakeBrowser.runtime.sendMessage = announce;
+      const importing = await importPlanter();
+      const notice = { type: "printstash-source-updated", provider: "makerworld", itemId: "52226" };
+      expect(announce.mock.calls).toEqual([[notice]]);
+      importing.resolve(
+        response({ state: "completed", completion: "complete", resulting_model_id: 91 }),
+      );
+      await vi.waitFor(() => expect(announce.mock.calls).toEqual([[notice], [notice]]));
+    });
+
+    it("keeps its active transfer during another window's update", async () => {
+      const importing = await importPlanter();
+      await sourceUpdate("makerworld", "52226");
+      await settle();
+      expect(element("#import-progress").hidden).toBe(false);
+      const reads = vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => String(url).includes("capture-source-status"));
+      expect(reads).toHaveLength(1);
+      importing.resolve(
+        response({ state: "completed", completion: "complete", resulting_model_id: 91 }),
+      );
+      await vi.waitFor(() =>
+        expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/models/91"),
+      );
+    });
+
     it("replaces the import form with progress", async () => {
       await importPlanter();
 
@@ -4581,7 +4621,7 @@ describe("popup browser adapters", () => {
   });
 
   describe("preserving the Printables review", () => {
-    async function reviewedModel(fileIds = ["19"], imageCount = 3) {
+    async function reviewedModel(fileIds = ["19"], imageCount = 3, status = () => response([])) {
       await fakeBrowser.storage.local.set(pairedDevice);
       fakeBrowser.scripting.executeScript = printablesTab();
       fakeBrowser.runtime.getPlatformInfo = vi.fn().mockResolvedValue({ os: "linux" }) as never;
@@ -4597,7 +4637,7 @@ describe("popup browser adapters", () => {
             resumable_slots: true,
             resumable_gallery: true,
           });
-        if (path.endsWith("/capture-source-status")) return response([]);
+        if (path.endsWith("/capture-source-status")) return status();
         if (path.endsWith("/graphql/")) {
           const query = JSON.parse(stringBody(init)).query;
           if (query.includes("getDownloadLink"))
@@ -4637,6 +4677,83 @@ describe("popup browser adapters", () => {
       return sessions;
     }
 
+    it("replaces a stale review when another window imports the same source", async () => {
+      const status = vi
+        .fn()
+        .mockReturnValueOnce(response([]))
+        .mockImplementation(() =>
+          response([
+            { id: 12, state: "completed", completion: "complete", resulting_model_id: 37 },
+          ]),
+        );
+      const sessions = await reviewedModel(["19"], 3, status);
+      button("#change-images").click();
+      await sourceUpdate();
+      await vi.waitFor(() =>
+        expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/models/37"),
+      );
+      expect(button("#capture").hidden).toBe(true);
+      expect(element("#import-panel").dataset.page).toBeUndefined();
+      expect(button("#import-again").hidden).toBe(false);
+      button("#import-again").click();
+      await vi.waitFor(() => expect(element("#image-count").textContent).toBe("3 of 3"));
+      expect(sessions).toEqual([]);
+    });
+
+    it("follows another window's import through completion", async () => {
+      const status = vi
+        .fn()
+        .mockReturnValueOnce(response([]))
+        .mockReturnValueOnce(response([{ id: 12, state: "importing", completion: null }]))
+        .mockReturnValueOnce(
+          response([
+            { id: 12, state: "completed", completion: "complete", resulting_model_id: 37 },
+          ]),
+        );
+      await reviewedModel(["19"], 3, status);
+      await sourceUpdate();
+      await vi.waitFor(() =>
+        expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/inbox/12"),
+      );
+      expect(button("#import-again").hidden).toBe(true);
+      await sourceUpdate();
+      await vi.waitFor(() =>
+        expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/models/37"),
+      );
+      expect(button("#import-again").hidden).toBe(false);
+    });
+
+    it("keeps a review until the server confirms the other window's capture", async () => {
+      const status = vi.fn(() => response([]));
+      await reviewedModel(["19"], 3, status);
+      const tags = requiredElement("#capture-tags", HTMLInputElement);
+      tags.value = "unsent";
+      await sourceUpdate();
+      await vi.waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+      expect(tags.value).toBe("unsent");
+      expect(element("#image-count").textContent).toBe("2 of 3");
+      expect(button("#open-inbox").hidden).toBe(true);
+    });
+
+    it("ignores unrelated capture notices", async () => {
+      const status = vi.fn(() => response([]));
+      await reviewedModel(["19"], 3, status);
+      await sourceUpdate("thingiverse");
+      await sourceUpdate("printables", "999");
+      await sourceUpdate("printables", "3161", {
+        id: "other",
+        url: fakeBrowser.runtime.getURL("/popup.html"),
+      });
+      await sourceUpdate("printables", "3161", {
+        id: fakeBrowser.runtime.id,
+        url: "https://www.printables.com/",
+      });
+      await settle();
+      expect(status).toHaveBeenCalledTimes(1);
+      expect(element("#image-count").textContent).toBe("2 of 3");
+    });
+
     function chooseCover() {
       const input = requiredElement("#capture-cover", HTMLInputElement);
       const files = [new File(["local"], "local.png", { type: "image/png" })];
@@ -4647,7 +4764,7 @@ describe("popup browser adapters", () => {
       input.dispatchEvent(new Event("change"));
     }
 
-    it("previews a local cover and restores the chosen gallery photo on removal", async () => {
+    it("previews the effective cover across local changes", async () => {
       await reviewedModel();
       const preview = requiredElement("#page-thumb", HTMLImageElement);
       chooseCover();
@@ -4688,7 +4805,7 @@ describe("popup browser adapters", () => {
       return sessions;
     }
 
-    it("attaches a downloaded file with the reviewed cover and images", async () => {
+    it("attaches a downloaded file with the reviewed gallery order", async () => {
       const sessions = await blockedReview();
       expect(element("#image-summary").hidden).toBe(false);
       expect(element("#image-count").textContent).toBe("2 of 3");
@@ -4752,7 +4869,7 @@ describe("popup browser adapters", () => {
       });
     });
 
-    it("keeps the selected file and photos while adding a local cover", async () => {
+    it("preserves the reviewed selection while adding a local cover", async () => {
       const catalogue = ["19", "20"];
       const sessions = await reviewedModel(catalogue);
       requiredElement("#candidate-list input", HTMLInputElement).click();

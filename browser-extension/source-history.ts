@@ -2,6 +2,51 @@ import { vaultFetch } from "./vault-fetch.ts";
 import { captureUrlForVault } from "./core.ts";
 import { readBoundedMetadataResponse } from "./capture-adapter.ts";
 import { captureReviewUrl } from "./capture-result.ts";
+import { sourcePublication } from "./source-providers.ts";
+
+export interface SourceUpdateRuntime {
+  id: string;
+  getURL(path: string): string;
+  sendMessage(message: object): Promise<unknown>;
+  onMessage: {
+    addListener(listener: (message: unknown, sender: { id?: string; url?: string }) => void): void;
+  };
+}
+
+/**
+ * Page panels outlive toolbar and file windows. An extension-only notice asks
+ * peers to read their own server. It carries no vault, file links or receipt.
+ */
+export function sourceUpdates(
+  runtime: SourceUpdateRuntime,
+  currentPage: () => string | undefined,
+  refresh: () => void,
+) {
+  const type = "printstash-source-updated";
+  runtime.onMessage.addListener((message, sender) => {
+    if (
+      sender.id !== runtime.id ||
+      sender.url?.split(/[?#]/, 1)[0] !== runtime.getURL("/popup.html") ||
+      !message ||
+      typeof message !== "object" ||
+      !("type" in message) ||
+      message.type !== type ||
+      !("provider" in message) ||
+      !("itemId" in message)
+    )
+      return;
+    const source = sourcePublication(currentPage() ?? "");
+    if (source && source.code === message.provider && source.itemId === message.itemId) refresh();
+  });
+  return function announce() {
+    const source = sourcePublication(currentPage() ?? "");
+    if (!source) return;
+    // The toolbar may be the only open view.
+    void runtime
+      .sendMessage({ type, provider: source.code, itemId: source.itemId })
+      .catch(() => {});
+  };
+}
 
 const states = [
   "captured",

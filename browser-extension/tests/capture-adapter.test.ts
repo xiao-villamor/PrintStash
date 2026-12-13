@@ -294,7 +294,7 @@ describe("browser-visible provider capture adapters", () => {
     expect(JSON.stringify(capture)).not.toContain("signed-secret");
   });
 
-  it("creates a Thingiverse metadata draft and requires a user-selected file", () => {
+  it("requires an attachment for the Thingiverse metadata draft", () => {
     const capture = buildBrowserCaptureMessage({
       provider: "Thingiverse",
       pageUrl: "https://www.thingiverse.com/thing:763622/files",

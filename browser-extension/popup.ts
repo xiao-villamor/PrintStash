@@ -58,7 +58,9 @@ import {
   captureHistoryUrl,
   recentCaptures,
   rememberCapture,
+  sourceUpdates,
   type PreviousCapture,
+  type SourceUpdateRuntime,
 } from "./source-history.ts";
 import {
   CaptureOperationOwner,
@@ -135,7 +137,10 @@ function requiredElement<T extends Element>(selector: string, constructor: { new
   return element;
 }
 
-const extensionApi = chrome as BrowserExtensionApi & { storage: LauncherStorage };
+const extensionApi = chrome as BrowserExtensionApi & {
+  storage: LauncherStorage;
+  runtime: SourceUpdateRuntime;
+};
 const browser: BrowserProviderAdapter = createBrowserProviderAdapter(extensionApi);
 const launcherStore = launcherPreferences(extensionApi.storage);
 /** Memory-only storage shared by this extension's pages, never content scripts. */
@@ -545,13 +550,17 @@ function retireCapture() {
   importAgain = false;
   collection.reset();
   tagsInput.value = "";
-  coverInput.value = "";
-  renderCover();
   importBusy = false;
   transferring = false;
   confirmingUrl = null;
   setButtonBusy(captureButton, false);
   showTransfer(null);
+  clearReview();
+}
+
+function clearReview() {
+  coverInput.value = "";
+  renderCover();
   clearCandidateSelection();
   clearManualFileSelection();
 }
@@ -619,6 +628,23 @@ function showCaptureOutcome(
   inboxButton.focus();
 }
 
+const announceCapture = sourceUpdates(
+  extensionApi.runtime,
+  () => activePage?.url,
+  () => {
+    const authorization = accessToken || connectedConfig?.deviceCredential;
+    if (
+      !connectedConfig ||
+      !authorization ||
+      !importIntentSupported ||
+      importBusy ||
+      editingConnection
+    )
+      return;
+    void primeImportContext(connectedConfig, authorization, "refresh");
+  },
+);
+
 async function confirmCapture(
   url: string,
   capture: CaptureOperation<Config>,
@@ -636,6 +662,7 @@ async function confirmCapture(
     capture.signal,
   ).catch(() => {});
   capture.assertCurrent();
+  announceCapture();
   if (onReady === "import") {
     const itemId = Number(new URL(url).pathname.split("/").at(-1));
     confirmingUrl = url;
@@ -656,6 +683,7 @@ async function confirmCapture(
         break;
       }
       if (item.state === "completed" && item.completion !== "partial") {
+        announceCapture();
         showCaptureOutcome(
           item.collection_name ? `Imported to ${item.collection_name}` : "Imported",
           captureHistoryUrl(capture.config.vault, { ...item, id: itemId }),
@@ -669,6 +697,7 @@ async function confirmCapture(
         item.state === "completed" ||
         item.state === "dismissed"
       ) {
+        announceCapture();
         const reason = captureRecoveryMessage(
           item.review_reason ?? item.error_code,
           "Check this capture in Pending Imports.",
@@ -689,7 +718,11 @@ async function confirmCapture(
   showCaptureOutcome("Sent to Pending Imports", url, "Review in PrintStash");
 }
 
-async function primeImportContext(config: Config, authorization: string) {
+async function primeImportContext(
+  config: Config,
+  authorization: string,
+  mode: "initial" | "refresh" = "initial",
+) {
   const controller = new AbortController();
   importContext?.abort();
   importContext = controller;
@@ -699,17 +732,19 @@ async function primeImportContext(config: Config, authorization: string) {
   try {
     // Older servers can still restore a review from the toolbar without account defaults.
     if (!importIntentSupported) return;
-    const account = await captureAccount(
-      config.vault,
-      authorization,
-      controller.signal,
-      captureTimeoutMs(CAPTURE_SETTINGS_DEADLINE_MS),
-    );
-    const defaults = await importPreferences.defaults(config.vault, account);
-    if (controller.signal.aborted) return;
-    importAccount = account;
-    collection.choose(defaults.collection);
-    tagsInput.value = defaults.tags.join(", ");
+    if (mode === "initial" || importAccount === null) {
+      const account = await captureAccount(
+        config.vault,
+        authorization,
+        controller.signal,
+        captureTimeoutMs(CAPTURE_SETTINGS_DEADLINE_MS),
+      );
+      const defaults = await importPreferences.defaults(config.vault, account);
+      if (controller.signal.aborted) return;
+      importAccount = account;
+      collection.choose(defaults.collection);
+      tagsInput.value = defaults.tags.join(", ");
+    }
     if (!activePage?.url || !activeSource) return;
     const items = await previousCaptures(config.vault, authorization, activePage.url);
     if (controller.signal.aborted) return;
@@ -723,6 +758,13 @@ async function primeImportContext(config: Config, authorization: string) {
         return;
       }
       if (controller.signal.aborted) return;
+      if (mode === "refresh") {
+        // Repeating a completed capture must open a new review. A hidden
+        // panel can still hold an older, broader selection for the same model.
+        clearInboxAction();
+        clearReview();
+        importAgain = false;
+      }
       const url = captureHistoryUrl(config.vault, previous);
       // Only a completed import can be repeated. The server rejects a second
       // submission while the first one is pending, including during review.

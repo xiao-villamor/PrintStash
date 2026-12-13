@@ -45,7 +45,7 @@ describe("source gallery", () => {
       viewer.remove();
     }
   });
-  it("combines MyMiniFactory slide and metadata sizes in gallery order", async () => {
+  it("consolidates MyMiniFactory photo sizes in gallery order", async () => {
     const slides = [mmfPhoto("front", 720), mmfPhoto("back", 720)];
     const images = await sourceGallery(mmfPage, [
       ...slides,

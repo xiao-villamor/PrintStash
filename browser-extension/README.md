@@ -63,6 +63,10 @@ connection. Disconnecting or saving a new connection clears this local list.
 Reopen any panels you had open to use the new connection. You can hide and
 reopen the panel during a transfer. Keep the source tab open.
 
+If you import from another extension window, the panel for that model
+checks the result with your server, even while hidden. Choose **Open** to
+see the imported model or **Import again** to review a fresh selection.
+
 Open **Files** or **Packages** to check the selection. With several choices,
 search by filename, profile name, printer or material when available.
 The list shows 100 items per page. **Select matches** and **Clear matches**

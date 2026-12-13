@@ -400,7 +400,7 @@ describe("loaded extension", () => {
   });
 
   if (process.env.PRINTSTASH_EXTENSION_BROWSER_NAME !== "firefox") {
-    it("sends only the file chosen on a later page and its reviewed images", async () => {
+    it("submits the reviewed selection from a later file page", async () => {
       const writes: { files: { name: string }[]; gallery: { name: string }[] }[] = [];
       const server = createServer(async (request, response) => {
         const path = request.url?.split("?")[0];

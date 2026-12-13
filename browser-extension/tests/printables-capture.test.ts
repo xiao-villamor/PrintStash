@@ -276,7 +276,7 @@ describe("Printables metadata contract", () => {
     ).toBe("First paragraph\nSecond paragraph");
   });
 
-  it("fails closed for changed, oversized, deep, duplicate, and invalid-size responses", () => {
+  it("rejects invalid Printables responses at each metadata bound", () => {
     expect(() => parsePrintablesMetadataResponse({ data: {} }, sourceItemId)).toThrow();
     expect(() =>
       parsePrintablesMetadataResponse(
