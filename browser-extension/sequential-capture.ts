@@ -15,6 +15,7 @@ import { CaptureAuthenticationError, CaptureResponseError } from "./core.ts";
 import {
   CAPTURE_CLEANUP_TIMEOUT_MS,
   CAPTURE_MAX_FILE_SIZE_BYTES,
+  CAPTURE_MAX_IMAGES,
   CAPTURE_MAX_TOTAL_SIZE_BYTES,
   CaptureCapacityError,
   captureRichFiles,
@@ -369,10 +370,10 @@ export async function captureSequentialFiles(options: {
       "resumable_gallery" in support &&
       support.resumable_gallery === true
     ) ||
-      images.length > 64)
+      images.length > CAPTURE_MAX_IMAGES)
   )
     throw new CaptureRecoveryError(
-      "Gallery transfer needs a compatible PrintStash server and at most 64 selected images.",
+      `Gallery transfer needs a compatible PrintStash server and at most ${CAPTURE_MAX_IMAGES} selected images.`,
     );
   const supportsProfiles =
     typeof support === "object" &&

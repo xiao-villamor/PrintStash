@@ -88,8 +88,11 @@
           setup, your username and named API key are stored locally instead. Temporary access tokens
           remain in memory. Interrupted captures retain only an opaque request identifier so
           verified uploads can be recovered. History keeps the titles of your last ten captures and
-          their Pending Import numbers, and Disconnect removes them. Marketplace cookies, signed
-          download URLs and model bytes are not saved in extension storage.
+          their Pending Import numbers. Disconnecting or saving a new connection clears this local
+          history. The extension remembers your last collection and tags for each server and
+          account. If a file dialog needs a separate window, the extension uses temporary session
+          storage to carry your review into that window. Marketplace cookies, signed download URLs,
+          model files and image bytes stay out of extension storage.
         </p>
         <h3>Where data goes</h3>
         <p>

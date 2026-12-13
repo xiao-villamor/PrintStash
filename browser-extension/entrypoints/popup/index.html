@@ -83,18 +83,18 @@
             Finish updating the connection in Settings to resume capture.
           </p>
 
-          <section id="import-panel" class="import-panel" aria-labelledby="import-label" hidden>
-            <section id="page-context" class="page-context" aria-labelledby="page" hidden>
-              <p id="import-label" class="visually-hidden">Current page</p>
-              <img id="page-thumb" class="page-thumb" alt="" referrerpolicy="no-referrer" hidden />
-              <div class="page-facts">
-                <h1 id="page" class="page-title">Reading current page…</h1>
-                <p id="page-host" class="section-description" hidden></p>
-                <div id="source-actions" class="source-actions">
-                  <p id="source" class="source">Checking source…</p>
-                </div>
+          <section id="page-context" class="page-context" aria-labelledby="page" hidden>
+            <p id="import-label" class="visually-hidden">Current page</p>
+            <img id="page-thumb" class="page-thumb" alt="" referrerpolicy="no-referrer" hidden />
+            <div class="page-facts">
+              <h1 id="page" class="page-title">Reading current page…</h1>
+              <p id="page-host" class="section-description" hidden></p>
+              <div id="source-actions" class="source-actions">
+                <p id="source" class="source">Checking source…</p>
               </div>
-            </section>
+            </div>
+          </section>
+          <section id="import-panel" class="import-panel" aria-labelledby="import-label" hidden>
             <section id="unsupported-page" hidden>
               <h1>This page can’t be captured</h1>
               <p class="section-description">
@@ -132,13 +132,50 @@
             <p id="selection-message" class="section-description" hidden></p>
             <fieldset id="candidate-panel" hidden>
               <legend class="visually-hidden">Select Printables files</legend>
-              <div class="page-head">
-                <button id="files-back" class="page-back" type="button">
-                  <span class="visually-hidden">Back</span>
-                </button>
-                <span id="files-title" class="page-name"></span>
-                <button id="files-toggle" class="text-button" type="button">Select none</button>
+              <div class="file-tools">
+                <div class="page-head">
+                  <button id="files-back" class="page-back" type="button">
+                    <span class="visually-hidden">Back</span>
+                  </button>
+                  <span id="files-title" class="page-name"></span>
+                  <button id="files-toggle" class="text-button" type="button">Select none</button>
+                </div>
+                <input
+                  id="file-search"
+                  type="search"
+                  aria-label="Search files and profiles"
+                  placeholder="Search files and profiles"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-controls="candidate-list"
+                />
+                <div id="hidden-selection" class="capture-row" hidden>
+                  <span id="hidden-count" class="section-description" role="status"></span>
+                  <button type="button" class="text-button" id="show-all-files">Show all</button>
+                </div>
+                <div id="file-paging" class="capture-row" hidden>
+                  <button
+                    type="button"
+                    class="text-button"
+                    id="files-previous"
+                    aria-controls="candidate-list"
+                  >
+                    Previous
+                  </button>
+                  <span id="files-range" class="section-description" role="status"></span>
+                  <button
+                    type="button"
+                    class="text-button"
+                    id="files-next"
+                    aria-controls="candidate-list"
+                  >
+                    Next
+                  </button>
+                </div>
               </div>
+              <p id="no-matches" class="section-description" role="status" hidden>
+                No matching files. Try another name or clear the search.
+              </p>
               <div id="candidate-list" class="candidate-list"></div>
             </fieldset>
             <fieldset id="manual-file-panel" hidden>

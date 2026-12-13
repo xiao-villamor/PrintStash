@@ -8,12 +8,14 @@ import {
   type LauncherPreferencesOwner,
 } from "./launcher-preferences.ts";
 
-import { MARKETPLACE_ORIGINS, sourcePublication } from "./source-providers.ts";
+import { MARKETPLACE_ORIGINS, sourceFileId, sourcePublication } from "./source-providers.ts";
 export { MARKETPLACE_ORIGINS } from "./source-providers.ts";
-/** Which publication a page shows; its other pages and fragments are the same one. */
+/** Keep the review across subpages unless the visitor chose another file. */
 function publicationKey(url: string): string | null {
   const publication = sourcePublication(url);
-  return publication ? `${publication.code}:${publication.itemId}` : null;
+  return publication
+    ? JSON.stringify([publication.code, publication.itemId, sourceFileId(url)])
+    : null;
 }
 
 export function marketplaceOrigin(url: string): string | null {
@@ -185,6 +187,9 @@ export function mountMarketplacePanel(
         return;
       if (event.data?.type === "printstash-hide-panel") setOpen(false);
       if (event.data?.type === "printstash-panel-busy") frameBusy = event.data.busy === true;
+      // The toolbar replaced the connection. Let the retired view explain
+      // what changed, then read the new connection on the next open.
+      if (event.data?.type === "printstash-panel-reset") framePublication = null;
     },
     { signal: listeners.signal },
   );

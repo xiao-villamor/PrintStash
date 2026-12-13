@@ -1,6 +1,7 @@
 import { vaultFetch } from "./vault-fetch.ts";
 import { captureUrlForVault } from "./core.ts";
 import { readBoundedMetadataResponse } from "./capture-adapter.ts";
+import { captureReviewUrl } from "./capture-result.ts";
 
 const states = [
   "captured",
@@ -106,11 +107,31 @@ export async function recentCaptures(
 export async function rememberCapture(
   storage: RecentStorage,
   capture: RecentCapture,
+  signal: AbortSignal,
 ): Promise<void> {
   const others = (await storedCaptures(storage)).filter(
     (stored) => stored.vault !== capture.vault || stored.itemId !== capture.itemId,
   );
-  await storage.set({ [RECENT_KEY]: [capture, ...others].slice(0, RECENT_LIMIT) });
+  // A different connection can take over while the old list is in flight.
+  if (!signal.aborted)
+    await storage.set({ [RECENT_KEY]: [capture, ...others].slice(0, RECENT_LIMIT) });
+}
+
+/** A partial result can have a Model while other files still need review. */
+export function captureHistoryUrl(
+  vault: string,
+  item: Pick<PreviousCapture, "id" | "state" | "completion"> & {
+    resulting_model_id?: number | null;
+  },
+): string {
+  const model = item.resulting_model_id;
+  return item.state === "completed" &&
+    item.completion !== "partial" &&
+    model &&
+    Number.isSafeInteger(model) &&
+    model > 0
+    ? `${vault}/models/${model}`
+    : captureReviewUrl(vault, item);
 }
 
 export function captureHistoryLabel(item: Pick<PreviousCapture, "state" | "completion">): string {

@@ -22,6 +22,19 @@ function picker() {
 }
 
 describe("gallery picker", () => {
+  it("shows the same photo at its published preview size", () => {
+    const previewUrl = "https://media.example.com/small.png";
+    const gallery = galleryPicker([{ ...images[0], previewUrl }]);
+    expect(gallery.element.querySelector("img")?.src).toBe(previewUrl);
+    expect(gallery.selectedImages()[0].url).toBe(images[0].url);
+  });
+
+  it("does not select new or previously excluded photos on restore", () => {
+    const { selectedImages } = galleryPicker([...images].reverse(), ["image-1", "image-3"]);
+    expect(selectedImages().map((image) => image.id)).toEqual(["image-1", "image-3"]);
+    expect(galleryPicker(images, []).selectedImages()).toEqual([]);
+  });
+
   it("names each image for assistive technology", () => {
     const { inputs, covers } = picker();
     expect(inputs.map((input) => input.getAttribute("aria-label"))).toEqual([

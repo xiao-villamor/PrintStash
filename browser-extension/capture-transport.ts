@@ -17,6 +17,8 @@ export interface BrowserCaptureFile {
 export const CAPTURE_MAX_FILE_SIZE_BYTES = 512 * 1024 * 1024;
 export const CAPTURE_MAX_TOTAL_SIZE_BYTES = 1024 * 1024 * 1024;
 export const CAPTURE_MAX_FILES = 64;
+/** A user-supplied cover takes the first position in a gallery. */
+export const CAPTURE_MAX_IMAGES = 64;
 export const CAPTURE_CLEANUP_TIMEOUT_MS = 5_000;
 
 interface CaptureUploadSlot {

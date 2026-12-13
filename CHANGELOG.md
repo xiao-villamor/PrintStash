@@ -4,6 +4,9 @@
 
 ### Added
 
+- Browser extension users can search files and print profiles, select matching items and see how many selected files are outside the search.
+- The browser extension previews local covers and keeps file and photo choices when the file picker needs its own window.
+- The browser extension can import free MyMiniFactory parts offered to guests and convert AVIF gallery photos to PNG before upload.
 - Browser extension: the review step is a one-screen summary with the cover, and **Files** and **Images** open their own pages. Each image has its own **Set cover** button.
 - Browser extension: the page panel has the same **Capture**, **History** and **Settings** tabs as the toolbar popup.
 - Browser extension: the page button lifts on hover and turns into a close button, pages slide, and a placeholder holds the view while it loads.
@@ -28,10 +31,15 @@
 
 ### Fixed
 
+- The browser extension follows the selected print profile when you switch profiles on a model page. It asks you to choose if the requested file is unavailable.
+- The extension finds additional print settings on Creality Cloud, recognizes Cults links with underscores and lists printable files alongside source projects on Thingiverse and MyMiniFactory.
+- Thangs models with a display title for the part now show the original filename. The image picker excludes unrelated photos on Thangs, includes more photos from Cults and Creality Cloud and removes duplicate sizes on MyMiniFactory.
+- Attaching a downloaded file after an automatic download fails keeps the selected photos and cover. Collection suggestions stay visible above the action button.
+- The extension shows which model needs review and opens its existing Pending Import. Changing **Review before importing** updates other open panels.
 - Browser extension: moving to another model without reloading the page opens a fresh panel. The panel used to keep the previous model, and an attached file was saved under it.
 - Browser extension: files the server received are no longer discarded when its reply gets lost.
-- Browser extension: removing or replacing the connection in one window stops other open windows from using it.
-- Browser extension: Printables models with hundreds of files no longer fail with "changed its file response". Above 64 files it offers Printables' own ZIP of the model files. PrintStash imports up to 500 files from a ZIP unless `VAULT_MAX_ARCHIVE_ENTRIES` is raised.
+- Replacing or removing the browser extension's connection clears its local history and stops other windows from using the old connection. Reopening a model's panel picks up the new connection.
+- The browser extension can list up to 5,000 files on a Printables publication, 100 at a time. You can choose up to 64 files or use a ZIP when available. Above 500 files the extension asks you to check the server's archive limit before choosing the ZIP.
 - Browser extension: the cross on the page button is centred.
 - Browser extension: when the server is down or silent, the popup stops after 10 seconds and offers **Try again** instead of loading for minutes.
 - Browser extension: **Stop waiting** during an import no longer reports it as cancelled, and a server that never answers no longer leaves **Import** disabled.

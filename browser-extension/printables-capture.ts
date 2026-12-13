@@ -61,14 +61,15 @@ mutation ($printId: ID!, $source: DownloadSourceEnum!, $fileType: DownloadFileTy
 }`;
 
 export const PRINTABLES_MAX_RESPONSE_BYTES = 512 * 1024;
-export const PRINTABLES_MAX_FILES = 256;
-/** What one answer may carry; past PRINTABLES_MAX_FILES only its ZIPs are offered. */
-const PRINTABLES_MAX_ANSWERED_FILES = 4096;
+/** Public file catalogues can contain thousands of individually printable parts.
+ * The response byte limit, link limit and per-import limit are independent. */
+export const PRINTABLES_MAX_FILES = 5000;
+const PRINTABLES_MAX_LINKS = 256;
 export const PRINTABLES_MAX_FILE_NAME_BYTES = 255;
 export const PRINTABLES_MAX_FILE_SIZE_BYTES = 512 * 1024 * 1024;
 const PRINTABLES_MAX_DEPTH = 12;
 const PRINTABLES_MAX_NODES = 32_768;
-const PRINTABLES_MAX_ARRAY_ITEMS = PRINTABLES_MAX_ANSWERED_FILES;
+const PRINTABLES_MAX_ARRAY_ITEMS = 4096;
 
 export type PrintablesFileType = "stl" | "gcode" | "sla" | "other" | "pack";
 
@@ -355,7 +356,7 @@ function boundedUrl(value: JsonValue | undefined): string | undefined {
   }
 }
 
-function complexityCheck(value: JsonValue): boolean {
+function complexityCheck(value: JsonValue, publication?: JsonRecord | null): boolean {
   const queue: Array<{ value: JsonValue; depth: number }> = [{ value, depth: 0 }];
   let nodes = 0;
   while (queue.length) {
@@ -364,7 +365,13 @@ function complexityCheck(value: JsonValue): boolean {
     nodes += 1;
     if (nodes > PRINTABLES_MAX_NODES || item.depth > PRINTABLES_MAX_DEPTH) return false;
     if (Array.isArray(item.value)) {
-      if (item.value.length > PRINTABLES_MAX_ARRAY_ITEMS) return false;
+      if (
+        item.value.length > PRINTABLES_MAX_ARRAY_ITEMS &&
+        (item.value.length > PRINTABLES_MAX_FILES ||
+          !publication ||
+          !FILE_BUCKETS.some(([bucket]) => publication[bucket] === item.value))
+      )
+        return false;
       for (const child of item.value) queue.push({ value: child, depth: item.depth + 1 });
       continue;
     }
@@ -421,14 +428,12 @@ function filesFromPrint(printObject: JsonRecord): PrintablesMetadataFile[] {
       }
       ids.add(id);
       files.push({ id, filename, fileType, ...(sizeBytes === undefined ? {} : { sizeBytes }) });
-      if (files.length > PRINTABLES_MAX_ANSWERED_FILES) throw new TooManyFiles();
+      if (files.length > PRINTABLES_MAX_FILES) throw new TooManyFiles();
     }
   }
-  // One import takes CAPTURE_MAX_FILES; beyond that a ZIP is the way to get all.
+  // Keep individual choices searchable even when a ZIP is too large for the server.
   const packs = files.length > CAPTURE_MAX_FILES ? packsFromPrint(printObject) : [];
-  const listed = files.length > PRINTABLES_MAX_FILES ? [] : files;
-  if (files.length > listed.length && !packs.length) throw new TooManyFiles();
-  return [...packs, ...listed];
+  return [...packs, ...files];
 }
 
 class TooManyFiles extends Error {
@@ -460,11 +465,12 @@ export function parsePrintablesMetadataResponse(
     throw new Error("Printables metadata response changed.");
   }
   const json = value as JsonValue;
-  if (!complexityCheck(json)) throw new Error("Printables metadata response is too deep.");
   const root = record(json);
   if (root && root.errors !== undefined) throw new Error("Printables metadata response changed.");
   const data = root ? record(root.data) : null;
   const printObject = data ? record(data.print) : null;
+  if (!complexityCheck(json, printObject))
+    throw new Error("Printables metadata response is too deep.");
   if (!printObject || boundedId(printObject.id) !== expectedSourceItemId) {
     throw new Error("Printables metadata response changed.");
   }
@@ -746,7 +752,7 @@ function parsePrintablesResolvedLinkPayload(
     packId !== undefined && typeof single === "string"
       ? [{ id: packId, link: single }]
       : (output as { files?: unknown }).files;
-  if (!Array.isArray(entries) || entries.length > PRINTABLES_MAX_FILES) {
+  if (!Array.isArray(entries) || entries.length > PRINTABLES_MAX_LINKS) {
     throw new Error("Printables link response changed.");
   }
   return {
@@ -1062,8 +1068,8 @@ export async function requestPrintablesMetadataInMainWorld(args: {
 /**
  * Injected into the Printables tab after the user confirms a selection.
  *
- * The request carries the tab's Printables session: download links are only
- * issued to a signed-in session. It returns the bounded JSON answer for the
+ * The request carries the tab's Printables session. The site can allow a
+ * native download while declining this request. Return the bounded answer for the
  * extension to validate, or a transport failure category.
  */
 export async function requestPrintablesLinksInMainWorld(
@@ -1125,7 +1131,7 @@ export async function requestPrintablesLinksInMainWorld(
 export function printablesFailureMessage(code: PrintablesFailureCode | undefined): string {
   switch (code) {
     case "auth_required":
-      return "Sign in to Printables in this tab, or choose a downloaded Printables file to attach it in Pending Imports.";
+      return "Use Download on the Printables Files tab, then choose the file here. Or sign in to Printables and check again.";
     case "challenge":
       return "Printables requires a browser check. Choose a downloaded Printables file to attach it in Pending Imports.";
     case "response_too_large":

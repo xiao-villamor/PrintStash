@@ -124,7 +124,7 @@ describe("browser-visible provider capture adapters", () => {
       state: "manual_file_required",
       manual_file: { mapping: "user_selected_file", source_item_id: "9" },
     });
-    expect(capture.message).toContain("attach it in Pending Imports");
+    expect(capture.message).toContain("use Choose file to attach it here");
     expect(capture.candidates).toEqual([]);
   });
   it("maps a Printables individual model into the bounded V2 source allowlist", () => {
@@ -136,7 +136,7 @@ describe("browser-visible provider capture adapters", () => {
     });
 
     expect(capture.state).toBe("manual_file_required");
-    expect(capture.message).toContain("Choose a downloaded Printables file");
+    expect(capture.message).toContain("Download the model on Printables");
     expect(capture.source).toEqual({
       provider: "printables",
       canonical_url: "https://www.printables.com/model/123-octopus",
@@ -304,7 +304,7 @@ describe("browser-visible provider capture adapters", () => {
 
     expect(capture).toMatchObject({
       state: "manual_file_required",
-      message: "Choose a downloaded Thingiverse file to attach it to this metadata draft.",
+      message: "Download the model on Thingiverse, then use Choose file to attach it here.",
       manual_file: { mapping: "user_selected_file", source_item_id: "763622" },
       source: { source_item_id: "763622", fields: { title: { value: "Whistle" } } },
     });

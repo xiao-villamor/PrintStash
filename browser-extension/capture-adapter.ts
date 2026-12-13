@@ -320,6 +320,10 @@ export interface BrowserCaptureMessage {
   }>;
 }
 
+export function manualFileInstruction(provider?: keyof typeof PROVIDER_CODES) {
+  return `Download the model on ${provider ?? "the source site"}, then use Choose file to attach it here.`;
+}
+
 export function buildBrowserCaptureMessage({
   provider,
   pageUrl,
@@ -411,10 +415,7 @@ export function buildBrowserCaptureMessage({
     state: manualFileRequired ? "manual_file_required" : "ready",
     ...(manualFileRequired
       ? {
-          message:
-            provider === "Printables"
-              ? "Choose a downloaded Printables file to attach it in Pending Imports."
-              : `Choose a downloaded ${provider} file to attach it to this metadata draft.`,
+          message: manualFileInstruction(provider),
           manual_file: {
             mapping: "user_selected_file",
             source_item_id: sourceItemId(provider, canonical),

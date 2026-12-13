@@ -287,6 +287,7 @@ export async function requestThingiverseFilesInMainWorld(args: {
           if (thing && String(thing.id) === args.sourceItemId && Array.isArray(thing.files)) {
             if (thing.files.length > 256) return { ok: false, code: "contract_changed" };
             const native: ThingiversePageFile[] = [];
+            const nativeIds = new Set<number>();
             for (const file of thing.files) {
               if (
                 !file ||
@@ -294,10 +295,18 @@ export async function requestThingiverseFilesInMainWorld(args: {
                 !Number.isSafeInteger(file.id) ||
                 file.id <= 0 ||
                 typeof file.name !== "string" ||
-                safeFilename(file.name) !== file.name ||
-                file.name.startsWith(".")
+                nativeIds.has(file.id) ||
+                !file.name ||
+                file.name.length > 255 ||
+                file.name !== file.name.trim() ||
+                file.name.startsWith(".") ||
+                /[\\/<>:"|?*\p{Cc}]/u.test(file.name)
               )
                 return { ok: false, code: "contract_changed" };
+              // A designer may include the Blender project alongside an STL.
+              // Validate the entire listing before trusting any supported subset.
+              nativeIds.add(file.id);
+              if (safeFilename(file.name) !== file.name) continue;
               native.push({
                 id: String(file.id),
                 filename: file.name,
@@ -305,9 +314,7 @@ export async function requestThingiverseFilesInMainWorld(args: {
                 url: `https://www.thingiverse.com/download:${file.id}`,
               });
             }
-            if (new Set(native.map((file) => file.id)).size !== native.length)
-              return { ok: false, code: "contract_changed" };
-            if (native.length) return { ok: true, files: native };
+            if (thing.files.length) return { ok: true, files: native };
           }
           if (!fiber.return) break;
           fiber = fiber.return;

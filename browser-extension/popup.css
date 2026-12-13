@@ -44,6 +44,25 @@ html[data-panel] body.popup {
   height: 100dvh;
 }
 
+/* A window manager can maximize the file window or shrink its requested size. */
+html[data-detached] {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 100dvh;
+  background: var(--background);
+}
+
+html[data-detached] body.popup {
+  width: min(100vw, 440px);
+  min-width: 0;
+  height: min(100dvh, 760px);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
 .popup main {
   display: flex;
   flex: 1;
@@ -57,6 +76,8 @@ html[data-panel] body.popup {
 }
 
 #capture-content {
+  /* Sliding into the picker must not add a horizontal scrollbar. */
+  overflow-x: hidden;
   display: grid;
   gap: var(--space-12);
   min-height: 0;
@@ -200,8 +221,6 @@ input:not([type="radio"], [type="checkbox"]):focus-visible {
 }
 
 .connection-host,
-.candidate-filename,
-.candidate-facts,
 .file-picker-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -524,8 +543,17 @@ button.text-button.text-action:hover:not(:disabled),
   font-size: var(--popup-secondary);
 }
 
+.file-tools {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--card);
+  padding-block: var(--space-4);
+}
+
 .candidate-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .candidate-option {
@@ -817,7 +845,7 @@ main:has(#view-settings:not([hidden])) {
 
 /* The browser draws no edge of its own that survives a page of the same colour.
    Drawn over the view, because the popup sizes itself without a root border. */
-html:not([data-panel])::after {
+html:not([data-panel], [data-detached])::after {
   position: fixed;
   inset: 0;
   border: 1px solid var(--border);
@@ -1259,7 +1287,7 @@ button:active:not(:disabled),
 }
 
 /* A running import replaces the form: only the publication and its progress stay. */
-#import-panel[data-importing] > :not(#page-context, #import-progress, #import-hint) {
+#import-panel[data-importing] > :not(#import-progress, #import-hint) {
   display: none;
 }
 
@@ -1482,6 +1510,8 @@ label.file-picker-button:active {
 
 .source,
 .source[data-supported="true"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
   padding: 0;
   background: transparent;
   color: var(--muted-foreground);
@@ -1632,6 +1662,13 @@ button.page-back {
 
 .candidate-copy {
   flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.candidate-filename,
+.candidate-profile,
+.candidate-facts {
+  overflow-wrap: anywhere;
 }
 
 .candidate-size {
@@ -1679,7 +1716,8 @@ button.gallery-set-cover[aria-pressed="true"] {
   padding: var(--space-8) var(--space-12) var(--space-12);
 }
 
-/* Nothing else is on the view, so the message sits in the middle of it. */
+/* Center the model above its receipt, or the offline message on its own. */
+#view-capture:has(#open-inbox:not([hidden])) #capture-content,
 #view-capture:has(#offline:not([hidden])) #capture-content {
   flex: 1;
   align-content: center;

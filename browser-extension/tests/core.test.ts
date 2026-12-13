@@ -634,7 +634,16 @@ it.each([
 });
 
 describe("model title from a marketplace tab title", () => {
+  it("removes the Cults listing suffix", () => {
+    expect(
+      modelTitleFromPageTitle(
+        "A LITTLE BOOK OF MAGIC! - PLANTER・ 3D File for 3D printing・Cults",
+        "Cults",
+      ),
+    ).toBe("A LITTLE BOOK OF MAGIC! - PLANTER");
+  });
   it.each([
+    ["🔌 Cable Clip・Free STL File for 3D printing・Cults", "Cults", "🔌 Cable Clip"],
     [
       "3D BENCHY by Prusa Research | Download free STL model | Printables.com",
       "Printables",

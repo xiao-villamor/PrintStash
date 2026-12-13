@@ -41,6 +41,26 @@ const capture = {
 };
 
 describe("detached capture", () => {
+  it("rejects invalid photo identities in a file dialog hand-off", async () => {
+    const session = memorySession();
+    await session.set({
+      [DETACHED_CAPTURE_KEY]: { ...capture, imageIds: ["https://example.test/a.jpg"] },
+    });
+    expect(await takeDetachedCapture(session, page, isManual, 1_001)).toBeNull();
+    expect(session.values).toEqual({});
+  });
+
+  it.each([
+    ["a download URL", { manual: null, fileIds: ["https://example.test/part.stl"] }],
+    ["a duplicate ID", { manual: null, fileIds: ["12", "12"] }],
+    ["a manual and an automatic selection", { fileIds: ["12"] }],
+  ])("rejects a cover hand-off containing %s", async (_label, change) => {
+    const session = memorySession();
+    await session.set({ [DETACHED_CAPTURE_KEY]: { ...capture, ...change } });
+    expect(await takeDetachedCapture(session, page, isManual, 1_001)).toBeNull();
+    expect(session.values).toEqual({});
+  });
+
   it.each([
     ["linux", false, true],
     ["mac", false, true],

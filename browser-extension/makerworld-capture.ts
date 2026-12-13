@@ -1041,7 +1041,7 @@ export async function requestMakerWorldLinksInMainWorld(args: {
 export function makerWorldFailureMessage(code: MakerWorldFailureCode | undefined): string {
   switch (code) {
     case "auth_required":
-      return "Sign in to MakerWorld in this browser and import again, or choose a downloaded MakerWorld file.";
+      return "Sign in to MakerWorld and check for files again, or attach a downloaded file here.";
     case "challenge":
       return "MakerWorld did not authorize the automatic download. Download the selected 3MF from MakerWorld, then attach it below.";
     case "contract_changed":

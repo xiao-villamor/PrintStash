@@ -125,6 +125,37 @@ describe("marketplace panel", () => {
       launch().click();
     });
 
+    it("reopens a retired panel on the same publication", () => {
+      const first = frame();
+      launch().click();
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "printstash-panel-reset" },
+          origin: "chrome-extension://test",
+          source: first.contentWindow,
+        }),
+      );
+      launch().click();
+      expect(first.isConnected).toBe(false);
+      expect(frame().src).toBe(frameUrl);
+      expect(frame().dataset.state).toBe("open");
+    });
+
+    it("ignores retirement from the page", () => {
+      const first = frame();
+      for (const sender of [
+        { origin: "chrome-extension://test", source: window },
+        { origin: new URL(model).origin, source: first.contentWindow },
+      ]) {
+        window.dispatchEvent(
+          new MessageEvent("message", { data: { type: "printstash-panel-reset" }, ...sender }),
+        );
+      }
+      launch().click();
+      launch().click();
+      expect(frame()).toBe(first);
+    });
+
     it("closes the panel of the publication left behind", () => {
       const first = frame();
       navigate(other);
@@ -140,6 +171,22 @@ describe("marketplace panel", () => {
       navigate(`${model}/files`);
       expect(frame()).toBe(first);
       expect(first.dataset.state).toBe("open");
+    });
+
+    it("retires a previous profile", () => {
+      const url = "https://makerworld.com/en/models/52226#profileId-";
+      navigate(url + "58047");
+      launch().click();
+      const first = frame();
+      navigate(url + "90123");
+      expect(first.isConnected).toBe(false);
+      expect(launch().getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("keeps unrelated fragment changes", () => {
+      const first = frame();
+      navigate(model + "#comments");
+      expect(frame()).toBe(first);
     });
 
     it("keeps a running import on screen", () => {

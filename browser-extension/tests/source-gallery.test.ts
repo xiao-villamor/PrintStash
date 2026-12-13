@@ -1,5 +1,5 @@
 /** Publication images stay scoped, bounded and anonymous in extension transport. */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   sourceGallery,
   readSourceGalleryInMainWorld,
@@ -28,6 +28,81 @@ describe("source gallery", () => {
       "https://cdn.thingiverse.com/assets/1c/IMG_6322.jpeg",
       "https://cdn.thingiverse.com/assets/80/IMG_6323.jpeg",
     ]);
+  });
+  const mmfPage = "https://www.myminifactory.com/object/3d-print-cable-holder-64397";
+  const mmfPhoto = (folder: string, width: number) =>
+    `https://images2.myminifactory.com/insecure/rt:fill-down/w:${width}/h:${width}/el:1/plain/https://assets.myminifactory.com/object-images/${folder}/images/photo.jpg`;
+  it("keeps only current MyMiniFactory slides when metadata includes old photos", async () => {
+    const viewer = document.createElement("section");
+    viewer.innerHTML = `<div class="slick-slide"><img class="prdimg-gallery" alt="Vase image" src="${mmfPhoto("front", 720)}"></div>
+      <div class="slick-slide slick-cloned"><img class="prdimg-gallery" alt="Vase image" src="${mmfPhoto("clone", 720)}"></div>
+      <script type="application/ld+json">{"@type":"CreativeWork","image":["${mmfPhoto("old", 1000)}","${mmfPhoto("front", 1000)}"]}</script>`;
+    document.body.append(viewer);
+    try {
+      const photos = await sourceGallery(mmfPage, readSourceGalleryInMainWorld("myminifactory"));
+      expect(photos.map(({ url }) => url)).toEqual([mmfPhoto("front", 1000)]);
+    } finally {
+      viewer.remove();
+    }
+  });
+  it("combines MyMiniFactory slide and metadata sizes in gallery order", async () => {
+    const slides = [mmfPhoto("front", 720), mmfPhoto("back", 720)];
+    const images = await sourceGallery(mmfPage, [
+      ...slides,
+      mmfPhoto("back", 1000),
+      mmfPhoto("front", 1000),
+      mmfPhoto("front", 720),
+    ]);
+    expect(images.map(({ url }) => url)).toEqual([mmfPhoto("front", 1000), mmfPhoto("back", 1000)]);
+    expect(images.map(({ id }) => id)).toEqual(
+      (await sourceGallery(mmfPage, slides)).map(({ id }) => id),
+    );
+  });
+  it("keeps MyMiniFactory images with the same filename in different folders", async () => {
+    const images = await sourceGallery(mmfPage, [mmfPhoto("one", 720), mmfPhoto("two", 720)]);
+    expect(images).toHaveLength(2);
+    expect(images[0].id).not.toBe(images[1].id);
+  });
+  it.each([404, 410, 500, 502, 503, 504])(
+    "recovers an unavailable MyMiniFactory resize from its matching slide (%s)",
+    async (status) => {
+      const slide = mmfPhoto("pot", 720);
+      const large = mmfPhoto("pot", 1000);
+      const [image] = await sourceGallery(mmfPage, [slide, large, mmfPhoto("other", 720)]);
+      const requests: string[] = [];
+      const file = await downloadSourceImage(image, undefined, async (input, init) => {
+        requests.push(String(input));
+        expect(init).toMatchObject({ credentials: "omit", redirect: "error" });
+        return input === large
+          ? new Response(null, { status })
+          : new Response("slide", { headers: { "Content-Type": "image/jpeg" } });
+      });
+      expect(requests).toEqual([large, slide]);
+      expect(await file.file.text()).toBe("slide");
+      expect(file.id).toBe(image.id);
+    },
+  );
+  it.each([401, 403, 429])(
+    "keeps access refusal final for a gallery photo (%s)",
+    async (status) => {
+      const [image] = await sourceGallery(mmfPage, [mmfPhoto("pot", 720), mmfPhoto("pot", 1000)]);
+      const requests: string[] = [];
+      await expect(
+        downloadSourceImage(image, undefined, async (input) => {
+          requests.push(String(input));
+          return new Response(null, { status });
+        }),
+      ).rejects.toMatchObject({ diagnosticCode: "capture_gallery_failed" });
+      expect(requests).toEqual([mmfPhoto("pot", 1000)]);
+    },
+  );
+  it("keeps previews on the same origin as the selected photo", async () => {
+    const [image] = await sourceGallery(mmfPage, [
+      mmfPhoto("front", 720).replace("images2.", "images."),
+      mmfPhoto("front", 1000),
+    ]);
+    expect(image.url).toBe(mmfPhoto("front", 1000));
+    expect(image.previewUrl).toBeUndefined();
   });
   it("drops a Thingiverse resize URL that wraps no CDN image", async () => {
     expect(
@@ -58,6 +133,71 @@ describe("source gallery", () => {
       ),
     ).rejects.toThrow("64");
   });
+  it("includes lazy Creality gallery photos without recommended models", async () => {
+    const gallery = document.createElement("div");
+    const source = "https://pic2-cdn.creality.com/comp/model";
+    gallery.innerHTML = `<div class="model-gallery">
+      <div class="swiper-cover"><div class="swiper-slide"><div class="cover">
+        <img class="normal" src="${source}/front.webp?size=large">
+      </div></div></div>
+      <div class="swiper-thumb"><img class="normal" src="${source}/front.webp?size=small">
+        <img class="normal" src="${source}/back.webp?size=small">
+      </div></div>
+      <div class="swiper-slide"><div class="cover"><img src="${source}/other.webp"></div></div>`;
+    document.body.append(gallery);
+    try {
+      const images = await sourceGallery(
+        "https://www.crealitycloud.com/model-detail/stand",
+        readSourceGalleryInMainWorld("crealitycloud"),
+      );
+      expect(images.map(({ url }) => url)).toEqual([
+        `${source}/front.webp?size=large`,
+        `${source}/back.webp?size=small`,
+      ]);
+    } finally {
+      gallery.remove();
+    }
+  });
+  it("reads the full Cults slideshow without its preview, 3D viewer or recommendations", () => {
+    const pane = document.createElement("section");
+    const origin = "https://fbi.cults3d.com/uploaders/1/illustration-file";
+    const preview = "https://images.cults3d.com/preview.jpg";
+    pane.innerHTML = `<div class="product__pane"><dialog class="slides">
+      <div class="slides__slide__image"><img data-src="${origin}/one/front.gif" src=""></div>
+      <div class="slides__slide__image"><img src="${origin}/two/back.jpg"></div>
+      <div class="scrub-image"><img src="${origin}/render.png"></div>
+      </dialog></div>
+      <div class="slides__slide__image"><img src="${origin}/other.png"></div>
+      <script type="application/ld+json">{"@type":"Product","image":"${preview}"}</script>`;
+    document.body.append(pane);
+    try {
+      expect(readSourceGalleryInMainWorld("cults")).toEqual([
+        `${origin}/one/front.gif`,
+        `${origin}/two/back.jpg`,
+      ]);
+    } finally {
+      pane.remove();
+    }
+  });
+  it("keeps only Thangs model photos", () => {
+    const viewer = document.createElement("section");
+    const slide = (
+      name: string,
+    ) => `<div class="swiper-wrapper"><div class="ModelImageCarousel_Slide-1">
+      <span class="ProfilePicture"><img src="https://thangs.com/avatar.png"></span>
+      <img class="ModelThumbnail_img-1" src="https://thangs.com/${name}.png">
+    </div></div>`;
+    viewer.innerHTML = `<div class="ImageViewer_Images-1">${slide("model")}${slide("back")}</div>${slide("other")}`;
+    document.body.append(viewer);
+    try {
+      expect(readSourceGalleryInMainWorld("thangs")).toEqual([
+        "https://thangs.com/model.png",
+        "https://thangs.com/back.png",
+      ]);
+    } finally {
+      viewer.remove();
+    }
+  });
   it("extracts only publication thumbnails without recommendations or avatars", () => {
     const previous = document.body.innerHTML;
     document.body.innerHTML =
@@ -82,6 +222,76 @@ describe("source gallery", () => {
     expect(request).toMatchObject({ credentials: "omit", redirect: "error" });
     expect(actual.mediaType).toBe("image/png");
     expect([...new Uint8Array(await actual.file.arrayBuffer())]).toEqual([1, 2, 3]);
+  });
+  describe("gallery conversion", () => {
+    const image = {
+      id: "img",
+      filename: "source-image-1",
+      url: "https://cdn.thingiverse.com/a.jpg",
+    };
+    const avif = async () => new Response("image", { headers: { "Content-Type": "image/avif" } });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it.each(["decoder failure", "network error", "oversized response"])(
+      "keeps a failed photo in image recovery (%s)",
+      async (reason) => {
+        vi.stubGlobal("createImageBitmap", async () => {
+          throw new Error("private decoder detail");
+        });
+        const request = async () => {
+          if (reason === "network error") throw new Error("private URL");
+          if (reason === "oversized response")
+            return new Response("image", {
+              headers: {
+                "Content-Type": "image/avif",
+                "Content-Length": String(15 * 1024 * 1024 + 1),
+              },
+            });
+          return avif();
+        };
+        await expect(downloadSourceImage(image, undefined, request)).rejects.toMatchObject({
+          diagnosticCode: "capture_gallery_failed",
+          message: expect.stringMatching(/^(?!.*private).*gallery image/i),
+          recovery: "retry",
+        });
+      },
+    );
+
+    it("does not draw an oversized AVIF", async () => {
+      const close = vi.fn();
+      vi.stubGlobal("createImageBitmap", async () => ({ width: 5000, height: 5001, close }));
+      await expect(downloadSourceImage(image, undefined, avif)).rejects.toThrow("25 megapixels");
+      expect(close).toHaveBeenCalledOnce();
+    });
+
+    it("cancels conversion after decoding", async () => {
+      const controller = new AbortController();
+      const close = vi.fn();
+      vi.stubGlobal("createImageBitmap", async () => {
+        controller.abort();
+        return { width: 2, height: 2, close };
+      });
+      await expect(downloadSourceImage(image, controller.signal, avif)).rejects.toMatchObject({
+        name: "AbortError",
+      });
+      expect(close).toHaveBeenCalledOnce();
+    });
+
+    it("checks the size of the converted image", async () => {
+      vi.stubGlobal("createImageBitmap", async () => ({ width: 2, height: 2, close: () => {} }));
+      vi.stubGlobal(
+        "OffscreenCanvas",
+        class {
+          getContext() {
+            return { drawImage: () => {} };
+          }
+          async convertToBlob() {
+            return { type: "image/png", size: 15 * 1024 * 1024 + 1 };
+          }
+        },
+      );
+      await expect(downloadSourceImage(image, undefined, avif)).rejects.toThrow("15 MiB");
+    });
   });
   it("rejects a challenge page instead of storing it as an image", async () => {
     const [image] = await sourceGallery(page, ["https://cdn.thingiverse.com/a.png"]);

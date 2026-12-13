@@ -99,6 +99,10 @@ export function capturePreferences(storage: {
     async reviewBeforeImporting() {
       return (await storage.get([reviewKey]))[reviewKey] === true;
     },
+    reviewChange(changes: Record<string, unknown>) {
+      const change = changes[reviewKey] as { newValue?: unknown } | undefined;
+      return change === undefined ? undefined : change.newValue === true;
+    },
     setReviewBeforeImporting(value: boolean) {
       return storage.set({ [reviewKey]: value });
     },

@@ -179,7 +179,7 @@ describe("Printables metadata contract", () => {
       }),
     ).resolves.toMatchObject({ ok: true });
     const init = fetchImpl.mock.calls[0]?.[1];
-    // Printables grants download links only to the signed-in session (#767).
+    // Printables checks the session for automatic downloads (#767).
     expect(init?.credentials).toBe("include");
     expect(JSON.parse(String(init?.body))).toEqual({
       query: PRINTABLES_LINK_MUTATION,
@@ -284,7 +284,7 @@ describe("Printables metadata contract", () => {
           data: {
             print: {
               id: sourceItemId,
-              stls: Array.from({ length: 4097 }, (_, index) => ({
+              stls: Array.from({ length: 5001 }, (_, index) => ({
                 id: String(index),
                 name: `${index}.stl`,
               })),
@@ -353,13 +353,15 @@ describe("Printables metadata contract", () => {
     listedBytes: 94_029_306,
   };
 
-  it("offers Printables' ZIPs for a model with more files than can be listed", () => {
+  it("offers individually searchable files beside large model archives", () => {
     const { files } = parsePrintablesMetadataResponse(largeModel(1286, packs), sourceItemId);
 
-    expect(files).toEqual([
+    expect(files.slice(0, 2)).toEqual([
       modelPack,
       { id: "pack:802", filename: "Other files.zip", fileType: "pack", listedBytes: 4096 },
     ]);
+    expect(files).toHaveLength(1288);
+    expect(files.at(-1)?.filename).toBe("1285.stl");
   });
 
   it("leaves out a ZIP larger than the extension can transfer", () => {
@@ -368,7 +370,7 @@ describe("Printables metadata contract", () => {
       sourceItemId,
     );
 
-    expect(files).toEqual([modelPack]);
+    expect(files.filter((file) => file.fileType === "pack")).toEqual([modelPack]);
   });
 
   it("offers the ZIPs beside the files once one import cannot take them all", () => {
@@ -384,7 +386,7 @@ describe("Printables metadata contract", () => {
     expect(files.map((file) => file.fileType)).toEqual(Array(64).fill("stl"));
   });
 
-  it("reports a model it can neither list nor take as a ZIP", async () => {
+  it("lists large models without packs", async () => {
     const result = await requestPrintablesMetadataInExtensionContext({
       fetchImpl: async () => response(largeModel(1286)),
       endpoint: "https://api.printables.com/graphql/",
@@ -394,7 +396,34 @@ describe("Printables metadata contract", () => {
       maxResponseBytes: 512 * 1024,
     });
 
-    expect(result).toEqual({ ok: false, code: "too_many_files" });
+    expect(result.ok && result.metadata?.files).toHaveLength(1286);
+  });
+
+  it("accepts a bounded 4588-part Printables collection", () => {
+    const metadata = parsePrintablesMetadataResponse(largeModel(4588, packs), sourceItemId);
+    const files = validatePrintablesMetadataDto(metadata, sourceItemId).files;
+    expect(files).toHaveLength(4590);
+    expect(files.at(-1)?.filename).toBe("4587.stl");
+  });
+
+  it("bounds unrelated arrays independent of published file counts", () => {
+    const { print } = largeModel(1).data;
+    expect(() =>
+      parsePrintablesMetadataResponse(
+        { data: { print: { ...print, tags: Array(4097).fill({ name: "tag" }) } } },
+        sourceItemId,
+      ),
+    ).toThrow("too deep");
+  });
+
+  it("enforces the file total across Printables buckets", () => {
+    const { print } = largeModel(5000).data;
+    expect(() =>
+      parsePrintablesMetadataResponse(
+        { data: { print: { ...print, gcodes: [{ id: "g1", name: "one.gcode" }] } } },
+        sourceItemId,
+      ),
+    ).toThrow("too many Printables files");
   });
 
   it("asks Printables for a ZIP by its pack id and takes the answered link", async () => {
@@ -668,7 +697,9 @@ describe("Printables links from the page", () => {
       payload: { data: { getDownloadLink: { ok: false, errors: [], output: null } } },
     });
     expect(failure).toMatchObject({ providerCode: "auth_required", recovery: "sign_in" });
-    expect(failure.message).toMatch(/Sign in to Printables/);
+    expect(failure.message).toBe(
+      "Use Download on the Printables Files tab, then choose the file here. Or sign in to Printables and check again.",
+    );
     expect(failure.message).not.toMatch(/changed its file response/);
   });
 

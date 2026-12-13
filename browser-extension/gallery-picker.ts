@@ -1,6 +1,9 @@
 import type { SourceGalleryImage } from "./source-gallery.ts";
 
-export function galleryPicker(images: SourceGalleryImage[] | null) {
+export function galleryPicker(
+  images: SourceGalleryImage[] | null,
+  restoredIds?: readonly string[],
+) {
   const element = document.createElement("fieldset");
   element.className = "publication-gallery";
   const legend = document.createElement("legend");
@@ -28,6 +31,10 @@ export function galleryPicker(images: SourceGalleryImage[] | null) {
   toggleAll.type = "button";
   head.append(back, title, toggleAll);
   legend.className = "visually-hidden";
+  const orderHint = document.createElement("p");
+  orderHint.className = "section-description";
+  orderHint.textContent = "Choose which photo appears first after your cover.";
+  orderHint.hidden = true;
 
   const options = images.map((image, index) => {
     const name = `Image ${index + 1}`;
@@ -39,11 +46,11 @@ export function galleryPicker(images: SourceGalleryImage[] | null) {
     thumbnail.referrerPolicy = "no-referrer";
     // A decoded image fades in inside its fixed frame; a cached one shows at once.
     thumbnail.addEventListener("load", () => (thumbnail.dataset.loaded = "true"), { once: true });
-    thumbnail.src = image.url;
+    thumbnail.src = image.previewUrl ?? image.url;
     if (thumbnail.complete && thumbnail.naturalWidth > 0) thumbnail.dataset.loaded = "true";
     const input = document.createElement("input");
     input.type = "checkbox";
-    input.checked = true;
+    input.checked = restoredIds?.includes(image.id) ?? true;
     input.setAttribute("aria-label", name);
     const cover = document.createElement("button");
     cover.type = "button";
@@ -56,7 +63,7 @@ export function galleryPicker(images: SourceGalleryImage[] | null) {
     return { image, name, input, option, cover };
   });
 
-  let coverId = images[0]?.id;
+  let coverId = restoredIds?.[0] ?? images[0]?.id;
 
   function update() {
     const included = options.filter(({ input }) => input.checked);
@@ -68,9 +75,21 @@ export function galleryPicker(images: SourceGalleryImage[] | null) {
     for (const { image, name, input, option, cover } of options) {
       const chosen = input.checked && image.id === coverId;
       option.toggleAttribute("data-cover", chosen);
-      cover.textContent = chosen ? "Cover" : "Set cover";
+      const localCover = !orderHint.hidden;
+      cover.textContent = localCover
+        ? chosen
+          ? "First"
+          : "Set first"
+        : chosen
+          ? "Cover"
+          : "Set cover";
       cover.setAttribute("aria-pressed", String(chosen));
-      cover.setAttribute("aria-label", `Use ${name.toLowerCase()} as the cover`);
+      cover.setAttribute(
+        "aria-label",
+        localCover
+          ? `Show ${name.toLowerCase()} first after your cover`
+          : `Use ${name.toLowerCase()} as the cover`,
+      );
     }
   }
 
@@ -86,11 +105,15 @@ export function galleryPicker(images: SourceGalleryImage[] | null) {
     update();
   });
   grid.addEventListener("change", update);
-  element.append(head, grid);
+  element.append(head, orderHint, grid);
   update();
 
   return {
     element,
+    setLocalCover(active: boolean) {
+      orderHint.hidden = !active;
+      update();
+    },
     selectedImages() {
       const included = options.filter(({ input }) => input.checked).map(({ image }) => image);
       const first = included.find((image) => image.id === coverId);

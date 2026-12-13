@@ -250,6 +250,8 @@ const SITE_BOILERPLATE = /\b(?:download|free|3d print(?:able)?|stl|model)\b/i;
  * boilerplate, so a title that legitimately contains a separator is kept.
  */
 export function modelTitleFromPageTitle(title: string, source: string): string {
+  if (source === "Cults")
+    title = title.replace(/・\s*(?:Free )?(?:3D|STL|3MF) File for 3D printing・Cults\s*$/i, "");
   const segments = title.trim().split(TITLE_SEPARATOR);
   const siteName = source.toLowerCase().replace(/[^a-z0-9]/g, "");
   while (segments.length > 1) {

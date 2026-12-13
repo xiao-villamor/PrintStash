@@ -12,12 +12,18 @@ export const MYMINIFACTORY_DOWNLOAD_ORIGINS = [
   "https://www.myminifactory.com/*",
   "https://dl4.myminifactory.com/*",
 ];
+interface MyMiniFactoryPart {
+  id: string;
+  filename: string;
+  guestDownload: boolean;
+}
+
 export type MyMiniFactoryPageResult =
   | {
       ok: true;
       publicationId: string;
       loggedIn: boolean;
-      files: Array<{ id: string; filename: string }>;
+      files: MyMiniFactoryPart[];
       jsonLd: string[];
       source: BrowserSourceMetadata;
     }
@@ -65,7 +71,8 @@ export function readMyMiniFactoryInMainWorld(args: {
       ...document.querySelectorAll<HTMLButtonElement>('button[name="downloadfile"][data-file]'),
     ];
     if (!buttons.length || buttons.length > 64) return invalid;
-    const files: Array<{ id: string; filename: string }> = [];
+    const files: MyMiniFactoryPart[] = [];
+    const ids = new Set<string>();
     for (const button of buttons) {
       const form = button.closest("form"),
         fileId = button.dataset.file,
@@ -75,18 +82,29 @@ export function readMyMiniFactoryInMainWorld(args: {
         form.method.toLowerCase() !== "get" ||
         !fileId ||
         !/^\d{1,20}$/.test(fileId) ||
+        ids.has(fileId) ||
         !filename ||
         filename.length > 240 ||
+        filename !== filename.trim() ||
         /[\\/\p{Cc}<>]/u.test(filename) ||
-        filename.startsWith(".") ||
-        !/\.(?:stl|3mf|obj|step|stp|zip)$/i.test(filename)
+        filename.startsWith(".")
       )
         return invalid;
       const action = new URL(form.action, location.origin);
       if (action.href !== download.href) return invalid;
-      files.push({ id: fileId, filename });
+      // Check the identity and form even for a companion file we cannot import.
+      ids.add(fileId);
+      if (!/\.(?:stl|3mf|obj|step|stp|zip)$/i.test(filename)) continue;
+      // Free publications offer a native "Download Only" action to guests.
+      // Require the selected part's own enabled download control as well.
+      const guestDownload =
+        "buttonText" in props &&
+        props.buttonText === "Download" &&
+        button.form === form &&
+        button.matches('.download-file[type="submit"]:enabled:not([formaction], [formmethod])');
+      files.push({ id: fileId, filename, guestDownload });
     }
-    if (new Set(files.map((f) => f.id)).size !== files.length) return invalid;
+    if (!files.length) return invalid;
     const scripts = [...document.querySelectorAll('script[type="application/ld+json"]')];
     if (scripts.length > 16) return invalid;
     const jsonLd: string[] = [];
@@ -160,14 +178,14 @@ export function myMiniFactoryDownloadUrl(
   candidate: BrowserCaptureMessage["candidates"][number],
   result: MyMiniFactoryPageResult,
 ): string {
-  if (
-    !result.ok ||
-    !result.files.some((f) => f.id === candidate.id && f.filename === candidate.filename)
-  )
+  const file =
+    result.ok &&
+    result.files.find((f) => f.id === candidate.id && f.filename === candidate.filename);
+  if (!file)
     throw new MarketplaceDownloadError(
       "MyMiniFactory file selection changed. Reopen the publication and select its files again.",
     );
-  if (!result.loggedIn)
+  if (!result.loggedIn && !file.guestDownload)
     throw new MarketplaceDownloadError(
       "Sign in on MyMiniFactory before downloading, then retry.",
       "sign_in",
@@ -194,7 +212,7 @@ export async function downloadMyMiniFactoryCandidate(options: {
   let response: Response;
   try {
     response = await (options.fetchImpl ?? fetch)(url, {
-      credentials: "include",
+      credentials: result.ok && result.loggedIn ? "include" : "omit",
       cache: "no-store",
       signal,
     });
@@ -203,6 +221,13 @@ export async function downloadMyMiniFactoryCandidate(options: {
     throw new MarketplaceDownloadError(
       "MyMiniFactory could not be reached. Import again, or download the file and attach it.",
       "retry",
+    );
+  }
+  if (response.status === 401 || response.status === 403) {
+    await response.body?.cancel();
+    throw new MarketplaceDownloadError(
+      "Download the file on MyMiniFactory and attach it here, or sign in and check again.",
+      "sign_in",
     );
   }
   let safe = false;
@@ -223,7 +248,7 @@ export async function downloadMyMiniFactoryCandidate(options: {
   if (!safe) {
     await response.body?.cancel();
     throw new MarketplaceDownloadError(
-      "MyMiniFactory did not return a supported file download. Download it on the source page and attach it in Pending Imports.",
+      "MyMiniFactory did not return a supported file download. Download it on the source page and attach it here.",
     );
   }
   return readMarketplaceFile(response, candidate, "MyMiniFactory", signal, options.progress);

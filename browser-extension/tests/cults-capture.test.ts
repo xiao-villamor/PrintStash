@@ -2,6 +2,7 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import {
   requestCultsInMainWorld,
+  cultsDownloadUrl,
   cultsCaptureFromPage,
   downloadCultsCandidate,
 } from "../cults-capture.ts";
@@ -30,6 +31,15 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 describe("requestCultsInMainWorld", () => {
+  it("recognizes a free archive with underscores in the published slug", async () => {
+    const slug = "cable-clip-rolling_printings";
+    location.pathname = `/en/3d-model/gadget/${slug}`;
+    document.querySelector("form")!.setAttribute("action", `/en/free_orders?creation_slug=${slug}`);
+    const result = await requestCultsInMainWorld({ publicationId: slug, operation: "metadata" });
+    expect(cultsCaptureFromPage(location.origin + location.pathname, result).candidates).toEqual([
+      { id: `cults:${slug}:archive`, filename: `${slug}.zip`, fileType: "other" },
+    ]);
+  });
   it("exposes the free publication package", async () => {
     const result = await requestCultsInMainWorld({ publicationId: "cube", operation: "metadata" });
     const capture = cultsCaptureFromPage(PAGE, result);
@@ -83,6 +93,32 @@ describe("requestCultsInMainWorld", () => {
       downloadUrl: "https://download.cults3d.com/uploads/creation_zip/file/100/cube.zip",
     });
     expect(JSON.stringify(result)).not.toContain("never-export");
+  });
+  it("identifies the Cults sign-in page for a free model", async () => {
+    const response = new Response("login");
+    Object.defineProperty(response, "url", { value: "https://cults3d.com/en/log-in-choice" });
+    vi.stubGlobal("fetch", async () => response);
+    const result = await requestCultsInMainWorld({ publicationId: "cube", operation: "download" });
+    expect(result).toEqual({ ok: false, code: "sign_in_required" });
+    expect(() =>
+      cultsDownloadUrl(
+        { id: "cults:cube:archive", filename: "cube.zip", fileType: "other" },
+        result,
+      ),
+    ).toThrow(
+      expect.objectContaining({
+        recovery: "sign_in",
+        message: expect.stringMatching(/Sign in to Cults/),
+      }),
+    );
+  });
+  it("ignores sign-in lookalikes outside Cults", async () => {
+    const response = new Response("unrelated");
+    Object.defineProperty(response, "url", { value: "https://other.example/en/log-in-choice" });
+    vi.stubGlobal("fetch", async () => response);
+    expect(await requestCultsInMainWorld({ publicationId: "cube", operation: "download" })).toEqual(
+      { ok: false, code: "native_download_required" },
+    );
   });
   it("rejects an order for another publication", async () => {
     vi.stubGlobal("fetch", async () =>

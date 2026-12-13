@@ -23,6 +23,51 @@ afterEach(() => {
 });
 
 describe("requestThangsInMainWorld", () => {
+  function singlePart(part: Record<string, unknown>) {
+    const script = document.createElement("script");
+    script.id = "__NEXT_DATA__";
+    script.type = "application/json";
+    script.textContent = JSON.stringify({
+      props: {
+        pageProps: {
+          fallback: {
+            "models/v2/123?likes=false": { id: "123", name: "Cube", parts: [part] },
+          },
+        },
+      },
+    });
+    document.body.append(script);
+    return requestThangsInMainWorld({ modelId: "123", operation: "metadata" });
+  }
+
+  it("uses the original filename for a single Thangs part", async () => {
+    const result = await singlePart({
+      name: "Cube version 2",
+      filename: "storage/folder/cube-v2.stl",
+      originalFileName: "cube-v2.stl",
+    });
+    expect(result).toEqual({
+      ok: true,
+      kind: "metadata",
+      source: { title: "Cube" },
+      filename: "cube-v2.stl",
+    });
+  });
+
+  it("supports a legacy Thangs part named as a file", async () => {
+    expect(await singlePart({ name: "Cube.3mf" })).toMatchObject({
+      ok: true,
+      filename: "Cube.3mf",
+    });
+  });
+
+  it("rejects an unsafe original part filename", async () => {
+    expect(await singlePart({ name: "Cube.stl", originalFileName: "../Cube.stl" })).toEqual({
+      ok: false,
+      code: "contract_changed",
+    });
+  });
+
   it("extracts only publication metadata from a multipart model", async () => {
     const script = document.createElement("script");
     script.id = "__NEXT_DATA__";

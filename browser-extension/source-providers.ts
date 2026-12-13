@@ -74,3 +74,15 @@ export function sourcePublication(
     return null;
   }
 }
+
+/** The requested file can change without leaving the publication. Ignore unrelated fragments. */
+export function sourceFileId(pageUrl: string): string | null {
+  const page = new URL(pageUrl);
+  return (
+    page.searchParams.get("profileId") ??
+    page.searchParams.get("printFileId") ??
+    page.searchParams.get("fileId") ??
+    page.hash.match(/^#(?:profileId|printFileId|printFile|fileId|file)[-=:](\w+)$/i)?.[1] ??
+    null
+  );
+}

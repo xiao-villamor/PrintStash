@@ -42,12 +42,13 @@ declare const chrome: {
 };
 
 interface MakerWorldFixture {
+  avif?: boolean;
   sourceId: string;
   challenge?: true;
   selectedSize?: number;
 }
 
-function makerWorldFixture({ sourceId, challenge, selectedSize = 16 }: MakerWorldFixture) {
+function makerWorldFixture({ sourceId, challenge, selectedSize = 16, avif }: MakerWorldFixture) {
   if (location.protocol !== "chrome-extension:" || location.pathname !== "/popup.html") return;
   const title = "Calibration cube";
   const downloadBase = "https://makerworld.bblmw.com/fixture/";
@@ -67,7 +68,7 @@ function makerWorldFixture({ sourceId, challenge, selectedSize = 16 }: MakerWorl
   Object.assign(chrome.scripting, {
     executeScript: async ({ args = [] }: { args?: unknown[] }) => {
       const [input] = args;
-      if (input === "makerworld") return [{ result: [] }];
+      if (input === "makerworld") return [{ result: avif ? [downloadBase + "cover.jpg"] : [] }];
       if (input && typeof input === "object" && "sourceItemId" in input)
         return [
           {
@@ -119,6 +120,16 @@ function makerWorldFixture({ sourceId, challenge, selectedSize = 16 }: MakerWorl
   const fetchReal = window.fetch.bind(window);
   window.fetch = (input, init) => {
     if (typeof input === "string" && input.startsWith(downloadBase)) {
+      if (avif && input.endsWith("/cover.jpg")) {
+        // A 2×2 red AVIF encoded by libaom. CDNs may serve AVIF at a JPEG URL.
+        const bytes = Uint8Array.from(
+          atob(
+            "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAAD5bWV0YQAAAAAAAAAvaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAFBpY3R1cmVIYW5kbGVyAAAAAA5waXRtAAAAAAABAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAASEAAAAbAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAAGppcHJwAAAAS2lwY28AAAAUaXNwZQAAAAAAAAACAAAAAgAAABBwaXhpAAAAAAMICAgAAAAMYXYxQ4EADAAAAAATY29scm5jbHgAAgACAAIAAAAAF2lwbWEAAAAAAAAAAQABBAECgwQAAAAjbWRhdAoFGAA2wCAyEhgAAABQAABAA1Lt5xf080WmIA==",
+          ),
+          (c) => c.charCodeAt(0),
+        );
+        return Promise.resolve(new Response(bytes, { headers: { "Content-Type": "image/avif" } }));
+      }
       const storageKey = `${sourceId}:${new URL(input).pathname}`;
       const count = Number(sessionStorage.getItem(storageKey)) + 1;
       sessionStorage.setItem(storageKey, String(count));
@@ -403,11 +414,19 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
     });
   });
 
-  it("persists only the selected MakerWorld package in Pending Imports", async () => {
-    await withFixture(makerWorldFixture, { sourceId: "1234" }, async () => {
-      await reviewPackages(["selected.3mf"]);
+  it("persists a filtered package with its selected gallery", async () => {
+    const avif = release === "0.17.1";
+    await withFixture(makerWorldFixture, { sourceId: "1234", avif }, async () => {
+      await openCapture();
+      await browser.$("#capture").click();
+      await browser.$("#candidate-list input").waitForExist();
+      await browser.$("#file-search").setValue("SELECTED");
+      await browser.$("#files-toggle").click();
+      await browser.$("#page-done").click();
+      const start = proxy.uploads.length;
       await browser.$("#capture").click();
       await assertReview("1234", ["selected.3mf"]);
+      if (avif) assert.equal(proxy.uploads.length - start, 2);
     });
   });
 

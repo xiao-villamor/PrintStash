@@ -45,10 +45,11 @@ for the store's privacy-policy URL; the site also provides a Spanish version.
    a publication from another provider listed above, a Printables collection,
    or a direct model or archive file URL. Click the extension, enter the PrintStash URL and pairing
    code, then choose **Pair browser**.
-4. Confirm that the popup shows **Connected** with the expected vault hostname
-   and username, then choose **Send to Pending Imports**.
-5. Review the detected files in **Pending Imports** before completing the
-   import.
+4. Confirm the connected server name. On a model page, choose **Review files
+   and images** and check the title, creator and selected files.
+5. Choose **Import** to add the model to your library. To check the result in
+   PrintStash first, enable **Settings → Review before importing** and choose
+   **Send to Pending Imports**. Older servers always require review.
 
 ### Capture panel and recovery
 
@@ -56,9 +57,32 @@ On an individual MakerWorld, Printables, Thingiverse, MyMiniFactory, Cults,
 Thangs, Creality Cloud or MakerOnline publication, use **Enable panel on this
 site** in the popup to grant that site's permission. **Allow supported
 marketplaces** enables the panel on every supported site during setup. The
-panel shows file and image choices. Open the toolbar popup for History and Settings. History
-lists previous captures of the publication. Hide and reopen the panel without
-stopping a transfer.
+panel and toolbar popup both offer **Capture**, **History** and **Settings**.
+History lists the last ten captures sent from this browser with the current
+connection. Disconnecting or saving a new connection clears this local list.
+Reopen any panels you had open to use the new connection. You can hide and
+reopen the panel during a transfer. Keep the source tab open.
+
+Open **Files** or **Packages** to check the selection. With several choices,
+search by filename, profile name, printer or material when available.
+The list shows 100 items per page. **Select matches** and **Clear matches**
+apply to all matching pages. The total includes checked rows outside the
+search. Choose **Show all** or press Escape in the search box to see the full
+list. To import only matching files, clear the selection before searching,
+then choose **Select matches** and **Done**.
+
+You can import up to 64 files at a time. On larger Printables publications,
+you can still search individual files or choose a ZIP when Printables
+offers one. Above 500 listed files, check the archive limit on your server
+before choosing the ZIP. PrintStash accepts 500 entries per archive by
+default (`VAULT_MAX_ARCHIVE_ENTRIES`).
+
+Selecting a different print profile on the source site can change the review.
+Reopen the panel to check the new profile. If the site names a file the
+extension cannot find, choose a file explicitly. If a download requires a
+login, sign in on the marketplace and choose **Check for files again**. You
+can also download the file yourself and attach it with **Choose file**.
+
 Reloading or closing the tab interrupts browser work: return to the same page,
 select the same files, and confirm to recover verified uploads before staging
 expires. Recovery is per file, not per byte; expired staging requires downloading
@@ -79,32 +103,43 @@ A download or upload stops only when it makes no progress for 60 seconds, so a
 large file on a slow connection is not cut off. A dropped connection or a busy
 server (502, 503, 504) is retried three times. A provider download link that
 fails mid-transfer is requested once more, since marketplace links can expire.
-Printables issues download links only to a signed-in visitor: sign in on
-Printables, or attach a file you downloaded.
+Printables may still offer **Download** on its **Files** tab when the automatic
+transfer requires sign-in. Use the site's button and attach the downloaded
+file in the panel. The photos and cover you reviewed stay selected. You can
+change them in **Images** before uploading the file.
 
 Chrome on Linux and macOS, and Firefox, close the toolbar popup when a file
 dialog opens. There, **Choose file** and **Add cover image** first open the
-import in a small PrintStash window for the same tab, with the attach step and
-suggestions kept, and the file is chosen there. The on-page PrintStash panel
+import in a separate PrintStash window for the same tab. It keeps the title,
+creator, collection and tags, then restores your file and photo choices from
+the page. If a selected file disappeared, choose the files again. Choose
+your local file in that window. The on-page PrintStash panel
 and Chrome on Windows open the dialog in place.
 
-Files download and transfer sequentially. Finishing transfer opens the specific
-Pending Import for review; it does not mean Models have finished importing.
-Review lists every result and its error, including partially completed imports.
-Open **Collection, tags and cover** to suggest an editable collection, comma-separated
-tags and an explicitly selected JPEG, PNG or WebP (up to 15 MiB). These are review
-suggestions, not a physical storage destination. Recovery preserves the first
-suggestions; change them in Pending Imports. A cover is normalized onto each
+Files download and transfer sequentially. After transfer, follow the import
+in **History** or open it in PrintStash to check its progress. A model awaiting
+review opens its existing Pending Import. Partial imports also open there so
+you can check the individual results. **Import again** appears for completed
+imports. Changing **Review before importing** updates other open panels and
+leaves transfers already under way alone.
+
+You can suggest a collection, enter comma-separated tags and choose **Add cover
+image** to attach a JPEG, PNG or WebP (up to 15 MiB). Recovery keeps the first
+suggestions. You can edit them in Pending Imports. A cover is normalized onto each
 resulting Model's source without changing model bytes. If a reload interrupted its
-upload, reselect the same cover; verified model uploads are retained. Cover bytes
-and collection labels are not saved in extension storage.
+upload, reselect the same cover. Verified model uploads are retained. The
+extension remembers your last collection and tags for this server and account.
+Cover bytes stay out of extension storage.
 
 Choose **Review files and images** to load the marketplace selection before
-sending anything. All detected photos start selected. Toggle individual thumbnails
-or use **Deselect all** to import files only. Use **Gallery cover** to choose
-which selected image appears first. Up to 64 JPEG, PNG, WebP or GIF
-images can be retained, at 15 MiB per image. GIFs become a still image of the first
-frame. The first selected image is the default cover. Cards and Model
+sending anything. All detected photos start selected. Open **Images** and toggle
+individual thumbnails or use **Select none** to import files only. Use **Set cover** to choose
+which selected image appears first. A local cover takes the first position.
+With a local cover, **Set first** picks the photo that follows it. The limit
+is 64 images including the cover, at 15 MiB per image. The gallery supports
+JPEG, PNG, WebP, GIF and AVIF. GIFs become a still image of the first
+frame. The extension converts AVIF photos to PNG locally, with the same size
+limit before and after conversion. The first selected image is the default cover. Cards and Model
 previews retain the rest of the gallery, and **Edit cover** can select another
 image without discarding the others. An existing chosen cover is preserved.
 
@@ -117,7 +152,7 @@ which photos are detected; Printables uses its explicit publication image list.
 
 Download progress uses a percentage only when the decoded file size is known.
 Upload progress counts bytes sent; reaching 100% still waits for server confirmation.
-The final import remains a separate action in Pending Imports.
+With **Review before importing** enabled, finish the import in Pending Imports.
 MakerWorld requires signing in on its own site. PrintStash receives model bytes
 and allowlisted metadata, never marketplace cookies. Download blocks, challenges
 and unavailable sessions may still require action on the provider's page or
@@ -125,9 +160,9 @@ manual file attachment.
 
 Provider adapters use the current source page and explicitly selected files:
 
-- MyMiniFactory reads native file forms and downloads from the observed `dl4.myminifactory.com` host. Other CDN hosts require validation before enabling them.
+- MyMiniFactory reads native file forms and downloads from the observed `dl4.myminifactory.com` host. Guests can import free parts when the site offers **Download** with an enabled part button. If the site requires an account, sign in or attach the downloaded part. Other CDN hosts require validation before enabling them.
 - Cults resolves its native free-download form inside the source page, then transfers the archive from `download.cults3d.com`. It never submits a paid checkout. Creator and published license terms remain literal; use the source page for purchases and manual attachment when automatic resolution is unavailable.
-- Thangs transfers the selected native archive. PrintStash expands supported mesh entries using its existing archive safety checks.
+- Thangs uses the original filename for a single part and offers an archive for multipart models. PrintStash expands supported mesh entries using its existing archive safety checks.
 - Creality Cloud selects a print-profile package; the current adapter supports the observed USA download region.
 - MakerOnline selects one package per print profile. A source-site slider or other verification must be completed manually; hide the panel while doing so. File access is requested before starting verification.
 
@@ -201,10 +236,10 @@ bytes separately but counts the selection as one active Pending Import. If a
 transfer fails after slots are created, the extension requests cleanup of that
 unfinished capture. A capacity error in the popup distinguishes a full staging
 area from a staging directory whose free space cannot be measured.
-The one-time code is exchanged for an opaque browser-only credential; the code
-is never retained, and PrintStash stores only its hash. Local extension storage
-contains only the vault URL and that device credential—not a username, API key,
-or access token. Revoking the browser in PrintStash stops future imports.
+Pairing exchanges the one-time code for a browser-only credential. PrintStash
+stores its hash. The extension saves the vault URL and device credential
+locally and discards the pairing code. Revoking the browser in PrintStash
+stops future imports.
 **Edit → Disconnect** removes the device credential and vault host permission
 from the browser. Existing username/API-key setups continue to work as a legacy
 migration path, but new setups should use pairing.

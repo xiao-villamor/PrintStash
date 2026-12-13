@@ -16,7 +16,10 @@ export type CultsPageResult =
       jsonLd: string[];
       downloadUrl: string | null;
     }
-  | { ok: false; code: "contract_changed" | "native_download_required" | "request_failed" };
+  | {
+      ok: false;
+      code: "contract_changed" | "native_download_required" | "request_failed" | "sign_in_required";
+    };
 
 /** Native free-order CSRF stays in the source page; no checkout or payment is performed. */
 export async function requestCultsInMainWorld(args: {
@@ -26,7 +29,7 @@ export async function requestCultsInMainWorld(args: {
   const invalid = { ok: false, code: "contract_changed" } as const;
   if (
     location.hostname !== "cults3d.com" ||
-    !/^[a-z0-9][a-z0-9-]{0,200}$/i.test(args.publicationId)
+    !/^[a-z0-9][a-z0-9_-]{0,200}$/i.test(args.publicationId)
   )
     return invalid;
   const match = location.pathname.match(/^\/([a-z]{2})\/3d-model\/[^/]+\/([^/]+)\/?$/);
@@ -105,6 +108,10 @@ export async function requestCultsInMainWorld(args: {
       body: new URLSearchParams({ authenticity_token: csrf }),
     });
     const final = new URL(response.url);
+    if (final.origin === location.origin && final.pathname === `/${locale}/log-in-choice`) {
+      await response.body?.cancel();
+      return { ok: false, code: "sign_in_required" };
+    }
     if (
       !response.ok ||
       final.origin !== location.origin ||
@@ -227,6 +234,11 @@ export function cultsDownloadUrl(
   candidate: BrowserCaptureMessage["candidates"][number],
   result: CultsPageResult,
 ): string {
+  if (!result.ok && result.code === "sign_in_required")
+    throw new MarketplaceDownloadError(
+      "Sign in to Cults in this tab, then return to the model and check for files again.",
+      "sign_in",
+    );
   if (
     !result.ok ||
     candidate.id !== `cults:${result.publicationId}:archive` ||
@@ -234,11 +246,11 @@ export function cultsDownloadUrl(
     !result.downloadUrl
   )
     throw new MarketplaceDownloadError(
-      "Cults download is not available. Open the native download on Cults, then retry. Paid purchases must be completed on the source site.",
+      "Open Download on Cults, then check for files again or attach the downloaded archive here.",
     );
   if (!isCultsArchiveUrl(result.downloadUrl))
     throw new MarketplaceDownloadError(
-      "Cults did not return a supported archive. Download it on Cults and attach it in Pending Imports.",
+      "Cults did not return a supported archive. Download it on Cults and attach it here.",
     );
   return result.downloadUrl;
 }
