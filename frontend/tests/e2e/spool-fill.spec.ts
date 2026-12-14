@@ -68,7 +68,7 @@ test.describe("spool fill and active spools", () => {
     await expect(low.getByRole("meter")).toHaveAttribute("aria-valuenow", "12");
   });
 
-  test("printer cards name the active spool", async ({ page }) => {
+  test("printer cards show loaded spools beside the bound outlet", async ({ page }) => {
     await page.route("**/api/v1/fleet/summary", (route) =>
       route.fulfill({
         json: {
@@ -100,6 +100,12 @@ test.describe("spool fill and active spools", () => {
                 },
               ],
               nozzle_diameter_mm: 0.4,
+              power: {
+                connection_name: "Voron plug",
+                health: "connected",
+                watts: 163.5,
+                observed_at: "2026-12-14T10:00:00",
+              },
               current_job_id: null,
               current_job_name: null,
               current_priority: null,
@@ -114,10 +120,32 @@ test.describe("spool fill and active spools", () => {
         },
       }),
     );
-    await page.goto("/printers");
-    await expect(page.getByText("Active spool")).toBeVisible();
-    await expect(page.getByTitle("#1 · Galaxy Black · Tool 0 · #1E1E24")).toContainText(
-      "PLA#1 · Galaxy Black",
+    await page.route("**/api/v1/fleet/spool-levels", (route) =>
+      route.fulfill({
+        json: {
+          status: "available",
+          read_at: "2026-12-14T10:00:00",
+          levels: [
+            {
+              printer_id: 3,
+              slot_key: "tool0",
+              spool_id: 1,
+              remaining_weight: 812,
+              used_weight: 188,
+            },
+          ],
+        },
+      }),
     );
+    await page.goto("/printers");
+    const tile = page
+      .getByRole("region", { name: "Filaments" })
+      .getByRole("button", { name: /#1 · Galaxy Black/ });
+    await expect(tile.getByRole("meter")).toHaveAttribute("aria-valuenow", "81");
+    await expect(page.getByRole("region", { name: "Power" })).toContainText("Voron plug164 W");
+    await tile.click();
+    await expect(
+      page.getByRole("dialog", { name: "Feed Tool 0" }).getByRole("link", { name: "Change spool" }),
+    ).toHaveAttribute("href", "/printers/3?tab=materials");
   });
 });

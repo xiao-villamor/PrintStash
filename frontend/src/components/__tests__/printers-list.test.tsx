@@ -35,6 +35,7 @@ import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { cameraKeys } from "@/features/printers/cameras/queries";
 import { queryKeys } from "@/lib/query-client";
 import type {
+  FleetSpoolLevels,
   FleetSummary,
   PrintJobRead,
   PrinterCreate,
@@ -97,6 +98,7 @@ function renderPrintersPage(
     jobs?: PrintJobRead[];
     auth?: AuthState;
     printersFailed?: boolean;
+    spoolLevels?: FleetSpoolLevels;
   } = {},
 ) {
   const client = new QueryClient({
@@ -121,6 +123,10 @@ function renderPrintersPage(
   client.setQueryData([...queryKeys.fleetQueue, FLEET_QUEUE_HISTORY_LIMIT], seed.jobs ?? []);
   client.setQueryData(cameraKeys.fleet, []);
   client.setQueryData(queryKeys.fleetSummary, seed.summary ?? EMPTY_FLEET_SUMMARY);
+  client.setQueryData(
+    queryKeys.fleetSpoolLevels,
+    seed.spoolLevels ?? { status: "available", read_at: null, levels: [] },
+  );
 
   return render(
     <TestRouter>
@@ -470,76 +476,175 @@ describe("PrinterCard", () => {
     expect(screen.getByText("next.gcode")).toBeVisible();
     expect(screen.getByText("Operator release required")).toBeVisible();
     expect(screen.getByText("PLA")).toBeVisible();
-    expect(screen.getByText("Active spool")).toBeVisible();
-    expect(screen.getByTitle("AMS 0 tray 0 · front · #D42C2C")).toHaveTextContent(
-      "AMS 0 tray 0 · front",
-    );
+    const feeds = screen.getByRole("region", { name: "Filaments" });
+    expect(within(feeds).getByRole("button", { name: /AMS 0 tray 0 · front/ })).toBeVisible();
     expect(screen.queryByText(/#D42C2C/)).not.toBeInTheDocument();
     expect(screen.queryByText("Part cooling fan")).not.toBeInTheDocument();
   });
 
-  it("names the recorded spool loaded in each slot with its reported fill", () => {
+  function cardRow(
+    extra: Partial<FleetSummary["printers"][number]>,
+  ): FleetSummary["printers"][number] {
+    return {
+      printer_id: 1,
+      name: "Bambu",
+      group: null,
+      status: "ready",
+      current_job_id: null,
+      current_job_name: null,
+      current_priority: null,
+      progress: null,
+      next_job_id: null,
+      next_job_name: null,
+      next_priority: null,
+      drain_mode: false,
+      maintenance: false,
+      pending_operator_release: false,
+      loaded_slots: [],
+      nozzle_diameter_mm: null,
+      ...extra,
+    };
+  }
+
+  const tracked = {
+    slot_key: "ams0-tray0",
+    label: "AMS 0 tray 0",
+    material_type: "PETG",
+    material_brand: "Prusament",
+    spool_filament_id: 3,
+    color_hex: "#FA6831",
+    spool_id: 4,
+    spool_name: "Prusa Orange",
+    remain_percent: 50,
+  };
+
+  it("fills a tracked feed tile from Spoolman before the printer's estimate", () => {
     renderPrintersPage({
       printers: [makePrinter({ id: 1, status: "ready" })],
       summary: {
         ...EMPTY_FLEET_SUMMARY,
-        printers: [
+        printers: [cardRow({ loaded_material_slots: [tracked] })],
+      },
+      spoolLevels: {
+        status: "available",
+        read_at: null,
+        levels: [
           {
             printer_id: 1,
-            name: "Bambu",
-            group: null,
-            status: "ready",
-            current_job_id: null,
-            current_job_name: null,
-            current_priority: null,
-            progress: null,
-            next_job_id: null,
-            next_job_name: null,
-            next_priority: null,
-            drain_mode: false,
-            maintenance: false,
-            pending_operator_release: false,
-            loaded_slots: [],
-            loaded_material_slots: [
-              {
-                slot_key: "ams0-tray0",
-                label: "AMS 0 tray 0",
-                material_type: "PETG",
-                material_brand: "Prusament",
-                spool_filament_id: 3,
-                color_hex: "#FA6831",
-                spool_id: 4,
-                spool_name: "Prusa Orange",
-                remain_percent: 12.4,
-              },
-              {
-                slot_key: "ams0-tray1",
-                label: "AMS 0 tray 1",
-                material_type: "PLA",
-                material_brand: null,
-                spool_filament_id: null,
-                color_hex: null,
-                spool_id: null,
-                spool_name: null,
-                remain_percent: null,
-              },
-            ],
-            nozzle_diameter_mm: null,
+            slot_key: "ams0-tray0",
+            spool_id: 4,
+            remaining_weight: 120,
+            used_weight: 880,
           },
         ],
       },
     });
 
-    expect(screen.getByText("Loaded spools")).toBeVisible();
-    const tracked = screen.getByTitle("#4 · Prusa Orange · AMS 0 tray 0 · #FA6831");
-    expect(tracked).toHaveTextContent("PETG#4 · Prusa Orange12%");
-    const meter = within(tracked).getByRole("meter", { name: "Filament left" });
-    expect(meter).toHaveAttribute("aria-valuenow", "12");
-    expect(within(tracked).getByText("12%")).toHaveClass("text-warning");
-    // Without a recorded spool the slot keeps its own label and shows no gauge.
-    const untracked = screen.getByTitle("AMS 0 tray 1");
-    expect(untracked).toHaveTextContent("PLAAMS 0 tray 1");
-    expect(within(untracked).queryByRole("meter")).not.toBeInTheDocument();
+    const tile = screen.getByRole("button", { name: /#4 · Prusa Orange/ });
+    expect(within(tile).getByRole("meter")).toHaveAttribute("aria-valuenow", "12");
+  });
+
+  it("fills an untracked feed tile from the printer's estimate", () => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1, status: "ready" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [
+          cardRow({
+            loaded_material_slots: [
+              { ...tracked, spool_id: null, spool_name: null, remain_percent: 62 },
+              {
+                ...tracked,
+                slot_key: "ams0-tray1",
+                label: "AMS 0 tray 1",
+                spool_id: null,
+                spool_name: null,
+                remain_percent: null,
+              },
+            ],
+          }),
+        ],
+      },
+    });
+
+    const estimated = screen.getByRole("button", { name: /AMS 0 tray 0/ });
+    expect(within(estimated).getByRole("meter")).toHaveAttribute("aria-valuenow", "62");
+    const unknown = screen.getByRole("button", { name: /AMS 0 tray 1/ });
+    expect(within(unknown).queryByRole("meter")).not.toBeInTheDocument();
+  });
+
+  it("opens a feed's details with a link to change its spool", async () => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1, status: "ready" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [cardRow({ loaded_material_slots: [tracked] })],
+      },
+      spoolLevels: {
+        status: "available",
+        read_at: null,
+        levels: [
+          {
+            printer_id: 1,
+            slot_key: "ams0-tray0",
+            spool_id: 4,
+            remaining_weight: 120,
+            used_weight: 880,
+          },
+        ],
+      },
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: /#4 · Prusa Orange/ }));
+
+    const details = await screen.findByRole("dialog", { name: "Feed AMS 0 tray 0" });
+    expect(within(details).getByText("120 g · 12%")).toHaveClass("text-warning");
+    expect(within(details).getByText("PETG · Prusament")).toBeVisible();
+    expect(within(details).getByRole("link", { name: "Change spool" })).toHaveAttribute(
+      "href",
+      "/printers/1?tab=materials",
+    );
+  });
+
+  it("names the bound outlet with its latest draw", () => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1, status: "ready" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [
+          cardRow({
+            power: {
+              connection_name: "Voron plug",
+              health: "connected",
+              watts: 163.5,
+              observed_at: "2026-12-14T10:00:00",
+            },
+          }),
+        ],
+      },
+    });
+
+    const power = screen.getByRole("region", { name: "Power" });
+    expect(power).toHaveTextContent("Voron plug164 W");
+  });
+
+  it.each([
+    ["delayed", 9, "Delayed"],
+    ["connected", null, "No recent reading"],
+  ] as const)("explains an outlet that is %s with %s W", (health, watts, expected) => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1, status: "ready" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [
+          cardRow({
+            power: { connection_name: "Voron plug", health, watts, observed_at: null },
+          }),
+        ],
+      },
+    });
+
+    expect(screen.getByRole("region", { name: "Power" })).toHaveTextContent(expected);
   });
 
   it("shows only observed cooldown readings", () => {
