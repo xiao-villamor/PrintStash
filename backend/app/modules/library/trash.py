@@ -25,6 +25,7 @@ from app.db.models import (
     ArtifactDerivative,
     ArtifactMaterialRequirement,
     Collection,
+    CollectionPermission,
     CollectionTagLink,
     Document,
     ExternalLibrary,
@@ -34,6 +35,7 @@ from app.db.models import (
     FileTagLink,
     FileType,
     InboxItem,
+    InboxItemState,
     Metadata,
     Model,
     ModelProvenanceSource,
@@ -1115,6 +1117,211 @@ def restore_document(session: Session, document: Document) -> None:
     restore_resource(session, document, commit=False)
 
 
+# A Pending Import in one of these states never writes to its target again.
+# Retry of a failed or completed one checks its target afresh and finds none.
+_FINISHED_IMPORT_STATES = (
+    InboxItemState.COMPLETED,
+    InboxItemState.FAILED,
+    InboxItemState.DISMISSED,
+)
+
+
+def collection_purge_blocker(
+    session: Session, collection_id: int, *, purging: Iterable[int] = ()
+) -> str | None:
+    """Why the Collection cannot be purged, or None when nothing live needs it.
+
+    Every foreign key to ``collections.id`` is either cleared by
+    ``hard_delete_collection`` or named here. A child collection blocks unless
+    it is in *purging*, the set the caller removes first. Live models,
+    multipart sets and documents block rather than lose their place, as do an
+    import still writing into the collection and an External Library that
+    files into it.
+    """
+    purging = set(purging)
+    children = session.exec(
+        select(Collection.id).where(col(Collection.parent_id) == collection_id)
+    ).all()
+    if any(child not in purging for child in children):
+        return "collection_has_children"
+    if (
+        session.exec(
+            select(Model.id).where(Model.collection_id == collection_id, live(Model))
+        ).first()
+        is not None
+        or session.exec(
+            select(MultipartModel.id).where(
+                MultipartModel.collection_id == collection_id, live(MultipartModel)
+            )
+        ).first()
+        is not None
+    ):
+        return "collection_has_models"
+    if (
+        session.exec(
+            select(Document.id).where(
+                Document.collection_id == collection_id, live(Document)
+            )
+        ).first()
+        is not None
+    ):
+        return "collection_has_documents"
+    if (
+        session.exec(
+            select(InboxItem.id).where(
+                InboxItem.target_collection_id == collection_id,
+                col(InboxItem.state).not_in(_FINISHED_IMPORT_STATES),
+            )
+        ).first()
+        is not None
+    ):
+        return "collection_has_active_imports"
+    if (
+        session.exec(
+            select(ExternalLibrary.id).where(
+                ExternalLibrary.target_collection_id == collection_id
+            )
+        ).first()
+        is not None
+    ):
+        return "collection_used_by_external_library"
+    return None
+
+
+def _release_collection_references(session: Session, collection_id: int) -> None:
+    """Detach the rows that may outlive the Collection, as recursive trash does.
+
+    A trashed Model, multipart set or document restored later lands at the
+    library root. Finished imports keep their history without a destination.
+    Grants and tag links mean nothing once the Collection is gone.
+    """
+    for table in (Model, MultipartModel, Document):
+        session.execute(
+            update(table)
+            .where(table.collection_id == collection_id, trashed(table))
+            .values(collection_id=None)
+            .execution_options(synchronize_session="fetch")
+        )
+    session.execute(
+        update(InboxItem)
+        .where(
+            col(InboxItem.target_collection_id) == collection_id,
+            col(InboxItem.state).in_(_FINISHED_IMPORT_STATES),
+        )
+        .values(target_collection_id=None)
+        .execution_options(synchronize_session="fetch")
+    )
+    session.exec(
+        delete(CollectionPermission).where(
+            col(CollectionPermission.collection_id) == collection_id
+        )
+    )
+    session.exec(
+        delete(CollectionTagLink).where(
+            col(CollectionTagLink.collection_id) == collection_id
+        )
+    )
+
+
+def trashed_collection_subtree(
+    session: Session, collection: Collection
+) -> list[Collection]:
+    """*collection* and its descendants, deepest first, so children go first."""
+    rows = session.exec(
+        select(Collection).where(
+            (col(Collection.id) == collection.id)
+            | col(Collection.path).startswith(collection.path + "/", autoescape=True)
+        )
+    ).all()
+    return sorted(rows, key=lambda row: row.path.count("/"), reverse=True)
+
+
+def restore_collection(session: Session, collection: Collection) -> list[int]:
+    """Bring back *collection* and what its own deletion trashed with it.
+
+    A recursive delete stamps every descendant it trashes with the root's
+    ``deleted_at``; descendants trashed earlier stay in the Trash on their
+    own. Restoring under a trashed parent would hide the collection again,
+    and next to a live sibling of the same name would show two of one name.
+    Both are refused before any row changes. Leaves the commit to the caller.
+    """
+    if collection.deleted_at is None:
+        raise PurgeConflictError("collection_not_in_trash")
+    if collection.parent_id is not None:
+        parent = session.get(Collection, collection.parent_id)
+        if parent is None or parent.deleted_at is not None:
+            raise PurgeConflictError("collection_parent_in_trash")
+    if _live_sibling_named(session, collection):
+        raise PurgeConflictError("collection_already_exists")
+    restored = [
+        row
+        for row in trashed_collection_subtree(session, collection)
+        if row.deleted_at == collection.deleted_at
+    ]
+    for row in restored:
+        restore_resource(session, row, commit=False)
+    return sorted(int(row.id) for row in restored if row.id is not None)
+
+
+def _live_sibling_named(session: Session, collection: Collection) -> bool:
+    folded = collection.name.casefold()
+    siblings = session.exec(
+        select(Collection.name).where(
+            Collection.parent_id == collection.parent_id,
+            Collection.id != collection.id,
+            live(Collection),
+        )
+    )
+    return any(name.casefold() == folded for name in siblings)
+
+
+@guarded_destructive_operation
+def hard_delete_collection_tree(
+    session: Session, collection: Collection, *, confirm_storage_risk: bool = False
+) -> tuple[list[int], tuple[int, ...]]:
+    """Purge a trashed Collection with its trashed descendants, deepest first.
+
+    A live descendant is ``collection_has_children``. Each collection must
+    pass ``collection_purge_blocker`` before any is removed, so a refusal
+    leaves the whole tree in the Trash. Returns the purged ids and the storage
+    intents to finish after the caller commits.
+    """
+    if collection.deleted_at is None:
+        raise PurgeConflictError("collection_not_in_trash")
+    tree = trashed_collection_subtree(session, collection)
+    if any(row.deleted_at is None for row in tree):
+        raise PurgeConflictError("collection_has_children")
+    ids = [int(row.id) for row in tree if row.id is not None]
+    for row in tree:
+        assert row.id is not None
+        blocker = collection_purge_blocker(session, row.id, purging=ids)
+        if blocker is not None:
+            raise PurgeConflictError(blocker)
+    _require_storage_risk(
+        operation="purge_collection",
+        storage_backed=any(_collection_has_images(row) for row in tree),
+        confirmed=confirm_storage_risk,
+    )
+    prepared = prepare_purge_deletions(
+        session, tree, confirm_storage_risk=confirm_storage_risk
+    )
+    for row in tree:
+        hard_delete_collection(
+            session,
+            row,
+            confirm_storage_risk=confirm_storage_risk,
+            prepared_deletions=prepared,
+        )
+    return ids, enqueue_purge_deletions(session, prepared)
+
+
+def _collection_has_images(collection: Collection) -> bool:
+    return bool(
+        _COLLECTION_IMAGE_RE.search(collection.readme or "")
+        or collection_covers.image_filename(collection)
+    )
+
+
 @guarded_destructive_operation
 def hard_delete_collection(
     session: Session,
@@ -1123,15 +1330,20 @@ def hard_delete_collection(
     confirm_storage_risk: bool = False,
     prepared_deletions: PreparedPurge | None = None,
 ) -> None:
-    """Permanently remove a Collection and its explicitly referenced images."""
+    """Permanently remove a Collection and its explicitly referenced images.
+
+    Raises ``PurgeConflictError`` naming what still needs the Collection
+    (``collection_purge_blocker``) before anything changes, never a foreign
+    key failure.
+    """
     if collection.id is None:
         return
+    blocker = collection_purge_blocker(session, collection.id)
+    if blocker is not None:
+        raise PurgeConflictError(blocker)
     _require_storage_risk(
         operation="purge_collection",
-        storage_backed=bool(
-            _COLLECTION_IMAGE_RE.search(collection.readme or "")
-            or collection_covers.image_filename(collection)
-        ),
+        storage_backed=_collection_has_images(collection),
         confirmed=confirm_storage_risk,
     )
     own_deletions = prepared_deletions is None
@@ -1145,11 +1357,7 @@ def hard_delete_collection(
     assert deletions is not None
     _require_destructive_maintenance_safe(session)
     _claim_purge(session, collection)
-    session.exec(
-        delete(CollectionTagLink).where(
-            col(CollectionTagLink.collection_id) == collection.id
-        )
-    )
+    _release_collection_references(session, collection.id)
     session.delete(collection)
     content_changed(session, "collection", [collection.id])
 
@@ -1447,6 +1655,10 @@ def gc_soft_deleted(
                 Collection.deleted_at < cutoff,  # type: ignore[operator]
             )
         ).all()
+        # Children first: a parent purges only once nothing points at it.
+        expired_collections = sorted(
+            expired_collections, key=lambda row: row.path.count("/"), reverse=True
+        )
         for collection in expired_collections:
             try:
                 hard_delete_collection(
@@ -1456,12 +1668,12 @@ def gc_soft_deleted(
                 )
                 session.commit()
                 purged["rows"] += 1
-            except UnsafeStorageDeleteError:
+            except UnsafeStorageDeleteError as exc:
                 session.rollback()
                 resources_blocked += 1
                 logger.warning(
                     "gc skipped blocked collection",
-                    extra={"collection_id": collection.id},
+                    extra={"collection_id": collection.id, "reason": str(exc)},
                 )
         for printer in session.exec(
             select(Printer)

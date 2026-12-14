@@ -312,6 +312,18 @@ export interface TrashedModelRead {
   expires_at: string | null;
 }
 
+/** A trashed collection under a live parent; its trashed descendants go with it. */
+export interface TrashedCollectionRead {
+  id: number;
+  name: string;
+  path: string;
+  /** Where a restore puts it back; null at the library root. */
+  parent_path: string | null;
+  descendant_count: number;
+  deleted_at: string;
+  expires_at: string | null;
+}
+
 export interface TrashPurgeRead {
   purged_model_ids: number[];
   purged_count: number;
@@ -320,6 +332,10 @@ export interface TrashPurgeRead {
   storage_completed?: number;
   storage_pending?: number;
   storage_blocked?: number;
+}
+
+export interface CollectionTrashPurgeRead extends TrashPurgeRead {
+  purged_collection_ids: number[];
 }
 
 export type StorageCleanupStatus = "completed" | "pending" | "blocked" | "partial";

@@ -39,6 +39,23 @@ Manual Trash purges process a bounded batch and report completed, pending, and
 blocked cleanup for the selected resources. The hourly storage cleanup retries
 remaining authorized deletions even when Trash expiry is disabled.
 
+### Collections In Trash
+
+A deleted collection keeps its name and path until it is purged, so Trash lists
+it for the users who administer it: superusers, and members with the admin role
+on the collection or on a live parent. A deleted subfolder is listed under the
+deleted collection above it, not as a separate item. Restoring brings back the
+subfolders deleted in the same action and is refused while the parent folder is
+in Trash or a live folder beside it has the same name.
+
+A purge removes the collection and its deleted subfolders, deepest first. It
+clears the destination of finished or dismissed Pending Imports and moves
+deleted Models, multipart sets and documents filed in it to the library root.
+It is refused, before anything changes, while a live Model, multipart set or
+document, an active import, an External Library or a live subfolder still uses
+the collection. Expiry skips such a collection, logs the reason and keeps it in
+Trash. A cleanup plan only includes a collection after all of its subfolders.
+
 Deleting a Multipart Model or removing/replacing its uploaded cover retires the
 cover reference. On Guarded storage, PrintStash first checks the committed
 ownership record, size and content hash. For local storage (including FUSE),

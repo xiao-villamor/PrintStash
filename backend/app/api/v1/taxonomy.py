@@ -65,9 +65,15 @@ from app.modules.library import (
     taxonomy,
     trash,
 )
+from app.modules.library.model_views.trash import list_trashed_collections
 from app.modules.storage.storage_backend.contracts import StorageCollisionError
 from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_deletion import (
+    cleanup_status,
+    finish_scoped_storage_deletions,
+)
 from app.modules.storage.storage_ownership import (
+    UnsafeStorageDeleteError,
     abandon_publication,
     adopt_publication,
     prepare_bytes,
@@ -90,9 +96,11 @@ from app.schemas.models import (
     CollectionRead,
     CollectionReadmeRead,
     CollectionReadmeUpdate,
+    CollectionTrashPurgeRead,
     TagCreate,
     TagRead,
     TagSetUpdate,
+    TrashedCollectionRead,
 )
 
 # Raster image formats only — no SVG (script-capable) — keeps readme images
@@ -637,6 +645,113 @@ def get_collection_image(
             "Cache-Control": "public, max-age=3600",
             "X-Content-Type-Options": "nosniff",
         },
+    )
+
+
+@router.get(
+    "/collections/trash",
+    response_model=List[TrashedCollectionRead],
+    dependencies=[Depends(require_auth)],
+    summary="List collections in the Trash",
+    description=(
+        "Trashed collections whose parent is live, for users who administer "
+        "them. Trashed descendants are restored or purged with their parent."
+    ),
+)
+def list_collection_trash(
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> List[TrashedCollectionRead]:
+    return list_trashed_collections(
+        session,
+        current_user,
+        limit=limit,
+        offset=offset,
+        retention_days=int(settings.trash_retention_days),
+    )
+
+
+def _trashed_collection(session: Session, user: User, collection_id: int) -> Collection:
+    """A trashed collection *user* administers; a live one is not in the Trash."""
+    row = get_or_404(session, Collection, collection_id, "collection_not_found")
+    roles = rbac.trashed_collection_roles(session, user, [row])
+    if not rbac.role_allows(roles.get(collection_id), CollectionRole.ADMIN):
+        raise HTTPException(status_code=403, detail="collection_permission_denied")
+    if row.deleted_at is None:
+        raise HTTPException(status_code=400, detail="collection_not_in_trash")
+    return row
+
+
+@router.post(
+    "/collections/{collection_id}/restore",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    dependencies=[Depends(require_auth)],
+    summary="Restore a collection from the Trash",
+    description=(
+        "Restores the collection and the descendants trashed with it. Refused "
+        "with 409 while its parent is trashed or a live sibling holds its name."
+    ),
+)
+def restore_collection(
+    collection_id: int,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> Response:
+    row = _trashed_collection(session, current_user, collection_id)
+    try:
+        trash.restore_collection(session, row)
+    except trash.PurgeConflictError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    session.commit()
+    return Response(status_code=204)
+
+
+@router.delete(
+    "/collections/{collection_id}/purge",
+    response_model=CollectionTrashPurgeRead,
+    dependencies=[Depends(require_auth)],
+    summary="Permanently delete a collection from the Trash",
+    description=(
+        "Purges the collection and its trashed descendants. Refused with a "
+        "specific 409 while an active import, a live row or an External "
+        "Library still uses one of them."
+    ),
+)
+def purge_collection(
+    collection_id: int,
+    confirm_storage_risk: bool = Query(False),
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> CollectionTrashPurgeRead:
+    row = _trashed_collection(session, current_user, collection_id)
+    try:
+        purged, intent_ids = trash.hard_delete_collection_tree(
+            session, row, confirm_storage_risk=confirm_storage_risk
+        )
+        session.commit()
+    except trash.StorageRiskConfirmationRequired as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail=exc.detail) from exc
+    except trash.PurgeConflictError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except UnsafeStorageDeleteError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=409, detail="storage_ownership_unverified"
+        ) from exc
+    result = finish_scoped_storage_deletions(intent_ids)
+    return CollectionTrashPurgeRead(
+        purged_collection_ids=purged,
+        purged_count=len(purged),
+        storage_completed=result.completed,
+        storage_pending=result.pending,
+        storage_blocked=result.blocked,
+        storage_cleanup_status=cleanup_status(result),
     )
 
 

@@ -7,6 +7,8 @@
  * in the UI rather than the API. Keyboard focus keeps each action exposed while
  * deferred tree reads move rows away from the pointer. Heading renames must keep the
  * selected branch reachable after reload and let keyboard users discard an unsaved name.
+ * A deleted collection keeps its name reserved until purged, so the Trash must
+ * bring it back to where it was.
  */
 import { readFile } from "node:fs/promises";
 import { test, expect } from "./helpers";
@@ -43,6 +45,42 @@ test.describe("collections", () => {
 
     await page.reload();
     await expect(collection).toHaveCount(0);
+  });
+
+  test("restores a deleted collection from the Trash", async ({ page }) => {
+    const name = `e2e-trash-col-${Date.now()}`;
+    await createCollectionViaVault(page, name);
+    const sidebar = page.locator("aside");
+    const collection = sidebar.getByRole("treeitem", { name, exact: true });
+    await collection.focus();
+    await collection
+      .locator("..")
+      .getByRole("button", { name: "Delete collection", exact: true })
+      .click();
+    await sidebar.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(collection).toHaveCount(0);
+
+    await page.goto("/settings?section=trash");
+    const trash = page.getByRole("region", { name: "Deleted items" });
+    // The row holds its checkbox, its title and its actions; the title is two levels down.
+    const row = trash.getByText(name, { exact: true }).locator("../..");
+    await expect(
+      row.getByRole("checkbox", { name: `Select deleted collection ${name}` }),
+    ).toBeVisible();
+    await expect(row.getByText(/Collection · At the library root/)).toBeVisible();
+    const restored = page.waitForResponse(
+      (response) =>
+        /\/api\/v1\/collections\/\d+\/restore$/.test(new URL(response.url()).pathname) &&
+        response.request().method() === "POST",
+    );
+    await row.getByRole("button", { name: "Restore", exact: true }).click();
+    expect((await restored).status()).toBe(204);
+    await expect(trash.getByText(name, { exact: true })).toHaveCount(0);
+
+    await page.goto("/");
+    await expect(collection).toBeVisible();
+    await page.reload();
+    await expect(collection).toBeVisible();
   });
 
   test("quick-renames a populated nested collection from its heading", async ({ page }) => {
