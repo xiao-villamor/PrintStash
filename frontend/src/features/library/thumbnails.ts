@@ -211,8 +211,7 @@ export function useLibraryThumbnails(
     refresh: (arrived: readonly number[] = [...waiting]) => {
       if (authorizationChanged || getSessionVersion() !== mountedSession) return;
       const ids = authorization ? arrived.filter((id) => waiting.has(id)) : arrived;
-      if (ids.length)
-        setReads((reads) => ({ ...reads, queued: queueArrivals(reads.queued, ids) }));
+      if (ids.length) setReads((reads) => ({ ...reads, queued: queueArrivals(reads.queued, ids) }));
     },
   };
 }

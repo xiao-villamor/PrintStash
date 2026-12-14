@@ -650,10 +650,17 @@ describe("useLibraryThumbnails", () => {
     async ({ projected }) => {
       const pending = Promise.withResolvers<Response>();
       const running: ArtifactPreviews = { ...arrived, state: "running", published: null };
-      const model = aModelListItem({ id: 1, name: "Alpha", thumbnail_url: null, previews: running });
+      const model = aModelListItem({
+        id: 1,
+        name: "Alpha",
+        thumbnail_url: null,
+        previews: running,
+      });
       const key = libraryBrowseKeys.pages(params);
       const app = renderApp(<Probe />, {
-        seed: [[key, { pages: [{ ...page, items: [{ kind: "model", model }] }], pageParams: [null] }]],
+        seed: [
+          [key, { pages: [{ ...page, items: [{ kind: "model", model }] }], pageParams: [null] }],
+        ],
         routes: { "GET /api/v1/models/browse/thumbnails": () => pending.promise },
       });
       await userEvent.click(screen.getByRole("button", { name: "First" }));
