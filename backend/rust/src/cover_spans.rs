@@ -61,6 +61,30 @@ pub fn spans(
     Ok(next)
 }
 
+fn bounds([a, b, c]: [f32; 3], side: usize) -> (i32, i32) {
+    let last = side as i32 - 1;
+    (
+        (a.min(b).min(c).floor() as i32).clamp(0, last),
+        (a.max(b).max(c).ceil() as i32).clamp(0, last),
+    )
+}
+
+/// Shared float32 degeneracy threshold and inclusive screen bounds.
+pub(crate) fn clipped(
+    triangle: [[f32; 3]; 3],
+    width: usize,
+    height: usize,
+) -> Option<(f32, [i32; 4])> {
+    let [a, b, c] = triangle;
+    let denominator = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+    if denominator.abs() <= 1e-9 {
+        return None;
+    }
+    let (x0, x1) = bounds([a[0], b[0], c[0]], width);
+    let (y0, y1) = bounds([a[1], b[1], c[1]], height);
+    Some((denominator, [x0, x1, y0, y1]))
+}
+
 /// Use the same half-pixel guard for materialized cover spans and streamed
 /// descriptor rows. The barycentric test below decides actual coverage.
 #[inline]

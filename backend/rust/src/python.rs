@@ -16,15 +16,18 @@ const ABI: u32 = 2;
 /// `PanicException` derives from `BaseException`, which the render path and
 /// its Job handling do not treat as an ordinary failure.
 fn detached<T: Send>(py: Python<'_>, work: impl FnOnce() -> T + Send) -> PyResult<T> {
-    py.detach(|| catch_unwind(AssertUnwindSafe(work)))
-        .map_err(|panic| {
-            let message = panic
-                .downcast_ref::<&str>()
-                .map(|text| (*text).to_owned())
-                .or_else(|| panic.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "unknown panic".to_owned());
-            PyRuntimeError::new_err(format!("native kernel panicked: {message}"))
-        })
+    guarded(|| py.detach(work))
+}
+
+fn guarded<T>(work: impl FnOnce() -> T) -> PyResult<T> {
+    catch_unwind(AssertUnwindSafe(work)).map_err(|panic| {
+        let message = panic
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_owned())
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".to_owned());
+        PyRuntimeError::new_err(format!("native kernel panicked: {message}"))
+    })
 }
 
 fn invalid(error: cover_spans::InvalidInput) -> PyErr {
@@ -318,15 +321,13 @@ impl DepthCall {
 }
 
 type Vec3 = (f64, f64, f64);
+type ShaderParams = (
+    (Vec3, Vec3, Vec3, Vec3, Vec3, Vec3, Vec3),
+    (f64, f64, f64, f64, f64, f64, f64),
+    Vec3,
+);
 
-#[allow(clippy::type_complexity)]
-fn shader(
-    params: (
-        (Vec3, Vec3, Vec3, Vec3, Vec3, Vec3, Vec3),
-        (f64, f64, f64, f64, f64, f64, f64),
-        Vec3,
-    ),
-) -> cover_normals::Shader {
+fn shader(params: ShaderParams) -> cover_normals::Shader {
     let ((key, fill, half, key_colour, fill_colour, rim_colour, body), scalars, base) = params;
     let (
         ambient,
@@ -362,11 +363,7 @@ fn shader(
 fn preview_shade<'py>(
     py: Python<'py>,
     normals: PyBuffer<f64>,
-    params: (
-        (Vec3, Vec3, Vec3, Vec3, Vec3, Vec3, Vec3),
-        (f64, f64, f64, f64, f64, f64, f64),
-        Vec3,
-    ),
+    params: ShaderParams,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let count = normals.item_count() / 3;
     let address = contiguous(&normals, count * 3, false)?;
@@ -383,7 +380,7 @@ fn preview_shade<'py>(
 /// `cover_depth_normals` followed by preview shading written into `image`
 /// (row-major RGB uint8 of the same pixel count). Returns the hit count.
 #[pyfunction]
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 fn cover_depth_shade(
     py: Python<'_>,
     triangles: PyBuffer<f32>,
@@ -395,11 +392,7 @@ fn cover_depth_shade(
     normals: PyBuffer<f64>,
     capacity: usize,
     image: PyBuffer<u8>,
-    params: (
-        (Vec3, Vec3, Vec3, Vec3, Vec3, Vec3, Vec3),
-        (f64, f64, f64, f64, f64, f64, f64),
-        Vec3,
-    ),
+    params: ShaderParams,
 ) -> PyResult<usize> {
     let faces = denominators.item_count();
     let rows = spans.item_count() / 4;
@@ -751,6 +744,7 @@ fn convert_project(
 
 mod canonical;
 mod cloud;
+mod cover;
 mod creases;
 mod matte;
 
@@ -1120,6 +1114,7 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(volume_terms, module)?)?;
     module.add_class::<cloud::CloudIndex>()?;
     module.add_class::<proximity::SurfaceIndex>()?;
+    module.add_function(wrap_pyfunction!(cover::raster_cover, module)?)?;
     module.add_function(wrap_pyfunction!(cover_block_spans, module)?)?;
     module.add_function(wrap_pyfunction!(cover_depth_normals, module)?)?;
     module.add_function(wrap_pyfunction!(cover_depth_shade, module)?)?;

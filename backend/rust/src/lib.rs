@@ -13,6 +13,7 @@ pub const MAX_ANALYSIS_VERTICES: usize = 3 * MAX_ANALYSIS_FACES;
 #[cfg(unix)]
 pub mod ascii;
 pub mod canonical;
+pub mod cover;
 pub mod cover_normals;
 pub mod cover_spans;
 pub mod creases;

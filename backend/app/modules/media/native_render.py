@@ -12,10 +12,10 @@ normals, floor grid and cover rasterisation. The NumPy reference lives in
 * the floor grid evaluates its per-column and per-row vectors with the
   reference expressions (NumPy promotion included) and keeps ``hypot``/``pow``
   in NumPy on the compact candidates;
-* the rasteriser keeps the reference's face and pixel batches, depth-tie order
-  and float64 normal arithmetic. Native shading replaces NumPy's only after a
-  per-process self-check on the running CPU (OpenBLAS ``@`` and ``pow`` vary
-  by CPU); a failed check keeps NumPy shading.
+* the rasteriser keeps face order, depth ties and float64 normal arithmetic.
+  The fused path batches winning pixels within a face chunk. It runs only
+  after a per-process shader check (OpenBLAS ``@`` and ``pow`` vary by CPU).
+  A failed check keeps the original pixel batches and NumPy shading.
 
 Nothing here decides *whether* a render happens on the CPU: GPU eligibility,
 supersampling, limits and cancellation stay with their owners. Importing this
@@ -30,6 +30,7 @@ import sys
 import time
 from dataclasses import asdict, dataclass, field, replace
 from functools import cache
+from importlib import import_module
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
@@ -162,7 +163,7 @@ def kernels() -> ModuleType | None:
         return _module
     started = time.perf_counter_ns()
     try:
-        import printstash_native as module
+        module = import_module("printstash_native")
     except ImportError as exc:
         _settle(NativeRenderState.MISSING, None, started, type(exc).__name__)
         return None
@@ -646,6 +647,24 @@ def rasterise(
     _stats.raster_native += 1
     if len(tri) == 0:
         return 0
+    params = _shader_params(shade, base_color)
+    # Only the verified per-pixel shader may skip overwritten fragments.
+    # Older modules and arbitrary callbacks retain the ordered block path.
+    draw = getattr(module, "raster_cover", None)
+    if (
+        params is not None
+        and draw is not None
+        and len(tri) <= 64_000
+        and img.shape == (height, width, 3)
+        and zbuf.shape == (height, width)
+        and tri.flags.c_contiguous
+        and normals.flags.c_contiguous
+    ):
+        result = draw(tri, normals, zbuf, img, params)
+        if result is not None:
+            candidates, batches = result
+            _stats.shade_native_blocks += batches
+            return candidates
     if len(tri) > 1:
         first = core._first_triangle_indices(tri)
         if first is not None:
@@ -671,7 +690,6 @@ def rasterise(
     row_ends = np.cumsum(bounds[:, 3] - bounds[:, 2] + 1, dtype=np.int64)
     flat_img, flat_z = img.reshape(-1, 3), zbuf.reshape(-1)
     slots = np.full(flat_z.size, -1, dtype=np.int32)
-    params = _shader_params(shade, base_color)
     count = 0
     first_face = 0
     while first_face < len(tri):

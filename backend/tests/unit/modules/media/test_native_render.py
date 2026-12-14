@@ -418,6 +418,92 @@ class TestNativeKernels:
         assert snapshot["grid_native"] == 1
         assert snapshot["shade_native_blocks"] > 0
 
+    def test_studio_batches_keep_all_scanlines_in_the_extension(self, monkeypatch):
+        module = native_render.kernels()
+        assert module is not None
+
+        def no_intermediate(*_args):
+            pytest.fail("the fused shader exported an intermediate buffer")
+
+        monkeypatch.setattr(module, "cover_spans", no_intermediate)
+        monkeypatch.setattr(module, "cover_depth_shade", no_intermediate)
+        mesh = _torus()
+
+        assert _cover(mesh) == _reference_cover(mesh)
+
+    def test_older_extension_keeps_the_block_renderer(self, monkeypatch):
+        module = native_render.kernels()
+        assert module is not None
+        monkeypatch.delattr(module, "raster_cover")
+        mesh = _torus()
+
+        assert _cover(mesh) == _reference_cover(mesh)
+
+    def test_fused_cover_keeps_first_winners_at_equal_depth(self, monkeypatch):
+        module = native_render.kernels()
+        assert module is not None
+        triangle = [[0, 0, 1], [6, 0, 1], [0, 6, 1]]
+        tied = [[0, 0, 1], [7, 0, 1], [0, 7, 1]]
+        tri = np.array([triangle, triangle, tied, [[1, 1, 1]] * 3], np.float32)
+        normals = np.repeat(
+            np.array([[0, 0, 1.0], [1, 0, 0], [0, 1, 0], [0, 0, 0]]), 3, axis=0
+        ).reshape(-1, 3, 3)
+        shade, base = native_render._default_shader()
+        args = (tri, normals, shade, base, 8, 8)
+        pixels = np.full((8, 8, 3), 7, np.uint8)
+        depth = np.full((8, 8), np.inf)
+        depth[0, 0] = 0.0
+        reference, expected = pixels.copy(), depth.copy()
+
+        drawn = native_render.rasterise(pixels, depth, *args)
+        monkeypatch.delattr(module, "raster_cover")
+        assert drawn == native_render.rasterise(reference, expected, *args)
+        assert pixels.tobytes() == reference.tobytes()
+        assert depth.tobytes() == expected.tobytes()
+
+    @pytest.mark.parametrize(
+        "reason", ["strided", "length", "shape", "readonly", "overlap"]
+    )
+    def test_fused_cover_rejects_bad_buffers_before_drawing(self, reason):
+        module = native_render.kernels()
+        assert module is not None
+        tri = np.ones((2, 3, 3), np.float32)
+        normals = np.ones((2, 3, 3), np.float64)
+        frame = np.zeros((8, 8, 3), np.uint8)
+        depth = np.full((8, 8), np.inf)
+        if reason == "strided":
+            tri = tri[::-1]
+        elif reason == "length":
+            normals = normals[:1]
+        elif reason == "shape":
+            frame = frame.reshape(3, 8, 8)
+        elif reason == "readonly":
+            frame.setflags(write=False)
+        elif reason == "overlap":
+            frame = depth.view(np.uint8).ravel()[:192].reshape(8, 8, 3)
+        original = frame.tobytes(), depth.tobytes()
+        params = native_render._shader_key(*native_render._default_shader())
+
+        with pytest.raises(ValueError, match="invalid_cover_batch"):
+            module.raster_cover(tri, normals, depth, frame, params)
+        assert (frame.tobytes(), depth.tobytes()) == original
+
+    @pytest.mark.parametrize("extreme", [np.nan, np.inf, np.finfo(np.float32).max])
+    def test_fused_cover_declines_extreme_projections_before_writing(self, extreme):
+        module = native_render.kernels()
+        assert module is not None
+        triangle = [[0, 0, 1], [6, 0, 1], [0, 6, 1]]
+        tri = np.array([triangle, triangle], np.float32)
+        tri[1, 0, 0] = extreme
+        normals = np.ones_like(tri, dtype=np.float64)
+        frame = np.zeros((8, 8, 3), np.uint8)
+        depth = np.full((8, 8), np.inf)
+        params = native_render._shader_key(*native_render._default_shader())
+
+        assert module.raster_cover(tri, normals, depth, frame, params) is None
+        assert np.isinf(depth).all()
+        assert not frame.any()
+
     def test_verifies_each_shader_once_per_process(self) -> None:
         mesh = _torus()
         before = native_render.counters()
