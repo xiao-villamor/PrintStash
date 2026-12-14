@@ -35,6 +35,7 @@ from app.db.session import get_session_factory
 
 from . import catalog as catalog_module
 from .contracts import (
+    InteractiveBacklogSource,
     JobOutcome,
     PrioritizedWorkSource,
     RetryPolicy,
@@ -237,16 +238,6 @@ class ExecutionContext:
                 refill = alarm is None
             if refill:
                 sources.add(definition.name)
-            paced = catalog.paced_during_additions
-            adding = (
-                definition.adds_to_library or not sources.isdisjoint(paced)
-            ) and jobs.any_active(session, catalog.additions, besides=self.job_id)
-            if definition.adds_to_library and not adding:
-                # The last addition to end releases the work that held back.
-                sources.update(catalog.held_by_additions)
-            if adding:
-                # Paced work looks again on its own while additions go on.
-                sources.difference_update(paced)
             yielding = catalog.yielding_to(definition.name)
             if (
                 yielding
@@ -261,6 +252,17 @@ class ExecutionContext:
                 # The last interactive Job to end releases the work that
                 # yielded to it.
                 sources.update(yielding)
+            held = catalog.held_by_additions
+            adding = (
+                definition.adds_to_library or not sources.isdisjoint(held)
+            ) and jobs.any_active(session, catalog.additions, besides=self.job_id)
+            if definition.adds_to_library and not adding:
+                # The last addition to end releases the work that held back.
+                sources.update(held)
+            if adding:
+                # A yielding source can still be waiting for an addition.
+                # Paced work looks again on its own until that final release.
+                sources.difference_update(held)
             for source in sorted(sources):
                 if stamp(session, source, now=now):
                     passes.append(source)
@@ -531,24 +533,33 @@ def _begin(job_id: str, attempt: int, execution_epoch: str) -> dict[str, str] | 
             catalog = catalog_module.get_catalog()
             definition = catalog.definition(row.kind)
             sqlite = session.get_bind().dialect.name == "sqlite"
-            if isinstance(definition.source, PrioritizedWorkSource):
-                # The transactional nudge checks a batched source's reserve
-                # after this claim is visible (after commit on PostgreSQL).
-                if sqlite and definition.batch_interactive_discovery:
-                    session.flush()
-                nudge_after_commit(session, definition.name)
+            batched = sqlite and definition.batch_interactive_discovery
+            if batched:
+                session.flush()
             yielding = catalog.yielding_to(definition.name)
+            drained = False
             if starting and yielding:
                 if sqlite:
-                    if not catalog.interactive_waiting(
+                    drained = not catalog.interactive_waiting(
                         session, definition.name, now=now, queue_locked=True
-                    ):
+                    )
+                    if drained:
                         for source in yielding:
                             nudge_after_commit(session, source)
                 else:
                     # Concurrent PostgreSQL claims can each see the other
                     # Job as queued until both writes commit.
                     check_after_commit = definition.name
+            if isinstance(definition.source, PrioritizedWorkSource):
+                # The last claim already checked queued Jobs and unpublished
+                # intent under SQLite's writer. New arrivals bring their own
+                # nudge. Settlement still wakes discovery for backfill.
+                if not (
+                    batched
+                    and drained
+                    and isinstance(definition.source, InteractiveBacklogSource)
+                ):
+                    nudge_after_commit(session, definition.name)
         session.commit()
 
     if check_after_commit is not None:

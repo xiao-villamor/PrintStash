@@ -1888,6 +1888,51 @@ class TestAdditionsRelease:
 class TestInteractiveRelease:
     """Starting the last waiting interactive Job releases work that yielded."""
 
+    @pytest.mark.parametrize("owed", [False, True], ids=["caught-up", "pending"])
+    def test_last_batched_claim_refills_only_outstanding_interactive_work(
+        self, yielding_engine, make_job, db_session: Session, owed: bool
+    ) -> None:
+        from .conftest import INTERACTIVE_WORK, YIELDING
+
+        class Batched(_PrioritizedNothingPending):
+            def owes_interactive(self, session, *, now):
+                return owed
+
+        definitions = yielding_engine.catalog.definitions
+        definitions[INTERACTIVE_WORK] = replace(
+            definitions[INTERACTIVE_WORK],
+            source=Batched(),
+            batch_interactive_discovery=True,
+        )
+        job = make_job(kind=INTERACTIVE_WORK)
+
+        assert _begin(job.id, 1, job.execution_epoch) is not None
+
+        expected = {INTERACTIVE_WORK} if owed else {YIELDING}
+        assert _nudged(yielding_engine) == expected
+        assert _stamped(db_session) == expected
+
+    @pytest.mark.parametrize("failed", [False, True], ids=["completed", "failed"])
+    def test_yielding_projection_waits_for_the_last_addition(
+        self, additions_engine, make_job, db_session: Session, failed: bool
+    ) -> None:
+        from .conftest import ADDING, EAGER, WAITING
+
+        definitions = additions_engine.catalog.definitions
+        definitions[WAITING] = replace(definitions[WAITING], yields_to=(EAGER,))
+        addition = make_job(kind=ADDING, state=JobState.RUNNING, attempts=1)
+        job = make_job(kind=EAGER, state=JobState.RUNNING, attempts=1)
+
+        if failed:
+            _context(job).finish(JobOutcome.FAILED, error="broken_mesh")
+        else:
+            _context(job).finish(JobOutcome.COMPLETED)
+        assert WAITING not in _stamped(db_session) | _nudged(additions_engine)
+        assert EAGER in _nudged(additions_engine)
+
+        _context(addition).finish(JobOutcome.COMPLETED)
+        assert WAITING in _nudged(additions_engine)
+
     def test_claim_nudges_only_after_the_last_waiting_job_starts(
         self, yielding_engine, make_job, monkeypatch
     ) -> None:
