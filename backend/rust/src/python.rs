@@ -1,5 +1,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use bytemuck::cast_slice as bytes_of;
 use pyo3::{
     buffer::PyBuffer,
     exceptions::{PyRuntimeError, PyValueError},
@@ -90,11 +91,6 @@ mod prototypes {
             })
         })?
     }
-}
-
-fn bytes_of<T: Copy>(values: &[T]) -> &[u8] {
-    // SAFETY: plain numeric slices are viewed as their native-endian bytes.
-    unsafe { std::slice::from_raw_parts(values.as_ptr().cast(), std::mem::size_of_val(values)) }
 }
 
 /// Candidate pixels of the studio floor grid; see `floor_grid::candidates`.

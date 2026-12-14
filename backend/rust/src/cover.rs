@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use crate::cover_normals::{Shader, interpolate};
-use crate::cover_spans::{clipped, fragments, scanline};
+use crate::cover_spans::{clipped, fragments, scanline, triangle_key};
 
 pub const MAX_FACES: usize = 64_000;
 pub const MAX_WIDTH: usize = 1280;
@@ -101,13 +101,13 @@ pub fn draw(
         let Some((denominator, [x0, x1, y0, y1])) = clipped(triangle, width, height) else {
             continue;
         };
-        if !seen.insert(triangle.map(|p| p.map(f32::to_bits))) {
+        if !seen.insert(triangle_key(&triangles[face])) {
             continue;
         }
         for y in y0..=y1 {
             let span = scanline(triangle, x0, x1, y, face as u32);
             candidates += u64::from(span.count);
-            for (x, z, weights) in fragments(triangle, denominator, span) {
+            fragments(triangle, denominator, span).for_each(|(x, z, weights)| {
                 let pixel = y as usize * width + x as usize;
                 if z < depth[pixel] {
                     depth[pixel] = z;
@@ -120,7 +120,7 @@ pub fn draw(
                         &mut paint,
                     );
                 }
-            }
+            });
         }
     }
     winners.flush(&mut paint);

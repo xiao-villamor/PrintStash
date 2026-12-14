@@ -32,8 +32,8 @@ pub(super) fn raster_cover(
     let faces = triangles.shape()[0];
     let tri = triangles.as_slice_ptr().ok_or_else(invalid)?;
     let nrm = normals.as_slice_ptr().ok_or_else(invalid)?;
-    let dep = depth.as_slice_ptr().ok_or_else(invalid)?;
-    let rgb = image.as_slice_ptr().ok_or_else(invalid)?;
+    let mut dep = depth.as_slice_ptr().ok_or_else(invalid)?;
+    let mut rgb = image.as_slice_ptr().ok_or_else(invalid)?;
     if tri.len() != faces * 9
         || nrm.len() != faces * 9
         || dep.len() != pixels
@@ -64,10 +64,10 @@ pub(super) fn raster_cover(
         // the GIL is held without Python calls for the lifetime of the slices.
         let (triangles, normals, depth, image) = unsafe {
             (
-                std::slice::from_raw_parts(tri.cast::<[[f32; 3]; 3]>().as_ptr(), faces),
-                std::slice::from_raw_parts(nrm.cast::<[[f64; 3]; 3]>().as_ptr(), faces),
-                std::slice::from_raw_parts_mut(dep.cast::<f64>().as_ptr(), pixels),
-                std::slice::from_raw_parts_mut(rgb.cast::<[u8; 3]>().as_ptr(), pixels),
+                bytemuck::cast_slice(tri.as_ref()),
+                bytemuck::cast_slice(nrm.as_ref()),
+                dep.as_mut(),
+                bytemuck::cast_slice_mut(rgb.as_mut()),
             )
         };
         cover::draw(triangles, normals, width, depth, image, shader)

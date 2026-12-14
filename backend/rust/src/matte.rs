@@ -2,7 +2,7 @@
 //! Stream each triangle's scanlines into a bounded frame. No candidate pixels
 //! or normals for hidden faces need to cross the Python boundary.
 
-use crate::cover_spans::{clipped, fragments, scanline};
+use crate::cover_spans::{clipped, fragments, scanline, triangle_key};
 use std::collections::HashSet;
 
 pub const MAX_FACES: usize = 64_000;
@@ -67,18 +67,17 @@ pub fn depth(
         };
         // Repeated large triangles would visit the entire view over and over.
         // On tiny triangles a few depth tests cost less than a hash table entry.
-        if (x1 - x0 + 1) * (y1 - y0 + 1) > 64 && !seen.insert(triangle.map(|p| p.map(f32::to_bits)))
-        {
+        if (x1 - x0 + 1) * (y1 - y0 + 1) > 64 && !seen.insert(triangle_key(&screen[face])) {
             continue;
         }
         for y in y0..=y1 {
             let span = scanline(triangle, x0, x1, y, face as u32);
-            for (x, z, weights) in fragments(triangle, denominator, span) {
+            fragments(triangle, denominator, span).for_each(|(x, z, weights)| {
                 let hit = &mut frame[y as usize * width + x as usize];
                 if z < hit.0 {
                     *hit = (z, face as u32, weights);
                 }
-            }
+            });
         }
     }
 
