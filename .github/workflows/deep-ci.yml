@@ -634,6 +634,7 @@ jobs:
               pnpm exec playwright test --config=playwright.environment-admin.config.ts --fail-on-flaky-tests
               pnpm exec playwright test --config=playwright.migration.config.ts --fail-on-flaky-tests
               pnpm exec playwright test --config=playwright.ai-search.config.ts --fail-on-flaky-tests
+              pnpm exec playwright test --config=playwright.mcp-oauth.config.ts --fail-on-flaky-tests
               ;;
             storage)
               pnpm exec playwright test --config=playwright.storage.config.ts --fail-on-flaky-tests
