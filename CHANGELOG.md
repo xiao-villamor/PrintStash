@@ -39,6 +39,7 @@
 
 ### Fixed
 
+- Connecting an MCP client such as Claude Code now reaches the sign-in and consent pages in a browser that has opened PrintStash before. Pages the server redirects or answers with an error now appear as sent instead of as "Page not found".
 - The printer page reconnects its live updates after the server was briefly unreachable, instead of staying on **Reconnecting…**.
 - Signing in and out in Chrome on Android no longer waits about a minute. The browser keeps library thumbnails for a day for each account, so the next person on a shared browser never sees your pictures and removed access takes effect within a day.
 - The browser extension follows the selected print profile when you switch profiles on a model page. It asks you to choose if the requested file is unavailable.

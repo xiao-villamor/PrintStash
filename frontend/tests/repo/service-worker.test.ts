@@ -34,7 +34,7 @@ function worker({
     },
     caches: {
       open,
-      keys: async () => ["printstash-shell-v8", "printstash-shell-v9", "unrelated"],
+      keys: async () => ["printstash-shell-v9", "printstash-shell-v10", "unrelated"],
       delete: async (key: string) => {
         deletions.push(key);
       },
@@ -44,11 +44,19 @@ function worker({
     Response,
     Promise,
   });
-  const invoke = (type: string, path = "/theme-bootstrap.js", headers: HeadersInit = {}) => {
+  const invoke = (
+    type: string,
+    path = "/theme-bootstrap.js",
+    headers: HeadersInit = {},
+    mode?: RequestMode,
+  ) => {
     const lifetimes: Promise<unknown>[] = [];
     let response: Promise<Response> | undefined;
+    // Undici refuses to construct a "navigate" Request, so expose the mode the worker reads.
+    const request = new Request(`https://printstash.test${path}`, { headers });
+    if (mode) Object.defineProperty(request, "mode", { value: mode });
     handlers.get(type)!({
-      request: new Request(`https://printstash.test${path}`, { headers }),
+      request,
       waitUntil: (promise) => {
         lifetimes.push(promise);
       },
@@ -173,7 +181,7 @@ describe("bootstrap service worker", () => {
       },
     }).invoke("fetch");
     expect(await (await response!).text()).toBe("offline bootstrap");
-    expect(open).toHaveBeenCalledWith("printstash-shell-v9");
+    expect(open).toHaveBeenCalledWith("printstash-shell-v10");
     await done();
   });
   it("reuses HTTP-cached immutable assets during reload", async () => {
@@ -228,7 +236,7 @@ describe("bootstrap service worker", () => {
   it("updates the shell without deleting unrelated caches", async () => {
     const runtime = worker({ open: async () => cache(), network: async () => new Response() });
     await runtime.invoke("activate").done();
-    expect(runtime.deletions).toEqual(["printstash-shell-v8"]);
+    expect(runtime.deletions).toEqual(["printstash-shell-v9"]);
   });
   it("precaches the active brand icons on installation", async () => {
     const stored = cache();
@@ -238,5 +246,94 @@ describe("bootstrap service worker", () => {
     expect(stored.addAll).toHaveBeenCalledWith(
       expect.arrayContaining(["/icon-light.svg?v=6", "/icon-dark.svg?v=6", "/icon-maskable.svg"]),
     );
+  });
+});
+
+describe("navigation service worker", () => {
+  const redirect = () => {
+    // Fetch with redirect: "manual" yields an opaque redirect: status 0, never ok.
+    const response = new Response(null, { status: 200 });
+    Object.defineProperties(response, {
+      type: { value: "opaqueredirect" },
+      status: { value: 0 },
+      ok: { value: false },
+    });
+    return response;
+  };
+  const shell = () => {
+    const stored = cache();
+    stored.match.mockImplementation(async (key) =>
+      key === "/" ? new Response("cached app shell") : undefined,
+    );
+    return stored;
+  };
+
+  it("hands a server redirect to the browser", async () => {
+    const sent = redirect();
+    const { response, done } = worker({
+      open: async () => shell(),
+      network: async () => sent,
+    }).invoke("fetch", "/login?next=%2Fsettings", {}, "navigate");
+
+    expect(await response).toBe(sent);
+    await done();
+  });
+  it.each([403, 404, 500])("shows a server-rendered %i page as sent", async (status) => {
+    const { response, done } = worker({
+      open: async () => shell(),
+      network: async () => new Response("server error page", { status }),
+    }).invoke("fetch", "/settings", {}, "navigate");
+
+    const shown = await response!;
+    expect(shown.status).toBe(status);
+    expect(await shown.text()).toBe("server error page");
+    await done();
+  });
+  it("serves the cached shell when the network fails", async () => {
+    const { response, done } = worker({
+      open: async () => shell(),
+      network: async () => {
+        throw new TypeError("offline");
+      },
+    }).invoke("fetch", "/settings", {}, "navigate");
+
+    expect(await (await response!).text()).toBe("cached app shell");
+    await done();
+  });
+  it("serves the offline page when no shell is cached", async () => {
+    const stored = cache();
+    stored.match.mockImplementation(async (key) =>
+      key === "/offline.html" ? new Response("offline page") : undefined,
+    );
+    const { response, done } = worker({
+      open: async () => stored,
+      network: async () => {
+        throw new TypeError("offline");
+      },
+    }).invoke("fetch", "/settings", {}, "navigate");
+
+    expect(await (await response!).text()).toBe("offline page");
+    await done();
+  });
+  it.each([
+    "/authorize?response_type=code&client_id=https%3A%2F%2Fclient.test",
+    "/mcp/consent/abc_DEF-123",
+    "/mcp",
+    "/register",
+    "/token",
+    "/revoke",
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/oauth-protected-resource/mcp",
+  ])("leaves the server-rendered OAuth surface to the browser: %s", async (path) => {
+    const stored = shell();
+    const { response, done } = worker({
+      open: async () => stored,
+      network: async () => new Response("consent page"),
+    }).invoke("fetch", path, {}, "navigate");
+
+    await done();
+
+    expect(response).toBeUndefined();
+    expect(stored.put).not.toHaveBeenCalled();
   });
 });

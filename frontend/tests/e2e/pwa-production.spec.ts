@@ -235,6 +235,43 @@ test.describe("production PWA cache contracts", () => {
     ).toBeVisible();
   });
 
+  test("follows MCP authorization redirects under the worker", async ({ page }) => {
+    await openControlledApplication(page);
+
+    const response = await page.goto(
+      "/authorize?response_type=code&client_id=https%3A%2F%2Fclient.test",
+    );
+
+    const hops: string[] = [];
+    for (let request = response?.request() ?? null; request; request = request.redirectedFrom())
+      hops.unshift(new URL(request.url()).pathname);
+    expect(hops).toEqual(["/authorize", "/mcp/consent/pwa-consent", "/login"]);
+    expect(response?.url()).toBe(new URL("/login?mcp_request=pwa-consent", page.url()).href);
+  });
+
+  test("shows a server-rendered error page as sent", async ({ page }) => {
+    await openControlledApplication(page);
+
+    const response = await page.goto("/mcp/consent/expired");
+
+    expect(response?.status()).toBe(400);
+    await expect(page.getByRole("heading", { name: "Request expired", level: 1 })).toBeVisible();
+    expect(await cachedPaths(page)).not.toContain("/mcp/consent/expired");
+  });
+
+  test("falls back to the cached shell for an offline navigation", async ({ page, context }) => {
+    await openControlledApplication(page);
+    await context.setOffline(true);
+    try {
+      const response = await page.goto("/settings");
+
+      expect(response?.status()).toBe(200);
+      expect(await response?.text()).toContain('<div id="root">');
+    } finally {
+      await context.setOffline(false);
+    }
+  });
+
   test("delivers the production bootstrap offline", async ({ page, context }) => {
     await openControlledApplication(page);
     await expectNoPrivateCacheEntries(page);
