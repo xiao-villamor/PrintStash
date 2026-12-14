@@ -16,7 +16,7 @@ const spool = {
   location: "Dry box A",
 };
 
-test("Materials gauges each spool and printer cards name the active spool", async ({ page }) => {
+test("Materials gauges the filament left on each spool", async ({ page }) => {
   await page.route("**/api/v1/spoolman/spools*", (route) =>
     route.fulfill({
       json: [
@@ -53,7 +53,9 @@ test("Materials gauges each spool and printer cards name the active spool", asyn
   await expect(full.getByText("81%")).toBeVisible();
   const low = page.getByRole("row", { name: /Cotton White/ });
   await expect(low.getByRole("meter")).toHaveAttribute("aria-valuenow", "12");
+});
 
+test("printer cards name the active spool", async ({ page }) => {
   await page.route("**/api/v1/fleet/summary", (route) =>
     route.fulfill({
       json: {
