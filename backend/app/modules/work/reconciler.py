@@ -1089,7 +1089,11 @@ def _schedule_next(definition: JobDefinition, *, also: datetime | None = None) -
         return
     delay = (ensure_utc(due) - now).total_seconds()
     if 0 < delay <= settings.jobs_reconcile_interval_seconds:
-        nudge(definition.name, delay=delay)
+        # The source can wait for storage while it looks up the alarm.
+        # Enqueue a relative delay only for the time that is still left.
+        now = utcnow()
+        remaining = (ensure_utc(due) - now).total_seconds()
+        nudge(definition.name, now=now, delay=remaining if remaining > 0 else None)
 
 
 def execute_pass(source: JobKind, runner: StepRunner) -> None:

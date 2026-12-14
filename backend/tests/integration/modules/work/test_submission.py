@@ -467,6 +467,49 @@ class TestNudge:
         cursor = _cursor(db_session, JobKind.SOURCES_SCAN)
         assert cursor.pass_queued_at == now.replace(tzinfo=None)
 
+    @pytest.mark.parametrize("delay", [None, 0, -1])
+    def test_rejects_deduplication_for_immediate_passes(self, delay):
+        with pytest.raises(ValueError, match="immediate_pass_cannot_be_deduplicated"):
+            PassSubmission(
+                execution_id="immediate",
+                source=JobKind.ANALYTICS_TELEMETRY,
+                priority=WorkPriority.INTERACTIVE,
+                delay_seconds=delay,
+                routing=Deduplicated("calendar-at-noon"),
+            )
+
+    def test_one_live_alarm_per_scheduled_occurrence(self, work_engine):
+        source = JobKind.ANALYTICS_TELEMETRY
+        now = datetime(2026, 1, 1, tzinfo=UTC)
+        nudge(source, now=now, delay=30)
+        nudge(source, now=now + timedelta(milliseconds=610), delay=29.39)
+
+        assert len(_passes(work_engine, source)) == 1
+
+        # A cancelled timer must not prevent a replacement for the same slot.
+        work_engine.cancel(_passes(work_engine, source)[0].submission.execution_id)
+        nudge(source, now=now, delay=30)
+        assert [x.status for x in _passes(work_engine, source)] == [
+            EngineStatus.CANCELLED,
+            EngineStatus.DELAYED,
+        ]
+
+    def test_preserves_independent_wakeups(self, work_engine):
+        source = JobKind.ANALYTICS_TELEMETRY
+        now = datetime(2026, 1, 1, tzinfo=UTC)
+        nudge(source, now=now, delay=5)
+        nudge(source, now=now, delay=30)
+        nudge(source, now=now, delay=5, priority=WorkPriority.BACKFILL)
+        nudge(JobKind.SEARCH_REPAIR, now=now, delay=5)
+        nudge(source, now=now)
+        assert [p.submission.delay_seconds for p in _passes(work_engine, source)] == [
+            5,
+            30,
+            5,
+            None,
+        ]
+        assert len(_passes(work_engine, JobKind.SEARCH_REPAIR)) == 1
+
     def test_a_delayed_nudge_keeps_its_wakeup_while_a_pass_is_running(
         self, work_engine, db_session: Session
     ) -> None:

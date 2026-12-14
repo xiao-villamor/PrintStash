@@ -814,6 +814,31 @@ class TestPass:
         ]
         assert 80 < (delayed.submission.delay_seconds or 0) <= 90
 
+    @pytest.mark.parametrize(
+        ("elapsed_ms", "remaining"),
+        [(700, 1.3), (2_000, None), (2_300, None)],
+    )
+    def test_a_slow_read_does_not_postpone_discovery(
+        self, engine, monkeypatch, elapsed_ms, remaining
+    ):
+        clock = utcnow()
+        due = clock + timedelta(seconds=2)
+
+        def read_due(_self, _session, *, now):
+            nonlocal clock
+            clock += timedelta(milliseconds=elapsed_ms)
+            return due
+
+        monkeypatch.setattr(reconciler_module, "utcnow", lambda: clock)
+        monkeypatch.setattr(_Source, "next_due", read_due)
+
+        run_pass(SOURCED)
+
+        (alarm,) = _passes(engine, SOURCED)
+        assert alarm.submission.delay_seconds == remaining
+        expected = EngineStatus.DELAYED if remaining else EngineStatus.QUEUED
+        assert alarm.status is expected
+
     def test_a_lane_full_of_other_work_looks_again_once_it_drains(
         self, engine: InlineJobEngine, make_job, db_session: Session
     ) -> None:
@@ -2294,6 +2319,64 @@ class TestBatchedInteractiveRefills:
         )
         engine.catalog.lanes[PROBE_LANE] = Lane(PROBE_LANE, 2)
         return engine
+
+    def test_arrival_racing_the_last_claim_keeps_its_own_wakeup(
+        self, priority_admission_vault, batched
+    ):
+        from concurrent.futures import ThreadPoolExecutor
+        from dataclasses import replace
+        from threading import Event
+
+        from app.db.models import Model
+        from app.db.session import override_session_factory
+        from app.modules.work.runner import _begin
+        from app.modules.work.submission import nudge_after_commit
+        from tests.factories import build_job, build_model
+
+        drained, writing = Event(), Event()
+
+        class Arrivals(_PrioritizedSource):
+            def owes_interactive(self, session, *, now):
+                if session.exec(select(Model.id)).first() is not None:
+                    return True
+                drained.set()
+                assert writing.wait(timeout=5)
+                return False
+
+            def pending_prioritized(self, session, *, now, budget):
+                return [
+                    WorkItem(f"new/{i}", priority=WorkPriority.INTERACTIVE)
+                    for i in session.exec(select(Model.id).limit(budget.interactive))
+                ]
+
+        definitions = batched.catalog.definitions
+        definitions[SOURCED] = replace(_definition(SOURCED), source=Arrivals())
+        definitions[REQUESTED] = replace(_definition(REQUESTED), yields_to=(SOURCED,))
+        with priority_admission_vault.scoped_session() as session:
+            last = build_job(session, kind=SOURCED, attempts=1)
+            identity = last.id, last.execution_epoch
+
+        def arrive():
+            override_session_factory(priority_admission_vault)
+            assert drained.wait(timeout=5)
+            with priority_admission_vault.scoped_session() as session:
+                nudge_after_commit(session, SOURCED)
+                writing.set()
+                model = build_model(session)
+                session.commit()
+                return model.id
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            arriving = pool.submit(arrive)
+            assert _begin(identity[0], 1, identity[1]) is not None
+            model_id = arriving.result(timeout=5)
+
+        assert len(_passes(batched, SOURCED)) == 1
+        run_pass(SOURCED)
+        with priority_admission_vault.scoped_session() as session:
+            assert [
+                job.subject_key for job in _jobs(session) if job.id != identity[0]
+            ] == [f"new/{model_id}"]
 
     def test_concurrent_claims_queue_one_pass_at_the_low_water_mark(
         self, priority_admission_vault, batched

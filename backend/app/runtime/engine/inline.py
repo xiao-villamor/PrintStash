@@ -29,7 +29,6 @@ from app.modules.work.contracts import (
     EngineStatus,
     ExecutionKind,
     JobEngine,
-    JobSubmission,
     LaneDepth,
     LaneOrder,
     PassSubmission,
@@ -64,9 +63,7 @@ def _execute(submission: Submission, runner: _Runner) -> None:
 
 
 def _dedupe_key(submission: Submission) -> str | None:
-    if isinstance(submission, JobSubmission) and isinstance(
-        submission.routing, Deduplicated
-    ):
+    if isinstance(submission.routing, Deduplicated):
         return submission.routing.key
     return None
 

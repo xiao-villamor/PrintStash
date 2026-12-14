@@ -292,6 +292,23 @@ def later_fifo_dispatch(engine, fifo_dispatch):
 
 
 class TestSubmit:
+    @pytest.mark.parametrize("system_db", ["sqlite"], indirect=True)
+    def test_only_a_live_scheduled_alarm_holds_its_key(self, engine):
+        first = PassSubmission(
+            execution_id="calendar-a",
+            source=PLAIN,
+            priority=WorkPriority.INTERACTIVE,
+            delay_seconds=60,
+            routing=Deduplicated("calendar-at-noon"),
+        )
+        other = replace(first, execution_id="calendar-b")
+        assert engine.engine.submit(first) is SubmitOutcome.ACCEPTED
+
+        assert engine.engine.submit(other) is SubmitOutcome.DEDUPLICATED
+
+        engine.engine.cancel(first.execution_id)
+        assert engine.engine.submit(other) is SubmitOutcome.ACCEPTED
+
     @pytest.mark.postgres
     @pytest.mark.parametrize("system_db", ["postgres"], indirect=True)
     @pytest.mark.parametrize("fifo_dispatch", ["job", "pass"], indirect=True)

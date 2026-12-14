@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import event
@@ -49,7 +50,8 @@ from app.modules.work.contracts import (
 )
 from app.modules.work.jobs import jobs
 from app.modules.work.runner import ExecutionContext, _begin, _settle, execute_job
-from app.modules.work.submission import submit
+from app.modules.work.sources import ScheduleSource, fixed
+from app.modules.work.submission import nudge, submit
 from app.runtime.engine.inline import InlineJobEngine, _Execution, _Runner
 
 # Probes borrow real kinds and a lane; this catalog holds only them.
@@ -259,6 +261,158 @@ def prioritized_source(engine: InlineJobEngine) -> None:
     engine.catalog.definitions[DISCOVERED] = replace(
         definition, source=_PrioritizedNothingPending()
     )
+
+
+@pytest.fixture
+def scheduled_source(engine, db_session, monkeypatch):
+    now = datetime(2026, 1, 1, 0, 0, 3, tzinfo=UTC)
+    monkeypatch.setattr("app.modules.work.runner.utcnow", lambda: now)
+    definition = engine.catalog.definition(DISCOVERED)
+    cadence = fixed("* * * * * */5")
+    engine.catalog.definitions[DISCOVERED] = replace(
+        definition,
+        source=ScheduleSource(DISCOVERED, cadence, settlement_cron=cadence),
+        completion_nudges=(READ_ONLY,),
+    )
+    db_session.add(
+        ReconcileCursor(
+            source=DISCOVERED, last_occurrence_at=now - timedelta(seconds=3)
+        )
+    )
+    db_session.commit()
+    return now
+
+
+class TestScheduledSettlement:
+    def test_unrelated_calendar_does_not_run_on_settlement(
+        self, engine, scheduled_source, make_job, db_session
+    ):
+        def discover(session):
+            pytest.fail("the discovery calendar ran under the settlement writer")
+
+        engine.catalog.definitions[DISCOVERED] = replace(
+            engine.catalog.definition(DISCOVERED),
+            source=ScheduleSource(DISCOVERED, discover),
+        )
+        job = make_job(kind=DISCOVERED, state=JobState.RUNNING, attempts=1)
+
+        _context(job).finish(JobOutcome.COMPLETED)
+
+        assert _stamped(db_session) == _nudged(engine) == {READ_ONLY, DISCOVERED}
+
+    def test_schedule_probe_failure_preserves_completion(
+        self, engine, scheduled_source, make_job, db_session, monkeypatch
+    ):
+        def unavailable(*args, **kwargs):
+            raise OperationalError("read cadence", {}, OSError("read failed"))
+
+        monkeypatch.setattr(ScheduleSource, "covered_until", unavailable)
+        job = make_job(kind=DISCOVERED, state=JobState.RUNNING, attempts=1)
+
+        _context(job).finish(JobOutcome.COMPLETED)
+
+        assert _stamped(db_session) == _nudged(engine) == {READ_ONLY, DISCOVERED}
+
+    @pytest.mark.parametrize("armed", [False, True])
+    def test_one_live_alarm_for_the_next_slot(
+        self, engine, scheduled_source, make_job, db_session, armed
+    ):
+        # Recovery can leave either a live alarm or just the recorded cursor.
+        if armed:
+            nudge(DISCOVERED, now=scheduled_source, delay=2)
+        job = make_job(kind=DISCOVERED, state=JobState.RUNNING, attempts=1)
+
+        _context(job).finish(JobOutcome.COMPLETED)
+
+        assert _stamped(db_session) == {READ_ONLY}
+        assert _nudged(engine) == {READ_ONLY, DISCOVERED}
+        assert [
+            ex.submission.delay_seconds
+            for ex in engine.executions.values()
+            if isinstance(ex.submission, PassSubmission)
+            and ex.submission.source is DISCOVERED
+        ] == [2]
+
+    def test_overdue_occurrence_gets_an_immediate_pass(
+        self, engine, scheduled_source, make_job, db_session, monkeypatch
+    ):
+        job = make_job(kind=DISCOVERED, state=JobState.RUNNING, attempts=1)
+        monkeypatch.setattr(
+            "app.modules.work.runner.utcnow",
+            lambda: scheduled_source + timedelta(seconds=2),
+        )
+
+        _context(job).finish(JobOutcome.COMPLETED)
+
+        assert DISCOVERED in _stamped(db_session) & _nudged(engine)
+        assert all(
+            ex.status is not EngineStatus.DELAYED for ex in engine.executions.values()
+        )
+
+    def test_alarm_due_during_commit(
+        self, engine, scheduled_source, make_job, db_session, monkeypatch
+    ):
+        job = make_job(kind=DISCOVERED, state=JobState.RUNNING, attempts=1)
+        clock = iter((scheduled_source, scheduled_source + timedelta(seconds=2)))
+        monkeypatch.setattr("app.modules.work.runner.utcnow", lambda: next(clock))
+
+        _context(job).finish(JobOutcome.COMPLETED)
+
+        assert _stamped(db_session) == {READ_ONLY, DISCOVERED}
+        assert _nudged(engine) == {READ_ONLY, DISCOVERED}
+        assert all(
+            ex.status is not EngineStatus.DELAYED for ex in engine.executions.values()
+        )
+
+    @pytest.mark.parametrize(
+        "scenario", ["no_cursor", "no_time", "future", "disabled", "changed"]
+    )
+    def test_uncertain_schedule_retains_discovery(
+        self, engine, scheduled_source, make_job, db_session, scenario
+    ):
+        cursor = db_session.get(ReconcileCursor, DISCOVERED)
+        if scenario == "no_cursor":
+            db_session.delete(cursor)
+        elif scenario == "no_time":
+            cursor.last_occurrence_at = None
+        elif scenario == "future":
+            cursor.last_occurrence_at = scheduled_source + timedelta(seconds=60)
+        elif scenario in {"disabled", "changed"}:
+            cron = (
+                (lambda _: None) if scenario == "disabled" else fixed("* * * * * */2")
+            )
+            engine.catalog.definitions[DISCOVERED] = replace(
+                engine.catalog.definition(DISCOVERED),
+                source=ScheduleSource(DISCOVERED, cron, settlement_cron=cron),
+            )
+        db_session.commit()
+        job = make_job(kind=DISCOVERED, state=JobState.RUNNING, attempts=1)
+
+        _context(job).finish(JobOutcome.COMPLETED)
+
+        assert DISCOVERED in _stamped(db_session) & _nudged(engine)
+        assert all(
+            ex.status is not EngineStatus.DELAYED for ex in engine.executions.values()
+        )
+
+    def test_repairs_a_waiting_sibling_before_the_alarm(
+        self, engine, scheduled_source, make_job, db_session
+    ):
+        job = make_job(kind=DISCOVERED, state=JobState.RUNNING, attempts=1)
+        make_job(kind=DISCOVERED, state=JobState.INTERRUPTED)
+
+        _context(job).finish(JobOutcome.COMPLETED)
+
+        assert DISCOVERED in _stamped(db_session) & _nudged(engine)
+
+    def test_rechecks_after_a_failed_occurrence(
+        self, engine, scheduled_source, make_job, db_session
+    ):
+        job = make_job(kind=DISCOVERED, state=JobState.RUNNING, attempts=1)
+
+        _context(job).finish(JobOutcome.FAILED, error="provider_error")
+
+        assert DISCOVERED in _stamped(db_session) & _nudged(engine)
 
 
 class TestBegin:

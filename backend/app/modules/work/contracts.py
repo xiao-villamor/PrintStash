@@ -455,7 +455,7 @@ class SubmitOutcome(StrEnum):
 
 @dataclass(frozen=True)
 class Deduplicated:
-    """A Job on an ordinary lane: at most one active execution per ``key``."""
+    """At most one active execution per ``key`` on an ordinary lane."""
 
     key: str
 
@@ -498,6 +498,13 @@ class PassSubmission:
     source: JobKind
     priority: WorkPriority
     delay_seconds: float | None = None
+    routing: Deduplicated | None = None
+
+    def __post_init__(self) -> None:
+        if self.routing is not None and not (
+            self.delay_seconds and self.delay_seconds > 0
+        ):
+            raise ValueError("immediate_pass_cannot_be_deduplicated")
 
     @property
     def lane(self) -> LaneName:

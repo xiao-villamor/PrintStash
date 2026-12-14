@@ -50,13 +50,24 @@ def _source(config: SystemConfig | None) -> SamplingSource:
     return SamplingSource.DEFAULT
 
 
-def read_sampling(config: SystemConfig | None) -> TelemetrySampling:
+def _choice(config: SystemConfig | None) -> tuple[bool, TelemetryInterval]:
     enabled = settings.analytics_telemetry_enabled
     interval = settings.analytics_telemetry_interval
     if config is not None and config.analytics_telemetry_enabled is not None:
         enabled = config.analytics_telemetry_enabled
     if config is not None and config.analytics_telemetry_interval is not None:
         interval = config.analytics_telemetry_interval
+    return enabled, interval
+
+
+def active_interval(session: Session) -> TelemetryInterval | None:
+    """Read only the vault choice, without probing analytics storage."""
+    enabled, interval = _choice(session.get(SystemConfig, 1))
+    return interval if enabled else None
+
+
+def read_sampling(config: SystemConfig | None) -> TelemetrySampling:
+    enabled, interval = _choice(config)
     return TelemetrySampling(
         enabled=enabled,
         interval=interval,

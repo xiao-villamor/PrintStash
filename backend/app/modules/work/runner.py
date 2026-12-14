@@ -14,12 +14,13 @@ import heapq
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 from threading import Lock
 from typing import Any
 
 from sqlalchemy import bindparam
-from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlmodel import Session, col, select
 
@@ -42,6 +43,7 @@ from .contracts import (
     no_hook,
 )
 from .jobs import Settlement, failure_of, jobs
+from .sources import ScheduleSource
 
 logger = get_logger(__name__)
 
@@ -67,6 +69,31 @@ BOOKKEEPING_RETRY = RetryPolicy(
     backoff_rate=2.0,
     retry_on=(OperationalError, InterfaceError, PoolTimeoutError),
 )
+
+
+def _next_alarm(
+    session: Session, source: ScheduleSource, *, now: datetime, job_id: str
+) -> datetime | None:
+    """An empty schedule only gains work when its next occurrence arrives."""
+    if source.settlement_cron is None or session.get_bind().dialect.name != "sqlite":
+        return None
+    try:
+        # Fence the decision with the terminal write. A faulty calendar
+        # must not roll back discovery for this Job or its dependents.
+        with session.begin_nested():
+            due = source.covered_until(session, now=now)
+            if (
+                due is not None
+                and (due - now).total_seconds()
+                <= settings.jobs_reconcile_interval_seconds
+                and not jobs.any_active(session, (source.definition,), besides=job_id)
+            ):
+                return due
+    except SQLAlchemyError, ValueError:
+        logger.exception(
+            "could not check the next occurrence", extra={"job_id": job_id}
+        )
+    return None
 
 
 class StepOutcome(StrEnum):
@@ -170,13 +197,15 @@ class ExecutionContext:
         so does the definition's settled cleanup. The passes are queued once
         that commit is durable.
         """
-        from .submission import queue_stamped, stamp
+        from .submission import nudge, queue_stamped, stamp
 
         catalog = catalog_module.get_catalog()
         definition = catalog.definition(self.definition)
         passes: list[JobKind] = []
+        alarm: datetime | None = None
 
         def stamp_completion(session: Session) -> None:
+            nonlocal alarm
             now = utcnow()
             sources = {
                 source
@@ -199,6 +228,13 @@ class ExecutionContext:
                     and isinstance(definition.source, PrioritizedWorkSource)
                     and jobs.has_submitted_interactive_queue(session, definition.name)
                 )
+            if outcome is JobOutcome.COMPLETED and isinstance(
+                definition.source, ScheduleSource
+            ):
+                alarm = _next_alarm(
+                    session, definition.source, now=now, job_id=self.job_id
+                )
+                refill = alarm is None
             if refill:
                 sources.add(definition.name)
             paced = catalog.paced_during_additions
@@ -246,6 +282,12 @@ class ExecutionContext:
             return None
         if settlement.transitioned:
             queue_stamped(passes)
+            if alarm is not None:
+                # The discovery pass may have died before setting its timer.
+                # Rearm the exact instant, or catch up if the commit crossed it.
+                now = utcnow()
+                delay = (alarm - now).total_seconds()
+                nudge(definition.name, now=now, delay=delay if delay > 0 else None)
             self._ended = True
         if settlement.cleaned or not owes_cleanup:
             self._cleaned = True

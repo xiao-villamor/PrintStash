@@ -71,6 +71,9 @@ class ScheduleSource:
     definition: JobKind
     cron: CronFn
     priority: WorkPriority = WorkPriority.BACKFILL
+    # Only frequent schedules with a vault-only cadence can check it while
+    # holding the settlement writer. Discovery may depend on external state.
+    settlement_cron: CronFn | None = None
 
     def pending(
         self, session: Session, *, now: datetime, limit: int
@@ -100,6 +103,20 @@ class ScheduleSource:
                 skip=SkipReason.PREVIOUS_STILL_RUNNING if running else None,
             )
         ]
+
+    def covered_until(self, session: Session, *, now: datetime) -> datetime | None:
+        """Next alarm only if this cursor has consumed every occurrence due now."""
+        cursor = session.get(ReconcileCursor, self.definition)
+        if cursor is None or cursor.last_occurrence_at is None:
+            return None
+        last = ensure_utc(cursor.last_occurrence_at)
+        if last > now or self.settlement_cron is None:
+            return None
+        expression = self.settlement_cron(session)
+        if expression is None:
+            return None
+        due = next_occurrence(expression, now=last)
+        return due if due > now else None
 
     def next_due(self, session: Session, *, now: datetime) -> datetime | None:
         expression = self.cron(session)

@@ -13,6 +13,7 @@ from app.core.telemetry_sampling import TelemetryInterval
 from app.core.time import ensure_utc
 from app.modules.analytics.duckdb_telemetry import (
     ensure_duckdb_ledger,
+    has_telemetry_target,
     insert_duckdb_records,
     prune_duckdb_records,
 )
@@ -112,6 +113,24 @@ def _ensure_duckdb_retention(analytics) -> None:
     analytics.execute(
         "ALTER TABLE printer_telemetry_retention ADD COLUMN IF NOT EXISTS days INTEGER"
     )
+
+
+def recorded_printers(path: Path, sampled_at: datetime) -> list[int]:
+    """Recover a committed sampling pass without creating a ledger on a miss."""
+    from app.modules.analytics.duckdb_projection import connect
+
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return []
+    with connect(path) as analytics:
+        if not has_telemetry_target(analytics, "printer_telemetry", "sampled_at"):
+            return []
+        rows = analytics.execute(
+            "SELECT printer_id FROM printer_telemetry WHERE sampled_at = ? ORDER BY printer_id",
+            [ensure_utc(sampled_at).replace(tzinfo=None)],
+        ).fetchall()
+    return [printer_id for (printer_id,) in rows]
 
 
 def append_duckdb(
