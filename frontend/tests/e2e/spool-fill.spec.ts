@@ -16,94 +16,108 @@ const spool = {
   location: "Dry box A",
 };
 
-test("Materials gauges the filament left on each spool", async ({ page }) => {
-  await page.route("**/api/v1/spoolman/spools*", (route) =>
-    route.fulfill({
-      json: [
-        { ...spool, id: 1, filament_name: "Galaxy Black", remaining_weight: 812, used_weight: 188 },
-        { ...spool, id: 5, filament_name: "Cotton White", remaining_weight: 120, used_weight: 880 },
-      ],
-    }),
-  );
-  await page.route("**/api/v1/spoolman", (route) =>
-    route.fulfill({
-      json: {
-        edit_epoch: "a".repeat(32),
-        edit_version: 1,
-        enabled: true,
-        base_url: "http://spoolman.test:7912",
-        has_api_key: false,
-        write_enabled: true,
-        write_force: false,
-        connected: true,
-        version: "0.22.1",
-        error: null,
-        http_status: null,
-        native_hook_detected: false,
-      },
-    }),
-  );
-
-  await page.goto("/materials");
-  const full = page.getByRole("row", { name: /Galaxy Black/ });
-  await expect(full.getByRole("meter", { name: "Filament left" })).toHaveAttribute(
-    "aria-valuenow",
-    "81",
-  );
-  await expect(full.getByText("81%")).toBeVisible();
-  const low = page.getByRole("row", { name: /Cotton White/ });
-  await expect(low.getByRole("meter")).toHaveAttribute("aria-valuenow", "12");
-});
-
-test("printer cards name the active spool", async ({ page }) => {
-  await page.route("**/api/v1/fleet/summary", (route) =>
-    route.fulfill({
-      json: {
-        total_printers: 1,
-        queued_jobs: 0,
-        active_jobs: 0,
-        draining_printers: 0,
-        maintenance_printers: 0,
-        attention_jobs: 0,
-        printers: [
+test.describe("spool fill and active spools", () => {
+  test("Materials gauges the filament left on each spool", async ({ page }) => {
+    await page.route("**/api/v1/spoolman/spools*", (route) =>
+      route.fulfill({
+        json: [
           {
-            printer_id: 3,
-            name: "Voron",
-            status: "ready",
-            progress: null,
-            group: null,
-            loaded_slots: ["Tool 0 · PLA · #1E1E24"],
-            loaded_material_slots: [
-              {
-                slot_key: "tool0",
-                label: "Tool 0",
-                material_type: "PLA",
-                material_brand: "Prusament",
-                spool_filament_id: 1,
-                color_hex: "#1E1E24",
-                spool_id: 1,
-                spool_name: "Galaxy Black",
-                remain_percent: null,
-              },
-            ],
-            nozzle_diameter_mm: 0.4,
-            current_job_id: null,
-            current_job_name: null,
-            current_priority: null,
-            next_job_id: null,
-            next_job_name: null,
-            next_priority: null,
-            drain_mode: false,
-            maintenance: false,
-            pending_operator_release: false,
+            ...spool,
+            id: 1,
+            filament_name: "Galaxy Black",
+            remaining_weight: 812,
+            used_weight: 188,
+          },
+          {
+            ...spool,
+            id: 5,
+            filament_name: "Cotton White",
+            remaining_weight: 120,
+            used_weight: 880,
           },
         ],
-      },
-    }),
-  );
-  await page.goto("/printers");
-  await expect(page.getByText("Active spool")).toBeVisible();
-  await expect(page.getByTitle("#1 · Galaxy Black · Tool 0 · #1E1E24")).toContainText(
-    "PLA#1 · Galaxy Black",
-  );
+      }),
+    );
+    await page.route("**/api/v1/spoolman", (route) =>
+      route.fulfill({
+        json: {
+          edit_epoch: "a".repeat(32),
+          edit_version: 1,
+          enabled: true,
+          base_url: "http://spoolman.test:7912",
+          has_api_key: false,
+          write_enabled: true,
+          write_force: false,
+          connected: true,
+          version: "0.22.1",
+          error: null,
+          http_status: null,
+          native_hook_detected: false,
+        },
+      }),
+    );
+
+    await page.goto("/materials");
+    const full = page.getByRole("row", { name: /Galaxy Black/ });
+    await expect(full.getByRole("meter", { name: "Filament left" })).toHaveAttribute(
+      "aria-valuenow",
+      "81",
+    );
+    await expect(full.getByText("81%")).toBeVisible();
+    const low = page.getByRole("row", { name: /Cotton White/ });
+    await expect(low.getByRole("meter")).toHaveAttribute("aria-valuenow", "12");
+  });
+
+  test("printer cards name the active spool", async ({ page }) => {
+    await page.route("**/api/v1/fleet/summary", (route) =>
+      route.fulfill({
+        json: {
+          total_printers: 1,
+          queued_jobs: 0,
+          active_jobs: 0,
+          draining_printers: 0,
+          maintenance_printers: 0,
+          attention_jobs: 0,
+          printers: [
+            {
+              printer_id: 3,
+              name: "Voron",
+              status: "ready",
+              progress: null,
+              group: null,
+              loaded_slots: ["Tool 0 · PLA · #1E1E24"],
+              loaded_material_slots: [
+                {
+                  slot_key: "tool0",
+                  label: "Tool 0",
+                  material_type: "PLA",
+                  material_brand: "Prusament",
+                  spool_filament_id: 1,
+                  color_hex: "#1E1E24",
+                  spool_id: 1,
+                  spool_name: "Galaxy Black",
+                  remain_percent: null,
+                },
+              ],
+              nozzle_diameter_mm: 0.4,
+              current_job_id: null,
+              current_job_name: null,
+              current_priority: null,
+              next_job_id: null,
+              next_job_name: null,
+              next_priority: null,
+              drain_mode: false,
+              maintenance: false,
+              pending_operator_release: false,
+            },
+          ],
+        },
+      }),
+    );
+    await page.goto("/printers");
+    await expect(page.getByText("Active spool")).toBeVisible();
+    await expect(page.getByTitle("#1 · Galaxy Black · Tool 0 · #1E1E24")).toContainText(
+      "PLA#1 · Galaxy Black",
+    );
+  });
 });

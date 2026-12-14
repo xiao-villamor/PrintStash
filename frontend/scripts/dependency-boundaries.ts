@@ -72,6 +72,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
   "src/features/printers/settings-review.tsx",
   "src/features/printers/spool-plan.ts",
   "src/features/printers/spool-display.ts",
+  "src/features/printers/spool-fill-meter.tsx",
   "src/features/printers/spool-reservations.ts",
   "src/features/printers/telemetry.ts",
   ...[
