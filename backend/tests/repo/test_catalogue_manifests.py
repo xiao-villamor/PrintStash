@@ -22,7 +22,8 @@ import pytest
 import yaml
 from PIL import Image
 
-from app.core.config import Settings, settings
+from app.bootstrap.mcp import MCPSettings
+from app.core.config import Settings, _overlay, settings
 from app.modules.administration import setup_policy
 from app.schemas.setup import SetupRequest
 from tests.paths import REPO_ROOT
@@ -38,6 +39,10 @@ TRUENAS = CATALOGUES / "truenas" / "printstash"
 # rather than a compose document, so it has its own class instead of a
 # MAIN_SERVICES entry.
 TEMPLATED = {"truenas"}
+# Directories that list the app without installing it, so none of the container
+# checks apply to them.
+LISTINGS = {"mcp-registry"}
+MCP_REGISTRY = CATALOGUES / "mcp-registry" / "server.json"
 
 # The service that runs PrintStash in each store's compose file. Cosmos keeps the
 # service name a template variable, so its key is the placeholder the store renders.
@@ -94,8 +99,9 @@ class TestEveryCatalogue:
         # A new store directory is guarded the day it is added, or this fails.
         stores = {path.name for path in CATALOGUES.iterdir() if path.is_dir()}
 
-        assert stores == set(MAIN_SERVICES) | TEMPLATED, (
-            "add the new store to MAIN_SERVICES, or to TEMPLATED when it ships a template"
+        assert stores == set(MAIN_SERVICES) | TEMPLATED | LISTINGS, (
+            "add the new store to MAIN_SERVICES, to TEMPLATED when it ships a "
+            "template, or to LISTINGS when it installs nothing"
         )
 
     def test_classifies_every_store_by_how_it_provisions_the_owner(self) -> None:
@@ -631,3 +637,51 @@ class TestTruenas:
 
         assert "on-failure" not in template
         assert "set_grace_period(60)" in template
+
+
+def _mcp_registry() -> dict[str, Any]:
+    return json.loads(MCP_REGISTRY.read_text())
+
+
+class TestMcpRegistry:
+    """The Official MCP Registry entry, published with ``mcp-publisher``.
+
+    The registry keeps every published version and never edits one, so an entry
+    that drifts is a permanent listing that advertises the wrong release or an
+    endpoint the product refuses to serve.
+    """
+
+    def test_declares_the_app_version(self) -> None:
+        assert _mcp_registry()["version"] == settings.app_version, (
+            "bump catalogues/mcp-registry/server.json in the release commit"
+        )
+
+    def test_uses_the_namespace_printstash_org_verifies(self) -> None:
+        # The org.printstash namespace is granted by the DNS record on
+        # printstash.org; any other name needs a different login.
+        assert _mcp_registry()["name"] == "org.printstash/printstash"
+
+    def test_fits_the_registry_description_limit(self) -> None:
+        assert len(_mcp_registry()["description"]) <= 100
+
+    def test_lists_only_the_self_hosted_remote(self) -> None:
+        entry = _mcp_registry()
+
+        # The server ships inside PrintStash: no package to install, and no
+        # central endpoint, so the one remote is each user's own instance.
+        assert "packages" not in entry
+        [remote] = entry["remotes"]
+        assert remote["type"] == "streamable-http"
+        assert remote["url"] == "https://{your-instance}/mcp"
+        assert remote["variables"]["your-instance"]["isRequired"] is True
+
+    def test_points_at_an_endpoint_the_instance_accepts(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A user who fills the variable with their host gets the URL their own
+        # instance serves, not one VAULT_MCP_PUBLIC_URL refuses at start.
+        [remote] = _mcp_registry()["remotes"]
+        url = remote["url"].replace("{your-instance}", "vault.example.com")
+        monkeypatch.setitem(_overlay, "mcp_public_url", url)
+
+        assert MCPSettings.load() == MCPSettings(url)

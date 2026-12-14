@@ -3,7 +3,7 @@
   "name": "org.printstash/printstash",
   "title": "PrintStash",
   "description": "Let an AI assistant search, organize and print from your self-hosted PrintStash library over OAuth.",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "websiteUrl": "https://www.printstash.org/en/docs/guides/mcp/",
   "repository": {
     "url": "https://github.com/xiao-villamor/PrintStash",
