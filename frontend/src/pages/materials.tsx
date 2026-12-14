@@ -11,13 +11,16 @@ import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import {
   buildSpoolSearchIndex,
+  isLowSpool,
   spoolDisplayColor,
+  spoolFillPercent,
   spoolMatcher,
   spoolWeight,
 } from "@/features/printers/spool-display";
+import { SpoolFillMeter } from "@/features/printers/spool-fill-meter";
 import { useAuth } from "@/lib/auth-context";
 import { parseApiError } from "@/lib/errors";
-import { formatCost, formatNumber, timeAgo } from "@/lib/format";
+import { formatCost, formatNumber, formatPercent, timeAgo } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { Link } from "@/lib/link";
 import {
@@ -37,6 +40,7 @@ function SpoolRow({ spool }: { spool: SpoolRead }) {
   const color = spoolDisplayColor(spool.color_hex, locale);
   const name = spool.name?.trim();
   const filament = spool.filament_name?.trim();
+  const fill = spoolFillPercent(spool);
   const cell = "px-3 py-2 align-top wrap-anywhere";
   return (
     <tr className="border-t border-border">
@@ -64,7 +68,21 @@ function SpoolRow({ spool }: { spool: SpoolRead }) {
         )}
       </td>
       <td className={cell}>{spool.location?.trim() || t("Unknown")}</td>
-      <td className={`${cell} text-end tabular-nums`}>{spoolWeight(spool.remaining_weight)}</td>
+      <td className={`${cell} text-end`}>
+        <span className="block tabular-nums">{spoolWeight(spool.remaining_weight)}</span>
+        {fill !== null && (
+          <span className="ms-auto mt-1.5 flex max-w-36 items-center gap-2">
+            <SpoolFillMeter percent={fill} className="min-w-0 flex-1" />
+            <span
+              className={`w-9 shrink-0 text-end font-mono text-2xs tabular-nums ${
+                isLowSpool(fill) ? "font-medium text-warning" : "text-muted-foreground"
+              }`}
+            >
+              {formatPercent(Math.round(fill))}
+            </span>
+          </span>
+        )}
+      </td>
       <td className={`${cell} text-end tabular-nums`}>{formatCost(spool.cost_per_kg)}</td>
     </tr>
   );

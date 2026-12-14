@@ -8245,5 +8245,8 @@
   "workshop.focusUnavailable": "印刷ジョブを読み込めませんでした。",
   "workshop.focusGone": "このジョブは利用できなくなりました。",
   "workshop.normalQueue": "印刷キューに戻る",
-  "workshop.sessionUnavailable": "アカウントを確認できませんでした。"
+  "workshop.sessionUnavailable": "アカウントを確認できませんでした。",
+  "Active spool": "使用中のスプール",
+  "Loaded spools": "装填済みのスプール",
+  "Filament left": "残りのフィラメント"
 }

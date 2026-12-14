@@ -8312,5 +8312,8 @@
   "workshop.focusUnavailable": "Impossible de charger la tâche d’impression.",
   "workshop.focusGone": "Cette tâche n’est plus disponible.",
   "workshop.normalQueue": "File d’impression",
-  "workshop.sessionUnavailable": "Impossible de vérifier le compte."
+  "workshop.sessionUnavailable": "Impossible de vérifier le compte.",
+  "Active spool": "Bobine active",
+  "Loaded spools": "Bobines chargées",
+  "Filament left": "Filament restant"
 }

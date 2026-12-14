@@ -8312,5 +8312,8 @@
   "workshop.focusUnavailable": "Der Druckauftrag konnte nicht geladen werden.",
   "workshop.focusGone": "Dieser Auftrag ist nicht mehr verfügbar.",
   "workshop.normalQueue": "Zur Warteschlange",
-  "workshop.sessionUnavailable": "Das Konto konnte nicht verifiziert werden."
+  "workshop.sessionUnavailable": "Das Konto konnte nicht verifiziert werden.",
+  "Active spool": "Aktive Spule",
+  "Loaded spools": "Geladene Spulen",
+  "Filament left": "Verbleibendes Filament"
 }

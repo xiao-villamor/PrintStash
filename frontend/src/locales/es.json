@@ -8312,5 +8312,8 @@
   "workshop.focusUnavailable": "No se pudo cargar el trabajo de impresión.",
   "workshop.focusGone": "Este trabajo ya no está disponible.",
   "workshop.normalQueue": "Cola de impresión",
-  "workshop.sessionUnavailable": "No se pudo verificar la cuenta."
+  "workshop.sessionUnavailable": "No se pudo verificar la cuenta.",
+  "Active spool": "Bobina activa",
+  "Loaded spools": "Bobinas cargadas",
+  "Filament left": "Filamento restante"
 }

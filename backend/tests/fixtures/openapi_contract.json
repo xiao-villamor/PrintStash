@@ -12818,6 +12818,19 @@
             ],
             "title": "Material Type"
           },
+          "remain_percent": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remain Percent"
+          },
           "slot_key": {
             "title": "Slot Key",
             "type": "string"
@@ -12832,6 +12845,28 @@
               }
             ],
             "title": "Spool Filament Id"
+          },
+          "spool_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Id"
+          },
+          "spool_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Name"
           }
         },
         "required": [

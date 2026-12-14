@@ -202,6 +202,11 @@ class FleetLoadedSlot(BaseModel):
     material_brand: str | None
     spool_filament_id: int | None
     color_hex: str | None
+    # The recorded Spoolman spool in this slot, when one is assigned.
+    spool_id: int | None = None
+    spool_name: str | None = None
+    # Provider-reported fill level (0-100), such as a Bambu AMS tray estimate.
+    remain_percent: float | None = Field(default=None, ge=0, le=100)
 
 
 class FleetPrinterTelemetry(BaseModel):

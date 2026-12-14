@@ -458,7 +458,15 @@ export interface FleetSummary {
     loaded_slots: string[];
     loaded_material_slots?: Pick<
       MaterialSlotRead,
-      "slot_key" | "label" | "material_type" | "material_brand" | "spool_filament_id" | "color_hex"
+      | "slot_key"
+      | "label"
+      | "material_type"
+      | "material_brand"
+      | "spool_filament_id"
+      | "color_hex"
+      | "spool_id"
+      | "spool_name"
+      | "remain_percent"
     >[];
     telemetry?: FleetPrinterTelemetry | null;
     nozzle_diameter_mm: number | null;

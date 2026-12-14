@@ -329,6 +329,14 @@ def _effective_physical_slots(
     ]
 
 
+def _fill_percent(value: float | None) -> float | None:
+    # AMS trays report -1 when the fill level is unknown; omit any value outside
+    # a real percentage instead of passing a sentinel to the fleet card.
+    if value is None or not 0 <= value <= 100:
+        return None
+    return value
+
+
 def _compatibility_rank(
     printer: Printer,
     file_id: int | None,
@@ -2080,6 +2088,9 @@ def fleet_summary(
                         "material_brand": row.material_brand,
                         "spool_filament_id": row.spool_filament_id,
                         "color_hex": row.color_hex,
+                        "spool_id": row.spool_id,
+                        "spool_name": row.spool_name,
+                        "remain_percent": _fill_percent(row.remain_percent),
                     }
                     for row in loaded_slots
                 ],

@@ -61,7 +61,9 @@ import {
   type PrinterArtworkPreference,
 } from "@/lib/printer-card-display";
 import { printerArtwork } from "@/lib/orca-printer-images";
-import { formatNumber } from "@/lib/format";
+import { formatNumber, formatPercent } from "@/lib/format";
+import { SpoolFillMeter } from "@/features/printers/spool-fill-meter";
+import { isLowSpool, spoolIdentityLabel } from "@/features/printers/spool-display";
 import { PrinterProgress } from "@/components/printer-progress";
 import {
   ArrowUpRight,
@@ -705,11 +707,16 @@ function FleetPrinterCard({
   // Older servers publish only the display label for each loaded slot.
   const loadedSlots =
     row?.loaded_material_slots ??
-    row?.loaded_slots.map((label, index) => ({
+    row?.loaded_slots.map((label, index): FleetLoadedSlot => ({
       slot_key: String(index),
       label,
       material_type: null,
+      material_brand: null,
+      spool_filament_id: null,
       color_hex: null,
+      spool_id: null,
+      spool_name: null,
+      remain_percent: null,
     })) ??
     [];
   const model = printer.model_name || printer.detected_model;
@@ -851,30 +858,14 @@ function FleetPrinterCard({
                   {uiText("{value1} mm nozzle", { value1: formatNumber(row.nozzle_diameter_mm) })}
                 </span>
               )}
-              {loadedSlots.map((slot) => {
-                const color =
-                  slot.color_hex && /^#[0-9a-f]{6}$/i.test(slot.color_hex)
-                    ? slot.color_hex
-                    : undefined;
-                return (
-                  <span
-                    key={slot.slot_key}
-                    title={color}
-                    className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-md border border-border px-1.5 py-0.5 text-2xs"
-                  >
-                    {color && (
-                      <span
-                        className="size-2.5 shrink-0 rounded-md border border-input"
-                        style={{ backgroundColor: color }}
-                      />
-                    )}
-                    {slot.material_type && (
-                      <span className="font-medium">{slot.material_type}</span>
-                    )}
-                    <span className="min-w-0 break-words text-muted-foreground">{slot.label}</span>
-                  </span>
-                );
-              })}
+              {loadedSlots.length > 0 && (
+                <span className="text-2xs text-muted-foreground">
+                  {uiText(loadedSlots.length === 1 ? "Active spool" : "Loaded spools")}
+                </span>
+              )}
+              {loadedSlots.map((slot) => (
+                <LoadedSpoolChip key={slot.slot_key} slot={slot} />
+              ))}
             </div>
           )}
         </article>
@@ -931,6 +922,46 @@ function FleetPrinterCard({
         </>
       )}
     </DropdownMenu>
+  );
+}
+
+type FleetLoadedSlot = NonNullable<FleetPrinterRow["loaded_material_slots"]>[number];
+
+function LoadedSpoolChip({ slot }: { slot: FleetLoadedSlot }) {
+  const color =
+    slot.color_hex && /^#[0-9a-f]{6}$/i.test(slot.color_hex) ? slot.color_hex : undefined;
+  // A recorded spool names what is loaded; otherwise the slot label is all we know.
+  const spool = slot.spool_id != null ? spoolIdentityLabel(slot.spool_id, slot.spool_name) : null;
+  const fill = slot.remain_percent ?? null;
+  return (
+    <span
+      title={[spool, slot.label, color].filter(Boolean).join(" · ")}
+      className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-md border border-border px-1.5 py-0.5 text-2xs"
+    >
+      {color && (
+        <span
+          aria-hidden
+          className="size-2.5 shrink-0 rounded-md border border-input"
+          style={{ backgroundColor: color }}
+        />
+      )}
+      {slot.material_type && <span className="font-medium">{slot.material_type}</span>}
+      {spool ? (
+        <span className="min-w-0 break-words">{spool}</span>
+      ) : (
+        <span className="min-w-0 break-words text-muted-foreground">{slot.label}</span>
+      )}
+      {fill !== null && (
+        <span className="inline-flex items-center gap-1">
+          <SpoolFillMeter percent={fill} className="w-8" />
+          <span
+            className={`font-mono tabular-nums ${isLowSpool(fill) ? "text-warning" : "text-muted-foreground"}`}
+          >
+            {formatPercent(Math.round(fill))}
+          </span>
+        </span>
+      )}
+    </span>
   );
 }
 

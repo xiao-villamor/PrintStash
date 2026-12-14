@@ -2198,6 +2198,37 @@ class TestFleet:
             "colorless": ("colorless", "PLA", None, None, None),
         }
 
+    def test_summary_names_the_spool_loaded_in_each_slot(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        printer = build_printer(db_session)
+        build_material_slot(
+            db_session,
+            printer,
+            slot_key="tracked",
+            spool_id=7,
+            spool_name="Galaxy Black",
+            remain_percent=42.5,
+        )
+        # AMS trays report -1 for an unknown fill level; the card gets no value.
+        build_material_slot(
+            db_session, printer, slot_key="unknown-fill", remain_percent=-1.0
+        )
+        build_material_slot(db_session, printer, slot_key="untracked")
+
+        response = client.get("/api/v1/fleet/summary", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        slots = response.json()["printers"][0]["loaded_material_slots"]
+        assert {
+            row["slot_key"]: (row["spool_id"], row["spool_name"], row["remain_percent"])
+            for row in slots
+        } == {
+            "tracked": (7, "Galaxy Black", 42.5),
+            "unknown-fill": (None, None, None),
+            "untracked": (None, None, None),
+        }
+
     def test_summarises_every_state_that_makes_a_printer_unavailable(
         self,
         client: TestClient,

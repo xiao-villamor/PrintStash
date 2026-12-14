@@ -123,3 +123,25 @@ export function spoolMatcher(
     });
   };
 }
+
+/** At or below this share of its net filament a spool reads as running low. */
+export const LOW_SPOOL_PERCENT = 15;
+
+/**
+ * Spoolman keeps `remaining = initial − used`, so the two together give the
+ * net filament the spool started with. Without both facts the share is unknown.
+ */
+export function spoolFillPercent(
+  spool: Pick<SpoolRead, "remaining_weight" | "used_weight">,
+): number | null {
+  const remaining = spool.remaining_weight;
+  const used = spool.used_weight;
+  if (remaining === null || used === null) return null;
+  if (remaining <= 0) return 0;
+  const initial = remaining + Math.max(used, 0);
+  return Math.min(100, (remaining / initial) * 100);
+}
+
+export function isLowSpool(percent: number): boolean {
+  return percent <= LOW_SPOOL_PERCENT;
+}

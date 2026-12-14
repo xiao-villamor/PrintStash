@@ -8312,5 +8312,8 @@
   "workshop.focusUnavailable": "The print job could not be loaded.",
   "workshop.focusGone": "This job is no longer available.",
   "workshop.normalQueue": "Normal queue",
-  "workshop.sessionUnavailable": "The account could not be verified."
+  "workshop.sessionUnavailable": "The account could not be verified.",
+  "Active spool": "Active spool",
+  "Loaded spools": "Loaded spools",
+  "Filament left": "Filament left"
 }
