@@ -81,17 +81,27 @@ export function outcomeDays(rows: BusinessMetricRow[], window: Window): OutcomeD
 }
 
 /** Sum one measurement over every bucket the series returned. */
-export function total(rows: BusinessMetricRow[], name: string): number | null {
+function aggregate(rows: BusinessMetricRow[], name: string) {
   let sum = 0;
-  let known = false;
+  let known = 0;
   for (const row of rows) {
     const value = row.values[name];
     if (value && "value" in value && value.value !== null) {
       sum += value.value;
-      known = true;
+      known += value.n;
     }
   }
-  return known ? sum : null;
+  return { sum: known ? sum : null, known };
+}
+
+export function total(rows: BusinessMetricRow[], name: string): number | null {
+  return aggregate(rows, name).sum;
+}
+
+/** Only completed prints with a recorded cost contribute to either side. */
+export function filamentCosts(rows: BusinessMetricRow[]) {
+  const { sum, known } = aggregate(rows, "total_cost");
+  return { total: sum, perPrint: sum === null ? null : sum / known };
 }
 
 export function successRate(days: OutcomeDay[]): number | null {
@@ -138,7 +148,7 @@ export interface PrinterSummary {
   completed: number;
   failed: number;
   cancelled: number;
-  cost: number | null;
+  costPerPrint: number | null;
   /** Daily success rate on days with a completed or failed print. */
   daily: (number | null)[];
   rate: number | null;
@@ -168,7 +178,7 @@ export function printerSummaries(rows: BusinessMetricRow[], window: Window): Pri
         completed,
         failed,
         cancelled: days.reduce((sum, day) => sum + day.cancelled, 0),
-        cost: total(printerRows, "total_cost"),
+        costPerPrint: filamentCosts(printerRows).perPrint,
         rate: successRate(days),
         daily: days.map((day) =>
           day.completed + day.failed ? day.completed / (day.completed + day.failed) : null,

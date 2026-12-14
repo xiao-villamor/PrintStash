@@ -21,6 +21,7 @@ import { formatNumber } from "@/lib/format";
 import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
 import {
+  filamentCosts,
   outcomeDays,
   pointChange,
   printerSummaries,
@@ -108,10 +109,8 @@ export function OverviewSummary({
   const rateNow = successRate(daysNow);
   const hoursNow = total(hours ?? [], "print_hours");
   const kgNow = total(filament ?? [], "filament_kg");
-  const costNow = total(cost ?? [], "total_cost");
-  const costThen = comparing ? total(costBefore ?? [], "total_cost") : null;
-  const unitNow = costNow !== null && completedNow ? costNow / completedNow : null;
-  const unitThen = costThen !== null && completedBefore ? costThen / completedBefore : null;
+  const costNow = filamentCosts(cost ?? []);
+  const costThen = filamentCosts(costBefore ?? []);
   const money = moneyIn(currency);
   const change = (now: number | null, then: number | null) =>
     comparing ? relativeChange(now, then) : null;
@@ -142,14 +141,14 @@ export function OverviewSummary({
     },
     {
       label: uiText("stats.filamentCost"),
-      value: money(costNow),
-      change: change(costNow, costThen),
+      value: money(costNow.total),
+      change: change(costNow.total, costThen.total),
       better: "down",
     },
     {
       label: uiText("stats.filamentCostPerPrint"),
-      value: money(unitNow),
-      change: change(unitNow, unitThen),
+      value: money(costNow.perPrint),
+      change: change(costNow.perPrint, costThen.perPrint),
       better: "down",
     },
   ];
@@ -157,10 +156,6 @@ export function OverviewSummary({
 }
 
 type PrinterSort = "name" | "rate" | "finished" | "failed" | "unit";
-
-function unitCost(printer: PrinterSummary) {
-  return printer.cost === null || !printer.completed ? null : printer.cost / printer.completed;
-}
 
 function PrintersTable({
   printers,
@@ -185,7 +180,7 @@ function PrintersTable({
         case "failed":
           return printer.failed;
         case "unit":
-          return unitCost(printer);
+          return printer.costPerPrint;
       }
     },
     sort.direction,
@@ -253,7 +248,9 @@ function PrintersTable({
               <td className="px-2 text-right font-mono tabular-nums">
                 {formatNumber(printer.failed)}
               </td>
-              <td className="px-2 text-right font-mono tabular-nums">{money(unitCost(printer))}</td>
+              <td className="px-2 text-right font-mono tabular-nums">
+                {money(printer.costPerPrint)}
+              </td>
               <td className="py-2 pl-2 pr-4">
                 <Sparkline
                   values={printer.daily}
