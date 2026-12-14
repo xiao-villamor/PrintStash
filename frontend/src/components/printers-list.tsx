@@ -15,7 +15,7 @@ import { knownUiText, uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
-import type { OutletCommit } from "@/features/printers/energy";
+import type { OutletChange } from "@/features/printers/energy";
 import { Link } from "@/lib/link";
 import {
   PrinterRead,
@@ -172,7 +172,8 @@ export function PrintersPage() {
   const [settingsFooter, setSettingsFooter] = useState<HTMLDivElement | null>(null);
   const [settingsTarget, setSettingsTarget] = useState<PrinterRead | null>(null);
   // The outlet change picked in the connection editor, applied on its Save.
-  const outletCommit = useRef<OutletCommit | null>(null);
+  const [outlet, setOutlet] = useState<OutletChange>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PrinterRead | null>(null);
   const [modelTarget, setModelTarget] = useState<PrinterRead | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -592,10 +593,16 @@ export function PrintersPage() {
                 <PrinterConnectionForm
                   printer={settingsTarget}
                   canEdit={settingsTarget.access.can_admin}
-                  modalActions={{ formId: settingsFormId, target: settingsFooter }}
+                  modalActions={{
+                    formId: settingsFormId,
+                    target: settingsFooter,
+                    saveBlocked: outlet === "blocked",
+                    saving: savingSettings,
+                    setSaving: setSavingSettings,
+                  }}
                   onCancel={() => setSettingsTarget(null)}
                   onSaved={() => setSettingsTarget(null)}
-                  afterSave={() => outletCommit.current?.() ?? Promise.resolve()}
+                  afterSave={outlet && outlet !== "blocked" ? outlet.commit : undefined}
                   onRemove={() => {
                     setDeleteTarget(settingsTarget);
                     setSettingsTarget(null);
@@ -604,9 +611,8 @@ export function PrintersPage() {
                 {/* Outside the connection form: the outlet editor submits its own form. */}
                 <PrinterOutletSettings
                   printerId={settingsTarget.id}
-                  onChange={(commit) => {
-                    outletCommit.current = commit;
-                  }}
+                  saving={savingSettings}
+                  onChange={setOutlet}
                 />
               </Suspense>
             )}

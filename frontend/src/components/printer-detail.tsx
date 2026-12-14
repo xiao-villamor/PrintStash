@@ -1489,7 +1489,13 @@ export function PrinterSettings({
 }: {
   printer: PrinterRead;
   canEdit: boolean;
-  modalActions?: { formId: string; target: HTMLElement | null };
+  modalActions?: {
+    formId: string;
+    target: HTMLElement | null;
+    saveBlocked: boolean;
+    saving: boolean;
+    setSaving: (saving: boolean) => void;
+  };
   onCancel?: () => void;
   onSaved?: () => void;
   /** Saves edits held outside this form, such as the outlet, after the printer. */
@@ -1576,7 +1582,8 @@ export function PrinterSettings({
     scheduling: operatorReleaseRequired !== printer.operator_release_required,
     notes: notes !== (printer.notes ?? ""),
   };
-  const saving = command.busy;
+  const saving = command.busy || !!modalActions?.saving;
+  const saveBlocked = modalActions?.saveBlocked;
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [discarded, setDiscarded] = useState(false);
@@ -1622,7 +1629,13 @@ export function PrinterSettings({
 
   async function save(e?: React.FormEvent, revised = false) {
     e?.preventDefault();
-    if (!canEdit || saving || (!revised && (command.blocked || (!compact && !dirty)))) return;
+    if (
+      !canEdit ||
+      saving ||
+      saveBlocked ||
+      (!revised && (command.blocked || (!compact && !dirty)))
+    )
+      return;
     if (form.current && !validation.validate(form.current)) return;
     const session = getSessionVersion();
     const current = () => active.current && session === getSessionVersion();
@@ -1661,6 +1674,7 @@ export function PrinterSettings({
       if (secret) payload.octoprint_api_key = secret;
     }
     try {
+      modalActions?.setSaving(true);
       const updated = await command.save(printer, payload, revised);
       if (!current()) return;
       adopt(updated);
@@ -1674,6 +1688,8 @@ export function PrinterSettings({
       if (!current()) return;
       setError(userMessage(err));
       toast.error(err);
+    } finally {
+      modalActions?.setSaving(false);
     }
   }
 
@@ -1757,7 +1773,9 @@ export function PrinterSettings({
         type="submit"
         form={modalActions?.formId}
         loading={saving}
-        disabled={!canEdit || command.blocked || !name.trim() || (!compact && !dirty)}
+        disabled={
+          !canEdit || saveBlocked || command.blocked || !name.trim() || (!compact && !dirty)
+        }
       >
         {uiText("Save changes")}
       </Button>

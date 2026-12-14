@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { adminSession, json, memberSession, renderApp } from "@/test-support/render";
 import { queryKeys } from "@/lib/query-client";
-import { PrinterOutletSettings, type OutletCommit } from "../outlet-select";
+import { PrinterOutletSettings, type OutletChange } from "../outlet-select";
 import type { BindingRead, ConnectionRead, ProbeRead } from "@/lib/api/energy";
 
 const bindingPath = "/api/v1/printers/3/energy-binding";
@@ -74,8 +74,8 @@ function reading(bindable = true): ProbeRead {
 }
 
 function renderOutlet(options: { current?: BindingRead | null; probe?: ProbeRead } = {}) {
-  let commit: OutletCommit | null = null;
-  const onChange = vi.fn<(next: OutletCommit | null) => void>((next) => {
+  let commit: OutletChange = null;
+  const onChange = vi.fn<(next: OutletChange) => void>((next) => {
     commit = next;
   });
   const app = renderApp(<PrinterOutletSettings printerId={3} onChange={onChange} />, {
@@ -98,7 +98,7 @@ function renderOutlet(options: { current?: BindingRead | null; probe?: ProbeRead
       [`DELETE ${bindingPath}?`]: () => new Response(null, { status: 204 }),
     },
   });
-  return { app, onChange, commit: () => commit };
+  return { app, onChange, commit: () => (commit === "blocked" ? null : commit?.commit) };
 }
 
 async function outletField() {
@@ -161,6 +161,37 @@ describe("outlet in the connection editor", () => {
     expect(app.client.getQueryState(queryKeys.fleetSummary)?.isInvalidated).toBe(true);
   });
 
+  it("saves only the latest outlet when the first probe arrives last", async () => {
+    const user = userEvent.setup();
+    const { app, commit } = renderOutlet({ current: null });
+    const first = Promise.withResolvers<Response>();
+    const oldId = "460277d9-60c7-41de-aa68-e15d6d900b2d";
+    app.route({
+      "POST /api/v1/energy/connections/4/probe": () => first.promise,
+      [`GET /api/v1/energy/connections/4/sensors?probe_id=${oldId}`]: () =>
+        json({ ...reading(), probe_id: oldId }),
+    });
+    const field = await outletField();
+    await user.selectOptions(field, "4");
+    await screen.findByText("Checking the meter…");
+    await user.selectOptions(field, "5");
+    await screen.findByText("Reads 9 W now. Assigned when you save.");
+
+    await act(async () => {
+      first.resolve(
+        json({ job_id: "first", probe_id: oldId, expires_at: reading().expires_at }, 202),
+      );
+      await first.promise;
+    });
+    expect(field).toHaveValue("5");
+    await act(() => commit()!());
+    expect(app.requestsWithMethod("PUT")).toEqual([
+      expect.objectContaining({
+        body: JSON.stringify({ probe_id: probeId, previous_id: null, immediate: false }),
+      }),
+    ]);
+  });
+
   it("removes the outlet when saved after choosing none", async () => {
     const user = userEvent.setup();
     const { app, commit } = renderOutlet();
@@ -184,8 +215,43 @@ describe("outlet in the connection editor", () => {
     expect(
       await screen.findByText("This reading can’t be used to assign an outlet."),
     ).toBeVisible();
+    expect(commit()).toBeNull();
+    expect(app.requestsWithMethod("PUT")).toEqual([]);
+  });
+
+  it("rejects a reading that becomes unusable at save time", async () => {
+    const user = userEvent.setup();
+    const { app, commit } = renderOutlet();
+    await user.selectOptions(await outletField(), "5");
+    await screen.findByText("Reads 9 W now. Assigned when you save.");
+    app.route({
+      [`GET /api/v1/energy/connections/5/sensors?probe_id=${probeId}`]: () => json(reading(false)),
+    });
+
     await expect(commit()!()).rejects.toThrow("This reading can’t be used to assign an outlet.");
     expect(app.requestsWithMethod("PUT")).toEqual([]);
+  });
+
+  it("ignores a late probe after reverting to the original outlet", async () => {
+    const user = userEvent.setup();
+    const { app, onChange } = renderOutlet();
+    const pending = Promise.withResolvers<Response>();
+    app.route({ "POST /api/v1/energy/connections/5/probe": () => pending.promise });
+    const field = await outletField();
+    await user.selectOptions(field, "5");
+    await screen.findByText("Checking the meter…");
+    expect(onChange).toHaveBeenLastCalledWith("blocked");
+    await user.selectOptions(field, "4");
+    await act(async () => {
+      pending.resolve(
+        json({ job_id: "probe", probe_id: probeId, expires_at: reading().expires_at }, 202),
+      );
+      await pending.promise;
+    });
+
+    expect(field).toHaveValue("4");
+    expect(onChange).toHaveBeenLastCalledWith(null);
+    expect(screen.getByText("Estimated energy source")).toBeVisible();
   });
 
   it("keeps nothing to save once the original outlet is picked again", async () => {
@@ -222,10 +288,7 @@ describe("outlet in the connection editor", () => {
 
   it("shows nothing to somebody who may not assign outlets", () => {
     const app = renderApp(
-      <PrinterOutletSettings
-        printerId={3}
-        onChange={vi.fn<(commit: OutletCommit | null) => void>()}
-      />,
+      <PrinterOutletSettings printerId={3} onChange={vi.fn<(commit: OutletChange) => void>()} />,
       {
         auth: memberSession(),
       },

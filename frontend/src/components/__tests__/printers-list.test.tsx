@@ -913,9 +913,15 @@ describe("PrintersPage", () => {
         health: "connected",
         error_code: null,
       });
-      fetchMock.mockImplementation((input, init) => {
+      const acceptance = Promise.withResolvers<void>();
+      const sample = Promise.withResolvers<void>();
+      const write = Promise.withResolvers<void>();
+      fetchMock.mockImplementation(async (input, init) => {
         const url = String(input);
         const method = init?.method ?? "GET";
+        if (method === "PUT") await write.promise;
+        if (method === "POST") await acceptance.promise;
+        if (url.includes("/sensors?")) await sample.promise;
         const body =
           method === "PATCH"
             ? makePrinter({ edit_version: 2 })
@@ -964,12 +970,26 @@ describe("PrintersPage", () => {
       const outlet = within(power).getByRole("combobox", { name: "Outlet" });
       await waitFor(() => expect(outlet).toHaveValue("4"));
 
+      const save = within(settings).getByRole("button", { name: "Save changes" });
       await userEvent.selectOptions(outlet, "5");
+      expect(save).toBeDisabled();
+      acceptance.resolve();
+      await waitFor(() =>
+        expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/sensors?"))).toBe(
+          true,
+        ),
+      );
+      expect(save).toBeDisabled();
+      sample.resolve();
       expect(
         await within(power).findByText("Reads 9 W now. Assigned when you save."),
       ).toBeVisible();
       expect(requestsWithMethod("PUT")).toEqual([]);
-      await userEvent.click(within(settings).getByRole("button", { name: "Save changes" }));
+      expect(save).toBeEnabled();
+      await userEvent.click(save);
+      await waitFor(() => expect(requestsWithMethod("PUT")).toHaveLength(1));
+      expect(outlet).toBeDisabled();
+      write.resolve();
 
       await waitFor(() =>
         expect(
