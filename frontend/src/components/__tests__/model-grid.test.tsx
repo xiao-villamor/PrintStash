@@ -2603,6 +2603,29 @@ describe("ModelBrowser", () => {
       expect(JSON.parse(writes[0].body ?? "{}")).toEqual({ name: "Spare parts" });
     });
 
+    it.each([
+      ["collection_already_exists", "A collection with that name is already in this folder."],
+      ["collection_name_in_trash", "A collection in the Trash still holds that name"],
+      ["collection_path_conflict", "A subfolder of this collection would clash"],
+    ])("says why the server refused the name (%s)", async (code, sentence) => {
+      const user = userEvent.setup();
+      renderVault({
+        at: "/?c=parts",
+        collections: [aCollectionNode()],
+        routes: { "PATCH /api/v1/collections/1": json({ detail: code }, 409) },
+      });
+      await user.click(
+        await screen.findByRole("button", { name: "Rename Parts" }, { timeout: 3000 }),
+      );
+      const name = screen.getByRole("textbox", { name: "Collection name" });
+      await user.clear(name);
+      await user.type(name, "Brackets{Enter}");
+
+      expect(await screen.findByText(new RegExp(sentence))).toBeInTheDocument();
+      expect(screen.queryByText(/could not be completed/)).toBeNull();
+      expect(screen.getByRole("textbox", { name: "Collection name" })).toHaveValue("Brackets");
+    });
+
     it("keeps recent descendants reachable after renaming their parent", async () => {
       const user = userEvent.setup();
       const parent = aCollectionNode();
@@ -3027,6 +3050,49 @@ describe("ModelBrowser", () => {
           parent_id: 2,
         }),
       );
+    });
+
+    it("says why a folder could not move to the chosen destination", async () => {
+      const user = userEvent.setup();
+      renderVault({
+        collections: [aCollection(), aCollection({ id: 2, name: "Spares", path: "spares" })],
+        routes: {
+          "PATCH /api/v1/collections/1": json({ detail: "collection_name_in_trash" }, 409),
+        },
+      });
+      await selectFolder(user);
+      await user.click(await screen.findByRole("button", { name: /Move/ }));
+      const dialog = await screen.findByRole("dialog");
+      await user.click(await within(dialog).findByRole("option", { name: /Spares/ }));
+
+      await user.click(within(dialog).getByRole("button", { name: /^Move/ }));
+
+      expect(await screen.findByText("1 skipped")).toBeInTheDocument();
+      expect(
+        screen.getByText(/^Folder Parts: A collection in the Trash still holds that name/),
+      ).toBeInTheDocument();
+    });
+
+    it("says why a folder kept its old name", async () => {
+      const user = userEvent.setup();
+      renderVault({
+        collections: [aCollection()],
+        routes: {
+          "PATCH /api/v1/collections/1": json({ detail: "collection_already_exists" }, 409),
+        },
+      });
+      await selectFolder(user);
+      await user.click(await screen.findByRole("button", { name: /Rename/ }));
+      const dialog = await screen.findByRole("dialog");
+      await user.clear(within(dialog).getByRole("textbox"));
+      await user.type(within(dialog).getByRole("textbox"), "Spares");
+
+      await user.click(within(dialog).getByRole("button", { name: /Rename/ }));
+
+      expect(await screen.findByText("1 skipped")).toBeInTheDocument();
+      expect(
+        screen.getByText(/^Folder Parts: A collection with that name is already in this folder/),
+      ).toBeInTheDocument();
     });
 
     it("reports the folders it could not act on", async () => {
