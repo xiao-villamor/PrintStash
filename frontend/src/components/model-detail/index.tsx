@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { refreshLibraryMetadata } from "@/features/library/metadata";
 import { useTaxonomyCommands } from "@/features/library/taxonomy";
 
-import { captureEditingBase, isSameEditingBase } from "@/lib/api/editing";
+import { captureEditingBase, isNextEditingVersion, isSameEditingBase } from "@/lib/api/editing";
 
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -659,13 +659,14 @@ function ModelDetailPresentation({
   }
 
   // The drawer's Cover button saves immediately, outside Save changes. A cover
-  // written against the drawer's own base is this draft's change, so the draft
-  // moves past it; one written over a foreign edit leaves the base stale so
-  // Save changes still reports that edit.
+  // written against the drawer's own base, whose receipt is that one write, is
+  // this draft's change, so the draft moves past it. A cover written over a
+  // foreign edit, or a receipt read after another write committed, leaves the
+  // base stale so Save changes still reports that edit instead of overwriting it.
   async function publishCover(saved: ModelRead, base: EditingBase) {
     const lifetime = editLifetime.current;
     if (!(await setModel(saved))) return false;
-    if (lifetime === editLifetime.current)
+    if (lifetime === editLifetime.current && isNextEditingVersion(saved, base))
       setEditBase((current) =>
         isSameEditingBase(current, base) ? captureEditingBase(saved) : current,
       );

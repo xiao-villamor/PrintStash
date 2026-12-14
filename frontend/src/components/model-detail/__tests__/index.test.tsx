@@ -1142,6 +1142,36 @@ describe("ModelDetail", () => {
       expect(screen.queryByText(/This item changed elsewhere/)).not.toBeInTheDocument();
     });
 
+    it("still reports an edit that lands between the cover write and its receipt", async () => {
+      const user = userEvent.setup();
+      const headers: string[] = [];
+      renderDetail({
+        routes: {
+          "PUT /api/v1/models/1/cover": json(
+            aModel({ has_custom_cover: true, description: "Remote description", edit_version: 3 }),
+          ),
+          "PATCH /api/v1/models/1": (_url, init) => {
+            headers.push(new Headers(init?.headers).get("If-Match") ?? "missing");
+            return json({ detail: "edit_conflict" }, 412);
+          },
+        },
+      });
+      await openEdit(user);
+      await user.click(screen.getByRole("button", { name: "Edit cover" }));
+      await user.upload(
+        await screen.findByLabelText("Upload image"),
+        new File(["png"], "chosen.png", { type: "image/png" }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Model cover" })).not.toBeInTheDocument(),
+      );
+
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(await screen.findByText(/This item changed elsewhere/)).toBeVisible();
+      expect(headers).toEqual(['"model-1-eaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-v1"']);
+    });
+
     it("still reports an edit made elsewhere before the drawer's cover change", async () => {
       const user = userEvent.setup();
       const headers: string[] = [];
