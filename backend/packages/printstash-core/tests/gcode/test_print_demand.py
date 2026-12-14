@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from printstash_core.gcode.print_demand import read_print_demand
+from printstash_core.gcode.print_demand import positive_grams, read_print_demand
 
 FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures"
 SCALAR = b"; filament used [g] = 6.8\n"
@@ -131,3 +131,80 @@ class TestPlainGcodeDemand:
     )
     def test_refuses_incomplete_scan(self, tmp_path, source, options):
         assert _inspect(tmp_path, source, **options) is None
+
+
+class TestFirmwareCommands:
+    @pytest.mark.parametrize(
+        "command",
+        [b"M593 X T2 F40", b"M117 Printing", b"M118\tE1 done", b"M117", b"G10"],
+        ids=[
+            "input-shaping",
+            "display-message",
+            "host-message",
+            "blank-message",
+            "retract",
+        ],
+    )
+    def test_accepts_known_firmware_commands(self, tmp_path, command):
+        demand = _inspect(tmp_path, SCALAR + b"G28\n" + command + b"\n")
+
+        assert demand is not None
+
+    @pytest.mark.parametrize(
+        "command",
+        [b"M593 X Q2", b"M117Printing", b"G10 P1"],
+        ids=["shaping-parameter", "message-without-separator", "retract-with-tool"],
+    )
+    def test_refuses_malformed_firmware_commands(self, tmp_path, command):
+        assert _inspect(tmp_path, SCALAR + b"G28\n" + command + b"\n") is None
+
+
+class TestUsedSlot:
+    def test_reads_the_declared_slot_without_a_tool_change(self, tmp_path):
+        demand = _inspect(tmp_path, SCALAR + b"; filament: 3\nG28\n; filament: 3\n")
+
+        assert demand is not None
+        assert demand.tool_index == 2
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            SCALAR + b"; filament: 1\n; filament: 2\nG28\n",
+            SCALAR + b"; filament: 2\nT0\nG28\n",
+        ],
+        ids=["two-slots", "slot-disagrees-with-tool"],
+    )
+    def test_refuses_conflicting_slot_evidence(self, tmp_path, source):
+        assert _inspect(tmp_path, source) is None
+
+
+class TestScanLifecycle:
+    def test_checkpoints_while_scanning_a_large_source(self, tmp_path):
+        calls = []
+        source = SCALAR + b"G1 X1 E1\n" * 300_000
+
+        demand = _inspect(tmp_path, source, checkpoint=lambda: calls.append(1))
+
+        assert demand is not None
+        assert len(calls) == len(source) // (1024 * 1024)
+
+    def test_refuses_an_unreadable_source(self, tmp_path):
+        missing = tmp_path / "missing.gcode"
+
+        assert read_print_demand(missing, source_sha256="0" * 64) is None
+
+
+class TestPublishedGrams:
+    @pytest.mark.parametrize(
+        ("text", "grams"),
+        [
+            ("12.5", Decimal("12.5")),
+            ("0", None),
+            ("1" * 26, None),
+            ("１２", None),
+            ("1e3", None),
+        ],
+        ids=["exact", "zero", "too-long", "non-ascii", "exponent"],
+    )
+    def test_accepts_only_a_bounded_positive_decimal(self, text, grams):
+        assert positive_grams(text) == grams
