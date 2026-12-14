@@ -17,18 +17,15 @@ const ABI: u32 = 2;
 /// `PanicException` derives from `BaseException`, which the render path and
 /// its Job handling do not treat as an ordinary failure.
 fn detached<T: Send>(py: Python<'_>, work: impl FnOnce() -> T + Send) -> PyResult<T> {
-    guarded(|| py.detach(work))
-}
-
-fn guarded<T>(work: impl FnOnce() -> T) -> PyResult<T> {
-    catch_unwind(AssertUnwindSafe(work)).map_err(|panic| {
-        let message = panic
-            .downcast_ref::<&str>()
-            .map(|text| (*text).to_owned())
-            .or_else(|| panic.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "unknown panic".to_owned());
-        PyRuntimeError::new_err(format!("native kernel panicked: {message}"))
-    })
+    py.detach(|| catch_unwind(AssertUnwindSafe(work)))
+        .map_err(|panic| {
+            let message = panic
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_owned())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".to_owned());
+            PyRuntimeError::new_err(format!("native kernel panicked: {message}"))
+        })
 }
 
 fn invalid(error: cover_spans::InvalidInput) -> PyErr {
@@ -740,10 +737,10 @@ fn convert_project(
 
 mod canonical;
 mod cloud;
-mod cover;
 mod creases;
 mod matte;
 mod streaming;
+mod studio;
 
 mod proximity {
     use std::time::{Duration, Instant};
@@ -1100,6 +1097,8 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     module.add_class::<AsciiStlReader>()?;
     module.add_class::<streaming::StreamingDepth>()?;
+    module.add_class::<studio::StudioView>()?;
+    module.add_function(wrap_pyfunction!(studio::rotate_vertices, module)?)?;
     module.add_function(wrap_pyfunction!(streaming::rotate_points, module)?)?;
     module.add_function(wrap_pyfunction!(canonical::canonical_geometry, module)?)?;
     module.add("MAX_CREASE_DEGREE", crate::creases::MAX_DEGREE)?;
@@ -1113,7 +1112,6 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(volume_terms, module)?)?;
     module.add_class::<cloud::CloudIndex>()?;
     module.add_class::<proximity::SurfaceIndex>()?;
-    module.add_function(wrap_pyfunction!(cover::raster_cover, module)?)?;
     module.add_function(wrap_pyfunction!(cover_block_spans, module)?)?;
     module.add_function(wrap_pyfunction!(cover_depth_normals, module)?)?;
     module.add_function(wrap_pyfunction!(cover_depth_shade, module)?)?;

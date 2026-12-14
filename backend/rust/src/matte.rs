@@ -18,7 +18,7 @@ pub struct Hits {
     pub samples: Vec<[f64; 4]>,
 }
 
-fn front([a, b, c]: Triangle, handedness: f32) -> bool {
+pub(crate) fn front([a, b, c]: Triangle, handedness: f32) -> bool {
     let edge = |p: [f32; 3]| [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
     let ([x, y, z], [u, v, w]) = (edge(b), edge(c));
     let nz = x * v - y * u;

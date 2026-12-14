@@ -1359,6 +1359,46 @@ class TestRenderPreparedPixels:
         assert expected is not None
         assert actual == expected
 
+    def test_declined_camera_keeps_the_original_raster_callback(self, prepared_box):
+        requests = []
+        batches = []
+
+        class Declined:
+            def draw_studio(
+                self, geometry, rotation, handedness, w, h, margin, chunk, shade, base
+            ):
+                requests.append((geometry.face_count, w, h, chunk))
+                return None
+
+            def __call__(
+                self, img, zbuf, tri, vert_nrm, shade, base_color, width, height
+            ):
+                batches.append(len(tri))
+                return rasterizer._rasterise_triangles(
+                    img, zbuf, tri, vert_nrm, shade, base_color, width, height
+                )
+
+        expected = render_prepared_pixels(
+            prepared_box, "reference", 80, 60, face_chunk_size=5
+        )
+        actual = render_prepared_pixels(
+            prepared_box,
+            "fallback",
+            80,
+            60,
+            face_chunk_size=5,
+            rasterise_triangles=Declined(),
+        )
+        assert actual is not None and actual == expected
+        assert requests == [
+            (
+                prepared_box.face_count,
+                *rasterizer.PREVIEW_PROFILE.supersampled_size(80, 60, None)[:2],
+                5,
+            )
+        ]
+        assert batches and max(batches) <= 5
+
     def test_preserves_cached_geometry_across_views(self, prepared_box):
         original = (
             prepared_box.vertices.tobytes(),

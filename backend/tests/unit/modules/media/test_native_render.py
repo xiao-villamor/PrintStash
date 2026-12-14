@@ -23,7 +23,7 @@ from printstash_core.mesh.render_geometry import (
 )
 
 from app.core.config import _overlay
-from app.modules.media import mesh_render, native_render
+from app.modules.media import mesh_render, native_camera, native_render
 from app.modules.media.mesh_telemetry import NativeRenderState
 from tests.fixtures.native_extension import importable
 from tests.fixtures.native_extension import (
@@ -423,86 +423,98 @@ class TestNativeKernels:
         assert module is not None
 
         def no_intermediate(*_args):
-            pytest.fail("the fused shader exported an intermediate buffer")
+            pytest.fail("the camera exported an intermediate buffer")
 
         monkeypatch.setattr(module, "cover_spans", no_intermediate)
         monkeypatch.setattr(module, "cover_depth_shade", no_intermediate)
-        mesh = _torus()
+        # An identity transform does not depend on host matrix accumulation.
+        monkeypatch.setattr(native_camera, "_ordered_vertices", lambda _: True)
+        mesh = prepare_mesh_render(_torus())
+        assert mesh is not None
+        options = dict(
+            width=80, height=60, view_rotation=np.eye(3), face_chunk_size=137
+        )
+        expected = core.render_prepared_pixels(mesh, "reference", **options)
+        with mesh_render._cpu_kernels(studio=True) as renderer:
+            actual = core.render_prepared_pixels(
+                mesh, "camera", rasterise_triangles=renderer, **options
+            )
+        assert actual is not None and actual == expected
+        assert native_render.stats()["raster_native"] > 1
 
-        assert _cover(mesh) == _reference_cover(mesh)
-
-    def test_older_extension_keeps_the_block_renderer(self, monkeypatch):
+    @pytest.mark.parametrize("reason", ["missing", "incompatible"])
+    def test_unavailable_studio_camera_keeps_the_block_renderer(
+        self, monkeypatch, reason
+    ):
         module = native_render.kernels()
         assert module is not None
-        monkeypatch.delattr(module, "raster_cover")
+        if reason == "missing":
+            monkeypatch.delattr(module, "StudioView")
+        else:
+            monkeypatch.setattr(native_camera, "_ordered_vertices", lambda _: False)
         mesh = _torus()
-
         assert _cover(mesh) == _reference_cover(mesh)
+        assert native_render.stats()["raster_native"] > 0
 
-    def test_fused_cover_keeps_first_winners_at_equal_depth(self, monkeypatch):
+    def test_studio_camera_keeps_first_winners_at_equal_depth(self):
         module = native_render.kernels()
         assert module is not None
-        triangle = [[0, 0, 1], [6, 0, 1], [0, 6, 1]]
-        tied = [[0, 0, 1], [7, 0, 1], [0, 7, 1]]
-        tri = np.array([triangle, triangle, tied, [[1, 1, 1]] * 3], np.float32)
-        normals = np.repeat(
-            np.array([[0, 0, 1.0], [1, 0, 0], [0, 1, 0], [0, 0, 0]]), 3, axis=0
-        ).reshape(-1, 3, 3)
-        shade, base = native_render._default_shader()
-        args = (tri, normals, shade, base, 8, 8)
-        pixels = np.full((8, 8, 3), 7, np.uint8)
-        depth = np.full((8, 8), np.inf)
-        depth[0, 0] = 0.0
-        reference, expected = pixels.copy(), depth.copy()
-
-        drawn = native_render.rasterise(pixels, depth, *args)
-        monkeypatch.delattr(module, "raster_cover")
-        assert drawn == native_render.rasterise(reference, expected, *args)
-        assert pixels.tobytes() == reference.tobytes()
-        assert depth.tobytes() == expected.tobytes()
+        points = np.array([[-2, 2, 1], [2, 2, 1], [-2, -2, 1], [3, 2, 1]], np.float32)
+        params = native_render._shader_key(*native_render._default_shader())
+        camera = module.StudioView(points, np.eye(3).tolist(), 1, 8, 8, params)
+        assert tuple(camera.bounds()) == (-2.0, 3.0, -2.0, 2.0)
+        first = np.array([[0, 1, 2]], np.int64)
+        up = np.array([[[0.0, 0.0, 1.0]] * 3], np.float32)
+        count, charged, batches = camera.draw(first, up, (0, 0), 1.0)
+        assert count == batches == 1 and charged > 0
+        frame, painted = camera.finish()
+        assert painted
+        before = np.frombuffer(frame, np.uint8).reshape(8, 8, 4)
+        tied = np.array([[0, 1, 2], [0, 1, 2], [0, 3, 2]], np.int64)
+        other = np.array([[[1.0, 0.0, 0.0]] * 3] * 3, np.float32)
+        count, _, _ = camera.draw(tied, other, (0, 0), 1.0)
+        assert count == 3
+        final = np.frombuffer(camera.finish()[0], np.uint8).reshape(8, 8, 4)
+        mask = before[..., 3] != 0
+        assert np.array_equal(before[mask], final[mask])
 
     @pytest.mark.parametrize(
-        "reason", ["strided", "length", "shape", "readonly", "overlap"]
+        "reason",
+        ["strided", "length", "shape", "index", "negative", "oversize", "scale"],
     )
-    def test_fused_cover_rejects_bad_buffers_before_drawing(self, reason):
+    def test_studio_camera_rejects_bad_batches_before_painting(self, reason):
         module = native_render.kernels()
         assert module is not None
-        tri = np.ones((2, 3, 3), np.float32)
-        normals = np.ones((2, 3, 3), np.float64)
-        frame = np.zeros((8, 8, 3), np.uint8)
-        depth = np.full((8, 8), np.inf)
-        if reason == "strided":
-            tri = tri[::-1]
-        elif reason == "length":
-            normals = normals[:1]
-        elif reason == "shape":
-            frame = frame.reshape(3, 8, 8)
-        elif reason == "readonly":
-            frame.setflags(write=False)
-        elif reason == "overlap":
-            frame = depth.view(np.uint8).ravel()[:192].reshape(8, 8, 3)
-        original = frame.tobytes(), depth.tobytes()
+        points = np.array([[-2, 2, 1], [2, 2, 1], [-2, -2, 1]], np.float32)
         params = native_render._shader_key(*native_render._default_shader())
-
-        with pytest.raises(ValueError, match="invalid_cover_batch"):
-            module.raster_cover(tri, normals, depth, frame, params)
-        assert (frame.tobytes(), depth.tobytes()) == original
+        camera = module.StudioView(points, np.eye(3).tolist(), 1, 8, 8, params)
+        n = 64_001 if reason == "oversize" else 2
+        faces = np.tile(np.array([[0, 1, 2]], np.int64), (n, 1))
+        normals = np.ones((n, 3, 3), np.float32)
+        if reason == "index":
+            faces[1, 2] = 3
+        if reason == "negative":
+            faces[1, 2] = -1
+        if reason == "length":
+            normals = normals[:1]
+        if reason == "shape":
+            normals = normals.reshape(n, 9)
+        if reason == "strided":
+            faces = faces[::-1]
+        with pytest.raises(ValueError, match="invalid_studio_view"):
+            camera.draw(faces, normals, (0, 0), 0.0 if reason == "scale" else 1.0)
+        frame, painted = camera.finish()
+        assert not painted and not any(frame)
 
     @pytest.mark.parametrize("extreme", [np.nan, np.inf, np.finfo(np.float32).max])
-    def test_fused_cover_declines_extreme_projections_before_writing(self, extreme):
+    def test_studio_camera_declines_extreme_positions(self, extreme):
         module = native_render.kernels()
         assert module is not None
-        triangle = [[0, 0, 1], [6, 0, 1], [0, 6, 1]]
-        tri = np.array([triangle, triangle], np.float32)
-        tri[1, 0, 0] = extreme
-        normals = np.ones_like(tri, dtype=np.float64)
-        frame = np.zeros((8, 8, 3), np.uint8)
-        depth = np.full((8, 8), np.inf)
+        points = np.eye(3, dtype=np.float32)
+        points[1, 0] = extreme
         params = native_render._shader_key(*native_render._default_shader())
-
-        assert module.raster_cover(tri, normals, depth, frame, params) is None
-        assert np.isinf(depth).all()
-        assert not frame.any()
+        with pytest.raises(ValueError, match="invalid_studio_view"):
+            module.StudioView(points, np.eye(3).tolist(), 1, 8, 8, params)
 
     def test_verifies_each_shader_once_per_process(self) -> None:
         mesh = _torus()

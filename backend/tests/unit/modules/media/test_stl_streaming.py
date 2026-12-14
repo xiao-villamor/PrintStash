@@ -19,6 +19,7 @@ from app.modules.media import (
     mesh_loading,
     mesh_policy,
     mesh_render,
+    native_camera,
     native_process,
     native_render,
     stl_streaming,
@@ -219,6 +220,7 @@ class TestWorkerMemoryBudget:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(
+            native_camera,
             native_process,
             native_render,
             "native_memory_budget_bytes",
@@ -536,7 +538,7 @@ class TestStreamingDepth:
         center = np.array([1e12, 0.25, -1e12])
         points = center + rng.normal(size=(29, 3, 3))
         points[0] = center
-        actual = native_render.rotate_points(points, center, rotation)
+        actual = native_camera.rotate_points(points, center, rotation)
         assert actual.tobytes() == ((points - center) @ rotation.T).tobytes()
         assert not np.shares_memory(actual, points)
 
@@ -559,9 +561,9 @@ class TestStreamingDepth:
         center = np.zeros(3)
         rotation = np.eye(3)
         points = np.ones((8, 3))
-        assert native_render.streaming_depth(8, 8, center, rotation) is None
+        assert native_camera.streaming_depth(8, 8, center, rotation) is None
         assert np.array_equal(
-            native_render.rotate_points(points, center, rotation), points
+            native_camera.rotate_points(points, center, rotation), points
         )
 
     @pytest.mark.parametrize("batch", [3, 16, 31, 32, 125_000])
@@ -636,7 +638,7 @@ class TestStreamingDepth:
 
         # These planar fixtures have an axis-aligned camera. Exercise the
         # handoff even if this host declined the general matrix self-check.
-        monkeypatch.setattr(native_render, "_ordered_rotation", lambda _: True)
+        monkeypatch.setattr(native_camera, "_ordered_rotation", lambda _: True)
         # Leave one candidate after the first native chunk. Only the second
         # draw needs the centered partial tile and must see the earlier depth.
         limited = replace(limits, max_candidates=second[0] + 1)
@@ -656,7 +658,7 @@ class TestStreamingDepth:
         first = worker._read_pass(path, limits, lambda _: None)
         output = tmp_path / "render.png"
         with monkeypatch.context() as native:
-            native.setattr(native_render, "_ordered_rotation", lambda _: True)
+            native.setattr(native_camera, "_ordered_rotation", lambda _: True)
             native.setattr(
                 mesh_render,
                 "_rasterise_triangles",

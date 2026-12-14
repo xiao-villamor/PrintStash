@@ -24,6 +24,7 @@ pub mod mesh_window;
 pub mod proximity;
 pub mod rotation;
 pub mod streaming_depth;
+pub mod studio;
 pub mod topology;
 pub mod weld;
 

@@ -141,6 +141,51 @@ class Rasteriser(Protocol):
     ) -> int | None: ...
 
 
+@dataclass(frozen=True, eq=False)
+class CameraFrame:
+    """A completed camera raster before the floor grid and postprocessing."""
+
+    rgba: UInt8Array
+    painted: bool
+    middle: tuple[float, float]
+    scale: float
+
+
+@runtime_checkable
+class StudioRasteriser(Rasteriser, Protocol):
+    """Optional CPU camera owning its frame and consuming bounded face chunks."""
+
+    def draw_studio(
+        self,
+        geometry: PreparedRender,
+        rotation: FloatArray,
+        handedness: float,
+        width: int,
+        height: int,
+        margin: float,
+        chunk: int,
+        shade: Shade,
+        base_color: FloatArray,
+    ) -> CameraFrame | None:
+        """Return a complete frame or defer without publishing partial pixels."""
+        ...
+
+
+def camera_framing(
+    bounds: tuple[float, float, float, float],
+    width: int,
+    height: int,
+    margin: float,
+) -> tuple[tuple[float, float], float]:
+    """Apply the same orthographic center and safe margin to either camera."""
+    x_min, x_max, y_min, y_max = bounds
+    scale = min(
+        width * (1 - 2 * margin) / max(x_max - x_min, 1e-6),
+        height * (1 - 2 * margin) / max(y_max - y_min, 1e-6),
+    )
+    return ((x_min + x_max) * 0.5, (y_min + y_max) * 0.5), scale
+
+
 @runtime_checkable
 class DeferredRasteriser(Rasteriser, Protocol):
     """Publish a private frame once, after all chunks and silhouette recovery.
@@ -542,6 +587,56 @@ def render_prepared_pixels(
         ):
             raise ValueError("invalid orthographic view rotation")
         view_handedness = float(np.linalg.det(rotation))
+        chunk = max(int(face_chunk_size), 1)
+        rasterise = rasterise_triangles or _rasterise_triangles
+
+        # Shade interpolated normals with an albedo and lights in view-space.
+        appearance = preview_appearance()
+        look = STUDIO_LOOKS[appearance.look]
+        lighting = (
+            look.lighting if studio else MATTE_LIGHTING if matte else REFERENCE_LIGHTING
+        )
+        albedo = look.albedo if studio else REFERENCE_THUMBNAIL_PROFILE.material_albedo
+        shade = make_preview_shade(albedo, lighting)
+
+        base_color = np.array([255, 255, 255], dtype=np.float32)
+
+        def finish(frame: CameraFrame) -> RenderedPixels:
+            if studio and appearance.floor_grid and frame.painted:
+                paint_floor_grid(
+                    frame.rgba,
+                    rotation,
+                    *coordinate_bounds(verts),
+                    frame.middle,
+                    frame.scale,
+                    samples=factor,
+                )
+            frame.rgba.flags.writeable = False
+            return postprocess_rgba(
+                frame.rgba,
+                width,
+                height,
+                profile=profile,
+                supersample=supersample,
+            )
+
+        if isinstance(geometry, PreparedRender) and isinstance(
+            rasterise, StudioRasteriser
+        ):
+            frame = rasterise.draw_studio(
+                geometry,
+                rotation,
+                view_handedness,
+                ss_width,
+                ss_height,
+                profile.margin_fraction,
+                chunk,
+                shade,
+                base_color,
+            )
+            if frame is not None:
+                return finish(frame)
+
         # Keep the matmul in float32 (rotation is built in float64 for accuracy)
         # so `view` and everything derived from it stays half-width.
         view = verts @ rotation.T.astype(np.float32)  # (N, 3) camera at -Z → +Z
@@ -552,15 +647,14 @@ def render_prepared_pixels(
         xs, ys = view[:, 0], view[:, 1]
         x_min, x_max = float(xs.min()), float(xs.max())
         y_min, y_max = float(ys.min()), float(ys.max())
-        extent_x = max(x_max - x_min, 1e-6)
-        extent_y = max(y_max - y_min, 1e-6)
-        margin = profile.margin_fraction
-        scale = min(
-            (ss_width * (1 - 2 * margin)) / extent_x,
-            (ss_height * (1 - 2 * margin)) / extent_y,
+        middle, scale = camera_framing(
+            (x_min, x_max, y_min, y_max),
+            ss_width,
+            ss_height,
+            profile.margin_fraction,
         )
-        px = (xs - (x_min + x_max) * 0.5) * scale + ss_width * 0.5
-        py = ss_height * 0.5 - (ys - (y_min + y_max) * 0.5) * scale  # flip Y
+        px = (xs - middle[0]) * scale + ss_width * 0.5
+        py = ss_height * 0.5 - (ys - middle[1]) * scale
         pz = view[:, 2]
         screen = np.stack([px, py, pz], axis=1)  # (N, 3)
 
@@ -568,28 +662,14 @@ def render_prepared_pixels(
         # 4. Reuse crease-aware object-space corner normals across cameras.
         # ------------------------------------------------------------------
         rot_T = rotation.T
-        chunk = max(int(face_chunk_size), 1)
-        rasterise = rasterise_triangles or _rasterise_triangles
-
-        # 5. Shade interpolated normals with an albedo and lights in view-space.
-        appearance = preview_appearance()
-        look = STUDIO_LOOKS[appearance.look]
-        lighting = (
-            look.lighting if studio else MATTE_LIGHTING if matte else REFERENCE_LIGHTING
-        )
-        albedo = look.albedo if studio else REFERENCE_THUMBNAIL_PROFILE.material_albedo
-        shade = make_preview_shade(albedo, lighting)
-
         # ------------------------------------------------------------------
-        # 6. Rasterise (z-buffered — no painter's sort needed), one face chunk at
+        # 5. Rasterise (z-buffered — no painter's sort needed), one face chunk at
         #    a time into the shared image/z-buffer. The z-buffer makes chunk order
         #    irrelevant, so the result is identical to a single-pass render.
         # ------------------------------------------------------------------
         # The shader applies the albedo before adding the rim and specular terms,
         # so the rasteriser multiply is pure white — it just scales the absolute
         # [0, 1] colour up to 8-bit.
-        base_color = np.array([255, 255, 255], dtype=np.float32)
-
         # Transparent background — floats cleanly on any card colour.
         img = np.zeros((ss_height, ss_width, 3), dtype=np.uint8)
         zbuf = np.full((ss_height, ss_width), np.inf, dtype=np.float64)
@@ -695,27 +775,7 @@ def render_prepared_pixels(
         del view, xs, ys, px, py, pz, screen
         rgba, painted = _pack_rgba(img, zbuf)
         del img, zbuf
-        if studio and appearance.floor_grid and painted:
-            paint_floor_grid(
-                rgba,
-                rotation,
-                *coordinate_bounds(verts),
-                ((x_min + x_max) * 0.5, (y_min + y_max) * 0.5),
-                scale,
-                samples=factor,
-            )
-
-        # ------------------------------------------------------------------
-        # 7. Post-process: Lanczos downsample (anti-aliasing) + subtle vignette.
-        # ------------------------------------------------------------------
-        rgba.flags.writeable = False
-        return postprocess_rgba(
-            rgba,
-            width,
-            height,
-            profile=profile,
-            supersample=supersample,
-        )
+        return finish(CameraFrame(rgba, painted, middle, scale))
 
     except Exception:
         if logger is not None:

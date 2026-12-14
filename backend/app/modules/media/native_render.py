@@ -66,7 +66,7 @@ _REQUIRED = (
 )
 # The rasteriser's frame is bounded by the largest studio raster (640 × 480 at
 # 2x, or 1280 × 960 at 1x); anything larger keeps the reference.
-_MAX_WIDTH, _MAX_HEIGHT = 1280, 960
+MAX_WIDTH, MAX_HEIGHT = 1280, 960
 # A template waits this long for its shader verification subprocess.
 _VERIFY_SECONDS = 60
 # Normals compared by the shader self-check, and how many per comparison.
@@ -613,57 +613,9 @@ def _self_check(
 # ---------------------------------------------------------------------------
 
 
-@cache
-def _ordered_rotation(module: ModuleType) -> bool:
-    """Check both the corner matrix and batched products on this CPU."""
-    import numpy as np
-
-    if not hasattr(module, "rotate_points"):
-        return False
-    rng = np.random.default_rng(20261214)
-    rotation = rng.normal(size=(3, 3))
-    center = np.array([3.5, -1.25, 0.125])
-    for shape in ((8, 3), (37, 3, 3)):
-        points = rng.normal(size=shape)
-        points[0] = center
-        result = module.rotate_points(
-            points.reshape(-1, 3), center.tolist(), rotation.tolist()
-        )
-        if result != ((points - center) @ rotation.T).tobytes():
-            return False
-    return True
-
-
-def rotate_points(points: Any, center: Any, rotation: Any) -> Any:
-    """Rotate a camera frame or a bounded sample with the checked order."""
-    import numpy as np
-
-    module = kernels()
-    if (
-        module is None
-        or not _ordered_rotation(module)
-        or points.dtype != np.float64
-        or not points.flags.c_contiguous
-        or not 1 <= points.size // 3 <= 192_000
-    ):
-        return (points - center) @ rotation.T
-    result = module.rotate_points(
-        points.reshape(-1, 3), center.tolist(), rotation.tolist()
-    )
-    return np.frombuffer(result, dtype=np.float64).reshape(points.shape)
-
-
-def streaming_depth(width: int, height: int, center: Any, rotation: Any) -> Any:
-    """One bounded depth buffer and camera across all chunks of a streamed STL."""
-    if not (1 <= width <= _MAX_WIDTH and 1 <= height <= _MAX_HEIGHT):
-        return None
-    module = kernels()
-    create = getattr(module, "StreamingDepth", None)
-    if create is None or module is None or not _ordered_rotation(module):
-        return None
-    return create(
-        width, height, core._CHUNK_PIXEL_BUDGET, center.tolist(), rotation.tolist()
-    )
+def record_studio(chunks: int, batches: int) -> None:
+    _stats.raster_native += chunks
+    _stats.shade_native_blocks += batches
 
 
 def rasterise(
@@ -690,8 +642,8 @@ def rasterise(
         or normals.dtype != np.float64
         or not zbuf.flags.c_contiguous
         or not img.flags.c_contiguous
-        or not 1 <= width <= _MAX_WIDTH
-        or not 1 <= height <= _MAX_HEIGHT
+        or not 1 <= width <= MAX_WIDTH
+        or not 1 <= height <= MAX_HEIGHT
     ):
         _stats.raster_reference += 1
         return core._rasterise_triangles(
@@ -700,24 +652,6 @@ def rasterise(
     _stats.raster_native += 1
     if len(tri) == 0:
         return 0
-    params = _shader_params(shade, base_color)
-    # Only the verified per-pixel shader may skip overwritten fragments.
-    # Older modules and arbitrary callbacks retain the ordered block path.
-    draw = getattr(module, "raster_cover", None)
-    if (
-        params is not None
-        and draw is not None
-        and len(tri) <= 64_000
-        and img.shape == (height, width, 3)
-        and zbuf.shape == (height, width)
-        and tri.flags.c_contiguous
-        and normals.flags.c_contiguous
-    ):
-        result = draw(tri, normals, zbuf, img, params)
-        if result is not None:
-            candidates, batches = result
-            _stats.shade_native_blocks += batches
-            return candidates
     if len(tri) > 1:
         first = core._first_triangle_indices(tri)
         if first is not None:
@@ -743,6 +677,7 @@ def rasterise(
     row_ends = np.cumsum(bounds[:, 3] - bounds[:, 2] + 1, dtype=np.int64)
     flat_img, flat_z = img.reshape(-1, 3), zbuf.reshape(-1)
     slots = np.full(flat_z.size, -1, dtype=np.int32)
+    params = _shader_params(shade, base_color)
     count = 0
     first_face = 0
     while first_face < len(tri):
