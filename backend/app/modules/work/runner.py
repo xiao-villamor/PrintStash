@@ -35,6 +35,7 @@ from app.db.session import get_session_factory
 
 from . import catalog as catalog_module
 from .contracts import (
+    BoundedBacklogSource,
     InteractiveBacklogSource,
     JobOutcome,
     PrioritizedWorkSource,
@@ -263,6 +264,22 @@ class ExecutionContext:
                 # A yielding source can still be waiting for an addition.
                 # Paced work looks again on its own until that final release.
                 sources.difference_update(held)
+                if (
+                    sources == {definition.name}
+                    and outcome is JobOutcome.COMPLETED
+                    and self.priority is WorkPriority.INTERACTIVE
+                    and definition.batch_interactive_discovery
+                    and session.get_bind().dialect.name == "sqlite"
+                    and isinstance(definition.source, BoundedBacklogSource)
+                    and not jobs.any_active(
+                        session, (definition.name,), besides=self.job_id
+                    )
+                    and definition.source.backlog_empty(session, now=now)
+                ):
+                    # The SQLite writer excludes concurrent changes until this
+                    # settlement commits. Nothing needs repair or discovery.
+                    # A later arrival still brings its own transactional nudge.
+                    return
             for source in sorted(sources):
                 if stamp(session, source, now=now):
                     passes.append(source)

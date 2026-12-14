@@ -310,6 +310,13 @@ class PrioritizedWorkSource(WorkSource, Protocol):
     ) -> Sequence[WorkItem]: ...
 
 
+@runtime_checkable
+class BoundedBacklogSource(PrioritizedWorkSource, Protocol):
+    """Can prove there are no gaps of either priority in one bounded read."""
+
+    def backlog_empty(self, session: Session, *, now: datetime) -> bool: ...
+
+
 FailureHook = Callable[["Session", str, str], None]
 CancelHook = Callable[["Session", str], None]
 RetryHook = Callable[["Session", str], bool]

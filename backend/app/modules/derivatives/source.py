@@ -251,6 +251,30 @@ class DerivativeSource:
             active_job_predicate(),
         )
 
+    def backlog_empty(self, session: Session, *, now: datetime) -> bool:
+        """A conservative settlement check, never a scan under a writer.
+
+        Only inspect gaps if the entire inventory fits one discovery batch.
+        Check every recipe, including old backfill and deferred fingerprints.
+        Outside this bound the ordinary rotating discovery pass must run.
+        """
+        limit = min(WINDOW, settings.jobs_reconcile_batch)
+        if session.exec(select(File.id).offset(limit).limit(1)).first() is not None:
+            return False
+        # An empty *current* scan cannot prove the normal pass has
+        # nothing to schedule. Keep the wakeup for deferred analysis and
+        # for individual derivatives whose backoff has not yet elapsed.
+        if self.next_due(session, now=now) is not None:
+            return False
+        return (
+            session.exec(
+                select(File.id)
+                .where(pending_predicate(self.group, session, now=now))
+                .limit(1)
+            ).first()
+            is None
+        )
+
     def owes_interactive(self, session: Session, *, now: datetime) -> bool:
         """Whether a recent Artifact still owes outputs and has no active Job.
 

@@ -1933,6 +1933,55 @@ class TestInteractiveRelease:
         _context(addition).finish(JobOutcome.COMPLETED)
         assert WAITING in _nudged(additions_engine)
 
+    @pytest.mark.parametrize(
+        ("case", "should_refill"),
+        [
+            ("empty", False),
+            ("gap", True),
+            ("other_job", True),
+            ("failed", True),
+            ("no_addition", True),
+            ("backfill", True),
+            ("unbatched", True),
+        ],
+    )
+    def test_skips_only_a_proven_empty_refill(
+        self, additions_engine, db_session, make_job, case, should_refill
+    ):
+        from .conftest import ADDING, EAGER, WAITING
+
+        class Batched(_PrioritizedNothingPending):
+            def backlog_empty(self, session, *, now):
+                assert case in {"empty", "gap"}
+                return case == "empty"
+
+        definitions = additions_engine.catalog.definitions
+        definitions[EAGER] = replace(
+            definitions[EAGER],
+            source=Batched(),
+            completion_nudges=(WAITING,),
+            batch_interactive_discovery=case != "unbatched",
+        )
+        if case != "no_addition":
+            make_job(kind=ADDING, state=JobState.RUNNING, attempts=1)
+        if case == "other_job":
+            make_job(kind=EAGER, subject="unsubmitted")
+        job = make_job(
+            kind=EAGER,
+            state=JobState.RUNNING,
+            attempts=1,
+            priority=WorkPriority.BACKFILL
+            if case == "backfill"
+            else WorkPriority.INTERACTIVE,
+        )
+        if case == "failed":
+            _context(job).finish(JobOutcome.FAILED, error="subject_failed")
+        else:
+            _context(job).finish(JobOutcome.COMPLETED)
+        assert (EAGER in _nudged(additions_engine)) is should_refill
+        assert (EAGER in _stamped(db_session)) is should_refill
+        assert (WAITING in _nudged(additions_engine)) is (case == "no_addition")
+
     def test_claim_nudges_only_after_the_last_waiting_job_starts(
         self, yielding_engine, make_job, monkeypatch
     ) -> None:

@@ -54,6 +54,63 @@ def mesh(make_model, make_file):
     return build
 
 
+class TestBacklogEmpty:
+    def test_proves_no_gaps_without_moving_the_scan_cursor(
+        self, db_session, mesh, make_derivative
+    ):
+        assert MESH.backlog_empty(db_session, now=utcnow())
+        artifact = mesh()
+        assert not MESH.backlog_empty(db_session, now=utcnow())
+        make_derivative(artifact, DerivativeKind.METADATA)
+        assert not MESH.backlog_empty(db_session, now=utcnow())
+        make_derivative(artifact, DerivativeKind.THUMBNAIL)
+        assert MESH.backlog_empty(db_session, now=utcnow())
+        assert db_session.get(ReconcileCursor, JobKind.DERIVATIVES_MESH) is None
+
+    def test_protects_the_oldest_backfill_even_without_interactive_work(
+        self, db_session, mesh
+    ):
+        mesh(uploaded_at=utcnow() - timedelta(days=30))
+        assert not MESH.owes_interactive(db_session, now=utcnow())
+        assert not MESH.backlog_empty(db_session, now=utcnow())
+
+    @pytest.mark.parametrize("reason", ["continuation", "retry"])
+    def test_a_future_deadline_still_needs_a_discovery_pass(
+        self, db_session, mesh, make_derivative, make_mesh_continuation, reason
+    ):
+        now = utcnow()
+        due = now + timedelta(minutes=3)
+        file = mesh()
+        make_derivative(file, DerivativeKind.METADATA)
+        if reason == "continuation":
+            make_derivative(file, DerivativeKind.THUMBNAIL)
+            make_mesh_continuation(file, available_at=due)
+        else:
+            make_derivative(
+                file,
+                DerivativeKind.THUMBNAIL,
+                state=DerivativeState.FAILED,
+                next_attempt_at=due,
+            )
+        assert not MESH.backlog_empty(db_session, now=now)
+        assert MESH.next_due(db_session, now=now) == due
+
+    def test_defers_a_larger_library_to_normal_discovery(
+        self, db_session, mesh, make_derivative, monkeypatch
+    ):
+        monkeypatch.setitem(_overlay, "jobs_reconcile_batch", 1)
+        for _ in range(2):
+            artifact = mesh()
+            make_derivative(artifact, DerivativeKind.METADATA)
+            make_derivative(artifact, DerivativeKind.THUMBNAIL)
+
+        def unexpected(*args, **kwargs):
+            raise AssertionError("bounded proof must not scan the full library")
+
+        monkeypatch.setattr(source_module, "pending_predicate", unexpected)
+        assert not MESH.backlog_empty(db_session, now=utcnow())
+
+
 class TestOwesInteractive:
     """A read-only answer for definitions that yield to mesh work."""
 
