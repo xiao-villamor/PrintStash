@@ -1,5 +1,5 @@
 /* global self, caches */
-const CACHE = "printstash-shell-v9";
+const CACHE = "printstash-shell-v10";
 const BOOTSTRAP = ["/theme-bootstrap.js", "/locale-shell.js"];
 const PUBLIC_FILES = [
   "/logo.svg",
@@ -9,6 +9,10 @@ const PUBLIC_FILES = [
 ];
 // Every localized manifest emitted by localization-assets.ts uses this root path.
 const LOCALIZED_MANIFEST = /^\/manifest\.[a-zA-Z0-9-]+\.webmanifest$/;
+// The API serves these documents itself (nginx.conf and vite.config.ts route the
+// same paths). They are never app routes, and their pages must not replace "/".
+const SERVER_DOCUMENT =
+  /^\/(?:mcp(?:\/consent\/[A-Za-z0-9_-]+)?|\.well-known\/oauth-(?:protected-resource\/mcp|authorization-server)|authorize|register|token|revoke)$/;
 const SHELL = [
   "/",
   "/offline.html",
@@ -72,7 +76,8 @@ self.addEventListener("fetch", (event) => {
     request.method !== "GET" ||
     request.headers.has("Authorization") ||
     url.origin !== self.location.origin ||
-    url.pathname.startsWith("/api/")
+    url.pathname.startsWith("/api/") ||
+    SERVER_DOCUMENT.test(url.pathname)
   )
     return;
 
@@ -95,13 +100,22 @@ self.addEventListener("fetch", (event) => {
     network.then((response) => remember(key, response, immutable)).catch(() => undefined),
   );
 
-  if (navigation || immutable || BOOTSTRAP.includes(url.pathname)) {
-    const fallback = async () =>
-      (await cached(key)) || (navigation ? await cached("/offline.html") : undefined);
+  if (navigation) {
+    // Any server answer is the document: a redirect arrives as an opaque
+    // redirect (status 0), and an error page is what the server meant to show.
+    // Only an unreachable network falls back to the shell.
+    event.respondWith(
+      network.catch(
+        async () => (await cached(key)) || (await cached("/offline.html")) || Response.error(),
+      ),
+    );
+    return;
+  }
+  if (immutable || BOOTSTRAP.includes(url.pathname)) {
     event.respondWith(
       network.then(
-        async (response) => (response.ok ? response : (await fallback()) || response),
-        async () => (await fallback()) || Response.error(),
+        async (response) => (response.ok ? response : (await cached(key)) || response),
+        async () => (await cached(key)) || Response.error(),
       ),
     );
     return;
