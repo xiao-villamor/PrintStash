@@ -32,9 +32,7 @@ class TestCoordinateBounds:
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
     @pytest.mark.parametrize("nonfinite", [False, True])
-    def test_tied_zeros_and_nonfinite_coordinates_match_the_original_order(
-        self, dtype, nonfinite
-    ):
+    def test_extrema_match_the_original_reduction_bit_for_bit(self, dtype, nonfinite):
         # A partial reduction block can end in a tie after a different sign.
         for size in (511, 512, 8192, 8_193, 19_997, 64_001):
             rng = np.random.default_rng(0)

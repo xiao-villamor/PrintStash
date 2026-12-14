@@ -168,31 +168,55 @@ mod tests {
         }
     }
 
+    const INTERLEAVED: [[i64; 3]; 8] = [
+        [4, 6, 5],
+        [0, 2, 1],
+        [4, 5, 7],
+        [0, 1, 3],
+        [4, 7, 6],
+        [0, 3, 2],
+        [5, 6, 7],
+        [1, 2, 3],
+    ];
+
     #[test]
-    fn joins_faces_in_input_order_and_preserves_winding_verdicts() {
-        use super::super::Topology::*;
-        let faces = [
-            [4, 6, 5],
-            [0, 2, 1],
-            [4, 5, 7],
-            [0, 1, 3],
-            [4, 7, 6],
-            [0, 3, 2],
-            [5, 6, 7],
-            [1, 2, 3],
-        ];
+    fn component_origins_follow_face_order() {
         let mut roots = [0; 8];
-        assert_eq!(components(&faces, 8, &mut roots), Ok(Closed));
-        assert_eq!(roots, [0, 1, 0, 1, 0, 1, 0, 1]);
-        let mut flipped = faces;
-        flipped[1].reverse();
-        assert_eq!(components(&flipped, 8, &mut roots), Ok(InconsistentWinding));
         assert_eq!(
-            components(&flipped[..7], 8, &mut roots[..7]),
-            Ok(NotWatertight)
+            components(&INTERLEAVED, 8, &mut roots),
+            Ok(super::super::Topology::Closed)
         );
-        assert!(components(&faces, 7, &mut roots).is_err());
-        assert!(components(&faces, 8, &mut roots[..7]).is_err());
+        assert_eq!(roots, [0, 1, 0, 1, 0, 1, 0, 1]);
+    }
+
+    #[test]
+    fn a_reversed_face_invalidates_the_component_winding() {
+        let mut faces = INTERLEAVED;
+        faces[1].reverse();
+        assert_eq!(
+            components(&faces, 8, &mut [0; 8]),
+            Ok(super::super::Topology::InconsistentWinding)
+        );
+    }
+
+    #[test]
+    fn an_open_surface_takes_precedence_over_a_winding_conflict() {
+        let mut faces = INTERLEAVED;
+        faces[1].reverse();
+        assert_eq!(
+            components(&faces[..7], 8, &mut [0; 7]),
+            Ok(super::super::Topology::NotWatertight)
+        );
+    }
+
+    #[test]
+    fn component_scan_rejects_an_out_of_range_vertex() {
+        assert!(components(&INTERLEAVED, 7, &mut [0; 8]).is_err());
+    }
+
+    #[test]
+    fn component_scan_requires_one_slot_per_face() {
+        assert!(components(&INTERLEAVED, 8, &mut [0; 7]).is_err());
     }
 
     #[test]

@@ -30,18 +30,17 @@ def _history(engine):
 
 def _check_indexes(engine, *, upgraded):
     for table in ("owned_storage_objects", "storage_delete_intents"):
-        indexes = {
-            entry["name"]: entry["column_names"]
-            for entry in inspect(engine).get_indexes(table)
-        }
-        assert indexes[f"ix_{table}_backend"] == ["backend"]
+        indexes = {entry["name"]: entry for entry in inspect(engine).get_indexes(table)}
+        assert indexes[f"ix_{table}_backend"]["column_names"] == ["backend"]
         digest = f"ix_{table}_sha256"
         locator = f"ix_{table}_key"
         if upgraded:
-            assert indexes[locator] == ["key"]
+            assert indexes[locator]["column_names"] == ["key"]
+            if engine.dialect.name == "postgresql":
+                assert indexes[locator]["dialect_options"]["postgresql_using"] == "hash"
             assert digest not in indexes
         else:
-            assert indexes[digest] == ["sha256"]
+            assert indexes[digest]["column_names"] == ["sha256"]
             assert locator not in indexes
         if table == "owned_storage_objects":
             assert "uq_owned_storage_active_legacy_locator" in indexes
