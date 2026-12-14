@@ -1,5 +1,4 @@
-import { Disclosure } from "../../disclosure";
-import { useState, useSyncExternalStore } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth-context";
@@ -26,7 +25,7 @@ export function EnergyAlerts({ printerId }: { printerId: number }) {
 
 function ScopedAlerts({ printerId, scope }: { printerId: number; scope: string }) {
   const locale = useUiLocale();
-  const [open, setOpen] = useState(false);
+  const headingId = useId();
   const [edit, setEdit] = useState<AlertRule | null>(null);
   const [saved, setSaved] = useState(false);
   const client = useQueryClient();
@@ -34,7 +33,6 @@ function ScopedAlerts({ printerId, scope }: { printerId: number; scope: string }
   const query = useQuery({
     queryKey,
     queryFn: ({ signal }) => readEnergyAlerts(printerId, signal),
-    enabled: open,
     retry: false,
     gcTime: 0,
     refetchInterval: ({ state }) => (state.error && isDenied(state.error) ? false : 60_000),
@@ -68,12 +66,10 @@ function ScopedAlerts({ printerId, scope }: { printerId: number; scope: string }
   const dates = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
 
   return (
-    <Disclosure
-      className="rounded-lg border border-border px-3 py-2"
-      onOpenChange={setOpen}
-      triggerClassName="cursor-action text-sm font-medium"
-      label={t("title")}
-    >
+    <section aria-labelledby={headingId} className="rounded-lg border border-border p-3">
+      <h3 id={headingId} className="text-sm font-medium">
+        {t("title")}
+      </h3>
       <div className="mt-2 space-y-3">
         {(denied || query.isError) && (
           <div className="flex flex-wrap items-center gap-2">
@@ -173,6 +169,6 @@ function ScopedAlerts({ printerId, scope }: { printerId: number; scope: string }
           </>
         )}
       </div>
-    </Disclosure>
+    </section>
   );
 }

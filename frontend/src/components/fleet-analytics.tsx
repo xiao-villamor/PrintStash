@@ -7,20 +7,16 @@ import { TabBar } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getFleetHistory, type FleetHistory, type FleetPeriod } from "@/lib/api/analytics";
 import { Link } from "@/lib/link";
+import {
+  duration,
+  emptyStateSeconds,
+  stateSeconds,
+  STATES,
+} from "@/features/printers/state-timeline";
+import { StateSegments, StateSwatch } from "@/features/printers/state-segments";
 import { currentLocale, knownUiText, uiText } from "@/lib/locale";
 
 type Row = FleetHistory["rows"][number];
-type PrinterState = Row["state"][number]["state"];
-type KnownState = NonNullable<PrinterState>;
-// Printing is the one strong colour; paused is a status; idle and offline
-// recede so a short print still stands out against a long idle day.
-const STATE_COLOR = {
-  printing: "bg-chart-blue",
-  paused: "bg-chart-amber",
-  idle: "bg-state-idle",
-  offline: "bg-state-offline",
-} satisfies Record<KnownState, string>;
-const STATES = ["printing", "paused", "idle", "offline"] as const;
 // Few enough columns to print each rate inside its cell.
 const WIDE_COLUMNS = 12;
 
@@ -31,64 +27,6 @@ function heat(rate: number) {
   };
 }
 
-interface Segment {
-  /** Start and width as fractions of the period. */
-  left: number;
-  width: number;
-  state: PrinterState;
-  startsAt: number;
-  endsAt: number;
-}
-
-function timeline(intervals: Row["state"], from: number, to: number) {
-  const segments: Segment[] = [];
-  for (const interval of intervals) {
-    const startsAt = Math.max(from, Date.parse(interval.starts_at));
-    const endsAt = Math.min(to, Date.parse(interval.ends_at));
-    if (endsAt <= startsAt) continue;
-    const previous = segments.at(-1);
-    if (previous && previous.endsAt === startsAt && previous.state === interval.state) {
-      previous.endsAt = endsAt;
-      previous.width = (endsAt - previous.startsAt) / (to - from);
-    } else {
-      segments.push({
-        left: (startsAt - from) / (to - from),
-        width: (endsAt - startsAt) / (to - from),
-        state: interval.state,
-        startsAt,
-        endsAt,
-      });
-    }
-  }
-  // Prints and pauses draw last so a short one is never hidden by idle time.
-  const rank = (state: PrinterState) => (state === "printing" || state === "paused" ? 1 : 0);
-  return segments.sort((a, b) => rank(a.state) - rank(b.state));
-}
-
-/** Seconds spent in each printer state. */
-interface StateSeconds {
-  printing: number;
-  idle: number;
-  paused: number;
-  offline: number;
-}
-
-function emptyStateSeconds(): StateSeconds {
-  return { printing: 0, idle: 0, paused: 0, offline: 0 };
-}
-
-/** Seconds a printer spent in each state inside the period. */
-function stateSeconds(intervals: Row["state"], from: number, to: number) {
-  const seconds = emptyStateSeconds();
-  for (const interval of intervals) {
-    if (interval.state === null) continue;
-    const start = Math.max(from, Date.parse(interval.starts_at));
-    const end = Math.min(to, Date.parse(interval.ends_at));
-    if (end > start) seconds[interval.state] += (end - start) / 1000;
-  }
-  return seconds;
-}
-
 function usage(row: Row) {
   let printing = 0;
   let available = 0;
@@ -97,30 +35,6 @@ function usage(row: Row) {
     available += cell.available_seconds;
   }
   return { printing, available, rate: available > 0 ? printing / available : null };
-}
-
-/** "3 h 20 min" in the reader's language, down to whole minutes. */
-function duration(seconds: number) {
-  const locale = currentLocale();
-  const minutes = Math.round(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  const unit = (value: number, kind: "hour" | "minute") =>
-    new Intl.NumberFormat(locale, { style: "unit", unit: kind, unitDisplay: "short" }).format(
-      value,
-    );
-  if (hours >= 48) {
-    const days = Math.floor(hours / 24);
-    const leftover = hours % 24;
-    const day = new Intl.NumberFormat(locale, {
-      style: "unit",
-      unit: "day",
-      unitDisplay: "short",
-    }).format(days);
-    return leftover === 0 ? day : `${day} ${unit(leftover, "hour")}`;
-  }
-  if (hours === 0) return unit(rest, "minute");
-  return rest === 0 ? unit(hours, "hour") : `${unit(hours, "hour")} ${unit(rest, "minute")}`;
 }
 
 /** A share as a whole percent, keeping a sliver of use visible as "<1%". */
@@ -273,16 +187,13 @@ function PrinterActivity({
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {STATES.map((state) => (
             <span key={state} className="flex items-center gap-1.5">
-              <span
-                aria-hidden
-                className={`size-3 rounded-sm border border-border ${STATE_COLOR[state]}`}
-              />
+              <StateSwatch state={state} />
               {knownUiText(state)}
               <span className="font-mono tabular-nums">{duration(fleet[state])}</span>
             </span>
           ))}
           <span className="flex items-center gap-1.5">
-            <span aria-hidden className="size-3 rounded-sm border border-border" />
+            <StateSwatch state={null} />
             {uiText("No data")}
           </span>
         </span>
@@ -338,22 +249,14 @@ function PrinterActivity({
                   style={{ left: `${100 * tick.at}%` }}
                 />
               ))}
-              {timeline(row.state, from, to).map((item) => {
-                const label = item.state === null ? uiText("No data") : knownUiText(item.state);
-                const active = item.state === "printing" || item.state === "paused";
-                return (
-                  <span
-                    key={`${item.state}-${item.startsAt}`}
-                    title={`${label} · ${moment.format(item.startsAt)}–${moment.format(item.endsAt)} · ${duration((item.endsAt - item.startsAt) / 1000)}`}
-                    className={`absolute ${active ? "inset-y-1 rounded-sm" : "inset-y-0"} ${item.state ? STATE_COLOR[item.state] : ""}`}
-                    style={{
-                      left: `${100 * item.left}%`,
-                      // A print of a few minutes still shows on a week.
-                      width: active ? `max(${100 * item.width}%, 3px)` : `${100 * item.width}%`,
-                    }}
-                  />
-                );
-              })}
+              <StateSegments
+                intervals={row.state}
+                from={from}
+                to={to}
+                describe={(startsAt, endsAt) =>
+                  `${moment.format(startsAt)}–${moment.format(endsAt)} · ${duration((endsAt - startsAt) / 1000)}`
+                }
+              />
             </div>
           </div>
         ))}

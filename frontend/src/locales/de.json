@@ -8359,5 +8359,7 @@
   "Assign spool": "Spule zuweisen",
   "Power": "Stromversorgung",
   "No recent reading": "Kein aktueller Messwert",
-  "{value1} W": "{value1} W"
+  "{value1} W": "{value1} W",
+  "telemetry.target": "Ziel",
+  "telemetry.noFanData": "Keine Lüfterwerte in diesem Zeitraum."
 }

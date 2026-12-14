@@ -8292,5 +8292,7 @@
   "Assign spool": "スプールを割り当て",
   "Power": "電源",
   "No recent reading": "最近の測定値なし",
-  "{value1} W": "{value1} W"
+  "{value1} W": "{value1} W",
+  "telemetry.target": "目標",
+  "telemetry.noFanData": "この期間のファンの記録はありません。"
 }

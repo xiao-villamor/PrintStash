@@ -8292,5 +8292,7 @@
   "Assign spool": "分配耗材卷",
   "Power": "电源",
   "No recent reading": "暂无最新读数",
-  "{value1} W": "{value1} W"
+  "{value1} W": "{value1} W",
+  "telemetry.target": "目标",
+  "telemetry.noFanData": "此时间段内没有风扇读数。"
 }

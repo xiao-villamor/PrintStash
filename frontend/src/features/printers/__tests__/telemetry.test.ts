@@ -8,7 +8,9 @@ import {
   HEATER_GAP_MS,
   HEATER_SAMPLE_LIMIT,
   HEATER_WINDOW_MS,
+  niceTimeTicks,
   observeHeaters,
+  temperatureTicks,
 } from "../telemetry";
 
 describe("printer telemetry", () => {
@@ -86,6 +88,44 @@ describe("printer telemetry", () => {
       [sample(0, 0), sample(10, 0)],
       [sample(20, 1)],
       [sample(last, 1)],
+    ]);
+  });
+});
+
+describe("temperature ticks", () => {
+  it.each([
+    { readings: [25, 24.6, null], ticks: [0, 20, 40, 60] },
+    { readings: [215, 60, 220], ticks: [0, 100, 200, 300] },
+    { readings: [61, 40], ticks: [0, 20, 40, 60, 80] },
+  ])("rounds a peak of $readings to $ticks", ({ readings, ticks }) => {
+    expect(temperatureTicks(readings)).toEqual(ticks);
+  });
+
+  it("shows a room-temperature scale when nothing was read", () => {
+    expect(temperatureTicks([null, undefined])).toEqual([0, 20, 40, 60]);
+  });
+});
+
+describe("time ticks", () => {
+  const iso = (ticks: number[]) => ticks.map((at) => new Date(at).toISOString().slice(11, 16));
+
+  it("marks a quarter hour every few minutes on the clock", () => {
+    const from = Date.parse("2026-03-01T10:03:20Z");
+    expect(iso(niceTimeTicks(from, from + 15 * 60_000, "UTC"))).toEqual([
+      "10:05",
+      "10:10",
+      "10:15",
+    ]);
+  });
+
+  it("puts a day's marks on the zone's round hours", () => {
+    const from = Date.parse("2026-03-01T06:03:00Z");
+    // Madrid is an hour ahead, so 06:00 local is 05:00 UTC.
+    expect(iso(niceTimeTicks(from, from + 24 * 3_600_000, "Europe/Madrid"))).toEqual([
+      "11:00",
+      "17:00",
+      "23:00",
+      "05:00",
     ]);
   });
 });

@@ -8359,5 +8359,7 @@
   "Assign spool": "Asignar bobina",
   "Power": "Alimentación",
   "No recent reading": "Sin lectura reciente",
-  "{value1} W": "{value1} W"
+  "{value1} W": "{value1} W",
+  "telemetry.target": "objetivo",
+  "telemetry.noFanData": "No hay lecturas del ventilador en este periodo."
 }

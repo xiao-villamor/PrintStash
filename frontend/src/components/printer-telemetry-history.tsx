@@ -23,11 +23,19 @@ import {
   STEP_MS,
   supportsTelemetryStep,
   telemetryCursor,
+  niceTimeTicks,
+  temperatureTicks,
   useTelemetryRefresh,
 } from "@/features/printers/telemetry";
 import { userMessage } from "@/lib/errors";
 import { parseApiInstant } from "@/lib/format";
 import { Link } from "@/lib/link";
+import {
+  duration,
+  stateSeconds,
+  STATES,
+  type PrinterState,
+} from "@/features/printers/state-timeline";
 import type { PrintJobRead } from "@/types";
 import { currentLocale, knownUiText, uiText } from "@/lib/locale";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
@@ -42,11 +50,45 @@ const PRESETS = [
   ["90d", 90 * 24 * 60 * 60_000],
 ] as const;
 const SERIES = ["nozzle", "bed", "chamber", "nozzle_target", "bed_target", "fan"] as const;
+// Each sensor has its own hue so overlapping lines stay apart: the hotend is
+// the warm one, the bed blue and the chamber violet. A target is its sensor's
+// colour, dashed. The fan sits alone in its chart.
 const SENSOR_STYLE = [
-  { key: "nozzle", labelKey: "Hotend", stroke: "var(--chart-1)", dash: undefined },
-  { key: "bed", labelKey: "Bed", stroke: "var(--chart-2)", dash: "5 2" },
-  { key: "chamber", labelKey: "Chamber", stroke: "var(--chart-3)", dash: "2 2" },
+  {
+    key: "nozzle",
+    target: "nozzleTarget",
+    labelKey: "Hotend",
+    targetLabelKey: "Hotend target",
+    stroke: "var(--chart-5)",
+  },
+  {
+    key: "bed",
+    target: "bedTarget",
+    labelKey: "Bed",
+    targetLabelKey: "Bed target",
+    stroke: "var(--chart-1)",
+  },
+  {
+    key: "chamber",
+    target: null,
+    labelKey: "Chamber",
+    targetLabelKey: null,
+    stroke: "var(--chart-3)",
+  },
 ] as const;
+const FAN_STROKE = "var(--chart-4)";
+// Prints and pauses shade the plot behind the readings they produced; idle
+// time stays clear, so the eye goes to when the printer worked.
+const STATE_SHADE = {
+  printing: { fill: "var(--chart-1)", opacity: 0.14 },
+  paused: { fill: "var(--chart-4)", opacity: 0.16 },
+} as const;
+const STATE_PRIORITY = ["printing", "paused", "idle", "offline"] as const;
+// Gaps are a faint wash so a missing hour reads as absence, not as a value.
+const GAP_OPACITY = { offline: 0.08, other: 0.04 } as const;
+const TARGET_DASH = "4 4";
+const AXIS_TICK = { fill: "var(--muted-foreground)", fontSize: 11 } as const;
+const CURSOR = { stroke: "var(--border)", strokeWidth: 1 } as const;
 const GAP_LABEL = {
   offline: "Offline",
   no_data: "No data",
@@ -61,6 +103,132 @@ function formatValue(value: number | null | undefined) {
 
 function band(min: number | null | undefined, max: number | null | undefined) {
   return min == null || max == null ? null : [min, max];
+}
+
+type Point = {
+  at: number;
+  /** The busiest state seen in the bucket, so a short print still names it. */
+  state: PrinterState;
+  end: number;
+  coverage: TelemetrySeries["coverage"][number];
+  nozzle: number | null | undefined;
+  bed: number | null | undefined;
+  chamber: number | null | undefined;
+  nozzleBand: number[] | null;
+  bedBand: number[] | null;
+  chamberBand: number[] | null;
+  fan: number | null | undefined;
+  nozzleTarget: number | null | undefined;
+  bedTarget: number | null | undefined;
+};
+
+/** One bucket in the app's popover: each reading beside its colour and target. */
+export function TelemetryTooltip({
+  active,
+  label,
+  points,
+  temperature,
+  formatTime,
+}: {
+  active?: boolean;
+  label?: string | number;
+  points: readonly Point[];
+  temperature: boolean;
+  formatTime: Intl.DateTimeFormat;
+}) {
+  const point = active ? points.find((candidate) => candidate.at === Number(label)) : undefined;
+  if (!point) return null;
+  const rows = temperature
+    ? SENSOR_STYLE.flatMap(({ key, target, labelKey, stroke }) => {
+        const value = point[key];
+        if (value == null) return [];
+        const range = point[`${key}Band`];
+        const spread = range && range[1] - range[0] >= 0.1 ? range : null;
+        const goal = target ? point[target] : null;
+        return [
+          {
+            key,
+            stroke,
+            name: uiText(labelKey),
+            value: `${formatValue(value)} °C`,
+            detail: [
+              spread ? `${formatValue(spread[0])}–${formatValue(spread[1])}` : null,
+              goal != null ? `${uiText("telemetry.target")} ${formatValue(goal)} °C` : null,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          },
+        ];
+      })
+    : point.fan == null
+      ? []
+      : [
+          {
+            key: "fan",
+            stroke: FAN_STROKE,
+            name: uiText("Fan"),
+            value: `${formatValue(point.fan)}%`,
+            detail: "",
+          },
+        ];
+  return (
+    <div className="min-w-48 rounded-md border border-border bg-popover px-3 py-2 text-xs shadow-md">
+      <p className="font-medium text-foreground">{formatTime.formatRange(point.at, point.end)}</p>
+      <p className="mb-1.5 text-muted-foreground">
+        {point.state ? knownUiText(point.state) : uiText("No data")} · {uiText("Coverage")}{" "}
+        {point.coverage.received}/{point.coverage.expected}
+      </p>
+      {rows.length === 0 ? (
+        <p className="text-muted-foreground">{uiText("No data")}</p>
+      ) : (
+        <dl className="space-y-1">
+          {rows.map((row) => (
+            <div key={row.key} className="flex items-baseline gap-2">
+              <span
+                aria-hidden
+                className="size-2 shrink-0 translate-y-px rounded-full"
+                style={{ backgroundColor: row.stroke }}
+              />
+              <dt className="text-muted-foreground">{row.name}</dt>
+              <dd className="ms-auto text-end">
+                <span className="font-medium tabular-nums text-foreground">{row.value}</span>
+                {row.detail && (
+                  <span className="block tabular-nums text-muted-foreground">{row.detail}</span>
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
+}
+
+function LegendLine({
+  stroke,
+  label,
+  dashed = false,
+}: {
+  stroke: string;
+  label: string;
+  dashed?: boolean;
+}) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <svg width="16" height="8" aria-hidden="true">
+        <line
+          x1="0"
+          x2="16"
+          y1="4"
+          y2="4"
+          stroke={stroke}
+          strokeWidth="2"
+          strokeDasharray={dashed ? "3 3" : undefined}
+        />
+      </svg>
+      {label}
+    </span>
+  );
 }
 
 function TelemetryGraphs({
@@ -106,14 +274,30 @@ function TelemetryGraphs({
         return started !== null || finished !== null ? [{ job, started, finished }] : [];
       });
   const formatTime = new Intl.DateTimeFormat(currentLocale(), timeOptions);
-  const points = data.t.map((time, index) => {
+  // Axis ticks stay short: the time of day within a day and a half, the date beyond.
+  const formatTick = new Intl.DateTimeFormat(
+    currentLocale(),
+    to - from <= 36 * 3_600_000
+      ? { timeZone: data.tz, hour: "numeric", minute: "2-digit" }
+      : { timeZone: data.tz, month: "short", day: "numeric" },
+  );
+  const points: Point[] = data.t.map((time, index) => {
     const nozzle = data.series.nozzle;
     const bed = data.series.bed;
     const chamber = data.series.chamber;
     const at = Math.max(from, Date.parse(time));
+    const end = data.t[index + 1] ? Date.parse(data.t[index + 1]) : to;
+    const seen = new Set(
+      data.state
+        .filter(
+          (interval) => Date.parse(interval.starts_at) < end && Date.parse(interval.ends_at) > at,
+        )
+        .map((interval) => interval.state),
+    );
     return {
       at,
-      end: data.t[index + 1] ? Date.parse(data.t[index + 1]) : to,
+      end,
+      state: STATE_PRIORITY.find((state) => seen.has(state)) ?? null,
       coverage: data.coverage[index],
       nozzle: nozzle?.avg[index],
       bed: bed?.avg[index],
@@ -126,6 +310,31 @@ function TelemetryGraphs({
       bedTarget: data.series.bed_target?.last[index],
     };
   });
+  const temperatureScale = temperatureTicks(
+    points.flatMap((point) => [
+      point.nozzleBand?.[1] ?? point.nozzle,
+      point.bedBand?.[1] ?? point.bed,
+      point.chamberBand?.[1] ?? point.chamber,
+      point.nozzleTarget,
+      point.bedTarget,
+    ]),
+  );
+  const hasFan = points.some((point) => point.fan != null);
+  // A sensor this printer never reported stays out of the legend and chart.
+  const sensors = SENSOR_STYLE.filter(({ key }) => points.some((point) => point[key] != null));
+  const gapReasons = [...new Set(visibleGaps.map(({ reason }) => reason))];
+  const timeTicks = niceTimeTicks(from, to, data.tz);
+  const hasTarget = {
+    nozzleTarget: Boolean(data.series.nozzle_target?.n.some((count) => count > 0)),
+    bedTarget: Boolean(data.series.bed_target?.n.some((count) => count > 0)),
+  };
+  const stateTime = stateSeconds(data.state, from, to);
+  const workIntervals = data.state.flatMap((interval) =>
+    interval.state === "printing" || interval.state === "paused"
+      ? [{ ...interval, state: interval.state }]
+      : [],
+  );
+  const statesShown = STATES.filter((state) => stateTime[state] > 0);
 
   function chart(temperature: boolean) {
     return (
@@ -134,6 +343,8 @@ function TelemetryGraphs({
           <ComposedChart
             data={points}
             syncId={syncId}
+            // Room for the top tick and the last time label at the right edge.
+            margin={{ top: 8, right: 28, bottom: 0, left: 0 }}
             onMouseDown={(event) => {
               if (event?.activeLabel === undefined) return;
               const start = Number(event.activeLabel);
@@ -154,67 +365,93 @@ function TelemetryGraphs({
               setSelection(null);
             }}
           >
-            <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
+            <CartesianGrid vertical={false} stroke="var(--chart-grid)" strokeOpacity={0.65} />
             <XAxis
               dataKey="at"
               type="number"
               domain={[from, to]}
-              tickFormatter={(value: number) => formatTime.format(value)}
-              minTickGap={32}
+              ticks={timeTicks}
+              tickFormatter={(value: number) => formatTick.format(value)}
+              interval={0}
+              tickLine={false}
+              axisLine={false}
+              tickMargin={8}
+              tick={AXIS_TICK}
             />
             <YAxis
-              unit={temperature ? " °C" : "%"}
-              domain={temperature ? ["auto", "auto"] : [0, 100]}
+              domain={temperature ? [0, temperatureScale.at(-1) ?? 50] : [0, 100]}
+              ticks={temperature ? temperatureScale : [0, 25, 50, 75, 100]}
+              tickFormatter={(value: number) => (temperature ? `${value} °C` : `${value}%`)}
+              tickLine={false}
+              axisLine={false}
+              tickMargin={8}
+              width={64}
+              tick={AXIS_TICK}
             />
             <Tooltip
               isAnimationActive={false}
-              labelFormatter={(value) => {
-                const point = points.find((candidate) => candidate.at === Number(value));
-                if (!point) return "";
-                return `${formatTime.format(point.at)} – ${formatTime.format(point.end)} · ${point.coverage.received}/${point.coverage.expected}`;
-              }}
+              cursor={CURSOR}
+              content={
+                <TelemetryTooltip
+                  points={points}
+                  temperature={temperature}
+                  formatTime={formatTime}
+                />
+              }
             />
+            {workIntervals.map((interval) => (
+              <ReferenceArea
+                key={`${interval.state}-${interval.starts_at}`}
+                x1={Math.max(from, Date.parse(interval.starts_at))}
+                x2={Math.min(to, Date.parse(interval.ends_at))}
+                fill={STATE_SHADE[interval.state].fill}
+                fillOpacity={STATE_SHADE[interval.state].opacity}
+                strokeOpacity={0}
+              />
+            ))}
             {visibleGaps.map((gap) => (
               <ReferenceArea
                 key={gap.from}
                 x1={Date.parse(gap.from)}
                 x2={Date.parse(gap.to)}
                 fill="var(--muted-foreground)"
-                fillOpacity={gap.reason === "offline" ? 0.18 : 0.08}
+                fillOpacity={gap.reason === "offline" ? GAP_OPACITY.offline : GAP_OPACITY.other}
                 strokeOpacity={0}
               />
             ))}
             {temperature ? (
-              SENSOR_STYLE.flatMap(({ key, labelKey, stroke, dash }) => [
-                <Area
-                  key={`${key}-band`}
-                  type="linear"
-                  dataKey={`${key}Band`}
-                  name={uiText(labelKey)}
-                  fill={stroke}
-                  fillOpacity={0.12}
-                  stroke="none"
-                  isAnimationActive={false}
-                  connectNulls={false}
-                />,
-                <Line
-                  key={key}
-                  type="linear"
-                  dataKey={key}
-                  name={uiText(labelKey)}
-                  stroke={stroke}
-                  strokeDasharray={dash}
-                  strokeWidth={2}
-                  dot={false}
-                  isAnimationActive={false}
-                  connectNulls={false}
-                />,
-              ])
+              // Reversed so the hotend draws on top where readings coincide.
+              [...sensors]
+                .reverse()
+                .flatMap(({ key, labelKey, stroke }) => [
+                  <Area
+                    key={`${key}-band`}
+                    type="linear"
+                    dataKey={`${key}Band`}
+                    name={uiText(labelKey)}
+                    fill={stroke}
+                    fillOpacity={0.1}
+                    stroke="none"
+                    isAnimationActive={false}
+                    connectNulls={false}
+                  />,
+                  <Line
+                    key={key}
+                    type="linear"
+                    dataKey={key}
+                    name={uiText(labelKey)}
+                    stroke={stroke}
+                    strokeWidth={2}
+                    dot={false}
+                    isAnimationActive={false}
+                    connectNulls={false}
+                  />,
+                ])
             ) : (
               <Line
                 dataKey="fan"
                 name={uiText("Fan")}
-                stroke="var(--chart-4)"
+                stroke={FAN_STROKE}
                 strokeWidth={2}
                 dot={false}
                 isAnimationActive={false}
@@ -227,8 +464,9 @@ function TelemetryGraphs({
                   type="stepAfter"
                   dataKey="nozzleTarget"
                   name={uiText("Hotend target")}
-                  stroke="var(--chart-1)"
-                  strokeDasharray="2 4"
+                  stroke={SENSOR_STYLE[0].stroke}
+                  strokeOpacity={0.8}
+                  strokeDasharray={TARGET_DASH}
                   dot={false}
                   isAnimationActive={false}
                   connectNulls={false}
@@ -237,8 +475,9 @@ function TelemetryGraphs({
                   type="stepAfter"
                   dataKey="bedTarget"
                   name={uiText("Bed target")}
-                  stroke="var(--chart-2)"
-                  strokeDasharray="2 4"
+                  stroke={SENSOR_STYLE[1].stroke}
+                  strokeOpacity={0.8}
+                  strokeDasharray={TARGET_DASH}
                   dot={false}
                   isAnimationActive={false}
                   connectNulls={false}
@@ -326,63 +565,53 @@ function TelemetryGraphs({
         </dl>
       )}
       <figure aria-label={uiText("Printer state")}>
-        <figcaption className="mb-1 text-xs text-muted-foreground">
-          {uiText("Printer state")}
-        </figcaption>
-        <div className="relative h-4 overflow-hidden rounded border border-border">
-          {visibleStates.map((interval) => {
-            const start = Date.parse(interval.starts_at);
-            const end = Date.parse(interval.ends_at);
-            const label = `${knownUiText(interval.state ?? "No data")} · ${formatTime.format(start)} – ${formatTime.format(end)}`;
-            const color =
-              interval.state === "printing"
-                ? "bg-chart-blue"
-                : interval.state === "paused"
-                  ? "bg-chart-violet"
-                  : interval.state === "idle"
-                    ? "bg-chart-cyan"
-                    : interval.state === "offline"
-                      ? "bg-muted-foreground"
-                      : "bg-muted";
-            return (
-              <span
-                key={interval.starts_at}
-                className={`absolute inset-y-0 ${color}`}
-                title={label}
-                style={{
-                  left: `${(100 * (start - from)) / (to - from)}%`,
-                  width: `${(100 * (end - start)) / (to - from)}%`,
-                }}
-              >
-                <span className="sr-only">{label}</span>
-              </span>
-            );
-          })}
-        </div>
-      </figure>
-      <figure aria-label={uiText("Temperatures")}>
-        <figcaption className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-          {SENSOR_STYLE.map(({ key, labelKey, stroke, dash }) => (
-            <span key={key} className="inline-flex items-center gap-1">
-              <svg width="16" height="8" aria-hidden="true">
-                <line
-                  x1="0"
-                  x2="16"
-                  y1="4"
-                  y2="4"
-                  stroke={stroke}
-                  strokeWidth="2"
-                  strokeDasharray={dash}
-                />
-              </svg>
-              {uiText(labelKey)}
+        <figcaption className="flex flex-wrap items-baseline gap-x-5 gap-y-1 text-sm">
+          {statesShown.map((state) => (
+            <span key={state} className="inline-flex items-baseline gap-1.5">
+              <span className="text-muted-foreground capitalize">{knownUiText(state)}</span>
+              <span className="font-medium tabular-nums">{duration(stateTime[state])}</span>
             </span>
           ))}
-          {data.series.nozzle_target?.n.some((count) => count > 0) && (
-            <span>{uiText("Hotend target")}</span>
-          )}
-          {data.series.bed_target?.n.some((count) => count > 0) && (
-            <span>{uiText("Bed target")}</span>
+        </figcaption>
+        <ul className="sr-only">
+          {visibleStates.map((interval) => (
+            <li key={interval.starts_at}>
+              {`${knownUiText(interval.state ?? "No data")} · ${formatTime.formatRange(
+                Date.parse(interval.starts_at),
+                Date.parse(interval.ends_at),
+              )}`}
+            </li>
+          ))}
+        </ul>
+      </figure>
+      <figure aria-label={uiText("Temperatures")}>
+        <figcaption className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          {sensors.flatMap(({ key, target, labelKey, targetLabelKey, stroke }) => [
+            <LegendLine key={key} stroke={stroke} label={uiText(labelKey)} />,
+            target && targetLabelKey && hasTarget[target] ? (
+              <LegendLine key={target} stroke={stroke} dashed label={uiText(targetLabelKey)} />
+            ) : null,
+          ])}
+          {(["printing", "paused"] as const)
+            .filter((state) => stateTime[state] > 0)
+            .map((state) => (
+              <span key={state} className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden
+                  className="h-2.5 w-4 rounded-sm"
+                  style={{
+                    backgroundColor: STATE_SHADE[state].fill,
+                    opacity: STATE_SHADE[state].opacity * 2.5,
+                  }}
+                />
+                {knownUiText(state)}
+              </span>
+            ))}
+          {gapReasons.length > 0 && (
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden className="h-2 w-4 rounded-sm bg-muted-foreground/20" />
+              {gapReasons.map((reason) => uiText(GAP_LABEL[reason])).join(" · ")}
+            </span>
           )}
         </figcaption>
         {chart(true)}
@@ -401,16 +630,15 @@ function TelemetryGraphs({
         </ul>
       )}
       <figure aria-label={uiText("Fan")}>
-        <figcaption className="text-xs text-muted-foreground">{uiText("Fan")} (%)</figcaption>
-        {chart(false)}
+        <figcaption className="mb-2 text-xs text-muted-foreground">{uiText("Fan")} (%)</figcaption>
+        {hasFan ? (
+          chart(false)
+        ) : (
+          <p className="rounded border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">
+            {uiText("telemetry.noFanData")}
+          </p>
+        )}
       </figure>
-      {data.gaps.length > 0 && (
-        <p className="text-xs text-muted-foreground">
-          {[...new Set(data.gaps.map(({ reason }) => reason))]
-            .map((reason) => uiText(GAP_LABEL[reason]))
-            .join(" · ")}
-        </p>
-      )}
       <div className="rounded border border-border p-3">
         <Button
           variant="ghost"

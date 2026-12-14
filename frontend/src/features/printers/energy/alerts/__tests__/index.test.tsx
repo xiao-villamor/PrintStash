@@ -24,7 +24,7 @@ const cost: AlertRule = {
 };
 
 describe("energy alerts", () => {
-  it("saves settings from the collapsed panel", async () => {
+  it("saves an alert from the always-visible section", async () => {
     const user = userEvent.setup();
     let page: EnergyAlertsRead = { rules: [missing], episodes: [] };
     const saved: AlertRule = {
@@ -51,8 +51,7 @@ describe("energy alerts", () => {
         },
       },
     });
-    expect(app.requests()).toEqual([]);
-    await user.click(screen.getByText("Energy alerts"));
+    expect(screen.getByRole("region", { name: "Energy alerts" })).toBeVisible();
     await user.click(await screen.findByRole("button", { name: "Edit Missing energy data" }));
     await user.click(screen.getByRole("switch", { name: "Enable alert" }));
     await user.click(screen.getByRole("button", { name: "Save alert" }));
@@ -73,7 +72,6 @@ describe("energy alerts", () => {
         [`PUT ${path}`]: () => json({ detail: "energy_alert_rule_changed" }, 409),
       },
     });
-    await user.click(screen.getByText("Energy alerts"));
     await user.click(await screen.findByRole("button", { name: "Edit Missing energy data" }));
     const window = screen.getByRole("spinbutton", {
       name: "Time without a valid report (minutes)",
@@ -105,7 +103,6 @@ describe("energy alerts", () => {
         [`PUT ${path}`]: () => json({ ...cost, version: 1 }),
       },
     });
-    await user.click(screen.getByText("Energy alerts"));
     await user.click(
       await screen.findByRole("button", { name: "Edit Electricity cost deviation" }),
     );
@@ -130,12 +127,10 @@ describe("energy alerts", () => {
   });
 
   it("hides private episodes when the server refuses access", async () => {
-    const user = userEvent.setup();
     renderApp(<EnergyAlerts printerId={3} />, {
       auth: adminSession(),
       routes: { [`GET ${path}`]: () => json({ detail: "admin_required" }, 403) },
     });
-    await user.click(screen.getByText("Energy alerts"));
     expect(await screen.findByRole("alert")).toHaveTextContent("no longer accessible");
     expect(screen.queryByText("No alert episodes")).not.toBeInTheDocument();
   });

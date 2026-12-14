@@ -8359,5 +8359,7 @@
   "Assign spool": "Assign spool",
   "Power": "Power",
   "No recent reading": "No recent reading",
-  "{value1} W": "{value1} W"
+  "{value1} W": "{value1} W",
+  "telemetry.target": "target",
+  "telemetry.noFanData": "No fan readings in this period."
 }
