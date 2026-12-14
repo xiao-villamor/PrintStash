@@ -332,9 +332,11 @@ export function SendToButtons({
   // Capture an inspector’s explicit target once per opening. Later user choices
   // remain theirs; a denied/format-incompatible requested target stays unselected.
   const appliedPrinterIntent = useRef<number | null>(null);
+  const appliedSoleDestination = useRef(false);
   useEffect(() => {
     if (!showSend) {
       appliedPrinterIntent.current = null;
+      appliedSoleDestination.current = false;
       setQueueAllowMismatch(false);
       setRetiredDirectIds([]);
       setMismatchReview(null);
@@ -354,6 +356,25 @@ export function SendToButtons({
         : [],
     );
   }, [showSend, preselectPrinterId, printersLoading, availablePrinters]);
+  // Prepare print opens on the only printer that can take this revision, for
+  // Send now and a manual queue alike (#747). Once per opening, like the
+  // inspector's target: a cleared destination stays cleared, and several
+  // eligible printers still ask for a choice.
+  useEffect(() => {
+    if (
+      !showSend ||
+      !preparingModel ||
+      preselectPrinterId !== undefined ||
+      printersLoading ||
+      appliedSoleDestination.current
+    )
+      return;
+    appliedSoleDestination.current = true;
+    if (availablePrinters.length !== 1) return;
+    const sole = availablePrinters[0].id;
+    setSelectedPrinterIds((current) => (current.length === 0 ? [sole] : current));
+    setQueuePrinterId((current) => current ?? sole);
+  }, [showSend, preparingModel, preselectPrinterId, printersLoading, availablePrinters]);
   const selectedPrintersCanStart = selectedPrinters.every(
     (printer) => printer.capabilities.can_start,
   );

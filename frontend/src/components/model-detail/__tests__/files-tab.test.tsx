@@ -141,6 +141,28 @@ describe("FilesTab", () => {
     });
   });
 
+  it("lists the newest source version first, keeping equal versions in Model order", () => {
+    const sources = [
+      { ...artifact, id: 7, original_filename: "bracket-v1.3mf", version: 1 },
+      { ...artifact, id: 8, original_filename: "clip-v1.stl", version: 1 },
+      { ...artifact, id: 9, original_filename: "bracket-v3.3mf", version: 3 },
+      { ...artifact, id: 10, original_filename: "bracket-v2.3mf", version: 2 },
+    ];
+    renderApp(<FilesTab modelId={1} sourceFiles={sources} canEdit={false} onModel={() => {}} />, {
+      routes: Object.fromEntries(
+        sources.map((file) => [`GET /api/v1/files/${file.id}/derivatives`, json([])]),
+      ),
+    });
+
+    expect(screen.getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual([
+      "bracket-v3.3mf",
+      "bracket-v2.3mf",
+      "bracket-v1.3mf",
+      "clip-v1.stl",
+    ]);
+    expect(sources.map((file) => file.id)).toEqual([7, 8, 9, 10]);
+  });
+
   it("explains an empty source-file list", () => {
     renderApp(
       <FilesTab
