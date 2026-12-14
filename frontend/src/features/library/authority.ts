@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
+  focusManager,
   useQuery,
   useQueryClient,
   type InfiniteData,
@@ -9,6 +10,7 @@ import { getLibraryRevision } from "@/lib/api/library-browse";
 import { onAuthChange, retirePrivateSessionScope } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
 import { subscribeEvents } from "@/lib/events";
+import { subscribeImportJobCompletions } from "@/lib/task-center";
 import type { LibraryAuthority, LibraryBrowsePage } from "@/types/library-browse";
 import { libraryBrowseKeys } from "./browse";
 
@@ -250,11 +252,63 @@ export function useLibraryAuthority(
     if (!connectEvents) return;
     // Keep the session transport while the next page is loading. Reopening it
     // on every destination competes with thumbnails and repeats the resync probe.
-    return subscribeEvents((notice) => {
-      if (notice.type === "resync" && activePresentation.current)
-        void refetch({ cancelRefetch: false });
+    // Processed progress includes failures and duplicates. Use it once per
+    // selection to check the revision that actually determines visibility.
+    const importing = new Set<string>();
+    // Reconnection can miss the final socket notice. The task center also
+    // publishes terminal Jobs learned from its authenticated snapshot.
+    const stopCompletions = subscribeImportJobCompletions((job) => {
+      importing.delete(job.job_id);
     });
-  }, [connectEvents, refetch]);
+    let checkingProgress = false;
+    let disposed = false;
+    const checkAfterProgress = async () => {
+      checkingProgress = true;
+      const state = client.getQueryState(libraryBrowseKeys.authority);
+      if (state && state.fetchStatus !== "idle") await refetch({ cancelRefetch: false });
+
+      // A refetch can join a read that started before the first notice. Let
+      // that read settle, then cover all notices it was too early to observe.
+      checkingProgress = false;
+      if (
+        disposed ||
+        getSessionVersion() !== sessionVersion ||
+        !activePresentation.current ||
+        !focusManager.isFocused()
+      )
+        return;
+      void refetch({ cancelRefetch: false });
+    };
+    const unsubscribe = subscribeEvents((notice) => {
+      if (notice.type === "resync") {
+        if (activePresentation.current) void refetch({ cancelRefetch: false });
+        return;
+      }
+      if (notice.type !== "job" || notice.kind !== "ingestion.archive_selection") return;
+      if (notice.state !== "running") {
+        importing.delete(notice.job_id);
+        return;
+      }
+      if (
+        !activePresentation.current ||
+        !focusManager.isFocused() ||
+        !notice.task_visible ||
+        notice.progress === null ||
+        !Number.isFinite(notice.progress) ||
+        notice.progress <= 0 ||
+        notice.progress > 100 ||
+        importing.has(notice.job_id)
+      )
+        return;
+      importing.add(notice.job_id);
+      if (!checkingProgress) void checkAfterProgress();
+    });
+    return () => {
+      disposed = true;
+      stopCompletions();
+      unsubscribe();
+    };
+  }, [client, connectEvents, refetch, sessionVersion]);
 
   const observation = query.data;
   const current =
