@@ -309,7 +309,7 @@ def create_collection(
         raise HTTPException(status_code=403, detail="root_collection_admin_required")
 
     if "/" in name and parent is None:
-        collection = taxonomy.resolve_or_place_collection_path(session, name)
+        collection = taxonomy.resolve_or_create_collection_in_transaction(session, name)
         if collection is None:
             raise HTTPException(status_code=400, detail="collection_name_required")
     elif taxonomy.collection_named(
@@ -353,7 +353,7 @@ def move_collection(
     new_name = payload.name.strip() if payload.name is not None else col.name
     if not new_name:
         raise HTTPException(status_code=422, detail="collection_name_required")
-    parent_path: str | None = None
+    parent: Collection | None = None
     if new_parent_id is not None:
         parent = get_or_404(session, Collection, new_parent_id, "parent_not_found")
         if moving:
@@ -362,7 +362,6 @@ def move_collection(
             )
         if parent.path == col.path or parent.path.startswith(col.path + "/"):
             raise HTTPException(status_code=400, detail="circular_reference")
-        parent_path = parent.path
     elif moving and not current_user.is_superuser:
         raise HTTPException(status_code=403, detail="root_collection_admin_required")
 
@@ -374,41 +373,7 @@ def move_collection(
             model_count=_collection_model_count(session, col.path, current_user),
         )
 
-    # A trashed sibling also holds its name: restoring it must not leave two
-    # collections of one name side by side.
-    if any(
-        taxonomy.collection_named(
-            session, new_parent_id, new_name, in_trash=in_trash, exclude_id=col.id
-        )
-        for in_trash in (False, True)
-    ):
-        raise HTTPException(status_code=409, detail="collection_already_exists")
-    # A move keeps the slug, and with it the collection's URL, when it is free.
-    new_slug = taxonomy.free_collection_slug(
-        session,
-        parent_path,
-        new_name,
-        keep=col.slug if new_name == col.name else None,
-        exclude_id=col.id,
-    )
-    new_path = taxonomy.collection_child_path(parent_path, new_slug)
-
-    old_prefix = col.path
-    descendants = session.exec(
-        select(Collection).where(Collection.path.startswith(old_prefix + "/"))  # type: ignore[union-attr]
-    ).all()
-    for desc in descendants:
-        desc.path = taxonomy.collection_child_path(
-            new_path, desc.path[len(old_prefix) + 1 :]
-        )
-        session.add(desc)
-
-    col.parent_id = new_parent_id
-    col.name = new_name
-    col.slug = new_slug
-    col.path = new_path
-    session.add(col)
-    content_changed(session, "collection", [col.id])
+    taxonomy.move_collection(session, col, parent=parent, name=new_name)
     session.commit()
     session.refresh(col)
     return _collection_read(

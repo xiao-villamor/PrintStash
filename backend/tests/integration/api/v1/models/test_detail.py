@@ -14,10 +14,12 @@ That is what makes the tag editor's "remove the last tag" work at all.
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from app.db.models import CollectionRole
+from tests.factories import build_collection
 
 
 class TestGetModel:
@@ -258,6 +260,47 @@ class TestUpdateModel:
         assert response.status_code == 200, response.text
         assert response.json()["collection_id"] == collection.id
         assert response.json()["collection_label"] == "Brackets"
+
+    @pytest.mark.parametrize("spelling", ["model-2", "Крепления"])
+    def test_moves_the_model_into_the_collection_a_slug_or_name_addresses(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers,
+        make_model,
+        spelling: str,
+    ) -> None:
+        model = make_model("Bracket")
+        build_collection(db_session, "Дом", slug="model")
+        mounts = build_collection(db_session, "Крепления", slug="model-2")
+
+        response = client.patch(
+            f"/api/v1/models/{model.id}",
+            headers=auth_headers,
+            json={"collection": spelling},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["collection_id"] == mounts.id
+
+    def test_creates_a_named_collection_beside_one_that_shares_its_slug(
+        self, client: TestClient, db_session: Session, auth_headers, make_model
+    ) -> None:
+        model = make_model("Bracket")
+        home = build_collection(db_session, "Дом", slug="model")
+
+        response = client.patch(
+            f"/api/v1/models/{model.id}",
+            headers=auth_headers,
+            json={"collection": "工具"},
+        )
+
+        assert response.status_code == 200, response.text
+        assert (response.json()["collection_label"], response.json()["collection"]) == (
+            "工具",
+            "model-2",
+        )
+        assert response.json()["collection_id"] != home.id
 
     def test_creates_a_collection_that_does_not_exist_yet_for_a_superuser(
         self, client: TestClient, auth_headers, make_model

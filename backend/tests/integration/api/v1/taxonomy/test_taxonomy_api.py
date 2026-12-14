@@ -17,7 +17,12 @@ from sqlmodel import Session, select
 from app.api.command_actor import CommandActor
 from app.api.v1 import taxonomy as taxonomy_router
 from app.core.config import _overlay
-from app.db.models import CollectionRole, ExternalLibraryTombstone, MultipartModel
+from app.db.models import (
+    Collection,
+    CollectionRole,
+    ExternalLibraryTombstone,
+    MultipartModel,
+)
 from app.modules.library import taxonomy
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests._statements import StatementLog
@@ -681,44 +686,78 @@ class TestCollectionNamesThatShareASlug:
         db_session.expire_all()
         assert (workshop.deleted_at, resp.json()["parent_id"]) == (None, workshop.id)
 
-    def test_rename_refuses_the_name_of_a_trashed_sibling(
-        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+
+class TestCollectionMovesOntoTrashedCollections:
+    """A trashed collection keeps its name and path until it is restored or
+    purged. Renaming or moving onto either answers a specific 409 and leaves
+    every row as it was, never a 500 from the unique path index (#809)."""
+
+    @staticmethod
+    def _rows(db_session: Session) -> list[tuple[object, ...]]:
+        db_session.expire_all()
+        return [
+            (row.id, row.name, row.slug, row.path, row.parent_id, row.deleted_at)
+            for row in db_session.exec(select(Collection).order_by(Collection.id))
+        ]
+
+    @pytest.mark.parametrize("operation", ["rename", "move"])
+    def test_refuses_the_name_of_a_trashed_sibling(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        operation: str,
     ) -> None:
-        build_collection(db_session, "Parts", trashed=True)
-        other = build_collection(db_session, "Other")
+        parent = build_collection(db_session, "Parent")
+        build_collection(db_session, "Child", parent=parent, trashed=True)
+        if operation == "rename":
+            target = build_collection(db_session, "Other", parent=parent)
+            payload: dict[str, object] = {"name": "child"}
+        else:
+            target = build_collection(db_session, "Child")
+            payload = {"parent_id": parent.id}
+        before = self._rows(db_session)
 
         resp = client.patch(
-            f"/api/v1/collections/{other.id}",
-            json={"name": "parts"},
-            headers=auth_headers,
+            f"/api/v1/collections/{target.id}", json=payload, headers=auth_headers
         )
 
         assert (resp.status_code, resp.json()["detail"]) == (
             409,
-            "collection_already_exists",
+            "collection_name_in_trash",
         )
-        db_session.expire_all()
-        assert (other.name, other.path) == ("Other", "other")
+        assert self._rows(db_session) == before
 
-    def test_move_refuses_a_destination_with_that_name_in_trash(
-        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    @pytest.mark.parametrize("operation", ["rename", "move"])
+    def test_refuses_a_descendant_path_another_collection_holds(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        operation: str,
     ) -> None:
-        build_collection(db_session, "Крепления", slug="model", trashed=True)
-        workshop = build_collection(db_session, "Workshop")
-        moved = build_collection(db_session, "Крепления", parent=workshop, slug="model")
+        # An orphan: its parent was purged, but the row still holds the path
+        # the moved collection's child would take.
+        build_collection(db_session, "Ghost", slug="kid", path="beta/kid", trashed=True)
+        if operation == "rename":
+            moved = build_collection(db_session, "Alpha")
+            payload: dict[str, object] = {"name": "Beta"}
+        else:
+            workshop = build_collection(db_session, "Workshop")
+            moved = build_collection(db_session, "Beta", parent=workshop)
+            payload = {"parent_id": None}
+        build_collection(db_session, "Kid", parent=moved)
+        before = self._rows(db_session)
 
         resp = client.patch(
-            f"/api/v1/collections/{moved.id}",
-            json={"parent_id": None},
-            headers=auth_headers,
+            f"/api/v1/collections/{moved.id}", json=payload, headers=auth_headers
         )
 
         assert (resp.status_code, resp.json()["detail"]) == (
             409,
-            "collection_already_exists",
+            "collection_path_conflict",
         )
-        db_session.expire_all()
-        assert (moved.parent_id, moved.path) == (workshop.id, "workshop/model")
+        assert self._rows(db_session) == before
 
 
 class TestCollectionTextLimits:
