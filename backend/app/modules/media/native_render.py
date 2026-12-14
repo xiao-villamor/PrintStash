@@ -613,6 +613,16 @@ def _self_check(
 # ---------------------------------------------------------------------------
 
 
+def streaming_depth(width: int, height: int) -> Any:
+    """One bounded depth buffer across all chunks of a streamed STL."""
+    if not (1 <= width <= _MAX_WIDTH and 1 <= height <= _MAX_HEIGHT):
+        return None
+    create = getattr(kernels(), "StreamingDepth", None)
+    if create is None:
+        return None
+    return create(width, height, core._CHUNK_PIXEL_BUDGET)
+
+
 def rasterise(
     img: Any,
     zbuf: Any,

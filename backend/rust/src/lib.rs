@@ -22,6 +22,7 @@ pub mod floor_grid;
 pub mod matte;
 pub mod mesh_window;
 pub mod proximity;
+pub mod streaming_depth;
 pub mod topology;
 pub mod weld;
 
@@ -29,8 +30,6 @@ pub mod weld;
 pub mod cover_visibility;
 #[cfg(feature = "prototypes")]
 pub mod indexed_stl;
-#[cfg(feature = "prototypes")]
-pub mod streaming_depth;
 #[cfg(feature = "prototypes")]
 pub mod zip_fixture;
 #[cfg(feature = "prototypes")]

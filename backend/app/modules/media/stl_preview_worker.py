@@ -227,6 +227,7 @@ def _render(
     import numpy as np
     from PIL import Image
 
+    from app.modules.media import native_render
     from app.modules.media.mesh_render import RasterBudget, _rasterise_triangles
 
     # Keep the raster canvas at the requested output size.  The old half-size
@@ -256,12 +257,10 @@ def _render(
     image = np.zeros((coverage_height, coverage_width, 3), dtype=np.uint8)
     zbuffer = np.full((coverage_height, coverage_width), np.inf, dtype=np.float32)
     raster_budget = RasterBudget(limit=limits.max_candidates)
-    # The rasteriser still receives a valid normal callback while it fills the
-    # depth buffer, but face normals are deliberately not used for colour.  A
-    # dense STL often contains millions of tiny, differently-oriented facets;
-    # lighting those normals directly is the source of the visible salt-and-
-    # pepper pattern.  Colour is reconstructed from the final screen-space
-    # depth field below, which is bounded by the thumbnail dimensions.
+    # Only the depth field survives into screen-space lighting. Keep a single
+    # native field for all chunks, or use the budgeted portable renderer.
+    native = native_render.streaming_depth(coverage_width, coverage_height)
+    middle = (float(projected_mid[0]), float(projected_mid[1]))
     base_color = np.asarray([255, 255, 255], dtype=np.float32)
 
     def shade(normals):
@@ -270,48 +269,61 @@ def _render(
     rendered = 0
 
     def draw(vertices) -> None:
-        nonlocal rendered
+        nonlocal rendered, native
         _check_deadline(limits)
         import numpy as np
 
         tri = np.asarray(vertices, dtype=np.float64)
         # Source coordinates remain float64 until translation is removed.
         view = (tri - center) @ rotation.T
-        # Apply the bounded image scale before converting projected coordinates.
-        # Finite source values near float32 max can overflow after rotation.
-        screen = np.empty(view.shape, dtype=np.float32)
-        screen[:, :, 0] = (
-            view[:, :, 0] - float(projected_mid[0])
-        ) * scale + coverage_width * 0.5
-        screen[:, :, 1] = (
-            coverage_height * 0.5 - (view[:, :, 1] - float(projected_mid[1])) * scale
-        )
-        screen[:, :, 2] = view[:, :, 2] * scale
-        valid = np.isfinite(screen).all(axis=(1, 2))
-        if not valid.all():
-            raise _InvalidSTL("non-finite projection")
-        valid_normal = _nondegenerate_triangles(view[valid])
-        if not valid_normal.any():
-            return
-        screen = screen[valid_normal]
-        # Keep the degeneracy check (it prevents malformed facets from
-        # consuming raster candidates), but use a neutral normal here.  The
-        # depth pass is shaded in screen space after all chunks have resolved
-        # into the z-buffer, so no microfacet normal can leak into the image.
-        corner_normals = np.zeros((int(valid_normal.sum()), 3, 3), dtype=np.float32)
-        corner_normals[:, :, 2] = 1.0
         before = raster_budget.used
-        _rasterise_triangles(
-            image,
-            zbuffer,
-            screen,
-            corner_normals,
-            shade,
-            base_color,
-            coverage_width,
-            coverage_height,
-            budget=raster_budget,
+        result = (
+            native.draw(view, middle, scale, limits.max_candidates - before)
+            if native is not None
+            else None
         )
+        if result is not None:
+            charge, has_faces = result
+            if not has_faces:
+                return
+            raster_budget.used += charge
+        else:
+            if native is not None:
+                # The declined chunk did not mutate depth. Preserve all earlier
+                # winners before the portable path chooses a partial tile.
+                native.write(zbuffer)
+                native = None
+            # Apply the bounded image scale before converting projected coordinates.
+            # Finite source values near float32 max can overflow after rotation.
+            screen = np.empty(view.shape, dtype=np.float32)
+            screen[:, :, 0] = (
+                view[:, :, 0] - float(projected_mid[0])
+            ) * scale + coverage_width * 0.5
+            screen[:, :, 1] = (
+                coverage_height * 0.5
+                - (view[:, :, 1] - float(projected_mid[1])) * scale
+            )
+            screen[:, :, 2] = view[:, :, 2] * scale
+            if not np.isfinite(screen).all():
+                raise _InvalidSTL("non-finite projection")
+            valid_normal = _nondegenerate_triangles(view)
+            if not valid_normal.any():
+                return
+            if not valid_normal.all():
+                screen = screen[valid_normal]
+            corner_normals = np.zeros_like(screen)
+            corner_normals[:, :, 2] = 1.0
+            _rasterise_triangles(
+                image,
+                zbuffer,
+                screen,
+                corner_normals,
+                shade,
+                base_color,
+                coverage_width,
+                coverage_height,
+                budget=raster_budget,
+            )
         rendered += 1
         if raster_budget.used > limits.max_candidates or (
             raster_budget.used == limits.max_candidates
@@ -328,6 +340,9 @@ def _render(
         raise _InvalidSTL("source changed between passes")
     if not np.allclose(first.bounds_max, second.bounds_max, rtol=0, atol=0):
         raise _InvalidSTL("source changed between passes")
+    if native is not None:
+        native.write(zbuffer)
+        native = None
     finite = np.isfinite(zbuffer)
     if not finite.any() or rendered == 0:
         # Very small disconnected facets can fall entirely between samples at

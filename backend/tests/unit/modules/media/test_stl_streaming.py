@@ -20,6 +20,7 @@ from app.modules.media import (
     mesh_policy,
     mesh_render,
     native_process,
+    native_render,
     stl_streaming,
 )
 from app.modules.media.mesh_contracts import PreviewCoverage
@@ -28,6 +29,12 @@ from app.modules.media.stl_streaming import (
     render_stl_preview_isolated,
 )
 from tests.fixtures.mesh_analysis import analyze, is_partial_render
+from tests.fixtures.native_extension import (
+    native_extension_dir as native_extension_dir,
+)
+from tests.fixtures.native_extension import (
+    with_native_extension as with_native_extension,
+)
 
 _RECORD = struct.Struct("<12fH")
 
@@ -212,7 +219,10 @@ class TestWorkerMemoryBudget:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(
-            native_process, "native_memory_budget_bytes", lambda: 64 * 1024 * 1024
+            native_process,
+            native_render,
+            "native_memory_budget_bytes",
+            lambda: 64 * 1024 * 1024,
         )
 
         assert stl_streaming._worker_memory_budget() == 64 * 1024 * 1024
@@ -478,6 +488,133 @@ class TestDecodeResult:
         assert self._decode(tmp_path, self._manifest(), bomb) is None
 
 
+@pytest.mark.usefixtures("with_native_extension")
+class TestStreamingDepth:
+    @pytest.mark.parametrize("batch", [3, 16, 31, 32, 125_000])
+    def test_rounds_depth_at_the_portable_batch_boundary(self, batch, monkeypatch):
+        import numpy as np
+        from printstash_core.mesh import rasterizer as core
+
+        module = native_render.kernels()
+        assert module is not None
+        monkeypatch.setattr(core, "_CHUNK_PIXEL_BUDGET", batch)
+        frame = module.StreamingDepth(4, 4, batch)
+        image = np.zeros((4, 4, 3), np.uint8)
+        depth = np.full((4, 4), np.inf, np.float32)
+        actual = np.empty_like(depth)
+        budget = core.RasterBudget(limit=1000)
+        step = float(np.spacing(np.float32(1.0)))
+        triangle = [[0, 0, 1], [3, 0, 1 + step], [0, 3, 1 + 2 * step]]
+        screen = np.array([triangle, triangle, triangle], np.float32)
+        screen[1, 1, 2] = 1.0
+        for chunk in (screen, screen[:1]):
+            expected = core._rasterise_triangles(
+                image,
+                depth,
+                chunk,
+                np.ones_like(chunk),
+                np.ones_like,
+                np.full(3, 255, np.float32),
+                4,
+                4,
+                budget=budget,
+            )
+            view = chunk.astype(np.float64)
+            view[:, :, 0] = (view[:, :, 0] - 2) * 2 + 11
+            view[:, :, 1] = (2 - view[:, :, 1]) * 2 - 7
+            view[:, :, 2] *= 2
+            assert frame.draw(view, (11, -7), 0.5, 1000) == (expected, True)
+            frame.write(actual)
+            assert actual.tobytes() == depth.tobytes()
+
+    def test_partial_tile_resumes_from_previously_resolved_depth(
+        self, tmp_path, monkeypatch
+    ):
+        from dataclasses import replace
+
+        import numpy as np
+
+        from app.modules.media import stl_preview_worker as worker
+
+        path = tmp_path / "mesh.stl"
+        _binary_triangle_stl(path, count=2)
+        limits = worker._Limits(
+            100, 1 << 20, 20000, 1, 100, 1024, time.monotonic() + 10
+        )
+        first = worker._read_pass(path, limits, lambda _: None)
+        output = tmp_path / "limited.png"
+        starts = []
+        portable = mesh_render._rasterise_triangles
+
+        def observe(image, depth, *args, budget):
+            starts.append((budget.used, depth.tobytes()))
+            return portable(image, depth, *args, budget=budget)
+
+        monkeypatch.setattr(mesh_render, "_rasterise_triangles", observe)
+        with monkeypatch.context() as reference:
+            reference.setattr(native_render, "kernels", lambda: None)
+            worker._render(path, output, 40, 30, limits, first)
+        assert len(starts) == 2
+        second = starts[1]
+        assert second[0] > 0 and np.isfinite(np.frombuffer(second[1], np.float32)).any()
+        output.unlink()
+        starts.clear()
+
+        # Leave one candidate after the first native chunk. Only the second
+        # draw needs the centered partial tile and must see the earlier depth.
+        limited = replace(limits, max_candidates=second[0] + 1)
+        with pytest.raises(worker._BudgetExceeded, match="candidate budget"):
+            worker._render(path, output, 40, 30, limited, first)
+        assert starts == [second]
+        assert not output.exists()
+
+    def test_streamed_png_matches_the_portable_renderer(self, tmp_path, monkeypatch):
+        from app.modules.media import stl_preview_worker as worker
+
+        path = tmp_path / "mesh.stl"
+        _binary_annulus_stl(path)
+        limits = worker._Limits(
+            1000, 1 << 20, 2_000_000, 32, 1000, 1024, time.monotonic() + 10
+        )
+        first = worker._read_pass(path, limits, lambda _: None)
+        output = tmp_path / "render.png"
+        with monkeypatch.context() as native:
+            native.setattr(
+                mesh_render,
+                "_rasterise_triangles",
+                lambda *a, **k: pytest.fail("unexpected portable draw"),
+            )
+            actual = worker._render(path, output, 128, 96, limits, first)
+        pixels = output.read_bytes()
+        monkeypatch.setattr(native_render, "kernels", lambda: None)
+        expected = worker._render(path, output, 128, 96, limits, first)
+
+        assert actual == expected
+        assert pixels == output.read_bytes()
+
+    @pytest.mark.parametrize(
+        "case", ["width", "batch", "strides", "shape", "readonly", "oversized"]
+    )
+    def test_streaming_depth_rejects_bad_buffers(self, case):
+        import numpy as np
+
+        module = native_render.kernels()
+        assert module is not None
+        with pytest.raises(ValueError, match="invalid_streaming_depth"):
+            frame = module.StreamingDepth(
+                0 if case == "width" else 8, 8, 0 if case == "batch" else 125_000
+            )
+            if case == "strides":
+                frame.draw(np.zeros((2, 3, 3), np.float64)[::-1], (0, 0), 1.0, 1000)
+            elif case == "oversized":
+                frame.draw(np.zeros((8193, 3, 3), np.float64), (0, 0), 1.0, 1000)
+            else:
+                target = np.zeros((8, 8), np.float32)
+                if case == "readonly":
+                    target.setflags(write=False)
+                frame.write(target.ravel() if case == "shape" else target)
+
+
 class TestRenderStlPreviewIsolated:
     """Everything checked in the parent, before a worker process is spawned.
 
@@ -625,6 +762,7 @@ class TestRenderStlPreviewIsolated:
 
         from app.modules.media import mesh_render
 
+        monkeypatch.setattr(native_render, "kernels", lambda: None)
         monkeypatch.setattr(mesh_render, "_rasterise_triangles", fake_rasterise)
         output = tmp_path / "direct-resolution.png"
         assert stl_preview_worker._render(path, output, 320, 240, limits, first) > 0
