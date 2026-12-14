@@ -111,7 +111,7 @@ class TestSTLConsumers:
             np.asarray(sampled.coordinates).reshape(-1, 3, 3), facets
         )
         np.testing.assert_array_equal(loaded.triangles, facets)
-        assert streamed.png == baseline.png
+        assert streamed.image == baseline.image
         assert streamed.bounds_min == baseline.bounds_min
         assert streamed.bounds_max == baseline.bounds_max
 

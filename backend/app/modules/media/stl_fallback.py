@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import io
 import math
 from array import array
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from printstash_core.mesh.bounds import coordinate_bounds
 from printstash_core.mesh.preview_profile import (
@@ -33,7 +32,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class STLThumbnailResult:
-    png: bytes
+    image: bytes
     bounds_min: tuple[float, float, float]
     bounds_max: tuple[float, float, float]
     triangle_count: int
@@ -219,6 +218,7 @@ def render_stl_thumbnail(
     width: int = 640,
     height: int = 480,
     max_triangles: int | None = None,
+    output_format: Literal["PNG", "WEBP"] = "PNG",
 ) -> STLThumbnailResult | None:
     """Read and rasterise a bounded, spatially covered STL representation.
 
@@ -457,10 +457,10 @@ def render_stl_thumbnail(
             view_mid,
             scale,
         )
-    output = io.BytesIO()
-    Image.fromarray(rgba, mode="RGBA").save(output, format="PNG", optimize=True)
+    from app.modules.media.thumbnail_frame import encode_stl_frame
+
     return STLThumbnailResult(
-        png=output.getvalue(),
+        image=encode_stl_frame(Image.fromarray(rgba, mode="RGBA"), output_format),
         bounds_min=sampled.bounds_min,
         bounds_max=sampled.bounds_max,
         triangle_count=sampled.triangle_count,

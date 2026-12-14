@@ -459,11 +459,47 @@ class TestDecodeResult:
         # set, the output is not the one it asked for.
         assert self._decode(tmp_path, manifest, self._png()) is None
 
+    @pytest.mark.parametrize(
+        "case", ["png", "wrong_size", "truncated", "animated", "trailing"]
+    )
+    def test_refuses_invalid_webp_worker_output(self, tmp_path, case):
+        from PIL import Image
+
+        canvas = Image.new("RGBA", (16, 8) if case == "wrong_size" else (8, 8), "red")
+        data = io.BytesIO()
+        if case == "animated":
+            canvas.save(
+                data,
+                format="WEBP",
+                save_all=True,
+                append_images=[Image.new("RGBA", (8, 8), "blue")],
+                duration=100,
+            )
+        else:
+            canvas.save(data, format="PNG" if case == "png" else "WEBP")
+        payload = data.getvalue()
+        if case == "truncated":
+            payload = payload[:-6]
+        if case == "trailing":
+            payload += b"extra"
+        output, manifest = self._write(tmp_path, self._manifest(), payload)
+        assert (
+            stl_streaming._decode_result(
+                output,
+                manifest,
+                width=8,
+                height=8,
+                limits=STLStreamingLimits(),
+                output_format="WEBP",
+            )
+            is None
+        )
+
     def test_refuses_bytes_that_are_not_a_png(self, tmp_path: Path) -> None:
         assert self._decode(tmp_path, self._manifest(), b"not a png") is None
 
     def test_refuses_a_png_larger_than_the_cap(self, tmp_path: Path) -> None:
-        oversized = b"\x89PNG\r\n\x1a\n" + b"\0" * stl_streaming._MAX_PNG_BYTES
+        oversized = b"\x89PNG\r\n\x1a\n" + b"\0" * stl_streaming._MAX_IMAGE_BYTES
 
         assert self._decode(tmp_path, self._manifest(), oversized) is None
 
@@ -715,6 +751,43 @@ class TestRenderStlPreviewIsolated:
         # the job being enqueued and the render starting.
         assert render_stl_preview_isolated(tmp_path / "gone.stl") is None
 
+    @pytest.mark.parametrize("grid", [False, True])
+    def test_streams_directly_to_the_published_webp(self, tmp_path, monkeypatch, grid):
+        from PIL import Image
+        from printstash_core.mesh.preview_profile import PreviewAppearance
+
+        from app.modules.media import stl_preview_worker as worker
+        from app.modules.media import thumbnail
+
+        path = tmp_path / "mesh.stl"
+        _binary_annulus_stl(path)
+        limits = worker._Limits(
+            1000, 1 << 20, 2_000_000, 32, 1000, 1024, time.monotonic() + 10
+        )
+        first = worker._read_pass(path, limits, lambda _: None)
+        output = tmp_path / "preview"
+        appearance = PreviewAppearance(floor_grid=grid)
+        candidates = worker._render(path, output, 320, 240, limits, first, appearance)
+        expected = thumbnail.to_webp(output.read_bytes(), width=320)
+        writes = []
+        save = Image.Image.save
+
+        def observe(self, target, format=None, **options):
+            writes.append(format)
+            return save(self, target, format=format, **options)
+
+        monkeypatch.setattr(Image.Image, "save", observe)
+        assert (
+            worker._render(
+                path, output, 320, 240, limits, first, appearance, output_format="WEBP"
+            )
+            == candidates
+        )
+        actual = output.read_bytes()
+        assert actual == expected
+        assert thumbnail.to_webp(actual, width=320, renderer_encoded=True) == expected
+        assert writes == ["WEBP"]
+
     def test_binary_streaming_preview_is_complete(self, tmp_path: Path) -> None:
         from PIL import Image
 
@@ -729,7 +802,7 @@ class TestRenderStlPreviewIsolated:
         assert result.parsed_triangles == 12
         assert result.bounds_min == (0.0, 0.0, 0.0)
         assert result.bounds_max == pytest.approx((3.8, 2.8, 0.0), abs=1e-6)
-        with Image.open(io.BytesIO(result.png)) as image:
+        with Image.open(io.BytesIO(result.image)) as image:
             assert image.format == "PNG"
             assert image.size == (96, 72)
 
@@ -838,8 +911,8 @@ class TestRenderStlPreviewIsolated:
         )
 
         assert first is not None and second is not None
-        assert first.png == second.png
-        pixels = np.asarray(Image.open(io.BytesIO(first.png)).convert("RGBA"))
+        assert first.image == second.image
+        pixels = np.asarray(Image.open(io.BytesIO(first.image)).convert("RGBA"))
         assert pixels[0, 0, 3] == 0
         assert int((pixels[:, :, 3] > 200).sum()) > 0
 
@@ -863,7 +936,7 @@ class TestRenderStlPreviewIsolated:
             )
 
         assert result is not None
-        pixels = np.asarray(Image.open(io.BytesIO(result.png)).convert("RGBA"))
+        pixels = np.asarray(Image.open(io.BytesIO(result.image)).convert("RGBA"))
         alpha = pixels[:, :, 3]
         center = alpha[alpha.shape[0] // 2, alpha.shape[1] // 2]
         grid_alpha_ceiling = int(GRID_ALPHA * 255)
@@ -884,7 +957,7 @@ class TestRenderStlPreviewIsolated:
         )
 
         assert result is not None
-        pixels = np.asarray(Image.open(io.BytesIO(result.png)).convert("RGBA"))
+        pixels = np.asarray(Image.open(io.BytesIO(result.image)).convert("RGBA"))
         ys, xs = np.where(pixels[:, :, 3] > 20)
         assert 0.25 < float(xs.mean() / pixels.shape[1]) < 0.75
         assert 0.25 < float(ys.mean() / pixels.shape[0]) < 0.75

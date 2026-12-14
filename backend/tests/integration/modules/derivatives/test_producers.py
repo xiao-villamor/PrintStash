@@ -535,6 +535,41 @@ class TestDeriveMesh:
         )
 
     @pytest.mark.parametrize(
+        "strategy", [ThumbnailStrategy.STREAMING, ThumbnailStrategy.FALLBACK]
+    )
+    def test_publishes_the_stl_workers_webp_bytes(
+        self, db_session, stored, monkeypatch, strategy
+    ):
+        from app.modules.media import stl_streaming
+        from app.modules.media.thumbnail_engine import ThumbnailEngine
+
+        source = trimesh.creation.box(extents=[1, 2, 3]).export(file_type="stl")
+        artifact = stored("bounded.stl", source)
+        monkeypatch.setitem(_overlay, "mesh_max_render_triangles", 1)
+        if strategy is ThumbnailStrategy.FALLBACK:
+            monkeypatch.setattr(
+                stl_streaming, "render_stl_preview_isolated", lambda *a, **kw: None
+            )
+
+        produced = []
+
+        def generate(request, *, on_output):
+            def capture(frame):
+                if isinstance(frame, ThumbnailOutput):
+                    produced.append((frame.strategy, frame.image))
+                return on_output(frame)
+
+            return ThumbnailEngine().generate(request, on_output=capture)
+
+        monkeypatch.setattr(mesh_isolation, "generate", generate)
+        result = producers.derive_mesh(artifact.id)
+        assert result.kinds[DerivativeKind.THUMBNAIL] is DerivativeState.READY
+        db_session.refresh(artifact)
+        published = get_backend().read_bytes(artifact.thumbnail_path)
+        assert published[8:12] == b"WEBP"
+        assert produced == [(strategy, published)]
+
+    @pytest.mark.parametrize(
         "preview, expected_complete",
         [
             (PreviewCoverage.COMPLETE, True),

@@ -18,7 +18,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, Literal
 
 from printstash_core.mesh.preview_profile import (
     DEFAULT_APPEARANCE,
@@ -48,7 +48,6 @@ if TYPE_CHECKING:
 
 _WORKER_VERSION = 1
 _MAX_RENDER_DIMENSION = 2048
-_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _MAX_TRIANGLES = 20_000_000
 _MAX_SOURCE_BYTES = 1 << 30
 _MAX_CANDIDATES = 20_000_000
@@ -222,14 +221,14 @@ def _render(
     appearance: PreviewAppearance = DEFAULT_APPEARANCE,
     *,
     reference_camera: bool = False,
+    output_format: Literal["PNG", "WEBP"] = "PNG",
 ) -> int:
-    import io
-
     import numpy as np
     from PIL import Image
 
     from app.modules.media import native_render
     from app.modules.media.mesh_render import RasterBudget, _rasterise_triangles
+    from app.modules.media.thumbnail_frame import encode_stl_frame
 
     # Keep the raster canvas at the requested output size.  The old half-size
     # canvas made the stored preview a two-times enlargement of a coarse,
@@ -361,6 +360,7 @@ def _render(
                 first,
                 appearance,
                 reference_camera=True,
+                output_format=output_format,
             )
         raise _InvalidSTL("no visible triangles")
 
@@ -477,9 +477,7 @@ def _render(
             scale,
         )
     rgba = Image.fromarray(pixels, mode="RGBA")
-    buffer = io.BytesIO()
-    rgba.save(buffer, format="PNG", optimize=True)
-    data = buffer.getvalue()
+    data = encode_stl_frame(rgba, output_format)
     if len(data) > 8 * 1024 * 1024:
         raise _BudgetExceeded("output budget")
     temporary = output.with_suffix(output.suffix + ".tmp")
@@ -510,6 +508,7 @@ def main(
     parser.add_argument("manifest", type=Path)
     parser.add_argument("width", type=int)
     parser.add_argument("height", type=int)
+    parser.add_argument("--output-format", choices=("PNG", "WEBP"), default="PNG")
     parser.add_argument("--max-triangles", type=int, required=True)
     parser.add_argument("--max-source-bytes", type=int, required=True)
     parser.add_argument("--max-candidates", type=int, required=True)
@@ -596,6 +595,7 @@ def main(
             limits,
             first,
             PreviewAppearance(args.preview_look, args.floor_grid),
+            output_format=args.output_format,
         )
         if snapshot_stl(args.source) != source:
             raise STLSourceChanged("source changed before publication")

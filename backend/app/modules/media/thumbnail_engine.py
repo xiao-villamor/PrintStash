@@ -915,21 +915,17 @@ class _Generation:
                 self.phases.start(MeshPhase.STREAMING, input_bytes=self.source_bytes)
                 from app.modules.media import stl_streaming
 
-                streamed = (
-                    stl_streaming.render_stl_preview_isolated(
-                        self.request.path,
-                        width=self.width,
-                        height=self.height,
-                        measurements=self.stl_measurements,
-                    )
-                    if self.stl_measurements is not None
-                    and os.environ.get(WORKER_MARKER) == str(os.getpid())
-                    else stl_streaming.render_stl_preview_isolated(
-                        self.request.path, width=self.width, height=self.height
-                    )
+                streamed = stl_streaming.render_stl_preview_isolated(
+                    self.request.path,
+                    width=self.width,
+                    height=self.height,
+                    output_format=self.request.output_format,
+                    measurements=self.stl_measurements
+                    if os.environ.get(WORKER_MARKER) == str(os.getpid())
+                    else None,
                 )
                 self.phases.finish(
-                    output_bytes=len(streamed.png) if streamed is not None else None,
+                    output_bytes=len(streamed.image) if streamed is not None else None,
                     triangle_count=streamed.triangle_count
                     if streamed is not None
                     else None,
@@ -938,7 +934,7 @@ class _Generation:
                     else PhaseOutcome.FAILED,
                 )
                 if streamed is not None:
-                    self.image = streamed.png
+                    self.image = streamed.image
                     self.strategy = ThumbnailStrategy.STREAMING
                     self.source_scan = SourceScanState.COMPLETE
                     self.preview_coverage = PreviewCoverage.COMPLETE
@@ -965,10 +961,13 @@ class _Generation:
             if self.image is None and self.packet is None and self.suffix == ".stl":
                 self.phases.start(MeshPhase.FALLBACK, input_bytes=self.source_bytes)
                 fallback = stl_fallback.render_stl_thumbnail(
-                    self.request.path, width=self.width, height=self.height
+                    self.request.path,
+                    width=self.width,
+                    height=self.height,
+                    output_format=self.request.output_format,
                 )
                 self.phases.finish(
-                    output_bytes=len(fallback.png) if fallback is not None else None,
+                    output_bytes=len(fallback.image) if fallback is not None else None,
                     triangle_count=fallback.triangle_count
                     if fallback is not None
                     else None,
@@ -977,7 +976,7 @@ class _Generation:
                     else PhaseOutcome.FAILED,
                 )
                 if fallback is not None:
-                    self.image = fallback.png
+                    self.image = fallback.image
                     self.strategy = ThumbnailStrategy.FALLBACK
                     self.preview_coverage = (
                         PreviewCoverage.COMPLETE

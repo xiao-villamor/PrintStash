@@ -636,7 +636,12 @@ def _derive_mesh(
                         normalize=True,
                         preserve_frame=frame.strategy is ThumbnailStrategy.FULL,
                         strategy=frame.strategy.value,
-                        renderer_encoded=frame.strategy is ThumbnailStrategy.FULL,
+                        renderer_encoded=frame.strategy
+                        in (
+                            ThumbnailStrategy.FULL,
+                            ThumbnailStrategy.STREAMING,
+                            ThumbnailStrategy.FALLBACK,
+                        ),
                         complete=frame.coverage.preview
                         in (
                             PreviewCoverage.COMPLETE,
