@@ -529,22 +529,37 @@ class TestCollectionNamesThatShareASlug:
             "collection_already_exists",
         )
 
+    @pytest.mark.parametrize(
+        ("first", "second", "paths"),
+        [
+            ("Дом", "Крепления", ("model", "model-2")),
+            ("打印件", "工具", ("model", "model-2")),
+            ("日本", "ねじ", ("model", "model-2")),
+            ("ネジ", "ツール", ("model", "model-2")),
+            ("PLA", "PLA 支架", ("pla", "pla-2")),
+            ("部品 2", "工具 2", ("2", "2-2")),
+        ],
+        ids=["cyrillic", "chinese", "kanji-hiragana", "katakana", "mixed", "digits"],
+    )
     def test_create_allocates_a_free_path_for_a_distinct_name(
-        self, client: TestClient, auth_headers: dict[str, str]
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        first: str,
+        second: str,
+        paths: tuple[str, str],
     ) -> None:
-        first = client.post(
-            "/api/v1/collections", json={"name": "Дом"}, headers=auth_headers
-        )
-        second = client.post(
-            "/api/v1/collections", json={"name": "Крепления"}, headers=auth_headers
-        )
+        created = [
+            client.post(
+                "/api/v1/collections", json={"name": name}, headers=auth_headers
+            )
+            for name in (first, second)
+        ]
 
-        assert (first.status_code, first.json()["path"]) == (201, "model")
-        assert (second.status_code, second.json()["name"], second.json()["path"]) == (
-            201,
-            "Крепления",
-            "model-2",
-        )
+        assert [
+            (resp.status_code, resp.json()["name"], resp.json()["path"])
+            for resp in created
+        ] == [(201, first, paths[0]), (201, second, paths[1])]
 
     def test_create_never_revives_a_trashed_collection_with_another_name(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
