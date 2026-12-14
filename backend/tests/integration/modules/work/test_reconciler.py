@@ -13,7 +13,7 @@ while it runs, and asks for a delayed pass at its source's next due time.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -689,6 +689,48 @@ class TestPass:
         assert PROBE.calls == 2
         assert [job.subject_key for job in _jobs(db_session)] == ["late"]
         assert _passes(engine, SOURCED) == []
+
+    def test_due_alarm_while_discovery_releases_its_claim_keeps_the_occurrence(
+        self, engine: InlineJobEngine, db_session: Session, monkeypatch
+    ) -> None:
+        from app.modules.work.sources import ScheduleSource, fixed
+
+        clock = utcnow().replace(second=3, microsecond=0)
+        cadence = fixed("* * * * * */5")
+        engine.catalog.definitions[SOURCED] = replace(
+            _definition(SOURCED),
+            source=ScheduleSource(SOURCED, cadence, settlement_cron=cadence),
+        )
+        db_session.add(
+            ReconcileCursor(
+                source=SOURCED, last_occurrence_at=clock - timedelta(seconds=3)
+            )
+        )
+        db_session.commit()
+        monkeypatch.setattr(reconciler_module, "utcnow", lambda: clock)
+        nudge(SOURCED, now=clock, delay=2)
+        (alarm,) = _passes(engine, SOURCED)
+        release = reconciler_module._release
+
+        def deliver_after_discovery(*args, **kwargs):
+            nonlocal clock
+            if alarm.status is EngineStatus.DELAYED:
+                # The owner saw no work before the deadline. Deliver the
+                # alarm while that pass still holds the single-flight claim.
+                clock += timedelta(seconds=2)
+                engine.advance(2)
+                assert engine.run_one() is alarm
+            return release(*args, **kwargs)
+
+        monkeypatch.setattr(reconciler_module, "_release", deliver_after_discovery)
+        run_pass(SOURCED, holder="owner")
+
+        assert alarm.status is EngineStatus.SUCCEEDED
+        assert [j.subject_key for j in _jobs(db_session)] == [
+            f"{SOURCED.value}@{clock.isoformat()}"
+        ]
+        cursor = db_session.get(ReconcileCursor, SOURCED)
+        assert cursor is not None and cursor.holder is None
 
     def test_overlapping_loser_does_not_cover_the_next_nudge(
         self, engine: InlineJobEngine, db_session: Session
