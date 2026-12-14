@@ -76,6 +76,9 @@ class ScheduleSource:
     # Only frequent schedules with a vault-only cadence can check it while
     # holding the settlement writer. Discovery may depend on external state.
     settlement_cron: CronFn | None = None
+    # A job can snapshot cadence-dependent intent from the expression that
+    # actually selected its occurrence.
+    occurrence_subject: Callable[[str, datetime], str] | None = None
 
     def pending(
         self, session: Session, *, now: datetime, limit: int
@@ -96,10 +99,14 @@ class ScheduleSource:
                 Job.kind == self.definition, col(Job.state).in_(ACTIVE_JOB_STATES)
             )
         ).first()
-        at = occurrence.astimezone(timezone.utc).isoformat()
+        if self.occurrence_subject is None:
+            at = occurrence.astimezone(timezone.utc).isoformat()
+            subject = f"{self.definition.value}@{at}"
+        else:
+            subject = self.occurrence_subject(expression, occurrence)
         return [
             WorkItem(
-                subject_key=f"{self.definition.value}@{at}",
+                subject_key=subject,
                 priority=self.priority,
                 occurrence_at=occurrence,
                 skip=SkipReason.PREVIOUS_STILL_RUNNING if running else None,
