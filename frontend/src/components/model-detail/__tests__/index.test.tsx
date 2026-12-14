@@ -1142,7 +1142,7 @@ describe("ModelDetail", () => {
       expect(screen.queryByText(/This item changed elsewhere/)).not.toBeInTheDocument();
     });
 
-    it("still reports an edit that lands between the cover write and its receipt", async () => {
+    it("still reports an edit carried in by the cover receipt", async () => {
       const user = userEvent.setup();
       const headers: string[] = [];
       renderDetail({
