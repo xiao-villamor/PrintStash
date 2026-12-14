@@ -56,6 +56,10 @@ class OwnedStorageObject(SQLModel, table=True):
 
     __tablename__ = "owned_storage_objects"
     __table_args__ = (
+        # Publication also checks retired generations, outside the active
+        # unique indexes. Retired keys can exceed PostgreSQL's btree tuple
+        # limit. Digest checks for backups also constrain this exact key.
+        Index("ix_owned_storage_objects_key", "key", postgresql_using="hash"),
         Index(
             "uq_owned_storage_active_provider_locator",
             "backend",
@@ -104,7 +108,7 @@ class OwnedStorageObject(SQLModel, table=True):
     )
     token: Optional[str] = Field(default=None, max_length=64)
     size_bytes: Optional[int] = None
-    sha256: Optional[str] = Field(default=None, max_length=64, index=True)
+    sha256: Optional[str] = Field(default=None, max_length=64)
     etag: Optional[str] = Field(default=None, max_length=255)
     version_id: Optional[str] = Field(default=None, max_length=1024)
     device: Optional[int] = Field(
@@ -117,7 +121,7 @@ class OwnedStorageObject(SQLModel, table=True):
         default=None, sa_column=Column(BigInteger, nullable=True)
     )
     created_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
-    committed_at: Optional[NaiveDatetime] = Field(default=None, index=True)
+    committed_at: Optional[NaiveDatetime] = None
     last_error: Optional[str] = Field(default=None, max_length=255)
 
 
@@ -126,6 +130,9 @@ class StorageDeleteIntent(SQLModel, table=True):
 
     __tablename__ = "storage_delete_intents"
     __table_args__ = (
+        # Check bound and legacy providers at the same key. The unique
+        # receipt indexes put the provider before the key.
+        Index("ix_storage_delete_intents_key", "key", postgresql_using="hash"),
         UniqueConstraint(
             "backend",
             "provider_ref",
@@ -159,7 +166,7 @@ class StorageDeleteIntent(SQLModel, table=True):
     size_bytes: int
     # Content evidence is revalidated immediately before a Guarded/manual
     # delete, preventing a replacement at the same key from being removed.
-    sha256: Optional[str] = Field(default=None, max_length=64, index=True)
+    sha256: Optional[str] = Field(default=None, max_length=64)
     etag: Optional[str] = Field(default=None, max_length=255)
     version_id: Optional[str] = Field(default=None, max_length=1024)
     device: Optional[int] = Field(

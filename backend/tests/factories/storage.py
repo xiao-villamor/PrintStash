@@ -31,8 +31,10 @@ import hashlib
 import json
 from typing import Any
 
+from sqlalchemy import insert
 from sqlmodel import Session
 
+from app.core.time import utcnow
 from app.db.models import (
     File,
     FileType,
@@ -84,7 +86,11 @@ def build_storage_publication_locator(
     **overrides: Any,
 ) -> StoragePublicationLocator:
     """One permanent SQL anchor, scoped to an exact backend namespace/key."""
-    key = key if key is not None else f"files/publication-{nth('storage_publication_locator')}.stl"
+    key = (
+        key
+        if key is not None
+        else f"files/publication-{nth('storage_publication_locator')}.stl"
+    )
     identifier = hashlib.sha256(
         json.dumps([backend, namespace, key], separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -178,6 +184,48 @@ def build_storage_delete_intent(
         **overrides,
     )
     return save(session, row)
+
+
+def build_storage_history_at_scale(
+    session: Session,
+    backend: StorageBackend,
+    *,
+    receipts: int = 0,
+    revocations: int = 0,
+) -> None:
+    """Grow the two ledgers independently with unrelated, already retired keys."""
+    now = utcnow()
+    namespace = backend.namespace_for(backend.thumbnail_key(1))
+    provider = provider_ref_for_backend(backend, namespace=namespace)
+
+    def proof():
+        return dict(
+            backend=backend.backend_name,
+            namespace=namespace,
+            provider_ref=provider,
+            key=backend.thumbnail_key(nth("retired-thumbnail")),
+            object_kind="thumbnail",
+            token=unique_hash("retired-token"),
+            size_bytes=1,
+        )
+
+    if receipts:
+        session.execute(
+            insert(OwnedStorageObject),
+            [
+                dict(**proof(), state=StorageObjectState.RETIRING, committed_at=now)
+                for _ in range(receipts)
+            ],
+        )
+    if revocations:
+        session.execute(
+            insert(StorageDeleteIntent),
+            [
+                dict(**proof(), status="completed", completed_at=now)
+                for _ in range(revocations)
+            ],
+        )
+    session.commit()
 
 
 def build_stored_file(

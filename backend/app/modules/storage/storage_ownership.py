@@ -10,9 +10,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
-from sqlalchemy import update
+from sqlalchemy import ColumnElement, func, literal_column, update
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
 from app.core.time import utcnow
@@ -105,6 +105,16 @@ def _namespace_for(backend: StorageBackend | RemoteIO, key: str) -> str:
     return _backend_name(backend)
 
 
+def _exact_key(session: Session, column: str, key: str) -> ColumnElement[bool]:
+    match = col(column) == key
+    if session.get_bind().dialect.name == "sqlite":
+        # Without statistics SQLite prefers the shorter backend index even
+        # when the entire vault uses one backend. Estimate a point lookup on
+        # the key. Generations and provider identity still need full checks.
+        return func.likelihood(match, literal_column("0.000001"))
+    return match
+
+
 def _locator_rows(
     session: Session,
     backend: StorageBackend | RemoteIO,
@@ -120,9 +130,9 @@ def _locator_rows(
     different destination and silently rebinding it to the new target.
     """
     backend_name = _backend_name(backend)
-    clauses = [OwnedStorageObject.key == key]
+    clauses = [_exact_key(session, OwnedStorageObject.key, key)]
     if backend_name != "unknown":
-        clauses.append(OwnedStorageObject.backend == backend_name)
+        clauses.append(col(OwnedStorageObject.backend) == backend_name)
     # Third-party/test adapters predating the namespace seam do not expose a
     # namespace.  Keep their compatibility path key-scoped; every production
     # StorageBackend supplies namespace_for and therefore receives exact
@@ -132,15 +142,15 @@ def _locator_rows(
         or hasattr(backend, "namespace")
     ):
         namespace = _namespace_for(backend, key)
-        clauses.append(OwnedStorageObject.namespace == namespace)
+        clauses.append(col(OwnedStorageObject.namespace) == namespace)
         expected_ref = provider_ref_for_backend(backend, namespace=namespace)
         if _backend_name(backend) == "local" and include_legacy:
             clauses.append(
-                (OwnedStorageObject.provider_ref == expected_ref)
-                | OwnedStorageObject.provider_ref.is_(None)  # type: ignore[union-attr]
+                (col(OwnedStorageObject.provider_ref) == expected_ref)
+                | col(OwnedStorageObject.provider_ref).is_(None)
             )
         else:
-            clauses.append(OwnedStorageObject.provider_ref == expected_ref)
+            clauses.append(col(OwnedStorageObject.provider_ref) == expected_ref)
     statement = select(OwnedStorageObject).where(*clauses)
     if states is not None:
         statement = statement.where(OwnedStorageObject.state.in_(states))  # type: ignore[attr-defined]
@@ -308,7 +318,7 @@ def _reserve_locked_publication(
         .where(
             OwnedStorageObject.backend == backend,
             OwnedStorageObject.namespace == namespace,
-            OwnedStorageObject.key == key,
+            _exact_key(session, OwnedStorageObject.key, key),
             (OwnedStorageObject.provider_ref == provider_ref)
             | OwnedStorageObject.provider_ref.is_(None),
             OwnedStorageObject.state != StorageObjectState.RETIRING,
@@ -1200,7 +1210,7 @@ def record_creation(
             .where(
                 OwnedStorageObject.backend == receipt.backend,
                 OwnedStorageObject.namespace == receipt.namespace,
-                OwnedStorageObject.key == receipt.key,
+                _exact_key(session, OwnedStorageObject.key, receipt.key),
             )
             .order_by(OwnedStorageObject.id)
             .execution_options(populate_existing=True)
@@ -1209,7 +1219,7 @@ def record_creation(
             select(StorageDeleteIntent).where(
                 StorageDeleteIntent.backend == receipt.backend,
                 StorageDeleteIntent.namespace == receipt.namespace,
-                StorageDeleteIntent.key == receipt.key,
+                _exact_key(session, StorageDeleteIntent.key, receipt.key),
                 (
                     (StorageDeleteIntent.provider_ref == effective_ref)
                     | StorageDeleteIntent.provider_ref.is_(None)

@@ -29,14 +29,19 @@ from app.modules.storage.storage_backend.contracts import (
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import (
+    adopt_publication,
     complete_publication,
+    prepare_bytes,
     publish_bytes,
     publish_file,
     publish_stream,
     record_creation,
     reserve_creation,
 )
+from tests._statements import StatementLog
 from tests.factories import build_file, build_model, build_user
+from tests.factories.storage import build_storage_history_at_scale
+from tests.fakes.sqlite_work import sqlite_work
 
 
 class _FailingLocalStorageBackend(LocalStorageBackend):
@@ -46,6 +51,38 @@ class _FailingLocalStorageBackend(LocalStorageBackend):
 
 
 class TestPublishBytes:
+    @pytest.mark.parametrize(
+        ("receipts", "revocations"),
+        [(2048, 0), (0, 2048)],
+        ids=["ownership", "deletion"],
+    )
+    def test_publication_work_is_bounded_by_the_locator(
+        self, db_session: Session, receipts: int, revocations: int
+    ):
+        backend = get_backend()
+
+        def publish(file_id: int):
+            key = backend.thumbnail_key(file_id)
+            with StatementLog().recording() as sql, sqlite_work(db_session) as work:
+                publication = prepare_bytes(
+                    db_session, backend, key, b"thumb", object_kind="thumbnail"
+                )
+                owned = adopt_publication(db_session, publication)
+                db_session.commit()
+            assert owned.state is StorageObjectState.COMMITTED
+            assert (owned.key, owned.token) == (key, publication.receipt.token)
+            assert backend.read_bytes(key) == b"thumb"
+            return work.instructions, sql.count, sql.max_bound_parameters
+
+        empty, count, bound = publish(3000)
+        build_storage_history_at_scale(
+            db_session, backend, receipts=receipts, revocations=revocations
+        )
+        populated, after_count, after_bound = publish(3001)
+
+        assert (after_count, after_bound) == (count, bound)
+        assert populated <= empty + 1000
+
     def test_fresh_session_resolves_a_committed_artifact_after_ack_failure(
         self, db_session: Session
     ) -> None:
