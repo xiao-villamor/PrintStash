@@ -5,7 +5,8 @@
 ### Added
 
 - **Materials** shows how much filament each spool has left as a gauge beside its weight, with spools at 15% or less marked as low.
-- Printer cards name the active spool in each loaded slot, with the fill level when the printer reports one.
+- Printer cards show a **Filaments** strip with a tile for each loaded feed: its colour, material, spool and how much is left, with a detail panel to assign or change the spool. Levels come from Spoolman for anyone who can view the printer, or from the printer's own estimate.
+- Printer cards show the bound smart outlet under **Power** with its latest power reading.
 - Browser extension users can search files and print profiles, select matching items and see how many selected files are outside the search.
 - Choose **Use downloaded file** to attach a model or ZIP directly from the extension's review and keep the selected photos.
 - The browser extension previews local covers and keeps file and photo choices when the file picker needs its own window.

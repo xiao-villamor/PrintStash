@@ -739,6 +739,10 @@ function FleetPrinterCard({
       remain_percent: null,
     })) ??
     [];
+  const nozzle =
+    row?.nozzle_diameter_mm != null
+      ? uiText("{value1} mm nozzle", { value1: formatNumber(row.nozzle_diameter_mm) })
+      : null;
   const model = printer.model_name || printer.detected_model;
   const Heading = grouped ? "h3" : "h2";
   const artworkUrl = printerArtwork(artworkPreference === "model" ? model : null).imageUrl;
@@ -873,15 +877,17 @@ function FleetPrinterCard({
           </div>
           {row && (row.nozzle_diameter_mm !== null || loadedSlots.length > 0 || row.power) && (
             <div className="space-y-2.5 border-t border-border px-4 py-3">
-              {loadedSlots.length > 0 && (
-                <FleetFeeds printerId={printer.id} slots={loadedSlots} levels={levels} />
+              {loadedSlots.length > 0 ? (
+                <FleetFeeds
+                  printerId={printer.id}
+                  slots={loadedSlots}
+                  levels={levels}
+                  detail={nozzle}
+                />
+              ) : (
+                nozzle && <p className="font-mono text-2xs text-muted-foreground">{nozzle}</p>
               )}
               {row.power && <FleetPower power={row.power} />}
-              {row.nozzle_diameter_mm !== null && (
-                <p className="font-mono text-2xs text-muted-foreground">
-                  {uiText("{value1} mm nozzle", { value1: formatNumber(row.nozzle_diameter_mm) })}
-                </p>
-              )}
             </div>
           )}
         </article>

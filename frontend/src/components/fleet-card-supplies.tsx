@@ -77,7 +77,7 @@ function FeedTile({
           >
             <span
               aria-hidden
-              className="flex size-4 items-center justify-center rounded-full border border-input font-mono text-2xs font-semibold leading-none"
+              className="flex size-4 items-center justify-center rounded-full font-mono text-2xs font-semibold leading-none ring-1 ring-border-strong"
               style={color ? { backgroundColor: color.hex, color: badgeInk(color.hex) } : undefined}
             >
               {index + 1}
@@ -139,21 +139,31 @@ function FeedTile({
   );
 }
 
+function SupplyHeading({ children, detail }: { children: string; detail?: string | null }) {
+  return (
+    <div className="flex items-baseline justify-between gap-2 font-mono text-2xs text-muted-foreground">
+      <h3 className="uppercase tracking-wide">{children}</h3>
+      {detail && <span className="truncate">{detail}</span>}
+    </div>
+  );
+}
+
 export function FleetFeeds({
   printerId,
   slots,
   levels,
+  detail,
 }: {
   printerId: number;
   slots: FleetLoadedSlot[];
   levels: ReadonlyMap<string, FleetSpoolLevel>;
+  /** A short fact about the toolhead, such as the nozzle diameter. */
+  detail?: string | null;
 }) {
   return (
     <section aria-label={uiText("Filaments")} className="space-y-1.5">
-      <h3 className="font-mono text-2xs uppercase tracking-wide text-muted-foreground">
-        {uiText("Filaments")}
-      </h3>
-      <ul className="grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-1.5">
+      <SupplyHeading detail={detail}>{uiText("Filaments")}</SupplyHeading>
+      <ul className="grid grid-cols-[repeat(auto-fit,minmax(5.5rem,1fr))] gap-1.5">
         {slots.map((slot, index) => (
           <FeedTile
             key={slot.slot_key}
@@ -185,30 +195,30 @@ const OUTLET_HEALTH = {
 export function FleetPower({ power }: { power: FleetPrinterPower }) {
   const healthy = HEALTHY_OUTLET.has(power.health);
   return (
-    <section
-      aria-label={uiText("Power")}
-      className="flex min-w-0 items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5"
-    >
-      <Plug aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate text-xs font-medium" title={power.connection_name}>
-        {power.connection_name}
-      </span>
-      {!healthy ? (
-        <Chip tone="warning">{uiText(OUTLET_HEALTH[power.health])}</Chip>
-      ) : power.watts !== null ? (
-        <span
-          className="shrink-0 font-mono text-xs font-semibold tabular-nums"
-          title={power.observed_at ?? undefined}
-        >
-          {uiText("{value1} W", {
-            value1: formatNumber(power.watts, { maximumFractionDigits: 0 }),
-          })}
+    <section aria-label={uiText("Power")} className="space-y-1.5">
+      <SupplyHeading>{uiText("Power")}</SupplyHeading>
+      <div className="flex min-w-0 items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5">
+        <Plug aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate text-xs font-medium" title={power.connection_name}>
+          {power.connection_name}
         </span>
-      ) : (
-        <span className="shrink-0 text-2xs text-muted-foreground">
-          {uiText("No recent reading")}
-        </span>
-      )}
+        {!healthy ? (
+          <Chip tone="warning">{uiText(OUTLET_HEALTH[power.health])}</Chip>
+        ) : power.watts !== null ? (
+          <span
+            className="shrink-0 font-mono text-xs font-semibold tabular-nums"
+            title={power.observed_at ?? undefined}
+          >
+            {uiText("{value1} W", {
+              value1: formatNumber(power.watts, { maximumFractionDigits: 0 }),
+            })}
+          </span>
+        ) : (
+          <span className="shrink-0 text-2xs text-muted-foreground">
+            {uiText("No recent reading")}
+          </span>
+        )}
+      </div>
     </section>
   );
 }
