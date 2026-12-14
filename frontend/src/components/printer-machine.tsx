@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { MoonrakerSpoolReference } from "@/components/printer-material-observation";
+import { filamanSpoolReference } from "@/features/printers/spool-display";
 import { Button } from "@/components/ui/button";
 import type { useMachineSetup } from "@/features/printers/materials";
 import { formatNumber } from "@/lib/format";
@@ -136,6 +137,7 @@ export function MachineMaterials({
   heading?: string;
 }) {
   const ams = new Map<string, Array<{ tray: string; slot: MaterialSlotRead }>>();
+  const boxes = new Map<string, Array<{ tray: string; slot: MaterialSlotRead }>>();
   const other: MaterialSlotRead[] = [];
   const external: MaterialSlotRead[] = [];
   const slots = setup.slots.filter(
@@ -143,11 +145,18 @@ export function MachineMaterials({
   );
   for (const slot of slots) {
     const match = slot.source === "bambu_ams" && /^ams:([^:]+):([^:]+)$/.exec(slot.slot_key);
+    const box = slot.source === "qidi_box" && /^qidi_box:(\d+):(\d+)$/.exec(slot.slot_key);
     if (match) {
       const [, unit, tray] = match;
       const bank = ams.get(unit) ?? [];
       bank.push({ tray, slot });
       ams.set(unit, bank);
+    } else if (box) {
+      // The key's Box index counts from zero; operators number Boxes from one.
+      const unit = String(Number(box[1]) + 1);
+      const bank = boxes.get(unit) ?? [];
+      bank.push({ tray: box[2], slot });
+      boxes.set(unit, bank);
     } else if (
       slot.source === "bambu_ams" &&
       (slot.slot_key === "external" || slot.slot_key === "external:254")
@@ -190,6 +199,29 @@ export function MachineMaterials({
                       className="min-w-0 rounded-md border border-border bg-muted/30 p-2"
                     >
                       <MaterialSlot slot={slot} label={uiText("Tray {value1}", { value1: tray })} />
+                    </li>
+                  ))}
+              </ul>
+            </section>
+          ))}
+          {[...boxes].map(([unit, positions]) => (
+            <section
+              key={`qidi-${unit}`}
+              aria-label={uiText("QIDI Box {value1}", { value1: unit })}
+              className="space-y-2"
+            >
+              <h3 className="font-mono text-xs font-medium text-muted-foreground">
+                {uiText("QIDI Box {value1}", { value1: unit })}
+              </h3>
+              <ul className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {positions
+                  .sort((left, right) => Number(left.tray) - Number(right.tray))
+                  .map(({ tray, slot }) => (
+                    <li
+                      key={slot.slot_key}
+                      className="min-w-0 rounded-md border border-border bg-muted/30 p-2"
+                    >
+                      <MaterialSlot slot={slot} label={uiText("Slot {value1}", { value1: tray })} />
                     </li>
                   ))}
               </ul>
@@ -284,6 +316,7 @@ function MaterialSlot({
       : undefined;
   const loadedMaterial = slot.material_type ?? slot.spool_name;
   const stale = slot.stale && ` · ${uiText("Stale")}`;
+  const reference = filamanSpoolReference(slot);
   return (
     <div className="flex min-w-0 items-center gap-2 text-xs">
       <span
@@ -312,6 +345,7 @@ function MaterialSlot({
                 : knownUiText(slot.state)}
               {stale}
             </span>
+            {reference && <span className="block text-muted-foreground">{reference}</span>}
           </>
         )}
       </span>

@@ -11,7 +11,11 @@ import { ConfirmModal } from "@/components/ui/confirm-modal";
 import "./printer-detail-content.css";
 
 import { usePrinterMaterials } from "@/features/printers/materials";
-import { spoolDisplayColor, spoolIdentityLabel } from "@/features/printers/spool-display";
+import {
+  filamanSpoolReference,
+  spoolDisplayColor,
+  spoolIdentityLabel,
+} from "@/features/printers/spool-display";
 import { chooseSpool, currentSpool, type SpoolChoice } from "@/features/printers/spool-plan";
 import { useAuth } from "@/lib/auth-context";
 import { parseApiError } from "@/lib/errors";
@@ -90,6 +94,9 @@ function parseSlotState(value: string): SlotState {
   if (value === "empty") return "empty";
   return "unknown";
 }
+
+// Provider feeds the printer desk draws as banks of trays or slots.
+const BANKED_SOURCES = new Set<MaterialSlotRead["source"]>(["bambu_ams", "qidi_box"]);
 
 function sourceLabel(slot: MaterialSlotRead): string {
   if (slot.stale) return uiText("stale · treated as unknown");
@@ -515,10 +522,10 @@ function MaterialEditor({
               ))}
           </dl>
         )}
-      {inWorkspace && providerSlots.some((slot) => slot.source === "bambu_ams") && (
+      {inWorkspace && providerSlots.some((slot) => BANKED_SOURCES.has(slot.source)) && (
         <MachineMaterials
           setup={{
-            slots: providerSlots.filter((slot) => slot.source === "bambu_ams"),
+            slots: providerSlots.filter((slot) => BANKED_SOURCES.has(slot.source)),
             nozzle: undefined,
             isPending: false,
             isError: false,
@@ -529,7 +536,7 @@ function MaterialEditor({
       )}
       <div className="printer-reference-list">
         {providerSlots
-          .filter((slot) => !inWorkspace || slot.source !== "bambu_ams")
+          .filter((slot) => !inWorkspace || !BANKED_SOURCES.has(slot.source))
           .map((slot) => (
             <div key={`${slot.source}-${slot.slot_key}`} className="printer-reference-row">
               <div>
@@ -545,6 +552,7 @@ function MaterialEditor({
                           uiText("Unknown")
                         : slotStateLabel(slot.state)}
                       {slot.state === "loaded" ? ` · ${slotStateLabel(slot.state)}` : ""}
+                      {filamanSpoolReference(slot) && ` · ${filamanSpoolReference(slot)}`}
                       {slot.observed_at && (
                         <>
                           {" · "}

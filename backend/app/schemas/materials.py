@@ -124,7 +124,10 @@ class MaterialSlotRead(BaseModel):
     spool_filament_id: int | None = None
     external_spool_id: int | None = Field(
         default=None,
-        description="Spool number reported by Moonraker. Inventory is unverified.",
+        description=(
+            "Spool number reported by Moonraker or recorded by FilaMan for a QIDI "
+            "Box slot. Inventory is unverified."
+        ),
     )
     observed_at: datetime | None = None
     stale: bool = False

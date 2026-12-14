@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict
 from urllib.parse import unquote, urlparse
 
 from printstash_core.printers import ArtifactCaptureClient
+from printstash_core.printers.qidi_box import qidi_box_material_slots
 from sqlalchemy import update
 from sqlmodel import Session, col, select
 
@@ -580,6 +581,9 @@ class PrinterHub:
         self._live_runs: dict[int, _LiveRun] = {}
         self._status_connections: dict[int, object] = {}
         self._spool_usage_windows: dict[int, _SpoolUsageWindow] = {}
+        # printer_id -> (connection, last synced QIDI Box slots). Box objects
+        # can change during every tool change; identical reports skip the DB.
+        self._qidi_box_reports: dict[int, tuple[object, list[dict[str, Any]]]] = {}
         self._status_frame = 0
         self._loop: asyncio.AbstractEventLoop | None = None
         self._refresh: Future[None] | None = None
@@ -665,6 +669,7 @@ class PrinterHub:
             self._subscriptions.pop(printer_id, None)
             self._status_connections.pop(printer_id, None)
             self._spool_usage_windows.pop(printer_id, None)
+            self._qidi_box_reports.pop(printer_id, None)
             self.snapshots.pop(printer_id, None)
             self._clear_live_print(printer_id)
             self._last_status_write.pop(printer_id, None)
@@ -905,6 +910,7 @@ class PrinterHub:
     async def _provider_offline(self, printer_id: int, error: str) -> None:
         self._status_connections.pop(printer_id, None)
         self._spool_usage_windows.pop(printer_id, None)
+        self._qidi_box_reports.pop(printer_id, None)
         self._history_requested.discard(printer_id)
         self.snapshots.pop(printer_id, None)
         self._clear_live_print(printer_id)
@@ -1044,6 +1050,10 @@ class PrinterHub:
                     )
                 finally:
                     end_mutating_operation()
+        if provider is PrinterProvider.MOONRAKER and (
+            "multi_color_controller" in changes or "save_variables" in changes
+        ):
+            await self._sync_qidi_box(printer_id, snap, connection)
 
         window = None
         new_usage_start = False
@@ -1482,6 +1492,44 @@ class PrinterHub:
             estimated_finish_at=eta,
         )
 
+    async def _sync_qidi_box(
+        self, printer_id: int, snap: dict[str, Any], connection: object | None
+    ) -> None:
+        # Klipper sends a changed top-level field whole, so the merged snapshot
+        # holds the Box's current state even when one frame carries a delta.
+        slots = qidi_box_material_slots(snap)
+        if slots is None:
+            return
+        reported = self._qidi_box_reports.get(printer_id)
+        if (
+            connection is not None
+            and reported is not None
+            and reported[0] is connection
+            and reported[1] == slots
+        ):
+            return
+        if not begin_mutating_operation():
+            return
+        try:
+            applied = await asyncio.to_thread(
+                self._sync_material_state_db,
+                printer_id,
+                list(slots),
+                provider=PrinterProvider.MOONRAKER,
+                source=MaterialSource.QIDI_BOX,
+            )
+        except Exception:
+            logger.exception(
+                "printer hub: QIDI Box state sync failed for %s", printer_id
+            )
+        else:
+            # A report the printer's settings refused must be retried once
+            # they allow it, so only an applied report suppresses repeats.
+            if applied and connection is not None:
+                self._qidi_box_reports[printer_id] = (connection, slots)
+        finally:
+            end_mutating_operation()
+
     def _sync_material_state_db(
         self,
         printer_id: int,
@@ -1489,7 +1537,9 @@ class PrinterHub:
         tools: list[object] | None = None,
         *,
         provider: PrinterProvider | None = None,
-    ) -> None:
+        source: MaterialSource | None = None,
+    ) -> bool:
+        """Record one provider report, or return False when it does not apply."""
         with self._session_factory.session() as session:
             printer = spool_consumption.lock_printer(session, printer_id)
             if (
@@ -1498,12 +1548,13 @@ class PrinterHub:
                 or not printer.provider_material_sync_enabled
                 or (provider is not None and printer.provider != provider)
             ):
-                return
-            source = (
-                MaterialSource.BAMBU_AMS
-                if printer.provider == PrinterProvider.BAMBU_LAN
-                else MaterialSource.MOONRAKER_SPOOLMAN
-            )
+                return False
+            if source is None:
+                source = (
+                    MaterialSource.BAMBU_AMS
+                    if printer.provider == PrinterProvider.BAMBU_LAN
+                    else MaterialSource.MOONRAKER_SPOOLMAN
+                )
             existing = {
                 row.slot_key: row
                 for row in session.exec(
@@ -1519,15 +1570,21 @@ class PrinterHub:
             for item in slots:
                 if not isinstance(item, dict):
                     continue
-                if source == MaterialSource.MOONRAKER_SPOOLMAN:
-                    # In this source's namespace spool_id stores the reported
-                    # number only. Moonraker supplies no inventory identity or
-                    # evidence of a physical load.
+                if source in (
+                    MaterialSource.MOONRAKER_SPOOLMAN,
+                    MaterialSource.QIDI_BOX,
+                ):
+                    # In these sources' namespaces spool_id stores the reported
+                    # number only. Neither supplies an inventory identity. Only
+                    # the QIDI Box occupancy sensor is evidence of a load.
                     number = item.get("external_spool_id")
                     item = {
                         "slot_key": item.get("slot_key"),
                         "label": item.get("label"),
                         "tool_key": item.get("tool_key"),
+                        "state": item.get("state")
+                        if source == MaterialSource.QIDI_BOX
+                        else None,
                         "spool_id": number
                         if type(number) is int and number > 0
                         else None,
@@ -1649,6 +1706,7 @@ class PrinterHub:
             if facts_changed:
                 printer.updated_at = now
             session.commit()
+            return True
 
     async def _mark_status(
         self,

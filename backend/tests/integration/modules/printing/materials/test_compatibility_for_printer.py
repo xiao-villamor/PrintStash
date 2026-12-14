@@ -230,6 +230,56 @@ class TestCompatibilityForPrinter:
         # stale reading is unproven rather than wrong.
         assert result.verdict == "unknown"
 
+    @pytest.mark.parametrize(
+        ("loaded", "verdict"), [("PLA", "compatible"), ("ABS", "mismatch")]
+    )
+    def test_qidi_box_occupancy_leaves_the_operators_feed_decisive(
+        self,
+        db_session: Session,
+        printer: Printer,
+        operator: User,
+        pla_artifact: File,
+        loaded: str,
+        verdict: str,
+    ) -> None:
+        load_manual_state(db_session, printer, operator, material=loaded)
+        for position in (1, 2):
+            build_material_slot(
+                db_session,
+                printer,
+                source=MaterialSource.QIDI_BOX,
+                slot_key=f"qidi_box:0:{position}",
+                material_type=None,
+                spool_id=40 + position,
+            )
+
+        result = materials.compatibility_for_printer(
+            db_session, int(pla_artifact.id), int(printer.id)
+        )
+
+        # The Box proves a spool is present, not what it holds.
+        assert result.verdict == verdict
+
+    def test_qidi_box_occupancy_alone_leaves_material_unknown(
+        self, db_session: Session, printer: Printer, pla_artifact: File
+    ) -> None:
+        build_material_slot(
+            db_session,
+            printer,
+            source=MaterialSource.QIDI_BOX,
+            slot_key="qidi_box:0:1",
+            material_type=None,
+        )
+
+        result = materials.compatibility_for_printer(
+            db_session, int(pla_artifact.id), int(printer.id)
+        )
+
+        assert (result.verdict, result.reasons) == (
+            "unknown",
+            ("printer_material_unknown",),
+        )
+
     @pytest.mark.parametrize("material", [None, "PLA", "ABS"])
     def test_reports_a_tracked_spool_it_cannot_resolve_as_unknown(
         self,
