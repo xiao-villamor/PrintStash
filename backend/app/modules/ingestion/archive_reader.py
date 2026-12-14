@@ -23,6 +23,11 @@ def _reservation_size(entry: ArchiveEntry) -> int:
     return max(1, entry.size_bytes)
 
 
+def _wait_for_read(task: Future[StagedArchiveEntry]) -> None:
+    while not wait((task,), timeout=0.25).done:
+        checkpoint()
+
+
 def read_ahead(
     entries: tuple[ArchiveEntry, ...],
     *,
@@ -84,6 +89,7 @@ def read_ahead(
                 checkpoint(force=True)
                 if failure is not None:
                     raise failure
+                prefetched = future is not None
                 if future is None:
                     size = _reservation_size(entry)
                     if current is None:
@@ -92,9 +98,25 @@ def read_ahead(
                         current.admit(size)
                     future = reader.submit(read, entry, current.directory)
                 assert current is not None
-                while not wait((future,), timeout=0.25).done:
-                    checkpoint()
-                output = future.result()
+                _wait_for_read(future)
+                try:
+                    output = future.result()
+                except OSError as exc:
+                    if not prefetched or exc.errno != errno.ENOSPC:
+                        raise
+                    assert spare is not None
+                    checkpoint(force=True)
+                    # The prior yield released its bytes and credit durably.
+                    # Retire the joined reader's failed window before admitting
+                    # the same member in the now empty prior window.
+                    current.close()
+                    current, spare = spare, None
+                    disabled = True
+                    checkpoint(force=True)
+                    current.admit(_reservation_size(entry))
+                    future = reader.submit(read, entry, current.directory)
+                    _wait_for_read(future)
+                    output = future.result()
                 future = None
                 if index + 1 < len(entries) and not disabled:
                     following = entries[index + 1]
