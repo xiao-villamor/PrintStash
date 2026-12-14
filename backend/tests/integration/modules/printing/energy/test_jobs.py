@@ -12,7 +12,7 @@ from sqlmodel import Session, select
 from app.core.config import _overlay
 from app.core.time import ensure_utc, utcnow
 from app.db.models import Job, JobKind, User
-from app.db.models.energy import EnergyHealth, EnergyWork
+from app.db.models.energy import EnergyBinding, EnergyHealth, EnergyWork
 from app.modules.printing.energy import (
     EnergyError,
     EnergyProvider,
@@ -28,6 +28,7 @@ from app.modules.printing.energy import (
     sampling,
     shelly,
 )
+from app.modules.printing.energy import jobs as energy_jobs
 from app.modules.work import service
 from app.modules.work.submission import nudge_after_commit
 from app.runtime.engine.inline import InlineJobEngine
@@ -547,3 +548,113 @@ class TestJobs:
         assert item.health == EnergyHealth.CONNECTED
         assert item.failures == 0
         assert home_meter == ["test-token", "test-token"]
+
+
+class _Context:
+    def __init__(self, subject_key: str, *, cancelled: bool = False) -> None:
+        self.job_id = str(uuid4())
+        self.subject_key = subject_key
+        self.attempt = 1
+        self.execution_epoch = "epoch"
+        self._cancelled = cancelled
+        self.updates: list[dict] = []
+
+    def cancelled(self) -> bool:
+        return self._cancelled
+
+    def update(self, **fields: object) -> None:
+        self.updates.append(fields)
+
+
+class TestJobHooks:
+    @pytest.mark.parametrize(
+        "subject",
+        ["meter/00000000-0000-0000-0000-000000000000", "energy/0000000000000000"],
+        ids=["prefix", "uuid-spelling"],
+    )
+    def test_refuses_a_foreign_subject(self, subject: str) -> None:
+        with pytest.raises(ValueError):
+            energy_jobs._identity(subject)
+
+    @pytest.mark.parametrize(
+        ("code", "health"),
+        [
+            (ErrorCode.UNAVAILABLE, EnergyHealth.NO_DATA),
+            (ErrorCode.TIMEOUT, EnergyHealth.DELAYED),
+            (ErrorCode.INVALID_RESPONSE, EnergyHealth.REVIEW),
+        ],
+    )
+    def test_classifies_a_meter_failure(
+        self, code: ErrorCode, health: EnergyHealth
+    ) -> None:
+        assert energy_jobs._problem(EnergyError(code)).health == health
+
+    def test_ignores_hooks_for_missing_work(self, db_session: Session) -> None:
+        subject = f"energy/{uuid4()}"
+
+        energy_jobs._cancel(db_session, subject)
+        energy_jobs._failed(db_session, subject, "boom")
+
+        assert energy_jobs._retry(db_session, subject) is False
+
+    def test_ignores_a_claim_for_another_job(self, probe_api) -> None:
+        ctx = _Context(f"energy/{probe_api[1]}")
+
+        assert energy_jobs._claim(ctx, probe_api[1]) is None
+
+    def test_cancel_pauses_a_pending_probe(
+        self, db_session: Session, probe_api
+    ) -> None:
+        energy_jobs._cancel(db_session, f"energy/{probe_api[1]}")
+
+        item = db_session.get(EnergyWork, probe_api[1])
+        assert item is not None
+        assert (item.health, item.error_code, item.due_at) == (
+            EnergyHealth.PAUSED,
+            "energy_cancelled",
+            None,
+        )
+
+    def test_failure_interrupts_a_pending_probe(
+        self, db_session: Session, probe_api
+    ) -> None:
+        energy_jobs._failed(db_session, f"energy/{probe_api[1]}", "crashed")
+
+        item = db_session.get(EnergyWork, probe_api[1])
+        assert item is not None
+        assert item.error_code == "energy_probe_interrupted"
+
+    def test_retry_skips_a_probe_with_a_result(
+        self, db_session: Session, work_engine: InlineJobEngine, probe_api, home_meter
+    ) -> None:
+        work_engine.drain()
+        db_session.expire_all()
+
+        assert energy_jobs._retry(db_session, f"energy/{probe_api[1]}") is False
+
+    def test_retry_skips_a_probe_of_a_paused_connection(
+        self, db_session: Session, admin: User, probe_api
+    ) -> None:
+        connections.change(db_session, admin, probe_api[0], 1, "pause")
+
+        assert energy_jobs._retry(db_session, f"energy/{probe_api[1]}") is False
+
+    def test_cancel_pauses_the_binding_it_samples(
+        self, db_session: Session, bound_api: tuple[int, int]
+    ) -> None:
+        item = db_session.exec(
+            select(EnergyWork).where(EnergyWork.binding_id == bound_api[1])
+        ).one()
+
+        energy_jobs._cancel(db_session, f"energy/{item.id}")
+
+        binding = db_session.get(EnergyBinding, bound_api[1])
+        assert binding is not None
+        assert binding.error_code == "energy_cancelled"
+
+    def test_compaction_stops_when_cancelled(self) -> None:
+        ctx = _Context("energy-retention", cancelled=True)
+
+        energy_jobs._compact(ctx)
+
+        assert ctx.updates == []
