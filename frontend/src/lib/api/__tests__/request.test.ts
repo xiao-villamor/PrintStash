@@ -261,7 +261,7 @@ describe("downloadFilename", () => {
     await downloadAuthenticatedFile("/api/v1/files/7/download", "../");
     expect(clickedFilename).toBe("header.gcode");
 
-    fetchMock.mockResolvedValue(blobResponse());
+    fetchMock.mockImplementation(() => Promise.resolve(blobResponse()));
     await downloadAuthenticatedFile("/api/v1/files/7/download");
     expect(clickedFilename).toBe("download");
   });
@@ -355,6 +355,56 @@ describe("protected byte session isolation", () => {
     pending.resolve(jsonResponse({ detail: "expired" }, 401));
     expect(await outcome).toMatchObject({ name: "AbortError", message: "request_session_changed" });
     expect(getUser()?.id).toBe(9);
+  });
+});
+
+describe("versioned thumbnail caching", () => {
+  const owner = (id: number) =>
+    storeLogin("", { id, username: `owner-${id}`, email: null, is_superuser: false });
+
+  it("scopes the cached URL to the signed-in account", async () => {
+    owner(7);
+    fetchMock.mockResolvedValueOnce(blobResponse());
+
+    await getAuthenticatedBlob("/api/v1/files/1/thumbnail?v=0123456789ab");
+
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      "/api/v1/files/1/thumbnail?v=0123456789ab&account=7",
+    );
+    expect(initOf(0)).toMatchObject({ cache: "default" });
+  });
+
+  it("requests another URL for the next account on the same browser", async () => {
+    owner(7);
+    fetchMock.mockImplementation(() => Promise.resolve(blobResponse()));
+    await getAuthenticatedBlob("/api/v1/files/1/thumbnail?v=0123456789ab");
+    owner(9);
+
+    await getAuthenticatedBlob("/api/v1/files/1/thumbnail?v=0123456789ab");
+
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      "/api/v1/files/1/thumbnail?v=0123456789ab&account=7",
+      "/api/v1/files/1/thumbnail?v=0123456789ab&account=9",
+    ]);
+  });
+
+  it("revalidates a versioned URL when no account is known", async () => {
+    fetchMock.mockResolvedValueOnce(blobResponse());
+
+    await getAuthenticatedBlob("/api/v1/files/1/thumbnail?v=0123456789ab");
+
+    expect(String(fetchMock.mock.calls[0][0])).toBe("/api/v1/files/1/thumbnail?v=0123456789ab");
+    expect(initOf(0)).toMatchObject({ cache: "no-cache" });
+  });
+
+  it("revalidates an unversioned URL unchanged", async () => {
+    owner(7);
+    fetchMock.mockResolvedValueOnce(blobResponse());
+
+    await getAuthenticatedBlob("/api/v1/files/1/thumbnail");
+
+    expect(String(fetchMock.mock.calls[0][0])).toBe("/api/v1/files/1/thumbnail");
+    expect(initOf(0)).toMatchObject({ cache: "no-cache" });
   });
 });
 

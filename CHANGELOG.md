@@ -32,6 +32,7 @@
 
 ### Fixed
 
+- Signing in and out in Chrome on Android no longer waits about a minute. Cached thumbnails are kept per account, so the next person on a shared browser still never sees your pictures.
 - The browser extension follows the selected print profile when you switch profiles on a model page. It asks you to choose if the requested file is unavailable.
 - The extension finds additional print settings on Creality Cloud, recognizes Cults links with underscores and lists printable files alongside source projects on Thingiverse and MyMiniFactory.
 - The extension recognizes translated Cults pages, keeps the displayed title and finds earlier imports across languages. For a Cults model that requires manual attachment, you can choose which photos to include.

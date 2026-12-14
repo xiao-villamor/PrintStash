@@ -1,4 +1,5 @@
 import { emitUnauthorized, getStoredToken } from "@/lib/auth";
+import { getUser } from "@/lib/auth-store";
 import { ApiError } from "@/lib/errors";
 import {
   getSessionVersion,
@@ -51,20 +52,33 @@ function isVersionedArtifact(path: string): boolean {
   return /[?&]v=[^&]/.test(path);
 }
 
-/** Revalidate artifact bytes (versioned ones may come from the HTTP cache);
- * failed cross-origin delivery retries with the same credentials. */
+/**
+ * The URL a versioned artifact is cached under for the signed-in account, or
+ * null when no account is known. The browser cache is keyed by URL alone, so
+ * the account keeps the next account on a shared browser from reusing these
+ * bytes. Sign-in and sign-out no longer send Clear-Site-Data (#802); the server
+ * marks a thumbnail immutable only when the account matches the session.
+ */
+function accountCachedPath(path: string): string | null {
+  if (!isVersionedArtifact(path)) return null;
+  const account = getUser()?.id;
+  return account === undefined ? null : `${path}&account=${account}`;
+}
+
+/** Revalidate artifact bytes (account-scoped versioned ones may come from the
+ * HTTP cache); failed cross-origin delivery retries with the same credentials. */
 async function fetchArtifact(
-  path: string,
+  requested: string,
   session: RequestContext,
   delivery: { headers: Record<string, string>; credentials?: RequestCredentials } = {
     headers: authHeaders(),
   },
 ): Promise<Response> {
+  const cached = accountCachedPath(requested);
+  const path = cached ?? requested;
   const options: RequestInit = {
     ...delivery,
-    // The server marks the current versioned thumbnail immutable; sign-in and
-    // sign-out clear the browser cache, so it never outlives the account.
-    cache: isVersionedArtifact(path) ? "default" : "no-cache",
+    cache: cached === null ? "no-cache" : "default",
     signal: session.signal,
   };
   const proxy = async () => {

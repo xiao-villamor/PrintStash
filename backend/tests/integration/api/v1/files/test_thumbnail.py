@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlmodel import select
 
 from app.core.time import utcnow
-from app.db.models import CollectionRole
+from app.db.models import CollectionRole, User
 from app.modules.library.model_views.thumbnails import thumbnail_version
 from app.modules.storage.storage_backend.runtime import get_backend
 
@@ -210,8 +211,10 @@ class TestFileThumbnail:
 
 
 class TestVersionedThumbnailCaching:
-    """The current versioned URL is kept by the browser without asking again;
-    anything else keeps revalidating, so a stale URL never pins old bytes."""
+    """The current versioned URL, scoped to the signed-in account, is kept by the
+    browser without asking again. Anything else keeps revalidating: a stale URL
+    never pins old bytes, and one account's cached picture is never reused for
+    another account on the same browser (#802 removed Clear-Site-Data)."""
 
     def _published(self, db_session, make_model, make_file):
         row = make_file(make_model("cached-thumb"))
@@ -223,13 +226,21 @@ class TestVersionedThumbnailCaching:
         db_session.commit()
         return row, thumbnail_version(row.id, key)
 
-    def test_marks_the_current_version_immutable(
+    @staticmethod
+    def _account(db_session) -> int:
+        user = db_session.exec(select(User).where(User.username == "test-writer")).one()
+        assert user.id is not None
+        return user.id
+
+    def test_marks_the_current_version_for_this_account_immutable(
         self, client, auth_headers, db_session, make_model, make_file
     ):
         row, version = self._published(db_session, make_model, make_file)
+        account = self._account(db_session)
 
         response = client.get(
-            f"/api/v1/files/{row.id}/thumbnail?v={version}", headers=auth_headers
+            f"/api/v1/files/{row.id}/thumbnail?v={version}&account={account}",
+            headers=auth_headers,
         )
 
         assert response.status_code == 200, response.text
@@ -238,15 +249,25 @@ class TestVersionedThumbnailCaching:
         )
 
     @pytest.mark.parametrize(
-        "query", ["", "?v=000000000000"], ids=["unversioned", "stale"]
+        "query",
+        [
+            "",
+            "?v=000000000000&account={account}",
+            "?v={version}",
+            "?v={version}&account={other}",
+            "?v={version}&account=me",
+        ],
+        ids=["unversioned", "stale", "unscoped", "another-account", "malformed"],
     )
     def test_revalidates_any_other_url(
         self, client, auth_headers, db_session, make_model, make_file, query
     ):
-        row, _ = self._published(db_session, make_model, make_file)
+        row, version = self._published(db_session, make_model, make_file)
+        account = self._account(db_session)
+        url = query.format(version=version, account=account, other=account + 1)
 
         response = client.get(
-            f"/api/v1/files/{row.id}/thumbnail{query}", headers=auth_headers
+            f"/api/v1/files/{row.id}/thumbnail{url}", headers=auth_headers
         )
 
         assert response.status_code == 200, response.text
