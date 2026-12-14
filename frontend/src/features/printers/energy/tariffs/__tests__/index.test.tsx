@@ -54,13 +54,13 @@ describe("electricity tariffs", () => {
     });
 
     expect(await screen.findByText("Revision 1 · EUR · Europe/Madrid")).toBeVisible();
-    const future = screen.getByText("Scheduled revisions").closest<HTMLElement>('[role="group"]');
-    if (!future) throw new Error("Missing scheduled revision disclosure");
-    fireEvent.click(screen.getByText("Scheduled revisions"));
+    // Scheduled revisions are listed outright, not behind a disclosure.
+    const future = screen.getByRole("group", { name: "Scheduled revisions" });
     await user.click(within(future).getByRole("button", { name: "View calendar" }));
     const dialog = within(screen.getByRole("dialog", { name: "View calendar" }));
-    await user.click(dialog.getByText("Monday"));
-    expect(await dialog.findByText("0.250000 / kWh")).toBeVisible();
+    expect(dialog.getByText("Monday")).toBeVisible();
+    // The stored six-decimal rate is shown with the digits it actually has.
+    expect(dialog.getAllByText("0.25 / kWh")[0]).toBeVisible();
 
     await user.click(dialog.getByRole("button", { name: "Revise calendar" }));
     const editor = within(screen.getByRole("dialog", { name: "Revise calendar" }));
@@ -141,11 +141,8 @@ describe("electricity tariffs", () => {
     const user = userEvent.setup();
     const app = tariffApp({ ...initial, latest_version: 2, future: [scheduled] });
     app.route({ [post]: json({ ...scheduled, version: 3 }, 201) });
-    const future = await screen.findByText("Scheduled revisions");
-    fireEvent.click(future);
-    const disclosure = future.closest<HTMLElement>('[role="group"]');
-    if (!disclosure) throw new Error("Missing scheduled revision disclosure");
-    fireEvent.click(within(disclosure).getByRole("button", { name: "View calendar" }));
+    const future = await screen.findByRole("group", { name: "Scheduled revisions" });
+    fireEvent.click(within(future).getByRole("button", { name: "View calendar" }));
     fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Revise calendar" }),
     );
@@ -184,7 +181,7 @@ describe("electricity tariffs", () => {
     });
     await user.click(dialog.getByRole("button", { name: "Schedule deactivation" }));
 
-    fireEvent.click(await screen.findByText("Scheduled revisions"));
+    await screen.findByRole("group", { name: "Scheduled revisions" });
     expect(screen.getByText("Revision 2 · Calendar disabled")).toBeVisible();
     expect(screen.getByText("Revision 1 · EUR · Europe/Madrid")).toBeVisible();
     expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toEqual({
@@ -297,12 +294,12 @@ describe("electricity tariffs", () => {
       });
       const current = "Revision 1 · EUR · Europe/Madrid";
       expect(await screen.findByText(current)).toBeVisible();
-      expect(screen.getByText("Scheduled revisions")).toBeVisible();
-      expect(screen.getByText("Revision 2 · JPY · Europe/Madrid")).not.toBeVisible();
+      const future = screen.getByRole("group", { name: "Scheduled revisions" });
+      expect(within(future).getByText("Revision 2 · JPY · Europe/Madrid")).toBeVisible();
       await act(() => vi.advanceTimersByTimeAsync(500));
       await waitFor(() => expect(screen.queryByText(current)).not.toBeInTheDocument());
       expect(screen.getByText("Revision 2 · JPY · Europe/Madrid")).toBeVisible();
-      expect(screen.queryByText("Scheduled revisions")).not.toBeInTheDocument();
+      expect(screen.queryByRole("group", { name: "Scheduled revisions" })).not.toBeInTheDocument();
       expect(app.requestsWithMethod("GET")).toHaveLength(2);
     } finally {
       vi.useRealTimers();

@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { OptionPicker } from "@/components/ui/option-picker";
 import type { ShipmentDraft } from "@/lib/api/shipments";
-import { uiText } from "@/lib/locale";
+import { currentLocale, uiText } from "@/lib/locale";
 import { ExpenseLines } from "../expense-lines";
 import type { useDraft } from "./draft-state";
 import { shipmentText as text } from "./presentation";
@@ -163,7 +163,7 @@ export function DraftFields({
               options={availableLots.map((lot) => ({
                 value: lot.id,
                 label: lot.reference,
-                description: `${lot.currency} · ${lot.created_at.slice(0, 10)}`,
+                description: `${lot.currency} · ${new Intl.DateTimeFormat(currentLocale(), { dateStyle: "medium" }).format(new Date(lot.created_at))}`,
               }))}
               value={selected?.id ?? null}
               onChange={setCandidate}

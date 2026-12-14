@@ -337,6 +337,30 @@ the printer is a hint. Check the physical feed and choose the matching
 spool in the current inventory yourself.
 Nothing is recorded until the new attempt is submitted.
 
+### Fleet cards
+
+Each printer card on **Printers → Fleet** lists its loaded feeds under
+**Filaments**. A tile shows the feed number in the filament's colour, the
+material and the recorded spool. The gauge uses the Spoolman balance of the
+recorded spool. Without one, it uses the fill level the printer reports, such
+as a Bambu AMS estimate. Select a tile for its feed, material, colour and
+amount left, and for **Assign spool** or **Change spool**, which opens the
+printer's **Materials & maintenance** tab.
+
+Anyone who can view the printer sees these levels. They come from
+`GET /api/v1/fleet/spool-levels`, which returns only the spools loaded in the
+caller's printers and reads Spoolman at most once a minute. A level appears
+only when the current Spoolman spool has the filament recorded on the feed.
+A spool number from another inventory, or a feed saved without its filament,
+shows no gauge.
+
+A printer bound to a smart outlet shows **Power** with the outlet name and its
+latest power reading. When no reading arrived in the last ten minutes the card
+says **No recent reading**, and an outlet that needs attention shows its state
+instead.
+Administrators can assign, change or remove the outlet from the card's
+**Edit connection** dialog as well as from the printer's **Telemetry** tab.
+
 ### Recorded telemetry
 
 When analytics and telemetry are enabled, PrintStash records a sample at the

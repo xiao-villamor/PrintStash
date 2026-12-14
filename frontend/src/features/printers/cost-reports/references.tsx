@@ -1,4 +1,4 @@
-import { Disclosure as Expandable } from "../disclosure";
+import { Modal } from "@/components/ui/modal";
 import { useId, useState, type ReactNode } from "react";
 import { StatsPanel } from "@/components/statistics/stats-panel";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,8 @@ import {
 } from "@/lib/api/cost-reports";
 import { listShipmentHistory } from "@/lib/api/shipments";
 import { materialReviewNotice } from "../attempts/material-review";
-import { timestamp, valueText } from "./presentation";
+import { kwhFromMilliwattHours } from "@/lib/electricity";
+import { timestamp, energyText, valueText } from "./presentation";
 import { useReportRead } from "./access";
 import { Loading, ReportError } from "./status";
 import { Categories, Delivered, Manufacturing, Metrics } from "./summary";
@@ -82,17 +83,25 @@ function PagedList<T>({
   );
 }
 
-function Disclosure({ title, children }: { title: ReactNode; children: ReactNode }) {
+function RecordDetail({ title, children }: { title: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
-    <Expandable
-      className="p-3"
-      onOpenChange={(next) => setOpen(next)}
-      triggerClassName="cursor-pointer rounded-sm text-sm font-medium wrap-anywhere focus-visible:outline-ring"
-      label={<> {title} </>}
-    >
-      {open && <div className="mt-3 grid gap-3">{children}</div>}
-    </Expandable>
+    <>
+      <Button
+        variant="ghost"
+        type="button"
+        className="h-auto w-full justify-between gap-4 py-3 text-left whitespace-normal"
+        onClick={() => setOpen(true)}
+      >
+        <span className="wrap-anywhere">{title}</span>
+        <span className="shrink-0 text-muted-foreground">{t("view")}</span>
+      </Button>
+      {open && (
+        <Modal open onClose={() => setOpen(false)} title={title}>
+          <div className="grid gap-3">{children}</div>
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -173,9 +182,16 @@ function AttemptDetail({
                   ]),
               [
                 t("energySource"),
-                value.energy.source === null ? t("unknown") : t(value.energy.source),
+                value.energy.source === null ? t("noEnergy") : t(value.energy.source),
               ],
-              [t("receiptEnergy"), valueText(value.energy.energy_mwh, "mWh")],
+              [
+                t("receiptEnergy"),
+                energyText(
+                  value.energy.energy_mwh === null
+                    ? null
+                    : kwhFromMilliwattHours(value.energy.energy_mwh),
+                ),
+              ],
             ]}
           />
           {(value.breakdown.lines?.length ?? 0) > 0 && (
@@ -211,8 +227,8 @@ function AttemptAtCut({ value }: { value: AttemptReport }) {
           [t("state"), t(value.state)],
           [t("attemptCost"), valueText(value.known_cost, currency)],
           [t("completeCost"), valueText(value.complete_cost, currency)],
-          [t("receiptEnergy"), valueText(value.energy_kwh, "kWh")],
-          [t("energySource"), value.energy_source ? t(value.energy_source) : t("unknown")],
+          [t("receiptEnergy"), energyText(value.energy_kwh)],
+          [t("energySource"), value.energy_source ? t(value.energy_source) : t("noEnergy")],
           [t("tariffRevision"), valueText(value.tariff_version)],
           [t("counterCoverage"), valueText(value.counter_seconds, "s")],
           [t("powerCoverage"), valueText(value.power_seconds, "s")],
@@ -242,39 +258,32 @@ function Attempts({ items, zone }: { items: (AttemptReference | AttemptReport)[]
       items={items}
       id={(item) => item.attempt_id}
       render={(attempt) => (
-        <Disclosure
+        <RecordDetail
           title={
-            <>
-              {t("attemptRef", {
-                id: attempt.attempt_id,
-                job: attempt.job_id ?? attempt.historical_job_id,
-              })}
-              {zone && "finished_at" in attempt && (
-                <>
-                  {" "}
-                  · <DateStamp value={attempt.finished_at} zone={zone} />
-                </>
-              )}
-            </>
+            t("attemptRef", {
+              id: attempt.attempt_id,
+              job: attempt.job_id ?? attempt.historical_job_id,
+            }) +
+            (zone && "finished_at" in attempt ? " · " + timestamp(attempt.finished_at, zone) : "")
           }
         >
           {"finished_at" in attempt && <AttemptAtCut value={attempt} />}
           {attempt.receipt_id === null || attempt.receipt_version === null ? (
             <p className="text-sm text-muted-foreground">{t("noReceiptAtCut")}</p>
           ) : (
-            <Disclosure
+            <RecordDetail
               title={t("receiptAtCut", {
                 id: attempt.receipt_id,
                 version: attempt.receipt_version,
               })}
             >
               <AttemptDetail attempt={attempt} historical />
-            </Disclosure>
+            </RecordDetail>
           )}
-          <Disclosure title={t("currentReceipt")}>
+          <RecordDetail title={t("currentReceipt")}>
             <AttemptDetail attempt={attempt} historical={false} />
-          </Disclosure>
-        </Disclosure>
+          </RecordDetail>
+        </RecordDetail>
       )}
     />
   );
@@ -460,22 +469,21 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
           items={report.lots}
           id={(item) => item.lot_id}
           render={(item) => (
-            <Disclosure
+            <RecordDetail
               title={
-                <>
-                  {t("lotRef", { id: item.lot_id, version: item.receipt_version })} ·{" "}
-                  <DateStamp value={item.closed_at} zone={zone} />
-                </>
+                t("lotRef", { id: item.lot_id, version: item.receipt_version }) +
+                " · " +
+                timestamp(item.closed_at, zone)
               }
             >
               <Manufacturing data={item.totals} currency={currency} />
-              <Disclosure title={t("lotReceipt")}>
+              <RecordDetail title={t("lotReceipt")}>
                 <LotDetail id={item.lot_id} version={item.receipt_version} />
-              </Disclosure>
-              <Disclosure title={t("lotAttempts")}>
+              </RecordDetail>
+              <RecordDetail title={t("lotAttempts")}>
                 <Attempts items={item.attempts} />
-              </Disclosure>
-            </Disclosure>
+              </RecordDetail>
+            </RecordDetail>
           )}
         />
       );
@@ -485,12 +493,11 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
           items={report.shipments}
           id={(item) => item.shipment_id}
           render={(item) => (
-            <Disclosure
+            <RecordDetail
               title={
-                <>
-                  {t("shipmentRef", { id: item.shipment_id, version: item.dispatch_version })} ·{" "}
-                  <DateStamp value={item.dispatched_at} zone={zone} />
-                </>
+                t("shipmentRef", { id: item.shipment_id, version: item.dispatch_version }) +
+                " · " +
+                timestamp(item.dispatched_at, zone)
               }
             >
               <Delivered data={item.totals} currency={currency} />
@@ -500,19 +507,19 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
                   [t("allocationVersion"), valueText(item.allocation_version)],
                 ]}
               />
-              <Disclosure title={t("dispatchReceipt")}>
+              <RecordDetail title={t("dispatchReceipt")}>
                 <ShipmentDetail
                   id={item.shipment_id}
                   revision={item.dispatch_version}
                   kind="dispatch"
                 />
-              </Disclosure>
-              <Disclosure title={t("deliveredByLot")}>
+              </RecordDetail>
+              <RecordDetail title={t("deliveredByLot")}>
                 <PagedList
                   items={item.lots}
                   id={(lot) => lot.lot_id}
                   render={(lot) => (
-                    <Disclosure
+                    <RecordDetail
                       title={t("lotRef", { id: lot.lot_id, version: lot.receipt_version })}
                     >
                       <Metrics
@@ -522,17 +529,17 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
                         ]}
                       />
                       <Categories values={lot.by_category} currency={currency} />
-                      <Disclosure title={t("lotReceipt")}>
+                      <RecordDetail title={t("lotReceipt")}>
                         <LotDetail id={lot.lot_id} version={lot.receipt_version} />
-                      </Disclosure>
+                      </RecordDetail>
                       <a className={linkClass} href={lotWorkspace}>
                         {t("openLots")}
                       </a>
-                    </Disclosure>
+                    </RecordDetail>
                   )}
                 />
-              </Disclosure>
-            </Disclosure>
+              </RecordDetail>
+            </RecordDetail>
           )}
         />
       );
@@ -542,14 +549,12 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
           items={report.adjustments}
           id={(item) => `${item.shipment_id}:${item.revision}`}
           render={(item) => (
-            <Disclosure
-              title={
-                <>
-                  {t(item.kind)} ·{" "}
-                  {t("shipmentRef", { id: item.shipment_id, version: item.revision })} ·{" "}
-                  <DateStamp value={item.effective_at} zone={zone} />
-                </>
-              }
+            <RecordDetail
+              title={[
+                t(item.kind),
+                t("shipmentRef", { id: item.shipment_id, version: item.revision }),
+                timestamp(item.effective_at, zone),
+              ].join(" · ")}
             >
               <Metrics
                 entries={
@@ -561,10 +566,10 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
                       ]
                 }
               />
-              <Disclosure title={t("adjustmentReceipt")}>
+              <RecordDetail title={t("adjustmentReceipt")}>
                 <ShipmentDetail id={item.shipment_id} revision={item.revision} kind={item.kind} />
-              </Disclosure>
-            </Disclosure>
+              </RecordDetail>
+            </RecordDetail>
           )}
         />
       );
@@ -574,17 +579,15 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
           items={report.periods}
           id={(item) => item.period_id}
           render={(item) => (
-            <Disclosure
-              title={
-                <>
-                  {t("periodRef", { id: item.period_id })} ·{" "}
-                  <DateStamp value={item.effective_at} zone={zone} /> ·{" "}
-                  {valueText(item.technical_amount, currency)}
-                </>
-              }
+            <RecordDetail
+              title={[
+                t("periodRef", { id: item.period_id }),
+                timestamp(item.effective_at, zone),
+                valueText(item.technical_amount, currency),
+              ].join(" · ")}
             >
               <PeriodDetail id={item.period_id} zone={zone} />
-            </Disclosure>
+            </RecordDetail>
           )}
         />
       );

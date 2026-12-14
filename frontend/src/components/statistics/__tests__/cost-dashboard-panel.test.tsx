@@ -107,8 +107,9 @@ describe("Cost report dashboard panels", () => {
   });
 
   it.each([
-    ["attempt_energy", ["14.30 kWh", "8.1234 kWh", "3/4"]],
-    ["manufacturing", ["891.25 JPY", "1.25 kWh"]],
+    // Report decimals read at plug resolution, like every other energy figure.
+    ["attempt_energy", ["14.300 kWh", "8.123 kWh", "3/4"]],
+    ["manufacturing", ["891.25 JPY", "1.250 kWh"]],
     ["delivery", ["173.01 JPY"]],
     ["period_expenses", ["38.10 JPY", "-5.00 JPY"]],
   ] as const)("projects the %s report metric", async (metric, amounts) => {

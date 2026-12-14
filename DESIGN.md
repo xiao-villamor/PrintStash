@@ -136,6 +136,12 @@ The model detail inspector uses these action rules with the shared `Button`,
   in inspectors and detail panels. `text-muted-foreground` is for that secondary
   layer at `text-sm` or larger; reserve `text-xs` muted for counts, timestamps
   beside a larger value and keyboard hints. Check both themes at 1920×1080.
+- Show a measured or stored number at the precision a person decides with,
+  never at its storage precision: electricity through `lib/electricity.ts`
+  (see Charts and electricity), a stored rate with only the digits it has
+  (`0.25 / kWh`, not `0.250000`), and money in its currency's minor unit.
+  Format through `formatNumber`; a raw string from the API is not display
+  text.
 - Layering uses the named scale: `z-dropdown` (50) for menus and popovers,
   `z-overlay` (100) for modals and drawers. No arbitrary `z-[60]`.
 
@@ -184,13 +190,54 @@ title carries inline metadata (printer detail's provider/beta badges, model
 detail) render their own `<h1>` instead of composing `PageHeader`; that is the
 only sanctioned exception, and it does not license a third heading style.
 
+Printer detail tabs compose the printer workbench (`printer-detail.css`):
+columns of framed sections, each a `printer-desk-section` whose
+`printer-desk-heading` row carries the `h2` on the left and, on the right,
+the section's state and its controls. The state in a heading is a 6px dot and
+a muted word (`● Live`, `● Connected`), never a filled `Badge`. Controls in a
+heading are compact: a time window is a `RangeSegments` group (`1h 24h 7d`),
+other choices an inline label beside a `dropdown-field` select at `h-8`, and
+actions an `xs` outline button. Telemetry places the printer history across
+the top, then the outlet's readings beside the outlet, tariff and alert setup
+in one framed column. A feature panel shown in a tab is never a `Card` that
+nests other `Card`s; sub-features are further sections in the same column.
+
 Fleet cards show printer status, work, and connection details. The Manage
 printers tab groups connection settings and removal next to the device name,
 address, and status. Removal opens the shared confirmation for that device.
 
+### Charts and electricity
+
+Statistics, cost reports and the printer show the same readings, so they draw
+them one way. Change a chart or an energy figure in its owner, never in one
+screen; `tests/repo/chart-and-electricity-consistency.test.ts` fails a chart or
+a figure that bypasses them.
+
+- **Electricity** reads through `src/lib/electricity.ts` only: power in watts
+  with one decimal (`9.0 W`), energy in kilowatt-hours with three (`48.320
+  kWh`), whether it is a live counter, a print's consumption or a report
+  total. Units, digits and mW/mWh conversions live there; no screen appends
+  `kWh` or divides by 1,000,000 itself, and no locale carries a unit.
+- **Chart style** comes from `src/lib/chart-style.ts`: `CHART_GRID` (faint
+  horizontal guides, no axis lines or tick marks), `CHART_TICK` (11px mono
+  labels, unit in the caption or legend rather than on each tick), 2px lines
+  (`CHART_STROKE_WIDTH`), `CHART_LINE_CURSOR` (a dashed rule) or
+  `CHART_BAR_CURSOR` (a faint column), and `activeDot` (a dot ringed in the
+  card colour).
+- **Chart parts** come from `src/components/ui/chart.tsx`: `ChartFill` under
+  a single series (overlapping series stay as lines), `SeriesKey`, and
+  `ChartTooltipCard` with one `ChartTooltipRow` per series.
+- A metric reads as a tile: a colour key and the name in `text-xs` muted, the
+  latest value at `text-2xl` semibold with `tabular-nums`, its time in
+  `text-xs` muted, then the chart. Tiles in one section split with a 1px rule.
+  A chart with several series puts each series' latest value in its legend.
+- A missing period breaks the line; it is never bridged or drawn as zero.
+
 ### Framed work surfaces
 
 Primary settings sections and the current state needed to use them stay visible.
+Lists a person needs to act on, such as scheduled revisions or a calendar's
+daily rates, are listed outright; a chevron toggle never hides them.
 Do not put a whole feature, its enable control, or its safety status inside a
 `details` dropdown. Use disclosure only for genuinely optional supporting
 information; when several technical views need separation, use the existing
@@ -583,7 +630,8 @@ these calls at zero.
 | `PasswordToggle` | The show/hide button inside every password field |
 | `Switch` | Settings toggle with a pill 38×22 track and written On/Off states |
 | `Checkbox` | Form options and selection with an outlined square, a checkmark on a neutral fill when selected, and a visible keyboard ring |
-| `Input`, `Badge`, `Spinner`, `EmptyState`, `Card`, `Skeleton` | Token-correct defaults |
+| `Input`, `Spinner`, `EmptyState`, `Card`, `Skeleton` | Token-correct defaults |
+| `Badge` | A filled label for counts and kinds. Its `success` and `warning` fills are loud; a state word uses `Chip` in rows and cards, or a dot and a word in a section heading |
 | `Chip` | The quiet status pill: a faint 10% tint, 12px outline icon and a coloured word. `neutral` has no meaning, `success` / `warning` / `destructive` mark state. Use it for every state word on cards and lists (revision status, multipart part readiness) instead of a new pill |
 
 Use the shared `Checkbox` for form options in dialogs. Include the visible

@@ -89,16 +89,18 @@ function Export({ cut }: { cut: ReportCut }) {
 }
 
 function Results({ filters }: { filters: ReportFilters }) {
+  const locale = useUiLocale();
   const query = useReportRead(["summary", filters], (signal) => readCostReport(filters, signal));
   const refresh = () => void query.refetch();
   if (query.isPending) return <Loading />;
   if (query.isError)
     return <ReportError error={query.error} fallback="reportFailed" retry={refresh} />;
   const { cut, days, totals } = query.data;
+  const dates = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: cut.timezone });
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="grid gap-1 text-sm text-muted-foreground">
+        <div className="flex flex-wrap gap-x-4 text-sm text-muted-foreground">
           <p>
             {cut.currency} · {t("asOf")}{" "}
             <time dateTime={cut.as_of} title={cut.as_of}>
@@ -107,8 +109,9 @@ function Results({ filters }: { filters: ReportFilters }) {
           </p>
           <p>
             {t("appliedRange", {
-              start: timestamp(cut.start, cut.timezone),
-              end: timestamp(cut.end, cut.timezone),
+              start: dates.format(new Date(cut.start)),
+              // The API ends at the following midnight. Show the inclusive day from the form.
+              end: dates.format(Date.parse(cut.end) - 1),
             })}
           </p>
         </div>
@@ -161,8 +164,8 @@ function Workspace({ currency }: { currency: string | null }) {
   }
 
   return (
-    <section aria-labelledby={title} className="grid min-w-0 gap-4">
-      <header>
+    <section aria-labelledby={title} className="grid min-w-0 gap-3">
+      <header className="flex flex-wrap items-baseline gap-3">
         <h2 className="text-lg font-semibold" id={title}>
           {t("title")}
         </h2>

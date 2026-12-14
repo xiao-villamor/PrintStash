@@ -1,5 +1,6 @@
 import { Disclosure } from "../disclosure";
 import { useRef, useState, type FormEvent } from "react";
+import { formatEnergy, kwhFromMilliwattHours } from "@/lib/electricity";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -228,8 +229,8 @@ export function ReceiptEditor({
               <option value="">{uiText("costs.autoField")}</option>
               {fields.map((item) => (
                 <option key={item.key} value={item.key}>
-                  {item.provider} · {item.name} · {item.energy_mwh / 1_000_000}{" "}
-                  {uiText("costs.kwh")}
+                  {item.provider} · {item.name} ·{" "}
+                  {formatEnergy(kwhFromMilliwattHours(item.energy_mwh))}
                 </option>
               ))}
             </select>

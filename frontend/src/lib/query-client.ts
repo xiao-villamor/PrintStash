@@ -68,6 +68,7 @@ export const queryKeys = {
   printerDashboard: ["printers", "dashboard"] as const,
   fleetQueue: ["fleet", "queue"] as const,
   fleetSummary: ["fleet", "summary"] as const,
+  fleetSpoolLevels: ["fleet", "spool-levels"] as const,
   printer: (id: number) => ["printers", id] as const,
   filamentProfiles: ["filament-profiles"] as const,
   printerProfiles: ["printer-profiles"] as const,

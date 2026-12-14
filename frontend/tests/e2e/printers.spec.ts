@@ -876,12 +876,14 @@ test.describe("printer routes", () => {
     await expect(page).toHaveURL(/\/printers\/3$/);
 
     await page.goBack();
+    // A feed tile opens its details in place rather than leaving the fleet.
     const feed = await card.getByText("Front feed").boundingBox();
     expect(feed).not.toBeNull();
     await page.mouse.click(feed!.x + feed!.width / 2, feed!.y + feed!.height / 2);
-    await expect(page).toHaveURL(/\/printers\/3$/);
+    await expect(page.getByRole("dialog", { name: /Front feed/ })).toBeVisible();
+    await expect(page).toHaveURL(/\/printers$/);
+    await page.keyboard.press("Escape");
 
-    await page.goBack();
     await link.press("Enter");
     await expect(page).toHaveURL(/\/printers\/3$/);
   });

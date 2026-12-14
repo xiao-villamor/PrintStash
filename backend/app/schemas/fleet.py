@@ -13,6 +13,7 @@ from app.db.models import (
     PrintJobState,
     RoutingStrategy,
 )
+from app.db.models.energy import EnergyHealth
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN as UNKNOWN_DISPATCH_CODE
 from app.schemas.feed_assignments import FeedSelection
 from app.schemas.materials import CompatibilityConfirmation
@@ -202,6 +203,38 @@ class FleetLoadedSlot(BaseModel):
     material_brand: str | None
     spool_filament_id: int | None
     color_hex: str | None
+    # The recorded Spoolman spool in this slot, when one is assigned.
+    spool_id: int | None = None
+    spool_name: str | None = None
+    # Provider-reported fill level (0-100), such as a Bambu AMS tray estimate.
+    remain_percent: float | None = Field(default=None, ge=0, le=100)
+
+
+class FleetPrinterPower(BaseModel):
+    """The smart outlet bound to a printer, read-only."""
+
+    connection_name: str
+    health: EnergyHealth
+    # Latest power report from the last ten minutes, or null when none is recent.
+    watts: float | None
+    observed_at: datetime | None
+
+
+class FleetSpoolLevel(BaseModel):
+    printer_id: int
+    slot_key: str
+    spool_id: int
+    remaining_weight: float | None
+    used_weight: float | None
+
+
+class FleetSpoolLevels(BaseModel):
+    """Spoolman amounts for spools loaded in the caller's printers only."""
+
+    status: Literal["available", "not_configured", "unavailable"]
+    # When the inventory was last read; null when no read was needed or possible.
+    read_at: datetime | None
+    levels: list[FleetSpoolLevel]
 
 
 class FleetPrinterTelemetry(BaseModel):
@@ -219,6 +252,7 @@ class FleetPrinterBoardRead(BaseModel):
     group: Optional[str] = None
     loaded_slots: list[str] = Field(default_factory=list)
     loaded_material_slots: list[FleetLoadedSlot] = Field(default_factory=list)
+    power: FleetPrinterPower | None = None
     telemetry: FleetPrinterTelemetry | None = None
     nozzle_diameter_mm: float | None = None
     current_job_id: int | None = None

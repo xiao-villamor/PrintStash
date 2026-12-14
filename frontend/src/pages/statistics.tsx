@@ -4,7 +4,7 @@ import { formatNumber } from "@/lib/format";
 import { currentLocale } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
-import { useCallback, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import { Link } from "@/lib/link";
 import {
   Area,
@@ -31,6 +31,16 @@ import { OverviewDashboard } from "@/components/statistics/overview-dashboard";
 import { useSearchParams, useRouter, usePathname } from "@/lib/navigation";
 import { PrinterPrintHistory } from "@/components/printer-print-history";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ChartFill, ChartTooltipCard, ChartTooltipRow } from "@/components/ui/chart";
+import {
+  activeDot,
+  CHART_BAR_CURSOR,
+  CHART_GRID,
+  CHART_LINE_CURSOR,
+  CHART_STROKE_WIDTH,
+  CHART_TICK,
+  chartId,
+} from "@/lib/chart-style";
 import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { ErrorState } from "@/components/ui/error-state";
@@ -125,13 +135,20 @@ const CHART_TYPES = [
 type ChartType = (typeof CHART_TYPES)[number]["id"];
 
 const ACCENT = "var(--chart-1)";
-const CHROME = "var(--chart-grid)";
-const AXIS_TICK = { fill: "var(--muted-foreground)" } as const;
-const CURSOR_FILL = { fill: CHROME, fillOpacity: 0.18 } as const;
-const CURSOR_LINE = { stroke: ACCENT, strokeOpacity: 0.4 } as const;
 
 /** SVG presentation attributes recharts draws the tooltip cursor with. */
-type ChartCursor = typeof CURSOR_FILL | typeof CURSOR_LINE;
+type ChartCursor = typeof CHART_BAR_CURSOR | typeof CHART_LINE_CURSOR;
+
+/** A bucket's label: a day, or a month for monthly buckets. */
+function bucketLabel(value: string, style: "short" | "long") {
+  const monthly = value.length === 7;
+  return new Intl.DateTimeFormat(currentLocale(), {
+    month: style === "long" && monthly ? "long" : "short",
+    ...(monthly
+      ? { year: "numeric" }
+      : { day: "numeric", ...(style === "long" && { weekday: "short", year: "numeric" }) }),
+  }).format(new Date(`${monthly ? `${value}-01` : value}T00:00:00`));
+}
 
 function ChartTooltip({
   active,
@@ -139,12 +156,14 @@ function ChartTooltip({
   label,
   valueLabel,
   formatValue,
+  bar,
 }: {
   active?: boolean;
   payload?: { value?: number | string }[];
   label?: string | number;
   valueLabel: string;
   formatValue?: (v: number) => string;
+  bar: boolean;
 }) {
   useUiLocale();
   const { locale } = useI18n();
@@ -152,13 +171,14 @@ function ChartTooltip({
   const raw = payload[0]?.value;
   const text = formatValue && raw != null ? formatValue(Number(raw)) : String(raw ?? "");
   return (
-    <div className="rounded-md border border-border bg-popover px-3 py-2 text-xs shadow-md">
-      {label != null && <div className="mb-0.5 font-semibold text-foreground">{label}</div>}
-      <div className="text-muted-foreground">
-        {translateUiText(locale, valueLabel)}:{" "}
-        <span className="font-medium text-foreground">{text}</span>
-      </div>
-    </div>
+    <ChartTooltipCard title={label == null ? null : bucketLabel(String(label), "long")}>
+      <ChartTooltipRow
+        bar={bar}
+        color={ACCENT}
+        label={translateUiText(locale, valueLabel)}
+        value={text}
+      />
+    </ChartTooltipCard>
   );
 }
 
@@ -358,39 +378,39 @@ function TimeSeriesCard({
         ? formatFilament(v)
         : String(Math.round(v));
 
-  const grid = <CartesianGrid vertical={false} stroke={CHROME} strokeOpacity={0.65} />;
+  const fillId = chartId("metric", useId());
+  const grid = <CartesianGrid {...CHART_GRID} />;
   const xAxis = (
     <XAxis
       dataKey="bucket"
-      fontSize={11}
       tickLine={false}
       axisLine={false}
       tickMargin={10}
-      tick={AXIS_TICK}
-      tickFormatter={(value: string) => {
-        const monthly = value.length === 7;
-        return new Intl.DateTimeFormat(currentLocale(), {
-          month: "short",
-          ...(monthly ? { year: "numeric" } : { day: "numeric" }),
-        }).format(new Date(`${monthly ? `${value}-01` : value}T00:00:00`));
-      }}
+      tick={CHART_TICK}
+      tickFormatter={(value: string) => bucketLabel(value, "short")}
     />
   );
   const yAxis = (
     <YAxis
-      fontSize={11}
       tickLine={false}
       axisLine={false}
       tickMargin={8}
       width={56}
       allowDecimals={metric !== "prints"}
-      tick={AXIS_TICK}
+      tick={CHART_TICK}
       tickFormatter={(v) => formatValue(Number(v))}
     />
   );
   const tooltip = (cursor: ChartCursor) => (
     <Tooltip
-      content={<ChartTooltip valueLabel={localizedMetricLabel} formatValue={formatValue} />}
+      isAnimationActive={false}
+      content={
+        <ChartTooltip
+          valueLabel={localizedMetricLabel}
+          formatValue={formatValue}
+          bar={cursor === CHART_BAR_CURSOR}
+        />
+      }
       cursor={cursor}
     />
   );
@@ -433,24 +453,19 @@ function TimeSeriesCard({
           <ResponsiveContainer width="100%" height={280}>
             {chartType === "area" ? (
               <AreaChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="metricFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={ACCENT} stopOpacity={0.3} />
-                    <stop offset="100%" stopColor={ACCENT} stopOpacity={0} />
-                  </linearGradient>
-                </defs>
+                <ChartFill id={fillId} color={ACCENT} />
                 {grid}
                 {xAxis}
                 {yAxis}
-                {tooltip(CURSOR_LINE)}
+                {tooltip(CHART_LINE_CURSOR)}
                 <Area
                   isAnimationActive={false}
                   type="monotone"
                   dataKey="value"
                   stroke={ACCENT}
-                  strokeWidth={2}
-                  fill="url(#metricFill)"
-                  activeDot={{ r: 4, fill: "var(--card)", stroke: ACCENT, strokeWidth: 2 }}
+                  strokeWidth={CHART_STROKE_WIDTH}
+                  fill={`url(#${fillId})`}
+                  activeDot={activeDot(ACCENT)}
                 />
               </AreaChart>
             ) : chartType === "line" ? (
@@ -458,15 +473,15 @@ function TimeSeriesCard({
                 {grid}
                 {xAxis}
                 {yAxis}
-                {tooltip(CURSOR_LINE)}
+                {tooltip(CHART_LINE_CURSOR)}
                 <Line
                   isAnimationActive={false}
                   type="monotone"
                   dataKey="value"
                   stroke={ACCENT}
-                  strokeWidth={2}
+                  strokeWidth={CHART_STROKE_WIDTH}
                   dot={false}
-                  activeDot={{ r: 4, fill: "var(--card)", stroke: ACCENT, strokeWidth: 2 }}
+                  activeDot={activeDot(ACCENT)}
                 />
               </LineChart>
             ) : (
@@ -474,7 +489,7 @@ function TimeSeriesCard({
                 {grid}
                 {xAxis}
                 {yAxis}
-                {tooltip(CURSOR_FILL)}
+                {tooltip(CHART_BAR_CURSOR)}
                 <Bar dataKey="value" fill={ACCENT} maxBarSize={28} isAnimationActive={false} />
               </BarChart>
             )}

@@ -1,4 +1,3 @@
-import { Disclosure } from "../disclosure";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { inputClasses } from "@/components/ui/input";
@@ -137,28 +136,23 @@ export function ExpenseSelectionEditor({
                   }}
                 />
               ) : (
-                <Disclosure
-                  triggerClassName="cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
-                  label={<> {uiText("Edit")} </>}
-                >
-                  <div className="mt-2">
-                    <ExpenseFields
-                      budget={budget}
-                      allowCommission={scope === "lot"}
-                      line={line}
-                      onChange={(next) => {
-                        onChange({
-                          ...value,
-                          selected: value.selected.map((item) =>
-                            item.key === key
-                              ? { key, selection: { ...selection, line: next }, line: next }
-                              : item,
-                          ),
-                        });
-                      }}
-                    />
-                  </div>
-                </Disclosure>
+                <div className="mt-2">
+                  <ExpenseFields
+                    budget={budget}
+                    allowCommission={scope === "lot"}
+                    line={line}
+                    onChange={(next) => {
+                      onChange({
+                        ...value,
+                        selected: value.selected.map((item) =>
+                          item.key === key
+                            ? { key, selection: { ...selection, line: next }, line: next }
+                            : item,
+                        ),
+                      });
+                    }}
+                  />
+                </div>
               )}
             </div>
           );

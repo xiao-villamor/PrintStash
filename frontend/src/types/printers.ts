@@ -441,6 +441,38 @@ export interface FleetPrinterTelemetry {
   part_fan_speed: number | null;
 }
 
+/** The smart outlet bound to a printer. `watts` is null without a report in the last ten minutes. */
+export interface FleetPrinterPower {
+  connection_name: string;
+  health:
+    | "draft"
+    | "checking"
+    | "connected"
+    | "delayed"
+    | "no_data"
+    | "unauthorized"
+    | "review"
+    | "paused"
+    | "retired";
+  watts: number | null;
+  observed_at: string | null;
+}
+
+export interface FleetSpoolLevel {
+  printer_id: number;
+  slot_key: string;
+  spool_id: number;
+  remaining_weight: number | null;
+  used_weight: number | null;
+}
+
+/** Spoolman amounts for the spools loaded in the caller's printers. */
+export interface FleetSpoolLevels {
+  status: "available" | "not_configured" | "unavailable";
+  read_at: string | null;
+  levels: FleetSpoolLevel[];
+}
+
 export interface FleetSummary {
   total_printers: number;
   queued_jobs: number;
@@ -458,9 +490,18 @@ export interface FleetSummary {
     loaded_slots: string[];
     loaded_material_slots?: Pick<
       MaterialSlotRead,
-      "slot_key" | "label" | "material_type" | "material_brand" | "spool_filament_id" | "color_hex"
+      | "slot_key"
+      | "label"
+      | "material_type"
+      | "material_brand"
+      | "spool_filament_id"
+      | "color_hex"
+      | "spool_id"
+      | "spool_name"
+      | "remain_percent"
     >[];
     telemetry?: FleetPrinterTelemetry | null;
+    power?: FleetPrinterPower | null;
     nozzle_diameter_mm: number | null;
     current_job_id: number | null;
     current_job_name: string | null;

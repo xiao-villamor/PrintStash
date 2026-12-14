@@ -2790,6 +2790,42 @@ describe("printer page connection lifetimes", () => {
     page.unmount();
   });
 
+  it("keeps reconnecting while the server is unreachable", async () => {
+    const page = renderPrinter();
+    await settle();
+    const tickets = () =>
+      page.requestsWithMethod("POST").filter(({ url }) => url.includes("ws-ticket"));
+    // The server restarts: the socket drops and the next ticket request fails.
+    page.route({
+      "POST /api/v1/printers/4/ws-ticket": () =>
+        Promise.reject(new TypeError("NetworkError when attempting to fetch resource.")),
+    });
+    act(() => FakeSocket.latest?.onclose?.());
+    await act(async () => vi.advanceTimersByTimeAsync(3_000));
+    expect(tickets()).toHaveLength(2);
+    expect(screen.queryByText(/WS error/)).not.toBeInTheDocument();
+
+    // Back online: the backed-off retry opens a fresh socket.
+    page.route({ "POST /api/v1/printers/4/ws-ticket": json({ ticket: "t2", expires_in: 60 }) });
+    await act(async () => vi.advanceTimersByTimeAsync(6_000));
+    expect(tickets()).toHaveLength(3);
+    expect(FakeSocket.instances).toHaveLength(2);
+    page.unmount();
+  });
+
+  it("stops reconnecting when the server refuses the printer socket", async () => {
+    const page = renderPrinter({
+      routes: { "POST /api/v1/printers/4/ws-ticket": json({ detail: "forbidden" }, 403) },
+    });
+    await settle();
+    expect(screen.getByText(/WS error/)).toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(
+      page.requestsWithMethod("POST").filter(({ url }) => url.includes("ws-ticket")),
+    ).toHaveLength(1);
+    page.unmount();
+  });
+
   it("stops printer callbacks on logout", async () => {
     const page = renderPrinter();
     await settle();

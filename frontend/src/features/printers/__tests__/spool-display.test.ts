@@ -2,7 +2,9 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSpoolSearchIndex,
+  isLowSpool,
   spoolDisplayColor,
+  spoolFillPercent,
   spoolMatcher,
   spoolWeight,
 } from "@/features/printers/spool-display";
@@ -102,5 +104,24 @@ describe("spoolWeight", () => {
     [-0.0001, "Exhausted (-0.0001 g)"],
   ] as const)("shows the reported balance for %j g", (grams, expected) => {
     expect(spoolWeight(grams)).toBe(expected);
+  });
+});
+
+describe("spoolFillPercent", () => {
+  it.each([
+    [812, 188, 81.2],
+    [1000, 0, 100],
+    [0, 1000, 0],
+    [-4, 1004, 0],
+    [500, -20, 100],
+    [500, null, null],
+    [null, 200, null],
+  ])("reads %s g left after %s g used as %s%%", (remaining_weight, used_weight, expected) => {
+    expect(spoolFillPercent({ remaining_weight, used_weight })).toBe(expected);
+  });
+
+  it("marks a spool low at or below fifteen percent", () => {
+    expect(isLowSpool(15)).toBe(true);
+    expect(isLowSpool(15.1)).toBe(false);
   });
 });

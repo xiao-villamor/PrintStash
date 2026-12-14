@@ -1,17 +1,30 @@
 import { useId } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { useI18n } from "@/lib/i18n";
 import type { EnergyHealth } from "@/lib/api/energy";
 import { diagnostic, energyError } from "./presentation";
 
+const HEALTH_DOT = {
+  connected: "bg-success",
+  checking: "bg-muted-foreground",
+  draft: "bg-muted-foreground",
+  paused: "bg-muted-foreground",
+  retired: "bg-muted-foreground",
+  delayed: "bg-warning",
+  no_data: "bg-warning",
+  review: "bg-warning",
+  unauthorized: "bg-destructive",
+} as const satisfies Record<EnergyHealth, string>;
+
+/** A state beside a title is a dot and a word, like the printer's Machine section. */
 export function EnergyStatus({ health }: { health: EnergyHealth }) {
   const { t } = useI18n();
   return (
-    <Badge variant={health === "connected" ? "success" : "secondary"}>
+    <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+      <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${HEALTH_DOT[health]}`} />
       {t(`energy.health.${health}`)}
-    </Badge>
+    </span>
   );
 }
 

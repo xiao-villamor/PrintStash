@@ -27,6 +27,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useLocation } from "@tanstack/react-router";
 import { TestRouter } from "@/test-support/router";
 
 import { PrintersPage } from "@/components/printers-list";
@@ -34,7 +35,10 @@ import { writePrinterCardImagePreference } from "@/lib/printer-card-display";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { cameraKeys } from "@/features/printers/cameras/queries";
 import { queryKeys } from "@/lib/query-client";
+import { I18nProvider } from "@/lib/i18n";
+import type { BindingRead } from "@/lib/api/energy";
 import type {
+  FleetSpoolLevels,
   FleetSummary,
   PrintJobRead,
   PrinterCreate,
@@ -97,6 +101,8 @@ function renderPrintersPage(
     jobs?: PrintJobRead[];
     auth?: AuthState;
     printersFailed?: boolean;
+    spoolLevels?: FleetSpoolLevels;
+    path?: string;
   } = {},
 ) {
   const client = new QueryClient({
@@ -121,16 +127,29 @@ function renderPrintersPage(
   client.setQueryData([...queryKeys.fleetQueue, FLEET_QUEUE_HISTORY_LIMIT], seed.jobs ?? []);
   client.setQueryData(cameraKeys.fleet, []);
   client.setQueryData(queryKeys.fleetSummary, seed.summary ?? EMPTY_FLEET_SUMMARY);
+  client.setQueryData(
+    queryKeys.fleetSpoolLevels,
+    seed.spoolLevels ?? { status: "available", read_at: null, levels: [] },
+  );
 
   return render(
-    <TestRouter>
+    <TestRouter initialEntries={[seed.path ?? "/printers"]}>
       <QueryClientProvider client={client}>
-        <AuthContext.Provider value={seed.auth ?? ADMIN_AUTH}>
-          <PrintersPage />
-        </AuthContext.Provider>
+        <I18nProvider>
+          <AuthContext.Provider value={seed.auth ?? ADMIN_AUTH}>
+            <PrintersPage />
+            <LocationProbe />
+          </AuthContext.Provider>
+        </I18nProvider>
       </QueryClientProvider>
     </TestRouter>,
   );
+}
+
+/** Exposes the router's search string, which a reload restores the page from. */
+function LocationProbe() {
+  const search = useLocation({ select: (location) => location.searchStr });
+  return <output data-testid="location-search">{search}</output>;
 }
 
 /** Opens a printer card's context menu, as a right click does. */
@@ -197,7 +216,14 @@ beforeEach(() => {
   fetchMock.mockReset();
   fetchMock.mockImplementation((input, init) => {
     if (!init?.method || init.method === "GET") {
-      const body = String(input).includes("/fleet/summary") ? EMPTY_FLEET_SUMMARY : [makePrinter()];
+      const url = String(input);
+      const body = url.includes("/fleet/summary")
+        ? EMPTY_FLEET_SUMMARY
+        : url.includes("/energy-binding")
+          ? null
+          : url.includes("/energy/connections")
+            ? { items: [], next_cursor: null }
+            : [makePrinter()];
       return Promise.resolve(
         new Response(JSON.stringify(body), {
           status: 200,
@@ -214,6 +240,22 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
+const OUTLET_BINDING = {
+  id: 7,
+  connection_id: 4,
+  physical_id: "shelly-voron",
+  energy_entity: null,
+  power_entity: "switch:0",
+  cadence_s: 30,
+  publication_s: 30,
+  max_power_w: 3600,
+  derived: true,
+  started_at: "2026-12-01T10:00:00Z",
+  health: "connected",
+  last_success: null,
+  error_code: null,
+} satisfies BindingRead;
 
 async function openForm() {
   renderPrintersPage();
@@ -455,6 +497,8 @@ describe("PrinterCard", () => {
                 material_brand: null,
                 spool_filament_id: null,
                 color_hex: "#D42C2C",
+                spool_id: null,
+                spool_name: null,
               },
             ],
             nozzle_diameter_mm: 0.4,
@@ -468,9 +512,175 @@ describe("PrinterCard", () => {
     expect(screen.getByText("next.gcode")).toBeVisible();
     expect(screen.getByText("Operator release required")).toBeVisible();
     expect(screen.getByText("PLA")).toBeVisible();
-    expect(screen.getByTitle("#D42C2C")).toHaveTextContent("AMS 0 tray 0 · front");
+    const feeds = screen.getByRole("region", { name: "Filaments" });
+    expect(within(feeds).getByRole("button", { name: /AMS 0 tray 0 · front/ })).toBeVisible();
     expect(screen.queryByText(/#D42C2C/)).not.toBeInTheDocument();
     expect(screen.queryByText("Part cooling fan")).not.toBeInTheDocument();
+  });
+
+  function cardRow(
+    extra: Partial<FleetSummary["printers"][number]>,
+  ): FleetSummary["printers"][number] {
+    return {
+      printer_id: 1,
+      name: "Bambu",
+      group: null,
+      status: "ready",
+      current_job_id: null,
+      current_job_name: null,
+      current_priority: null,
+      progress: null,
+      next_job_id: null,
+      next_job_name: null,
+      next_priority: null,
+      drain_mode: false,
+      maintenance: false,
+      pending_operator_release: false,
+      loaded_slots: [],
+      nozzle_diameter_mm: null,
+      ...extra,
+    };
+  }
+
+  const tracked = {
+    slot_key: "ams0-tray0",
+    label: "AMS 0 tray 0",
+    material_type: "PETG",
+    material_brand: "Prusament",
+    spool_filament_id: 3,
+    color_hex: "#FA6831",
+    spool_id: 4,
+    spool_name: "Prusa Orange",
+    remain_percent: 50,
+  };
+
+  it("fills a tracked feed tile from Spoolman before the printer's estimate", () => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1, status: "ready" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [cardRow({ loaded_material_slots: [tracked] })],
+      },
+      spoolLevels: {
+        status: "available",
+        read_at: null,
+        levels: [
+          {
+            printer_id: 1,
+            slot_key: "ams0-tray0",
+            spool_id: 4,
+            remaining_weight: 120,
+            used_weight: 880,
+          },
+        ],
+      },
+    });
+
+    const tile = screen.getByRole("button", { name: /#4 · Prusa Orange/ });
+    expect(within(tile).getByRole("meter")).toHaveAttribute("aria-valuenow", "12");
+  });
+
+  it("fills an untracked feed tile from the printer's estimate", () => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1, status: "ready" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [
+          cardRow({
+            loaded_material_slots: [
+              { ...tracked, spool_id: null, spool_name: null, remain_percent: 62 },
+              {
+                ...tracked,
+                slot_key: "ams0-tray1",
+                label: "AMS 0 tray 1",
+                spool_id: null,
+                spool_name: null,
+                remain_percent: null,
+              },
+            ],
+          }),
+        ],
+      },
+    });
+
+    const estimated = screen.getByRole("button", { name: /AMS 0 tray 0/ });
+    expect(within(estimated).getByRole("meter")).toHaveAttribute("aria-valuenow", "62");
+    const unknown = screen.getByRole("button", { name: /AMS 0 tray 1/ });
+    expect(within(unknown).queryByRole("meter")).not.toBeInTheDocument();
+  });
+
+  it("opens a feed's details with a link to change its spool", async () => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1, status: "ready" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [cardRow({ loaded_material_slots: [tracked] })],
+      },
+      spoolLevels: {
+        status: "available",
+        read_at: null,
+        levels: [
+          {
+            printer_id: 1,
+            slot_key: "ams0-tray0",
+            spool_id: 4,
+            remaining_weight: 120,
+            used_weight: 880,
+          },
+        ],
+      },
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: /#4 · Prusa Orange/ }));
+
+    const details = await screen.findByRole("dialog", { name: "Feed AMS 0 tray 0" });
+    expect(within(details).getByText("120 g · 12%")).toHaveClass("text-warning");
+    expect(within(details).getByText("PETG · Prusament")).toBeVisible();
+    expect(within(details).getByRole("link", { name: "Change spool" })).toHaveAttribute(
+      "href",
+      "/printers/1?tab=materials",
+    );
+  });
+
+  it("names the bound outlet with its latest draw", () => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1, status: "ready" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [
+          cardRow({
+            power: {
+              connection_name: "Voron plug",
+              health: "connected",
+              watts: 163.5,
+              observed_at: "2026-12-14T10:00:00",
+            },
+          }),
+        ],
+      },
+    });
+
+    const power = screen.getByRole("region", { name: "Power" });
+    expect(power).toHaveTextContent("Voron plug164 W");
+  });
+
+  it.each([
+    ["delayed", 9, "Delayed"],
+    ["connected", null, "No recent reading"],
+  ] as const)("explains an outlet that is %s with %s W", (health, watts, expected) => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1, status: "ready" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        printers: [
+          cardRow({
+            power: { connection_name: "Voron plug", health, watts, observed_at: null },
+          }),
+        ],
+      },
+    });
+
+    expect(screen.getByRole("region", { name: "Power" })).toHaveTextContent(expected);
   });
 
   it("shows only observed cooldown readings", () => {
@@ -664,6 +874,7 @@ describe("PrintersPage", () => {
     beforeAll(async () => {
       // Resolve the editor's lazy module before querying its controls.
       await import("@/components/printer-detail");
+      await import("@/features/printers/energy");
     });
 
     it("asks before removing", async () => {
@@ -687,6 +898,134 @@ describe("PrintersPage", () => {
       expect(
         await screen.findByText('"Voron 2.4" will be removed from PrintStash.'),
       ).toBeInTheDocument();
+    });
+
+    it("assigns the outlet picked in connection settings when they are saved", async () => {
+      const probeId = "460277d9-60c7-41de-aa68-e15d6d900b2c";
+      const expires = new Date(Date.now() + 300_000).toISOString();
+      const plug = (id: number, name: string) => ({
+        id,
+        name,
+        version: 1,
+        provider: "shelly",
+        allow_http: true,
+        last_success: null,
+        health: "connected",
+        error_code: null,
+      });
+      const acceptance = Promise.withResolvers<void>();
+      const sample = Promise.withResolvers<void>();
+      const write = Promise.withResolvers<void>();
+      fetchMock.mockImplementation(async (input, init) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "PUT") await write.promise;
+        if (method === "POST") await acceptance.promise;
+        if (url.includes("/sensors?")) await sample.promise;
+        const body =
+          method === "PATCH"
+            ? makePrinter({ edit_version: 2 })
+            : method === "PUT"
+              ? { ...OUTLET_BINDING, id: 8, connection_id: 5 }
+              : method === "POST"
+                ? { job_id: "probe", probe_id: probeId, expires_at: expires }
+                : url.includes("/energy-binding")
+                  ? { ...OUTLET_BINDING }
+                  : url.includes("/sensors?")
+                    ? {
+                        probe_id: probeId,
+                        expires_at: expires,
+                        health: "connected",
+                        error_code: null,
+                        bindable: true,
+                        sensors: [
+                          {
+                            entity_id: "switch:0",
+                            name: null,
+                            quantity: "power",
+                            value: 9000,
+                            unit: "W",
+                            observed_at: "2026-12-14T10:00:00Z",
+                            verified_time: true,
+                          },
+                        ],
+                      }
+                    : url.includes("/energy/connections")
+                      ? { items: [plug(4, "Voron plug"), plug(5, "Spare plug")], next_cursor: null }
+                      : url.includes("/fleet/summary")
+                        ? EMPTY_FLEET_SUMMARY
+                        : [makePrinter()];
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status: method === "POST" ? 202 : 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      });
+      renderPrintersPage({ printers: [makePrinter()] });
+
+      await selectAction("Voron 2.4", "Edit connection");
+      const settings = screen.getByRole("dialog", { name: "Edit printer connection" });
+      const power = await within(settings).findByRole("region", { name: "Power" });
+      const outlet = within(power).getByRole("combobox", { name: "Outlet" });
+      await waitFor(() => expect(outlet).toHaveValue("4"));
+
+      const save = within(settings).getByRole("button", { name: "Save changes" });
+      await userEvent.selectOptions(outlet, "5");
+      expect(save).toBeDisabled();
+      acceptance.resolve();
+      await waitFor(() =>
+        expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/sensors?"))).toBe(
+          true,
+        ),
+      );
+      expect(save).toBeDisabled();
+      sample.resolve();
+      expect(
+        await within(power).findByText("Reads 9.0 W now. Assigned when you save."),
+      ).toBeVisible();
+      expect(requestsWithMethod("PUT")).toEqual([]);
+      expect(save).toBeEnabled();
+      await userEvent.click(save);
+      await waitFor(() => expect(requestsWithMethod("PUT")).toHaveLength(1));
+      expect(outlet).toBeDisabled();
+      write.resolve();
+
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("dialog", { name: "Edit printer connection" }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(requestsWithMethod("PUT")).toEqual([
+        expect.objectContaining({
+          url: "/api/v1/printers/1/energy-binding",
+          body: JSON.stringify({ probe_id: probeId, previous_id: 7, immediate: false }),
+        }),
+      ]);
+    });
+
+    it("leaves outlets out of connection settings for a printer admin who is not a superuser", async () => {
+      renderPrintersPage({
+        auth: MEMBER_AUTH,
+        printers: [
+          makePrinter({
+            access: {
+              role: "admin",
+              can_view: true,
+              can_print: true,
+              can_control: true,
+              can_admin: true,
+            },
+          }),
+        ],
+      });
+
+      await selectAction("Voron 2.4", "Edit connection");
+      const settings = screen.getByRole("dialog", { name: "Edit printer connection" });
+      await within(settings).findByRole("button", { name: "Remove printer" });
+
+      expect(within(settings).queryByRole("region", { name: "Power" })).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/energy"))).toBe(false);
     });
 
     it("keeps the printer when removal is canceled", async () => {
@@ -808,6 +1147,47 @@ describe("PrintersPage", () => {
       await userEvent.click(screen.getByRole("tab", { name: "Queue" }));
 
       expect(screen.getByRole("tab", { name: "Queue" })).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("records the chosen tab in the address", async () => {
+      renderPrintersPage({ printers: [makePrinter()] });
+
+      await userEvent.click(screen.getByRole("tab", { name: "Maintenance" }));
+
+      expect(screen.getByTestId("location-search")).toHaveTextContent("?tab=maintenance");
+    });
+
+    it("reopens the tab named in the address after a reload", async () => {
+      renderPrintersPage({ printers: [makePrinter()], path: "/printers?tab=analytics" });
+
+      expect(screen.getByRole("tab", { name: "Fleet analytics" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+
+    it("drops the tab from the address on returning to the fleet", async () => {
+      renderPrintersPage({ printers: [makePrinter()], path: "/printers?tab=maintenance" });
+
+      await userEvent.click(screen.getByRole("tab", { name: "Fleet" }));
+
+      expect(screen.getByTestId("location-search")).toBeEmptyDOMElement();
+    });
+
+    it("opens the fleet when the address names a tab the person may not see", async () => {
+      renderPrintersPage({
+        printers: [makePrinter()],
+        auth: MEMBER_AUTH,
+        path: "/printers?tab=analytics",
+      });
+
+      expect(screen.getByRole("tab", { name: "Fleet" })).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("opens the fleet for an unknown tab in the address", async () => {
+      renderPrintersPage({ printers: [makePrinter()], path: "/printers?tab=nonsense" });
+
+      expect(screen.getByRole("tab", { name: "Fleet" })).toHaveAttribute("aria-selected", "true");
     });
   });
 });

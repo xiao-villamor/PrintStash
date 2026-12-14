@@ -243,6 +243,17 @@
   .bg-chart-rose {
     background-color: var(--chart-5);
   }
+  .bg-state-idle {
+    background-color: color-mix(in srgb, var(--chart-2) 21%, var(--card));
+  }
+  .bg-state-offline {
+    background-color: color-mix(in srgb, var(--muted-foreground) 10%, var(--card));
+    background-image: repeating-linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--muted-foreground) 13%, transparent) 0 1px,
+      transparent 1px 9px
+    );
+  }
   .bg-chart-cyan-soft {
     background-color: color-mix(in srgb, var(--chart-2) 14%, transparent);
   }

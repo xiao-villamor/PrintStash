@@ -110,10 +110,10 @@ describe("AttemptHistoryAction", () => {
     expect(
       dialog.queryByText(/review the material cost|calculated automatically/i),
     ).not.toBeInTheDocument();
-    expect(dialog.getAllByText("0 kWh")[0]).toBeVisible();
+    expect(dialog.getAllByText("0.000 kWh")[0]).toBeVisible();
     expect(dialog.getByText("60%")).toBeVisible();
     fireEvent.click(dialog.getByText("Alternative readings and diagnostics"));
-    expect(dialog.getByText("0.2 kWh")).toBeVisible();
+    expect(dialog.getByText("0.200 kWh")).toBeVisible();
     expect(dialog.getByText("Gap in power readings")).toBeVisible();
     expect(
       app

@@ -706,6 +706,41 @@ describe("Materials", () => {
     expect(within(row).getAllByRole("cell")[4]).toHaveTextContent(expected);
   });
 
+  it("gauges each spool's filament against what it started with", async () => {
+    renderMaterials({
+      routes: {
+        [`GET ${spoolPath}`]: json([
+          aSpool({ id: 1, filament_name: "PLA Full", remaining_weight: 812, used_weight: 188 }),
+          aSpool({ id: 2, filament_name: "PLA Low", remaining_weight: 120, used_weight: 880 }),
+          aSpool({
+            id: 3,
+            filament_name: "PLA Untracked",
+            remaining_weight: 500,
+            used_weight: null,
+          }),
+        ]),
+      },
+    });
+
+    const full = await screen.findByRole("row", { name: /PLA Full/ });
+    const fullCell = within(full).getAllByRole("cell")[4];
+    expect(within(fullCell).getByRole("meter", { name: "Filament left" })).toHaveAttribute(
+      "aria-valuenow",
+      "81",
+    );
+    expect(within(fullCell).getByText("81%")).not.toHaveClass("text-warning");
+
+    const low = screen.getByRole("row", { name: /PLA Low/ });
+    const lowCell = within(low).getAllByRole("cell")[4];
+    expect(within(lowCell).getByRole("meter")).toHaveAttribute("aria-valuenow", "12");
+    expect(within(lowCell).getByText("12%")).toHaveClass("text-warning");
+
+    // Without the used amount the starting weight is unknown, so no share is claimed.
+    const untracked = screen.getByRole("row", { name: /PLA Untracked/ });
+    expect(within(untracked).getAllByRole("cell")[4]).toHaveTextContent(/^500 g$/);
+    expect(within(untracked).queryByRole("meter")).not.toBeInTheDocument();
+  });
+
   it("uses the supplier's cost without adding a currency", async () => {
     renderMaterials({ routes: { [`GET ${spoolPath}`]: json([aSpool({ cost_per_kg: 19.5 })]) } });
 

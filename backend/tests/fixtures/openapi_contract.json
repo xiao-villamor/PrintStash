@@ -12818,6 +12818,19 @@
             ],
             "title": "Material Type"
           },
+          "remain_percent": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remain Percent"
+          },
           "slot_key": {
             "title": "Slot Key",
             "type": "string"
@@ -12832,6 +12845,28 @@
               }
             ],
             "title": "Spool Filament Id"
+          },
+          "spool_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Id"
+          },
+          "spool_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Name"
           }
         },
         "required": [
@@ -13136,6 +13171,16 @@
             "title": "Pending Operator Release",
             "type": "boolean"
           },
+          "power": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleetPrinterPower"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "printer_id": {
             "title": "Printer Id",
             "type": "integer"
@@ -13217,6 +13262,49 @@
           "state"
         ],
         "title": "FleetPrinterHistory",
+        "type": "object"
+      },
+      "FleetPrinterPower": {
+        "description": "The smart outlet bound to a printer, read-only.",
+        "properties": {
+          "connection_name": {
+            "title": "Connection Name",
+            "type": "string"
+          },
+          "health": {
+            "$ref": "#/components/schemas/EnergyHealth"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "watts": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watts"
+          }
+        },
+        "required": [
+          "connection_name",
+          "health",
+          "watts",
+          "observed_at"
+        ],
+        "title": "FleetPrinterPower",
         "type": "object"
       },
       "FleetPrinterTelemetry": {
@@ -13336,6 +13424,93 @@
           "next_job"
         ],
         "title": "FleetRunningRead",
+        "type": "object"
+      },
+      "FleetSpoolLevel": {
+        "properties": {
+          "printer_id": {
+            "title": "Printer Id",
+            "type": "integer"
+          },
+          "remaining_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Weight"
+          },
+          "slot_key": {
+            "title": "Slot Key",
+            "type": "string"
+          },
+          "spool_id": {
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "used_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Weight"
+          }
+        },
+        "required": [
+          "printer_id",
+          "slot_key",
+          "spool_id",
+          "remaining_weight",
+          "used_weight"
+        ],
+        "title": "FleetSpoolLevel",
+        "type": "object"
+      },
+      "FleetSpoolLevels": {
+        "description": "Spoolman amounts for spools loaded in the caller's printers only.",
+        "properties": {
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/FleetSpoolLevel"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "read_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read At"
+          },
+          "status": {
+            "enum": [
+              "available",
+              "not_configured",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "read_at",
+          "levels"
+        ],
+        "title": "FleetSpoolLevels",
         "type": "object"
       },
       "FleetSummary": {
@@ -55396,6 +55571,33 @@
           }
         ],
         "summary": "Read an attempt's planned and printer-reported spools",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/spool-levels": {
+      "get": {
+        "description": "Filament left on spools loaded in the caller's printers, from Spoolman.",
+        "operationId": "get_fleet_spool_levels_api_v1_fleet_spool_levels_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetSpoolLevels"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get Fleet Spool Levels",
         "tags": [
           "fleet"
         ]

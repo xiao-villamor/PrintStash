@@ -4,6 +4,10 @@
 
 ### Added
 
+- **Materials** shows how much filament each spool has left as a gauge beside its weight, with spools at 15% or less marked as low.
+- Printer cards show a **Filaments** strip with a tile for each loaded feed: its colour, material, spool and how much is left, with a detail panel to assign or change the spool. Levels come from Spoolman for anyone who can view the printer, or from the printer's own estimate.
+- Printer cards show the bound smart outlet under **Power** with its latest power reading.
+- **Edit connection** on a printer card now lets administrators assign, change or remove the printer's outlet. Saving waits for a valid reading from the last Shelly outlet selected.
 - Browser extension users can search files and print profiles, select matching items and see how many selected files are outside the search.
 - Choose **Use downloaded file** to attach a model or ZIP directly from the extension's review and keep the selected photos.
 - The browser extension previews local covers and keeps file and photo choices when the file picker needs its own window.
@@ -28,10 +32,13 @@
 
 ### Changed
 
+- The printer's **Telemetry** tab places the temperature history across the top, then the outlet's power and energy beside its outlet, tariff and alert setup. Each reading shows its latest value above its chart, and charts pick their window from **1h / 24h / 7d** buttons.
+- Electricity reads one way everywhere: power in watts with one decimal and energy in kWh to the watt-hour, on the printer, in cost reports and in **Statistics**. Statistics and printer charts share one style, hover card and legend.
 - At startup, PrintStash removes access for other host users from its data directories. The `PGID` group keeps its access. The all-in-one image runs its camera gateway as the reserved user `10002`, which cannot read the data. That image must start as root, and `PUID`/`PGID` cannot be `10002`. To run the image as a non-root Docker user, set `VAULT_CAMERA_GATEWAY_URL=` to run without the gateway.
 
 ### Fixed
 
+- The printer page reconnects its live updates after the server was briefly unreachable, instead of staying on **Reconnecting…**.
 - Signing in and out in Chrome on Android no longer waits about a minute. The browser keeps library thumbnails for a day for each account, so the next person on a shared browser never sees your pictures and removed access takes effect within a day.
 - The browser extension follows the selected print profile when you switch profiles on a model page. It asks you to choose if the requested file is unavailable.
 - The extension finds additional print settings on Creality Cloud, recognizes Cults links with underscores and lists printable files alongside source projects on Thingiverse and MyMiniFactory.

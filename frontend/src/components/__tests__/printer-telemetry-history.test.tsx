@@ -1,11 +1,11 @@
 /** A shared telemetry view uses the selected history bounds and printer authority. */
 
 import "@testing-library/jest-dom/vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import { PrinterTelemetryHistory } from "@/components/printer-telemetry-history";
+import { PrinterTelemetryHistory, TelemetryTooltip } from "@/components/printer-telemetry-history";
 import type { TelemetrySeries } from "@/lib/api/analytics";
 import { aPrintJob } from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
@@ -195,7 +195,8 @@ describe("PrinterTelemetryHistory", () => {
     expect(screen.getByText("Missing samples").nextElementSibling).toHaveTextContent("4");
     expect(screen.getByText("Hotend peak (°C)").nextElementSibling).toHaveTextContent("216.4");
     expect(screen.getByText("Bed peak (°C)").nextElementSibling).toHaveTextContent("—");
-    expect(screen.getByRole("combobox", { name: "Range" })).toHaveValue("job");
+    const range = screen.getByRole("radiogroup", { name: "Range" });
+    expect(within(range).getByRole("radio", { name: "This print" })).toBeChecked();
   });
 
   it("links the runs that start or finish inside the range", async () => {
@@ -240,11 +241,35 @@ describe("PrinterTelemetryHistory", () => {
       routes: { [`GET ${path}`]: json(history()) },
     });
 
+    const range = screen.getByRole("radiogroup", { name: "Range" });
+    // A zoom is none of the preset windows.
+    expect(within(range).queryByRole("radio", { checked: true })).toBeNull();
+
     await userEvent.click(await screen.findByRole("button", { name: "Reset zoom" }));
 
     await waitFor(() => expect(seriesQuery(requests).has("from")).toBe(true));
     expect(seriesQuery(requests).get("from")).not.toBe(FROM);
     expect(screen.queryByRole("button", { name: "Reset zoom" })).toBeNull();
+    expect(within(range).getByRole("radio", { name: "15m" })).toBeChecked();
+  });
+
+  it("reads each series' latest value in its legend", async () => {
+    renderApp(<PrinterTelemetryHistory printerId={5} />, {
+      at: ZOOMED,
+      routes: { [`GET ${path}`]: json(history()) },
+    });
+
+    const temperatures = await screen.findByRole("figure", { name: "Temperatures" });
+    // The hotend's last bucket is empty, so its legend keeps the newest reading.
+    expect(within(temperatures).getByText("Hotend").nextElementSibling).toHaveTextContent("210 °C");
+    expect(within(temperatures).getByText("Bed").nextElementSibling).toHaveTextContent("61 °C");
+    expect(within(temperatures).getByText("Hotend target").nextElementSibling).toHaveTextContent(
+      "215 °C",
+    );
+    // A target the printer never set has no legend entry.
+    expect(within(temperatures).queryByText("Bed target")).toBeNull();
+    const fan = screen.getByRole("figure", { name: "Fan" });
+    expect(within(fan).getByText("Fan").nextElementSibling).toHaveTextContent("80%");
   });
 
   it("switches from a preset to the active print", async () => {
@@ -255,16 +280,17 @@ describe("PrinterTelemetryHistory", () => {
       />,
       { at: "/printers/5?tab=telemetry", routes: { [`GET ${path}`]: json(disabled) } },
     );
-    const range = screen.getByRole("combobox", { name: "Range" });
+    const range = screen.getByRole("radiogroup", { name: "Range" });
+    expect(within(range).getByRole("radio", { name: "15m" })).toBeChecked();
 
-    await userEvent.selectOptions(range, "6h");
+    await userEvent.click(within(range).getByRole("radio", { name: "6h" }));
     await waitFor(() => {
       const query = seriesQuery(requests);
       expect(
         Date.parse(query.get("to") ?? "") - Date.parse(query.get("from") ?? ""),
       ).toBeGreaterThan(5 * 3_600_000);
     });
-    await userEvent.selectOptions(range, "job");
+    await userEvent.click(within(range).getByRole("radio", { name: "This print" }));
 
     await waitFor(() => expect(seriesQuery(requests).get("job_id")).toBe("9"));
   });
@@ -286,5 +312,85 @@ describe("PrinterTelemetryHistory", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(await screen.findByText("Telemetry history is unavailable.")).toBeVisible();
+  });
+
+  it("says so when the period has no fan readings", async () => {
+    const base = history();
+    renderApp(<PrinterTelemetryHistory printerId={5} />, {
+      at: ZOOMED,
+      routes: {
+        [`GET ${path}`]: json(
+          history({
+            series: {
+              ...base.series,
+              fan: { kind: "last", unit: "percent", last: [null, null], n: [0, 0] },
+            },
+          }),
+        ),
+      },
+    });
+
+    const fan = within(await screen.findByRole("figure", { name: "Fan" }));
+    expect(fan.getByText("No fan readings in this period.")).toBeVisible();
+  });
+
+  it("totals the time spent in each state the period shows", async () => {
+    renderApp(<PrinterTelemetryHistory printerId={5} />, {
+      at: ZOOMED,
+      routes: {
+        [`GET ${path}`]: json(
+          history({
+            state: [
+              { printer_id: 5, starts_at: minute(0), ends_at: minute(10), state: "printing" },
+              { printer_id: 5, starts_at: minute(10), ends_at: minute(30), state: "idle" },
+            ],
+          }),
+        ),
+      },
+    });
+
+    await screen.findByRole("figure", { name: "Printer state" });
+    expect(
+      within(screen.getByRole("figure", { name: "Printer state" })).getByText(
+        (_, element) => element?.tagName === "FIGCAPTION",
+      ),
+    ).toHaveTextContent(/^printing10 minidle20 min$/);
+  });
+
+  it("reads each sensor once in the tooltip, beside its target", () => {
+    const at = Date.parse(FROM);
+    render(
+      <TelemetryTooltip
+        active
+        label={at}
+        temperature
+        formatTime={new Intl.DateTimeFormat("en", { timeZone: "UTC", timeStyle: "short" })}
+        points={[
+          {
+            at,
+            state: "printing",
+            end: at + 30_000,
+            coverage: { received: 6, expected: 6 },
+            nozzle: 25,
+            bed: 24.5,
+            chamber: null,
+            nozzleBand: [25, 25],
+            bedBand: [24, 25],
+            chamberBand: null,
+            fan: null,
+            nozzleTarget: 0,
+            bedTarget: null,
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText(/^printing · Coverage 6\/6$/)).toBeInTheDocument();
+    expect(screen.getAllByText("Hotend")).toHaveLength(1);
+    expect(screen.getByText("Hotend").nextElementSibling).toHaveTextContent(/^25 °C$/);
+    expect(screen.getByText("target 0 °C")).toBeInTheDocument();
+    expect(screen.getByText("Bed").nextElementSibling).toHaveTextContent(/^24\.5 °C$/);
+    expect(screen.getByText("24–25")).toBeInTheDocument();
+    expect(screen.queryByText("Chamber")).toBeNull();
   });
 });

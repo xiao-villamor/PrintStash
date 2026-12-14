@@ -39,12 +39,12 @@ test.describe("Printer telemetry history", () => {
 
       await page.getByRole("tab", { name: "Telemetry", exact: true }).click();
       const telemetry = page.getByRole("region", { name: "Telemetry", exact: true });
-      const range = telemetry.getByRole("combobox", { name: "Range", exact: true });
-      await expect(range).toHaveValue("15m");
-      await range.selectOption("1h");
+      const range = telemetry.getByRole("radiogroup", { name: "Range", exact: true });
+      await expect(range.getByRole("radio", { name: "15m", exact: true })).toBeChecked();
+      await range.getByRole("radio", { name: "1h", exact: true }).click();
       await expect(page).toHaveURL(/range=1h/);
       await page.reload();
-      await expect(range).toHaveValue("1h");
+      await expect(range.getByRole("radio", { name: "1h", exact: true })).toBeChecked();
       const disclosure = telemetry.getByRole("button", { name: "View data table", exact: true });
       await expect(disclosure).toHaveAttribute("aria-expanded", "false");
       await disclosure.press("Enter");
@@ -120,7 +120,11 @@ test.describe("Printer telemetry history", () => {
       });
       await page.goto(`${path}?tab=telemetry&job=${print.id}`);
       const telemetry = page.getByRole("region", { name: "Telemetry", exact: true });
-      await expect(telemetry.getByRole("combobox", { name: "Range" })).toHaveValue("job");
+      await expect(
+        telemetry
+          .getByRole("radiogroup", { name: "Range" })
+          .getByRole("radio", { name: "This print" }),
+      ).toBeChecked();
       await incremental;
       await expect(telemetry.getByRole("figure", { name: "Printer state" })).toContainText(
         /printing/i,

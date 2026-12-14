@@ -1,6 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { Layers, Plus } from "lucide-react";
 import { useRef, useState, useSyncExternalStore } from "react";
+import { Chip } from "@/components/ui/chip";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { onAuthChange } from "@/lib/auth";
@@ -13,11 +15,28 @@ import { clearLotReads, useCostLots, type LotAccess } from "./queries";
 import { lotText } from "./text";
 import { LotWorkspace } from "./workspace";
 
-function LotsList({ access, onSelect }: { access: LotAccess; onSelect: (id: number) => void }) {
+function LotsList({
+  access,
+  onSelect,
+}: {
+  access: LotAccess;
+  onSelect: (id: number | "new") => void;
+}) {
   const query = useCostLots(access);
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
+  const empty = query.isSuccess && items.length === 0;
   return (
     <div className="grid gap-3">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold">{lotText("title")}</h2>
+        {!empty && (
+          <Button size="sm" onClick={() => onSelect("new")}>
+            <Plus className="size-4" aria-hidden />
+            {lotText("newLot")}
+          </Button>
+        )}
+      </header>
+
       {query.isPending && <Loading />}
       {query.error && (
         <ReadFailure
@@ -26,29 +45,48 @@ function LotsList({ access, onSelect }: { access: LotAccess; onSelect: (id: numb
           busy={query.isFetching}
         />
       )}
-      {query.isSuccess && items.length === 0 && (
-        <p className="text-sm text-muted-foreground">{lotText("empty")}</p>
+      {empty && (
+        <EmptyState
+          icon={Layers}
+          action={
+            <Button onClick={() => onSelect("new")}>
+              <Plus className="size-4" aria-hidden />
+              {lotText("newLot")}
+            </Button>
+          }
+          title={lotText("start")}
+          description={<span className="mx-auto block max-w-lg">{lotText("empty")}</span>}
+        />
       )}
       {items.length > 0 && (
-        <ul className="divide-y divide-border">
+        <ul className="divide-y divide-border border-t">
           {items.map((lot) => (
             <li key={lot.id}>
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-auto min-h-9 w-full flex-wrap justify-between gap-2 py-2 text-start whitespace-normal"
+                className="grid h-auto w-full grid-cols-2 items-center gap-3 py-3 text-start whitespace-normal md:grid-cols-[2fr_1fr_1fr_1fr_1fr]"
                 onClick={() => onSelect(lot.id)}
               >
                 <span className="min-w-0 break-words">{lot.reference}</span>
-                <span className="text-sm font-normal text-muted-foreground">
-                  {lotText(lot.state)} · {date(lot.closed_at ?? lot.created_at)}
-                  {lot.state === "closed" && (
-                    <>
-                      {" "}
-                      · {quantity(lot.accepted_units)} · {money(lot.total, lot.currency)}
-                    </>
-                  )}
+                <span>
+                  <Chip tone={lot.state === "closed" ? "success" : "neutral"}>
+                    {lotText(lot.state)}
+                  </Chip>
                 </span>
+                <span className="font-normal text-muted-foreground">
+                  {date(lot.closed_at ?? lot.created_at)}
+                </span>
+                {lot.state === "closed" && (
+                  <>
+                    <span className="text-right tabular-nums">
+                      {lotText("acceptedCount", { count: quantity(lot.accepted_units) })}
+                    </span>
+                    <span className="text-right tabular-nums">
+                      {money(lot.total, lot.currency)}
+                    </span>
+                  </>
+                )}
               </Button>
             </li>
           ))}
@@ -89,15 +127,6 @@ function AdminCostLots({ scope, session }: { scope: string; session: number }) {
 
   return (
     <section className="grid gap-4 rounded-lg border border-border bg-card p-4 text-card-foreground">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold">{lotText("title")}</h2>
-        {!denied && selected === null && (
-          <Button size="sm" onClick={() => setSelected("new")}>
-            <Plus className="size-4" aria-hidden />
-            {lotText("newLot")}
-          </Button>
-        )}
-      </header>
       {denied ? (
         <ErrorState message={lotText("accessDenied")} />
       ) : (

@@ -8,8 +8,9 @@ import { writeEnergyBinding, type ProbeAccepted, type SensorRead } from "@/lib/a
 import { ApiError } from "@/lib/errors";
 import { parseApiInstant } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
+import { queryKeys } from "@/lib/query-client";
 import { EnergyDiagnostic, EnergyError, EnergyStatus } from "./feedback";
-import { energyDate, readingValue } from "./presentation";
+import { energyDate, readingText } from "./presentation";
 import { energyKeys, energyProbeOptions, probeExpired } from "./queries";
 
 function useProbeResult(scope: string, connection: number, probe: ProbeAccepted) {
@@ -120,6 +121,7 @@ export function BindingEvidence({
       void Promise.all([
         client.invalidateQueries({ queryKey: energyKeys.binding(scope, printer) }),
         client.invalidateQueries({ queryKey: energyKeys.meter(scope, printer) }),
+        client.invalidateQueries({ queryKey: queryKeys.fleetSummary }),
       ]);
     },
   });
@@ -162,9 +164,7 @@ export function BindingEvidence({
                     {sensor.entity_id}
                   </p>
                   <p>
-                    {t(`energy.value.${sensor.quantity}`, {
-                      value: readingValue(sensor.quantity, sensor.value),
-                    })}
+                    {readingText(sensor.quantity, sensor.value)}
                     {" · "}
                     {t("energy.sourceUnit", { unit: sensor.unit })}
                   </p>

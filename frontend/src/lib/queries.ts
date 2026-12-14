@@ -28,6 +28,7 @@ import {
   getPrintStatistics,
   getDashboard,
   getFleetSummary,
+  getFleetSpoolLevels,
   getModelFacets,
   getSpoolmanStatus,
   getVaultConfig,
@@ -58,6 +59,7 @@ import type {
   CollectionPage,
   CollectionRole,
   FleetSummary,
+  FleetSpoolLevels,
   ListModelsParams,
   ModelPageRead,
   ModelSort,
@@ -100,6 +102,7 @@ export const defaultQueryApi = {
   getCollectionReadme,
   getDashboard,
   getFleetSummary,
+  getFleetSpoolLevels,
   getModelFacets,
   getPrintStatistics,
   getSpoolmanStatus,
@@ -325,6 +328,20 @@ export function useFleetSummary(options?: { enabled?: boolean; refetchInterval?:
     queryFn: ({ signal }) => api.getFleetSummary({ signal }),
     enabled: options?.enabled ?? true,
     refetchInterval: options?.refetchInterval,
+  });
+}
+
+/** The server caches Spoolman for a minute, so polling faster gains nothing. */
+export const FLEET_SPOOL_LEVELS_REFRESH_MS = 60_000;
+
+export function useFleetSpoolLevels(options?: { enabled?: boolean }) {
+  const api = useQueryApi();
+  return useQuery<FleetSpoolLevels>({
+    queryKey: queryKeys.fleetSpoolLevels,
+    queryFn: ({ signal }) => api.getFleetSpoolLevels({ signal }),
+    enabled: options?.enabled ?? true,
+    staleTime: FLEET_SPOOL_LEVELS_REFRESH_MS / 2,
+    refetchInterval: FLEET_SPOOL_LEVELS_REFRESH_MS,
   });
 }
 

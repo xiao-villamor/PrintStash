@@ -1,18 +1,37 @@
-import { Disclosure } from "../disclosure";
 import { useId, useState } from "react";
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, XAxis, YAxis } from "recharts";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { StatsPanel } from "@/components/statistics/stats-panel";
-import { CHART_TICK, dayLabel } from "@/components/statistics/chart-format";
+import { dayLabel } from "@/components/statistics/chart-format";
+import { ChartFill, ChartTooltipCard, ChartTooltipRow } from "@/components/ui/chart";
 import { inputClasses } from "@/components/ui/input";
 import type { CountCoverage, ReportDay } from "@/lib/api/cost-reports";
+import {
+  activeDot,
+  CHART_GRID,
+  CHART_LINE_CURSOR,
+  CHART_STROKE_WIDTH,
+  CHART_TICK,
+  chartId,
+} from "@/lib/chart-style";
+import { ENERGY_UNIT } from "@/lib/electricity";
 import { formatNumber } from "@/lib/format";
-import { coverageText, valueText } from "./presentation";
+import { coverageText, displayMoney, energyText, valueText } from "./presentation";
 import { reportText as t, type ReportMessage } from "./text";
+
+const SERIES = "var(--chart-1)";
 
 interface Measure {
   metric: ReportMessage;
   clock: ReportMessage;
-  unit?: "currency" | "kWh";
+  unit?: "currency" | "energy";
   value: (day: ReportDay) => string | null;
   coverage?: (day: ReportDay) => CountCoverage;
 }
@@ -21,28 +40,28 @@ const measures: Measure[] = [
   {
     metric: "attemptEnergy",
     clock: "finishedClock",
-    unit: "kWh",
+    unit: "energy",
     value: (d) => d.attempts.energy.known_kwh,
     coverage: (d) => d.attempts.energy.coverage,
   },
   {
     metric: "completedEnergy",
     clock: "finishedClock",
-    unit: "kWh",
+    unit: "energy",
     value: (d) => d.by_outcome.completed.energy.known_kwh,
     coverage: (d) => d.by_outcome.completed.energy.coverage,
   },
   {
     metric: "failedEnergy",
     clock: "finishedClock",
-    unit: "kWh",
+    unit: "energy",
     value: (d) => d.by_outcome.failed.energy.known_kwh,
     coverage: (d) => d.by_outcome.failed.energy.coverage,
   },
   {
     metric: "cancelledEnergy",
     clock: "finishedClock",
-    unit: "kWh",
+    unit: "energy",
     value: (d) => d.by_outcome.cancelled.energy.known_kwh,
     coverage: (d) => d.by_outcome.cancelled.energy.coverage,
   },
@@ -62,7 +81,7 @@ const measures: Measure[] = [
   {
     metric: "energyPerUnit",
     clock: "closedClock",
-    unit: "kWh",
+    unit: "energy",
     value: (d) => d.manufacturing.kwh_per_accepted_unit,
     coverage: (d) => d.manufacturing.energy.coverage,
   },
@@ -103,22 +122,31 @@ const measures: Measure[] = [
 export function Series({ days, currency }: { days: ReportDay[]; currency: string }) {
   const selector = useId();
   const [selected, setSelected] = useState(measures[0]);
-  const unit = selected.unit === "currency" ? currency : selected.unit;
+  const fillId = chartId("cost-series", selector);
+  const unit =
+    selected.unit === "currency" ? currency : selected.unit === "energy" ? ENERGY_UNIT : null;
   const rows = days.map((day) => ({
     day: day.day,
     exact: selected.value(day),
     coverage: selected.coverage?.(day),
   }));
+  const shown = (exact: string | null) =>
+    selected.unit === "currency"
+      ? displayMoney(exact, currency)
+      : selected.unit === "energy"
+        ? energyText(exact)
+        : valueText(exact);
   const points = rows.map(({ day, exact }) => ({
     // Use real calendar spacing. Only chart coordinates use floating point.
     day: Date.parse(day),
+    exact,
     y: exact !== null && Number.isFinite(Number(exact)) ? Number(exact) : null,
   }));
   // Insert gaps for unreported dates without introducing rows or synthetic zeroes.
   const chart = points.flatMap((point, index) => {
     const next = points[index + 1];
     return next && next.day - point.day > 86_400_000
-      ? [point, { day: point.day + 86_400_000, y: null }]
+      ? [point, { day: point.day + 86_400_000, exact: null, y: null }]
       : [point];
   });
   const title = unit ? `${t(selected.metric)} (${unit})` : t(selected.metric);
@@ -152,8 +180,9 @@ export function Series({ days, currency }: { days: ReportDay[]; currency: string
               height={200}
               initialDimension={{ width: 640, height: 200 }}
             >
-              <LineChart data={chart} accessibilityLayer={false}>
-                <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
+              <AreaChart data={chart} accessibilityLayer={false}>
+                <ChartFill id={fillId} color={SERIES} />
+                <CartesianGrid {...CHART_GRID} />
                 <XAxis
                   dataKey="day"
                   type="number"
@@ -166,11 +195,13 @@ export function Series({ days, currency }: { days: ReportDay[]; currency: string
                   tick={CHART_TICK}
                   minTickGap={44}
                   tickLine={false}
+                  axisLine={false}
                 />
                 <YAxis
                   width={82}
                   tick={CHART_TICK}
                   tickLine={false}
+                  axisLine={false}
                   tickFormatter={(value: number) =>
                     formatNumber(value, {
                       notation:
@@ -181,58 +212,81 @@ export function Series({ days, currency }: { days: ReportDay[]; currency: string
                     })
                   }
                 />
-                <Line
-                  dataKey="y"
-                  stroke="var(--chart-1)"
-                  strokeWidth={2}
-                  dot={{ r: 3 }}
+                <Tooltip
                   isAnimationActive={false}
+                  cursor={CHART_LINE_CURSOR}
+                  content={({ active, label }) => {
+                    const point = active
+                      ? points.find(({ day }) => day === Number(label))
+                      : undefined;
+                    if (!point) return null;
+                    return (
+                      <ChartTooltipCard
+                        title={dayLabel(new Date(point.day).toISOString().slice(0, 10), "long")}
+                      >
+                        <ChartTooltipRow
+                          color={SERIES}
+                          label={t(selected.metric)}
+                          value={shown(point.exact)}
+                        />
+                      </ChartTooltipCard>
+                    );
+                  }}
                 />
-              </LineChart>
+                <Area
+                  type="linear"
+                  dataKey="y"
+                  stroke={SERIES}
+                  strokeWidth={CHART_STROKE_WIDTH}
+                  fill={`url(#${fillId})`}
+                  // Days stand apart, so each keeps its mark.
+                  dot={{ r: 2.5, fill: SERIES, strokeWidth: 0 }}
+                  activeDot={activeDot(SERIES)}
+                  isAnimationActive={false}
+                  connectNulls={false}
+                />
+              </AreaChart>
             </ResponsiveContainer>
           </div>
         )}
-        <Disclosure
-          defaultOpen
-          triggerClassName="w-fit cursor-pointer rounded-sm text-sm font-medium focus-visible:outline-ring"
-          label={<> {t("dailyTable")} </>}
-        >
-          <div className="mt-2 overflow-x-auto">
-            <table className="w-full text-sm">
-              <caption className="pb-2 text-left text-muted-foreground">
-                {title} · {t(selected.clock)}
-              </caption>
-              <thead className="border-b bg-muted/30">
-                <tr>
-                  <th scope="col" className="px-3 py-2 text-left">
-                    {t("day")}
-                  </th>
+        <div className="max-h-80 overflow-auto">
+          <table className="w-full text-sm">
+            <caption className="pb-2 text-left text-muted-foreground">
+              {title} · {t(selected.clock)}
+            </caption>
+            <thead className="sticky top-0 border-b bg-card">
+              <tr>
+                <th scope="col" className="px-3 py-2 text-left">
+                  {t("day")}
+                </th>
+                <th scope="col" className="px-3 py-2 text-right">
+                  {t("value")}
+                </th>
+                {selected.coverage && (
                   <th scope="col" className="px-3 py-2 text-right">
-                    {t("value")}
+                    {t("coverage")}
                   </th>
-                  {selected.coverage && (
-                    <th scope="col" className="px-3 py-2 text-right">
-                      {t("coverage")}
-                    </th>
-                  )}
+                )}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border tabular-nums">
+              {rows.map(({ day, exact, coverage }) => (
+                <tr key={day}>
+                  <th scope="row" className="px-3 py-1.5 text-left font-medium">
+                    <time dateTime={day}>{dayLabel(day, "short")}</time>
+                  </th>
+                  <td
+                    className="px-3 py-1.5 text-right"
+                    title={exact === null ? undefined : exact + " " + (unit ?? "")}
+                  >
+                    {shown(exact)}
+                  </td>
+                  {coverage && <td className="px-3 py-1.5 text-right">{coverageText(coverage)}</td>}
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-border tabular-nums">
-                {rows.map(({ day, exact, coverage }) => (
-                  <tr key={day}>
-                    <th scope="row" className="px-3 py-1.5 text-left font-medium">
-                      <time dateTime={day}>{dayLabel(day, "short")}</time>
-                    </th>
-                    <td className="px-3 py-1.5 text-right">{valueText(exact, unit)}</td>
-                    {coverage && (
-                      <td className="px-3 py-1.5 text-right">{coverageText(coverage)}</td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Disclosure>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </StatsPanel>
   );

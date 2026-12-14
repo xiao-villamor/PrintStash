@@ -24,16 +24,19 @@ export function BindingEditor({
   scope,
   printer,
   initial,
+  connectionId,
   close,
 }: {
   scope: string;
   printer: number;
   initial: BindingRead | null;
+  /** Preselects a connection, as picking it from the outlet list does. */
+  connectionId?: number;
   close: () => void;
 }) {
   const { t } = useI18n();
   const connections = useInfiniteQuery(energyConnectionsOptions(scope));
-  const [selectedId, setSelectedId] = useState(initial?.connection_id ?? null);
+  const [selectedId, setSelectedId] = useState(connectionId ?? initial?.connection_id ?? null);
   const items = (connections.data?.pages.flatMap((page) => page.items) ?? []).filter(
     (item) => item.health !== "paused" && item.health !== "retired",
   );

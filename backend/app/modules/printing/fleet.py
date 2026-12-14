@@ -73,6 +73,7 @@ from app.modules.printing import (
     production_attempts,
     spool_reservations,
 )
+from app.modules.printing.energy import bindings as energy_bindings
 from app.modules.printing.failure_categories import clear_failure_category
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
 from app.modules.printing.printer_files import build_traceable_remote_filename
@@ -300,7 +301,7 @@ def _eligible(
     )
 
 
-def _effective_physical_slots(
+def effective_physical_slots(
     printer: Printer, rows: Iterable[PrinterMaterialSlot]
 ) -> list[PrinterMaterialSlot]:
     # A Moonraker spool number describes external tracking. Even when a legacy
@@ -329,6 +330,27 @@ def _effective_physical_slots(
     ]
 
 
+def _fleet_power(
+    snapshot: energy_bindings.PowerSnapshot | None,
+) -> dict[str, object] | None:
+    if snapshot is None:
+        return None
+    return {
+        "connection_name": snapshot.connection_name,
+        "health": snapshot.health,
+        "watts": None if snapshot.milliwatts is None else snapshot.milliwatts / 1000,
+        "observed_at": snapshot.observed_at,
+    }
+
+
+def _fill_percent(value: float | None) -> float | None:
+    # AMS trays report -1 when the fill level is unknown; omit any value outside
+    # a real percentage instead of passing a sentinel to the fleet card.
+    if value is None or not 0 <= value <= 100:
+        return None
+    return value
+
+
 def _compatibility_rank(
     printer: Printer,
     file_id: int | None,
@@ -355,7 +377,7 @@ def _compatibility_rank(
     if not required and nozzle is None:
         return 1
     rows = snapshot.slots_by_printer.get(int(printer.id), ())
-    effective = _effective_physical_slots(printer, rows)
+    effective = effective_physical_slots(printer, rows)
     explicit = [row for row in effective if row.state != MaterialSlotState.UNKNOWN]
     has_unknown = any(row.state == MaterialSlotState.UNKNOWN for row in effective)
     has_incomplete_loaded = any(
@@ -441,7 +463,7 @@ def _unambiguous_tracking_spool(
     }
     rows = snapshot.slots_by_printer.get(int(printer.id), ())
     candidates = []
-    for row in _effective_physical_slots(printer, rows):
+    for row in effective_physical_slots(printer, rows):
         if row.state != MaterialSlotState.LOADED or row.spool_id is None:
             continue
         material = row.material_type.strip().casefold() if row.material_type else None
@@ -1960,6 +1982,7 @@ def fleet_summary(
         if ids
         else []
     )
+    power = energy_bindings.power_snapshots(session, ids)
     priority_rank = {JobPriority.RUSH: 0, JobPriority.NORMAL: 1, JobPriority.LOW: 2}
     board: list[dict[str, object]] = []
     for printer in printers:
@@ -2007,7 +2030,7 @@ def fleet_summary(
             ),
         )
         next_job = queued[0] if queued else None
-        effective_slots = _effective_physical_slots(
+        effective_slots = effective_physical_slots(
             printer, (row for row in slots if row.printer_id == printer_id)
         )
         loaded_slots = [
@@ -2080,10 +2103,14 @@ def fleet_summary(
                         "material_brand": row.material_brand,
                         "spool_filament_id": row.spool_filament_id,
                         "color_hex": row.color_hex,
+                        "spool_id": row.spool_id,
+                        "spool_name": row.spool_name,
+                        "remain_percent": _fill_percent(row.remain_percent),
                     }
                     for row in loaded_slots
                 ],
                 "telemetry": _fleet_telemetry(printer.status, snapshot),
+                "power": _fleet_power(power.get(printer_id)),
                 "nozzle_diameter_mm": known_nozzle,
                 "current_job_id": current.id if current else None,
                 "current_job_name": running_filename

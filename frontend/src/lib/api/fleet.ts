@@ -19,6 +19,7 @@ import type {
   CompatibilityRead,
   PrintBatchRead,
   PrintJobSpoolsRead,
+  FleetSpoolLevels,
 } from "@/types";
 
 export function getFleetOverview(options: GetJsonOptions): Promise<WorkshopFleet> {
@@ -27,6 +28,10 @@ export function getFleetOverview(options: GetJsonOptions): Promise<WorkshopFleet
 
 export function getFleetSummary(options: GetJsonOptions = {}): Promise<FleetSummary> {
   return getJson<FleetSummary>("/api/v1/fleet/summary", options);
+}
+
+export function getFleetSpoolLevels(options: GetJsonOptions = {}): Promise<FleetSpoolLevels> {
+  return getJson<FleetSpoolLevels>("/api/v1/fleet/spool-levels", options);
 }
 
 export function listFleetQueue(

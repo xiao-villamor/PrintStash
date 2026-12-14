@@ -1,4 +1,4 @@
-/** Drives the administrative report through its form, receipt disclosures and authenticated ZIP read. */
+/** Drives the administrative report through its form, receipt dialogs and authenticated ZIP read. */
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import userEvent from "@testing-library/user-event";
@@ -266,23 +266,21 @@ describe("CostReportsPanel", () => {
   it("keeps local report days on their original calendar dates across DST", async () => {
     const app = renderCostReportsPanel();
     await app.ready();
-    const table = within(screen.getByRole("table", { name: /^Known attempt energy/ }));
+    const table = within(screen.getByRole("table", { name: /^Recorded print energy/ }));
     expect(table.getByRole("rowheader", { name: "Mar 8" })).toBeVisible();
     expect(table.getByRole("rowheader", { name: "Mar 10" })).toBeVisible();
   });
 
-  it("preserves exact values for each report population", async () => {
+  it("rounds summaries while preserving exact daily values", async () => {
     const app = renderCostReportsPanel();
     await app.ready();
     expect(
       within(screen.getByRole("region", { name: "Manufacturing cost" })).getAllByText(
-        "8.123456 EUR",
+        "8.12 EUR",
       )[0],
     ).toBeVisible();
     expect(
-      within(screen.getByRole("region", { name: "Manufacturing cost" })).getAllByText(
-        "2.123456 EUR",
-      ),
+      within(screen.getByRole("region", { name: "Manufacturing cost" })).getAllByText("2.12 EUR"),
     ).toHaveLength(2);
     expect(
       within(screen.getByRole("region", { name: "Deliveries" })).getByText("12.01 EUR"),
@@ -291,19 +289,67 @@ describe("CostReportsPanel", () => {
       within(screen.getByRole("region", { name: "Adjustments" })).getByText("-1.01 EUR"),
     ).toBeVisible();
     expect(
-      within(screen.getByRole("region", { name: "Period expenses" })).getByText("4.123456 EUR"),
+      within(screen.getByRole("region", { name: "Period expenses" })).getByText("4.12 EUR"),
     ).toBeVisible();
     expect(
-      within(screen.getByRole("table", { name: /^Known attempt energy/ })).getAllByText(
+      within(screen.getByRole("table", { name: /^Recorded print energy/ })).getAllByTitle(
         "0.000000000137 kWh",
       ),
     ).toHaveLength(2);
     await app.user.selectOptions(screen.getByLabelText("Indicator"), "attemptCost");
-    const table = within(screen.getByRole("table", { name: /^Known attempt cost/ }));
-    expect(table.getByRole("cell", { name: "0.000000 EUR" })).toBeVisible();
-    expect(table.getByRole("cell", { name: "Unknown" })).toBeVisible();
-    expect(table.getAllByRole("cell", { name: "1/2" })).toHaveLength(2);
+    const table = within(screen.getByRole("table", { name: /^Recorded print cost/ }));
+    expect(table.getByRole("cell", { name: "0.00 EUR" })).toBeVisible();
+    expect(table.getByRole("cell", { name: "—" })).toBeVisible();
+    expect(table.getAllByRole("cell", { name: "1 of 2" })).toHaveLength(2);
     expect(table.getAllByRole("row")).toHaveLength(3);
+  });
+
+  it("withholds the average when a receipt has only a subtotal", async () => {
+    const app = renderCostReportsPanel();
+    await app.ready();
+    expect(screen.getByText("1 of 2 fully priced")).toBeVisible();
+    expect(screen.getByText("Available when all prints are priced")).toBeVisible();
+    expect(screen.getByRole("link", { name: /Check receipt currency/ })).toHaveAttribute(
+      "href",
+      "/profiles?tab=printers",
+    );
+  });
+
+  it("shows a readable energy estimate for the selected outcome", async () => {
+    const app = renderCostReportsPanel({
+      routes: {
+        [`GET ${path}?`]: (url) =>
+          json({
+            ...payload(url),
+            totals: {
+              ...totals,
+              by_outcome: {
+                ...totals.by_outcome,
+                failed: {
+                  ...attempts,
+                  energy: {
+                    ...energy,
+                    known_kwh: "0.000752",
+                    estimated_kwh: "0.000752",
+                    measured_kwh: null,
+                    by_source: { power: "0.000752" },
+                  },
+                },
+              },
+            },
+          }),
+      },
+    });
+    await app.ready();
+    await app.user.selectOptions(screen.getByLabelText("Outcome"), "failed");
+    const panel = within(screen.getByRole("region", { name: "Print energy" }));
+    // Below a watt-hour rounds to the plug's resolution, never to a written zero.
+    expect(panel.getByText("0.001 kWh")).toBeVisible();
+    expect(panel.getByText(/28s \/ 1m 0s/)).toBeVisible();
+    expect(panel.getByRole("link", { name: /Assign an outlet/ })).toHaveAttribute(
+      "href",
+      "/printers",
+    );
   });
 
   it("applies the local filter scope", async () => {
@@ -388,7 +434,7 @@ describe("CostReportsPanel", () => {
     await act(async () => delayed.resolve(json(payload(`${path}?currency=EUR`))));
     expect(signal?.aborted).toBe(true);
     expect(
-      within(screen.getByRole("region", { name: "Deliveries" })).getByText("12.01 JPY"),
+      within(screen.getByRole("region", { name: "Deliveries" })).getByText("12 JPY"),
     ).toBeVisible();
   });
 

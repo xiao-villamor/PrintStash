@@ -1,10 +1,8 @@
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
-import {
-  bucketFormatter,
-  CHART_TICK,
-  type BucketStyle,
-} from "@/components/statistics/chart-format";
+import { bucketFormatter, type BucketStyle } from "@/components/statistics/chart-format";
+import { ChartTooltipCard, ChartTooltipRow } from "@/components/ui/chart";
+import { CHART_BAR_CURSOR, CHART_GRID, CHART_TICK } from "@/lib/chart-style";
 import { useReport, useSeries } from "@/components/statistics/catalog-queries";
 import {
   OverviewSummary,
@@ -105,6 +103,8 @@ function previousDay(window: Window, index: number) {
   return `${y}-${m}-${d}`;
 }
 
+const SERIES = "var(--chart-1)";
+
 function BarTooltip({
   active,
   payload,
@@ -123,16 +123,14 @@ function BarTooltip({
   const point = payload?.[0]?.payload;
   if (!active || !point || !label) return null;
   return (
-    <div className="min-w-44 rounded-lg border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-md">
-      <div className="mb-1.5 font-semibold">{formatBucket(label, "long")}</div>
-      <div className="flex items-center gap-2">
-        <span aria-hidden className="size-2 rounded-sm bg-chart-blue" />
-        <span className="flex-1">{name}</span>
-        <span className="font-mono font-semibold tabular-nums">
-          {point.current === null ? "—" : formatValue(point.current)}
-        </span>
-      </div>
-    </div>
+    <ChartTooltipCard title={formatBucket(label, "long")}>
+      <ChartTooltipRow
+        bar
+        color={SERIES}
+        label={name}
+        value={point.current === null ? "—" : formatValue(point.current)}
+      />
+    </ChartTooltipCard>
   );
 }
 
@@ -153,7 +151,7 @@ function BarsChart({
     <figure aria-label={label} className="m-0">
       <ResponsiveContainer width="100%" height={height}>
         <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-          <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
+          <CartesianGrid {...CHART_GRID} />
           <XAxis
             dataKey="day"
             tickFormatter={(day: string) => formatBucket(day, "short")}
@@ -171,17 +169,12 @@ function BarsChart({
           />
           <Tooltip
             isAnimationActive={false}
-            cursor={{ fill: "var(--muted)", opacity: 0.6 }}
+            cursor={CHART_BAR_CURSOR}
             content={
               <BarTooltip name={label} formatValue={formatValue} formatBucket={formatBucket} />
             }
           />
-          <Bar
-            dataKey="current"
-            fill="var(--chart-1)"
-            radius={[2, 2, 0, 0]}
-            isAnimationActive={false}
-          />
+          <Bar dataKey="current" fill={SERIES} radius={[2, 2, 0, 0]} isAnimationActive={false} />
         </BarChart>
       </ResponsiveContainer>
     </figure>
