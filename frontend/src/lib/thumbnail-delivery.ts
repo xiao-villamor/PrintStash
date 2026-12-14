@@ -1,5 +1,4 @@
-import { accountCachePath } from "@/lib/account-cache-scope";
-import { getAssetUrl } from "@/lib/api";
+import { accountCachePath, getAssetUrl } from "@/lib/api";
 import { isArchiveImagePath } from "@/lib/asset-cache";
 import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
