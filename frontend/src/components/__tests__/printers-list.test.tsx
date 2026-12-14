@@ -34,6 +34,8 @@ import { writePrinterCardImagePreference } from "@/lib/printer-card-display";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { cameraKeys } from "@/features/printers/cameras/queries";
 import { queryKeys } from "@/lib/query-client";
+import { I18nProvider } from "@/lib/i18n";
+import type { BindingRead } from "@/lib/api/energy";
 import type {
   FleetSpoolLevels,
   FleetSummary,
@@ -131,9 +133,11 @@ function renderPrintersPage(
   return render(
     <TestRouter>
       <QueryClientProvider client={client}>
-        <AuthContext.Provider value={seed.auth ?? ADMIN_AUTH}>
-          <PrintersPage />
-        </AuthContext.Provider>
+        <I18nProvider>
+          <AuthContext.Provider value={seed.auth ?? ADMIN_AUTH}>
+            <PrintersPage />
+          </AuthContext.Provider>
+        </I18nProvider>
       </QueryClientProvider>
     </TestRouter>,
   );
@@ -220,6 +224,22 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
+const OUTLET_BINDING = {
+  id: 7,
+  connection_id: 4,
+  physical_id: "shelly-voron",
+  energy_entity: null,
+  power_entity: "switch:0",
+  cadence_s: 30,
+  publication_s: 30,
+  max_power_w: 3600,
+  derived: true,
+  started_at: "2026-12-01T10:00:00Z",
+  health: "connected",
+  last_success: null,
+  error_code: null,
+} satisfies BindingRead;
 
 async function openForm() {
   renderPrintersPage();
@@ -838,6 +858,7 @@ describe("PrintersPage", () => {
     beforeAll(async () => {
       // Resolve the editor's lazy module before querying its controls.
       await import("@/components/printer-detail");
+      await import("@/features/printers/energy");
     });
 
     it("asks before removing", async () => {
@@ -861,6 +882,58 @@ describe("PrintersPage", () => {
       expect(
         await screen.findByText('"Voron 2.4" will be removed from PrintStash.'),
       ).toBeInTheDocument();
+    });
+
+    it("assigns the printer's outlet from connection settings", async () => {
+      fetchMock.mockImplementation((input) => {
+        const url = String(input);
+        const body = url.includes("/energy-binding")
+          ? { ...OUTLET_BINDING }
+          : url.includes("/fleet/summary")
+            ? EMPTY_FLEET_SUMMARY
+            : [makePrinter()];
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      });
+      renderPrintersPage({ printers: [makePrinter()] });
+
+      await selectAction("Voron 2.4", "Edit connection");
+      const settings = screen.getByRole("dialog", { name: "Edit printer connection" });
+      const outlet = await within(settings).findByRole("region", { name: "Outlet" });
+
+      expect(await within(outlet).findByText("shelly-voron")).toBeVisible();
+      expect(within(outlet).getByRole("button", { name: "Change or test outlet" })).toBeVisible();
+      expect(fetchMock.mock.calls.map(([input]) => String(input))).toContain(
+        "/api/v1/printers/1/energy-binding",
+      );
+    });
+
+    it("leaves outlets out of connection settings for a printer admin who is not a superuser", async () => {
+      renderPrintersPage({
+        auth: MEMBER_AUTH,
+        printers: [
+          makePrinter({
+            access: {
+              role: "admin",
+              can_view: true,
+              can_print: true,
+              can_control: true,
+              can_admin: true,
+            },
+          }),
+        ],
+      });
+
+      await selectAction("Voron 2.4", "Edit connection");
+      const settings = screen.getByRole("dialog", { name: "Edit printer connection" });
+      await within(settings).findByRole("button", { name: "Remove printer" });
+
+      expect(within(settings).queryByRole("region", { name: "Outlet" })).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/energy"))).toBe(false);
     });
 
     it("keeps the printer when removal is canceled", async () => {

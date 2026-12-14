@@ -358,6 +358,8 @@ A printer bound to a smart outlet shows **Power** with the outlet name and its
 latest power reading. When no reading arrived in the last ten minutes the card
 says **No recent reading**, and an outlet that needs attention shows its state
 instead.
+Administrators can assign, change or remove the outlet from the card's
+**Edit connection** dialog as well as from the printer's **Telemetry** tab.
 
 ### Recorded telemetry
 

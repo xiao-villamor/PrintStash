@@ -1,4 +1,7 @@
-/** Operators see how much filament each spool holds and which spool each printer runs. */
+/**
+ * Operators see how much filament each spool holds, which spool each printer
+ * runs, and which outlet powers it, and can assign that outlet from the card.
+ */
 import { expect, test } from "@playwright/test";
 import { useMockApi } from "./_setup";
 
@@ -16,7 +19,7 @@ const spool = {
   location: "Dry box A",
 };
 
-test.describe("spool fill and active spools", () => {
+test.describe("spool fill, active spools and outlets", () => {
   test("Materials gauges the filament left on each spool", async ({ page }) => {
     await page.route("**/api/v1/spoolman/spools*", (route) =>
       route.fulfill({
@@ -147,5 +150,40 @@ test.describe("spool fill and active spools", () => {
     await expect(
       page.getByRole("dialog", { name: "Feed Tool 0" }).getByRole("link", { name: "Change spool" }),
     ).toHaveAttribute("href", "/printers/3?tab=materials");
+  });
+
+  test("connection settings from a card manage the printer's outlet", async ({ page }) => {
+    await page.route("**/api/v1/printers/3/energy-binding", (route) =>
+      route.fulfill({
+        json: {
+          id: 7,
+          connection_id: 4,
+          physical_id: "shelly-voron",
+          energy_entity: null,
+          power_entity: "switch:0",
+          cadence_s: 30,
+          publication_s: 30,
+          max_power_w: 3600,
+          derived: true,
+          started_at: "2026-12-01T10:00:00Z",
+          health: "connected",
+          last_success: null,
+          error_code: null,
+        },
+      }),
+    );
+    await page.goto("/printers");
+    await page
+      .getByRole("article")
+      .filter({ has: page.getByRole("link", { name: "ender", exact: true }) })
+      .click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Edit connection", exact: true }).click();
+
+    const outlet = page
+      .getByRole("dialog", { name: "Edit printer connection" })
+      .getByRole("region", { name: "Outlet" });
+    await expect(outlet).toContainText("shelly-voron");
+    await expect(outlet.getByRole("button", { name: "Change or test outlet" })).toBeVisible();
+    await expect(outlet.getByRole("button", { name: "Remove assignment" })).toBeVisible();
   });
 });

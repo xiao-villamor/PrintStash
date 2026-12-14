@@ -6,8 +6,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
 import { deleteEnergyBinding, type BindingRead } from "@/lib/api/energy";
 import { useAuth } from "@/lib/auth-context";
+import { cn } from "@/lib/utils";
 import { parseApiError } from "@/lib/errors";
 import { useI18n } from "@/lib/i18n";
+import { queryKeys } from "@/lib/query-client";
 import { getSessionVersion } from "@/lib/session-transport";
 import { EnergyAlerts } from "./alerts";
 import { EnergyTariffs } from "./tariffs";
@@ -103,7 +105,37 @@ function PrinterEnergy({
   );
 }
 
-function BindingControls({ scope, printer }: { scope: string; printer: number }) {
+/**
+ * The outlet assignment on its own, for the printer's quick connection editor.
+ * Assignments are superuser-only on the server, so other users see nothing.
+ */
+export function PrinterOutletSettings({ printerId }: { printerId: number }) {
+  const { t } = useI18n();
+  const { user } = useAuth();
+  if (!user?.is_superuser) return null;
+  const scope = `${user.id}:${getSessionVersion()}`;
+  return (
+    <section
+      aria-labelledby={`printer-${printerId}-outlet`}
+      className="mt-4 space-y-3 border-t border-border pt-4"
+    >
+      <h2 id={`printer-${printerId}-outlet`} className="text-sm font-semibold">
+        {t("energy.outletSection")}
+      </h2>
+      <BindingControls key={scope} scope={scope} printer={printerId} className="" />
+    </section>
+  );
+}
+
+function BindingControls({
+  scope,
+  printer,
+  className = "border-t border-border pt-3",
+}: {
+  scope: string;
+  printer: number;
+  className?: string;
+}) {
   const { t } = useI18n();
   const client = useQueryClient();
   const binding = useQuery(energyBindingOptions(scope, printer));
@@ -116,6 +148,7 @@ function BindingControls({ scope, printer }: { scope: string; printer: number })
       void Promise.all([
         client.invalidateQueries({ queryKey: energyKeys.binding(scope, printer) }),
         client.invalidateQueries({ queryKey: energyKeys.meter(scope, printer) }),
+        client.invalidateQueries({ queryKey: queryKeys.fleetSummary }),
       ]);
     },
   });
@@ -123,7 +156,7 @@ function BindingControls({ scope, printer }: { scope: string; printer: number })
   // A fresh read may invalidate the edit base while the dialog is open.
   const changed = editor !== null && editor.base?.id !== current?.id;
   return (
-    <div className="space-y-3 border-t border-border pt-3">
+    <div className={cn("space-y-3", className)}>
       {binding.isPending && (
         <p role="status" className="text-sm text-muted-foreground">
           {t("energy.loading")}

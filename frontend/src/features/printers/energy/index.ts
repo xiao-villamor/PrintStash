@@ -1,2 +1,2 @@
 export { EnergyConnectionsPanel } from "./connections-panel";
-export { PrinterEnergyPanel } from "./printer-energy-panel";
+export { PrinterEnergyPanel, PrinterOutletSettings } from "./printer-energy-panel";

@@ -86,6 +86,11 @@ const FleetAddJobDialog = lazy(() =>
   import("./fleet-add-job").then((module) => ({ default: module.FleetAddJobDialog })),
 );
 
+const PrinterOutletSettings = lazy(() =>
+  import("@/features/printers/energy").then((module) => ({
+    default: module.PrinterOutletSettings,
+  })),
+);
 const PrinterConnectionForm = lazy(() =>
   import("./printer-detail").then((module) => ({ default: module.PrinterSettings })),
 );
@@ -570,6 +575,8 @@ export function PrintersPage() {
                     setSettingsTarget(null);
                   }}
                 />
+                {/* Outside the connection form: the outlet editor submits its own form. */}
+                <PrinterOutletSettings printerId={settingsTarget.id} />
               </Suspense>
             )}
           </Modal>

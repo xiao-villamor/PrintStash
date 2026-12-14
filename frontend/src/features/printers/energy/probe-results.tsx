@@ -8,6 +8,7 @@ import { writeEnergyBinding, type ProbeAccepted, type SensorRead } from "@/lib/a
 import { ApiError } from "@/lib/errors";
 import { parseApiInstant } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
+import { queryKeys } from "@/lib/query-client";
 import { EnergyDiagnostic, EnergyError, EnergyStatus } from "./feedback";
 import { energyDate, readingValue } from "./presentation";
 import { energyKeys, energyProbeOptions, probeExpired } from "./queries";
@@ -120,6 +121,7 @@ export function BindingEvidence({
       void Promise.all([
         client.invalidateQueries({ queryKey: energyKeys.binding(scope, printer) }),
         client.invalidateQueries({ queryKey: energyKeys.meter(scope, printer) }),
+        client.invalidateQueries({ queryKey: queryKeys.fleetSummary }),
       ]);
     },
   });
