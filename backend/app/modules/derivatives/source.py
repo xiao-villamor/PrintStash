@@ -13,7 +13,8 @@ over a fully derived library of any size costs the same:
 A bounded newest head and a timestamp-keyset tail find interactive intent.
 A separate frozen ID rotation discovers backfill, even while uploads arrive.
 Each priority has a finite queue allowance; a durable turn alternates when
-both priorities compete for a one-item result. When the GPU broker is ready
+both priorities compete for a one-item result. A burst of CPU covers shares
+slots with a fixed set of recent uploads. When the GPU broker is ready
 for covers, interactive mesh work cycles through the smallest, largest and
 oldest scan order, with at most one largest-first pick per batch.
 """
@@ -67,6 +68,8 @@ from .records import STALE_IN_FLIGHT, regenerations
 WINDOW = 5000
 FRESH_INTERACTIVE = timedelta(minutes=10)
 _COVER_PROBE_SECONDS = 0.05
+# Bound how many uploads can pass older work even during a very large import.
+_RECENT_COVERS = 6
 
 
 def _cover_gpu_ready() -> bool:
@@ -87,6 +90,21 @@ _NEXT_MESH_ORDER = {
     MeshDiscoveryOrder.LARGEST: MeshDiscoveryOrder.OLDEST,
     MeshDiscoveryOrder.OLDEST: MeshDiscoveryOrder.SMALLEST,
 }
+
+
+def _cpu_cover_order(scan: dict[int, int], newest: dict[int, int]) -> Iterator[int]:
+    # Keep short queues in scan order. In a long queue the first slot and
+    # at least half the others advance the normal cursor, even under a
+    # continuous stream of arrivals or with only one available slot.
+    if not scan.keys().isdisjoint(newest):
+        yield from scan
+        return
+    head = iter(newest)
+    for file_id in scan:
+        yield file_id
+        recent_id = next(head, None)
+        if recent_id is not None:
+            yield recent_id
 
 
 def _mesh_order(
@@ -373,6 +391,23 @@ class DerivativeSource:
                     if value is not None
                 }
 
+            def newest_eligible(window: int) -> dict[int, int]:
+                # Bound uploads *before* filtering satisfied/claimed rows.
+                # Otherwise each refill picks a fresh set from the entire tail.
+                newest = (
+                    select(File.id)
+                    .where(recent)
+                    .order_by(timestamp.desc(), col(File.id).desc())
+                    .limit(window)
+                )
+                return eligible(
+                    col(File.id).in_(newest),
+                    WorkPriority.INTERACTIVE,
+                    budget.interactive,
+                    newest=True,
+                    by_time=True,
+                )
+
             # Freeze a whole old-library round; arrivals cannot extend its upper bound.
             old_round_enabled = budget.backfill > 0 or self.group.demand is not None
             if old_round_enabled and (
@@ -417,27 +452,22 @@ class DerivativeSource:
                 )
                 interactive.update(tail_i)
                 if size_ordered or len(interactive) < budget.interactive:
-                    newest = (
-                        select(File.id)
-                        .where(recent)
-                        .order_by(timestamp.desc(), col(File.id).desc())
-                    )
-                    interactive.update(
-                        eligible(
-                            col(File.id).in_(newest.limit(WINDOW)),
-                            WorkPriority.INTERACTIVE,
-                            budget.interactive,
-                            newest=True,
-                            by_time=True,
-                        )
-                    )
+                    interactive.update(newest_eligible(WINDOW))
             chosen: set[int] = set()
+            if size_ordered:
+                order = _mesh_order(interactive, cursor, chosen)
+            elif (
+                self.group.definition is JobKind.DERIVATIVES_MESH
+                and min(budget.total, budget.interactive) >= 2
+                and len(interactive) > budget.interactive
+            ):
+                order = _cpu_cover_order(
+                    interactive, newest_eligible(min(_RECENT_COVERS, WINDOW))
+                )
+            else:
+                order = iter(interactive)
             candidates = {
-                WorkPriority.INTERACTIVE: (
-                    _mesh_order(interactive, cursor, chosen)
-                    if size_ordered
-                    else iter(interactive)
-                ),
+                WorkPriority.INTERACTIVE: order,
                 WorkPriority.BACKFILL: iter(old_b),
             }
             caps = {
