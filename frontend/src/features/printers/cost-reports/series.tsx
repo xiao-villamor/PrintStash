@@ -1,4 +1,3 @@
-import { Disclosure } from "../disclosure";
 import { useId, useState } from "react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, XAxis, YAxis } from "recharts";
 import { StatsPanel } from "@/components/statistics/stats-panel";
@@ -6,7 +5,7 @@ import { CHART_TICK, dayLabel } from "@/components/statistics/chart-format";
 import { inputClasses } from "@/components/ui/input";
 import type { CountCoverage, ReportDay } from "@/lib/api/cost-reports";
 import { formatNumber } from "@/lib/format";
-import { coverageText, valueText } from "./presentation";
+import { coverageText, displayMoney, valueText } from "./presentation";
 import { reportText as t, type ReportMessage } from "./text";
 
 interface Measure {
@@ -109,10 +108,17 @@ export function Series({ days, currency }: { days: ReportDay[]; currency: string
     exact: selected.value(day),
     coverage: selected.coverage?.(day),
   }));
+  const wattHours =
+    unit === "kWh" &&
+    rows.some(({ exact }) => Number(exact) > 0) &&
+    rows.every(({ exact }) => Number(exact) < 1);
   const points = rows.map(({ day, exact }) => ({
     // Use real calendar spacing. Only chart coordinates use floating point.
     day: Date.parse(day),
-    y: exact !== null && Number.isFinite(Number(exact)) ? Number(exact) : null,
+    y:
+      exact !== null && Number.isFinite(Number(exact))
+        ? Number(exact) * (wattHours ? 1000 : 1)
+        : null,
   }));
   // Insert gaps for unreported dates without introducing rows or synthetic zeroes.
   const chart = points.flatMap((point, index) => {
@@ -121,7 +127,7 @@ export function Series({ days, currency }: { days: ReportDay[]; currency: string
       ? [point, { day: point.day + 86_400_000, y: null }]
       : [point];
   });
-  const title = unit ? `${t(selected.metric)} (${unit})` : t(selected.metric);
+  const title = unit ? `${t(selected.metric)} (${wattHours ? "Wh" : unit})` : t(selected.metric);
   return (
     <StatsPanel title={t("dailySeries")} status={t(selected.clock)}>
       <div className="grid gap-3 p-4">
@@ -192,47 +198,46 @@ export function Series({ days, currency }: { days: ReportDay[]; currency: string
             </ResponsiveContainer>
           </div>
         )}
-        <Disclosure
-          defaultOpen
-          triggerClassName="w-fit cursor-pointer rounded-sm text-sm font-medium focus-visible:outline-ring"
-          label={<> {t("dailyTable")} </>}
-        >
-          <div className="mt-2 overflow-x-auto">
-            <table className="w-full text-sm">
-              <caption className="pb-2 text-left text-muted-foreground">
-                {title} · {t(selected.clock)}
-              </caption>
-              <thead className="border-b bg-muted/30">
-                <tr>
-                  <th scope="col" className="px-3 py-2 text-left">
-                    {t("day")}
-                  </th>
+        <div className="max-h-80 overflow-auto">
+          <table className="w-full text-sm">
+            <caption className="pb-2 text-left text-muted-foreground">
+              {title} · {t(selected.clock)}
+            </caption>
+            <thead className="sticky top-0 border-b bg-card">
+              <tr>
+                <th scope="col" className="px-3 py-2 text-left">
+                  {t("day")}
+                </th>
+                <th scope="col" className="px-3 py-2 text-right">
+                  {t("value")}
+                </th>
+                {selected.coverage && (
                   <th scope="col" className="px-3 py-2 text-right">
-                    {t("value")}
+                    {t("coverage")}
                   </th>
-                  {selected.coverage && (
-                    <th scope="col" className="px-3 py-2 text-right">
-                      {t("coverage")}
-                    </th>
-                  )}
+                )}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border tabular-nums">
+              {rows.map(({ day, exact, coverage }) => (
+                <tr key={day}>
+                  <th scope="row" className="px-3 py-1.5 text-left font-medium">
+                    <time dateTime={day}>{dayLabel(day, "short")}</time>
+                  </th>
+                  <td
+                    className="px-3 py-1.5 text-right"
+                    title={exact === null ? undefined : exact + " " + (unit ?? "")}
+                  >
+                    {selected.unit === "currency"
+                      ? displayMoney(exact, currency)
+                      : valueText(exact, unit)}
+                  </td>
+                  {coverage && <td className="px-3 py-1.5 text-right">{coverageText(coverage)}</td>}
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-border tabular-nums">
-                {rows.map(({ day, exact, coverage }) => (
-                  <tr key={day}>
-                    <th scope="row" className="px-3 py-1.5 text-left font-medium">
-                      <time dateTime={day}>{dayLabel(day, "short")}</time>
-                    </th>
-                    <td className="px-3 py-1.5 text-right">{valueText(exact, unit)}</td>
-                    {coverage && (
-                      <td className="px-3 py-1.5 text-right">{coverageText(coverage)}</td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Disclosure>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </StatsPanel>
   );

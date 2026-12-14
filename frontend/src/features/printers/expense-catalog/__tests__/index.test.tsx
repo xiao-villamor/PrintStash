@@ -38,6 +38,31 @@ function renderCatalog(routes: RouteTable = {}) {
 }
 
 describe("ExpenseCatalogPanel", () => {
+  it("distinguishes templates from period expenses", async () => {
+    renderCatalog();
+    expect(await screen.findByText("Workshop rent")).toBeVisible();
+    expect(screen.getByText(/Save prices you use often/)).toBeVisible();
+    expect(screen.getByText(/Track shared costs/)).toBeVisible();
+  });
+
+  it("shows a period total in its own currency", async () => {
+    renderCatalog({
+      "GET /api/v1/expense-periods": json({
+        items: [
+          {
+            id: 7,
+            reference: "Utilities",
+            effective_at: "2026-03-05T00:00:00Z",
+            total: "1234.560000",
+            currency: "USD",
+          },
+        ],
+        next_cursor: null,
+      }),
+    });
+    expect(await screen.findByTitle("1234.560000 USD")).toHaveTextContent("USD 1,234.56");
+  });
+
   it("hides the catalog for a member", () => {
     const view = renderApp(<ExpenseCatalogPanel />, { auth: memberSession() });
     expect(screen.queryByText("Expense templates")).toBeNull();

@@ -502,7 +502,9 @@ describe("ShipmentsPanel", () => {
     await app.open();
     await app.user.click(await screen.findByRole("button", { name: "Shipment history" }));
     await app.user.click(await screen.findByRole("button", { name: "Load more" }));
-    await app.user.click(await screen.findByText(/Revision 2 · Reserved/));
+    const revision = await screen.findByRole("button", { name: /Revision 2 · Reserved/ });
+    await app.user.click(revision);
+    expect(revision).toHaveAttribute("aria-pressed", "true");
     expect(await screen.findByRole("heading", { name: "Reserved allocation" })).toBeVisible();
   });
 

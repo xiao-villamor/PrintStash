@@ -1,4 +1,3 @@
-import { Disclosure } from "../disclosure";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type {
@@ -50,19 +49,13 @@ function AttemptCost({
     ? []
     : [[lotText("electricity"), money(breakdown.electricity, currency)]];
   return (
-    <Disclosure
-      className="rounded-md border border-border p-3 text-sm"
-      triggerClassName="cursor-pointer font-medium"
-      label={
-        <>
-          {" "}
-          {lotText("attempt", { id: charge.attempt_id })} ·{" "}
-          {money(charge.total ?? breakdown.subtotal, currency)}
-          {charge.total === null && breakdown.subtotal != null && <> · {lotText("subtotal")}</>}
-          {charge.estimated && <> · {lotText("estimate")}</>}{" "}
-        </>
-      }
-    >
+    <section className="rounded-md border p-3 text-sm">
+      <h4 className="font-medium">
+        {lotText("attempt", { id: charge.attempt_id })} ·{" "}
+        {money(charge.total ?? breakdown.subtotal, currency)}
+        {charge.total === null && breakdown.subtotal != null && <> · {lotText("subtotal")}</>}
+        {charge.estimated && <> · {lotText("estimate")}</>}
+      </h4>
       <div className="grid gap-3 pt-2">
         {evidence && <p className="text-muted-foreground">{attemptFacts(evidence)}</p>}
         <Facts
@@ -84,7 +77,7 @@ function AttemptCost({
           lines={breakdown.lines?.map(({ total, ...line }) => ({ line, amount: total })) ?? []}
         />
       </div>
-    </Disclosure>
+    </section>
   );
 }
 
@@ -189,11 +182,8 @@ export function LotReview({ review }: { review: CostLotPreview | CostLotReceipt 
       <Expenses title={lotText("lotExpenses")} lines={review.lot_lines} currency={currency} />
       <Expenses title={lotText("pieceExpenses")} lines={review.piece_lines} currency={currency} />
       {review.positions.length > 0 && (
-        <Disclosure
-          className="text-sm"
-          triggerClassName="cursor-pointer font-medium"
-          label={<> {lotText("positions")} </>}
-        >
+        <section className="text-sm">
+          <h4 className="font-medium">{lotText("positions")}</h4>
           <div className="grid gap-2 pt-2">
             <ul className="list-disc ps-5">
               {review.positions.map((span) => (
@@ -213,7 +203,7 @@ export function LotReview({ review }: { review: CostLotPreview | CostLotReceipt 
               ]}
             />
           </div>
-        </Disclosure>
+        </section>
       )}
     </section>
   );

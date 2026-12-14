@@ -236,6 +236,7 @@ describe("CostLotsPanel", () => {
     });
     await app.user.click(await screen.findByRole("button", { name: "Load more lots" }));
     expect(await screen.findByRole("button", { name: /^Second lot/ })).toHaveTextContent("Closed");
+    expect(screen.getByRole("button", { name: /^Second lot/ })).toHaveTextContent("4 accepted");
     expect(screen.getByRole("button", { name: /^Workshop run/ })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Load more lots" })).not.toBeInTheDocument();
   });
@@ -256,10 +257,7 @@ describe("CostLotsPanel", () => {
     await app.user.click(await screen.findByRole("checkbox", { name: /Attempt #42/ }));
     await app.user.click(screen.getByRole("button", { name: "Load more attempts" }));
     await app.user.click(await screen.findByRole("checkbox", { name: /Attempt #41/ }));
-    await app.user.type(
-      screen.getByRole("searchbox", { name: "Search physical attempts" }),
-      "filter{Enter}",
-    );
+    await app.user.type(screen.getByRole("searchbox", { name: "Search prints" }), "filter{Enter}");
     expect(await screen.findByText("No available attempts match this search.")).toBeVisible();
     expect(screen.getByText("Selected attempts (2)")).toBeVisible();
     await app.user.click(screen.getByRole("button", { name: "Save draft" }));
@@ -292,9 +290,9 @@ describe("CostLotsPanel", () => {
     });
     await app.open();
     await app.preview();
-    await app.user.click(screen.getByText(/^Attempt #41 · EUR/));
+    expect(screen.getByRole("heading", { name: /^Attempt #41 · EUR/ })).toBeVisible();
     expect(screen.getByText(/Job #7, execution 1.*Failed/)).toBeVisible();
-    await app.user.click(screen.getByText(/^Attempt #42 · EUR/));
+    expect(screen.getByRole("heading", { name: /^Attempt #42 · EUR/ })).toBeVisible();
     expect(screen.getByText(/Job #7, execution 2.*Completed/)).toBeVisible();
     await app.user.type(screen.getByRole("textbox", { name: "Produced" }), "5");
     await app.user.type(screen.getByRole("textbox", { name: "Accepted" }), "6");
@@ -604,7 +602,7 @@ describe("CostLotsPanel", () => {
 
   it("does not fetch private lots for a member", () => {
     const app = setup({ auth: memberSession() });
-    expect(screen.queryByRole("heading", { name: "Cost lots" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Production lots" })).not.toBeInTheDocument();
     expect(app.requests()).toEqual([]);
   });
 
@@ -629,7 +627,7 @@ describe("CostLotsPanel", () => {
     await waitFor(() => expect(app.requests().some(({ url }) => url === lotPath)).toBe(true));
     app.rerender(tree(memberSession()));
     await act(async () => complete(json(draft)));
-    expect(screen.queryByRole("heading", { name: "Cost lots" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Production lots" })).not.toBeInTheDocument();
     await waitFor(() => expect(app.client.getQueriesData({ queryKey: ["cost-lots"] })).toEqual([]));
   });
 

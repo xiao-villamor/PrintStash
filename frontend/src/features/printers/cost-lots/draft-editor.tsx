@@ -1,4 +1,3 @@
-import { Disclosure } from "../disclosure";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -346,11 +345,8 @@ export function DraftEditor({
           <p role="status" className="text-sm">
             {lotText(frozen ? "notDraft" : "staleDraft")}
           </p>
-          <Disclosure
-            className="w-full text-sm"
-            defaultOpen
-            label={<> {lotText("currentDraft", { version: lot.version })} </>}
-          >
+          <section className="w-full text-sm">
+            <h4 className="font-medium">{lotText("currentDraft", { version: lot.version })}</h4>
             <div className="pt-2">
               <DraftFacts lot={lot} />
               {(lot.lot_lines.length > 0 || lot.piece_lines.length > 0) && (
@@ -374,7 +370,7 @@ export function DraftEditor({
                 </fieldset>
               )}
             </div>
-          </Disclosure>
+          </section>
           {!frozen && (
             <Button
               type="button"
@@ -391,7 +387,7 @@ export function DraftEditor({
           )}
         </div>
       )}
-      <fieldset className="grid min-w-0 gap-4" disabled={busy || frozen}>
+      <fieldset className="grid min-w-0 gap-5" disabled={busy || frozen}>
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
           <label className="grid gap-1 text-sm">
             {lotText("reference")}
@@ -424,18 +420,20 @@ export function DraftEditor({
           onSelection={(ids) => update("attempt_ids", ids)}
           onBuild={(id) => update("build_id", id)}
         />
-        <ExpenseLines
-          currency={draft.currency}
-          scope="lot"
-          value={draft.lot_lines}
-          onChange={(lines) => update("lot_lines", lines)}
-        />
-        <ExpenseLines
-          currency={draft.currency}
-          scope="piece"
-          value={draft.piece_lines}
-          onChange={(lines) => update("piece_lines", lines)}
-        />
+        <div className="grid items-start gap-5 border-t pt-4 xl:grid-cols-2">
+          <ExpenseLines
+            currency={draft.currency}
+            scope="lot"
+            value={draft.lot_lines}
+            onChange={(lines) => update("lot_lines", lines)}
+          />
+          <ExpenseLines
+            currency={draft.currency}
+            scope="piece"
+            value={draft.piece_lines}
+            onChange={(lines) => update("piece_lines", lines)}
+          />
+        </div>
       </fieldset>
       {tooManyLines && (
         <p role="alert" className="text-sm text-destructive">

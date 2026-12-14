@@ -18,7 +18,7 @@ import {
 import { useAuth } from "@/lib/auth-context";
 import { parseApiError, userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
-import { uiText } from "@/lib/locale";
+import { currentLocale, uiText } from "@/lib/locale";
 import { vaultConfigOptions } from "@/lib/queries/settings-config";
 import { getSessionVersion } from "@/lib/session-transport";
 import { CommandFeedback } from "./command-feedback";
@@ -54,7 +54,7 @@ function Catalog() {
   };
 
   return (
-    <div className="grid gap-6">
+    <div className="grid items-start gap-4 xl:grid-cols-2">
       <Templates at={catalogTime} onAction={setAction} />
       <Periods onRecord={() => setRecord(true)} onOpen={setReceipt} />
       {action?.kind === "edit" && (
@@ -125,15 +125,17 @@ function Templates({ at, onAction }: { at: string; onAction: (action: TemplateAc
   return (
     <SettingsCard
       id="expense-templates"
+      className="min-w-0 rounded-lg border bg-card p-5"
+      description={catalogText("templateHelp")}
       title={catalogText("templates")}
       action={
-        <Button size="sm" onClick={() => onAction({ kind: "edit", id: null })}>
+        <Button variant="outline" size="sm" onClick={() => onAction({ kind: "edit", id: null })}>
           {catalogText("newTemplate")}
         </Button>
       }
     >
-      <div className="flex flex-wrap items-end gap-3 p-3">
-        <label className="grid gap-1 text-sm">
+      <div className="flex flex-wrap items-end gap-3 border-t py-4">
+        <label className="grid grow gap-1 text-sm">
           {catalogText("searchTemplates")}
           <Input
             type="search"
@@ -361,6 +363,8 @@ function Periods({
   return (
     <SettingsCard
       id="period-expenses"
+      className="min-w-0 rounded-lg border bg-card p-5"
+      description={catalogText("periodHelp")}
       title={catalogText("periods")}
       action={
         <Button size="sm" onClick={onRecord}>
@@ -368,8 +372,8 @@ function Periods({
         </Button>
       }
     >
-      <div className="flex flex-wrap gap-3 p-3">
-        <label className="grid gap-1 text-sm">
+      <div className="flex flex-wrap gap-3 border-t py-4">
+        <label className="grid grow gap-1 text-sm">
           {catalogText("searchPeriods")}
           <Input
             type="search"
@@ -378,7 +382,7 @@ function Periods({
             onChange={(event) => setSearch(event.target.value)}
           />
         </label>
-        <label className="grid gap-1 text-sm">
+        <label className="grid w-24 gap-1 text-sm">
           {uiText("Currency")}
           <Input
             maxLength={3}
@@ -405,10 +409,19 @@ function Periods({
           >
             <div className="min-w-0 text-sm wrap-anywhere">
               <p className="font-medium">{item.reference}</p>
-              <p className="text-muted-foreground">
-                {expenseDate(item.effective_at)} · {item.total} {item.currency}
-              </p>
+              <p className="text-muted-foreground">{expenseDate(item.effective_at)}</p>
             </div>
+            <span
+              className="ms-auto font-medium tabular-nums"
+              title={item.total + " " + item.currency}
+            >
+              {new Intl.NumberFormat(currentLocale(), {
+                style: "currency",
+                currency: item.currency,
+                currencyDisplay: "code",
+                maximumFractionDigits: 6,
+              }).format(Number(item.total))}
+            </span>
             <Button type="button" size="sm" variant="outline" onClick={() => onOpen(item)}>
               {catalogText("details")}
             </Button>

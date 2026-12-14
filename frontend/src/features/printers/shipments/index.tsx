@@ -1,6 +1,7 @@
-import { Disclosure } from "../disclosure";
+import { Link } from "@/lib/link";
+import { EmptyState } from "@/components/ui/empty-state";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, RefreshCw } from "lucide-react";
+import { Plus, RefreshCw, Truck } from "lucide-react";
 import { useId, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -10,7 +11,7 @@ import type { ShipmentRead, ShipmentSummary } from "@/lib/api/shipments";
 import { onAuthChange } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
 import { useUiLocale } from "@/lib/i18n";
-import { currentLocale } from "@/lib/locale";
+import { currentLocale, uiText } from "@/lib/locale";
 import { getSessionVersion } from "@/lib/session-transport";
 import { LotName } from "./draft";
 import { ShipmentFlow, type ShipmentTask } from "./flow";
@@ -100,8 +101,9 @@ function ShipmentRevision({ value }: { value: ShipmentRead }) {
 
 function History({ id }: { id: number }) {
   const query = useShipmentHistory(id);
-  const [expanded, setExpanded] = useState<number | null>(null);
+  const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
+  const selected = items.find((item) => item.version === selectedVersion);
   return (
     <ReadState
       pending={query.isPending}
@@ -110,31 +112,23 @@ function History({ id }: { id: number }) {
     >
       <div className="grid gap-2">
         {items.map((item) => (
-          <Disclosure
-            className="rounded-md border border-border p-3"
+          <Button
             key={item.version}
-            open={expanded === item.version}
-            onOpenChange={(next) => {
-              if (next) setExpanded(item.version);
-              else setExpanded((previous) => (previous === item.version ? null : previous));
-            }}
-            triggerClassName="cursor-pointer rounded-sm text-sm focus-visible:outline-ring"
-            label={
-              <>
-                {" "}
-                {text("revision", { version: item.version })} ·{" "}
-                {text(operation[item.change.operation])} · {timestamp(item.change.created_at)}{" "}
-              </>
-            }
+            variant={selectedVersion === item.version ? "secondary" : "outline"}
+            className="h-auto justify-start py-2 text-left whitespace-normal"
+            aria-pressed={selectedVersion === item.version}
+            onClick={() => setSelectedVersion(item.version)}
           >
-            {expanded === item.version && (
-              <div className="mt-3 grid gap-2">
-                <h4 className="font-medium wrap-anywhere">{shipmentName(item)}</h4>
-                <ShipmentRevision value={item} />
-              </div>
-            )}
-          </Disclosure>
+            {text("revision", { version: item.version })} · {text(operation[item.change.operation])}{" "}
+            · {timestamp(item.change.created_at)}
+          </Button>
         ))}
+        {selected && (
+          <div className="grid gap-2 rounded-md border p-4">
+            <h4 className="font-medium wrap-anywhere">{shipmentName(selected)}</h4>
+            <ShipmentRevision value={selected} />
+          </div>
+        )}
         <MorePages query={query} />
       </div>
     </ReadState>
@@ -265,7 +259,7 @@ function Workspace() {
     void client.invalidateQueries({ queryKey: access.key });
   }
   return (
-    <section className="grid min-w-0 gap-4 rounded-lg border border-border p-4">
+    <section className="grid min-w-0 gap-4 rounded-lg border border-border bg-card p-4">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">{text("title")}</h2>
         <div className="flex flex-wrap gap-2">
@@ -289,7 +283,11 @@ function Workspace() {
           {text("saved")}
         </p>
       )}
-      <div className="grid gap-4 lg:grid-cols-[minmax(14rem,1fr)_minmax(0,2fr)]">
+      <div
+        className={
+          items.length ? "grid gap-4 lg:grid-cols-[minmax(14rem,1fr)_minmax(0,2fr)]" : "grid gap-4"
+        }
+      >
         <div className="grid content-start gap-3">
           <ReadState
             pending={query.isPending}
@@ -304,10 +302,23 @@ function Workspace() {
                 onChange={(event) => setSearch(event.target.value)}
               />
             )}
-            {!filtered.length && (
-              <p className="text-sm text-muted-foreground">
-                {text(items.length ? "noMatch" : "empty")}
-              </p>
+            {!items.length && (
+              <EmptyState
+                icon={Truck}
+                title={text("start")}
+                description={<span className="mx-auto block max-w-lg">{text("empty")}</span>}
+                action={
+                  <Link
+                    className="text-sm font-medium text-foreground underline underline-offset-4"
+                    href="/statistics?tab=costs&view=lots"
+                  >
+                    {uiText("costs.lots")}
+                  </Link>
+                }
+              />
+            )}
+            {items.length > 0 && !filtered.length && (
+              <p className="text-sm text-muted-foreground">{text("noMatch")}</p>
             )}
             {filtered.length > 0 && (
               <ul className="divide-y divide-border rounded-md border border-border">
@@ -327,9 +338,9 @@ function Workspace() {
                       <span className="min-w-0 truncate" title={shipmentName(item)}>
                         {shipmentName(item)}
                       </span>
-                      <span className="shrink-0">{text(item.state)}</span>
+                      <Status state={item.state} />
                     </Button>
-                    <p className="px-3 pb-1 text-xs text-muted-foreground">
+                    <p className="px-3 pb-1 text-sm text-muted-foreground">
                       {timestamp(item.created_at)}
                     </p>
                   </li>
@@ -339,6 +350,9 @@ function Workspace() {
             <MorePages query={query} />
           </ReadState>
         </div>
+        {selected === null && filtered.length > 0 && (
+          <p className="rounded-md border p-5 text-sm text-muted-foreground">{text("pick")}</p>
+        )}
         {selected !== null && (
           <Detail
             key={selected}

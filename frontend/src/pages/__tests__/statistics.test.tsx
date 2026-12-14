@@ -691,7 +691,11 @@ describe("Production expenses", () => {
       "aria-selected",
       "true",
     );
-    expect(await screen.findByText("No cost lots yet.")).toBeVisible();
+    expect(
+      await screen.findByText(/Group prints of one model or assembly/, {}, { timeout: 4000 }),
+    ).toHaveTextContent(
+      "calculate the cost per accepted piece. Include failed prints and retries.",
+    );
   });
 
   it("does not fetch private lots for a member opening the same bookmark", async () => {
