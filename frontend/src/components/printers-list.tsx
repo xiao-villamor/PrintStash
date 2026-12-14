@@ -48,7 +48,7 @@ import { Input, inputClasses } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { PageHeader } from "@/components/ui/page-header";
-import { useSearchParams } from "@/lib/navigation";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { TabBar } from "@/components/ui/tabs";
 import { Localized } from "@/components/ui/localized";
 import { useOptionalI18n } from "@/lib/i18n";
@@ -108,6 +108,14 @@ const STATUS_PRIORITY = {
 } satisfies Record<PrinterStatus, number>;
 
 const FLEET_GROUPING_KEY = "printstash.fleet.group-printers";
+
+const FLEET_VIEWS = ["fleet", "queue", "maintenance", "analytics"] as const;
+type FleetView = (typeof FLEET_VIEWS)[number];
+
+/** Unknown or missing `tab` values open the fleet, the page's home view. */
+function fleetView(tab: string | null): FleetView {
+  return FLEET_VIEWS.find((view) => view === tab) ?? "fleet";
+}
 
 const NO_LEVELS: ReadonlyMap<string, FleetSpoolLevel> = new Map();
 
@@ -178,9 +186,17 @@ export function PrintersPage() {
     }
   });
   const searchParams = useSearchParams();
-  const [requestedView, setActiveView] = useState<"fleet" | "queue" | "maintenance" | "analytics">(
-    () => (searchParams.get("tab") === "queue" ? "queue" : "fleet"),
-  );
+  const router = useRouter();
+  const pathname = usePathname();
+  // The URL owns the tab so a reload or shared link reopens the same view.
+  const requestedView = fleetView(searchParams.get("tab"));
+  function setActiveView(next: FleetView) {
+    const target = new URLSearchParams(searchParams);
+    target.delete("job");
+    if (next === "fleet") target.delete("tab");
+    else target.set("tab", next);
+    router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
+  }
   const [queueView, setQueueView] = useState<FleetQueueView>("queued");
   const [healthFilter, setHealthFilter] = useState<"ready" | "attention" | null>(null);
   const canSeeQueue = Boolean(
@@ -188,7 +204,13 @@ export function PrintersPage() {
   );
   const manageablePrinters = printers.filter((printer) => printer.access.can_admin);
   const canManagePrinters = Boolean(user?.is_superuser || manageablePrinters.length);
-  const activeView = requestedView === "analytics" && !user?.is_superuser ? "fleet" : requestedView;
+  const viewAllowed = {
+    fleet: true,
+    analytics: Boolean(user?.is_superuser),
+    queue: canSeeQueue,
+    maintenance: canManagePrinters,
+  } satisfies Record<FleetView, boolean>;
+  const activeView = viewAllowed[requestedView] ? requestedView : "fleet";
   const summaryQuery = useFleetSummary({
     refetchInterval: activeView === "fleet" ? FLEET_LIVE_REFRESH_MS : undefined,
   });

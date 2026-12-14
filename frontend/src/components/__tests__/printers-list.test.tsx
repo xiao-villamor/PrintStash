@@ -27,6 +27,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useLocation } from "@tanstack/react-router";
 import { TestRouter } from "@/test-support/router";
 
 import { PrintersPage } from "@/components/printers-list";
@@ -101,6 +102,7 @@ function renderPrintersPage(
     auth?: AuthState;
     printersFailed?: boolean;
     spoolLevels?: FleetSpoolLevels;
+    path?: string;
   } = {},
 ) {
   const client = new QueryClient({
@@ -131,16 +133,23 @@ function renderPrintersPage(
   );
 
   return render(
-    <TestRouter>
+    <TestRouter initialEntries={[seed.path ?? "/printers"]}>
       <QueryClientProvider client={client}>
         <I18nProvider>
           <AuthContext.Provider value={seed.auth ?? ADMIN_AUTH}>
             <PrintersPage />
+            <LocationProbe />
           </AuthContext.Provider>
         </I18nProvider>
       </QueryClientProvider>
     </TestRouter>,
   );
+}
+
+/** Exposes the router's search string, which a reload restores the page from. */
+function LocationProbe() {
+  const search = useLocation({ select: (location) => location.searchStr });
+  return <output data-testid="location-search">{search}</output>;
 }
 
 /** Opens a printer card's context menu, as a right click does. */
@@ -1118,6 +1127,47 @@ describe("PrintersPage", () => {
       await userEvent.click(screen.getByRole("tab", { name: "Queue" }));
 
       expect(screen.getByRole("tab", { name: "Queue" })).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("records the chosen tab in the address", async () => {
+      renderPrintersPage({ printers: [makePrinter()] });
+
+      await userEvent.click(screen.getByRole("tab", { name: "Maintenance" }));
+
+      expect(screen.getByTestId("location-search")).toHaveTextContent("?tab=maintenance");
+    });
+
+    it("reopens the tab named in the address after a reload", async () => {
+      renderPrintersPage({ printers: [makePrinter()], path: "/printers?tab=analytics" });
+
+      expect(screen.getByRole("tab", { name: "Fleet analytics" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+
+    it("drops the tab from the address on returning to the fleet", async () => {
+      renderPrintersPage({ printers: [makePrinter()], path: "/printers?tab=maintenance" });
+
+      await userEvent.click(screen.getByRole("tab", { name: "Fleet" }));
+
+      expect(screen.getByTestId("location-search")).toBeEmptyDOMElement();
+    });
+
+    it("opens the fleet when the address names a tab the person may not see", async () => {
+      renderPrintersPage({
+        printers: [makePrinter()],
+        auth: MEMBER_AUTH,
+        path: "/printers?tab=analytics",
+      });
+
+      expect(screen.getByRole("tab", { name: "Fleet" })).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("opens the fleet for an unknown tab in the address", async () => {
+      renderPrintersPage({ printers: [makePrinter()], path: "/printers?tab=nonsense" });
+
+      expect(screen.getByRole("tab", { name: "Fleet" })).toHaveAttribute("aria-selected", "true");
     });
   });
 });
