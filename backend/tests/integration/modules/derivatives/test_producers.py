@@ -19,6 +19,7 @@ import time
 import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
@@ -1797,7 +1798,10 @@ class TestDerivePlates:
 
         outcome = producers.derive_plates(artifact.id)
 
-        assert outcome.kinds == {DerivativeKind.PLATES: "skipped"}
+        assert outcome.kinds == {
+            DerivativeKind.PLATES: DerivativeState.SKIPPED,
+            DerivativeKind.PROJECT_PROFILE: DerivativeState.SKIPPED,
+        }
         assert _plates(db_session, artifact.id) == []
 
     def test_replaces_the_plates_of_an_earlier_derivation(
@@ -1869,6 +1873,202 @@ class TestDerivePlates:
         assert [(notice["kind"], notice["state"]) for notice in announced] == [
             ("plates", "ready")
         ]
+
+
+class TestMissingProjectMetadata:
+    @pytest.fixture
+    def plain(self, stored):
+        return stored(
+            "part.3mf",
+            build_3d_builder_component_project(),
+            file_type=FileType.THREE_MF,
+        )
+
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [
+            (producers.derive_plates, producers.derive_project_profile),
+            (producers.derive_project_profile, producers.derive_plates),
+        ],
+    )
+    def test_skips_absent_project_metadata_in_either_order(
+        self, plain, db_session, first, second
+    ):
+        first(plain.id)
+        assert second(plain.id).kinds == {}
+        rows = _rows(db_session, plain.id)
+        for kind, reason in (
+            (DerivativeKind.PLATES, "no_plate_layout"),
+            (DerivativeKind.PROJECT_PROFILE, "no_project_settings"),
+        ):
+            row = rows[kind]
+            assert row.recipe_version == kinds.recipes_for(plain)[kind]
+            assert (row.state, row.attempts, row.failure_reason) == (
+                DerivativeState.SKIPPED,
+                1,
+                reason,
+            )
+            assert row.attempt_token is None
+
+    def test_announces_both_missing_project_outputs(self, plain, announced):
+        producers.derive_project_profile(plain.id)
+        assert sorted((event["kind"], event["state"]) for event in announced) == [
+            ("plates", "skipped"),
+            ("project_profile", "skipped"),
+        ]
+
+    def test_leaves_a_claimed_sibling_alone(self, plain, db_session, make_job):
+        make_job(kind=JobKind.DERIVATIVES_PLATES, subject=kinds.subject_key(plain.id))
+
+        producers.derive_project_profile(plain.id)
+
+        assert set(_rows(db_session, plain.id)) == {DerivativeKind.PROJECT_PROFILE}
+
+    @pytest.mark.parametrize("state", list(DerivativeState))
+    def test_respects_prior_derivative_state(
+        self, plain, db_session, make_derivative, state
+    ):
+        row = make_derivative(plain, DerivativeKind.PROJECT_PROFILE, state=state)
+        before = (
+            row.id,
+            row.state,
+            row.attempt_token,
+            row.attempts,
+            row.failure_reason,
+        )
+
+        producers.derive_plates(plain.id)
+
+        after = _rows(db_session, plain.id)[DerivativeKind.PROJECT_PROFILE]
+        assert (
+            after.id,
+            after.state,
+            after.attempt_token,
+            after.attempts,
+            after.failure_reason,
+        ) == before
+
+    @pytest.mark.parametrize(
+        ("member", "producer", "other"),
+        [
+            (
+                "model_settings.config",
+                producers.derive_project_profile,
+                DerivativeKind.PLATES,
+            ),
+            (
+                "project_settings.config",
+                producers.derive_plates,
+                DerivativeKind.PROJECT_PROFILE,
+            ),
+        ],
+    )
+    def test_examines_partial_projects_independently(
+        self, stored, db_session, member, producer, other
+    ):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr(f"Metadata/{member}", "invalid")
+        artifact = stored("partial.3mf", data.getvalue(), file_type=FileType.THREE_MF)
+
+        producer(artifact.id)
+
+        assert other not in _rows(db_session, artifact.id)
+
+    def test_preserves_profile_errors_for_ambiguous_names(self, stored, db_session):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("3D/Part.model", "a")
+            archive.writestr("3D/part.model", "b")
+        artifact = stored("ambiguous.3mf", data.getvalue(), file_type=FileType.THREE_MF)
+
+        producers.derive_plates(artifact.id)
+        producers.derive_project_profile(artifact.id)
+
+        row = _rows(db_session, artifact.id)[DerivativeKind.PROJECT_PROFILE]
+        assert row.state == DerivativeState.FAILED
+        assert row.failure_reason == "project_profile_malformed"
+
+    @pytest.mark.parametrize("clock_skew", [0, -30])
+    def test_respects_concurrent_regeneration(
+        self,
+        plain,
+        db_session,
+        make_derivative_group_regeneration,
+        monkeypatch,
+        clock_skew,
+    ):
+        from app.modules.media import three_mf_profile
+
+        inspect_profile = three_mf_profile.inspect_profile
+
+        def regenerate(path):
+            result = inspect_profile(path)
+            make_derivative_group_regeneration(
+                JobKind.DERIVATIVES_PLATES,
+                DerivativeKind.PLATES,
+                requested_at=utcnow() + timedelta(seconds=clock_skew),
+            )
+            return result
+
+        monkeypatch.setattr(three_mf_profile, "inspect_profile", regenerate)
+
+        producers.derive_project_profile(plain.id)
+
+        assert set(_rows(db_session, plain.id)) == {DerivativeKind.PROJECT_PROFILE}
+
+    def test_lets_the_plate_producer_retire_stale_layout_facts(self, plain, db_session):
+        db_session.add(FilePlate(file_id=plain.id, number=1, object_count=1))
+        db_session.commit()
+
+        producers.derive_project_profile(plain.id)
+
+        assert DerivativeKind.PLATES not in _rows(db_session, plain.id)
+        assert len(_plates(db_session, plain.id)) == 1
+        producers.derive_plates(plain.id)
+        assert _plates(db_session, plain.id) == []
+
+    def test_respects_a_disabled_peer_at_publication(
+        self, plain, db_session, monkeypatch
+    ):
+        from app.modules.media import three_mf_profile
+
+        inspect_profile = three_mf_profile.inspect_profile
+
+        def disable(path):
+            result = inspect_profile(path)
+            policy.update(db_session, {policy.SettingName.MESH: False})
+            return result
+
+        monkeypatch.setattr(three_mf_profile, "inspect_profile", disable)
+
+        producers.derive_project_profile(plain.id)
+
+        assert set(_rows(db_session, plain.id)) == {DerivativeKind.PROJECT_PROFILE}
+        policy.update(db_session, {policy.SettingName.MESH: True})
+        assert producers.derive_plates(plain.id).kinds == {
+            DerivativeKind.PLATES: DerivativeState.SKIPPED
+        }
+
+    def test_rolls_back_both_negative_results(
+        self, plain, db_session, monkeypatch, announced
+    ):
+        from app.modules.derivatives import project_metadata
+
+        publish = project_metadata.mark_absent
+
+        def abort(*args, **kwargs):
+            publish(*args, **kwargs)
+            raise RuntimeError("abort_publication")
+
+        monkeypatch.setattr(project_metadata, "mark_absent", abort)
+        with pytest.raises(RuntimeError, match="abort_publication"):
+            producers.derive_project_profile(plain.id)
+
+        rows = _rows(db_session, plain.id)
+        assert set(rows) == {DerivativeKind.PROJECT_PROFILE}
+        assert rows[DerivativeKind.PROJECT_PROFILE].state == DerivativeState.RUNNING
+        assert announced == []
 
 
 class TestOutcome:

@@ -22,7 +22,7 @@ from pathlib import Path
 from app.modules.media import project_report
 from app.modules.media import three_mf_package as package
 
-PROJECT_SETTINGS = "Metadata/project_settings.config"
+PROJECT_SETTINGS = package.PROJECT_SETTINGS
 SLICE_INFO = "Metadata/slice_info.config"
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ITEMS = 64
@@ -418,10 +418,16 @@ def read_slicer(path: Path) -> ProjectSlicer | None:
 
 def read_profile(path: Path) -> ProjectProfile | None:
     """Read explicit settings, or None when the recognized metadata is absent."""
+    result = inspect_profile(path)
+    return None if isinstance(result, package.NoProjectMetadata) else result
+
+
+def inspect_profile(path: Path) -> ProjectProfile | package.NoProjectMetadata | None:
+    """Keep conclusive directory evidence for the derivative producer."""
     with _package(path) as (archive, names):
         project = names.get(PROJECT_SETTINGS)
         if project is None:
-            return None
+            return package.missing_project_metadata(names, len(archive.infolist()))
         settings = _settings(archive, project)
         slices = names.get(SLICE_INFO)
         plates = _plates(_read(archive, slices)) if slices is not None else ()

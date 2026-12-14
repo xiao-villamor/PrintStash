@@ -35,6 +35,8 @@ MAX_ENTRIES = 4096
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_COMPRESSION_RATIO = 200
 MAX_RELATIONSHIP_BYTES = 1024 * 1024
+MODEL_SETTINGS = "Metadata/model_settings.config"
+PROJECT_SETTINGS = "Metadata/project_settings.config"
 CONTENT_TYPES = "[Content_Types].xml"
 PACKAGE_RELATIONSHIPS = "_rels/.rels"
 # Structural start tags never contain "<", so a part is split at its last "<"
@@ -48,6 +50,26 @@ _ATTRIBUTE = re.compile(
 _RELATIONSHIP = re.compile(rb"<(?:[A-Za-z_][\w.-]*:)?Relationship(?=[\s/>])([^>]*)>")
 
 Attributes = dict[tuple[bytes | None, bytes], bytes]
+
+
+@dataclass(frozen=True)
+class NoProjectMetadata:
+    """The directory proves both the layout and profile inputs absent."""
+
+
+def missing_project_metadata(
+    names: dict[str, zipfile.ZipInfo], entries: int
+) -> NoProjectMetadata | None:
+    # Layout accepts some directories the profile must reject. A shared
+    # negative result is valid only inside both readers' envelopes.
+    if entries > MAX_ENTRIES or MODEL_SETTINGS in names or PROJECT_SETTINGS in names:
+        return None
+    folded = {name.casefold() for name in names}
+    if len(folded) != entries or not folded.isdisjoint(
+        (MODEL_SETTINGS.casefold(), PROJECT_SETTINGS.casefold())
+    ):
+        return None
+    return NoProjectMetadata()
 
 
 class Ambiguous(Exception):

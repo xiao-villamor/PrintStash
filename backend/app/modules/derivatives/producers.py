@@ -1294,6 +1294,9 @@ def derive_mesh(file_id: int, *, execution: JobExecution | None = None) -> Outco
 def _derive_plates(file_id: int, *, execution: JobExecution | None = None) -> Outcome:
     """The plates a slicer project 3MF lays out, or ``skipped`` without any."""
     from app.modules.media import three_mf_plates
+    from app.modules.media.three_mf_package import NoProjectMetadata
+
+    from . import project_metadata
 
     begun = _begin(file_id, JobKind.DERIVATIVES_PLATES, execution=execution)
     if begun is None:
@@ -1305,7 +1308,7 @@ def _derive_plates(file_id: int, *, execution: JobExecution | None = None) -> Ou
     started = time.monotonic()
     try:
         with resolve(file_row).materialize() as source:
-            layout = three_mf_plates.read_layout(source)
+            layout = three_mf_plates.inspect_layout(source)
     except ArtifactContentError:
         _fail(attempt, "invalid_source", deterministic=False)
         return Outcome({DerivativeKind.PLATES: DerivativeState.FAILED})
@@ -1313,9 +1316,17 @@ def _derive_plates(file_id: int, *, execution: JobExecution | None = None) -> Ou
         _fail(attempt, exc.failure.value, deterministic=True)
         return Outcome({DerivativeKind.PLATES: DerivativeState.FAILED})
     with get_session_factory().scoped_session() as session:
-        if layout is None:
-            records.mark_skipped(session, attempt, "no_plate_layout", now=utcnow())
-            state = DerivativeState.SKIPPED
+        if isinstance(layout, NoProjectMetadata):
+            states = project_metadata.mark_absent(session, attempt)
+            layout = None
+        elif layout is None:
+            records.mark_skipped(
+                session,
+                attempt,
+                project_metadata.SKIP_REASONS[DerivativeKind.PLATES],
+                now=utcnow(),
+            )
+            states = {DerivativeKind.PLATES: DerivativeState.SKIPPED}
         else:
             records.mark_ready(
                 session,
@@ -1324,7 +1335,7 @@ def _derive_plates(file_id: int, *, execution: JobExecution | None = None) -> Ou
                 output={"plates": len(layout.plates)},
                 duration_ms=int((time.monotonic() - started) * 1000),
             )
-            state = DerivativeState.READY
+            states = {DerivativeKind.PLATES: DerivativeState.READY}
         # Rows from an earlier recipe or bytes never outlive the current outcome.
         session.exec(delete(FilePlate).where(col(FilePlate.file_id) == file_id))
         for plate in layout.plates if layout is not None else ():
@@ -1342,13 +1353,16 @@ def _derive_plates(file_id: int, *, execution: JobExecution | None = None) -> Ou
                 )
             )
         session.commit()
-    return Outcome({DerivativeKind.PLATES: state})
+    return Outcome(states)
 
 
 def _derive_project_profile(
     file_id: int, *, execution: JobExecution | None = None
 ) -> Outcome:
-    from app.modules.media.three_mf_profile import ProfileError, read_profile
+    from app.modules.media.three_mf_package import NoProjectMetadata
+    from app.modules.media.three_mf_profile import ProfileError, inspect_profile
+
+    from . import project_metadata
 
     begun = _begin(file_id, JobKind.DERIVATIVES_PROJECT_PROFILE, execution=execution)
     if begun is None or DerivativeKind.PROJECT_PROFILE not in begun[1]:
@@ -1358,7 +1372,7 @@ def _derive_project_profile(
     started = time.monotonic()
     try:
         with resolve(file_row).materialize() as source:
-            profile = read_profile(source)
+            profile = inspect_profile(source)
     except ArtifactContentError:
         _fail(attempt, "invalid_source", deterministic=False)
         return Outcome({DerivativeKind.PROJECT_PROFILE: DerivativeState.FAILED})
@@ -1366,9 +1380,16 @@ def _derive_project_profile(
         _fail(attempt, exc.failure.value, deterministic=True)
         return Outcome({DerivativeKind.PROJECT_PROFILE: DerivativeState.FAILED})
     with get_session_factory().scoped_session() as session:
-        if profile is None:
-            records.mark_skipped(session, attempt, "no_project_settings", now=utcnow())
-            state = DerivativeState.SKIPPED
+        if isinstance(profile, NoProjectMetadata):
+            states = project_metadata.mark_absent(session, attempt)
+        elif profile is None:
+            records.mark_skipped(
+                session,
+                attempt,
+                project_metadata.SKIP_REASONS[DerivativeKind.PROJECT_PROFILE],
+                now=utcnow(),
+            )
+            states = {DerivativeKind.PROJECT_PROFILE: DerivativeState.SKIPPED}
         else:
             records.mark_ready(
                 session,
@@ -1377,9 +1398,9 @@ def _derive_project_profile(
                 output=asdict(profile),
                 duration_ms=int((time.monotonic() - started) * 1000),
             )
-            state = DerivativeState.READY
+            states = {DerivativeKind.PROJECT_PROFILE: DerivativeState.READY}
         session.commit()
-    return Outcome({DerivativeKind.PROJECT_PROFILE: state})
+    return Outcome(states)
 
 
 derive_project_profile = _announced(_derive_project_profile)
