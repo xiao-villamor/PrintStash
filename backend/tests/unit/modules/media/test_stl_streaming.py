@@ -490,6 +490,44 @@ class TestDecodeResult:
 
 @pytest.mark.usefixtures("with_native_extension")
 class TestStreamingDepth:
+    def test_camera_preserves_translated_rotation_bits(self):
+        import numpy as np
+
+        rng = np.random.default_rng(884)
+        module = native_render.kernels()
+        assert module is not None
+        rotation = np.array([[0.6, -0.8, 0.0], [0.8, 0.6, 0.0], [0.0, 0.0, 1.0]])
+        center = np.array([1e12, 0.25, -1e12])
+        points = center + rng.normal(size=(29, 3, 3))
+        points[0] = center
+        actual = native_render.rotate_points(points, center, rotation)
+        assert actual.tobytes() == ((points - center) @ rotation.T).tobytes()
+        assert not np.shares_memory(actual, points)
+
+    def test_incompatible_rotation_keeps_the_portable_view(self, monkeypatch):
+        from types import ModuleType
+
+        import numpy as np
+
+        module = ModuleType("incompatible")
+        monkeypatch.setattr(
+            module, "rotate_points", lambda *args: b"bad", raising=False
+        )
+        monkeypatch.setattr(
+            module,
+            "StreamingDepth",
+            lambda *args: pytest.fail("invalid matrix order"),
+            raising=False,
+        )
+        monkeypatch.setattr(native_render, "kernels", lambda: module)
+        center = np.zeros(3)
+        rotation = np.eye(3)
+        points = np.ones((8, 3))
+        assert native_render.streaming_depth(8, 8, center, rotation) is None
+        assert np.array_equal(
+            native_render.rotate_points(points, center, rotation), points
+        )
+
     @pytest.mark.parametrize("batch", [3, 16, 31, 32, 125_000])
     def test_rounds_depth_at_the_portable_batch_boundary(self, batch, monkeypatch):
         import numpy as np
@@ -498,7 +536,7 @@ class TestStreamingDepth:
         module = native_render.kernels()
         assert module is not None
         monkeypatch.setattr(core, "_CHUNK_PIXEL_BUDGET", batch)
-        frame = module.StreamingDepth(4, 4, batch)
+        frame = module.StreamingDepth(4, 4, batch, [0.0] * 3, np.eye(3).tolist())
         image = np.zeros((4, 4, 3), np.uint8)
         depth = np.full((4, 4), np.inf, np.float32)
         actual = np.empty_like(depth)
@@ -560,6 +598,9 @@ class TestStreamingDepth:
         output.unlink()
         starts.clear()
 
+        # These planar fixtures have an axis-aligned camera. Exercise the
+        # handoff even if this host declined the general matrix self-check.
+        monkeypatch.setattr(native_render, "_ordered_rotation", lambda _: True)
         # Leave one candidate after the first native chunk. Only the second
         # draw needs the centered partial tile and must see the earlier depth.
         limited = replace(limits, max_candidates=second[0] + 1)
@@ -579,6 +620,7 @@ class TestStreamingDepth:
         first = worker._read_pass(path, limits, lambda _: None)
         output = tmp_path / "render.png"
         with monkeypatch.context() as native:
+            native.setattr(native_render, "_ordered_rotation", lambda _: True)
             native.setattr(
                 mesh_render,
                 "_rasterise_triangles",
@@ -602,7 +644,11 @@ class TestStreamingDepth:
         assert module is not None
         with pytest.raises(ValueError, match="invalid_streaming_depth"):
             frame = module.StreamingDepth(
-                0 if case == "width" else 8, 8, 0 if case == "batch" else 125_000
+                0 if case == "width" else 8,
+                8,
+                0 if case == "batch" else 125_000,
+                [0.0] * 3,
+                np.eye(3).tolist(),
             )
             if case == "strides":
                 frame.draw(np.zeros((2, 3, 3), np.float64)[::-1], (0, 0), 1.0, 1000)

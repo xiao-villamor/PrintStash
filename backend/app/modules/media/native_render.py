@@ -613,14 +613,57 @@ def _self_check(
 # ---------------------------------------------------------------------------
 
 
-def streaming_depth(width: int, height: int) -> Any:
-    """One bounded depth buffer across all chunks of a streamed STL."""
+@cache
+def _ordered_rotation(module: ModuleType) -> bool:
+    """Check both the corner matrix and batched products on this CPU."""
+    import numpy as np
+
+    if not hasattr(module, "rotate_points"):
+        return False
+    rng = np.random.default_rng(20261214)
+    rotation = rng.normal(size=(3, 3))
+    center = np.array([3.5, -1.25, 0.125])
+    for shape in ((8, 3), (37, 3, 3)):
+        points = rng.normal(size=shape)
+        points[0] = center
+        result = module.rotate_points(
+            points.reshape(-1, 3), center.tolist(), rotation.tolist()
+        )
+        if result != ((points - center) @ rotation.T).tobytes():
+            return False
+    return True
+
+
+def rotate_points(points: Any, center: Any, rotation: Any) -> Any:
+    """Rotate a camera frame or a bounded sample with the checked order."""
+    import numpy as np
+
+    module = kernels()
+    if (
+        module is None
+        or not _ordered_rotation(module)
+        or points.dtype != np.float64
+        or not points.flags.c_contiguous
+        or not 1 <= points.size // 3 <= 192_000
+    ):
+        return (points - center) @ rotation.T
+    result = module.rotate_points(
+        points.reshape(-1, 3), center.tolist(), rotation.tolist()
+    )
+    return np.frombuffer(result, dtype=np.float64).reshape(points.shape)
+
+
+def streaming_depth(width: int, height: int, center: Any, rotation: Any) -> Any:
+    """One bounded depth buffer and camera across all chunks of a streamed STL."""
     if not (1 <= width <= _MAX_WIDTH and 1 <= height <= _MAX_HEIGHT):
         return None
-    create = getattr(kernels(), "StreamingDepth", None)
-    if create is None:
+    module = kernels()
+    create = getattr(module, "StreamingDepth", None)
+    if create is None or module is None or not _ordered_rotation(module):
         return None
-    return create(width, height, core._CHUNK_PIXEL_BUDGET)
+    return create(
+        width, height, core._CHUNK_PIXEL_BUDGET, center.tolist(), rotation.tolist()
+    )
 
 
 def rasterise(

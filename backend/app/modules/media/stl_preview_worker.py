@@ -184,6 +184,7 @@ def _frame(
 
     import numpy as np
 
+    from app.modules.media import native_render
     from app.modules.media.mesh_render import _select_view_rotation
 
     exact_min = np.asarray(bounds_min, dtype=np.float64)
@@ -193,7 +194,7 @@ def _frame(
         list(product(*zip(exact_min, exact_max, strict=True))), dtype=np.float64
     )
     rotation = _select_view_rotation(corners - center, np, reference=reference)
-    view_corners = (corners - center) @ rotation.T
+    view_corners = native_render.rotate_points(corners, center, rotation)
     extent_x = max(float(np.ptp(view_corners[:, 0])), 1e-6)
     extent_y = max(float(np.ptp(view_corners[:, 1])), 1e-6)
     projected_mid = (view_corners.max(axis=0) + view_corners.min(axis=0)) * 0.5
@@ -259,7 +260,9 @@ def _render(
     raster_budget = RasterBudget(limit=limits.max_candidates)
     # Only the depth field survives into screen-space lighting. Keep a single
     # native field for all chunks, or use the budgeted portable renderer.
-    native = native_render.streaming_depth(coverage_width, coverage_height)
+    native = native_render.streaming_depth(
+        coverage_width, coverage_height, center, rotation
+    )
     middle = (float(projected_mid[0]), float(projected_mid[1]))
     base_color = np.asarray([255, 255, 255], dtype=np.float32)
 
@@ -274,12 +277,10 @@ def _render(
         import numpy as np
 
         tri = np.asarray(vertices, dtype=np.float64)
-        # Source coordinates remain float64 until translation is removed.
-        view = (tri - center) @ rotation.T
         before = raster_budget.used
         result = (
-            native.draw(view, middle, scale, limits.max_candidates - before)
-            if native is not None
+            native.draw(tri, middle, scale, limits.max_candidates - before)
+            if native is not None and tri.flags.c_contiguous
             else None
         )
         if result is not None:
@@ -293,6 +294,7 @@ def _render(
                 # winners before the portable path chooses a partial tile.
                 native.write(zbuffer)
                 native = None
+            view = native_render.rotate_points(tri, center, rotation)
             # Apply the bounded image scale before converting projected coordinates.
             # Finite source values near float32 max can overflow after rotation.
             screen = np.empty(view.shape, dtype=np.float32)

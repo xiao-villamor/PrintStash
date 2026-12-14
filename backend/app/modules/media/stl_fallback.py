@@ -237,6 +237,7 @@ def render_stl_thumbnail(
             prepare_normals,
         )
 
+        from app.modules.media import native_render
         from app.modules.media.mesh_render import (
             RasterBudget,
             _rasterise_triangles,
@@ -290,7 +291,7 @@ def render_stl_thumbnail(
         rotation = _select_view_rotation(
             corners - center, np, reference=horizontal_plate
         ).astype(np.float64)
-        view_corners = (corners - center) @ rotation.T
+        view_corners = native_render.rotate_points(corners, center, rotation)
         if not np.isfinite(rotation).all() or not np.isfinite(view_corners).all():
             return None
         extent_x = max(float(np.ptp(view_corners[:, 0])), 1e-6)
@@ -360,7 +361,7 @@ def render_stl_thumbnail(
     )
 
     def accumulate_chunk(chunk, corner_normals) -> None:
-        view = (chunk - center) @ rotation.T
+        view = native_render.rotate_points(chunk, center, rotation)
         screen = np.empty_like(view)
         screen[:, :, 0] = (view[:, :, 0] - view_mid[0]) * scale + width * 0.5
         screen[:, :, 1] = height * 0.5 - (view[:, :, 1] - view_mid[1]) * scale
@@ -379,7 +380,9 @@ def render_stl_thumbnail(
         coarse_screen = screen[ids].copy()
         coarse_screen[:, :, 0] *= coarse_scale_x
         coarse_screen[:, :, 1] *= coarse_scale_y
-        normals = corner_normals[ids] @ rotation.T
+        normals = native_render.rotate_points(
+            corner_normals[ids].astype(np.float64, copy=False), np.zeros(3), rotation
+        )
         normals = np.where(normals[..., 2:] >= 0, normals, -normals)
         normals[..., :2] *= -1
 
