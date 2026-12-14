@@ -207,7 +207,14 @@ beforeEach(() => {
   fetchMock.mockReset();
   fetchMock.mockImplementation((input, init) => {
     if (!init?.method || init.method === "GET") {
-      const body = String(input).includes("/fleet/summary") ? EMPTY_FLEET_SUMMARY : [makePrinter()];
+      const url = String(input);
+      const body = url.includes("/fleet/summary")
+        ? EMPTY_FLEET_SUMMARY
+        : url.includes("/energy-binding")
+          ? null
+          : url.includes("/energy/connections")
+            ? { items: [], next_cursor: null }
+            : [makePrinter()];
       return Promise.resolve(
         new Response(JSON.stringify(body), {
           status: 200,
@@ -889,9 +896,25 @@ describe("PrintersPage", () => {
         const url = String(input);
         const body = url.includes("/energy-binding")
           ? { ...OUTLET_BINDING }
-          : url.includes("/fleet/summary")
-            ? EMPTY_FLEET_SUMMARY
-            : [makePrinter()];
+          : url.includes("/energy/connections")
+            ? {
+                items: [
+                  {
+                    id: 4,
+                    name: "Voron plug",
+                    version: 1,
+                    provider: "shelly",
+                    allow_http: true,
+                    last_success: null,
+                    health: "connected",
+                    error_code: null,
+                  },
+                ],
+                next_cursor: null,
+              }
+            : url.includes("/fleet/summary")
+              ? EMPTY_FLEET_SUMMARY
+              : [makePrinter()];
         return Promise.resolve(
           new Response(JSON.stringify(body), {
             status: 200,
@@ -903,10 +926,17 @@ describe("PrintersPage", () => {
 
       await selectAction("Voron 2.4", "Edit connection");
       const settings = screen.getByRole("dialog", { name: "Edit printer connection" });
-      const outlet = await within(settings).findByRole("region", { name: "Outlet" });
+      const power = await within(settings).findByRole("region", { name: "Power" });
 
-      expect(await within(outlet).findByText("shelly-voron")).toBeVisible();
-      expect(within(outlet).getByRole("button", { name: "Change or test outlet" })).toBeVisible();
+      await waitFor(() =>
+        expect(within(power).getByRole("textbox", { name: "Outlet" })).toHaveValue(
+          "Voron plug · shelly-voron",
+        ),
+      );
+      expect(within(power).getByRole("textbox", { name: "Outlet" })).toHaveAttribute("readonly");
+      expect(within(power).getByText("Estimated energy source")).toBeVisible();
+      expect(within(power).getByRole("button", { name: "Change outlet" })).toBeVisible();
+      expect(within(power).getByRole("button", { name: "Remove" })).toBeVisible();
       expect(fetchMock.mock.calls.map(([input]) => String(input))).toContain(
         "/api/v1/printers/1/energy-binding",
       );
@@ -932,7 +962,7 @@ describe("PrintersPage", () => {
       const settings = screen.getByRole("dialog", { name: "Edit printer connection" });
       await within(settings).findByRole("button", { name: "Remove printer" });
 
-      expect(within(settings).queryByRole("region", { name: "Outlet" })).not.toBeInTheDocument();
+      expect(within(settings).queryByRole("region", { name: "Power" })).not.toBeInTheDocument();
       expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/energy"))).toBe(false);
     });
 

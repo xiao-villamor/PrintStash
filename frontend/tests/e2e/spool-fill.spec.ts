@@ -179,11 +179,11 @@ test.describe("spool fill, active spools and outlets", () => {
       .click({ button: "right" });
     await page.getByRole("menuitem", { name: "Edit connection", exact: true }).click();
 
-    const outlet = page
+    const power = page
       .getByRole("dialog", { name: "Edit printer connection" })
-      .getByRole("region", { name: "Outlet" });
-    await expect(outlet).toContainText("shelly-voron");
-    await expect(outlet.getByRole("button", { name: "Change or test outlet" })).toBeVisible();
-    await expect(outlet.getByRole("button", { name: "Remove assignment" })).toBeVisible();
+      .getByRole("region", { name: "Power" });
+    await expect(power.getByRole("textbox", { name: "Outlet" })).toHaveValue(/shelly-voron$/);
+    await expect(power.getByRole("button", { name: "Change outlet" })).toBeVisible();
+    await expect(power.getByRole("button", { name: "Remove" })).toBeVisible();
   });
 });

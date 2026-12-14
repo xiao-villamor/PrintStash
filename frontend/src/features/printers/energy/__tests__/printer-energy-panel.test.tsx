@@ -88,12 +88,13 @@ describe("printer outlet settings", () => {
       auth: adminSession(),
       routes: {
         [`GET ${bindingPath}`]: () => json(binding),
+        ["GET /api/v1/energy/connections"]: () => json({ items: [], next_cursor: null }),
         [`DELETE ${bindingPath}?`]: () => new Response(null, { status: 204 }),
       },
     });
     app.client.setQueryData(queryKeys.fleetSummary, { printers: [] });
 
-    await user.click(await screen.findByRole("button", { name: "Remove assignment" }));
+    await user.click(await screen.findByRole("button", { name: "Remove" }));
     await user.click(
       within(screen.getByRole("dialog", { name: "Remove assignment" })).getByRole("button", {
         name: "Remove assignment",
@@ -106,5 +107,21 @@ describe("printer outlet settings", () => {
     expect(app.requestsWithMethod("DELETE")).toEqual([
       { method: "DELETE", url: `${bindingPath}?previous_id=7`, body: "" },
     ]);
+  });
+
+  it("offers to assign an outlet when the printer has none", async () => {
+    renderApp(<PrinterOutletSettings printerId={3} />, {
+      auth: adminSession(),
+      routes: {
+        [`GET ${bindingPath}`]: () => json(null),
+        ["GET /api/v1/energy/connections"]: () => json({ items: [], next_cursor: null }),
+      },
+    });
+
+    expect(await screen.findByRole("button", { name: "Assign outlet" })).toBeVisible();
+    const field = screen.getByRole("textbox", { name: "Outlet" });
+    expect(field).toHaveValue("");
+    expect(field).toHaveAttribute("placeholder", "No outlet assigned");
+    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
   });
 });
