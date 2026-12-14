@@ -498,7 +498,7 @@ class TestEdit:
 
         assert _code(refused) == "camera_source_required"
 
-    def test_replaces_the_source_and_its_credential(
+    def test_replaces_the_camera_connection(
         self, db_session: Session, admin, make_printer
     ) -> None:
         printer = make_printer("Camera printer")
