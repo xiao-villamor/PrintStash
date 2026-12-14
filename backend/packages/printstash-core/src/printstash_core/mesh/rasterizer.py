@@ -690,10 +690,12 @@ def render_prepared_pixels(
         if isinstance(rasterise, DeferredRasteriser):
             rasterise.finish(img, zbuf)
 
-        # Alpha = 255 wherever a triangle was painted, 0 elsewhere.
-        alpha = np.where(zbuf < np.inf, np.uint8(255), np.uint8(0)).astype(np.uint8)
-        rgba = np.dstack([img, alpha])
-        if studio and appearance.floor_grid and alpha.any():
+        # Release projection planes and the depth buffer before Pillow
+        # allocates supersampling scratch. Deferred kernels have finished.
+        del view, xs, ys, px, py, pz, screen
+        rgba, painted = _pack_rgba(img, zbuf)
+        del img, zbuf
+        if studio and appearance.floor_grid and painted:
             paint_floor_grid(
                 rgba,
                 rotation,
@@ -706,8 +708,13 @@ def render_prepared_pixels(
         # ------------------------------------------------------------------
         # 7. Post-process: Lanczos downsample (anti-aliasing) + subtle vignette.
         # ------------------------------------------------------------------
+        rgba.flags.writeable = False
         return postprocess_rgba(
-            rgba.tobytes(), width, height, profile=profile, supersample=supersample
+            rgba,
+            width,
+            height,
+            profile=profile,
+            supersample=supersample,
         )
 
     except Exception:
@@ -716,6 +723,21 @@ def render_prepared_pixels(
                 "mesh_render: render_thumbnail failed for %s", name, exc_info=True
             )
         return None
+
+
+def _pack_rgba(img: UInt8Array, zbuf: FloatArray) -> tuple[UInt8Array, bool]:
+    """Pack RGB and coverage directly into the final, contiguous raster."""
+    import numpy as np
+
+    rgba = np.empty((*zbuf.shape, 4), dtype=np.uint8)
+    for channel in range(3):
+        rgba[..., channel] = img[..., channel]
+    # Preserve the strict depth test (including NaN and negative infinity)
+    # without keeping a separate mask or an eight-bit copy of that mask.
+    alpha = rgba[..., 3]
+    np.less(zbuf, np.inf, out=alpha)
+    alpha *= np.uint8(255)
+    return rgba, bool(alpha.any())
 
 
 def vignette_weights(width: int, height: int) -> NDArray[np.float32]:
@@ -734,7 +756,7 @@ def vignette_weights(width: int, height: int) -> NDArray[np.float32]:
 
 
 def postprocess_rgba(
-    rgba: bytes,
+    rgba: bytes | UInt8Array,
     width: int,
     height: int,
     *,
@@ -746,7 +768,8 @@ def postprocess_rgba(
     from PIL import Image  # pyright: ignore[reportMissingTypeStubs]
 
     ss_width, ss_height, factor = profile.supersampled_size(width, height, supersample)
-    # Map the immutable input. Only the output needs a writable copy.
+    # The CPU renderer owns the contiguous array through this call. GPU
+    # readback supplies immutable bytes. Neither needs a second input copy.
     pil = Image.frombuffer("RGBA", (ss_width, ss_height), rgba, "raw", "RGBA", 0, 1)
     # ``Resampling`` is present in both supported Pillow lines (10 and 12),
     # while Pillow 12's typing no longer exposes the legacy Image.LANCZOS.
