@@ -428,6 +428,11 @@ export interface BrowserInitialData {
 
 const INSPECTOR_WIDTH_KEY = "ps-library-inspector-width";
 
+/** One line of a batch's skipped list: the folder, then why the server refused it. */
+function folderFailure(collection: CollectionNodeRead, reason: string): string {
+  return uiText("Folder {value1}: {value2}", { value1: collection.display_path, value2: reason });
+}
+
 function storedInspectorWidth() {
   try {
     const width = Number(localStorage.getItem(INSPECTOR_WIDTH_KEY));
@@ -1930,9 +1935,9 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       try {
         await operation(collection);
         succeeded += 1;
-      } catch {
+      } catch (error) {
         failed += 1;
-        failedFolders.push(collection.display_path);
+        failedFolders.push(folderFailure(collection, userMessage(error)));
       }
     }
     if (succeeded) toast.success(uiText(success, { count: succeeded }));
@@ -1991,14 +1996,10 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           requireSessionVersion(session);
           succeeded += 1;
           movedCollections.push(collection);
-        } catch {
+        } catch (error) {
           requireSessionVersion(session);
           failed += 1;
-          failureDetails.push(
-            uiText("Folder: {value1}", {
-              value1: collection.display_path,
-            }),
-          );
+          failureDetails.push(folderFailure(collection, userMessage(error)));
         }
       }
       if (succeeded)

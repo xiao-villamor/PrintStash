@@ -332,9 +332,17 @@ export function SendToButtons({
   // Capture an inspector’s explicit target once per opening. Later user choices
   // remain theirs; a denied/format-incompatible requested target stays unselected.
   const appliedPrinterIntent = useRef<number | null>(null);
+  // Prepare print opens on the only printer that can take the selected
+  // revision, for Send now and a manual queue alike (#747). The pick follows
+  // the revision until the operator edits the destination, and only ever
+  // replaces itself: several eligible printers still ask for a choice.
+  const destinationEdited = useRef(false);
+  const soleDestination = useRef<{ fileId: number; printerId: number | null } | null>(null);
   useEffect(() => {
     if (!showSend) {
       appliedPrinterIntent.current = null;
+      destinationEdited.current = false;
+      soleDestination.current = null;
       setQueueAllowMismatch(false);
       setRetiredDirectIds([]);
       setMismatchReview(null);
@@ -354,6 +362,33 @@ export function SendToButtons({
         : [],
     );
   }, [showSend, preselectPrinterId, printersLoading, availablePrinters]);
+  useEffect(() => {
+    if (
+      !showSend ||
+      !preparingModel ||
+      preselectPrinterId !== undefined ||
+      printersLoading ||
+      destinationEdited.current ||
+      soleDestination.current?.fileId === selectedFile
+    )
+      return;
+    const previous = soleDestination.current?.printerId ?? null;
+    const sole = availablePrinters.length === 1 ? availablePrinters[0].id : null;
+    soleDestination.current = { fileId: selectedFile, printerId: sole };
+    if (previous === sole) return;
+    setSelectedPrinterIds((current) => {
+      const kept = current.filter((id) => id !== previous);
+      return sole !== null && kept.length === 0 ? [sole] : kept;
+    });
+    setQueuePrinterId((current) => (current === null || current === previous ? sole : current));
+  }, [
+    showSend,
+    preparingModel,
+    preselectPrinterId,
+    printersLoading,
+    availablePrinters,
+    selectedFile,
+  ]);
   const selectedPrintersCanStart = selectedPrinters.every(
     (printer) => printer.capabilities.can_start,
   );
@@ -1549,7 +1584,10 @@ export function SendToButtons({
                             label: printer.name,
                             description: providerLabel(printer),
                           }))}
-                          onChange={setQueuePrinterId}
+                          onChange={(id) => {
+                            destinationEdited.current = true;
+                            setQueuePrinterId(id);
+                          }}
                           disabled={sending}
                         />
                       )}
@@ -1589,6 +1627,7 @@ export function SendToButtons({
                         value={directSelection}
                         onChange={(ids) => {
                           directRetryProofs.current.clear();
+                          destinationEdited.current = true;
                           setSelectedPrinterIds(ids);
                         }}
                         disabled={sending}
@@ -1655,6 +1694,7 @@ export function SendToButtons({
                                   title={uiText("Remove")}
                                   onClick={() => {
                                     directRetryProofs.current.delete(printer.id);
+                                    destinationEdited.current = true;
                                     setSelectedPrinterIds((ids) =>
                                       ids.filter((id) => id !== printer.id),
                                     );

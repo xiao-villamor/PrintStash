@@ -52,6 +52,12 @@ import { PropertyList, PropertyRow, SoftCard } from "./inspector-section";
 
 const SLICEABLE_TYPES = new Set(["stl", "3mf", "obj"]);
 
+/** The latest version of a source file leads its list (#756). Equal versions keep
+ * the Model's order. */
+function newestFirst(files: readonly FileRead[]): FileRead[] {
+  return files.toSorted((a, b) => b.version - a.version);
+}
+
 export function FilesTab({
   modelId,
   sourceFiles,
@@ -245,7 +251,7 @@ export function FilesTab({
           </p>
         )}
         <div className="space-y-3">
-          {sourceFiles.map((f) => {
+          {newestFirst(sourceFiles).map((f) => {
             const facts = fileFacts?.(f);
             return (
               <article

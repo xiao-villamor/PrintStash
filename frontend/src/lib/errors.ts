@@ -295,6 +295,13 @@ const ERROR_MESSAGES = {
   // Taxonomy
   collection_not_found: "Collection not found.",
   collection_not_empty: "Cannot delete: collection still has models assigned.",
+  collection_already_exists:
+    "A collection with that name is already in this folder. Choose another name or destination.",
+  collection_name_in_trash:
+    "A collection in the Trash still holds that name in this folder. Choose another name or destination.",
+  collection_path_conflict:
+    "A subfolder of this collection would clash with another collection at the destination. Choose another name or destination.",
+  collection_busy: "Another change to this folder is in progress. Try again.",
   tag_not_found: "Tag not found.",
   // Setup
   already_configured: "This vault has already been set up.",

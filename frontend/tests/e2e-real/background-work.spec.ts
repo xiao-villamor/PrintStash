@@ -86,7 +86,10 @@ test.describe("derivative processing policy", () => {
       await openModelPage(page, name);
       await expect(page).toHaveURL(/\/models\/\d+/);
       await page.getByRole("tab", { name: /^Files/ }).click();
-      await expect(page.getByText("Processing disabled", { exact: true })).toBeVisible();
+      // A disabled kind is the administrator's policy, not news about this
+      // file: the source card leaves it to Settings (#756).
+      await expect(page.getByRole("article").first()).toBeVisible();
+      await expect(page.getByText(/processing is disabled|Processing disabled/)).toHaveCount(0);
       const settings = await page.context().newPage();
       try {
         await settings.goto("/settings?section=work");
@@ -97,7 +100,6 @@ test.describe("derivative processing policy", () => {
         await expect(policy).not.toBeChecked();
         await policy.click();
         await expect(policy).toBeChecked();
-        await expect(page.getByText("Processing disabled", { exact: true })).toHaveCount(0);
         await expect(page.getByRole("status").filter({ hasText: "Preparing" })).toHaveCount(0, {
           timeout: 120_000,
         });

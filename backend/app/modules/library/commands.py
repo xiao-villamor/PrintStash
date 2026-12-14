@@ -269,12 +269,7 @@ def batch_move_models(
 
         existing_dest: Optional[Collection] = None
         if not dest_is_root:
-            collection_path = taxonomy.collection_path_for(payload.collection)
-            existing_dest = session.exec(
-                select(Collection).where(
-                    Collection.path == collection_path, live(Collection)
-                )
-            ).first()
+            existing_dest = taxonomy.find_collection(session, payload.collection)
             if existing_dest is None and not current_user.is_superuser:
                 raise OperationError(
                     "collection_permission_denied", kind=ErrorKind.FORBIDDEN
@@ -510,12 +505,7 @@ def update_model(
                     )
                 m.collection_id = None
             else:
-                collection_path = taxonomy.collection_path_for(payload.collection)
-                cat = session.exec(
-                    select(Collection).where(
-                        Collection.path == collection_path, live(Collection)
-                    )
-                ).first()
+                cat = taxonomy.find_collection(session, payload.collection)
                 if cat is None:
                     if not current_user.is_superuser:
                         raise OperationError(

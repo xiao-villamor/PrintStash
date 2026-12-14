@@ -33,14 +33,18 @@
 
 ### Changed
 
+- **Files** lists the newest version of each source file first, and source file cards no longer repeat the notice that processing is turned off. [#756](https://github.com/xiao-villamor/PrintStash/issues/756)
+- **Prepare print** selects the only printer that can take the selected revision, for sending and for the queue, and follows the revision until you change the destination. With several eligible printers you still choose one. [#747](https://github.com/xiao-villamor/PrintStash/issues/747)
 - The printer's **Telemetry** tab places the temperature history across the top, then the outlet's power and energy beside its outlet, tariff and alert setup. Each reading shows its latest value above its chart, and charts pick their window from **1h / 24h / 7d** buttons.
 - Electricity reads one way everywhere: power in watts with one decimal and energy in kWh to the watt-hour, on the printer, in cost reports and in **Statistics**. Statistics and printer charts share one style, hover card and legend.
 - At startup, PrintStash removes access for other host users from its data directories. The `PGID` group keeps its access. The all-in-one image runs its camera gateway as the reserved user `10002`, which cannot read the data. That image must start as root, and `PUID`/`PGID` cannot be `10002`. To run the image as a non-root Docker user, set `VAULT_CAMERA_GATEWAY_URL=` to run without the gateway.
 
 ### Fixed
 
-- Connecting an MCP client such as Claude Code now reaches the sign-in and consent pages in a browser that has opened PrintStash before. Pages the server redirects or answers with an error now appear as sent instead of as "Page not found".
-- With the bundled frontend image, one click on **Allow access** now returns MCP clients that sign in on `localhost`, such as Claude Code and Codex, to the client. Previously the browser blocked the redirect and a second click reported an expired request.
+- Collections whose different names share a URL segment, such as Cyrillic or Chinese names, can be created, renamed and moved beside each other. This includes a typed path such as `Workshop/工具`. Creating a collection no longer restores a trashed collection with a different name, and moving a collection keeps its URL when it is free. Imports, model edits and uploads that name a collection by path find it by name or by URL segment, so they no longer file a model into a different collection that shares the segment. [#785](https://github.com/xiao-villamor/PrintStash/issues/785)
+- Renaming or moving a collection onto a name or path that a trashed collection still holds, directly or through one of its subfolders, is refused with an explanation instead of failing with a server error, and nothing changes. Renaming and moving folders, alone or several at once, now say why the server refused them. [#809](https://github.com/xiao-villamor/PrintStash/issues/809)
+- Connecting an MCP client such as Claude Code now reaches the sign-in and consent pages in a browser that has opened PrintStash before. Pages the server redirects or answers with an error now appear as sent instead of as "Page not found". [#810](https://github.com/xiao-villamor/PrintStash/issues/810)
+- With the bundled frontend image, one click on **Allow access** now returns MCP clients that sign in on `localhost`, such as Claude Code and Codex, to the client. Previously the browser blocked the redirect and a second click reported an expired request. [#812](https://github.com/xiao-villamor/PrintStash/issues/812)
 - The printer page reconnects its live updates after the server was briefly unreachable, instead of staying on **Reconnecting…**.
 - Signing in and out in Chrome on Android no longer waits about a minute. The browser keeps library thumbnails for a day for each account, so the next person on a shared browser never sees your pictures and removed access takes effect within a day.
 - The browser extension follows the selected print profile when you switch profiles on a model page. It asks you to choose if the requested file is unavailable.
@@ -64,6 +68,8 @@
 - **Printer feeds.** Changing one feed preserves other tool assignments and manual records hidden by a current printer report. An unchanged heartbeat no longer interrupts edits. PrintStash still warns you about concurrent edits and changes reported by the printer. Switching Spoolman servers preserves recorded spool details even when the new server reuses a number.
 - On Linux, PrintStash no longer rejects a mesh job at startup when the first memory reading belongs to the parent process.
 - **Spoolman consumption.** PrintStash now checks the individual Moonraker printer before deducting material. A missing setting or a timeout can no longer authorize a second deduction. Administrators can check tracking under **Materials & maintenance** and reconcile uncertain records in **Settings → Spoolman**. The old force override no longer applies. [Configuration and recovery](docs/provider-support.md#spoolman-consumption)
+- Statistics now averages filament cost over completed prints with a recorded cost in both the Overview and the printer table. Dashboard panels label filament costs explicitly and distinguish missing costs from zero.
+- Printer telemetry shows the time covered in each chart interval when you zoom in or change the sampling rate.
 - A Bambu start uses fresh printer status, refuses to start while slicing, and avoids replaying a start if the MQTT connection drops. The queue keeps an uncertain start visible for operator resolution.
 - 3MF conversions identify the slicer that saved a project and refuse conflicting signatures. Review what the target slicer may change before downloading a conversion or opening it in a slicer.
 - Multipart Model details are beside the parts list when the editor has room, and long part lists stay within the editor's scroll area. ([#784](https://github.com/xiao-villamor/PrintStash/issues/784))

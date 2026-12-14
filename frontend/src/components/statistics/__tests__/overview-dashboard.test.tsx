@@ -25,6 +25,14 @@ function row(bucket: string, values: Record<string, number>, keys = {}) {
   };
 }
 
+function costRow(bucket: string, value: number | null, known: number, completed: number) {
+  return {
+    keys: { bucket },
+    n: completed,
+    values: { total_cost: { value, n: known } },
+  };
+}
+
 function series(url: string, current: unknown[], previous: unknown[]) {
   const from = new URL(url, "http://localhost").searchParams.get("from") ?? "";
   return json({ rows: from === windows?.current.from.toISOString() ? current : previous });
@@ -69,7 +77,7 @@ const ROUTES: RouteTable = {
   [`${SERIES}print_filament_kg/series`]: (url) =>
     series(url, [row(today, { filament_kg: 0.25 })], [row(before, { filament_kg: 0.2 })]),
   [`${SERIES}print_cost/series`]: (url) =>
-    series(url, [row(today, { total_cost: 9 })], [row(before, { total_cost: 10 })]),
+    series(url, [costRow(today, 9, 18, 18)], [costRow(before, 10, 20, 20)]),
   [`${SERIES}monthly_printer_totals/series`]: json({
     rows: [
       row(
@@ -136,6 +144,67 @@ describe("OverviewDashboard", () => {
     expect(within(summary).getByText("90%").nextSibling).toHaveTextContent("+10 pp");
     expect(within(summary).getByText("€9.00")).toBeVisible();
     expect(within(summary).getByText("€0.50")).toBeVisible();
+  });
+
+  it("compares averages weighted by prints with known cost in each period", async () => {
+    renderOverview({
+      ...ROUTES,
+      [`${SERIES}print_cost/series`]: (url) =>
+        series(
+          url,
+          [costRow("2026-11-01", 0, 1, 8), costRow("2026-12-01", 6, 2, 10)],
+          [costRow(before, 10, 10, 20)],
+        ),
+    });
+
+    const summary = await summaryStrip();
+    expect(within(summary).getByText("€2.00").nextSibling).toHaveTextContent("+100%");
+  });
+
+  it("leaves the average unknown when no print has a cost", async () => {
+    renderOverview({
+      ...ROUTES,
+      [`${SERIES}print_cost/series`]: json({ rows: [costRow(today, null, 0, 18)] }),
+    });
+
+    const summary = await summaryStrip();
+    expect(within(summary).getAllByText("—")).toHaveLength(2);
+  });
+
+  it("uses each printer's cost coverage for its average", async () => {
+    renderOverview();
+
+    const printers = await screen.findByRole("region", { name: "Printers against the fleet" });
+    const [, voron, ender] = await within(printers).findAllByRole("row");
+    expect(voron).toHaveTextContent("€7.50");
+    expect(ender).toHaveTextContent("€1.50");
+  });
+
+  it("distinguishes a recorded zero from a missing cost in the printer panel", async () => {
+    const panel: DashboardPanel = {
+      ...UNSCOPED,
+      id: "cost",
+      kind: "by_printer",
+      measure: "print_cost",
+      sort_by: "value",
+      direction: "desc",
+      width: 1,
+    };
+    renderOverview({
+      ...ROUTES,
+      [`GET ${LAYOUT}`]: json({ panels: [panel], customized: true }),
+      [`${SERIES}monthly_printer_totals/series`]: json({
+        rows: [costRow(today, null, 0, 1), costRow(today, 0, 1, 1)].map((entry, i) => ({
+          ...entry,
+          keys: { ...entry.keys, printer_id: i + 1, printer_name: i ? "Ender" : "Voron" },
+        })),
+      }),
+    });
+
+    const list = await screen.findByRole("list", { name: "Filament cost by printer" });
+    const [free, unknown] = within(list).getAllByRole("listitem");
+    expect(free).toHaveTextContent("Ender€0.00");
+    expect(unknown).toHaveTextContent("Voron—");
   });
 
   it("colours a change by whether it is good news", async () => {
@@ -232,7 +301,7 @@ describe("OverviewDashboard", () => {
     await user.click(await screen.findByRole("button", { name: "Add panels" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Add panels" }));
     await user.click(dialog.getByRole("button", { name: /Cost/ }));
-    await user.click(dialog.getByRole("checkbox", { name: "Cost per completed print" }));
+    await user.click(dialog.getByRole("checkbox", { name: "Filament cost per completed print" }));
     await user.click(dialog.getByRole("button", { name: "Add 1 panel" }));
 
     await waitFor(() => {
