@@ -40,26 +40,36 @@ const HISTORY = {
   ],
 };
 
-test("Fleet analytics summarises the period and reopens after a reload", async ({ page }) => {
-  await page.route("**/api/v1/analytics/fleet/history*", (route) =>
-    route.fulfill({ json: HISTORY }),
-  );
+test.describe("Fleet analytics", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route("**/api/v1/analytics/fleet/history*", (route) =>
+      route.fulfill({ json: HISTORY }),
+    );
+  });
 
-  await page.goto("/printers");
-  await page.getByRole("tab", { name: "Fleet analytics" }).click();
-  await expect(page).toHaveURL(/[?&]tab=analytics/);
+  test("summarises the period across the fleet", async ({ page }) => {
+    await page.goto("/printers");
+    await page.getByRole("tab", { name: "Fleet analytics" }).click();
 
-  await expect(page.getByText("Busiest: Voron")).toBeVisible();
-  const activity = page.getByRole("region", { name: "Printer activity" });
-  await expect(
-    activity.getByRole("img", { name: "Voron: printing 1 hr, idle 1 hr" }),
-  ).toBeVisible();
-  await expect(activity.getByText("50% printing · 1 hr")).toBeVisible();
+    await expect(page.getByText("Busiest: Voron")).toBeVisible();
+    const activity = page.getByRole("region", { name: "Printer activity" });
+    await expect(
+      activity.getByRole("img", { name: "Voron: printing 1 hr, idle 1 hr" }),
+    ).toBeVisible();
+    await expect(activity.getByText("50% printing · 1 hr")).toBeVisible();
+  });
 
-  await page.reload();
-  await expect(page.getByRole("tab", { name: "Fleet analytics" })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
-  await expect(page.getByRole("region", { name: "Printer activity" })).toBeVisible();
+  test("reopens after a reload", async ({ page }) => {
+    await page.goto("/printers");
+    await page.getByRole("tab", { name: "Fleet analytics" }).click();
+    await expect(page).toHaveURL(/[?&]tab=analytics/);
+
+    await page.reload();
+
+    await expect(page.getByRole("tab", { name: "Fleet analytics" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(page.getByRole("region", { name: "Printer activity" })).toBeVisible();
+  });
 });
