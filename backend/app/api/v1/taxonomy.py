@@ -314,28 +314,27 @@ def create_collection(
             model_count=_collection_model_count(session, collection.path, current_user),
         )
 
-    slug = taxonomy.collection_slug(name)
     parent_id = payload.parent_id
-    path = taxonomy.collection_child_path(None, slug)
+    parent_path: str | None = None
     if parent_id is not None:
         parent = get_or_404(session, Collection, payload.parent_id, "parent_not_found")
         rbac.require_collection_role(
             session, current_user, parent.id, CollectionRole.ADMIN
         )
-        path = taxonomy.collection_child_path(parent.path, slug)
+        parent_path = parent.path
     elif not current_user.is_superuser:
         raise HTTPException(status_code=403, detail="root_collection_admin_required")
 
-    existing = session.exec(select(Collection).where(Collection.path == path)).first()
+    if taxonomy.collection_named(session, parent_id, name, in_trash=False):
+        raise HTTPException(status_code=409, detail="collection_already_exists")
+    existing = taxonomy.collection_named(session, parent_id, name, in_trash=True)
     if existing is not None:
-        if existing.deleted_at is None:
-            raise HTTPException(status_code=409, detail="collection_already_exists")
-        # Revive a previously-trashed collection sitting at this path instead of
-        # creating a duplicate-path row.
+        # Revive the trashed collection of this name instead of creating a
+        # second one beside it. A trashed collection with another name keeps
+        # its contents and path for its own restore.
         existing.deleted_at = None
         existing.deleted_by = None
         existing.name = name
-        existing.parent_id = parent_id
         session.add(existing)
         content_changed(session, "collection", [existing.id])
         session.commit()
@@ -347,6 +346,8 @@ def create_collection(
             model_count=_collection_model_count(session, existing.path, current_user),
         )
 
+    slug = taxonomy.free_collection_slug(session, parent_path, name)
+    path = taxonomy.collection_child_path(parent_path, slug)
     collection = Collection(name=name, slug=slug, parent_id=parent_id, path=path)
     session.add(collection)
     content_changed(session, NEW_COLLECTION, (row.id for row in (collection,)))
@@ -380,7 +381,7 @@ def move_collection(
     new_name = payload.name.strip() if payload.name is not None else col.name
     if not new_name:
         raise HTTPException(status_code=422, detail="collection_name_required")
-    new_slug = taxonomy.collection_slug(new_name)
+    parent_path: str | None = None
     if new_parent_id is not None:
         parent = get_or_404(session, Collection, new_parent_id, "parent_not_found")
         if moving:
@@ -389,15 +390,11 @@ def move_collection(
             )
         if parent.path == col.path or parent.path.startswith(col.path + "/"):
             raise HTTPException(status_code=400, detail="circular_reference")
-        new_path = taxonomy.collection_child_path(parent.path, new_slug)
-    else:
-        if moving and not current_user.is_superuser:
-            raise HTTPException(
-                status_code=403, detail="root_collection_admin_required"
-            )
-        new_path = new_slug
+        parent_path = parent.path
+    elif moving and not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="root_collection_admin_required")
 
-    if new_path == col.path and new_name == col.name:
+    if not moving and new_name == col.name:
         return _collection_read(
             session,
             current_user,
@@ -405,14 +402,19 @@ def move_collection(
             model_count=_collection_model_count(session, col.path, current_user),
         )
 
-    if session.exec(
-        select(Collection).where(
-            Collection.path == new_path,
-            Collection.id != collection_id,
-            live(Collection),
-        )
-    ).first():
+    if taxonomy.collection_named(
+        session, new_parent_id, new_name, in_trash=False, exclude_id=col.id
+    ):
         raise HTTPException(status_code=409, detail="collection_already_exists")
+    # A move keeps the slug, and with it the collection's URL, when it is free.
+    new_slug = taxonomy.free_collection_slug(
+        session,
+        parent_path,
+        new_name,
+        keep=col.slug if new_name == col.name else None,
+        exclude_id=col.id,
+    )
+    new_path = taxonomy.collection_child_path(parent_path, new_slug)
 
     old_prefix = col.path
     descendants = session.exec(

@@ -23,6 +23,7 @@ from app.modules.storage.storage_backend.runtime import get_backend
 from tests._statements import StatementLog
 from tests.factories import (
     bearer,
+    build_collection,
     build_external_library,
     build_file,
     build_model,
@@ -386,6 +387,199 @@ class TestMoveCollection:
         assert resp.json()["path"] == "new"
         db_session.refresh(child)
         assert child.path == "new/kid"
+
+
+class TestCollectionNamesThatShareASlug:
+    """Distinct names can share a slug: every Cyrillic or CJK name slugs to
+    ``model``. The name decides whether two collections clash; the path is
+    allocated (#785)."""
+
+    def test_move_to_root_allocates_a_free_path_for_a_distinct_name(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        home = build_collection(db_session, "Дом", slug="model")
+        workshop = build_collection(db_session, "Workshop")
+        mounts = build_collection(
+            db_session, "Крепления", parent=workshop, slug="model"
+        )
+        brackets = build_collection(db_session, "Brackets", parent=mounts)
+
+        resp = client.patch(
+            f"/api/v1/collections/{mounts.id}",
+            json={"parent_id": None},
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert (resp.json()["id"], resp.json()["name"], resp.json()["path"]) == (
+            mounts.id,
+            "Крепления",
+            "model-2",
+        )
+        db_session.expire_all()
+        assert (mounts.parent_id, brackets.path, home.path) == (
+            None,
+            "model-2/brackets",
+            "model",
+        )
+
+    def test_move_keeps_a_suffixed_slug_that_is_free_at_the_destination(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        source = build_collection(db_session, "Workshop")
+        target = build_collection(db_session, "Storage")
+        moved = build_collection(db_session, "Крепления", parent=source, slug="model-3")
+
+        resp = client.patch(
+            f"/api/v1/collections/{moved.id}",
+            json={"parent_id": target.id},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json()["path"]) == (200, "storage/model-3")
+
+    @pytest.mark.parametrize("existing_name", ["Крепления", "КРЕПЛЕНИЯ"])
+    def test_move_refuses_a_destination_that_already_has_the_name(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        existing_name: str,
+    ) -> None:
+        build_collection(db_session, existing_name, slug="model-2")
+        workshop = build_collection(db_session, "Workshop")
+        moved = build_collection(db_session, "Крепления", parent=workshop, slug="model")
+
+        resp = client.patch(
+            f"/api/v1/collections/{moved.id}",
+            json={"parent_id": None},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json()["detail"]) == (
+            409,
+            "collection_already_exists",
+        )
+        db_session.expire_all()
+        assert (moved.parent_id, moved.path) == (workshop.id, "workshop/model")
+
+    def test_move_leaves_a_trashed_collection_path_reserved(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        trashed_home = build_collection(db_session, "Дом", slug="model", trashed=True)
+        workshop = build_collection(db_session, "Workshop")
+        moved = build_collection(db_session, "Крепления", parent=workshop, slug="model")
+
+        resp = client.patch(
+            f"/api/v1/collections/{moved.id}",
+            json={"parent_id": None},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json()["path"]) == (200, "model-2")
+        db_session.expire_all()
+        assert (trashed_home.name, trashed_home.path) == ("Дом", "model")
+        assert trashed_home.deleted_at is not None
+
+    def test_rename_allocates_a_free_path_for_a_distinct_name(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        build_collection(db_session, "Дом", slug="model")
+        renamed = build_collection(db_session, "Workshop")
+
+        resp = client.patch(
+            f"/api/v1/collections/{renamed.id}",
+            json={"name": "Мастерская"},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json()["name"], resp.json()["path"]) == (
+            200,
+            "Мастерская",
+            "model-2",
+        )
+
+    def test_rename_within_the_same_slug_keeps_the_path(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        renamed = build_collection(db_session, "Дом", slug="model")
+
+        resp = client.patch(
+            f"/api/v1/collections/{renamed.id}",
+            json={"name": "Мастерская"},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json()["path"]) == (200, "model")
+
+    def test_rename_refuses_a_sibling_name_that_differs_only_in_case(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        build_collection(db_session, "Taken")
+        other = build_collection(db_session, "Other")
+
+        resp = client.patch(
+            f"/api/v1/collections/{other.id}",
+            json={"name": "TAKEN"},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json()["detail"]) == (
+            409,
+            "collection_already_exists",
+        )
+
+    def test_create_allocates_a_free_path_for_a_distinct_name(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        first = client.post(
+            "/api/v1/collections", json={"name": "Дом"}, headers=auth_headers
+        )
+        second = client.post(
+            "/api/v1/collections", json={"name": "Крепления"}, headers=auth_headers
+        )
+
+        assert (first.status_code, first.json()["path"]) == (201, "model")
+        assert (second.status_code, second.json()["name"], second.json()["path"]) == (
+            201,
+            "Крепления",
+            "model-2",
+        )
+
+    def test_create_never_revives_a_trashed_collection_with_another_name(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        trashed_home = build_collection(db_session, "Дом", slug="model", trashed=True)
+
+        resp = client.post(
+            "/api/v1/collections", json={"name": "Крепления"}, headers=auth_headers
+        )
+
+        assert resp.status_code == 201, resp.text
+        assert (resp.json()["path"], resp.json()["id"] != trashed_home.id) == (
+            "model-2",
+            True,
+        )
+        db_session.expire_all()
+        assert (trashed_home.name, trashed_home.path) == ("Дом", "model")
+        assert trashed_home.deleted_at is not None
+
+    def test_create_refuses_a_sibling_name_that_differs_only_in_case(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        parent = build_collection(db_session, "Workshop")
+        build_collection(db_session, "Дом", parent=parent, slug="model")
+
+        resp = client.post(
+            "/api/v1/collections",
+            json={"name": "ДОМ", "parent_id": parent.id},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json()["detail"]) == (
+            409,
+            "collection_already_exists",
+        )
 
 
 class TestCollectionTextLimits:

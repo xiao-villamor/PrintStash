@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Callable, Iterable, List, Mapping, Optional, TypeVar
 
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, SQLModel, select
+from sqlmodel import Session, SQLModel, col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core.errors import OperationError
@@ -141,15 +141,72 @@ def resolve_or_create_collection(
     return parent
 
 
-def _path_taken(session: Session, parent_path: str | None) -> Callable[[str], bool]:
+def _path_taken(
+    session: Session, parent_path: str | None, *, exclude_id: int | None = None
+) -> Callable[[str], bool]:
     def taken(slug: str) -> bool:
         path = collection_child_path(parent_path, slug)
-        return (
-            session.exec(select(Collection.id).where(Collection.path == path)).first()
-            is not None
-        )
+        held = select(Collection.id).where(Collection.path == path)
+        if exclude_id is not None:
+            held = held.where(Collection.id != exclude_id)
+        return session.exec(held).first() is not None
 
     return taken
+
+
+def collection_named(
+    session: Session,
+    parent_id: int | None,
+    name: str,
+    *,
+    in_trash: bool,
+    exclude_id: int | None = None,
+) -> Optional[Collection]:
+    """The child of *parent_id* called *name*, ignoring case.
+
+    A user creating, renaming or moving a collection clashes with a sibling of
+    the same name, never with one whose different name happens to share its
+    slug: every Cyrillic or CJK name slugs to ``model``. Case is folded here
+    rather than in SQL because SQLite's ``lower`` folds ASCII only.
+    """
+    siblings = (
+        select(Collection)
+        .where(
+            Collection.parent_id == parent_id,
+            trashed(Collection) if in_trash else live(Collection),
+        )
+        .order_by(col(Collection.id))
+    )
+    if exclude_id is not None:
+        siblings = siblings.where(Collection.id != exclude_id)
+    folded = name.casefold()
+    return next(
+        (row for row in session.exec(siblings) if row.name.casefold() == folded),
+        None,
+    )
+
+
+def free_collection_slug(
+    session: Session,
+    parent_path: str | None,
+    name: str,
+    *,
+    keep: str | None = None,
+    exclude_id: int | None = None,
+) -> str:
+    """A slug under *parent_path* that no other collection holds.
+
+    *keep* is the slug a moved collection already has: its URL survives the
+    move when nothing at the destination holds that slug. Otherwise the name's
+    slug is suffixed until free. A trashed collection keeps its path reserved,
+    so restoring it can never collide with a collection created meanwhile.
+    """
+    taken = _path_taken(session, parent_path, exclude_id=exclude_id)
+    if keep is not None and not taken(keep):
+        return keep
+    return ensure_unique_slug(
+        collection_slug(name), taken, max_length=column_length(Collection.slug)
+    )
 
 
 def resolve_or_create_mirrored_collection(
