@@ -39,6 +39,7 @@
 ### Fixed
 
 - The printer page reconnects its live updates after the server was briefly unreachable, instead of staying on **Reconnecting…**.
+- Signing in and out in Chrome on Android no longer waits about a minute. The browser keeps library thumbnails for a day for each account, so the next person on a shared browser never sees your pictures and removed access takes effect within a day.
 - The browser extension follows the selected print profile when you switch profiles on a model page. It asks you to choose if the requested file is unavailable.
 - The extension finds additional print settings on Creality Cloud, recognizes Cults links with underscores and lists printable files alongside source projects on Thingiverse and MyMiniFactory.
 - The extension recognizes translated Cults pages, keeps the displayed title and finds earlier imports across languages. For a Cults model that requires manual attachment, you can choose which photos to include.

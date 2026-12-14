@@ -714,8 +714,12 @@ def file_thumbnail(
         file_id,
         request,
         thumbnail_path=file_row.thumbnail_path,
-        # Only the URL of the current content may be kept without revalidation.
-        immutable=version is not None and request.query_params.get("v") == version,
+        # Only the current content's URL, scoped to this account, may be kept
+        # without revalidation. The browser cache is keyed by URL alone, so the
+        # account keeps another account's cached bytes from answering this one.
+        immutable=version is not None
+        and request.query_params.get("v") == version
+        and request.query_params.get("account") == str(current_user.id),
     )
 
 
