@@ -286,6 +286,19 @@ API backed by isolated SQLite, and Vite. Chromium invokes the production
 bytes, actual provider CORS, omitted app credentials, and zero API body bytes.
 Only the test certificate's trust check is relaxed; browser CORS remains enabled.
 
+MCP OAuth sign-in has a production replica:
+`pnpm exec playwright test --config playwright.mcp-oauth.config.ts` (also included
+in `pnpm test:e2e:real`, and in Deep CI's environment suite). It needs Docker. It
+starts the real API with `VAULT_MCP_PUBLIC_URL` set, builds the frontend, and
+serves it through the shipped `nginx.conf` and `security-headers.conf` behind a
+TLS proxy with a test-owned certificate. Chromium installs the service worker,
+then a loopback client discovers the endpoints from the `/mcp` challenge,
+registers, signs in, approves or denies consent with one click, exchanges the
+code and lists MCP tools. The suite also checks the consent page's single
+Content-Security-Policy, the cached shell after consent, and an expired request
+shown as the server sent it. Only the certificate's trust check is relaxed,
+including the launch flag Chromium needs to register a service worker on it.
+
 - `artifact-cache.spec.ts`: persist cache limits in Settings, explicitly clear idle cache files, then reset to environment defaults.
 
 - `migration/vault-migration.spec.ts` (isolated `playwright.migration.config.ts`): real backup, preflight, online delta ingestion, API restart, recovery/resume, explicit cutover, byte-exact Artifact downloads, Full audit and JSON report. Source cleanup remains disabled during grace. Included in `pnpm test:e2e:real`.

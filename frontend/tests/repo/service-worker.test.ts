@@ -337,3 +337,61 @@ describe("navigation service worker", () => {
     expect(stored.put).not.toHaveBeenCalled();
   });
 });
+
+describe("server document routing", () => {
+  // nginx.conf and vite.config.ts send these paths to the API. The worker must
+  // leave exactly the same set alone, or a server page becomes the app shell.
+  const nginxServerDocument = () => {
+    const location = readFileSync(`${process.cwd()}/nginx.conf`, "utf8")
+      .split("\n")
+      .find((line) => line.includes("location ~") && line.includes("/authorize"));
+    const pattern = /location ~ (\S+) \{/.exec(location ?? "")?.[1];
+    if (!pattern) throw new Error("nginx.conf has no OAuth location");
+    return new RegExp(pattern);
+  };
+  const viteServerDocument = () => {
+    const source = readFileSync(`${process.cwd()}/vite.config.ts`, "utf8");
+    const keys = [...source.matchAll(/^\s+"(\^[^"]+)": \{/gm)].map((match) =>
+      JSON.parse(`"${match[1]}"`),
+    );
+    expect(keys).toHaveLength(2);
+    return (path: string) => keys.some((key) => new RegExp(key).test(path));
+  };
+  const workerLeavesAlone = (path: string) =>
+    worker({ open: async () => cache(), network: async () => new Response("page") }).invoke(
+      "fetch",
+      path,
+      {},
+      "navigate",
+    ).response === undefined;
+
+  it.each([
+    "/mcp",
+    "/mcp/",
+    "/mcpx",
+    "/mcp/consent/abc_DEF-123",
+    "/mcp/consent/",
+    "/mcp/consent/a/b",
+    "/authorize",
+    "/authorize/extra",
+    "/authorized",
+    "/register",
+    "/token",
+    "/tokens",
+    "/revoke",
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/oauth-protected-resource/mcp",
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/openid-configuration",
+    "/login",
+    "/settings",
+  ])("agrees with nginx about %s", (path) => {
+    expect(workerLeavesAlone(path)).toBe(nginxServerDocument().test(path));
+  });
+  it.each(["/mcp", "/mcp/consent/abc", "/authorize", "/token", "/login", "/mcp/"])(
+    "agrees with the Vite proxy about %s",
+    (path) => {
+      expect(workerLeavesAlone(path)).toBe(viteServerDocument()(path));
+    },
+  );
+});
