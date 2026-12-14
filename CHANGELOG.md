@@ -33,12 +33,16 @@
 
 ### Changed
 
+- **Files** lists the newest version of each source file first, and source file cards no longer repeat the notice that processing is turned off. [#756](https://github.com/xiao-villamor/PrintStash/issues/756)
+- **Prepare print** selects the only printer that can take the selected revision, for sending and for the queue, and follows the revision until you change the destination. With several eligible printers you still choose one. [#747](https://github.com/xiao-villamor/PrintStash/issues/747)
 - The printer's **Telemetry** tab places the temperature history across the top, then the outlet's power and energy beside its outlet, tariff and alert setup. Each reading shows its latest value above its chart, and charts pick their window from **1h / 24h / 7d** buttons.
 - Electricity reads one way everywhere: power in watts with one decimal and energy in kWh to the watt-hour, on the printer, in cost reports and in **Statistics**. Statistics and printer charts share one style, hover card and legend.
 - At startup, PrintStash removes access for other host users from its data directories. The `PGID` group keeps its access. The all-in-one image runs its camera gateway as the reserved user `10002`, which cannot read the data. That image must start as root, and `PUID`/`PGID` cannot be `10002`. To run the image as a non-root Docker user, set `VAULT_CAMERA_GATEWAY_URL=` to run without the gateway.
 
 ### Fixed
 
+- Collections whose different names share a URL segment, such as Cyrillic or Chinese names, can be created, renamed and moved beside each other. This includes a typed path such as `Workshop/工具`. Creating a collection no longer restores a trashed collection with a different name, and moving a collection keeps its URL when it is free. Imports, model edits and uploads that name a collection by path find it by name or by URL segment, so they no longer file a model into a different collection that shares the segment. [#785](https://github.com/xiao-villamor/PrintStash/issues/785)
+- Renaming or moving a collection onto a name or path that a trashed collection still holds, directly or through one of its subfolders, is refused with an explanation instead of failing with a server error, and nothing changes. Renaming and moving folders, alone or several at once, now say why the server refused them. [#809](https://github.com/xiao-villamor/PrintStash/issues/809)
 - The printer page reconnects its live updates after the server was briefly unreachable, instead of staying on **Reconnecting…**.
 - Signing in and out in Chrome on Android no longer waits about a minute. The browser keeps library thumbnails for a day for each account, so the next person on a shared browser never sees your pictures and removed access takes effect within a day.
 - The browser extension follows the selected print profile when you switch profiles on a model page. It asks you to choose if the requested file is unavailable.

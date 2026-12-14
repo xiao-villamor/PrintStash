@@ -169,7 +169,7 @@ class TestStoredLongSlugs:
             engine.dispose()
 
     def test_lookups_find_the_upgraded_folder(self, legacy: Engine) -> None:
-        from app.modules.library.taxonomy import collection_path_for
+        from app.modules.library.taxonomy import collection_slug
 
         command.upgrade(_alembic_config(str(legacy.url)), REVISION)
 
@@ -177,7 +177,9 @@ class TestStoredLongSlugs:
             path = connection.execute(
                 text("SELECT path FROM collections WHERE id = 2")
             ).scalar_one()
-        assert path == collection_path_for(f"{self.NAME}/Kid")
+        # The Library addresses a folder by its slugs, which the app bounds the
+        # same way as the migration.
+        assert path == "/".join(collection_slug(part) for part in (self.NAME, "Kid"))
 
     def test_leaves_folders_with_fitting_slugs_alone(self, legacy: Engine) -> None:
         command.upgrade(_alembic_config(str(legacy.url)), REVISION)
