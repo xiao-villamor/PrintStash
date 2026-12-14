@@ -6040,6 +6040,7 @@
   "printstash.org": "printstash.org",
   "{value1} UTC": "{value1} UTC",
   "modelCover.edit": "编辑封面",
+  "modelCover.savesSeparately": "封面更改会立即保存，与“保存更改”无关。",
   "modelCover.title": "模型封面",
   "modelCover.description": "选择模型库中显示的图片。自动重新生成缩略图时会保留你的选择。",
   "modelCover.current": "当前模型封面",

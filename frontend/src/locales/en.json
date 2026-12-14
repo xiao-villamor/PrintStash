@@ -6093,6 +6093,7 @@
   "printstash.org": "printstash.org",
   "{value1} UTC": "{value1} UTC",
   "modelCover.edit": "Edit cover",
+  "modelCover.savesSeparately": "Cover changes save right away, separately from Save changes.",
   "modelCover.title": "Model cover",
   "modelCover.description": "Choose the image shown in your library. Your choice stays in place when automatic thumbnails are regenerated.",
   "modelCover.current": "Current Model cover",

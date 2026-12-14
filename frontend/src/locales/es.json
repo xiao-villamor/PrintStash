@@ -6093,6 +6093,7 @@
   "printstash.org": "printstash.org",
   "{value1} UTC": "{value1} UTC",
   "modelCover.edit": "Editar portada",
+  "modelCover.savesSeparately": "Los cambios de portada se guardan al instante, aparte de Guardar cambios.",
   "modelCover.title": "Portada del modelo",
   "modelCover.description": "Elige la imagen que se muestra en tu biblioteca. Tu elección se conserva al regenerar las miniaturas automáticas.",
   "modelCover.current": "Portada actual del modelo",

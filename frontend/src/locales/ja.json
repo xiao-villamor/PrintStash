@@ -6040,6 +6040,7 @@
   "printstash.org": "printstash.org",
   "{value1} UTC": "{value1} UTC",
   "modelCover.edit": "カバーを編集",
+  "modelCover.savesSeparately": "カバーの変更は「変更を保存」とは別に、すぐに保存されます。",
   "modelCover.title": "モデルのカバー",
   "modelCover.description": "ライブラリに表示する画像を選びます。自動サムネイルを再生成しても選択した画像は維持されます。",
   "modelCover.current": "現在のモデルカバー",
