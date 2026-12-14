@@ -596,6 +596,130 @@ class TestCollectionNamesThatShareASlug:
             "collection_already_exists",
         )
 
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [("打印件", "工具"), ("My Parts", "My-Parts")],
+        ids=["chinese", "latin"],
+    )
+    def test_create_with_a_path_keeps_distinct_names_apart(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        first: str,
+        second: str,
+    ) -> None:
+        created = [
+            client.post(
+                "/api/v1/collections",
+                json={"name": f"Workshop/{name}"},
+                headers=auth_headers,
+            )
+            for name in (first, second)
+        ]
+
+        assert [resp.status_code for resp in created] == [201, 201]
+        assert [resp.json()["name"] for resp in created] == [first, second]
+        assert created[0].json()["id"] != created[1].json()["id"]
+
+    def test_create_with_a_path_reuses_a_segment_of_the_same_name(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        first = client.post(
+            "/api/v1/collections",
+            json={"name": "Workshop/Brackets"},
+            headers=auth_headers,
+        )
+        again = client.post(
+            "/api/v1/collections",
+            json={"name": " workshop / BRACKETS "},
+            headers=auth_headers,
+        )
+
+        assert (again.status_code, again.json()["id"], again.json()["path"]) == (
+            201,
+            first.json()["id"],
+            "workshop/brackets",
+        )
+
+    def test_create_with_a_path_never_revives_a_trashed_collection_with_another_name(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        workshop = build_collection(db_session, "Workshop")
+        trashed_print = build_collection(
+            db_session, "打印件", parent=workshop, slug="model", trashed=True
+        )
+
+        resp = client.post(
+            "/api/v1/collections",
+            json={"name": "Workshop/工具"},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json()["name"], resp.json()["path"]) == (
+            201,
+            "工具",
+            "workshop/model-2",
+        )
+        db_session.expire_all()
+        assert (trashed_print.name, trashed_print.deleted_at is not None) == (
+            "打印件",
+            True,
+        )
+
+    def test_create_with_a_path_revives_a_trashed_segment_of_the_same_name(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        workshop = build_collection(db_session, "Workshop", trashed=True)
+
+        resp = client.post(
+            "/api/v1/collections",
+            json={"name": "Workshop/工具"},
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 201, resp.text
+        db_session.expire_all()
+        assert (workshop.deleted_at, resp.json()["parent_id"]) == (None, workshop.id)
+
+    def test_rename_refuses_the_name_of_a_trashed_sibling(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        build_collection(db_session, "Parts", trashed=True)
+        other = build_collection(db_session, "Other")
+
+        resp = client.patch(
+            f"/api/v1/collections/{other.id}",
+            json={"name": "parts"},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json()["detail"]) == (
+            409,
+            "collection_already_exists",
+        )
+        db_session.expire_all()
+        assert (other.name, other.path) == ("Other", "other")
+
+    def test_move_refuses_a_destination_with_that_name_in_trash(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        build_collection(db_session, "Крепления", slug="model", trashed=True)
+        workshop = build_collection(db_session, "Workshop")
+        moved = build_collection(db_session, "Крепления", parent=workshop, slug="model")
+
+        resp = client.patch(
+            f"/api/v1/collections/{moved.id}",
+            json={"parent_id": None},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json()["detail"]) == (
+            409,
+            "collection_already_exists",
+        )
+        db_session.expire_all()
+        assert (moved.parent_id, moved.path) == (workshop.id, "workshop/model")
+
 
 class TestCollectionTextLimits:
     """The collection API accepts what PostgreSQL stores (#633)."""

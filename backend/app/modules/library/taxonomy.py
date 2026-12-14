@@ -209,6 +209,60 @@ def free_collection_slug(
     )
 
 
+def place_collection(
+    session: Session, parent: Optional[Collection], name: str
+) -> Collection:
+    """Give *parent* a child called *name*, the caller having found no live one.
+
+    A trashed child of that name comes back instead of a second one beside it.
+    Otherwise a new collection takes a free path, so a trashed collection with
+    another name keeps its contents and path for its own restore. Flushes and
+    leaves the commit to the caller.
+    """
+    parent_id = parent.id if parent else None
+    revived = collection_named(session, parent_id, name, in_trash=True)
+    if revived is not None:
+        revived.deleted_at = None
+        revived.deleted_by = None
+        revived.name = collection_name(name)
+        session.add(revived)
+        content_changed(session, "collection", (revived.id,))
+        session.flush()
+        return revived
+    parent_path = parent.path if parent else None
+    slug = free_collection_slug(session, parent_path, name)
+    created = Collection(
+        name=collection_name(name),
+        slug=slug,
+        parent_id=parent_id,
+        path=collection_child_path(parent_path, slug),
+    )
+    session.add(created)
+    session.flush()
+    content_changed(session, NEW_COLLECTION, (created.id,))
+    return created
+
+
+def resolve_or_place_collection_path(
+    session: Session, raw_path: str
+) -> Optional[Collection]:
+    """Resolve a typed path like ``Functional/Brackets`` segment by segment.
+
+    Each segment is the live child with that name, ignoring case, or is placed
+    by :func:`place_collection`. Unlike :func:`resolve_or_create_collection`,
+    two names that share a slug stay two collections. Flushes and leaves the
+    commit to the caller, so a refused segment adds none of its ancestors.
+    """
+    segments = [s.strip() for s in raw_path.split("/") if s.strip()]
+    parent: Optional[Collection] = None
+    for name in segments:
+        parent_id = parent.id if parent else None
+        parent = collection_named(
+            session, parent_id, name, in_trash=False
+        ) or place_collection(session, parent, name)
+    return parent
+
+
 def resolve_or_create_mirrored_collection(
     session: Session, raw_path: str
 ) -> Optional[Collection]:
