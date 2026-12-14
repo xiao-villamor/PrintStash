@@ -15,7 +15,6 @@ export function launcherButton(iconUrl: string) {
 
   const close = document.createElement("span");
   close.className = "launcher-close";
-  close.textContent = "×";
   close.setAttribute("aria-hidden", "true");
 
   const label = document.createElement("span");

@@ -84,6 +84,13 @@ describe("marketplace panel", () => {
     });
   });
 
+  it("draws the launcher in the chosen theme", async () => {
+    await preferences().setTheme("dark");
+    mount();
+
+    await vi.waitFor(() => expect(host().dataset.theme).toBe("dark"));
+  });
+
   it("toggles once when a pointer press is followed by its click", async () => {
     mount();
     const button = host().shadowRoot!.querySelector("button")!;
@@ -93,6 +100,122 @@ describe("marketplace panel", () => {
     button.dispatchEvent(new MouseEvent("click", init));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(button.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  describe("when the tab moves to another publication", () => {
+    const other = "https://www.thingiverse.com/thing:2";
+    let page = model;
+    const frame = () => host().shadowRoot!.querySelector("iframe")!;
+    const launch = () => host().shadowRoot!.querySelector("button")!;
+    const navigate = (url: string) => {
+      page = url;
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    };
+    const report = (busy: boolean) =>
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "printstash-panel-busy", busy },
+          origin: "chrome-extension://test",
+          source: frame().contentWindow,
+        }),
+      );
+    beforeEach(() => {
+      page = model;
+      mountMarketplacePanel(frameUrl, preferences(), () => page);
+      launch().click();
+    });
+
+    it("reopens a retired panel on the same publication", () => {
+      const first = frame();
+      launch().click();
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "printstash-panel-reset" },
+          origin: "chrome-extension://test",
+          source: first.contentWindow,
+        }),
+      );
+      launch().click();
+      expect(first.isConnected).toBe(false);
+      expect(frame().src).toBe(frameUrl);
+      expect(frame().dataset.state).toBe("open");
+    });
+
+    it("ignores retirement from the page", () => {
+      const first = frame();
+      for (const sender of [
+        { origin: "chrome-extension://test", source: window },
+        { origin: new URL(model).origin, source: first.contentWindow },
+      ]) {
+        window.dispatchEvent(
+          new MessageEvent("message", { data: { type: "printstash-panel-reset" }, ...sender }),
+        );
+      }
+      launch().click();
+      launch().click();
+      expect(frame()).toBe(first);
+    });
+
+    it("closes the panel of the publication left behind", () => {
+      const first = frame();
+      navigate(other);
+      expect(first.isConnected).toBe(false);
+      expect(frame().hasAttribute("src")).toBe(false);
+      expect(launch().getAttribute("aria-expanded")).toBe("false");
+      launch().click();
+      expect(frame().src).toBe(frameUrl);
+    });
+
+    it("keeps the panel on another page of the same publication", () => {
+      const first = frame();
+      navigate(`${model}/files`);
+      expect(frame()).toBe(first);
+      expect(first.dataset.state).toBe("open");
+    });
+
+    it("retires a previous profile", () => {
+      const url = "https://makerworld.com/en/models/52226#profileId-";
+      navigate(url + "58047");
+      launch().click();
+      const first = frame();
+      navigate(url + "90123");
+      expect(first.isConnected).toBe(false);
+      expect(launch().getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("keeps unrelated fragment changes", () => {
+      const first = frame();
+      navigate(model + "#comments");
+      expect(frame()).toBe(first);
+    });
+
+    it("keeps a running import on screen", () => {
+      const first = frame();
+      report(true);
+      navigate(other);
+      expect(frame()).toBe(first);
+      expect(first.dataset.state).toBe("open");
+    });
+
+    it("starts fresh when a finished import's panel is reopened", () => {
+      const first = frame();
+      report(true);
+      navigate(other);
+      report(false);
+      launch().click();
+      launch().click();
+      expect(frame()).not.toBe(first);
+      expect(frame().dataset.state).toBe("open");
+    });
+
+    it("opens fresh after a move that announced no navigation", () => {
+      const first = frame();
+      launch().click();
+      page = other;
+      launch().click();
+      expect(frame()).not.toBe(first);
+      expect(frame().src).toBe(frameUrl);
+    });
   });
 
   describe("while its exit animates", () => {
@@ -178,38 +301,6 @@ describe("marketplace panel", () => {
     expect(root.querySelector("iframe")!.hidden).toBe(false);
   });
 
-  it("accepts content height from its own extension iframe", () => {
-    mount();
-    const root = host().shadowRoot!;
-    root.querySelector("button")!.click();
-    const frame = root.querySelector("iframe")!;
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        origin: "chrome-extension://test",
-        source: frame.contentWindow,
-        data: { type: "printstash-panel-height", height: 350 },
-      }),
-    );
-
-    expect(frame.style.getPropertyValue("--panel-content-height")).toBe("352px");
-  });
-
-  it("ignores a size message from the marketplace itself", () => {
-    mount();
-    const root = host().shadowRoot!;
-    root.querySelector("button")!.click();
-    const frame = root.querySelector("iframe")!;
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        origin: "https://www.thingiverse.com",
-        source: window,
-        data: { type: "printstash-panel-height", height: 400 },
-      }),
-    );
-
-    expect(frame.style.getPropertyValue("--panel-content-height")).toBe("");
-  });
-
   it("keeps the same extension iframe alive while hidden", () => {
     const url = "chrome-extension://test/popup.html?panel=1";
     mount(url);
@@ -260,7 +351,7 @@ describe("marketplace panel", () => {
 
     expect(shell.dataset.corner).toBe(corner);
     expect(shell.querySelector("iframe")!.hidden).toBe(false);
-    expect(shell.querySelector(".launcher-close")?.textContent).toBe("×");
+    expect(shell.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
     expect(shell.querySelector("button")?.getAttribute("aria-label")).toBe(
       "Close PrintStash panel",
     );

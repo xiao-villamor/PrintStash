@@ -1,5 +1,23 @@
-import { describe, expect, it } from "vitest";
-import { previousCaptures, captureHistoryLabel } from "../source-history.ts";
+import { describe, expect, it, vi } from "vitest";
+import { previousCaptures, captureHistoryLabel, rememberCapture } from "../source-history.ts";
+
+it("does not restore history after a late read", async () => {
+  const transfer = new AbortController();
+  const storage = {
+    async get() {
+      transfer.abort();
+      return {};
+    },
+    set: vi.fn(),
+  };
+  await rememberCapture(
+    storage,
+    { vault: "https://vault.test", itemId: 7, title: "Private model" },
+    transfer.signal,
+  );
+  expect(storage.set).not.toHaveBeenCalled();
+});
+
 describe("previous publication captures", () => {
   it("queries only the source page without its tracking or profile fragment", async () => {
     let requested = "";

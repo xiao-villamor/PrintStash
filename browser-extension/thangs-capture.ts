@@ -49,7 +49,11 @@ export async function requestThangsInMainWorld(args: {
         model.parts.length > 256
       )
         return { ok: false, code: "contract_changed" };
-      const filename = model.parts.length === 1 ? model.parts[0]?.name : `${model.name}.zip`;
+      // On older uploads name can be just the model title. The original
+      // filename identifies the part without exposing the storage path.
+      const part = model.parts[0];
+      const filename =
+        model.parts.length === 1 ? (part?.originalFileName ?? part?.name) : `${model.name}.zip`;
       if (
         typeof filename !== "string" ||
         !cleanFilename(filename) ||

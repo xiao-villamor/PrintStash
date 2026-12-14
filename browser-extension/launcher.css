@@ -19,7 +19,17 @@
     sans-serif;
   box-shadow: var(--launcher-shadow);
   cursor: pointer;
-  transition: transform var(--duration-press) var(--ease-out);
+  transition-property: transform, box-shadow, border-color, background-color;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-out);
+  animation: launcher-enter var(--duration-slow) var(--ease-out) backwards;
+}
+
+@keyframes launcher-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-12)) scale(0.6);
+  }
 }
 
 .launcher:hover,
@@ -28,8 +38,14 @@
   background: var(--launcher-hover);
 }
 
+.launcher:hover {
+  box-shadow: var(--launcher-shadow-hover);
+  transform: translateY(calc(-1 * var(--space-4))) scale(1.06);
+}
+
 .launcher:active {
-  transform: scale(0.98);
+  transform: translateY(0) scale(0.94);
+  transition-duration: var(--duration-press);
 }
 
 .launcher:focus-visible {
@@ -40,12 +56,43 @@
 .launcher-mark {
   flex: none;
   display: block;
+  transition-property: transform, opacity;
+  transition-duration: var(--duration-slow);
+  transition-timing-function: var(--ease-out);
 }
 
+.launcher:hover .launcher-mark {
+  transform: scale(1.08);
+}
+
+/* The mark and the cross share one spot and turn into each other. */
 .launcher-close {
-  display: none;
-  font-size: var(--popup-heading);
-  line-height: 1;
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  transform: rotate(-90deg) scale(0.4);
+  transition-property: transform, opacity;
+  transition-duration: var(--duration-slow);
+  transition-timing-function: var(--ease-out);
+}
+
+/* Two bars, not the × character: a font's glyph sits off the middle and wobbles as it turns. */
+.launcher-close::before,
+.launcher-close::after {
+  position: absolute;
+  top: calc(50% - 1px);
+  left: calc(50% - var(--space-8));
+  width: var(--space-16);
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: currentcolor;
+  content: "";
+  transform: rotate(45deg);
+}
+
+.launcher-close::after {
+  transform: rotate(-45deg);
 }
 
 .launcher-label {
@@ -74,19 +121,26 @@
 }
 
 .launcher[aria-expanded="true"] .launcher-mark {
-  display: none;
+  opacity: 0;
+  transform: rotate(90deg) scale(0.4);
 }
 
 .launcher[aria-expanded="true"] .launcher-close {
-  display: inline;
+  opacity: 1;
+  transform: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .launcher {
+  .launcher,
+  .launcher-mark,
+  .launcher-close {
     transition: none;
+    animation: none;
   }
 
-  .launcher:active {
+  .launcher:hover,
+  .launcher:active,
+  .launcher:hover .launcher-mark {
     transform: none;
   }
 }

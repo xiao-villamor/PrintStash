@@ -21,6 +21,8 @@ import {
   type BrowserCaptureMessage,
 } from "./capture-adapter.ts";
 import { CaptureFailure, isAbort } from "./capture-failure.ts";
+import { fileAccessFailure } from "./capture-permissions.ts";
+import { modelTitleFromPageTitle } from "./core.ts";
 import type { BrowserCaptureFile } from "./capture-transport.ts";
 import type { ByteProgress } from "./transfer-progress.ts";
 import type { SourceProviderLabel } from "./source-providers.ts";
@@ -153,12 +155,7 @@ export function createProviderPage(options: {
     async requireOrigins(origins) {
       if (!origins.length) return;
       if (await browser.permissions.contains({ origins: [...origins] })) return;
-      throw new CaptureFailure(
-        "capture_permission_denied",
-        "PrintStash doesn't have access to this site's download host. Import again and allow access, or choose a downloaded file.",
-        "attach_file",
-        { providerCode: "cors_failure" },
-      );
+      throw fileAccessFailure("denied", "publication");
     },
   };
 }
@@ -233,7 +230,7 @@ export function manualFileDraft(
   const capture = buildBrowserCaptureMessage({
     provider,
     pageUrl: page.url,
-    pageTitle: page.title,
+    pageTitle: modelTitleFromPageTitle(page.title, provider),
     jsonLd: [...jsonLd],
   });
   return {

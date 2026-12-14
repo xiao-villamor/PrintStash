@@ -162,6 +162,32 @@ describe("loaded extension", () => {
     });
   });
 
+  it("centers a detached capture within a large file window", async () => {
+    const layout = await browser.execute(async () => {
+      const frame = document.createElement("iframe");
+      frame.style.cssText = "position:fixed;width:900px;height:830px;border:0";
+      frame.src = new URL("?tab=42", location.href).href;
+      const loaded = new Promise<void>((resolve) =>
+        frame.addEventListener("load", () => resolve(), { once: true }),
+      );
+      document.body.append(frame);
+      try {
+        await loaded;
+        const doc = frame.contentDocument!;
+        const box = doc.body.getBoundingClientRect();
+        return {
+          horizontal: box.left + box.right === doc.documentElement.clientWidth,
+          vertical: box.top + box.bottom === doc.documentElement.clientHeight,
+          width: box.width,
+          height: box.height,
+        };
+      } finally {
+        frame.remove();
+      }
+    });
+    assert.deepEqual(layout, { horizontal: true, vertical: true, width: 440, height: 760 });
+  });
+
   it("keeps capture status and Import visible with a tall picker", async () => {
     const layout = await browser.execute(async () => {
       function measure(doc: Document) {
@@ -218,7 +244,7 @@ describe("loaded extension", () => {
     }
   });
 
-  it("shows import as the only view in the embedded panel", async () => {
+  it("shows setup in the embedded panel's import view", async () => {
     const views = await browser.execute(async () => {
       const frame = document.createElement("iframe");
       frame.src = new URL("?panel=1", location.href).href;
@@ -257,7 +283,7 @@ describe("loaded extension", () => {
     });
     assert.deepEqual(views, {
       toolbar: ["Capture", "History", "Settings"],
-      panelTabs: 0,
+      panelTabs: 3,
       panelViews: ["view-capture"],
       setupVisible: true,
     });
@@ -332,7 +358,9 @@ describe("loaded extension", () => {
         return {
           hasHoverLabel: button.textContent?.includes("Import to PrintStash"),
           visibleText: Array.from(button.children)
-            .filter((child) => child.checkVisibility({ visibilityProperty: true }))
+            .filter((child) =>
+              child.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+            )
             .map((child) => child.textContent)
             .join(""),
           tooltip: button.getAttribute("title"),
@@ -364,6 +392,22 @@ describe("loaded extension", () => {
 
     assert.match(await browser.getUrl(), /^(?:chrome|moz)-extension:\/\/[^/]+\/help\.html$/);
     assert.equal(await browser.$("h1").getText(), "PrintStash");
+    const setup = await browser.$('section[aria-labelledby="setup"]').getText();
+    assert.match(setup, /Review files and images/);
+    assert.match(setup, /Use downloaded file/);
+    const sources = await browser.$('section[aria-labelledby="sources"]').getText();
+    for (const site of [
+      "Printables",
+      "MakerWorld",
+      "Thingiverse",
+      "MyMiniFactory",
+      "Creality Cloud",
+      "MakerOnline",
+      "Cults",
+      "Thangs",
+    ]) {
+      assert.ok(sources.includes(site), `Missing guidance for ${site}`);
+    }
     assert.equal(await browser.$("#privacy").getText(), "Privacy policy");
     assert.match(
       await browser.$("body").getText(),
@@ -372,8 +416,8 @@ describe("loaded extension", () => {
   });
 
   if (process.env.PRINTSTASH_EXTENSION_BROWSER_NAME !== "firefox") {
-    it("sends only the images selected during marketplace review", async () => {
-      const writes: { gallery: { name: string }[] }[] = [];
+    it("submits the reviewed selection from a later file page", async () => {
+      const writes: { files: { name: string }[]; gallery: { name: string }[] }[] = [];
       const server = createServer(async (request, response) => {
         const path = request.url?.split("?")[0];
         response.setHeader("Content-Type", "application/json");
@@ -450,14 +494,12 @@ describe("loaded extension", () => {
                 {
                   result: {
                     ok: true,
-                    files: [
-                      {
-                        id: "101",
-                        filename: "enclosure.stl",
-                        fileType: "stl",
-                        url: "https://www.thingiverse.com/download:101",
-                      },
-                    ],
+                    files: Array.from({ length: 104 }, (_, index) => ({
+                      id: String(index + 1),
+                      filename: `enclosure-${index + 1}.stl`,
+                      fileType: "stl",
+                      url: `https://www.thingiverse.com/download:${index + 1}`,
+                    })),
                   },
                 },
               ];
@@ -472,16 +514,29 @@ describe("loaded extension", () => {
           async () => (await browser.$("#capture").getText()) === "Review files and images",
         );
         await browser.$("#capture").click();
+        await browser.waitUntil(
+          async () => (await browser.$("#files-range").getText()) === "1–100 of 104",
+        );
+        await browser.$("#files-next").click();
+        assert.equal(await browser.$("#files-range").getText(), "101–104 of 104");
+        await browser.$("#candidate-list input").click();
+        await browser.$("#files-previous").click();
+        await browser.$("#page-done").click();
+        assert.equal(await browser.$("#file-count").getText(), "1 of 104");
+        await browser.$("#change-images").click();
         const secondImage = browser.$(".gallery-option:nth-child(2) input");
         await secondImage.waitForExist();
         assert.equal(writes.length, 0);
         await secondImage.click();
-        await browser.$(".gallery-cover select").click();
-        await browser.keys("End");
-        await browser.keys("Enter");
+        await browser.$(".gallery-option:last-child .gallery-set-cover").click();
+        await browser.$("#page-done").click();
         await browser.$("#capture").click();
         await browser.waitUntil(
           async () => (await browser.$("#open-inbox").getText()) === "Open in PrintStash",
+        );
+        assert.deepEqual(
+          writes.map(({ files }) => files.map(({ name }) => name)),
+          [["enclosure-101.stl"]],
         );
         assert.deepEqual(
           writes.map(({ gallery }) => gallery.map(({ name }) => name)),

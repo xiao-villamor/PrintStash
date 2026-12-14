@@ -1,3 +1,5 @@
+import { CULTS_MODEL_PATH } from "./cults-routes.ts";
+
 /** Page identities, never download hosts or provider credentials. */
 export const SOURCE_PROVIDERS = [
   {
@@ -28,7 +30,7 @@ export const SOURCE_PROVIDERS = [
     code: "cults",
     label: "Cults",
     hosts: ["cults3d.com", "www.cults3d.com"],
-    path: /^\/(?:[a-z]{2}\/)?3d-model\/[^/]+\/([^/]+)\/?$/i,
+    path: CULTS_MODEL_PATH,
   },
   {
     code: "thangs",
@@ -73,4 +75,16 @@ export function sourcePublication(
   } catch {
     return null;
   }
+}
+
+/** The requested file can change without leaving the publication. Ignore unrelated fragments. */
+export function sourceFileId(pageUrl: string): string | null {
+  const page = new URL(pageUrl);
+  return (
+    page.searchParams.get("profileId") ??
+    page.searchParams.get("printFileId") ??
+    page.searchParams.get("fileId") ??
+    page.hash.match(/^#(?:profileId|printFileId|printFile|fileId|file)[-=:](\w+)$/i)?.[1] ??
+    null
+  );
 }

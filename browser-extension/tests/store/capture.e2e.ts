@@ -42,12 +42,13 @@ declare const chrome: {
 };
 
 interface MakerWorldFixture {
+  avif?: boolean;
   sourceId: string;
   challenge?: true;
   selectedSize?: number;
 }
 
-function makerWorldFixture({ sourceId, challenge, selectedSize = 16 }: MakerWorldFixture) {
+function makerWorldFixture({ sourceId, challenge, selectedSize = 16, avif }: MakerWorldFixture) {
   if (location.protocol !== "chrome-extension:" || location.pathname !== "/popup.html") return;
   const title = "Calibration cube";
   const downloadBase = "https://makerworld.bblmw.com/fixture/";
@@ -67,7 +68,7 @@ function makerWorldFixture({ sourceId, challenge, selectedSize = 16 }: MakerWorl
   Object.assign(chrome.scripting, {
     executeScript: async ({ args = [] }: { args?: unknown[] }) => {
       const [input] = args;
-      if (input === "makerworld") return [{ result: [] }];
+      if (input === "makerworld") return [{ result: avif ? [downloadBase + "cover.jpg"] : [] }];
       if (input && typeof input === "object" && "sourceItemId" in input)
         return [
           {
@@ -119,6 +120,16 @@ function makerWorldFixture({ sourceId, challenge, selectedSize = 16 }: MakerWorl
   const fetchReal = window.fetch.bind(window);
   window.fetch = (input, init) => {
     if (typeof input === "string" && input.startsWith(downloadBase)) {
+      if (avif && input.endsWith("/cover.jpg")) {
+        // A 2×2 red AVIF encoded by libaom. CDNs may serve AVIF at a JPEG URL.
+        const bytes = Uint8Array.from(
+          atob(
+            "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAAD5bWV0YQAAAAAAAAAvaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAFBpY3R1cmVIYW5kbGVyAAAAAA5waXRtAAAAAAABAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAASEAAAAbAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAAGppcHJwAAAAS2lwY28AAAAUaXNwZQAAAAAAAAACAAAAAgAAABBwaXhpAAAAAAMICAgAAAAMYXYxQ4EADAAAAAATY29scm5jbHgAAgACAAIAAAAAF2lwbWEAAAAAAAAAAQABBAECgwQAAAAjbWRhdAoFGAA2wCAyEhgAAABQAABAA1Lt5xf080WmIA==",
+          ),
+          (c) => c.charCodeAt(0),
+        );
+        return Promise.resolve(new Response(bytes, { headers: { "Content-Type": "image/avif" } }));
+      }
       const storageKey = `${sourceId}:${new URL(input).pathname}`;
       const count = Number(sessionStorage.getItem(storageKey)) + 1;
       sessionStorage.setItem(storageKey, String(count));
@@ -239,11 +250,18 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
   async function reviewPackages(fileNames: string[]) {
     await openCapture();
     await browser.$("#capture").click();
+    await browser.$("#candidate-list input").waitForExist();
+    // Files have their own page: open it unless the review already did.
+    const onFilesPage = () =>
+      browser.execute(() => document.querySelector("#candidate-panel")?.checkVisibility() === true);
+    if (!(await onFilesPage())) await browser.$("#change-files").click();
+    await browser.waitUntil(onFilesPage);
     for (const filename of ["café—第一.3mf", "selected.3mf"]) {
       const option = browser.$(`#candidate-list label:has([title="${filename}"]) input`);
       await option.waitForExist();
       if ((await option.isSelected()) !== fileNames.includes(filename)) await option.click();
     }
+    await browser.$("#page-done").click();
   }
 
   async function savedFor(sourceId: string) {
@@ -396,11 +414,64 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
     });
   });
 
-  it("persists only the selected MakerWorld package in Pending Imports", async () => {
-    await withFixture(makerWorldFixture, { sourceId: "1234" }, async () => {
+  it("uses a downloaded model directly from the review", async () => {
+    await withFixture(makerWorldFixture, { sourceId: "1239", challenge: true }, async () => {
       await reviewPackages(["selected.3mf"]);
+      // Supply the native picker's result at its click boundary. The installed
+      // extension owns the review transition, transfer and server receipt.
+      const size = await browser.execute(() => {
+        const input = document.querySelector<HTMLInputElement>("#manual-file");
+        if (!input) throw new Error("Missing file picker");
+        const file = new File(["solid cube\nendsolid cube\n"], "downloaded.stl");
+        input.addEventListener(
+          "click",
+          (event) => {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            const selection = new DataTransfer();
+            selection.items.add(file);
+            input.files = selection.files;
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+          },
+          { capture: true, once: true },
+        );
+        return file.size;
+      });
+      await browser.$("#attach-download").click();
+      assert.equal(await browser.$("#manual-file-name").getText(), "downloaded.stl");
+      assert.deepEqual(await savedFor("1239"), []);
+      await browser.$("#capture").click();
+      const saved = await persistedReview();
+      assert.equal(saved.manifest.source.source_item_id, "1239");
+      try {
+        assert.deepEqual(
+          saved.manifest.files.map(({ name, size }) => ({ name, size })),
+          [{ name: "downloaded.stl", size }],
+        );
+      } finally {
+        // The published servers share a four-capture staging limit per user.
+        const dismissed = await fetch(`${vault}/api/v1/inbox/${saved.id}`, {
+          method: "DELETE",
+          headers,
+        });
+        assert.equal(dismissed.status, 204, await dismissed.text());
+      }
+    });
+  });
+
+  it("persists a filtered package with its selected gallery", async () => {
+    const avif = release === "0.17.1";
+    await withFixture(makerWorldFixture, { sourceId: "1234", avif }, async () => {
+      await openCapture();
+      await browser.$("#capture").click();
+      await browser.$("#candidate-list input").waitForExist();
+      await browser.$("#file-search").setValue("SELECTED");
+      await browser.$("#files-toggle").click();
+      await browser.$("#page-done").click();
+      const start = proxy.uploads.length;
       await browser.$("#capture").click();
       await assertReview("1234", ["selected.3mf"]);
+      if (avif) assert.equal(proxy.uploads.length - start, 2);
     });
   });
 

@@ -305,16 +305,28 @@ export interface BrowserCaptureMessage {
   kind: "browser_source";
   state: "ready" | "manual_file_required";
   message?: string;
-  manual_file?: { mapping: "user_selected_file"; source_item_id: string | null };
+  manual_file?: {
+    mapping: "user_selected_file";
+    source_item_id: string | null;
+    /** A verified listing can offer its photos even when the file is local. */
+    gallery?: "opt_in";
+  };
   source: CaptureSourceDraft;
   candidates: Array<{
     id: string;
     filename: string;
-    fileType: "stl" | "gcode" | "sla" | "other";
+    /** "pack" is a ZIP the provider builds from several of its files. */
+    fileType: "stl" | "gcode" | "sla" | "other" | "pack";
     mediaType?: string;
     sizeBytes?: number;
+    /** The provider's figure for display; the transfer is not held to it. */
+    listedBytes?: number;
     profile?: CaptureProfile;
   }>;
+}
+
+export function manualFileInstruction(provider?: keyof typeof PROVIDER_CODES) {
+  return `Download the model on ${provider ?? "the source site"}, then use Choose file to attach it here.`;
 }
 
 export function buildBrowserCaptureMessage({
@@ -408,10 +420,7 @@ export function buildBrowserCaptureMessage({
     state: manualFileRequired ? "manual_file_required" : "ready",
     ...(manualFileRequired
       ? {
-          message:
-            provider === "Printables"
-              ? "Choose a downloaded Printables file to attach it in Pending Imports."
-              : `Choose a downloaded ${provider} file to attach it to this metadata draft.`,
+          message: manualFileInstruction(provider),
           manual_file: {
             mapping: "user_selected_file",
             source_item_id: sourceItemId(provider, canonical),

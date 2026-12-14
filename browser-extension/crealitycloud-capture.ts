@@ -55,25 +55,30 @@ export async function requestCrealityCloudInMainWorld(args: {
         ? values[index]
         : undefined;
     };
-    const models = values
-      .map(record)
-      .filter(
-        (r): r is Record<string, unknown> =>
-          r !== null && value(r, "urlAlias") === args.publicationId && text(value(r, "groupName")),
-      );
+    const records = values.map(record);
+    const models = records.filter(
+      (r): r is Record<string, unknown> =>
+        r !== null && value(r, "urlAlias") === args.publicationId && text(value(r, "groupName")),
+    );
     if (models.length !== 1) return invalid;
-    const model = models[0],
-      groupId = value(model, "id"),
-      title = value(model, "groupName"),
-      list = value(model, "model3mfList");
-    if (
-      !text(groupId, 128) ||
-      !text(title) ||
-      !Array.isArray(list) ||
-      list.length === 0 ||
-      list.length > 256
-    )
-      return invalid;
+    const model = models[0];
+    const groupId = value(model, "id");
+    const title = value(model, "groupName");
+    if (!text(groupId, 128) || !text(title)) return invalid;
+
+    // model3mfList can be just the two featured settings. Prefer the print
+    // settings list keyed by this group, then check every entry against it.
+    const settingsKey = `3mf-list_${groupId}`;
+    // Nuxt also records a null error value under the same key.
+    const settings = records
+      .filter((entry) => entry && Object.hasOwn(entry, settingsKey))
+      .map((entry) => value(entry, settingsKey))
+      .filter((result) => result !== null);
+    if (settings.length > 1) return invalid;
+    const list = settings.length
+      ? value(record(settings[0]), "list")
+      : value(model, "model3mfList");
+    if (!Array.isArray(list) || list.length === 0 || list.length > 256) return invalid;
     const creator = record(value(model, "userInfo"));
     const profiles: Array<{ id: string; filename: string; size: number; profile: CaptureProfile }> =
       [];
@@ -90,12 +95,15 @@ export async function requestCrealityCloudInMainWorld(args: {
       const id = value(item, "id"),
         name = value(item, "name"),
         size = value(item, "size");
+      if (!text(name, 240)) return invalid;
+      // Some designers reuse the publication title as a package label.
+      // Treat only its spaced title separators as punctuation, never a path.
+      const filename = name === title ? name.replaceAll(" / ", " - ") : name;
       if (
         typeof id !== "string" ||
         !/^[a-f0-9]{24}$/.test(id) ||
-        !text(name, 240) ||
-        /[\\/]/.test(name) ||
-        name.startsWith(".") ||
+        /[\\/]/.test(filename) ||
+        filename.startsWith(".") ||
         typeof size !== "number" ||
         !Number.isSafeInteger(size) ||
         size <= 0 ||
@@ -137,7 +145,12 @@ export async function requestCrealityCloudInMainWorld(args: {
         )
           profile[field] = n;
       }
-      profiles.push({ id, filename: /\.3mf$/i.test(name) ? name : `${name}.3mf`, size, profile });
+      profiles.push({
+        id,
+        filename: /\.3mf$/i.test(filename) ? filename : `${filename}.3mf`,
+        size,
+        profile,
+      });
     }
     if (new Set(profiles.map((p) => p.id)).size !== profiles.length) return invalid;
     if (args.operation === "metadata") {

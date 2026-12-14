@@ -729,3 +729,76 @@ describe("transfer stall limit", () => {
     await expect(settle(pending)).resolves.toMatchObject({ id: 5 });
   }, 20_000);
 });
+
+describe("a capture whose upload reply is lost", () => {
+  /** One file whose upload fails as `reply` describes; reports what was released. */
+  async function interrupted(reply: () => Response) {
+    const requests: string[] = [];
+    const saved: Record<string, unknown> = {};
+    const capture = captureSequentialFiles({
+      vault: "https://vault.test",
+      authorization: "device-a",
+      source,
+      retryDelaysMs: [],
+      candidates: [{ id: "a", filename: "a.stl", fileType: "stl" as const }],
+      storage: {
+        get: async () => ({ ...saved }),
+        set: async (values) => {
+          Object.assign(saved, values);
+        },
+        remove: async (keys) => {
+          for (const key of [keys].flat()) delete saved[key];
+        },
+      },
+      progress: () => {},
+      download: async (candidate) => ({
+        id: candidate.id,
+        filename: candidate.filename,
+        mediaType: "model/stl",
+        file: new Blob([candidate.id]),
+      }),
+      fetchImpl: async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        requests.push(`${init?.method ?? "GET"} ${path}`);
+        if (path.endsWith("capture-capabilities"))
+          return Response.json({ resumable_slots: true, owner_user_id: 7 });
+        if (path.endsWith("capture-sessions"))
+          return Response.json({
+            item: { id: 5, state: "captured" },
+            recoverable: true,
+            slots: [],
+          });
+        if (path.endsWith("capture-files")) {
+          const declared = JSON.parse(String(init?.body));
+          return Response.json({ ...declared, source_file_id: declared.id });
+        }
+        if (path.includes("capture-upload-slots/")) return reply();
+        if (init?.method === "DELETE") return new Response(null, { status: 204 });
+        throw new Error(`Unexpected request ${path}`);
+      },
+    });
+    await expect(capture).rejects.toThrow();
+    return {
+      released: requests.some((request) => request.startsWith("DELETE")),
+      recoverable: Object.keys(saved).length > 0,
+    };
+  }
+
+  it.each([
+    {
+      name: "no reply at all",
+      reply: (): Response => {
+        throw new TypeError("Failed to fetch");
+      },
+    },
+    { name: "a proxy timeout", reply: () => new Response(null, { status: 504 }) },
+  ])("keeps the capture for recovery after $name", async ({ reply }) => {
+    expect(await interrupted(reply)).toEqual({ released: false, recoverable: true });
+  });
+
+  it("releases a capture whose upload the server refused", async () => {
+    const outcome = await interrupted(() => new Response(null, { status: 422 }));
+
+    expect(outcome).toEqual({ released: true, recoverable: false });
+  });
+});

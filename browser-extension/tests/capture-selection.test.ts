@@ -37,6 +37,33 @@ function draft(
 }
 
 describe("default import selection", () => {
+  it("refuses an unavailable sole alternative", () => {
+    expect(
+      defaultCaptureSelection(
+        draft("makerworld", [packageFile]),
+        "https://makerworld.com/en/models/52226#profileId-404",
+      ),
+    ).toMatchObject({ kind: "ambiguous" });
+  });
+
+  it("prefers an individual file over a ZIP with a matching number", () => {
+    const zip: Candidate = { id: "pack:391", filename: "Model files.zip", fileType: "pack" };
+    expect(
+      defaultCaptureSelection(
+        draft("printables", [zip, print]),
+        "https://www.printables.com/model/123#file-391",
+      ),
+    ).toEqual({ kind: "selected", files: [print] });
+  });
+
+  it("asks which MakerOnline profile to use", () => {
+    expect(
+      defaultCaptureSelection(
+        draft("makeronline", [packageFile, otherPackage]),
+        "https://www.makeronline.com/en/model/Chess/861257.html",
+      ),
+    ).toMatchObject({ kind: "ambiguous" });
+  });
   it("selects a single MakerWorld package", () => {
     expect(
       defaultCaptureSelection(
@@ -44,6 +71,43 @@ describe("default import selection", () => {
         "https://makerworld.com/en/models/52226",
       ),
     ).toEqual({ kind: "selected", files: [packageFile] });
+  });
+
+  const manyFiles = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ ...model, id: String(i) }));
+  const archive: Candidate = { id: "pack:1", filename: "Model files.zip", fileType: "pack" };
+  it("starts oversized archives with an explicit choice", () => {
+    const selection = defaultCaptureSelection(
+      draft("printables", [archive, ...manyFiles(501)]),
+      "https://www.printables.com/model/123",
+    );
+    expect(selection).toMatchObject({ kind: "ambiguous", message: expect.stringMatching(/500/) });
+  });
+  it("does not select too many files when Printables omits its ZIP", () => {
+    expect(
+      defaultCaptureSelection(
+        draft("printables", manyFiles(65)),
+        "https://www.printables.com/model/123",
+      ),
+    ).toMatchObject({ kind: "ambiguous", message: expect.stringMatching(/64/) });
+  });
+  it("offers a ZIP up to the default archive limit", () => {
+    expect(
+      defaultCaptureSelection(
+        draft("printables", [archive, ...manyFiles(500)]),
+        "https://www.printables.com/model/123",
+      ),
+    ).toEqual({ kind: "selected", files: [archive] });
+  });
+  it("selects the ZIP of model files over the files it contains", () => {
+    const zip: Candidate = { id: "pack:801", filename: "Model files.zip", fileType: "pack" };
+    const others: Candidate = { id: "pack:802", filename: "Other files.zip", fileType: "pack" };
+    expect(
+      defaultCaptureSelection(
+        draft("printables", [others, zip, model, secondModel]),
+        "https://www.printables.com/model/123",
+      ),
+    ).toEqual({ kind: "selected", files: [zip] });
   });
 
   it.each([

@@ -9,37 +9,39 @@
     BlinkMacSystemFont,
     "Segoe UI",
     sans-serif;
-  --background: #f8fafc;
-  --foreground: #1e293b;
-  --card: #ffffff;
-  --muted: #f1f5f9;
-  --muted-foreground: #5b6b82;
-  --accent: #eff6ff;
-  --accent-foreground: #1e40af;
+  --background: light-dark(#f8fafc, #0b1017);
+  --foreground: light-dark(#1e293b, #e3eaf3);
+  --card: light-dark(#ffffff, #131b26);
+  --muted: light-dark(#f1f5f9, #1d2a3a);
+  --muted-foreground: light-dark(#5b6b82, #a5b5c9);
+  --accent: light-dark(#eff6ff, #172554);
+  --accent-foreground: light-dark(#1e40af, #bfdbfe);
   --primary: #2563eb;
   --primary-hover: #1d4ed8;
   --primary-foreground: #ffffff;
-  --primary-soft: rgb(37 99 235 / 0.4);
-  --border: #d8e1eb;
-  --input: #8190a3;
-  --ring: #2563eb;
-  --success: #15803d;
-  --success-soft: #f0fdf4;
-  --error: #b91c1c;
-  --error-soft: #fef2f2;
-  --radius: 6px;
-  --radius-lg: 8px;
+  --primary-soft: light-dark(rgb(37 99 235 / 0.4), rgb(96 165 250 / 0.4));
+  --border: light-dark(#d8e1eb, #2a3b50);
+  --input: light-dark(#8190a3, #697b92);
+  --ring: light-dark(#2563eb, #60a5fa);
+  --success: light-dark(#15803d, #4ade80);
+  --success-soft: light-dark(#f0fdf4, #10261a);
+  --error: light-dark(#b91c1c, #fca5a5);
+  --error-soft: light-dark(#fef2f2, #321517);
+  --radius: 10px;
+  --radius-lg: 12px;
   --radius-pill: 999px;
   --space-4: 4px;
   --space-8: 8px;
   --space-12: 12px;
   --space-16: 16px;
   --launcher-size: 48px;
-  --launcher-background: #f3f7ff;
-  --launcher-hover: #e8f0ff;
-  --launcher-border: #b7cdf6;
-  --launcher-shadow: 0 5px 16px rgb(35 70 139 / 0.24);
+  --launcher-background: light-dark(#f3f7ff, #172337);
+  --launcher-hover: light-dark(#e8f0ff, #20314a);
+  --launcher-border: light-dark(#b7cdf6, #42618a);
+  --launcher-shadow: 0 5px 16px light-dark(rgb(35 70 139 / 0.24), rgb(8 22 50 / 0.55));
+  --launcher-shadow-hover: 0 10px 26px light-dark(rgb(35 70 139 / 0.34), rgb(8 22 50 / 0.75));
   --popup-width: 360px;
+  --popup-height: 560px;
   --popup-heading: 17px;
   --popup-brand: 14px;
   --popup-text: 13px;
@@ -60,27 +62,13 @@
   --opacity-content-enter: 0.55;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root,
-  :host {
-    --launcher-background: #172337;
-    --launcher-hover: #20314a;
-    --launcher-border: #42618a;
-    --launcher-shadow: 0 5px 16px rgb(8 22 50 / 0.55);
-    --background: #0b1017;
-    --foreground: #e3eaf3;
-    --card: #131b26;
-    --muted: #1d2a3a;
-    --muted-foreground: #a5b5c9;
-    --accent: #172554;
-    --accent-foreground: #bfdbfe;
-    --primary-soft: rgb(96 165 250 / 0.4);
-    --border: #2a3b50;
-    --input: #697b92;
-    --ring: #60a5fa;
-    --success: #4ade80;
-    --success-soft: #10261a;
-    --error: #fca5a5;
-    --error-soft: #321517;
-  }
+/* Both schemes live in the tokens above; a chosen theme only pins which one. */
+:root[data-theme="light"],
+:host([data-theme="light"]) {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"],
+:host([data-theme="dark"]) {
+  color-scheme: dark;
 }

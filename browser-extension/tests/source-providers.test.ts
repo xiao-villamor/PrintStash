@@ -4,6 +4,29 @@ import { sourcePublication, SOURCE_PROVIDERS } from "../source-providers.ts";
 
 describe("sourcePublication", () => {
   it.each([
+    "es/modelo-3d/casa",
+    "pt/modelo-3d/casa",
+    "it/modello-3d/casa",
+    "fr/modèle-3d/maison",
+    "de/modell-3d/haus",
+    "ja/3d-moderu/ho-mu",
+    "zh/3d-m%C3%B3x%C3%ADng/sh%C7%92uy%C3%A8",
+    "ru/3d-model/dom",
+    "tr/3d-model/ev",
+  ])("recognizes the Cults model under %s", (path) => {
+    expect(sourcePublication(`https://cults3d.com/${path}/cable-clip-peters1`)).toEqual({
+      label: "Cults",
+      code: "cults",
+      itemId: "cable-clip-peters1",
+    });
+  });
+  it.each(["en/modelo-3d", "es/usuarios", "pt/modello-3d", "fr/modèle-3d/maison"])(
+    "ignores unrelated Cults paths under %s",
+    (path) => {
+      expect(sourcePublication(`https://cults3d.com/${path}/casa/cube`)).toBeNull();
+    },
+  );
+  it.each([
     {
       label: "MakerWorld",
       url: "https://makerworld.com/es/models/1087625-shoe-rack",

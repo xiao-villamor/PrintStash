@@ -9,6 +9,8 @@ import { MARKETPLACE_ORIGINS } from "../source-providers.ts";
 const popupHtml = await readFile("entrypoints/popup/index.html", "utf8");
 const extensionVersion = JSON.parse(await readFile("package.json", "utf8")).version;
 
+const pairedVault = "https://prints.example.com";
+
 function response(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -43,6 +45,11 @@ async function settle() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+function changeVisibility(hidden: boolean) {
+  vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
 /**
  * A Printables tab: it answers the visible-page read, and runs the link
  * mutation in its own world, through the stubbed fetch, as Chrome would.
@@ -74,6 +81,13 @@ describe("popup browser adapters", () => {
   beforeEach(() => {
     vi.resetModules();
     UploadRequest.instances = [];
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = vi.fn(() => "blob:test-cover");
+        static revokeObjectURL = vi.fn();
+      },
+    );
     vi.stubGlobal("XMLHttpRequest", UploadRequest);
     fakeBrowser.reset();
     document.documentElement.innerHTML = popupHtml;
@@ -111,17 +125,287 @@ describe("popup browser adapters", () => {
     await import("../popup.ts");
     await settle();
     const collection = requiredElement("#capture-collection", HTMLInputElement);
+    const list = element("#collection-options");
+    list.scrollIntoView = vi.fn();
     collection.value = "Parts";
     collection.dispatchEvent(new Event("input"));
     await vi.waitFor(() => expect(element("#collection-options").children).toHaveLength(2));
     expect(requests).toContain("https://vault.test/api/v1/inbox/capture-destinations?q=Parts");
-    const list = element("#collection-options");
+    expect(list.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
     expect([...list.children].map((option) => option.textContent)).toEqual([
       "Choose in Pending Imports",
       "Parts / <img src=x>",
     ]);
     expect(list.querySelector("img")).toBeNull();
     expect(JSON.stringify(await fakeBrowser.storage.local.get(null))).not.toContain("Parts");
+  });
+
+  it.each([
+    ["no matches", 200, "No matching collections."],
+    ["server error", 503, "Collection suggestions are unavailable."],
+  ] as const)("reveals collection feedback for %s", async (_, status, message) => {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
+      String(input).endsWith("/health") ? readyVault() : response([], status),
+    );
+    await import("../popup.ts");
+    await settle();
+    const feedback = element("#collection-feedback");
+    feedback.scrollIntoView = vi.fn();
+    const collection = requiredElement("#capture-collection", HTMLInputElement);
+    collection.value = "Unknown";
+    collection.dispatchEvent(new Event("input"));
+    await vi.waitFor(() => expect(feedback.hidden).toBe(false));
+    expect(feedback.textContent).toContain(message);
+    expect(feedback.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  async function reviewLargeModel(fileTotal = 65) {
+    await fakeBrowser.storage.local.set({ vault: pairedVault, deviceCredential: "device-secret" });
+    const metadata = {
+      data: {
+        print: {
+          id: "3161",
+          name: "Miniature people",
+          user: { publicUsername: "Scale Studio" },
+          stls: Array.from({ length: fileTotal }, (_, index) => ({
+            id: String(index + 1),
+            name: `${index}.stl`,
+            fileSize: 4,
+          })),
+          downloadPacks: [{ id: "801", fileType: "MODEL_FILES", fileSize: 94_029_306 }],
+        },
+      },
+    };
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "https://api.printables.com/graphql/") return response(metadata);
+      if (url.endsWith("/health")) return response({ status: "ok", name: "PrintStash" });
+      return response({}, 404);
+    });
+    fakeBrowser.scripting.executeScript = printablesTab();
+    await import("../popup.ts");
+    await settle();
+
+    button("#capture").click();
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll("#candidate-list input")).toHaveLength(
+        Math.min(100, fileTotal + 1),
+      ),
+    );
+  }
+
+  function searchFiles(query: string) {
+    const field = requiredElement("#file-search", HTMLInputElement);
+    field.value = query;
+    field.dispatchEvent(new Event("input"));
+    return field;
+  }
+
+  it("bounds a long review to one page of controls", async () => {
+    await reviewLargeModel(4588);
+    expect(element("#files-range").textContent).toBe("1–100 of 4589");
+    expect(button("#files-previous").disabled).toBe(true);
+    expect(button("#files-next").disabled).toBe(false);
+    expect(element("#file-count").textContent).toBe("0 of 4589");
+    expect(element("#selection-message").textContent).toContain("500");
+  });
+
+  it("keeps checked files when paging", async () => {
+    await reviewLargeModel(203);
+    button("#files-next").click();
+    requiredElement("#candidate-list input", HTMLInputElement).click();
+    button("#files-next").click();
+    expect(button("#files-next").disabled).toBe(true);
+    expect(element("#files-range").textContent).toBe("201–204 of 204");
+    button("#files-previous").click();
+    expect(requiredElement("#candidate-list input", HTMLInputElement).checked).toBe(true);
+    expect(element("#file-count").textContent).toBe("2 of 204");
+  });
+
+  it("finds an off-page file without including the ZIP", async () => {
+    await reviewLargeModel(4588);
+    button("#files-next").click();
+    searchFiles("4587.stl");
+    expect(element("#file-paging").hidden).toBe(true);
+    button("#files-toggle").click();
+    expect(element("#candidate-list label:has(:checked)").textContent).toContain("4587.stl");
+    expect(element("#file-count").textContent).toBe("1 of 4589");
+    expect(element("#selection-message").hidden).toBe(true);
+    searchFiles("");
+    expect(element("#files-range").textContent).toBe("1–100 of 4589");
+    expect(requiredElement("#candidate-list input", HTMLInputElement).checked).toBe(false);
+  });
+
+  it("applies bulk actions across every matching page", async () => {
+    await reviewLargeModel(1286);
+    searchFiles(".stl");
+    button("#files-toggle").click();
+    expect(element("#file-count").textContent).toBe("1286 of 1287");
+    expect(button("#capture").disabled).toBe(true);
+    button("#files-next").click();
+    expect(requiredElement("#candidate-list input", HTMLInputElement).checked).toBe(true);
+    button("#files-toggle").click();
+    expect(element("#file-count").textContent).toBe("0 of 1287");
+  });
+
+  it("explains a large ZIP when explicitly selected", async () => {
+    await reviewLargeModel(1286);
+    requiredElement("#candidate-list input", HTMLInputElement).click();
+    button("#page-done").click();
+    expect(element("#selection-message").hidden).toBe(false);
+    expect(element("#selection-message").textContent).toContain("500");
+    expect(element("#file-count").textContent).toBe("1 of 1287");
+  });
+
+  it("identifies the designer in review", async () => {
+    await reviewLargeModel();
+    button("#page-done").click();
+    expect(element("#source").textContent).toBe("Scale Studio · Printables");
+  });
+
+  it("filters filenames without changing the selection", async () => {
+    await reviewLargeModel();
+    searchFiles("  63.STL ");
+    expect(element("#candidate-list label:not([hidden])").textContent).toContain("63.stl");
+    expect(document.querySelectorAll("#candidate-list label:not([hidden])")).toHaveLength(1);
+    expect(element("#file-count").textContent).toBe("1 of 66");
+  });
+
+  it("shows matches from the first row after scrolling", async () => {
+    await reviewLargeModel();
+    const viewport = element("#capture-content");
+    viewport.scrollTop = 320;
+    searchFiles("stl");
+    expect(viewport.scrollTop).toBe(0);
+  });
+
+  it("limits bulk changes to matches", async () => {
+    await reviewLargeModel();
+    searchFiles("63.stl");
+    expect(button("#files-toggle").textContent).toBe("Select matches");
+    button("#files-toggle").click();
+    expect(element("#file-count").textContent).toBe("2 of 66");
+    button("#files-toggle").click();
+    searchFiles("");
+    expect(element("#candidate-list label:has(:checked)").textContent).toContain("Model files.zip");
+    expect(element("#file-count").textContent).toBe("1 of 66");
+  });
+
+  it("reports selections outside the search", async () => {
+    await reviewLargeModel();
+    searchFiles("63.stl");
+    expect(element("#hidden-count").textContent).toBe("1 selected outside this search");
+    button("#show-all-files").click();
+    expect(element("#hidden-selection").hidden).toBe(true);
+    expect(document.querySelectorAll("#candidate-list label:not([hidden])")).toHaveLength(66);
+    expect(document.activeElement).toBe(element("#file-search"));
+  });
+
+  it("explains no matches", async () => {
+    await reviewLargeModel();
+    searchFiles("unknown.obj");
+    expect(element("#no-matches").hidden).toBe(false);
+    expect(button("#files-toggle").disabled).toBe(true);
+    expect(button("#capture").disabled).toBe(false);
+  });
+
+  it("clears file search on Escape", async () => {
+    await reviewLargeModel();
+    const field = searchFiles("63.stl");
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(field.value).toBe("");
+    expect(document.querySelectorAll("#candidate-list label:not([hidden])")).toHaveLength(66);
+    expect(element("#candidate-panel").hidden).toBe(false);
+  });
+
+  it("clears the limit warning after deselecting all", async () => {
+    await reviewLargeModel();
+    button("#files-toggle").click();
+    button("#files-toggle").click();
+    expect(element("#selection-message").hidden).toBe(true);
+  });
+
+  it("bounds the selection on a ZIP-backed publication", async () => {
+    await reviewLargeModel();
+    expect(element("#files-title").textContent).toBe("1 of 66 files");
+    expect(element("#candidate-list").textContent).toContain("Model files.zip89.7 MB");
+    expect(button("#capture").disabled).toBe(false);
+
+    button("#files-toggle").click();
+
+    expect(button("#capture").disabled).toBe(true);
+    expect(element("#selection-message").textContent).toBe("Choose up to 64 files.");
+  });
+
+  /** A server that accepts the connection and then says nothing. */
+  const silentServer = (_input: RequestInfo | URL, init: RequestInit = {}) =>
+    new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    });
+
+  it.each([
+    { label: "never answers", server: silentServer, says: "didn’t answer" },
+    {
+      label: "answers with a proxy error",
+      server: async () => new Response("<h1>502 Bad Gateway</h1>", { status: 502 }),
+      says: "error 502",
+    },
+    {
+      label: "refuses the connection",
+      server: async () => {
+        throw new TypeError("Failed to fetch");
+      },
+      says: "Couldn't reach",
+    },
+  ])("stops checking when the saved server $label", async ({ server, says }) => {
+    vi.stubGlobal("__PRINTSTASH_CAPTURE_TIMEOUT_MS__", 20);
+    await fakeBrowser.storage.local.set({ vault: pairedVault, deviceCredential: "device-secret" });
+    vi.stubGlobal("fetch", server);
+
+    await import("../popup.ts");
+
+    await vi.waitFor(() => expect(element("#offline").hidden).toBe(false));
+    expect(element("#offline-detail").textContent).toContain("prints.example.com");
+    expect(element("#offline-detail").textContent).toContain(says);
+    expect(element("#capture-loading").hidden).toBe(true);
+    expect(element("#capture-setup").hidden).toBe(true);
+    expect(element("#connection-title").textContent).toBe("Connection problem");
+    button("#tab-history").click();
+    await settle();
+    expect(element("#history-message").textContent).toContain("once PrintStash answers");
+  });
+
+  it("connects when the user tries again and the server is back", async () => {
+    await fakeBrowser.storage.local.set({ vault: pairedVault, deviceCredential: "device-secret" });
+    let down = true;
+    vi.stubGlobal("fetch", async () => {
+      if (down) throw new TypeError("Failed to fetch");
+      return response({ status: "ok", name: "PrintStash" });
+    });
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(element("#offline").hidden).toBe(false));
+
+    down = false;
+    button("#retry-connection").click();
+
+    await vi.waitFor(() => expect(element("#connection-title").textContent).toBe("Connected"));
+    expect(element("#offline").hidden).toBe(true);
+  });
+
+  it("offers the saved connection form when the server moved", async () => {
+    await fakeBrowser.storage.local.set({ vault: pairedVault, deviceCredential: "device-secret" });
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(element("#offline").hidden).toBe(false));
+
+    button("#offline-change").click();
+
+    expect(element("#offline").hidden).toBe(true);
+    expect(element("#capture-setup").hidden).toBe(false);
+    expect(requiredElement("#vault", HTMLInputElement).value).toBe(pairedVault);
   });
 
   it("ignores suggestions returned after disconnecting", async () => {
@@ -188,6 +472,18 @@ describe("popup browser adapters", () => {
     await vi.waitFor(() => expect(writes).toEqual([expect.objectContaining({ collection_id: 7 })]));
   });
 
+  it("keeps settings available when the source tab closes before startup", async () => {
+    fakeBrowser.tabs.query = vi.fn().mockResolvedValue([]);
+    await fakeBrowser.storage.local.set(pairedDevice);
+    vi.stubGlobal("fetch", async () => readyVault());
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(element("#unsupported-page").hidden).toBe(false));
+    expect(button("#capture").hidden).toBe(true);
+    expect(fakeBrowser.scripting.executeScript).not.toHaveBeenCalled();
+    button("#tab-settings").click();
+    expect(element("#tab-settings").getAttribute("aria-selected")).toBe("true");
+  });
+
   it("shows only a compact empty state for an unsupported page", async () => {
     fakeBrowser.tabs.query = vi.fn().mockResolvedValue([{ url: "https://example.com" }]);
     await fakeBrowser.storage.local.set(pairedDevice);
@@ -222,6 +518,37 @@ describe("popup browser adapters", () => {
       origin: "https://www.printables.com/*",
     });
     expect(fakeBrowser.permissions.request).not.toHaveBeenCalled();
+  });
+
+  it("arms only the requested site before the toolbar closes for permission", async () => {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    vi.stubGlobal("fetch", async () => readyVault());
+    const sendMessage = vi.spyOn(fakeBrowser.runtime, "sendMessage").mockResolvedValue(false);
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(button("#source-actions button").hidden).toBe(false));
+    const permission = deferred<boolean>();
+    fakeBrowser.permissions.contains = vi.fn().mockResolvedValue(false);
+    fakeBrowser.permissions.request = vi.fn().mockReturnValue(permission.promise);
+    button("#source-actions button").click();
+    await vi.waitFor(() =>
+      expect(fakeBrowser.permissions.request).toHaveBeenCalledWith({
+        origins: ["https://www.printables.com/*"],
+      }),
+    );
+
+    // The popup can disappear here before a sleeping worker reads any message.
+    const pending = async () =>
+      Object.keys(await fakeBrowser.storage.session.get(null)).filter((key) =>
+        key.startsWith("panel-permission:"),
+      );
+    expect(await pending()).toEqual(["panel-permission:printstash-www.printables.com"]);
+    expect(sendMessage).not.toHaveBeenCalled();
+
+    // When the popup survives a refusal, a later download grant must not enable the panel.
+    permission.resolve(false);
+    await vi.waitFor(async () => expect(await pending()).toEqual([]));
+    expect(button("#source-actions button").hidden).toBe(false);
+    expect(sendMessage).not.toHaveBeenCalled();
   });
 
   it("defaults the browser name from Chrome and the platform", async () => {
@@ -319,8 +646,8 @@ describe("popup browser adapters", () => {
     button("#tab-history").click();
     await vi.waitFor(() => expect(element("#history-list").hidden).toBe(false));
 
-    expect(element("#history-list").textContent).toContain("#47Pending");
-    button('#history-list button[aria-label="Open capture #47"]').click();
+    expect(element("#history-list").textContent).toContain("#47Needs review");
+    button("#history-list button").click();
     expect(fakeBrowser.tabs.create).toHaveBeenCalledWith({
       url: "https://prints.example.com/inbox/47",
     });
@@ -337,9 +664,181 @@ describe("popup browser adapters", () => {
     button("#tab-history").click();
 
     await vi.waitFor(() =>
-      expect(element("#history-message").textContent).toBe("No previous captures of this page."),
+      expect(element("#history-message").textContent).toBe(
+        "Nothing captured yet. Captures you send from this browser appear here.",
+      ),
     );
     expect(element("#history-list").hidden).toBe(true);
+  });
+
+  describe("recent captures from this browser", () => {
+    const recent = [{ vault: pairedVault, itemId: 47, title: "Calibration cube" }];
+
+    /** Open History on a page that is no model, with one capture remembered. */
+    async function openHistory(status: () => Response) {
+      await fakeBrowser.storage.local.set({
+        vault: pairedVault,
+        deviceCredential: "test-device",
+        recentCaptures: recent,
+      });
+      fakeBrowser.tabs.query = vi
+        .fn()
+        .mockResolvedValue([{ id: 42, title: "Pull requests", url: "https://github.com/pulls" }]);
+      vi.stubGlobal("fetch", async (url: string) => {
+        if (url.endsWith("/health")) return readyVault();
+        if (url.endsWith("/inbox/47/capture-status")) return status();
+        return response({});
+      });
+      await import("../popup.ts");
+      await vi.waitFor(() => expect(element("#connection-title").textContent).toBe("Connected"));
+      button("#tab-history").click();
+    }
+
+    it("lists them on any page", async () => {
+      await openHistory(() => response({ state: "completed", completion: "complete" }));
+
+      await vi.waitFor(() =>
+        expect(element("#history-list").textContent).toContain("Calibration cubeImported"),
+      );
+    });
+
+    it("refreshes visible History after a review in PrintStash", async () => {
+      let completed = false;
+      await openHistory(() =>
+        response(
+          completed
+            ? { state: "completed", completion: "complete", resulting_model_id: 37 }
+            : { state: "review", completion: null },
+        ),
+      );
+      await vi.waitFor(() =>
+        expect(element("#history-list").textContent).toContain("Needs review"),
+      );
+      changeVisibility(true);
+      completed = true;
+      changeVisibility(false);
+      await vi.waitFor(() => expect(element("#history-list").textContent).toContain("Imported"));
+      button("#history-list button").click();
+      expect(fakeBrowser.tabs.create).toHaveBeenCalledWith({ url: pairedVault + "/models/37" });
+    });
+
+    it("opens the whole partial import from recent history", async () => {
+      await openHistory(() =>
+        response({ state: "completed", completion: "partial", resulting_model_id: 37 }),
+      );
+      await vi.waitFor(() => expect(element("#history-list").hidden).toBe(false));
+      button("#history-list button").click();
+      expect(fakeBrowser.tabs.create).toHaveBeenCalledWith({ url: pairedVault + "/inbox/47" });
+    });
+
+    it("follows one that PrintStash is still importing", async () => {
+      vi.stubGlobal("__PRINTSTASH_CAPTURE_TIMEOUT_MS__", 25);
+      let reads = 0;
+      await openHistory(() =>
+        response(
+          reads++ === 0
+            ? { state: "importing", completion: null }
+            : { state: "completed", completion: "complete" },
+        ),
+      );
+
+      await vi.waitFor(() =>
+        expect(element("#history-list").textContent).toContain("Calibration cubeImported"),
+      );
+    });
+
+    it("omits one PrintStash no longer has", async () => {
+      await openHistory(() => response({ detail: "pending_import_not_found" }, 404));
+
+      await vi.waitFor(() =>
+        expect(element("#history-message").textContent).toContain("Nothing captured yet."),
+      );
+      expect(element("#history-list").hidden).toBe(true);
+    });
+
+    it("forgets them on disconnect", async () => {
+      await openHistory(() => response({ state: "completed", completion: "complete" }));
+
+      button("#edit-connection").click();
+      button("#disconnect").click();
+
+      await vi.waitFor(async () =>
+        expect(await fakeBrowser.storage.local.get("recentCaptures")).toEqual({}),
+      );
+    });
+  });
+
+  it("holds the view's shape while the connection is checked", async () => {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    const health = deferred<Response>();
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
+      String(input).endsWith("/health") ? health.promise : response({}),
+    );
+    await import("../popup.ts");
+    await settle();
+    expect(element("#capture-loading").hidden).toBe(false);
+
+    health.resolve(response({ status: "ok", name: "PrintStash" }));
+
+    await vi.waitFor(() => expect(element("#capture-loading").hidden).toBe(true));
+  });
+
+  it("applies the theme chosen in Settings", async () => {
+    await import("../popup.ts");
+    await settle();
+
+    requiredElement('[name="theme"][value="dark"]', HTMLInputElement).click();
+
+    await vi.waitFor(() => expect(document.documentElement.dataset.theme).toBe("dark"));
+  });
+
+  describe("in the page panel", () => {
+    async function openPanel() {
+      history.replaceState(null, "", "/popup.html?panel=1");
+      fakeBrowser.runtime.sendMessage = vi.fn().mockResolvedValue({
+        id: 42,
+        title: "3DBenchy",
+        url: "https://www.printables.com/model/3161-3d-benchy",
+      });
+      await import("../popup.ts");
+      await settle();
+    }
+    afterEach(() => history.replaceState(null, "", "/popup.html"));
+
+    it.each([
+      ["from the toolbar", false],
+      ["again", true],
+    ] as const)("retires the panel when paired %s", async (_, alreadyPaired) => {
+      if (alreadyPaired) await fakeBrowser.storage.local.set(pairedDevice);
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
+        String(input).endsWith("/health") ? readyVault() : response({}),
+      );
+      await openPanel();
+      const post = vi.spyOn(window.parent, "postMessage").mockImplementation(() => {});
+      await fakeBrowser.storage.local.set({ ...pairedDevice, deviceCredential: "new-device" });
+      await vi.waitFor(() =>
+        expect(post).toHaveBeenCalledWith(
+          { type: "printstash-panel-reset" },
+          "https://www.printables.com",
+        ),
+      );
+      expect(button("#capture").hidden).toBe(true);
+    });
+
+    it("offers the same tabs as the toolbar popup", async () => {
+      await openPanel();
+
+      button("#tab-history").click();
+
+      expect(element("#view-history").hidden).toBe(false);
+      expect(element("#view-capture").hidden).toBe(true);
+    });
+
+    it("leaves connection editing to the toolbar popup", async () => {
+      await openPanel();
+
+      expect(button("#settings-edit-connection").hidden).toBe(true);
+    });
   });
 
   it("updates the launcher preview from Settings", async () => {
@@ -439,6 +938,46 @@ describe("popup browser adapters", () => {
     expect(button("#open-inbox").dataset.url).toBe("https://prints.example.com/models/37");
   });
 
+  async function readyDirectImport(review: boolean) {
+    const url = "https://models.example.com/tray.stl";
+    fakeBrowser.tabs.query = vi.fn().mockResolvedValue([{ url }]);
+    await fakeBrowser.storage.local.set({
+      ...pairedDevice,
+      "capture.review-before-importing": review,
+    });
+    const writes: unknown[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/health"))
+        return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+      if (path.endsWith("/capture-capabilities")) return response({ owner_user_id: 9 });
+      if (path.endsWith("/capture-source-status")) return response([]);
+      if (init?.method === "POST") writes.push(JSON.parse(stringBody(init)));
+      return response({ id: 12 });
+    });
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+    return writes;
+  }
+
+  it("follows review mode from another window before sending", async () => {
+    const writes = await readyDirectImport(false);
+    await fakeBrowser.storage.local.set({ "capture.review-before-importing": true });
+    await vi.waitFor(() => expect(button("#capture").textContent).toBe("Send to Pending Imports"));
+    button("#capture").click();
+    await vi.waitFor(() =>
+      expect(writes).toEqual([expect.objectContaining({ on_ready: "review" })]),
+    );
+  });
+
+  it("follows direct import from another window", async () => {
+    await readyDirectImport(true);
+    expect(button("#capture").textContent).toBe("Send to Pending Imports");
+    await fakeBrowser.storage.local.set({ "capture.review-before-importing": false });
+    await vi.waitFor(() => expect(button("#capture").textContent).toBe("Import"));
+    expect(requiredElement("#review-before-importing", HTMLInputElement).checked).toBe(false);
+  });
+
   it("opens an already imported capture before sending another", async () => {
     fakeBrowser.tabs.query = vi
       .fn()
@@ -461,6 +1000,80 @@ describe("popup browser adapters", () => {
     expect(button("#capture").hidden).toBe(true);
     expect(button("#open-inbox").dataset.url).toBe("https://prints.example.com/models/37");
     expect(button("#import-again").hidden).toBe(false);
+  });
+
+  async function openExisting(item: Record<string, unknown>) {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/health"))
+        return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+      if (path.endsWith("/capture-capabilities")) return response({ owner_user_id: 9 });
+      if (path.endsWith("/capture-upload")) return response({ recoverable: false });
+      return response([{ id: 12, completion: null, ...item }]);
+    });
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(button("#open-inbox").hidden).toBe(false));
+  }
+
+  it.each([
+    ["review", "Review in PrintStash"],
+    ["captured", "Review in PrintStash"],
+    ["resolving", "Open in PrintStash"],
+    ["importing", "Open in PrintStash"],
+  ])("opens %s without offering another import", async (state, action) => {
+    await openExisting({ state });
+    expect(button("#open-inbox").textContent).toBe(action);
+    expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/inbox/12");
+    expect(element("#status").dataset.kind).not.toBe("success");
+    expect(button("#import-again").hidden).toBe(true);
+    expect(button("#capture").hidden).toBe(true);
+  });
+
+  it("opens the imported Model on return from Pending Imports", async () => {
+    const item: Record<string, unknown> = { state: "review" };
+    await openExisting(item);
+    button("#open-inbox").click();
+    expect(fakeBrowser.tabs.create).toHaveBeenCalledWith({ url: pairedVault + "/inbox/12" });
+    Object.assign(item, { state: "completed", completion: "complete", resulting_model_id: 37 });
+    changeVisibility(true);
+    await settle();
+    expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/inbox/12");
+    changeVisibility(false);
+    await vi.waitFor(() =>
+      expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/models/37"),
+    );
+    expect(button("#import-again").hidden).toBe(false);
+  });
+
+  it("allows a new review after dismissal in PrintStash", async () => {
+    await openExisting({ state: "review" });
+    vi.stubGlobal("fetch", async () => response([]));
+    changeVisibility(false);
+    await vi.waitFor(() => expect(button("#open-inbox").hidden).toBe(true));
+    expect(button("#capture").hidden).toBe(false);
+    expect(button("#capture").disabled).toBe(false);
+  });
+
+  it("keeps the existing review link while the server is unreachable", async () => {
+    await openExisting({ state: "review" });
+    const unavailable = vi.fn(async () => response({}, 503));
+    vi.stubGlobal("fetch", unavailable);
+    changeVisibility(false);
+    await vi.waitFor(() => expect(unavailable).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/inbox/12");
+    expect(button("#capture").hidden).toBe(true);
+  });
+
+  it("takes partial imports to review from both tabs", async () => {
+    await openExisting({ state: "completed", completion: "partial", resulting_model_id: 37 });
+    expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/inbox/12");
+    expect(element("#status-message").textContent).toContain("Partially imported");
+    button("#tab-history").click();
+    await vi.waitFor(() => expect(element("#history-list").hidden).toBe(false));
+    button("#history-list button").click();
+    expect(fakeBrowser.tabs.create).toHaveBeenCalledWith({ url: pairedVault + "/inbox/12" });
   });
 
   it("offers to resume an interrupted browser upload without creating a duplicate", async () => {
@@ -967,6 +1580,17 @@ describe("popup browser adapters", () => {
   });
 
   const pairedDevice = { vault: "https://prints.example.com", deviceCredential: "test-device" };
+
+  function sourceUpdate(
+    provider = "printables",
+    itemId = "3161",
+    sender = { id: fakeBrowser.runtime.id, url: fakeBrowser.runtime.getURL("/popup.html?tab=42") },
+  ) {
+    return fakeBrowser.runtime.onMessage.trigger(
+      { type: "printstash-source-updated", provider, itemId },
+      sender,
+    );
+  }
   const readyVault = () => response({ status: "ok", name: "PrintStash" });
 
   it("asks to pair again when the server no longer knows this browser", async () => {
@@ -1183,6 +1807,8 @@ describe("popup browser adapters", () => {
       "Choose a JPEG, PNG or WebP cover up to 15 MiB.",
     );
     expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(requiredElement("#page-thumb", HTMLImageElement).hidden).toBe(true);
   });
 
   it.each([
@@ -1416,6 +2042,41 @@ describe("popup browser adapters", () => {
     expect(element("#capture-action-bar #status").getAttribute("aria-live")).toBe("polite");
   });
 
+  it.each(["denied", "request failed", "check failed"])(
+    "keeps the short title on the file access recovery screen (%s)",
+    async (problem) => {
+      await fakeBrowser.storage.local.set(pairedDevice);
+      fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
+        {
+          id: 21,
+          title: "Cable-Clip・Archivo STL Gratis para Impresión 3D・Cults",
+          url: "https://cults3d.com/es/modelo-3d/casa/cable-clip",
+        },
+      ]);
+      fakeBrowser.scripting.executeScript = vi
+        .fn()
+        .mockResolvedValue([{ result: "https://cults3d.com/en/3d-model/home/cable-clip" }]);
+      vi.stubGlobal("fetch", async () => readyVault());
+      await import("../popup.ts");
+      await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+      expect(element("#page").textContent).toBe("Cable-Clip");
+      fakeBrowser.permissions.contains =
+        problem === "check failed"
+          ? vi.fn().mockRejectedValue(new Error("private browser detail"))
+          : vi.fn().mockResolvedValue(false);
+      fakeBrowser.permissions.request =
+        problem === "request failed"
+          ? vi.fn().mockRejectedValue(new Error("private browser detail"))
+          : vi.fn().mockResolvedValue(false);
+      button("#capture").click();
+      await vi.waitFor(() => expect(element("#manual-file-panel").hidden).toBe(false));
+      expect(element("#page").textContent).toBe("Cable-Clip");
+      expect(button("#capture").textContent).toBe("Check for files again");
+      expect(element("#status-message").textContent).toContain("Check for files again");
+      expect(element("#status").textContent).not.toMatch(/cors_failure|private browser detail/i);
+    },
+  );
+
   it("reports a safe code and falls back when Printables permission checking times out", async () => {
     vi.stubGlobal("__PRINTSTASH_CAPTURE_TIMEOUT_MS__", 5);
     await fakeBrowser.storage.local.set({
@@ -1447,6 +2108,7 @@ describe("popup browser adapters", () => {
 
     expect(element("#manual-file-panel").hidden).toBe(false);
     expect(element("#status").textContent).toContain("capture_permission_contains_timeout");
+    expect(element("#status-message").textContent).toContain("Check for files again");
     expect(fetchImpl.mock.calls.some(([url]) => url.includes("api.printables.com"))).toBe(false);
     expect(fakeBrowser.scripting.executeScript).not.toHaveBeenCalled();
   });
@@ -1924,6 +2586,52 @@ describe("popup browser adapters", () => {
     ).toBe(false);
   });
 
+  it("filters by print setting when filenames match", async () => {
+    await fakeBrowser.storage.local.set({ vault: pairedVault, deviceCredential: "device-secret" });
+    fakeBrowser.tabs.query = vi
+      .fn()
+      .mockResolvedValue([
+        { id: 42, title: "Phone stand", url: "https://www.crealitycloud.com/model-detail/stand" },
+      ]);
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
+      String(input).endsWith("/health")
+        ? response({ status: "ok", name: "PrintStash" })
+        : response({}, 404),
+    );
+    const profiles = [
+      ["Fine", "K2"],
+      ["Fast", "Ender-3"],
+    ].map(([name, printer], index) => {
+      const id = String(index + 1).repeat(24);
+      return {
+        id,
+        filename: "Phone stand.3mf",
+        size: 1024,
+        profile: { id, name, printer, origin: "provider" },
+      };
+    });
+    fakeBrowser.scripting.executeScript = vi
+      .fn()
+      .mockResolvedValueOnce([{ result: null }])
+      .mockResolvedValueOnce([{ result: { pageTitle: "Phone stand", jsonLd: [] } }])
+      .mockResolvedValueOnce([
+        { result: { ok: true, kind: "metadata", source: { title: "Phone stand" }, profiles } },
+      ]);
+    await import("../popup.ts");
+    await settle();
+    button("#capture").click();
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll("#candidate-list input")).toHaveLength(2),
+    );
+    searchFiles("fast");
+    const match = element("#candidate-list label:not([hidden])");
+    expect(match.textContent).toContain("Fast");
+    expect(match.textContent).toContain("Ender-3");
+    searchFiles("k2");
+    expect(element("#candidate-list label:not([hidden])").textContent).toContain("Fine");
+    expect(element("#candidate-list").textContent).not.toContain("Fast");
+  });
+
   it("requests MakerOnline download access before starting verification", async () => {
     await fakeBrowser.storage.local.set({
       vault: "https://prints.example.com",
@@ -1966,7 +2674,7 @@ describe("popup browser adapters", () => {
     await settle();
     button("#capture").click();
     await vi.waitFor(() => expect(element("#candidate-panel").hidden).toBe(false));
-    requiredElement("#candidate-list input", HTMLInputElement).checked = true;
+    expect(requiredElement("#candidate-list input", HTMLInputElement).checked).toBe(true);
     fakeBrowser.permissions.contains = vi.fn().mockResolvedValue(false);
     fakeBrowser.permissions.request = vi.fn().mockResolvedValue(false);
     vi.mocked(fakeBrowser.scripting.executeScript).mockClear();
@@ -2085,6 +2793,24 @@ describe("popup browser adapters", () => {
       expect(await fakeBrowser.storage.local.get()).toEqual(previous);
     });
 
+    it("drops recent titles when pairing another account on the same server", async () => {
+      vi.stubGlobal("fetch", async () =>
+        response({ status: "ok", name: "PrintStash", credential: "device-b" }),
+      );
+      await openConnectionEditor();
+      await fakeBrowser.storage.local.set({
+        recentCaptures: [{ vault: previous.vault, itemId: 7, title: "Private model" }],
+      });
+      requiredElement("#vault", HTMLInputElement).value = previous.vault;
+      const publish = vi.spyOn(fakeBrowser.storage.local, "set");
+      button("#connect").click();
+      await vi.waitFor(() =>
+        expect(publish).toHaveBeenCalledWith(
+          expect.objectContaining({ deviceCredential: "device-b", recentCaptures: [] }),
+        ),
+      );
+    });
+
     it("keeps publication exclusive until storage settles", async () => {
       vi.stubGlobal(
         "fetch",
@@ -2110,6 +2836,7 @@ describe("popup browser adapters", () => {
         vault: nextVault,
         deviceCredential: "device-b",
         deviceName: "Browser",
+        recentCaptures: [],
       });
       expect(element("#connection-detail").textContent).toContain("vault-b.example.com");
     });
@@ -2239,7 +2966,7 @@ describe("popup browser adapters", () => {
           kind === "pairing"
             ? { vault: nextVault, deviceCredential: "device-b", deviceName: "Browser" }
             : { vault: nextVault, username: "test-user", apiKey: "test-new-key" };
-        expect(await fakeBrowser.storage.local.get()).toEqual(expected);
+        expect(await fakeBrowser.storage.local.get()).toEqual({ ...expected, recentCaptures: [] });
         vi.resetModules();
         UploadRequest.instances = [];
         vi.stubGlobal("XMLHttpRequest", UploadRequest);
@@ -2587,7 +3314,10 @@ describe("popup browser adapters", () => {
         expect(button("#open-inbox").hidden).toBe(true);
         expect(element("#manual-file-panel").hidden).toBe(true);
         expect(element("#candidate-panel").hidden).toBe(true);
-        expect(await fakeBrowser.storage.local.get()).toEqual(stored);
+        expect(await fakeBrowser.storage.local.get()).toEqual({
+          ...stored,
+          recentCaptures: expect.any(Array),
+        });
       },
     );
 
@@ -2600,7 +3330,10 @@ describe("popup browser adapters", () => {
         expect(element("#status").textContent).toContain("insufficient_scope");
         expect(button("#capture").disabled).toBe(false);
         expect(element("#manual-file-panel").hidden).toBe(false);
-        expect(await fakeBrowser.storage.local.get()).toEqual(stored);
+        expect(await fakeBrowser.storage.local.get()).toEqual({
+          ...stored,
+          recentCaptures: expect.any(Array),
+        });
       },
     );
 
@@ -3451,42 +4184,45 @@ describe("popup browser adapters", () => {
     button("#capture").click();
     await vi.waitFor(() => expect(button("#capture").textContent).toBe("Import"));
     expect(requests).toEqual([]);
-    expect(element("#file-count").textContent).toBe("Files: 1 package");
+    expect(element("#file-label").textContent).toBe("Packages");
+    expect(element("#file-count").textContent).toBe("1 of 1");
     button("#change-files").click();
     expect(element("#candidate-panel").hidden).toBe(false);
     expect(document.querySelector<HTMLInputElement>("#candidate-list input")?.checked).toBe(true);
-    button("#change-files").click();
+    button("#files-back").click();
     expect(element("#candidate-panel").hidden).toBe(true);
 
     if (selection === "an unavailable gallery") {
       expect(element(".publication-gallery legend").textContent).toBe("Gallery unavailable");
+      expect(element("#image-count").textContent).toBe("Unavailable");
     } else {
+      button("#change-images").click();
       const images = [...document.querySelectorAll<HTMLInputElement>(".gallery-grid input")];
-      const cover = requiredElement(".gallery-cover select", HTMLSelectElement);
-      const bulk = button(".publication-gallery button");
+      const covers = [...document.querySelectorAll<HTMLButtonElement>(".gallery-set-cover")];
+      const bulk = button(".gallery-toggle");
+      const chosen = () => covers.map((cover) => cover.getAttribute("aria-pressed") === "true");
       expect(images.map((input) => input.checked)).toEqual([true, true, true]);
-      expect(cover.selectedOptions[0]?.textContent).toBe("Image 1");
+      expect(chosen()).toEqual([true, false, false]);
       if (selection === "a subset in cover order") {
-        cover.selectedIndex = 2;
+        covers[2].click();
         images[1].click();
-        expect([...cover.options].map((option) => option.textContent)).toEqual([
-          "Image 1",
-          "Image 3",
-        ]);
-        expect(cover.selectedOptions[0]?.textContent).toBe("Image 3");
+        expect(chosen()).toEqual([false, false, true]);
+        expect(element("#image-count").textContent).toBe("2 of 3");
       } else if (selection === "a replacement cover") {
-        cover.selectedIndex = 2;
+        covers[2].click();
         images[2].click();
-        expect(cover.selectedOptions[0]?.textContent).toBe("Image 1");
+        expect(chosen()).toEqual([true, false, false]);
       } else {
         bulk.click();
         expect(images.map((input) => input.checked)).toEqual([false, false, false]);
-        expect(element(".gallery-cover").hidden).toBe(true);
+        expect(chosen()).toEqual([false, false, false]);
         if (selection === "all images after restoring") {
           bulk.click();
           expect(images.map((input) => input.checked)).toEqual([true, true, true]);
         }
       }
+      button("#page-done").click();
+      expect(element("#import-panel").dataset.page).toBeUndefined();
     }
 
     button("#capture").click();
@@ -3591,6 +4327,285 @@ describe("popup browser adapters", () => {
     );
     await vi.waitFor(() => expect(button("#open-inbox").textContent).toBe("Open in PrintStash"));
     expect(element("#transfer-progress").hidden).toBe(true);
+  });
+
+  describe("while PrintStash adds the files", () => {
+    const planterPage = "https://makerworld.com/en/models/52226#profileId-58047";
+
+    /** Import one MakerWorld package up to the point where only PrintStash is working. */
+    async function importPlanter() {
+      await fakeBrowser.storage.local.set(pairedDevice);
+      fakeBrowser.tabs.query = vi
+        .fn()
+        .mockResolvedValue([{ id: 42, title: "Torch planter", url: planterPage }]);
+      fakeBrowser.scripting.executeScript = vi
+        .fn()
+        .mockResolvedValueOnce([{ result: null }])
+        .mockResolvedValueOnce([{ result: { pageTitle: "Torch planter", jsonLd: [] } }])
+        .mockResolvedValueOnce([
+          {
+            result: {
+              ok: true,
+              metadata: {
+                fixtureVersion: "makerworld-design-service-v1",
+                sourceItemId: "52226",
+                source: { title: "Torch planter" },
+                files: [{ id: "58047", filename: "planter.3mf", fileType: "other" }],
+              },
+            },
+          },
+        ])
+        .mockResolvedValueOnce([{ result: [] }])
+        .mockResolvedValueOnce([
+          {
+            result: {
+              ok: true,
+              links: [{ id: "58047", url: "https://makerworld.bblmw.com/planter.3mf" }],
+            },
+          },
+        ]);
+      vi.stubGlobal("XMLHttpRequest", undefined);
+      const importing = deferred<Response>();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, options: RequestInit = {}) => {
+          const url = new URL(String(input));
+          const path = url.pathname;
+          if (path.endsWith("/health"))
+            return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+          if (path.endsWith("/capture-capabilities"))
+            return response({
+              owner_user_id: 9,
+              import_intent: true,
+              resumable_slots: true,
+              resumable_gallery: true,
+            });
+          if (path.endsWith("/capture-source-status")) return response([]);
+          if (path.endsWith("/capture-sessions"))
+            return response({ item: { id: 90, state: "captured" }, slots: [], recoverable: true });
+          if (url.href === "https://makerworld.bblmw.com/planter.3mf")
+            return new Response(new Uint8Array([1, 2, 3, 4]), {
+              headers: { "Content-Type": "application/octet-stream", "Content-Length": "4" },
+            });
+          if (path.endsWith("/90/capture-files"))
+            return response({
+              ...JSON.parse(stringBody(options)),
+              id: "slot-1",
+              source_file_id: "58047",
+            });
+          if (path.endsWith("/capture-upload-slots/slot-1")) return response({});
+          if (path.endsWith("/90/capture-upload-finalize")) return response({ id: 90 });
+          if (path.endsWith("/90/capture-status")) return importing.promise;
+          throw new Error(`Unexpected request: ${url.href}`);
+        }),
+      );
+      await import("../popup.ts");
+      await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+      button("#capture").click();
+      await vi.waitFor(() => expect(button("#capture").textContent).toBe("Import"));
+      button("#capture").click();
+      await vi.waitFor(() =>
+        expect(element("#status").textContent).toContain("Importing into PrintStash…"),
+      );
+      return importing;
+    }
+
+    it("remembers the capture for History", async () => {
+      await importPlanter();
+
+      expect(await fakeBrowser.storage.local.get("recentCaptures")).toEqual({
+        recentCaptures: [{ vault: pairedVault, itemId: 90, title: "Torch planter" }],
+      });
+    });
+
+    it("notifies other extension views using only the publication identity", async () => {
+      const announce = vi.fn().mockResolvedValue(false);
+      fakeBrowser.runtime.sendMessage = announce;
+      const importing = await importPlanter();
+      const notice = { type: "printstash-source-updated", provider: "makerworld", itemId: "52226" };
+      expect(announce.mock.calls).toEqual([[notice]]);
+      importing.resolve(
+        response({ state: "completed", completion: "complete", resulting_model_id: 91 }),
+      );
+      await vi.waitFor(() => expect(announce.mock.calls).toEqual([[notice], [notice]]));
+    });
+
+    it("keeps its active transfer during another window's update", async () => {
+      const importing = await importPlanter();
+      await sourceUpdate("makerworld", "52226");
+      await settle();
+      expect(element("#import-progress").hidden).toBe(false);
+      const reads = vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => String(url).includes("capture-source-status"));
+      expect(reads).toHaveLength(1);
+      importing.resolve(
+        response({ state: "completed", completion: "complete", resulting_model_id: 91 }),
+      );
+      await vi.waitFor(() =>
+        expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/models/91"),
+      );
+    });
+
+    it("replaces the import form with progress", async () => {
+      await importPlanter();
+
+      expect(element("#import-progress").hidden).toBe(false);
+      expect(element("#import-progress-title").textContent).toBe("Adding to your library");
+      expect(element("#import-panel").dataset.importing).toBe("confirming");
+      expect(button("#capture").hidden).toBe(true);
+    });
+
+    it("offers PrintStash without waiting for the import", async () => {
+      await importPlanter();
+
+      button("#open-pending").click();
+
+      expect(fakeBrowser.tabs.create).toHaveBeenCalledWith({
+        url: "https://prints.example.com/inbox/90",
+      });
+    });
+
+    it("stops waiting without calling the import cancelled", async () => {
+      await importPlanter();
+
+      expect(button("#cancel-import").textContent).toBe("Stop waiting");
+      button("#cancel-import").click();
+
+      await settle();
+
+      expect(element("#status").textContent).toContain("Import continues in PrintStash.");
+      expect(button("#open-inbox").textContent).toBe("Open in PrintStash");
+      expect(element("#import-progress").hidden).toBe(true);
+    });
+
+    it("keeps the submitted intent while the preference changes", async () => {
+      const importing = await importPlanter();
+      await fakeBrowser.storage.local.set({ "capture.review-before-importing": true });
+      await vi.waitFor(() =>
+        expect(requiredElement("#review-before-importing", HTMLInputElement).checked).toBe(true),
+      );
+      importing.resolve(
+        response({ state: "completed", completion: "complete", resulting_model_id: 91 }),
+      );
+      await vi.waitFor(() =>
+        expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/models/91"),
+      );
+    });
+
+    it("keeps the affected model beside a review reason", async () => {
+      const importing = await importPlanter();
+      importing.resolve(response({ state: "review", review_reason: "destination_not_editable" }));
+      await vi.waitFor(() => expect(button("#open-inbox").hidden).toBe(false));
+      expect(element("#page").textContent).toBe("Torch planter");
+      expect(element("#page-context").closest("[hidden]")).toBeNull();
+      expect(element("#status-message").textContent).toContain("collection you can edit");
+      expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/inbox/90");
+      expect(element("#import-panel").hidden).toBe(true);
+    });
+
+    it("shows only the receipt once the import completes", async () => {
+      const importing = await importPlanter();
+
+      importing.resolve(
+        response({ state: "completed", completion: "complete", resulting_model_id: 91 }),
+      );
+
+      await vi.waitFor(() => expect(button("#open-inbox").textContent).toBe("Open in PrintStash"));
+      expect(element("#import-progress").hidden).toBe(true);
+      expect(element("#import-panel").dataset.importing).toBeUndefined();
+      expect(element("#open-pending").hidden).toBe(true);
+    });
+  });
+
+  it("stops using a connection removed in another window", async () => {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
+      String(input).endsWith("/health") ? readyVault() : response({}),
+    );
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+
+    await fakeBrowser.storage.local.remove(["deviceCredential"]);
+
+    await vi.waitFor(() => expect(button("#capture").hidden).toBe(true));
+    expect(element("#status").textContent).toContain("changed in another window");
+  });
+
+  it("enables Import when the capture settings never answer", async () => {
+    vi.stubGlobal("__PRINTSTASH_CAPTURE_TIMEOUT_MS__", 30);
+    await fakeBrowser.storage.local.set(pairedDevice);
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, options: RequestInit = {}) => {
+      const url = String(input);
+      if (url.endsWith("/health"))
+        return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+      return new Promise<Response>((_resolve, reject) =>
+        options.signal?.addEventListener("abort", () => reject(new DOMException("", "AbortError"))),
+      );
+    });
+    await import("../popup.ts");
+
+    await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+  });
+
+  it.each([
+    ["closed", []],
+    ["unsupported", [{ id: 42, url: "https://www.printables.com/" }]],
+    [
+      "different profile",
+      [{ id: 42, url: "https://www.printables.com/model/3161-3d-benchy#file-42" }],
+    ],
+  ] as const)("stops a stale submission when the source is %s", async (reason, pages) => {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, options: RequestInit = {}) => {
+      const url = new URL(String(input));
+      if (options.method === "POST") requests.push(url.pathname);
+      return url.pathname.endsWith("/health") ? readyVault() : response({});
+    });
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+    fakeBrowser.tabs.query = vi.fn().mockResolvedValue(pages);
+    vi.mocked(fakeBrowser.scripting.executeScript).mockClear();
+    button("#capture").click();
+    await vi.waitFor(() =>
+      expect(element("#status").textContent).toContain(
+        reason === "different profile" ? "another file" : "Reopen",
+      ),
+    );
+    expect(fakeBrowser.scripting.executeScript).not.toHaveBeenCalled();
+    expect(requests).toEqual([]);
+  });
+
+  it("does not import once the tab shows another publication", async () => {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, options: RequestInit = {}) => {
+      const url = new URL(String(input));
+      requests.push(`${options.method ?? "GET"} ${url.pathname}`);
+      if (url.pathname.endsWith("/health")) return readyVault();
+      return response({});
+    });
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+    fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
+      {
+        id: 42,
+        title: "GTA wasted lamp",
+        url: "https://www.printables.com/model/999-gta-wasted-lamp",
+      },
+    ]);
+
+    vi.mocked(fakeBrowser.scripting.executeScript).mockClear();
+
+    button("#capture").click();
+
+    await vi.waitFor(() =>
+      expect(element("#status").textContent).toContain("This tab now shows another model."),
+    );
+    expect(element("#page").textContent).toContain("GTA wasted lamp");
+    expect(fakeBrowser.scripting.executeScript).not.toHaveBeenCalled();
+    expect(requests.filter((request) => request.startsWith("POST"))).toEqual([]);
   });
 
   it("shows the whole transfer's progress while a package downloads, and clears it on cancel", async () => {
@@ -3730,7 +4745,7 @@ describe("popup browser adapters", () => {
     button("#capture").click();
     for (let attempt = 0; attempt < 6; attempt += 1) await settle();
     expect(element("#manual-file-panel").hidden).toBe(false);
-    expect(button("#capture").textContent).toBe("Import again");
+    expect(button("#capture").textContent).toBe("Check for files again");
     expect(metadataRequests()).toBe(1);
 
     button("#capture").click();
@@ -3743,6 +4758,404 @@ describe("popup browser adapters", () => {
     Object.defineProperty(input, "files", { value: { item: () => file, 0: file, length: 1 } });
     input.dispatchEvent(new Event("change"));
     expect(button("#capture").textContent).toBe("Upload selected file");
+  });
+
+  describe("preserving the Printables review", () => {
+    async function reviewedModel(fileIds = ["19"], imageCount = 3, status = () => response([])) {
+      await fakeBrowser.storage.local.set(pairedDevice);
+      fakeBrowser.scripting.executeScript = printablesTab();
+      fakeBrowser.runtime.getPlatformInfo = vi.fn().mockResolvedValue({ os: "linux" }) as never;
+      const sessions: Record<string, unknown>[] = [];
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init: RequestInit = {}) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/health"))
+          return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+        if (path.endsWith("/capture-capabilities"))
+          return response({
+            owner_user_id: 9,
+            import_intent: true,
+            resumable_slots: true,
+            resumable_gallery: true,
+          });
+        if (path.endsWith("/capture-source-status")) return status();
+        if (path.endsWith("/graphql/")) {
+          const query = JSON.parse(stringBody(init)).query;
+          if (query.includes("getDownloadLink"))
+            return response({ data: { getDownloadLink: { ok: false, output: null } } });
+          return response({
+            data: {
+              print: {
+                id: "3161",
+                name: "3D Benchy",
+                user: { id: "17", publicUsername: "Studio" },
+                stls: fileIds.map((id) => ({ id, name: `boat-${id}.stl`, fileSize: 4 })),
+                images: Array.from({ length: imageCount }, (_, index) => ({
+                  filePath: `media/prints/3161/images/boat${index + 1}.png`,
+                })),
+              },
+            },
+          });
+        }
+        if (path.endsWith("/capture-sessions")) {
+          sessions.push(JSON.parse(stringBody(init)));
+          return response({ item: { id: 90, state: "completed" }, slots: [], recoverable: false });
+        }
+        if (path.endsWith("/capture-status"))
+          return response({ state: "completed", completion: "complete", resulting_model_id: 91 });
+        throw new Error("Unplanned transfer");
+      });
+      await import("../popup.ts");
+      await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+      button("#capture").click();
+      await vi.waitFor(() =>
+        expect(element("#image-count").textContent).toBe(`${imageCount} of ${imageCount}`),
+      );
+      button("#change-images").click();
+      document.querySelectorAll<HTMLButtonElement>(".gallery-set-cover")[2].click();
+      document.querySelectorAll<HTMLInputElement>(".gallery-grid input")[1].click();
+      button("#page-done").click();
+      return sessions;
+    }
+
+    it("replaces a stale review when another window imports the same source", async () => {
+      const status = vi
+        .fn()
+        .mockReturnValueOnce(response([]))
+        .mockImplementation(() =>
+          response([
+            { id: 12, state: "completed", completion: "complete", resulting_model_id: 37 },
+          ]),
+        );
+      const sessions = await reviewedModel(["19"], 3, status);
+      button("#change-images").click();
+      await sourceUpdate();
+      await vi.waitFor(() =>
+        expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/models/37"),
+      );
+      expect(button("#capture").hidden).toBe(true);
+      expect(element("#import-panel").dataset.page).toBeUndefined();
+      expect(button("#import-again").hidden).toBe(false);
+      button("#import-again").click();
+      await vi.waitFor(() => expect(element("#image-count").textContent).toBe("3 of 3"));
+      expect(sessions).toEqual([]);
+    });
+
+    it("follows another window's import through completion", async () => {
+      const status = vi
+        .fn()
+        .mockReturnValueOnce(response([]))
+        .mockReturnValueOnce(response([{ id: 12, state: "importing", completion: null }]))
+        .mockReturnValueOnce(
+          response([
+            { id: 12, state: "completed", completion: "complete", resulting_model_id: 37 },
+          ]),
+        );
+      await reviewedModel(["19"], 3, status);
+      await sourceUpdate();
+      await vi.waitFor(() =>
+        expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/inbox/12"),
+      );
+      expect(button("#import-again").hidden).toBe(true);
+      await sourceUpdate();
+      await vi.waitFor(() =>
+        expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/models/37"),
+      );
+      expect(button("#import-again").hidden).toBe(false);
+    });
+
+    it("keeps a review until the server confirms the other window's capture", async () => {
+      const status = vi.fn(() => response([]));
+      await reviewedModel(["19"], 3, status);
+      const tags = requiredElement("#capture-tags", HTMLInputElement);
+      tags.value = "unsent";
+      await sourceUpdate();
+      await vi.waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+      expect(tags.value).toBe("unsent");
+      expect(element("#image-count").textContent).toBe("2 of 3");
+      expect(button("#open-inbox").hidden).toBe(true);
+    });
+
+    it("ignores unrelated capture notices", async () => {
+      const status = vi.fn(() => response([]));
+      await reviewedModel(["19"], 3, status);
+      await sourceUpdate("thingiverse");
+      await sourceUpdate("printables", "999");
+      await sourceUpdate("printables", "3161", {
+        id: "other",
+        url: fakeBrowser.runtime.getURL("/popup.html"),
+      });
+      await sourceUpdate("printables", "3161", {
+        id: fakeBrowser.runtime.id,
+        url: "https://www.printables.com/",
+      });
+      await settle();
+      expect(status).toHaveBeenCalledTimes(1);
+      expect(element("#image-count").textContent).toBe("2 of 3");
+    });
+
+    function chooseCover() {
+      const input = requiredElement("#capture-cover", HTMLInputElement);
+      const files = [new File(["local"], "local.png", { type: "image/png" })];
+      Object.defineProperty(input, "files", { value: files });
+      vi.spyOn(input, "value", "set").mockImplementation(() => {
+        files.length = 0;
+      });
+      input.dispatchEvent(new Event("change"));
+    }
+
+    it("previews the effective cover across local changes", async () => {
+      await reviewedModel();
+      const preview = requiredElement("#page-thumb", HTMLImageElement);
+      chooseCover();
+      expect(preview.src).toBe("blob:test-cover");
+      button("#change-images").click();
+      expect(element(".gallery-set-cover[aria-pressed=true]").textContent).toBe("First");
+      expect(element(".gallery-set-cover").getAttribute("aria-label")).toContain(
+        "after your cover",
+      );
+      button("#page-done").click();
+      button("#remove-cover").click();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test-cover");
+      expect(preview.src).toContain("boat3.png");
+      expect(element(".gallery-set-cover[aria-pressed=true]").textContent).toBe("Cover");
+    });
+
+    it("counts a local cover towards the image limit before sending", async () => {
+      const sessions = await reviewedModel(["19"], 64);
+      chooseCover();
+      expect(element("#image-count").textContent).toBe("63 of 64");
+      expect(button("#capture").disabled).toBe(false);
+      button("#change-images").click();
+      button(".gallery-toggle").click();
+      button("#page-done").click();
+      expect(button("#capture").disabled).toBe(true);
+      expect(element("#selection-message").textContent).toContain("63");
+      button("#remove-cover").click();
+      expect(button("#capture").disabled).toBe(false);
+      expect(element("#selection-message").hidden).toBe(true);
+      expect(sessions).toEqual([]);
+    });
+
+    it("leaves an unsent review alone when returning from another tab", async () => {
+      const status = vi.fn(() => response([]));
+      await reviewedModel(["19"], 3, status);
+      changeVisibility(true);
+      changeVisibility(false);
+      await settle();
+      expect(status).toHaveBeenCalledTimes(1);
+      expect(element("#image-count").textContent).toBe("2 of 3");
+    });
+
+    it("preserves the reviewed files when a local choice is cancelled", async () => {
+      const sessions = await reviewedModel(["19", "20"]);
+      requiredElement("#candidate-list input", HTMLInputElement).click();
+      const input = requiredElement("#manual-file", HTMLInputElement);
+      const picker = vi.spyOn(input, "click").mockImplementation(() => {});
+      button("#attach-download").click();
+      expect(picker).toHaveBeenCalledOnce();
+      input.dispatchEvent(new Event("cancel"));
+      expect(element("#file-count").textContent).toBe("1 of 2");
+      expect(element("#image-count").textContent).toBe("2 of 3");
+      expect(element("#manual-file-panel").hidden).toBe(true);
+      expect(sessions).toEqual([]);
+    });
+
+    it.each(["allow photos", "deselect photos"])(
+      "preserves the local upload after denied photo access (%s)",
+      async (nextStep) => {
+        const sessions = await reviewedModel();
+        const input = requiredElement("#manual-file", HTMLInputElement);
+        const file = new File(["archive"], "local.zip");
+        Object.defineProperty(input, "files", { value: { 0: file, item: () => file, length: 1 } });
+        input.dispatchEvent(new Event("change"));
+        fakeBrowser.permissions.contains = vi.fn().mockResolvedValue(false);
+        fakeBrowser.permissions.request = vi.fn().mockResolvedValue(false);
+        button("#capture").click();
+        await vi.waitFor(() =>
+          expect(element("#status").textContent).toContain("capture_permission_denied"),
+        );
+        expect(element("#image-count").textContent).toBe("2 of 3");
+        expect(element("#manual-file-name").textContent).toBe("local.zip");
+        expect(element("#status-message").textContent).toContain("Upload selected file");
+        expect(element("#status-message").textContent).toContain("Images");
+        expect(sessions).toEqual([]);
+        if (nextStep === "allow photos") {
+          fakeBrowser.permissions.request = vi.fn().mockResolvedValue(true);
+        } else {
+          button("#change-images").click();
+          button(".gallery-toggle").click();
+          button(".gallery-toggle").click();
+          button("#page-done").click();
+          expect(element("#image-count").textContent).toBe("0 of 3");
+        }
+        button("#capture").click();
+        await vi.waitFor(() => expect(button("#open-inbox").hidden).toBe(false));
+        expect(sessions).toMatchObject([{ files: [{ name: "local.zip" }] }]);
+        if (nextStep === "allow photos")
+          expect(sessions[0].gallery).toMatchObject([
+            { name: "source-image-3" },
+            { name: "source-image-1" },
+          ]);
+        else expect(sessions[0]).not.toHaveProperty("gallery");
+      },
+    );
+
+    it("uses a local ZIP before any automatic download", async () => {
+      const sessions = await reviewedModel();
+      const input = requiredElement("#manual-file", HTMLInputElement);
+      const file = new File(["archive"], "all-model-files.zip");
+      Object.defineProperty(input, "files", { value: { 0: file, item: () => file, length: 1 } });
+      input.dispatchEvent(new Event("change"));
+      expect(element("#file-summary").hidden).toBe(true);
+      expect(button("#attach-download").hidden).toBe(true);
+      expect(element("#manual-file-name").textContent).toBe(file.name);
+      expect(element("#image-count").textContent).toBe("2 of 3");
+      expect(button("#capture").textContent).toBe("Upload selected file");
+      expect(sessions).toEqual([]);
+      button("#capture").click();
+      await vi.waitFor(() => expect(button("#open-inbox").hidden).toBe(false));
+      expect(sessions).toMatchObject([
+        {
+          files: [{ name: file.name }],
+          gallery: [{ name: "source-image-3" }, { name: "source-image-1" }],
+        },
+      ]);
+    });
+
+    async function blockedReview() {
+      const sessions = await reviewedModel();
+      button("#capture").click();
+      await vi.waitFor(() => expect(element("#manual-file-panel").hidden).toBe(false));
+      expect(sessions).toEqual([]);
+      return sessions;
+    }
+
+    it("attaches a downloaded file with the reviewed gallery order", async () => {
+      const sessions = await blockedReview();
+      expect(element("#image-summary").hidden).toBe(false);
+      expect(element("#image-count").textContent).toBe("2 of 3");
+      expect(element("#file-summary").hidden).toBe(true);
+      const input = requiredElement("#manual-file", HTMLInputElement);
+      const file = new File(["mesh"], "downloaded.stl");
+      Object.defineProperty(input, "files", { value: { 0: file, item: () => file, length: 1 } });
+      input.dispatchEvent(new Event("change"));
+      expect(element("#status").hidden).toBe(true);
+      expect(element("#import-hint").hidden).toBe(true);
+      button("#capture").click();
+      await vi.waitFor(() => expect(button("#open-inbox").hidden).toBe(false));
+      expect(sessions).toMatchObject([
+        {
+          files: [{ name: file.name }],
+          gallery: [{ name: "source-image-3" }, { name: "source-image-1" }],
+        },
+      ]);
+    });
+
+    it("replaces the gallery on a fresh automatic check", async () => {
+      await blockedReview();
+      button("#capture").click();
+      await vi.waitFor(() => expect(element("#file-summary").hidden).toBe(false));
+      expect(document.querySelectorAll(".gallery-grid")).toHaveLength(1);
+      expect(element("#image-count").textContent).toBe("3 of 3");
+    });
+
+    async function inFileWindow(input: string, verify: () => Promise<void>) {
+      fakeBrowser.windows.create = vi.fn().mockResolvedValue({ id: 7 }) as never;
+      vi.spyOn(window, "close").mockImplementation(() => {});
+      requiredElement(input, HTMLInputElement).dispatchEvent(
+        new MouseEvent("click", { cancelable: true }),
+      );
+      await vi.waitFor(() => expect(fakeBrowser.windows.create).toHaveBeenCalled());
+      const handoff = await fakeBrowser.storage.session.get("printstash.detached-capture:v1");
+      expect(JSON.stringify(handoff)).not.toContain("media.printables.com");
+      expect(JSON.stringify(handoff)).not.toContain("boat-19.stl");
+      const [tab] = await fakeBrowser.tabs.query({});
+      fakeBrowser.tabs.get = vi.fn().mockResolvedValue(tab);
+      const previous = location.href;
+      try {
+        vi.resetModules();
+        document.documentElement.innerHTML = popupHtml;
+        history.replaceState(null, "", "/popup.html?tab=42");
+        await import("../popup.ts");
+        await verify();
+      } finally {
+        history.replaceState(null, "", previous);
+      }
+    }
+
+    it("opens a local file window without offering the entire listing", async () => {
+      const sessions = await reviewedModel(["19", "20"]);
+      await inFileWindow("#manual-file", async () => {
+        await vi.waitFor(() => expect(element("#manual-file-panel").hidden).toBe(false));
+        await vi.waitFor(() => expect(element("#image-count").textContent).toBe("2 of 3"));
+        expect(element("#file-summary").hidden).toBe(true);
+        expect(button("#capture").textContent).toBe("Check for files again");
+        expect(element("#import-hint").hidden).toBe(true);
+        expect(sessions).toEqual([]);
+      });
+    });
+
+    it("restores reviewed photos when a file dialog needs a separate window", async () => {
+      await blockedReview();
+      await inFileWindow("#manual-file", async () => {
+        await vi.waitFor(() => expect(element("#manual-file-panel").hidden).toBe(false));
+        await vi.waitFor(() => expect(element("#image-count").textContent).toBe("2 of 3"));
+        expect(requiredElement("#page-thumb", HTMLImageElement).src).toContain("boat3.png");
+        expect(element("#page").textContent).toBe("3D Benchy");
+        expect(element("#source").textContent).toBe("Studio · Printables");
+      });
+    });
+
+    it("preserves the reviewed selection while adding a local cover", async () => {
+      const catalogue = ["19", "20"];
+      const sessions = await reviewedModel(catalogue);
+      requiredElement("#candidate-list input", HTMLInputElement).click();
+      catalogue.splice(0, 2, "20", "19", "21");
+      await inFileWindow("#capture-cover", async () => {
+        await vi.waitFor(() => expect(element("#file-count").textContent).toBe("1 of 3"));
+        expect(element("#candidate-list label:has(:checked)").textContent).toContain("boat-20.stl");
+        expect(element("#image-count").textContent).toBe("2 of 3");
+        expect(requiredElement("#page-thumb", HTMLImageElement).src).toContain("boat3.png");
+        expect(sessions).toEqual([]);
+      });
+    });
+
+    it("requires another choice when a reviewed file disappears", async () => {
+      const catalogue = ["19"];
+      const sessions = await reviewedModel(catalogue);
+      catalogue[0] = "21";
+      await inFileWindow("#capture-cover", async () => {
+        await vi.waitFor(() => expect(element("#file-count").textContent).toBe("0 of 1"));
+        expect(element("#selection-message").textContent).toContain("no longer available");
+        expect(button("#capture").disabled).toBe(true);
+        expect(sessions).toEqual([]);
+      });
+    });
+
+    it("preserves empty choices in the cover window", async () => {
+      await reviewedModel();
+      requiredElement("#candidate-list input", HTMLInputElement).click();
+      for (const box of document.querySelectorAll<HTMLInputElement>(".gallery-grid input:checked"))
+        box.click();
+      await inFileWindow("#capture-cover", async () => {
+        await vi.waitFor(() => expect(element("#file-count").textContent).toBe("0 of 1"));
+        expect(element("#image-count").textContent).toBe("0 of 3");
+        expect(button("#capture").disabled).toBe(true);
+      });
+    });
+
+    it("offers a fresh review when the cover window cannot read the listing", async () => {
+      const catalogue = ["19"];
+      const sessions = await reviewedModel(catalogue);
+      catalogue.length = 0;
+      await inFileWindow("#capture-cover", async () => {
+        await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+        expect(element("#status-message").textContent).toContain("Review the files again");
+        expect(button("#capture").textContent).toBe("Review files and images");
+        expect(sessions).toEqual([]);
+      });
+    });
   });
 
   it("explains MakerWorld sign-in without creating an import", async () => {
@@ -3782,7 +5195,7 @@ describe("popup browser adapters", () => {
     // Signing in and importing again, or attaching a downloaded file, both work.
     expect(element("#manual-file-panel").hidden).toBe(false);
     expect(element("#status-message").textContent).toBe(
-      "Sign in to MakerWorld in this browser and import again, or choose a downloaded MakerWorld file.",
+      "Sign in to MakerWorld and check for files again, or attach a downloaded file here.",
     );
     expect(element("#status-code").textContent).toContain("auth_required");
     expect(fetchImpl).toHaveBeenCalledTimes(3);
@@ -3932,8 +5345,8 @@ describe("popup browser adapters", () => {
                   },
                   {
                     id: "991002",
-                    filename: "whistle-source.scad",
-                    fileType: "other",
+                    filename: "whistle-large.stl",
+                    fileType: "stl",
                     url: "https://www.thingiverse.com/download:991002",
                   },
                 ],
@@ -4012,7 +5425,8 @@ describe("popup browser adapters", () => {
     expect(element("#candidate-panel legend").textContent).toBe("Select Thingiverse files");
     const checkboxes = [...document.querySelectorAll<HTMLInputElement>("#candidate-list input")];
     expect(checkboxes).toHaveLength(2);
-    checkboxes[1].checked = false;
+    expect(checkboxes[1].checked).toBe(true);
+    checkboxes[1].click();
     button("#capture").click();
     for (let attempt = 0; attempt < 8; attempt += 1) await settle();
 
@@ -4247,6 +5661,145 @@ describe("popup browser adapters", () => {
       "Thingiverse blocked access to its file list. Refresh this page and try again",
     );
     expect(element("#status").textContent).not.toContain("Complete it in this tab");
+  });
+
+  describe("localized Cults listings", () => {
+    async function openTranslatedModel(alternate: unknown) {
+      await fakeBrowser.storage.local.set(pairedDevice);
+      fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
+        {
+          id: 42,
+          title: "Organizador・Archivo STL Gratis para Impresión 3D・Cults",
+          url: "https://cults3d.com/es/modelo-3d/casa/organizador",
+        },
+      ]);
+      fakeBrowser.scripting.executeScript = vi.fn().mockResolvedValue([{ result: alternate }]);
+      const sources: string[] = [];
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith("/health"))
+          return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+        if (url.pathname.endsWith("/capture-capabilities")) return response({ owner_user_id: 9 });
+        if (url.pathname.endsWith("/capture-source-status")) {
+          sources.push(url.searchParams.get("source_url")!);
+          return response([
+            { id: 14, state: "completed", completion: "complete", resulting_model_id: 34 },
+          ]);
+        }
+        throw new Error("Unexpected request");
+      });
+      await import("../popup.ts");
+      await settle();
+      return sources;
+    }
+
+    it("finds the existing import through the English link published by Cults", async () => {
+      const canonical = "https://cults3d.com/en/3d-model/home/organizador";
+      const sources = await openTranslatedModel(canonical);
+      expect(sources).toEqual([canonical]);
+      expect(button("#open-inbox").dataset.url).toBe(pairedVault + "/models/34");
+    });
+
+    it.each([
+      null,
+      "https://cults3d.com/en/3d-model/home/other",
+      "https://cults3d.com.attacker.test/en/3d-model/home/organizador",
+      "https://cults3d.com/en/3d-model/home/organizador?token=private",
+      "https://cults3d.com/en/3d-model/../home/organizador",
+      "https://user@cults3d.com/en/3d-model/home/organizador",
+    ])("stops a translated capture with an unverified alternate %s", async (alternate) => {
+      expect(await openTranslatedModel(alternate)).toEqual([]);
+      expect(button("#capture").hidden).toBe(true);
+      expect(element("#unsupported-page").textContent).toContain("English");
+    });
+  });
+
+  describe("manual Cults gallery", () => {
+    async function openManualGallery(images: string[] | null) {
+      await fakeBrowser.storage.local.set(pairedDevice);
+      fakeBrowser.tabs.query = vi
+        .fn()
+        .mockResolvedValue([
+          { id: 42, title: "Maceta", url: "https://cults3d.com/en/3d-model/home/maceta" },
+        ]);
+      fakeBrowser.scripting.executeScript = vi.fn(async ({ args }) => {
+        if (args?.[0] === "cults") {
+          if (!images) throw new Error("Gallery unavailable");
+          return [{ frameId: 0, result: images }];
+        }
+        if (args?.[1]?.operation === "metadata")
+          return [
+            {
+              frameId: 0,
+              result: {
+                ok: false,
+                code: "manual_file_required",
+                source: { title: "Maceta", creatorName: "Ada" },
+                jsonLd: [],
+              },
+            },
+          ];
+        return [{ frameId: 0, result: null }];
+      });
+      const sessions: Record<string, unknown>[] = [];
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init: RequestInit = {}) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/health"))
+          return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+        if (path.endsWith("/capture-capabilities"))
+          return response({
+            owner_user_id: 9,
+            import_intent: true,
+            resumable_slots: true,
+            resumable_gallery: true,
+          });
+        if (path.endsWith("/capture-source-status")) return response([]);
+        if (path.endsWith("/capture-sessions")) {
+          sessions.push(JSON.parse(stringBody(init)));
+          return response({ item: { id: 90, state: "completed" }, slots: [], recoverable: false });
+        }
+        if (path.endsWith("/capture-status"))
+          return response({ state: "completed", completion: "complete", resulting_model_id: 91 });
+        throw new Error("Unexpected transfer");
+      });
+      await import("../popup.ts");
+      await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+      button("#capture").click();
+      await vi.waitFor(() => expect(element("#manual-file-panel").hidden).toBe(false));
+      return sessions;
+    }
+
+    it("includes only the opted-in photo with a manually attached Cults file", async () => {
+      const sessions = await openManualGallery([
+        "https://images.cults3d.com/one.jpg",
+        "https://images.cults3d.com/two.jpg",
+      ]);
+      expect(element("#image-count").textContent).toBe("0 of 2");
+      expect(element("#page-thumb").hidden).toBe(true);
+      button("#change-images").click();
+      document.querySelectorAll<HTMLButtonElement>(".gallery-set-cover")[1].click();
+      button("#page-done").click();
+      expect(requiredElement("#page-thumb", HTMLImageElement).src).toContain("two.jpg");
+      expect(sessions).toEqual([]);
+      const input = requiredElement("#manual-file", HTMLInputElement);
+      const file = new File(["archive"], "maceta.zip");
+      Object.defineProperty(input, "files", { value: { 0: file, item: () => file, length: 1 } });
+      input.dispatchEvent(new Event("change"));
+      button("#capture").click();
+      await vi.waitFor(() => expect(button("#open-inbox").hidden).toBe(false));
+      expect(sessions).toMatchObject([
+        { files: [{ name: "maceta.zip" }], gallery: [{ name: "source-image-2" }] },
+      ]);
+    });
+
+    it("leaves the local file chooser usable when Cults photos fail to load", async () => {
+      const sessions = await openManualGallery(null);
+      expect(element("#image-summary").hidden).toBe(false);
+      expect(element("#image-count").textContent).toBe("Unavailable");
+      expect(button("#change-images").disabled).toBe(true);
+      expect(requiredElement("#manual-file", HTMLInputElement).disabled).toBe(false);
+      expect(sessions).toEqual([]);
+    });
   });
 
   it("uploads a user-selected Cults file through slots, PUT, and finalize without URL capture or retry", async () => {

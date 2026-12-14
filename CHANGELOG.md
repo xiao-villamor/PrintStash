@@ -4,6 +4,18 @@
 
 ### Added
 
+- Browser extension users can search files and print profiles, select matching items and see how many selected files are outside the search.
+- Choose **Use downloaded file** to attach a model or ZIP directly from the extension's review and keep the selected photos.
+- The browser extension previews local covers and keeps file and photo choices when the file picker needs its own window.
+- The browser extension can import free MyMiniFactory parts offered to guests and convert AVIF gallery photos to PNG before upload.
+- Browser extension: the review step is a one-screen summary with the cover, and **Files** and **Images** open their own pages. Each image has its own **Set cover** button.
+- Browser extension: the page panel has the same **Capture**, **History** and **Settings** tabs as the toolbar popup.
+- Browser extension: the page button lifts on hover and turns into a close button, pages slide, and a placeholder holds the view while it loads.
+- Browser extension: a **Theme** setting chooses System, Light or Dark for the popup and the page panel.
+- Browser extension: the popup has a visible edge and rounder corners, and capture history is one list with a status under each title.
+- Browser extension: the popup and the page panel keep one size on every tab.
+- Browser extension: while an import runs, a progress view replaces the form, with a link to open it in PrintStash without waiting.
+- Browser extension: **History** lists the last ten captures sent from this browser on any page and follows the ones still importing.
 - **Spool reservations.** Prepare print and the queue show the first plate that needs more filament, the available grams and compatible replacements. A stock hold pauses that job for review. PrintStash rechecks the roll before starting. Making a reservation leaves the Spoolman balance unchanged. [Review stock](docs/provider-support.md#reserve-filament-for-the-queue)
 - **[Stateless backend](docs/deployment.md#stateless-backend).** The full API uses durable sessions, request limits, printer observations and upload state. PostgreSQL deployments with shared storage can continue requests across process changes. SQLite keeps its single-process default.
 - **Materials.** Administrators can search the connected Spoolman inventory by spool number, material, color, manufacturer or location. Check remaining weight and the last successful read, then find the same spool in Prepare print. Recorded printer feeds appear separately. [Find a spool](docs/provider-support.md#find-a-spool)
@@ -20,6 +32,23 @@
 
 ### Fixed
 
+- The browser extension follows the selected print profile when you switch profiles on a model page. It asks you to choose if the requested file is unavailable.
+- The extension finds additional print settings on Creality Cloud, recognizes Cults links with underscores and lists printable files alongside source projects on Thingiverse and MyMiniFactory.
+- The extension recognizes translated Cults pages, keeps the displayed title and finds earlier imports across languages. For a Cults model that requires manual attachment, you can choose which photos to include.
+- Thangs models with a display title for the part now show the original filename. The image picker excludes unrelated photos on Thangs, includes more photos from Cults and Creality Cloud and removes duplicate sizes on MyMiniFactory.
+- Attaching a downloaded file after an automatic download fails keeps the selected photos and cover. Collection suggestions stay visible above the action button.
+- Declining photo access keeps your attached file and photo selections ready to retry. The extension points to the available action when a browser permission is missing.
+- Enabling the panel for one site now works when Chrome closes the popup to ask for permission. Model titles keep words such as “Support Free” and omit marketplace slogans.
+- The extension shows which model needs review and opens its existing Pending Import. Changing **Review before importing** updates other open panels.
+- When you import from the toolbar or a separate window, an open panel for the same model shows the result. **Import again** starts a fresh review.
+- Returning to a model page after finishing a review in PrintStash refreshes the panel and its open history.
+- Browser extension: moving to another model without reloading the page opens a fresh panel. The panel used to keep the previous model, and an attached file was saved under it.
+- Browser extension: files the server received are no longer discarded when its reply gets lost.
+- Replacing or removing the browser extension's connection clears its local history and stops other windows from using the old connection. Reopening a model's panel picks up the new connection.
+- The browser extension can list up to 5,000 files on a Printables publication, 100 at a time. You can choose up to 64 files or use a ZIP when available. Above 500 files the extension asks you to check the server's archive limit before choosing the ZIP.
+- Browser extension: the cross on the page button is centred.
+- Browser extension: when the server is down or silent, the popup stops after 10 seconds and offers **Try again** instead of loading for minutes.
+- Browser extension: **Stop waiting** during an import no longer reports it as cancelled, and a server that never answers no longer leaves **Import** disabled.
 - **Moonraker spool numbers.** A reported number can refer to a different Spoolman server. PrintStash now shows it as an unverified reference in printer details, Activity and Queue again. Material checks and automatic routing no longer infer a physical spool from that number.
 - **Printer feeds.** Changing one feed preserves other tool assignments and manual records hidden by a current printer report. An unchanged heartbeat no longer interrupts edits. PrintStash still warns you about concurrent edits and changes reported by the printer. Switching Spoolman servers preserves recorded spool details even when the new server reuses a number.
 - On Linux, PrintStash no longer rejects a mesh job at startup when the first memory reading belongs to the parent process.

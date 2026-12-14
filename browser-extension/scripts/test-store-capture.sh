@@ -49,7 +49,7 @@ export PRINTSTASH_EXTENSION_WEBDRIVER_PORT="$driver_port"
 export PRINTSTASH_EXTENSION_WEBDRIVER_PATH=/
 export PRINTSTASH_EXTENSION_DIST="$scratch/extension"
 
-for release in 0.15.1 0.16.0 0.17.0; do
+for release in 0.15.1 0.16.0 0.17.0 0.17.1; do
   echo "Testing $zip against PrintStash $release"
   container="$(docker run --detach --publish 127.0.0.1::3000 \
     --env VAULT_SETUP_MODE=trusted_network "ghcr.io/xiao-villamor/printstash:$release")"

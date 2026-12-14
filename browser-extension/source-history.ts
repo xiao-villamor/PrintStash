@@ -1,6 +1,52 @@
 import { vaultFetch } from "./vault-fetch.ts";
 import { captureUrlForVault } from "./core.ts";
 import { readBoundedMetadataResponse } from "./capture-adapter.ts";
+import { captureReviewUrl } from "./capture-result.ts";
+import { sourcePublication } from "./source-providers.ts";
+
+export interface SourceUpdateRuntime {
+  id: string;
+  getURL(path: string): string;
+  sendMessage(message: object): Promise<unknown>;
+  onMessage: {
+    addListener(listener: (message: unknown, sender: { id?: string; url?: string }) => void): void;
+  };
+}
+
+/**
+ * Page panels outlive toolbar and file windows. An extension-only notice asks
+ * peers to read their own server. It carries no vault, file links or receipt.
+ */
+export function sourceUpdates(
+  runtime: SourceUpdateRuntime,
+  currentPage: () => string | undefined,
+  refresh: () => void,
+) {
+  const type = "printstash-source-updated";
+  runtime.onMessage.addListener((message, sender) => {
+    if (
+      sender.id !== runtime.id ||
+      sender.url?.split(/[?#]/, 1)[0] !== runtime.getURL("/popup.html") ||
+      !message ||
+      typeof message !== "object" ||
+      !("type" in message) ||
+      message.type !== type ||
+      !("provider" in message) ||
+      !("itemId" in message)
+    )
+      return;
+    const source = sourcePublication(currentPage() ?? "");
+    if (source && source.code === message.provider && source.itemId === message.itemId) refresh();
+  });
+  return function announce() {
+    const source = sourcePublication(currentPage() ?? "");
+    if (!source) return;
+    // The toolbar may be the only open view.
+    void runtime
+      .sendMessage({ type, provider: source.code, itemId: source.itemId })
+      .catch(() => {});
+  };
+}
 
 const states = [
   "captured",
@@ -62,9 +108,82 @@ export async function previousCaptures(
     };
   });
 }
-export function captureHistoryLabel(item: PreviousCapture): string {
+/** A capture this browser sent, kept so History can follow it from any page. */
+export interface RecentCapture {
+  vault: string;
+  itemId: number;
+  title: string;
+}
+
+const RECENT_KEY = "recentCaptures";
+const RECENT_LIMIT = 10;
+
+interface RecentStorage {
+  get(keys: string[]): Promise<Record<string, unknown>>;
+  set(values: Record<string, unknown>): Promise<void>;
+}
+
+function isRecentCapture(value: unknown): value is RecentCapture {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "vault" in value &&
+    typeof value.vault === "string" &&
+    "itemId" in value &&
+    Number.isSafeInteger(value.itemId) &&
+    "title" in value &&
+    typeof value.title === "string"
+  );
+}
+
+async function storedCaptures(storage: RecentStorage): Promise<RecentCapture[]> {
+  const stored = (await storage.get([RECENT_KEY]))[RECENT_KEY];
+  return Array.isArray(stored) ? stored.filter(isRecentCapture) : [];
+}
+
+/** Newest first, only those sent to `vault`. */
+export async function recentCaptures(
+  storage: RecentStorage,
+  vault: string,
+): Promise<RecentCapture[]> {
+  return (await storedCaptures(storage)).filter((capture) => capture.vault === vault);
+}
+
+export async function rememberCapture(
+  storage: RecentStorage,
+  capture: RecentCapture,
+  signal: AbortSignal,
+): Promise<void> {
+  const others = (await storedCaptures(storage)).filter(
+    (stored) => stored.vault !== capture.vault || stored.itemId !== capture.itemId,
+  );
+  // A different connection can take over while the old list is in flight.
+  if (!signal.aborted)
+    await storage.set({ [RECENT_KEY]: [capture, ...others].slice(0, RECENT_LIMIT) });
+}
+
+/** A partial result can have a Model while other files still need review. */
+export function captureHistoryUrl(
+  vault: string,
+  item: Pick<PreviousCapture, "id" | "state" | "completion"> & {
+    resulting_model_id?: number | null;
+  },
+): string {
+  const model = item.resulting_model_id;
+  return item.state === "completed" &&
+    item.completion !== "partial" &&
+    model &&
+    Number.isSafeInteger(model) &&
+    model > 0
+    ? `${vault}/models/${model}`
+    : captureReviewUrl(vault, item);
+}
+
+export function captureHistoryLabel(item: Pick<PreviousCapture, "state" | "completion">): string {
   if (item.completion === "partial") return "Partially imported";
   if (item.state === "completed") return "Imported";
-  if (item.state === "failed") return "Needs attention";
+  if (item.state === "failed" || item.state === "review") return "Needs review";
+  if (item.state === "dismissed") return "Dismissed";
+  if (item.state === "importing") return "Importing";
   return "Pending";
 }

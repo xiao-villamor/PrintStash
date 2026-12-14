@@ -136,11 +136,55 @@ describe("Thingiverse browser capture", () => {
   });
   it.each([
     {
+      label: "keeps supported files beside a Blender project",
+      extras: [{ id: 201, name: "Gyroid_Sphere.stl" }],
+      expected: [
+        {
+          id: "201",
+          filename: "Gyroid_Sphere.stl",
+          fileType: "stl",
+          url: "https://www.thingiverse.com/download:201",
+        },
+      ],
+    },
+    { label: "offers manual capture when nothing is supported", extras: [], expected: [] },
+  ])("$label", async ({ extras, expected }) => {
+    vi.stubGlobal("location", { href: "https://www.thingiverse.com/thing:100/files" });
+    document.body.innerHTML = '<button aria-label="Download Gyroid_Sphere.blend">Download</button>';
+    const files = [{ id: 200, name: "Gyroid_Sphere.blend" }, ...extras];
+    Object.defineProperty(document.querySelector("button"), "__reactFiber$test", {
+      enumerable: true,
+      value: { memoizedProps: { thing: { id: 100, files } }, return: null },
+    });
+    expect(
+      await requestThingiverseFilesInMainWorld({
+        sourceItemId: "100",
+        endpoint: "https://www.thingiverse.com/api/v2/things/100/complete",
+        maxResponseBytes: 1024,
+      }),
+    ).toEqual({ ok: true, files: expected });
+  });
+  it.each([
+    {
       label: "too many files",
       files: Array.from({ length: 257 }, (_, index) => ({
         id: index + 1,
         name: `cube${index}.stl`,
       })),
+    },
+    {
+      label: "duplicate identity across formats",
+      files: [
+        { id: 200, name: "cube.blend" },
+        { id: 200, name: "cube.stl" },
+      ],
+    },
+    {
+      label: "unsafe sidecars",
+      files: [
+        { id: 201, name: "../cube.blend" },
+        { id: 200, name: "cube.stl" },
+      ],
     },
     { label: "unsafe filename", files: [{ id: 200, name: "../cube.stl" }] },
     {

@@ -8,6 +8,7 @@
  * extension pages and never by content scripts.
  */
 import type { CaptureDestination } from "./capture-preferences.ts";
+import { CAPTURE_MAX_IMAGES } from "./capture-transport.ts";
 
 export const DETACHED_CAPTURE_KEY = "printstash.detached-capture:v1";
 const DETACHED_CAPTURE_MAX_AGE_MS = 10 * 60 * 1000;
@@ -23,6 +24,10 @@ export interface DetachedCapture<Manual> {
   pageUrl: string;
   /** The attach step the popup was showing, or null to pick a cover. */
   manual: Manual | null;
+  /** Presence means a reviewed publication, even if the user cleared every file. */
+  fileIds?: string[];
+  /** Re-read the gallery in the bound tab. Never put its URLs in storage. */
+  imageIds?: string[];
   importAgain: boolean;
   collection: CaptureDestination | null;
   tags: string;
@@ -91,6 +96,15 @@ export async function takeDetachedCapture<Manual>(
     now - capture.savedAt > DETACHED_CAPTURE_MAX_AGE_MS ||
     typeof capture.tags !== "string" ||
     typeof capture.importAgain !== "boolean" ||
+    (capture.fileIds !== undefined &&
+      (capture.manual !== null ||
+        !Array.isArray(capture.fileIds) ||
+        !capture.fileIds.every((id) => typeof id === "string" && /^[\w.:-]{1,260}$/.test(id)) ||
+        new Set(capture.fileIds).size !== capture.fileIds.length)) ||
+    (capture.imageIds !== undefined &&
+      (!Array.isArray(capture.imageIds) ||
+        capture.imageIds.length > CAPTURE_MAX_IMAGES ||
+        !capture.imageIds.every((id) => typeof id === "string" && /^[a-f0-9]{64}$/.test(id)))) ||
     (capture.collection !== null && !isDestination(capture.collection)) ||
     (capture.manual !== null && !isManual(capture.manual))
   )
@@ -99,6 +113,8 @@ export async function takeDetachedCapture<Manual>(
     tabId: page.tabId,
     pageUrl: page.url,
     manual: capture.manual as Manual | null,
+    ...(capture.fileIds ? { fileIds: capture.fileIds } : {}),
+    ...(capture.imageIds ? { imageIds: capture.imageIds } : {}),
     importAgain: capture.importAgain,
     collection: capture.collection as CaptureDestination | null,
     tags: capture.tags,
