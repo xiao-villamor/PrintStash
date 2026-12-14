@@ -575,6 +575,13 @@ class VaultStatsRead(BaseModel):
     storage: StorageUsageRead
 
 
+class LibraryCountsRead(BaseModel):
+    """Model and file totals for a dashboard, scoped to the caller's model access."""
+
+    model_count: int
+    file_count: int
+
+
 class CollectionStatRead(BaseModel):
     collection_id: Optional[int] = None
     name: str

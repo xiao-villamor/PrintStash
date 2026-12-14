@@ -4,6 +4,7 @@
 
 ### Added
 
+- Dashboards such as Homarr can show how many Models and files are in the library. `GET /api/v1/models/stats/library` accepts a **Read library** API key and returns only the totals the key's account can view. See [Show library totals on a dashboard](docs/dashboards.md).
 - **Materials** shows how much filament each spool has left as a gauge beside its weight, with spools at 15% or less marked as low.
 - Printer cards show a **Filaments** strip with a tile for each loaded feed: its colour, material, spool and how much is left, with a detail panel to assign or change the spool. Levels come from Spoolman for anyone who can view the printer, or from the printer's own estimate.
 - Printer cards show the bound smart outlet under **Power** with its latest power reading.
@@ -65,6 +66,8 @@
 - **Printer feeds.** Changing one feed preserves other tool assignments and manual records hidden by a current printer report. An unchanged heartbeat no longer interrupts edits. PrintStash still warns you about concurrent edits and changes reported by the printer. Switching Spoolman servers preserves recorded spool details even when the new server reuses a number.
 - On Linux, PrintStash no longer rejects a mesh job at startup when the first memory reading belongs to the parent process.
 - **Spoolman consumption.** PrintStash now checks the individual Moonraker printer before deducting material. A missing setting or a timeout can no longer authorize a second deduction. Administrators can check tracking under **Materials & maintenance** and reconcile uncertain records in **Settings → Spoolman**. The old force override no longer applies. [Configuration and recovery](docs/provider-support.md#spoolman-consumption)
+- Statistics now averages filament cost over completed prints with a recorded cost in both the Overview and the printer table. Dashboard panels label filament costs explicitly and distinguish missing costs from zero.
+- Printer telemetry shows the time covered in each chart interval when you zoom in or change the sampling rate.
 - A Bambu start uses fresh printer status, refuses to start while slicing, and avoids replaying a start if the MQTT connection drops. The queue keeps an uncertain start visible for operator resolution.
 - 3MF conversions identify the slicer that saved a project and refuse conflicting signatures. Review what the target slicer may change before downloading a conversion or opening it in a slicer.
 - Multipart Model details are beside the parts list when the editor has room, and long part lists stay within the editor's scroll area. ([#784](https://github.com/xiao-villamor/PrintStash/issues/784))

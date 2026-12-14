@@ -101,6 +101,10 @@ Keep release evidence and manual validation records private under `reports/`.
         of `truenas/apps` and open the PR; the ordered steps are in the TrueNAS
         section below.
       - Unraid: nothing to do; Community Applications re-reads the template.
+      - Official MCP Registry: `mcp-publisher validate`, then log in with the
+        `printstash.org` domain key and run `mcp-publisher publish
+        catalogues/mcp-registry/server.json`. The maintainer holds the key, so
+        they run the login. See the README section for the steps.
       - Link each store PR from the GitHub release notes, and record anything a
         store reviewer changed (for example a reassigned port) back in
         `catalogues/`.

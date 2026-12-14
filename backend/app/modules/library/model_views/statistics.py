@@ -38,6 +38,7 @@ from app.modules.analytics.reads import projected_dashboard_prints
 from app.schemas.models import (
     CollectionStatRead,
     FilamentStatRead,
+    LibraryCountsRead,
     ModelStatRead,
     PrintDataCoverageRead,
     PrinterFailuresRead,
@@ -60,7 +61,7 @@ from app.schemas.print_history_statistics import (
     StatsPeriod,
 )
 
-from .access import _apply_model_access
+from .access import accessible_live_model_ids_stmt
 
 # ---------------------------------------------------------------------------
 # Vault stats
@@ -93,13 +94,27 @@ def _cached_storage_usage(session: Session) -> dict:
     return usage
 
 
+def library_counts(session: Session, user: User) -> LibraryCountsRead:
+    """The Model and file totals of ``vault_stats``, without vault-wide facts.
+
+    A read-only dashboard key reads this instead of ``vault_stats``, whose
+    collection, tag, printer and storage figures ignore the caller's access.
+    """
+    model_ids = accessible_live_model_ids_stmt(session, user).cte("vault_models")
+    model_count, file_count = session.execute(
+        select(
+            select(func.count()).select_from(model_ids).scalar_subquery(),
+            select(func.count(File.id))
+            .join(model_ids, model_ids.c.id == File.model_id)
+            .where(live(File))
+            .scalar_subquery(),
+        )
+    ).one()
+    return LibraryCountsRead(model_count=model_count, file_count=file_count)
+
+
 def vault_stats(session: Session, user: User) -> VaultStatsRead:
-    live_model_ids = select(Model.id).where(
-        live(Model), Model.hash != SENTINEL_MODEL_HASH
-    )
-    live_model_ids = _apply_model_access(live_model_ids, session, user).cte(
-        "vault_models"
-    )
+    live_model_ids = accessible_live_model_ids_stmt(session, user).cte("vault_models")
     file_stats = (
         select(
             func.count(File.id).label("file_count"),

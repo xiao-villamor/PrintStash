@@ -45,6 +45,7 @@ LIBRARY_READS = [
     pytest.param("/api/v1/models/outliner", {"limit": 10}, id="outliner"),
     pytest.param("/api/v1/models/facets", {}, id="facets"),
     pytest.param("/api/v1/models/stats", {}, id="vault-stats"),
+    pytest.param("/api/v1/models/stats/library", {}, id="library-counts"),
     pytest.param("/api/v1/multipart-models", {"limit": 10}, id="multipart-models"),
     pytest.param("/api/v1/documents", {"limit": 10}, id="documents"),
     pytest.param("/api/v1/documents/trash", {}, id="document-trash"),

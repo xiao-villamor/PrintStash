@@ -1,0 +1,32 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "org.printstash/printstash",
+  "title": "PrintStash",
+  "description": "Let an AI assistant search, organize and print from your self-hosted PrintStash library over OAuth.",
+  "version": "0.17.1",
+  "websiteUrl": "https://www.printstash.org/en/docs/guides/mcp/",
+  "repository": {
+    "url": "https://github.com/xiao-villamor/PrintStash",
+    "source": "github",
+    "id": "1246079421"
+  },
+  "icons": [
+    {
+      "src": "https://www.printstash.org/apple-touch-icon.png",
+      "mimeType": "image/png",
+      "sizes": ["180x180"]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://{your-instance}/mcp",
+      "variables": {
+        "your-instance": {
+          "description": "The public HTTPS host of your own self-hosted PrintStash instance, for example vault.example.com. Each user runs PrintStash themselves; there is no central PrintStash MCP endpoint.",
+          "isRequired": true
+        }
+      }
+    }
+  ]
+}
