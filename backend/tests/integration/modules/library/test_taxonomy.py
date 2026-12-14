@@ -141,7 +141,7 @@ class TestCollectionPathsWithSharedSlugs:
     @pytest.mark.parametrize(
         "spelling", ["workshop/model-2", "Workshop/工具", "WORKSHOP / 工具"]
     )
-    def test_find_reads_slugs_and_names(self, db_session, spelling: str) -> None:
+    def test_find_accepts_either_path_spelling(self, db_session, spelling: str) -> None:
         from app.modules.library.taxonomy import (
             find_collection,
             resolve_or_create_collection,
