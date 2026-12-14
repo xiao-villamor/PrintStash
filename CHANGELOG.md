@@ -4,6 +4,7 @@
 
 ### Added
 
+- Dashboards such as Homarr can show how many Models and files are in the library. `GET /api/v1/models/stats/library` accepts a **Read library** API key and returns only the totals the key's account can view. See [Show library totals on a dashboard](docs/dashboards.md).
 - **Materials** shows how much filament each spool has left as a gauge beside its weight, with spools at 15% or less marked as low.
 - Printer cards show a **Filaments** strip with a tile for each loaded feed: its colour, material, spool and how much is left, with a detail panel to assign or change the spool. Levels come from Spoolman for anyone who can view the printer, or from the printer's own estimate.
 - Printer cards show the bound smart outlet under **Power** with its latest power reading.

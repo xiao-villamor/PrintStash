@@ -163,6 +163,7 @@ from app.schemas.models import (
     ArtifactOutcomeRead,
     FileRevisionUpdate,
     ImportedPrintJobRead,
+    LibraryCountsRead,
     ManualPrintJobCreate,
     ModelBatchDelete,
     ModelBatchMove,
@@ -847,6 +848,25 @@ def vault_stats(
     session: Session = Depends(get_session),
 ) -> VaultStatsRead:
     return models_statistics.vault_stats(session, current_user)
+
+
+@router.get(
+    "/stats/library",
+    response_model=LibraryCountsRead,
+    summary="Model and file totals for dashboards",
+    description=(
+        "Counts the live Models and their files that the caller can view. A "
+        "Read library API key can call it, so a dashboard such as Homarr needs "
+        "no account credential. Unlike /models/stats it returns no vault-wide "
+        "counts or storage usage."
+    ),
+)
+@allow_scoped_api_key(ApiKeyOperation.READ)
+def library_counts(
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> LibraryCountsRead:
+    return models_statistics.library_counts(session, current_user)
 
 
 @router.get(

@@ -16384,6 +16384,25 @@
         "title": "LegacyUnassessedVolumeRead",
         "type": "object"
       },
+      "LibraryCountsRead": {
+        "description": "Model and file totals for a dashboard, scoped to the caller's model access.",
+        "properties": {
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
+          "model_count": {
+            "title": "Model Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model_count",
+          "file_count"
+        ],
+        "title": "LibraryCountsRead",
+        "type": "object"
+      },
       "LibraryCreate": {
         "additionalProperties": false,
         "properties": {
@@ -61605,6 +61624,33 @@
           }
         ],
         "summary": "Vault library and storage summary",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/models/stats/library": {
+      "get": {
+        "description": "Counts the live Models and their files that the caller can view. A Read library API key can call it, so a dashboard such as Homarr needs no account credential. Unlike /models/stats it returns no vault-wide counts or storage usage.",
+        "operationId": "library_counts_api_v1_models_stats_library_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryCountsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Model and file totals for dashboards",
         "tags": [
           "models"
         ]
