@@ -8313,7 +8313,11 @@
   "workshop.focusGone": "Dieser Auftrag ist nicht mehr verfügbar.",
   "workshop.normalQueue": "Zur Warteschlange",
   "workshop.sessionUnavailable": "Das Konto konnte nicht verifiziert werden.",
-  "Active spool": "Aktive Spule",
-  "Loaded spools": "Geladene Spulen",
-  "Filament left": "Verbleibendes Filament"
+  "Filament left": "Verbleibendes Filament",
+  "Feed {value1}": "Zufuhr {value1}",
+  "Change spool": "Spule wechseln",
+  "Assign spool": "Spule zuweisen",
+  "Power": "Stromversorgung",
+  "No recent reading": "Kein aktueller Messwert",
+  "{value1} W": "{value1} W"
 }

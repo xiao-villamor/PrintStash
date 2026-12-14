@@ -57,6 +57,7 @@ from app.db.models import (
     RoutingStrategy,
     User,
 )
+from app.db.models.energy import Quantity
 from app.modules.identity.auth import create_access_token
 from app.modules.printing import fleet
 from app.modules.printing.observations import LivePrintObservation
@@ -80,6 +81,7 @@ from tests.factories import (
     grant_printer_role,
     printer_config,
 )
+from tests.factories.energy_meters import Meter
 from tests.factories.printers import record_observation
 from tests.factories.protocols import HeadersFor, MakePrinter, MakeUser
 
@@ -2229,6 +2231,74 @@ class TestFleet:
             "untracked": (None, None, None),
         }
 
+    def test_summary_reports_the_latest_power_of_the_bound_outlet(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        printer = build_printer(db_session)
+        assert printer.id is not None
+        meter = Meter(db_session, printer.id)
+        binding = meter.bind()
+        now = utcnow().replace(microsecond=0)
+        meter.reading(
+            binding, now - timedelta(minutes=2), 9_100, quantity=Quantity.POWER
+        )
+        meter.reading(
+            binding, now - timedelta(seconds=30), 163_500, quantity=Quantity.POWER
+        )
+        # A newer energy counter sample is not a power reading.
+        meter.reading(binding, now, 48_210_000, quantity=Quantity.ENERGY)
+        db_session.commit()
+
+        response = client.get("/api/v1/fleet/summary", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert response.json()["printers"][0]["power"] == {
+            "connection_name": "Private meter",
+            "health": "connected",
+            "watts": 163.5,
+            # Stored and served as naive UTC, like the meter endpoint.
+            "observed_at": (now - timedelta(seconds=30))
+            .replace(tzinfo=None)
+            .isoformat(),
+        }
+
+    def test_summary_withholds_power_older_than_ten_minutes(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        printer = build_printer(db_session)
+        assert printer.id is not None
+        meter = Meter(db_session, printer.id)
+        binding = meter.bind()
+        meter.reading(
+            binding, utcnow() - timedelta(minutes=11), 9_100, quantity=Quantity.POWER
+        )
+        db_session.commit()
+
+        response = client.get("/api/v1/fleet/summary", headers=auth_headers)
+
+        power = response.json()["printers"][0]["power"]
+        assert (power["connection_name"], power["watts"], power["observed_at"]) == (
+            "Private meter",
+            None,
+            None,
+        )
+
+    def test_summary_has_no_power_for_a_printer_without_a_current_outlet(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        unbound = build_printer(db_session, name="Unbound")
+        retired = build_printer(db_session, name="Retired outlet")
+        assert retired.id is not None
+        Meter(db_session, retired.id).bind(end=utcnow())
+        db_session.commit()
+
+        response = client.get("/api/v1/fleet/summary", headers=auth_headers)
+
+        assert {row["name"]: row["power"] for row in response.json()["printers"]} == {
+            unbound.name: None,
+            retired.name: None,
+        }
+
     def test_summarises_every_state_that_makes_a_printer_unavailable(
         self,
         client: TestClient,
@@ -2308,6 +2378,7 @@ class TestFleet:
                 "group": None,
                 "loaded_slots": [],
                 "loaded_material_slots": [],
+                "power": None,
                 "telemetry": None,
                 "nozzle_diameter_mm": None,
                 "current_job_id": None,

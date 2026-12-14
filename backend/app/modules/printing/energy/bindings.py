@@ -1,8 +1,10 @@
 """One printer per outlet, preserving closed intervals and stale-write fences."""
 
+from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import or_, update
+from sqlalchemy import func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
@@ -11,6 +13,7 @@ from app.core.time import ensure_utc, utcnow
 from app.db.models import JobKind, Printer, PrinterRole, PrinterStatus, User
 from app.db.models.energy import (
     EnergyBinding,
+    EnergyConnection,
     EnergyHealth,
     EnergyReading,
     EnergyWork,
@@ -50,6 +53,75 @@ def _active(
     if lock:
         query = query.with_for_update()
     return session.exec(query).one_or_none()
+
+
+# A power sample older than this no longer describes the outlet's present draw.
+POWER_FRESHNESS = timedelta(minutes=10)
+
+
+@dataclass(frozen=True, slots=True)
+class PowerSnapshot:
+    """The outlet bound to a printer and its latest power report, if recent."""
+
+    connection_name: str
+    health: EnergyHealth
+    milliwatts: int | None
+    observed_at: datetime | None
+
+
+def power_snapshots(
+    session: Session, printer_ids: Collection[int]
+) -> dict[int, PowerSnapshot]:
+    """Read every active outlet and its newest power sample in two bounded queries."""
+    if not printer_ids:
+        return {}
+    bound = session.exec(
+        select(EnergyBinding, EnergyConnection.name)
+        .join(EnergyConnection, col(EnergyConnection.id) == EnergyBinding.connection_id)
+        .where(
+            col(EnergyBinding.printer_id).in_(printer_ids),
+            col(EnergyBinding.ended_at).is_(None),
+        )
+    ).all()
+    if not bound:
+        return {}
+    since = utcnow() - POWER_FRESHNESS
+    ranked = (
+        select(
+            col(EnergyReading.binding_id),
+            col(EnergyReading.value),
+            col(EnergyReading.observed_at),
+            func.row_number()
+            .over(
+                partition_by=col(EnergyReading.binding_id),
+                order_by=(
+                    col(EnergyReading.observed_at).desc(),
+                    col(EnergyReading.id).desc(),
+                ),
+            )
+            .label("rank"),
+        )
+        .where(
+            col(EnergyReading.binding_id).in_([row.id for row, _ in bound]),
+            col(EnergyReading.quantity) == Quantity.POWER,
+            col(EnergyReading.observed_at) >= since,
+        )
+        .subquery()
+    )
+    latest = {
+        binding_id: (value, observed_at)
+        for binding_id, value, observed_at in session.exec(
+            select(ranked.c.binding_id, ranked.c.value, ranked.c.observed_at).where(
+                ranked.c.rank == 1
+            )
+        ).all()
+    }
+    snapshots: dict[int, PowerSnapshot] = {}
+    for row, name in bound:
+        assert row.printer_id is not None and row.id is not None
+        value, observed_at = latest.get(row.id, (None, None))
+        snapshots[row.printer_id] = PowerSnapshot(name, row.health, value, observed_at)
+    return snapshots
 
 
 def current(session: Session, printer_id: int) -> BindingRead | None:

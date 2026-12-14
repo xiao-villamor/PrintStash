@@ -40,6 +40,7 @@ from app.modules.printing import (
     observations,
     print_options,
     print_spools,
+    spool_levels,
     spool_reservations,
 )
 from app.modules.printing.jobs import wake_dispatch
@@ -50,6 +51,7 @@ from app.schemas.fleet import (
     BatchCreate,
     DispatchOutcomeResolution,
     FleetOverviewRead,
+    FleetSpoolLevels,
     FleetSummary,
     MaintenanceLogCreate,
     MaintenanceLogRead,
@@ -141,6 +143,16 @@ def get_fleet_overview(
     session: Session = Depends(get_session),
 ) -> FleetOverviewRead:
     return fleet_overview.read_overview(session, current_user)
+
+
+@router.get("/spool-levels", response_model=FleetSpoolLevels)
+async def get_fleet_spool_levels(
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> FleetSpoolLevels:
+    """Filament left on spools loaded in the caller's printers, from Spoolman."""
+    printer_ids = printer_rbac.accessible_printer_ids(session, current_user)
+    return await spool_levels.read_levels(session, printer_ids)
 
 
 @router.get("/summary", response_model=FleetSummary)

@@ -8313,7 +8313,11 @@
   "workshop.focusGone": "Cette tâche n’est plus disponible.",
   "workshop.normalQueue": "File d’impression",
   "workshop.sessionUnavailable": "Impossible de vérifier le compte.",
-  "Active spool": "Bobine active",
-  "Loaded spools": "Bobines chargées",
-  "Filament left": "Filament restant"
+  "Filament left": "Filament restant",
+  "Feed {value1}": "Emplacement {value1}",
+  "Change spool": "Changer de bobine",
+  "Assign spool": "Attribuer une bobine",
+  "Power": "Alimentation",
+  "No recent reading": "Aucune mesure récente",
+  "{value1} W": "{value1} W"
 }

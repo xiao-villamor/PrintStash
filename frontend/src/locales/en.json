@@ -8313,7 +8313,11 @@
   "workshop.focusGone": "This job is no longer available.",
   "workshop.normalQueue": "Normal queue",
   "workshop.sessionUnavailable": "The account could not be verified.",
-  "Active spool": "Active spool",
-  "Loaded spools": "Loaded spools",
-  "Filament left": "Filament left"
+  "Filament left": "Filament left",
+  "Feed {value1}": "Feed {value1}",
+  "Change spool": "Change spool",
+  "Assign spool": "Assign spool",
+  "Power": "Power",
+  "No recent reading": "No recent reading",
+  "{value1} W": "{value1} W"
 }

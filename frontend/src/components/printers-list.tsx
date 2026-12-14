@@ -19,12 +19,13 @@ import { Link } from "@/lib/link";
 import {
   PrinterRead,
   type FleetPrinterTelemetry,
+  type FleetSpoolLevel,
   type FleetSummary,
   type PrinterCreate,
   type PrinterStatus,
 } from "@/types";
 import { FLEET_LIVE_REFRESH_MS, usePrinterCatalogCommands } from "@/features/printers/queries";
-import { useFleetSummary, usePrinters } from "@/lib/queries";
+import { useFleetSpoolLevels, useFleetSummary, usePrinters } from "@/lib/queries";
 import { toast } from "@/lib/toast";
 import { useAuth } from "@/lib/auth-context";
 import {
@@ -61,9 +62,8 @@ import {
   type PrinterArtworkPreference,
 } from "@/lib/printer-card-display";
 import { printerArtwork } from "@/lib/orca-printer-images";
-import { formatNumber, formatPercent } from "@/lib/format";
-import { SpoolFillMeter } from "@/features/printers/spool-fill-meter";
-import { isLowSpool, spoolIdentityLabel } from "@/features/printers/spool-display";
+import { formatNumber } from "@/lib/format";
+import { FleetFeeds, FleetPower, type FleetLoadedSlot } from "@/components/fleet-card-supplies";
 import { PrinterProgress } from "@/components/printer-progress";
 import {
   ArrowUpRight,
@@ -102,6 +102,8 @@ const STATUS_PRIORITY = {
 } satisfies Record<PrinterStatus, number>;
 
 const FLEET_GROUPING_KEY = "printstash.fleet.group-printers";
+
+const NO_LEVELS: ReadonlyMap<string, FleetSpoolLevel> = new Map();
 
 function printerGroup(printer: PrinterRead): string | null {
   return printer.group?.trim() || null;
@@ -187,6 +189,21 @@ export function PrintersPage() {
     () => new Map(summary?.printers.map((row) => [row.printer_id, row])),
     [summary],
   );
+  const hasTrackedSpools = Boolean(
+    summary?.printers.some((row) =>
+      row.loaded_material_slots?.some((slot) => slot.spool_id != null),
+    ),
+  );
+  const levelsQuery = useFleetSpoolLevels({ enabled: activeView === "fleet" && hasTrackedSpools });
+  const spoolLevels = useMemo(() => {
+    const byPrinter = new Map<number, Map<string, FleetSpoolLevel>>();
+    for (const level of levelsQuery.data?.levels ?? []) {
+      const slots = byPrinter.get(level.printer_id) ?? new Map<string, FleetSpoolLevel>();
+      slots.set(level.slot_key, level);
+      byPrinter.set(level.printer_id, slots);
+    }
+    return byPrinter;
+  }, [levelsQuery.data]);
   const visiblePrinters = useMemo(
     () =>
       printers
@@ -238,6 +255,7 @@ export function PrintersPage() {
         key={printer.id}
         printer={printer}
         row={fleetRows.get(printer.id)}
+        levels={spoolLevels.get(printer.id) ?? NO_LEVELS}
         artworkPreference={artworkPreference}
         grouped={grouped}
         onSettings={setSettingsTarget}
@@ -682,6 +700,7 @@ function FleetMetric({
 function FleetPrinterCard({
   printer,
   row,
+  levels,
   artworkPreference,
   grouped,
   onSettings,
@@ -691,6 +710,7 @@ function FleetPrinterCard({
 }: {
   printer: PrinterRead;
   row: FleetPrinterRow | undefined;
+  levels: ReadonlyMap<string, FleetSpoolLevel>;
   artworkPreference: PrinterArtworkPreference;
   grouped: boolean;
   onSettings: (printer: PrinterRead) => void;
@@ -851,21 +871,17 @@ function FleetPrinterCard({
               )}
             </div>
           </div>
-          {row && (row.nozzle_diameter_mm !== null || loadedSlots.length > 0) && (
-            <div className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border px-4 py-2.5">
-              {row.nozzle_diameter_mm !== null && (
-                <span className="font-mono text-2xs text-muted-foreground">
-                  {uiText("{value1} mm nozzle", { value1: formatNumber(row.nozzle_diameter_mm) })}
-                </span>
-              )}
+          {row && (row.nozzle_diameter_mm !== null || loadedSlots.length > 0 || row.power) && (
+            <div className="space-y-2.5 border-t border-border px-4 py-3">
               {loadedSlots.length > 0 && (
-                <span className="text-2xs text-muted-foreground">
-                  {uiText(loadedSlots.length === 1 ? "Active spool" : "Loaded spools")}
-                </span>
+                <FleetFeeds printerId={printer.id} slots={loadedSlots} levels={levels} />
               )}
-              {loadedSlots.map((slot) => (
-                <LoadedSpoolChip key={slot.slot_key} slot={slot} />
-              ))}
+              {row.power && <FleetPower power={row.power} />}
+              {row.nozzle_diameter_mm !== null && (
+                <p className="font-mono text-2xs text-muted-foreground">
+                  {uiText("{value1} mm nozzle", { value1: formatNumber(row.nozzle_diameter_mm) })}
+                </p>
+              )}
             </div>
           )}
         </article>
@@ -922,46 +938,6 @@ function FleetPrinterCard({
         </>
       )}
     </DropdownMenu>
-  );
-}
-
-type FleetLoadedSlot = NonNullable<FleetPrinterRow["loaded_material_slots"]>[number];
-
-function LoadedSpoolChip({ slot }: { slot: FleetLoadedSlot }) {
-  const color =
-    slot.color_hex && /^#[0-9a-f]{6}$/i.test(slot.color_hex) ? slot.color_hex : undefined;
-  // A recorded spool names what is loaded; otherwise the slot label is all we know.
-  const spool = slot.spool_id != null ? spoolIdentityLabel(slot.spool_id, slot.spool_name) : null;
-  const fill = slot.remain_percent ?? null;
-  return (
-    <span
-      title={[spool, slot.label, color].filter(Boolean).join(" · ")}
-      className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-md border border-border px-1.5 py-0.5 text-2xs"
-    >
-      {color && (
-        <span
-          aria-hidden
-          className="size-2.5 shrink-0 rounded-md border border-input"
-          style={{ backgroundColor: color }}
-        />
-      )}
-      {slot.material_type && <span className="font-medium">{slot.material_type}</span>}
-      {spool ? (
-        <span className="min-w-0 break-words">{spool}</span>
-      ) : (
-        <span className="min-w-0 break-words text-muted-foreground">{slot.label}</span>
-      )}
-      {fill !== null && (
-        <span className="inline-flex items-center gap-1">
-          <SpoolFillMeter percent={fill} className="w-8" />
-          <span
-            className={`font-mono tabular-nums ${isLowSpool(fill) ? "text-warning" : "text-muted-foreground"}`}
-          >
-            {formatPercent(Math.round(fill))}
-          </span>
-        </span>
-      )}
-    </span>
   );
 }
 

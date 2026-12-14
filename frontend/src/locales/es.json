@@ -8313,7 +8313,11 @@
   "workshop.focusGone": "Este trabajo ya no está disponible.",
   "workshop.normalQueue": "Cola de impresión",
   "workshop.sessionUnavailable": "No se pudo verificar la cuenta.",
-  "Active spool": "Bobina activa",
-  "Loaded spools": "Bobinas cargadas",
-  "Filament left": "Filamento restante"
+  "Filament left": "Filamento restante",
+  "Feed {value1}": "Posición {value1}",
+  "Change spool": "Cambiar bobina",
+  "Assign spool": "Asignar bobina",
+  "Power": "Alimentación",
+  "No recent reading": "Sin lectura reciente",
+  "{value1} W": "{value1} W"
 }

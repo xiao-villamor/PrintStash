@@ -8246,7 +8246,11 @@
   "workshop.focusGone": "このジョブは利用できなくなりました。",
   "workshop.normalQueue": "印刷キューに戻る",
   "workshop.sessionUnavailable": "アカウントを確認できませんでした。",
-  "Active spool": "使用中のスプール",
-  "Loaded spools": "装填済みのスプール",
-  "Filament left": "残りのフィラメント"
+  "Filament left": "残りのフィラメント",
+  "Feed {value1}": "フィード {value1}",
+  "Change spool": "スプールを変更",
+  "Assign spool": "スプールを割り当て",
+  "Power": "電源",
+  "No recent reading": "最近の測定値なし",
+  "{value1} W": "{value1} W"
 }

@@ -8246,7 +8246,11 @@
   "workshop.focusGone": "此任务已不可用。",
   "workshop.normalQueue": "返回打印队列",
   "workshop.sessionUnavailable": "无法验证此帐户。",
-  "Active spool": "当前耗材卷",
-  "Loaded spools": "已装载的耗材卷",
-  "Filament left": "剩余耗材"
+  "Filament left": "剩余耗材",
+  "Feed {value1}": "料位 {value1}",
+  "Change spool": "更换耗材卷",
+  "Assign spool": "分配耗材卷",
+  "Power": "电源",
+  "No recent reading": "暂无最新读数",
+  "{value1} W": "{value1} W"
 }
