@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { refreshLibraryMetadata } from "@/features/library/metadata";
 import { useTaxonomyCommands } from "@/features/library/taxonomy";
 
-import { captureEditingBase } from "@/lib/api/editing";
+import { captureEditingBase, isSameEditingBase } from "@/lib/api/editing";
 
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -80,6 +80,7 @@ import { useAuthenticatedAssetUrl } from "@/lib/use-authenticated-asset-url";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { keyboardOverlayOpen, modalOverlayOpen } from "@/lib/keyboard-commands";
 import { ModelPrinterFileRead, ModelRead, TagRead } from "@/types";
+import type { EditingBase } from "@/types/editing";
 
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Button } from "@/components/ui/button";
@@ -657,6 +658,20 @@ function ModelDetailPresentation({
     }
   }
 
+  // The drawer's Cover button saves immediately, outside Save changes. A cover
+  // written against the drawer's own base is this draft's change, so the draft
+  // moves past it; one written over a foreign edit leaves the base stale so
+  // Save changes still reports that edit.
+  async function publishCover(saved: ModelRead, base: EditingBase) {
+    const lifetime = editLifetime.current;
+    if (!(await setModel(saved))) return false;
+    if (lifetime === editLifetime.current)
+      setEditBase((current) =>
+        isSameEditingBase(current, base) ? captureEditingBase(saved) : current,
+      );
+    return true;
+  }
+
   async function useReviewedVersion() {
     const lifetime = editLifetime.current;
     if (
@@ -1004,7 +1019,7 @@ function ModelDetailPresentation({
         {coverOpen && canEditModel && auth.isAuthenticated && (
           <ModelCoverEditor
             model={model}
-            publish={setModel}
+            publish={publishCover}
             capture={
               viewerReady && viewerMode === "model" && meshFile
                 ? async () => {
@@ -1175,10 +1190,14 @@ function ModelDetailPresentation({
                     variant="outline"
                     size="sm"
                     disabled={saving}
+                    aria-describedby="model-cover-saves-separately"
                     onClick={() => setCoverOpen(true)}
                   >
                     {uiText("modelCover.edit")}
                   </Button>
+                  <p id="model-cover-saves-separately" className="text-sm text-muted-foreground">
+                    {uiText("modelCover.savesSeparately")}
+                  </p>
                 </div>
                 <ModelMetadataFields editor={modelMetadataEditor} />
               </>

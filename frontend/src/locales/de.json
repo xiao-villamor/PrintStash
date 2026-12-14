@@ -6093,6 +6093,7 @@
   "printstash.org": "printstash.org",
   "{value1} UTC": "{value1} UTC",
   "modelCover.edit": "Titelbild bearbeiten",
+  "modelCover.savesSeparately": "Titelbildänderungen werden sofort gespeichert, unabhängig von Änderungen speichern.",
   "modelCover.title": "Modell-Titelbild",
   "modelCover.description": "Wähle das Bild aus, das in deiner Bibliothek angezeigt wird. Deine Auswahl bleibt bestehen, wenn automatische Vorschaubilder neu erstellt werden.",
   "modelCover.current": "Aktuelles Modell-Titelbild",

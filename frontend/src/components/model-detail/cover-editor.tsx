@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { ProtectedThumbnail } from "@/components/protected-thumbnail";
 import { provenanceOptions } from "@/features/library/provenance";
-import { useModelCoverEditing, type PublishModel } from "@/features/library/model-detail";
+import { useModelCoverEditing, type PublishCover } from "@/features/library/model-detail";
 import { getModelSourceCoverContentPath } from "@/lib/api/provenance";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
@@ -21,7 +21,7 @@ export function ModelCoverEditor({
   onClose,
 }: {
   model: ModelRead;
-  publish: PublishModel;
+  publish: PublishCover;
   capture: (() => Promise<Blob>) | null;
   onClose: () => void;
 }) {

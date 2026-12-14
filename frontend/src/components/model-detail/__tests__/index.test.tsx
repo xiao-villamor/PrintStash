@@ -1096,6 +1096,86 @@ describe("ModelDetail", () => {
       expect(app.requestsWithMethod("PATCH")).toHaveLength(2);
     });
 
+    it("says a drawer cover change saves separately from Save changes", async () => {
+      const user = userEvent.setup();
+      renderDetail();
+      await openEdit(user);
+
+      expect(screen.getByRole("button", { name: "Edit cover" })).toHaveAccessibleDescription(
+        "Cover changes save right away, separately from Save changes.",
+      );
+    });
+
+    it("saves the draft after a cover chosen from the drawer", async () => {
+      const user = userEvent.setup();
+      let version: string | null = null;
+      const app = renderDetail({
+        routes: {
+          "PUT /api/v1/models/1/cover": json(aModel({ has_custom_cover: true, edit_version: 2 })),
+          "PATCH /api/v1/models/1": (_url, init) => {
+            version = new Headers(init?.headers).get("If-Match");
+            return version === '"model-1-eaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-v2"'
+              ? json(aModel({ name: "My draft", has_custom_cover: true, edit_version: 3 }))
+              : json({ detail: "edit_conflict" }, 412);
+          },
+        },
+      });
+      await openEdit(user);
+      await user.clear(screen.getByRole("textbox", { name: "Name" }));
+      await user.type(screen.getByRole("textbox", { name: "Name" }), "My draft");
+      await user.click(screen.getByRole("button", { name: "Edit cover" }));
+      await user.upload(
+        await screen.findByLabelText("Upload image"),
+        new File(["png"], "chosen.png", { type: "image/png" }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Model cover" })).not.toBeInTheDocument(),
+      );
+
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(await screen.findByRole("heading", { level: 1, name: "My draft" })).toBeVisible();
+      expect(version).toBe('"model-1-eaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-v2"');
+      expect(JSON.parse(app.requestsWithMethod("PATCH")[0].body)).toMatchObject({
+        name: "My draft",
+      });
+      expect(screen.queryByText(/This item changed elsewhere/)).not.toBeInTheDocument();
+    });
+
+    it("still reports an edit made elsewhere before the drawer's cover change", async () => {
+      const user = userEvent.setup();
+      const headers: string[] = [];
+      const app = renderDetail({
+        routes: {
+          "PUT /api/v1/models/1/cover": json(aModel({ has_custom_cover: true, edit_version: 5 })),
+          "PATCH /api/v1/models/1": (_url, init) => {
+            headers.push(new Headers(init?.headers).get("If-Match") ?? "missing");
+            return json({ detail: "edit_conflict" }, 412);
+          },
+        },
+      });
+      await openEdit(user);
+      act(() =>
+        app.client.setQueryData(
+          queryKeys.model(1),
+          aModel({ description: "Remote description", edit_version: 4 }),
+        ),
+      );
+      await user.click(screen.getByRole("button", { name: "Edit cover" }));
+      await user.upload(
+        await screen.findByLabelText("Upload image"),
+        new File(["png"], "chosen.png", { type: "image/png" }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Model cover" })).not.toBeInTheDocument(),
+      );
+
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(await screen.findByText(/This item changed elsewhere/)).toBeVisible();
+      expect(headers).toEqual(['"model-1-eaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-v1"']);
+    });
+
     it("replaces a Model draft with the reviewed version", async () => {
       const user = userEvent.setup();
       const app = renderDetail({

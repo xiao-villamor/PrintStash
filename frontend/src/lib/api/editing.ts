@@ -41,6 +41,11 @@ export function requireEditingReceipt(saved: EditingBase, base: EditingBase): vo
     throw new Error("Invalid editing acknowledgement");
 }
 
+/** Whether two snapshots name the same point in one editing history. */
+export function isSameEditingBase(left: EditingBase, right: EditingBase): boolean {
+  return left.edit_epoch === right.edit_epoch && left.edit_version === right.edit_version;
+}
+
 /** Copy the immutable editing pair when a user starts an intent. */
 export function captureEditingBase(snapshot: EditingBase): EditingBase {
   requireEditingBase(snapshot);

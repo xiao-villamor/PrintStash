@@ -6093,6 +6093,7 @@
   "printstash.org": "printstash.org",
   "{value1} UTC": "{value1} UTC",
   "modelCover.edit": "Modifier la couverture",
+  "modelCover.savesSeparately": "Les modifications de couverture sont enregistrées immédiatement, indépendamment de Enregistrer les modifications.",
   "modelCover.title": "Couverture du modèle",
   "modelCover.description": "Choisissez l’image affichée dans votre bibliothèque. Votre choix est conservé lorsque les miniatures automatiques sont régénérées.",
   "modelCover.current": "Couverture actuelle du modèle",
