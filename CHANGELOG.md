@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Materials** shows how much filament each spool has left as a gauge beside its weight, with spools at 15% or less marked as low.
+- Printer cards name the active spool in each loaded slot, with the fill level when the printer reports one.
 - Browser extension users can search files and print profiles, select matching items and see how many selected files are outside the search.
 - Choose **Use downloaded file** to attach a model or ZIP directly from the extension's review and keep the selected photos.
 - The browser extension previews local covers and keeps file and photo choices when the file picker needs its own window.
