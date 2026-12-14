@@ -890,9 +890,9 @@ fn indexed_faces(
     Ok(indices)
 }
 
-/// Gather a single bounded batch under the GIL. Mutations from Python
-/// cannot race the reads, and no expanded triangle array needs to escape.
-/// NumPy retains its original summation order over the returned terms.
+/// Gather one batch from the worker's private mesh while holding the GIL.
+/// Copy only the referenced rows. Copying all vertices for every batch would
+/// turn a linear scan into a full mesh copy per 4096 faces.
 #[pyfunction]
 fn volume_terms<'py>(
     py: Python<'py>,
@@ -908,26 +908,42 @@ fn volume_terms<'py>(
         return Err(invalid());
     }
     let count = vertices.shape()[0];
-    let points = vertices.as_slice(py).ok_or_else(invalid)?;
-    let indices = faces.as_slice(py).ok_or_else(invalid)?;
-    let roots = origins.as_slice(py).ok_or_else(invalid)?;
+    let batch = faces.shape()[0];
+    let points = vertices.as_slice_ptr().ok_or_else(invalid)?;
+    let indices = faces.as_slice_ptr().ok_or_else(invalid)?;
+    let roots = origins.as_slice_ptr().ok_or_else(invalid)?;
+    if points.len() != 3 * count || indices.len() != 3 * batch || roots.len() != batch {
+        return Err(invalid());
+    }
     let point = |index: i64| -> PyResult<[f64; 3]> {
         let i = usize::try_from(index).map_err(|_| invalid())?;
         if i >= count {
             return Err(invalid());
         }
-        Ok(std::array::from_fn(|j| points[3 * i + j].get()))
+        // SAFETY: PyBuffer pins aligned, typed storage. The C-contiguous
+        // buffer has three values per checked row. The worker has no other
+        // writers and this loop never detaches or calls back into Python.
+        Ok(unsafe { points.cast::<[f64; 3]>().add(i).read() })
     };
-    let mut terms = Vec::with_capacity(roots.len());
-    for (face, origin) in indices.chunks_exact(3).zip(roots) {
-        let p = point(origin.get())?;
+    let mut terms = Vec::with_capacity(batch);
+    for row in 0..batch {
+        // SAFETY: the same pinned layout and ownership apply to these
+        // buffers. Both lengths cover this row. Copy values without making
+        // Rust references to storage that may alias another input.
+        let (face, origin) = unsafe {
+            (
+                indices.cast::<[i64; 3]>().add(row).read(),
+                roots.cast::<i64>().add(row).read(),
+            )
+        };
+        let p = point(origin)?;
         let relative = |index| -> PyResult<[f64; 3]> {
             let v = point(index)?;
             Ok(std::array::from_fn(|j| v[j] - p[j]))
         };
-        let a = relative(face[0].get())?;
-        let b = relative(face[1].get())?;
-        let c = relative(face[2].get())?;
+        let a = relative(face[0])?;
+        let b = relative(face[1])?;
+        let c = relative(face[2])?;
         let cross = (b[1] - a[1]) * (c[2] - b[2]) - (b[2] - a[2]) * (c[1] - b[1]);
         terms.push(cross * (a[0] + b[0] + c[0]));
     }
