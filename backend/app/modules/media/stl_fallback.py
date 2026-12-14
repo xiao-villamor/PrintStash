@@ -10,6 +10,7 @@ from itertools import product
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from printstash_core.mesh.bounds import coordinate_bounds
 from printstash_core.mesh.preview_profile import (
     PREVIEW_PROFILE,
     STUDIO_LOOKS,
@@ -163,8 +164,9 @@ def read_stl_sample(
     bounded = limits if limits is not None else STLReadLimits()
     source = snapshot_stl(path)
     for facets in iter_stl_blocks(path, bounded, snapshot=source):
-        lower = np.minimum(lower, facets.min(axis=(0, 1)))
-        upper = np.maximum(upper, facets.max(axis=(0, 1)))
+        block_lower, block_upper = coordinate_bounds(facets)
+        lower = np.minimum(lower, block_lower)
+        upper = np.maximum(upper, block_upper)
         retained.add(facets)
     selected = retained.finish()
     coordinates = array("d")

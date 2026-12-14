@@ -19,7 +19,7 @@ from printstash_core.mesh.similarity.components import (
     MeshResource,
 )
 
-from app.modules.media import mesh_measurements
+from app.modules.media import mesh_measurements, native_render
 from app.modules.media.mesh_measurements import geometry_from_mesh
 from app.modules.media.mesh_resources import materialize_scene
 from app.modules.media.scene_measurements import (
@@ -48,6 +48,7 @@ class TestMeasureScene:
             resource.faces.tobytes(),
             transforms.tobytes(),
         )
+        monkeypatch.setattr(native_render, "kernels", lambda: None)
         constructor = trimesh.Trimesh
         constructed_faces = []
 

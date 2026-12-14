@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+from printstash_core.mesh.bounds import coordinate_bounds
 from printstash_core.mesh.measurements import (
     VolumeMeasured,
     VolumeUnavailable,
@@ -98,10 +99,8 @@ def _integral(
     integrals = []
     for offset in range(0, len(faces), _BATCH_FACES):
         end = min(offset + _BATCH_FACES, len(faces))
-        triangles = vertices[faces[offset:end]]
         origins = faces[roots[offset:end], 0]
-        triangles -= vertices[origins][:, None, :]
-        integrals.append(signed_batch_volume(triangles))
+        integrals.append(signed_batch_volume(vertices, faces[offset:end], origins))
     return math.fsum(integrals)
 
 
@@ -127,7 +126,8 @@ def geometry_from_arrays(source: VisualMesh) -> MeshMeasurements:
     else:
         used = np.unique(faces)
         points = vertices[used]
-    bounds = points.max(axis=0) - points.min(axis=0)
+    lower, upper = coordinate_bounds(points)
+    bounds = upper - lower
     geometry = MeshMeasurements.unavailable().geometry.copy()
     geometry.update(
         bbox_x_mm=float(bounds[0]),

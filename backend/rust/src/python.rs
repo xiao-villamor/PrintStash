@@ -874,13 +874,11 @@ fn face_frame<'py>(
     ])
 }
 
-/// Measure indexed topology without retaining a Python buffer across detach.
-#[pyfunction]
-fn indexed_edges(
+fn indexed_faces(
     py: Python<'_>,
     faces: PyBuffer<i64>,
     vertex_count: usize,
-) -> PyResult<(usize, bool, bool)> {
+) -> PyResult<Vec<[i64; 3]>> {
     if !matches!(faces.shape(), [1..=crate::MAX_ANALYSIS_FACES, 3])
         || !faces.is_c_contiguous()
         || !(1..=crate::MAX_ANALYSIS_VERTICES).contains(&vertex_count)
@@ -889,9 +887,82 @@ fn indexed_edges(
     }
     let mut indices = vec![[0_i64; 3]; faces.shape()[0]];
     faces.copy_to_slice(py, indices.as_flattened_mut())?;
+    Ok(indices)
+}
+
+/// Gather a single bounded batch under the GIL. Mutations from Python
+/// cannot race the reads, and no expanded triangle array needs to escape.
+/// NumPy retains its original summation order over the returned terms.
+#[pyfunction]
+fn volume_terms<'py>(
+    py: Python<'py>,
+    vertices: PyBuffer<f64>,
+    faces: PyBuffer<i64>,
+    origins: PyBuffer<i64>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let invalid = || PyValueError::new_err("invalid_volume_batch");
+    if !matches!(vertices.shape(), [1..=crate::MAX_ANALYSIS_VERTICES, 3])
+        || !matches!(faces.shape(), [1..=4096, 3])
+        || origins.shape() != [faces.shape()[0]]
+    {
+        return Err(invalid());
+    }
+    let count = vertices.shape()[0];
+    let points = vertices.as_slice(py).ok_or_else(invalid)?;
+    let indices = faces.as_slice(py).ok_or_else(invalid)?;
+    let roots = origins.as_slice(py).ok_or_else(invalid)?;
+    let point = |index: i64| -> PyResult<[f64; 3]> {
+        let i = usize::try_from(index).map_err(|_| invalid())?;
+        if i >= count {
+            return Err(invalid());
+        }
+        Ok(std::array::from_fn(|j| points[3 * i + j].get()))
+    };
+    let mut terms = Vec::with_capacity(roots.len());
+    for (face, origin) in indices.chunks_exact(3).zip(roots) {
+        let p = point(origin.get())?;
+        let relative = |index| -> PyResult<[f64; 3]> {
+            let v = point(index)?;
+            Ok(std::array::from_fn(|j| v[j] - p[j]))
+        };
+        let a = relative(face[0].get())?;
+        let b = relative(face[1].get())?;
+        let c = relative(face[2].get())?;
+        let cross = (b[1] - a[1]) * (c[2] - b[2]) - (b[2] - a[2]) * (c[1] - b[1]);
+        terms.push(cross * (a[0] + b[0] + c[0]));
+    }
+    Ok(PyBytes::new(py, bytes_of(&terms)))
+}
+
+/// Measure indexed topology without retaining a Python buffer across detach.
+#[pyfunction]
+fn indexed_edges(
+    py: Python<'_>,
+    faces: PyBuffer<i64>,
+    vertex_count: usize,
+) -> PyResult<(usize, bool, bool)> {
+    let indices = indexed_faces(py, faces, vertex_count)?;
     let edges = detached(py, move || topology::indexed::count(&indices, vertex_count))?
         .map_err(PyValueError::new_err)?;
     Ok((edges.distinct, edges.watertight, edges.winding_consistent))
+}
+
+/// Return a component origin per face only for already closed, oriented
+/// resources. Neither weld nor repair the original indexed surface.
+#[pyfunction]
+fn indexed_volume_roots<'py>(
+    py: Python<'py>,
+    faces: PyBuffer<i64>,
+    vertex_count: usize,
+) -> PyResult<Option<Bound<'py, PyBytes>>> {
+    let indices = indexed_faces(py, faces, vertex_count)?;
+    let result = detached(py, move || {
+        let mut roots = vec![0; indices.len()];
+        topology::components(&indices, vertex_count, &mut roots)
+            .map(|state| (state == topology::Topology::Closed).then_some(roots))
+    })?
+    .map_err(PyValueError::new_err)?;
+    Ok(result.map(|roots| PyBytes::new(py, bytes_of(&roots))))
 }
 
 /// The signed volume integral stays in NumPy. Return either an unavailable
@@ -1020,6 +1091,8 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(weld_ids, module)?)?;
     module.add_function(wrap_pyfunction!(facet_topology, module)?)?;
     module.add_function(wrap_pyfunction!(indexed_edges, module)?)?;
+    module.add_function(wrap_pyfunction!(indexed_volume_roots, module)?)?;
+    module.add_function(wrap_pyfunction!(volume_terms, module)?)?;
     module.add_class::<cloud::CloudIndex>()?;
     module.add_class::<proximity::SurfaceIndex>()?;
     module.add_function(wrap_pyfunction!(cover_block_spans, module)?)?;

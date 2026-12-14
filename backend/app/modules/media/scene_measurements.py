@@ -20,17 +20,20 @@ from printstash_core.mesh.measurements import (
 )
 from printstash_core.mesh.similarity import GeometryError
 from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_FACES
-from printstash_core.mesh.similarity.components import ExpandedScene
+from printstash_core.mesh.similarity.components import ExpandedScene, MeshResource
 
 from app.core.logging import get_logger
 from app.modules.media.mesh_contracts import Geometry, MeshMeasurements
-from app.modules.media.mesh_measurements import signed_mesh_integral
+from app.modules.media.mesh_measurements import (
+    indexed_volume_roots,
+    signed_component_integral,
+    signed_mesh_integral,
+)
 from app.modules.media.mesh_resources import PreparedScene
 
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
-    from trimesh import Trimesh
 
 logger = get_logger(__name__)
 _POINT_CHUNK_SIZE = 64_000
@@ -96,7 +99,29 @@ class SceneMeasurements:
         return MeshMeasurements(self.geometry, self.volume)
 
 
-def _resource_integral(mesh: Trimesh) -> tuple[float, int] | VolumeUnavailable:
+def _source_integral(
+    vertices: NDArray[np.float64],
+    faces: NDArray[np.int64],
+    roots: NDArray[np.int64] | None,
+) -> float | VolumeUnavailable | VolumeTopologyRequired:
+    if roots is not None:
+        # The native labels are face indices, so the first vertex is already
+        # addressable without constructing a Trimesh or expanding its edges.
+        return signed_component_integral(vertices, faces, roots, faces[:, 0])
+
+    import trimesh
+
+    raw = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+    if not raw.is_watertight:
+        return VolumeTopologyRequired()
+    if not raw.is_winding_consistent:
+        return VolumeUnavailable(VolumeUnavailableCause.INCONSISTENT_WINDING)
+    return signed_mesh_integral(raw)
+
+
+def _resource_integral(
+    mesh: MeshResource,
+) -> tuple[float, int] | VolumeUnavailable | VolumeTopologyRequired:
     """Keep ordinary signed integrals; rescale only lost numeric range.
 
     The integer records the source coordinate exponent. Scaling by powers of
@@ -104,9 +129,11 @@ def _resource_integral(mesh: Trimesh) -> tuple[float, int] | VolumeUnavailable:
     Only a unique resource gets a temporary coordinate buffer, never placements.
     """
     import numpy as np
-    import trimesh
 
-    integral = signed_mesh_integral(mesh)
+    roots = indexed_volume_roots(mesh)
+    integral = _source_integral(mesh.vertices, mesh.faces, roots)
+    if isinstance(integral, VolumeTopologyRequired):
+        return integral
     if isinstance(integral, VolumeUnavailable):
         if integral.cause is not VolumeUnavailableCause.NONFINITE_INTEGRAL:
             return integral
@@ -116,13 +143,8 @@ def _resource_integral(mesh: Trimesh) -> tuple[float, int] | VolumeUnavailable:
     if magnitude == 0:
         return 0.0, 0
     _, exponent = math.frexp(magnitude)
-    normalized = trimesh.Trimesh(
-        vertices=np.ldexp(mesh.vertices, -exponent),
-        faces=mesh.faces,
-        process=False,
-    )
-    integral = signed_mesh_integral(normalized)
-    if isinstance(integral, VolumeUnavailable):
+    integral = _source_integral(np.ldexp(mesh.vertices, -exponent), mesh.faces, roots)
+    if isinstance(integral, (VolumeUnavailable, VolumeTopologyRequired)):
         return integral
     return integral, exponent
 
@@ -162,7 +184,6 @@ def _placed_integral(
 def _scene_volume(scene: ExpandedScene) -> SceneVolume:
     """Keep volume faults independent from already-obtained dimensions/count."""
     import numpy as np
-    import trimesh
 
     raw_integrals: dict[str, tuple[float, int]] = {}
     unresolved = False
@@ -170,20 +191,16 @@ def _scene_volume(scene: ExpandedScene) -> SceneVolume:
     unavailable: VolumeUnavailable | None = None
     try:
         for resource in scene.resources:
-            raw = trimesh.Trimesh(
-                vertices=resource.vertices, faces=resource.faces, process=False
-            )
-            if not raw.is_watertight:
+            integral = _resource_integral(resource)
+            if isinstance(integral, VolumeTopologyRequired):
                 unresolved = True
-            elif not raw.is_winding_consistent:
-                inconsistent = True
-            else:
-                integral = _resource_integral(raw)
-                if isinstance(integral, VolumeUnavailable):
-                    unavailable = integral
+            elif isinstance(integral, VolumeUnavailable):
+                if integral.cause is VolumeUnavailableCause.INCONSISTENT_WINDING:
+                    inconsistent = True
                 else:
-                    raw_integrals[resource.resource_id] = integral
-            del raw
+                    unavailable = integral
+            else:
+                raw_integrals[resource.resource_id] = integral
         # Global welding may change closure/winding when any resource is open.
         if unresolved:
             return VolumeTopologyRequired()

@@ -10,6 +10,7 @@ are derived from vertices; ASCII normal tokens retain the finite syntax rule.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import struct
@@ -18,6 +19,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Callable, Iterator
+
+from printstash_core.mesh.bounds import coordinate_bounds
 
 if TYPE_CHECKING:
     import numpy as np
@@ -107,6 +110,9 @@ def snapshot_stl(path: Path) -> STLSourceSnapshot:
 @dataclass(frozen=True)
 class STLMeasurements:
     snapshot: STLSourceSnapshot
+    # Size, timestamps and extrema can survive a same-tick rewrite. Compare
+    # the ordered float64 coordinates across passes, regardless of chunk size.
+    coordinates_sha256: bytes
     triangle_count: int
     scanned_bytes: int
     bounds_min: tuple[float, float, float]
@@ -329,8 +335,13 @@ def iter_stl_blocks(
             else:
                 yield from _python_ascii_blocks(stream, limits)
         check_deadline(limits)
-        if before != _identity(os.fstat(stream.fileno())) or before != _identity(
-            path.stat()
+        # An in-place overwrite can share both timestamps with the open.
+        # Recheck the bytes that selected the grammar and record count
+        # directly on the descriptor, bypassing the reader's buffered data.
+        if (
+            os.pread(stream.fileno(), len(header), 0) != header
+            or before != _identity(os.fstat(stream.fileno()))
+            or before != _identity(path.stat())
         ):
             raise STLSourceChanged("source changed while reading")
 
@@ -388,6 +399,7 @@ def scan_stl(
     limits: STLReadLimits | None = None,
     source_format: STLFormat | None = None,
     snapshot: STLSourceSnapshot | None = None,
+    on_block: Callable[[NDArray[np.float64]], None] | None = None,
 ) -> STLMeasurements:
     """Return exact source bounds/count after a complete, stable bounded read."""
     import numpy as np
@@ -396,19 +408,25 @@ def scan_stl(
     lower = np.full(3, np.inf, dtype=np.float64)
     upper = np.full(3, -np.inf, dtype=np.float64)
     parsed = 0
+    coordinates = hashlib.sha256()
     for vertices in iter_stl_blocks(
         path,
         limits if limits is not None else STLReadLimits(),
         source_format=source_format,
         snapshot=source,
     ):
-        lower = np.minimum(lower, vertices.min(axis=(0, 1)))
-        upper = np.maximum(upper, vertices.max(axis=(0, 1)))
+        coordinates.update(memoryview(vertices))
+        if on_block is not None:
+            on_block(vertices)
+        block_lower, block_upper = coordinate_bounds(vertices)
+        lower = np.minimum(lower, block_lower)
+        upper = np.maximum(upper, block_upper)
         parsed += len(vertices)
     if source != _identity(path.stat()):
         raise STLSourceChanged("source changed before completing scan")
     return STLMeasurements(
         snapshot=source,
+        coordinates_sha256=coordinates.digest(),
         triangle_count=parsed,
         scanned_bytes=source.size,
         bounds_min=(float(lower[0]), float(lower[1]), float(lower[2])),
@@ -455,7 +473,8 @@ def materialize_stl(path: Path, *, limits: STLReadLimits) -> STLMaterialized:
             parsed = stop
         if parsed != count:
             raise STLSourceChanged("source facet count changed")
-    lower, upper = facets.min(axis=(0, 1)), facets.max(axis=(0, 1))
+    lower, upper = coordinate_bounds(facets)
+    coordinates = hashlib.sha256(memoryview(facets)).digest()
     check_deadline(limits)
     if snapshot_stl(path) != source:
         raise STLSourceChanged("source changed before completing materialization")
@@ -463,6 +482,7 @@ def materialize_stl(path: Path, *, limits: STLReadLimits) -> STLMaterialized:
         triangles=facets,
         measurements=STLMeasurements(
             snapshot=source,
+            coordinates_sha256=coordinates,
             triangle_count=count,
             scanned_bytes=source.size,
             bounds_min=(float(lower[0]), float(lower[1]), float(lower[2])),

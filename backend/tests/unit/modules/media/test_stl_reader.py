@@ -402,6 +402,29 @@ class TestScanSTL:
         with pytest.raises(STLSourceChanged):
             list(blocks)
 
+    @pytest.mark.parametrize("encoding", ["ascii", "binary"])
+    def test_rejects_changed_header_with_indistinguishable_timestamps(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str
+    ) -> None:
+        source = tmp_path / "overwrite.stl"
+        encode = content.ascii_stl if encoding == "ascii" else content.binary_stl
+        source.write_bytes(encode(triangles=2))
+        snapshot = reader.snapshot_stl(source)
+        # Some filesystems give a fast in-place overwrite the original
+        # timestamps. Hold that observation constant on every platform.
+        monkeypatch.setattr(reader, "_identity", lambda _: snapshot)
+        blocks = iter_stl_blocks(source, STLReadLimits(chunk_triangles=1))
+        next(blocks)
+        with source.open("r+b") as stream:
+            if encoding == "binary":
+                stream.seek(80)
+                stream.write(struct.pack("<I", 3))
+            else:
+                stream.write(b"other")
+        assert source.stat().st_size == snapshot.size
+        with pytest.raises(STLSourceChanged):
+            list(blocks)
+
     @pytest.mark.parametrize("encoding", ["ascii", "binary"], ids=str)
     def test_scan_is_independent_of_chunk_size(
         self, tmp_path: Path, encoding: str

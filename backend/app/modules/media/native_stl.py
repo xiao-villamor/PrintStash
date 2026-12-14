@@ -27,12 +27,23 @@ if TYPE_CHECKING:
 class AsciiLimits(Protocol):
     """The reader limits ``stl_reader.STLReadLimits`` carries."""
 
-    max_triangles: int
-    max_source_bytes: int
-    chunk_triangles: int
-    max_lines: int
-    max_line_bytes: int
-    deadline: float
+    @property
+    def max_triangles(self) -> int: ...
+
+    @property
+    def max_source_bytes(self) -> int: ...
+
+    @property
+    def chunk_triangles(self) -> int: ...
+
+    @property
+    def max_lines(self) -> int: ...
+
+    @property
+    def max_line_bytes(self) -> int: ...
+
+    @property
+    def deadline(self) -> float: ...
 
 
 # Native failure codes (``backend/rust/src/ascii.rs``); the caller maps them to

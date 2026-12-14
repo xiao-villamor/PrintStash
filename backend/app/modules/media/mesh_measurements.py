@@ -19,11 +19,13 @@ from printstash_core.mesh.measurements import (
 )
 
 from app.core.logging import get_logger
+from app.modules.media import native_render
 from app.modules.media.mesh_contracts import MeshMeasurements
 
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
+    from printstash_core.mesh.similarity.components import MeshResource
     from trimesh import Trimesh
 
 logger = get_logger(__name__)
@@ -40,20 +42,61 @@ def triangle_count_permits_closure(face_count: int) -> bool:
     return face_count % 2 == 0
 
 
-def signed_batch_volume(triangles: NDArray[np.float64]) -> float:
+def signed_batch_volume(
+    vertices: NDArray[np.float64],
+    faces: NDArray[np.int64],
+    origins: NDArray[np.int64],
+) -> float:
     """The volume term of Trimesh's surface integral, in its reduction order.
 
-    The caller has subtracted the component origin. Using consecutive edges
+    Subtract the component origin first. Using consecutive edges
     and summing each batch before division preserves the source precision
     without allocating the centroid and inertia terms of mass_properties.
     """
     import numpy as np
 
+    kernel = getattr(native_render.kernels(), "volume_terms", None)
+    if (
+        kernel is not None
+        and vertices.dtype == np.float64
+        and faces.dtype == origins.dtype == np.int64
+        and all(
+            x.flags.c_contiguous and x.flags.aligned for x in (vertices, faces, origins)
+        )
+    ):
+        terms = np.frombuffer(kernel(vertices, faces, origins), np.float64)
+        return float(np.sum(terms) / 6.0)
+
+    triangles = vertices[faces]
+    triangles -= vertices[origins][:, None, :]
     a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
     cross_x = (b[:, 1] - a[:, 1]) * (c[:, 2] - b[:, 2]) - (b[:, 2] - a[:, 2]) * (
         c[:, 1] - b[:, 1]
     )
     return float(np.sum(cross_x * (a[:, 0] + b[:, 0] + c[:, 0])) / 6.0)
+
+
+def indexed_volume_roots(mesh: MeshResource) -> NDArray[np.int64] | None:
+    """Prove indexed closure and get the first face in each component.
+
+    An unresolved resource needs the existing whole-scene topology rules.
+    Older extensions also leave that decision to Trimesh.
+    """
+    import numpy as np
+
+    kernel = getattr(native_render.kernels(), "indexed_volume_roots", None)
+    if kernel is None:
+        return None
+    faces = np.asarray(mesh.faces)
+    if (
+        mesh.vertices.dtype != np.float64
+        or faces.dtype != np.int64
+        or not faces.flags.c_contiguous
+        or not faces.flags.aligned
+    ):
+        return None
+    result = kernel(faces, len(mesh.vertices))
+    return None if result is None else np.frombuffer(result, np.int64)
 
 
 def signed_mesh_integral(mesh: Trimesh) -> float | VolumeUnavailable:
@@ -71,19 +114,29 @@ def signed_mesh_integral(mesh: Trimesh) -> float | VolumeUnavailable:
     # Every face receives a component, including disconnected singleton nodes.
     first = np.full(int(labels.max()) + 1, len(mesh.faces), dtype=np.int64)
     np.minimum.at(first, labels, np.arange(len(mesh.faces)))
-    vertices, faces = np.asarray(mesh.vertices), np.asarray(mesh.faces)
-    origins = vertices[faces[first, 0]]
+    faces = np.asarray(mesh.faces)
+    return signed_component_integral(
+        np.asarray(mesh.vertices), faces, labels, faces[first, 0]
+    )
+
+
+def signed_component_integral(
+    vertices: NDArray[np.float64],
+    faces: NDArray[np.int64],
+    labels: NDArray[np.int64],
+    origins: NDArray[np.int64],
+) -> float | VolumeUnavailable:
+    """Integrate in face order, relative to each component's first vertex."""
     integrals: list[float] = []
     for offset in range(0, len(faces), _VOLUME_INTEGRAL_BATCH_FACES):
         end = min(offset + _VOLUME_INTEGRAL_BATCH_FACES, len(faces))
         # Gather only this batch; never cache expanded source .triangles.
-        triangles = vertices[faces[offset:end]]
-        triangles -= origins[labels[offset:end]][:, None, :]
-        integral = signed_batch_volume(triangles)
+        integral = signed_batch_volume(
+            vertices, faces[offset:end], origins[labels[offset:end]]
+        )
         if not math.isfinite(integral):
             return VolumeUnavailable(VolumeUnavailableCause.NONFINITE_INTEGRAL)
         integrals.append(integral)
-        del triangles
     try:
         total = math.fsum(integrals)
     except OverflowError:

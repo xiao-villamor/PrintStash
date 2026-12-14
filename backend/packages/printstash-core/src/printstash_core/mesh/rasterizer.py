@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeAlias, runtime_checkable
 
+from .bounds import coordinate_bounds
 from .floor_grid import paint_floor_grid
 from .preview_profile import (
     MATTE_LIGHTING,
@@ -696,8 +697,7 @@ def render_prepared_pixels(
             paint_floor_grid(
                 rgba,
                 rotation,
-                verts.min(axis=0),
-                verts.max(axis=0),
+                *coordinate_bounds(verts),
                 ((x_min + x_max) * 0.5, (y_min + y_max) * 0.5),
                 scale,
                 samples=factor,
@@ -772,7 +772,8 @@ def _select_view_rotation(verts: FloatArray, *, reference: bool = False) -> Floa
     """Return an original-space -> view-space matrix for thumbnail rendering."""
     import numpy as np
 
-    extents = verts.max(axis=0) - verts.min(axis=0)
+    lower, upper = coordinate_bounds(verts)
+    extents = upper - lower
     thin_axis = int(np.argmin(extents))
     thin_extent = float(extents[thin_axis])
     other_extents = np.delete(extents, thin_axis)

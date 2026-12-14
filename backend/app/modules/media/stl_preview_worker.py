@@ -37,7 +37,7 @@ from app.modules.media.stl_reader import (
     STLReadLimits,
     STLSourceChanged,
     STLSourceSnapshot,
-    iter_stl_blocks,
+    scan_stl,
     snapshot_stl,
 )
 
@@ -107,15 +107,6 @@ class _Limits:
     deadline: float
 
 
-@dataclass(frozen=True)
-class _PassStats:
-    snapshot: STLSourceSnapshot
-    triangle_count: int
-    scanned_bytes: int
-    bounds_min: tuple[float, float, float]
-    bounds_max: tuple[float, float, float]
-
-
 def _check_deadline(limits: _Limits) -> None:
     if time.monotonic() >= limits.deadline:
         raise _BudgetExceeded("deadline")
@@ -138,31 +129,15 @@ def _read_pass(
     callback: Callable[[object], None],
     *,
     snapshot: STLSourceSnapshot | None = None,
-) -> _PassStats:
-    import numpy as np
-
-    lower = np.full(3, np.inf, dtype=np.float64)
-    upper = np.full(3, -np.inf, dtype=np.float64)
-    parsed = 0
-    source = snapshot if snapshot is not None else snapshot_stl(path)
-    for vertices in iter_stl_blocks(path, _reader_limits(limits), snapshot=source):
-        # Preserve source precision until the relative visual projection.
-        callback(vertices)
-        lower = np.minimum(lower, vertices.min(axis=(0, 1)))
-        upper = np.maximum(upper, vertices.max(axis=(0, 1)))
-        parsed += len(vertices)
-    return _PassStats(
-        source,
-        parsed,
-        source.size,
-        (float(lower[0]), float(lower[1]), float(lower[2])),
-        (float(upper[0]), float(upper[1]), float(upper[2])),
+) -> STLMeasurements:
+    return scan_stl(
+        path, limits=_reader_limits(limits), snapshot=snapshot, on_block=callback
     )
 
 
 def _reuse_measurements(
     measured: STLMeasurements, source: STLSourceSnapshot, limits: _Limits
-) -> _PassStats:
+) -> STLMeasurements:
     """Reuse only a complete scan of the current source within preview budgets."""
     _check_deadline(limits)
     if not isinstance(measured, STLMeasurements):
@@ -196,13 +171,7 @@ def _reuse_measurements(
             or lower > upper
         ):
             raise _InvalidSTL("invalid measured source bounds")
-    return _PassStats(
-        source,
-        measured.triangle_count,
-        measured.scanned_bytes,
-        measured.bounds_min,
-        measured.bounds_max,
-    )
+    return measured
 
 
 def _frame(
@@ -248,7 +217,7 @@ def _render(
     width: int,
     height: int,
     limits: _Limits,
-    first: _PassStats,
+    first: STLMeasurements,
     appearance: PreviewAppearance = DEFAULT_APPEARANCE,
     *,
     reference_camera: bool = False,
@@ -351,6 +320,8 @@ def _render(
             raise _BudgetExceeded("candidate budget")
 
     second = _read_pass(path, limits, draw, snapshot=first.snapshot)
+    if second.coordinates_sha256 != first.coordinates_sha256:
+        raise STLSourceChanged("source changed between passes")
     if second.triangle_count != first.triangle_count:
         raise _InvalidSTL("source changed between passes")
     if not np.allclose(first.bounds_min, second.bounds_min, rtol=0, atol=0):
