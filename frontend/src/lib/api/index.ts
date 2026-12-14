@@ -1,5 +1,6 @@
 export {
   downloadAuthenticatedFile,
+  accountCachePath,
   getAssetUrl,
   getAuthenticatedBlob,
   getAuthenticatedText,

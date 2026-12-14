@@ -576,10 +576,13 @@ class TestRateLimits:
 
 
 class TestBrowserCacheBoundary:
-    """Immutable thumbnails stay in the browser cache; an account boundary on a
-    shared browser clears it so nobody sees the previous account's pictures."""
+    """Sign-in and sign-out never wait on the browser: no Clear-Site-Data.
 
-    def test_sign_in_clears_the_browser_cache(
+    Chrome on Android holds a Clear-Site-Data response for about a minute while
+    it clears the cache (#802). Thumbnail URLs are scoped to the account instead.
+    """
+
+    def test_sign_in_does_not_clear_site_data(
         self, client: TestClient, account
     ) -> None:
         account("cache-boundary-in")
@@ -590,9 +593,9 @@ class TestBrowserCacheBoundary:
         )
 
         assert response.status_code == 200, response.text
-        assert response.headers["clear-site-data"] == '"cache"'
+        assert "clear-site-data" not in response.headers
 
-    def test_sign_out_clears_the_browser_cache(
+    def test_sign_out_does_not_clear_site_data(
         self, client: TestClient, account, sign_in
     ) -> None:
         account("cache-boundary-out")
@@ -601,7 +604,7 @@ class TestBrowserCacheBoundary:
         response = client.post("/api/v1/auth/logout", headers=_bearer(token))
 
         assert response.status_code == 200, response.text
-        assert response.headers["clear-site-data"] == '"cache"'
+        assert "clear-site-data" not in response.headers
 
 
 class TestAdmission:
