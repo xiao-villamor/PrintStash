@@ -81,11 +81,11 @@ describe("FleetAnalytics", () => {
     expect(table).toHaveClass("table-fixed", "w-full");
   });
 
-  it("shows the rate in busy hourly cells", async () => {
+  it("keeps hourly rates available to screen readers", async () => {
     renderAnalytics({ [HISTORY]: json(history(24, 1)) });
 
     const table = await screen.findByRole("table", { name: "Printer utilization" });
-    expect(within(table).getByText("50%")).not.toHaveClass("sr-only");
+    expect(within(table).getByText("50%")).toHaveClass("sr-only");
   });
 
   it("labels only every few hours in the header", async () => {
@@ -112,12 +112,10 @@ describe("FleetAnalytics", () => {
     renderAnalytics({ [HISTORY]: json(history(24, 1)) });
 
     const panel = await screen.findByRole("region", { name: "Printer activity" });
-    const legend = (text: string) =>
-      within(panel)
-        .getAllByText(text)
-        .filter((label) => !label.classList.contains("sr-only"));
-    expect(legend("Printing")).toHaveLength(1);
-    expect(legend("No data")).toHaveLength(1);
+    for (const state of ["Printing", "Paused", "Idle", "Offline", "No data"]) {
+      expect(within(panel).getByText(state)).toBeVisible();
+    }
+    expect(within(panel).queryByRole("table")).toBeNull();
   });
 
   it("sums the period across the fleet", async () => {
@@ -130,50 +128,43 @@ describe("FleetAnalytics", () => {
     expect(within(summary).getByText("Time offline").previousSibling).toHaveTextContent("50%");
   });
 
-  it("describes each printer's time beside its timeline", async () => {
+  it("steps through adjacent states from the keyboard", async () => {
+    const user = userEvent.setup();
     renderAnalytics({ [HISTORY]: json(twoPrinters()) });
-
-    const panel = await screen.findByRole("region", { name: "Printer activity" });
-    const voron = within(panel).getByRole("row", { name: /^Voron/ });
-    expect(
-      within(voron)
-        .getAllByRole("cell")
-        .slice(1)
-        .map((cell) => cell.textContent),
-    ).toEqual(["1 hr", "1 hr", "—", "—"]);
-    expect(within(panel).queryByRole("columnheader", { name: "Paused" })).toBeNull();
-    expect(
-      within(panel).getByRole("img", { name: "Voron: printing 1 hr, idle 1 hr" }),
-    ).toBeVisible();
-    expect(within(panel).getByTitle(/^printing · .+–.+ · 1 hr$/)).toBeInTheDocument();
+    const track = await screen.findByRole("group", { name: "Voron: Printer activity" });
+    track.focus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Printing1 hr");
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Idle1 hr");
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Printing1 hr");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
-  it("accounts for missing history separately from offline time", async () => {
+  it("distinguishes a gap before the first sample from offline time", async () => {
+    const user = userEvent.setup();
     const data = twoPrinters();
-    data.rows[1]!.state = [];
+    data.rows[1]!.state[0]!.starts_at = data.t[1]!;
     renderAnalytics({ [HISTORY]: json(data) });
-
-    const table = await screen.findByRole("table", { name: "Printer activity" });
-    const mk4 = within(table).getByRole("row", { name: /^Mk4/ });
-    expect(within(mk4).getByRole("img", { name: "Mk4: No data 2 hr" })).toBeVisible();
-    expect(within(mk4).getAllByRole("cell").at(-1)).toHaveTextContent("2 hr");
+    const track = await screen.findByRole("group", { name: "Mk4: Printer activity" });
+    track.focus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("No data1 hr");
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Offline1 hr");
   });
 
-  it("shows a pause shorter than a minute", async () => {
+  it("merges contiguous pauses within the selected period", async () => {
     const data = twoPrinters();
-    data.rows[1]!.state = [
-      {
-        printer_id: 5,
-        state: "paused",
-        starts_at: data.starts_at,
-        ends_at: new Date(START + 10_000).toISOString(),
-      },
+    const interval = { printer_id: 4, state: "paused" as const };
+    data.rows[0]!.state = [
+      { ...interval, starts_at: new Date(START - 60000).toISOString(), ends_at: data.t[1]! },
+      { ...interval, starts_at: data.t[1]!, ends_at: new Date(START + 3665000).toISOString() },
     ];
     renderAnalytics({ [HISTORY]: json(data) });
-
-    const table = await screen.findByRole("table", { name: "Printer activity" });
-    expect(within(table).getByRole("columnheader", { name: "Paused" })).toBeVisible();
-    expect(within(table).getByText("<1 min")).toBeVisible();
+    const track = await screen.findByRole("group", { name: "Voron: Printer activity" });
+    track.focus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Paused1 hr 1 min 5 sec");
   });
 
   it("ends each heatmap row, the fleet row included, with its period total", async () => {

@@ -53,14 +53,25 @@ test.describe("Fleet analytics", () => {
 
     await expect(page.getByText("Busiest: Voron")).toBeVisible();
     const activity = page.getByRole("region", { name: "Printer activity" });
-    await expect(
-      activity.getByRole("img", { name: "Voron: printing 1 hr, idle 1 hr" }),
-    ).toBeVisible();
-    const row = activity.getByRole("row", { name: /^Voron/ });
-    await expect(row.getByRole("cell").nth(1)).toHaveText("1 hr");
+    await expect(activity.getByRole("group", { name: "Voron: Printer activity" })).toBeVisible();
   });
 
-  test("keeps a brief print visible at the end of the period", async ({ page }) => {
+  test("shows the interval under the pointer", async ({ page }) => {
+    await page.goto("/printers?tab=analytics");
+    const track = page.getByRole("group", { name: "Voron: Printer activity" });
+    const print = track.locator('[data-state="printing"]');
+    await print.hover();
+    const tooltip = page.getByRole("tooltip");
+    await expect(tooltip).toContainText("Printing");
+    await expect(tooltip).toContainText("1 hr");
+    await expect(tooltip).toContainText(/\d+:00:00.+–.+\d+:00:00/);
+    await track.locator('[data-state="idle"]').hover();
+    await expect(tooltip).toContainText("Idle");
+    await page.mouse.move(0, 0);
+    await expect(tooltip).toBeHidden();
+  });
+
+  test("preserves the scale of a one-second print at the period boundary", async ({ page }) => {
     const printer = HISTORY.rows[0]!;
     await page.route("**/api/v1/analytics/fleet/history*", (route) =>
       route.fulfill({
@@ -83,13 +94,14 @@ test.describe("Fleet analytics", () => {
     );
     await page.goto("/printers?tab=analytics");
 
-    const track = page.getByRole("img", { name: /^Voron: printing <1 min/ });
-    const mark = track.getByTitle(/^printing/);
-    await expect(mark).toBeVisible();
+    const track = page.getByRole("group", { name: "Voron: Printer activity" });
+    const mark = track.locator('[data-state="printing"]');
     const bounds = await track.boundingBox();
     const print = await mark.boundingBox();
-    expect(print!.width).toBeGreaterThanOrEqual(8);
-    expect(print!.x + print!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width);
+    expect(print!.width).toBeCloseTo(bounds!.width / 7200, 1);
+    expect(print!.x + print!.width).toBeCloseTo(bounds!.x + bounds!.width, 1);
+    await track.hover({ position: { x: bounds!.width - 1, y: 10 } });
+    await expect(page.getByRole("tooltip")).toContainText("1 sec");
   });
 
   test("reopens after a reload", async ({ page }) => {

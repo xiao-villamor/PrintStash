@@ -1,7 +1,3 @@
-/**
- * One palette and layout for a printer's states over time, shared by Fleet
- * analytics and a printer's Telemetry tab so the two read the same way.
- */
 import type { TelemetrySeries } from "@/lib/api/analytics";
 import { currentLocale } from "@/lib/locale";
 
@@ -9,49 +5,32 @@ export type StateInterval = TelemetrySeries["state"][number];
 export type PrinterState = StateInterval["state"];
 export type KnownState = NonNullable<PrinterState>;
 
-// Printing is the one strong colour; paused is a status; idle and offline
-// recede so a short print still stands out against a long idle day.
-export const STATE_COLOR = {
-  printing: "bg-chart-blue",
-  paused: "bg-chart-amber",
-  idle: "bg-state-idle",
-  offline: "bg-state-offline",
-} satisfies Record<KnownState, string>;
 export const STATES = ["printing", "paused", "idle", "offline"] as const;
 
-interface Segment {
-  /** Start and width as fractions of the period. */
-  left: number;
-  width: number;
+export interface Segment {
   state: PrinterState;
   startsAt: number;
   endsAt: number;
 }
 
-/** Merge adjacent equal states and clip them to the period. */
+/** Fleet history arrives in time order. Include uncovered time so a missing
+ * sample never extends the preceding printer state. */
 export function stateTimeline(intervals: readonly StateInterval[], from: number, to: number) {
   const segments: Segment[] = [];
-  for (const interval of intervals) {
-    const startsAt = Math.max(from, Date.parse(interval.starts_at));
-    const endsAt = Math.min(to, Date.parse(interval.ends_at));
-    if (endsAt <= startsAt) continue;
+  let cursor = from;
+  function append(state: PrinterState, end: number) {
+    if (end <= cursor) return;
     const previous = segments.at(-1);
-    if (previous && previous.endsAt === startsAt && previous.state === interval.state) {
-      previous.endsAt = endsAt;
-      previous.width = (endsAt - previous.startsAt) / (to - from);
-    } else {
-      segments.push({
-        left: (startsAt - from) / (to - from),
-        width: (endsAt - startsAt) / (to - from),
-        state: interval.state,
-        startsAt,
-        endsAt,
-      });
-    }
+    if (previous && previous.state === state) previous.endsAt = end;
+    else segments.push({ state, startsAt: cursor, endsAt: end });
+    cursor = end;
   }
-  // Prints and pauses draw last so a short one is never hidden by idle time.
-  const rank = (state: PrinterState) => (state === "printing" || state === "paused" ? 1 : 0);
-  return segments.sort((a, b) => rank(a.state) - rank(b.state));
+  for (const interval of intervals) {
+    append(null, Math.min(to, Date.parse(interval.starts_at)));
+    append(interval.state, Math.min(to, Date.parse(interval.ends_at)));
+  }
+  append(null, to);
+  return segments;
 }
 
 /** Seconds spent in each printer state. */
