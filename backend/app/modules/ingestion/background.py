@@ -182,7 +182,7 @@ def _consume_archive(
     source_spec: EntrySpec | None = None,
     only_source: bool = False,
 ) -> None:
-    """Freeze the expansion, then consume and release one entry at a time.
+    """Freeze the expansion, then commit one entry at a time.
 
     ``only_source`` says no other source follows this archive: its frozen
     entries are the whole batch, so the total is reported before the first
@@ -218,6 +218,16 @@ def _consume_archive(
     }
     for spec in specs:
         batch.decorate(spec, member_title=member_title)
+    # New request identities cannot have older indexed commits to adopt.
+    # Recovery must check every member before spending any scratch space.
+    fresh = False
+    if only_source and not previous and batch.context.attempt == 1 and len(specs) > 1:
+        with batch.factory.scoped_session() as session:
+            request = requests.load(session, batch.context.job_id)
+            fresh = (
+                requests.identity_scheme(request)
+                is requests.EntryIdentityScheme.STABLE_ENTRIES
+            )
     with closing(
         importer.iter_archive_entries(
             archive,
@@ -226,7 +236,10 @@ def _consume_archive(
                 batch.context.job_id, batch.context.execution_epoch
             ),
             session_factory=batch.factory,
-            skip_entry=lambda entry: (
+            prepare_next=fresh,
+            skip_entry=None
+            if fresh
+            else lambda entry: (
                 batch.confirmed(
                     by_id[entry.entry_id],
                     legacy_keys=legacy_keys[by_id[entry.entry_id].key],
@@ -395,8 +408,7 @@ def _record_archive(
                 archive.model_dump() for archive in manifest.expanded_archives
             ],
             "skipped_archives": [
-                archive.model_dump(mode="json")
-                for archive in manifest.skipped_archives
+                archive.model_dump(mode="json") for archive in manifest.skipped_archives
             ],
         },
     )
@@ -780,7 +792,7 @@ def run_archive_selection(
     archive_folders: frozenset[str],
     intake: ArchiveIntake | None = None,
 ) -> None:
-    """Consume the reviewed selection with one disposable expanded entry.
+    """Consume the reviewed selection with bounded disposable staging.
 
     *layers* and *archive_folders* are what the review opened; the import
     rebuilds the same view and refuses one that opens different archives.

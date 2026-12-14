@@ -531,6 +531,7 @@ class ArtifactCommand:
     provenance_context: ProvenanceContext | None = None
     staged_origin: StagedRemoteObject | None = None
     batch_commit: BatchCommitReference | None = None
+    on_reserved: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -912,6 +913,10 @@ def persist_artifact(
     commit_started = False
     commit_resolved = False
     try:
+        # A speculative scratch allocation must never displace this
+        # Artifact's destination claim. The writer is free at this point.
+        if command.on_reserved is not None:
+            command.on_reserved()
         published = _publish(session, command, reserved, backend, library)
         file_row = _record(session, command, reserved, published, volume)
         # A driver may acknowledge a committed transaction as an exception
@@ -1160,6 +1165,7 @@ class StagedArtifact:
     # proof the staged file is still that one (``staging_leases.received_digest``).
     # Without it the commit hashes the file.
     received_sha256: str | None = None
+    on_reserved: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -1330,6 +1336,7 @@ def commit_staged_artifact(
                 provenance_context=provenance_context,
                 staged_origin=artifact.staged_origin,
                 batch_commit=batch_commit,
+                on_reserved=artifact.on_reserved,
             ),
             session_factory=session_factory,
         )

@@ -350,6 +350,8 @@ class ScratchWindow:
     def seal(self, output: Path) -> os.stat_result:
         if output.parent != self.directory:
             raise ValueError("scratch_output_outside_window")
+        if not self.max_bytes:
+            raise WindowCleanupError()
         receipt = _receipt(self.id, self._factory)
         if receipt is None:
             raise WindowCleanupError()
@@ -403,7 +405,11 @@ class ScratchWindow:
         self.max_bytes = max_bytes
 
     def release_output(
-        self, output: Path, *, expected_identity: tuple[int, int] | None
+        self,
+        output: Path,
+        *,
+        expected_identity: tuple[int, int] | None,
+        return_space: bool = False,
     ) -> None:
         """Durably remove this window's output and its receipt; the window stays open.
 
@@ -463,6 +469,13 @@ class ScratchWindow:
         if receipt.output_name is None:
             return
         with self._factory.scoped_session() as session:
+            if return_space:
+                # A spare must not compete with the other window's destination.
+                # Retire its charge only after the directory barrier above.
+                # The driver may lose the acknowledgement after commit.
+                # A same-size admission must recheck the durable allocation.
+                self.max_bytes = 0
+                CapacityManager.empty_reservation(session, self.operation_id)
             row = session.get(IngestionScratchWindow, self.id)
             if (
                 row is None

@@ -303,6 +303,20 @@ class CapacityManager:
             .values(revision=col(CapacityLock.revision) + 1)
         )
 
+    @staticmethod
+    def empty_reservation(session: Session, operation_id: str) -> None:
+        """Return all bytes in the owner's transaction, retaining its operation.
+
+        The caller has durably removed its last output. Only a fresh admission
+        can increase the allocation. A missing operation must not be recreated.
+        """
+        CapacityManager.serialize_admission(session)
+        row = session.get(CapacityReservation, operation_id)
+        if row is None:
+            raise OperationError("capacity_reservation_lost", kind=ErrorKind.CONFLICT)
+        row.resources_json = "[]"
+        session.add(row)
+
     def reserve(
         self,
         operation_id: str,

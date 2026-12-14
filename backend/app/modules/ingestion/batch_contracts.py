@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -73,6 +74,7 @@ class StagedArchiveEntry:
     path: Path
     name: str
     digest: ArchiveDigest | None
+    on_reserved: Callable[[], None] | None = None
 
     def received_sha256(self) -> str | None:
         if self.digest is None:

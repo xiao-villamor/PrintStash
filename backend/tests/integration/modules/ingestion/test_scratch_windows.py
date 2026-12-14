@@ -867,6 +867,61 @@ def _row(window: scratch_windows.ScratchWindow) -> IngestionScratchWindow:
 
 
 class TestOutputRelease:
+    @pytest.mark.parametrize(
+        "boundary", ["directory-sync", "before-commit", "after-commit"]
+    )
+    def test_returning_spare_capacity_survives_an_uncertain_commit(
+        self, local_storage, monkeypatch, boundary
+    ):
+        with scratch_windows.open_window(
+            kind=scratch_windows.WindowKind.ARCHIVE_ENTRY, max_bytes=16
+        ) as window:
+            output = window.directory / "result.gcode"
+            output.write_bytes(b"owned")
+            sealed = window.seal(output)
+            commit = Session.commit
+            sync = os.fsync
+
+            def interrupt_commit(session):
+                if boundary == "after-commit":
+                    commit(session)
+                raise OperationalError("release", {}, RuntimeError("interrupted"))
+
+            def interrupt_sync(fd):
+                if os.path.samestat(os.fstat(fd), window.directory.stat()):
+                    raise OSError("interrupted")
+                sync(fd)
+
+            with monkeypatch.context() as fault:
+                if boundary == "directory-sync":
+                    fault.setattr(os, "fsync", interrupt_sync)
+                else:
+                    fault.setattr(Session, "commit", interrupt_commit)
+                with pytest.raises((OSError, OperationalError), match="interrupted"):
+                    window.release_output(
+                        output,
+                        expected_identity=(sealed.st_dev, sealed.st_ino),
+                        return_space=True,
+                    )
+
+            assert not output.exists()
+            if boundary == "after-commit":
+                assert _row(window).output_name is None
+                assert _claim(window) == 0
+                # A lost acknowledgement must invalidate the in-memory charge
+                # even if the next member asks for exactly the previous size.
+                with pytest.raises(scratch_windows.WindowCleanupError):
+                    window.seal(output)
+                window.admit(16)
+                assert _claim(window) == 16
+            else:
+                assert _row(window).output_name == output.name
+                assert _claim(window) == 16
+        assert not window.directory.exists()
+        with get_session_factory().scoped_session() as session:
+            assert session.get(IngestionScratchWindow, window.id) is None
+            assert session.get(CapacityReservation, window.operation_id) is None
+
     def test_released_output_leaves_the_window_open_for_the_next(self, local_storage):
         with scratch_windows.open_window(
             kind=scratch_windows.WindowKind.ARCHIVE_ENTRY, max_bytes=16
