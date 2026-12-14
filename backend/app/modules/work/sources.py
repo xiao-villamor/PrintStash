@@ -34,7 +34,9 @@ CronFn = Callable[[Session], str | None]
 
 def latest_occurrence(expression: str, *, now: datetime) -> datetime:
     """The newest instant at or before ``now`` that ``expression`` fires on."""
-    now = ensure_utc(now)
+    # Cron fires on whole seconds. Keeping the fraction when advancing the
+    # exclusive upper bound would offer the next alarm up to a second early.
+    now = ensure_utc(now).replace(microsecond=0)
     probe = croniter(expression, now + timedelta(seconds=1))
     return ensure_utc(probe.get_prev(datetime))
 
