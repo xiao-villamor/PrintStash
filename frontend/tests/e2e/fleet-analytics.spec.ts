@@ -56,7 +56,40 @@ test.describe("Fleet analytics", () => {
     await expect(
       activity.getByRole("img", { name: "Voron: printing 1 hr, idle 1 hr" }),
     ).toBeVisible();
-    await expect(activity.getByText("50% printing · 1 hr")).toBeVisible();
+    const row = activity.getByRole("row", { name: /^Voron/ });
+    await expect(row.getByRole("cell").nth(1)).toHaveText("1 hr");
+  });
+
+  test("keeps a brief print visible at the end of the period", async ({ page }) => {
+    const printer = HISTORY.rows[0]!;
+    await page.route("**/api/v1/analytics/fleet/history*", (route) =>
+      route.fulfill({
+        json: {
+          ...HISTORY,
+          rows: [
+            {
+              ...printer,
+              state: [
+                { printer_id: 4, state: "printing", starts_at: at(2 - 1 / 3600), ends_at: at(2) },
+              ],
+              utilization: [
+                { printing_seconds: 0, available_seconds: 0, rate: null },
+                { printing_seconds: 1, available_seconds: 1, rate: 1 },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    await page.goto("/printers?tab=analytics");
+
+    const track = page.getByRole("img", { name: /^Voron: printing <1 min/ });
+    const mark = track.getByTitle(/^printing/);
+    await expect(mark).toBeVisible();
+    const bounds = await track.boundingBox();
+    const print = await mark.boundingBox();
+    expect(print!.width).toBeGreaterThanOrEqual(8);
+    expect(print!.x + print!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width);
   });
 
   test("reopens after a reload", async ({ page }) => {

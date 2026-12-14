@@ -330,7 +330,6 @@
   "fleet.analytics": "Druckerflottenanalyse",
   "fleet.activity": "Druckeraktivität",
   "fleet.activityOf": "{name}: {summary}",
-  "fleet.printingShare": "{share} druckend · {time}",
   "fleet.summaryUtilization": "Flottenauslastung",
   "fleet.summaryPrinting": "Druckzeit",
   "fleet.summaryBusiestOf": "Meistgenutzt: {name}",

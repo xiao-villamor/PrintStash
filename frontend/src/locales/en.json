@@ -330,7 +330,6 @@
   "fleet.analytics": "Fleet analytics",
   "fleet.activity": "Printer activity",
   "fleet.activityOf": "{name}: {summary}",
-  "fleet.printingShare": "{share} printing · {time}",
   "fleet.summaryUtilization": "Fleet utilization",
   "fleet.summaryPrinting": "Time printing",
   "fleet.summaryBusiestOf": "Busiest: {name}",

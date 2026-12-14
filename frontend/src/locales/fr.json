@@ -330,7 +330,6 @@
   "fleet.analytics": "Statistiques du parc",
   "fleet.activity": "Activité des imprimantes",
   "fleet.activityOf": "{name} : {summary}",
-  "fleet.printingShare": "{share} en impression · {time}",
   "fleet.summaryUtilization": "Utilisation du parc",
   "fleet.summaryPrinting": "Temps d’impression",
   "fleet.summaryBusiestOf": "La plus occupée : {name}",

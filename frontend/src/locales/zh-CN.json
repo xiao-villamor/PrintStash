@@ -324,7 +324,6 @@
   "fleet.analytics": "打印机群分析",
   "fleet.activity": "打印机活动",
   "fleet.activityOf": "{name}：{summary}",
-  "fleet.printingShare": "打印 {share} · {time}",
   "fleet.summaryUtilization": "整体利用率",
   "fleet.summaryPrinting": "打印时长",
   "fleet.summaryBusiestOf": "最繁忙：{name}",

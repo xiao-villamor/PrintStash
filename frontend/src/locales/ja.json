@@ -324,7 +324,6 @@
   "fleet.analytics": "プリンター群の分析",
   "fleet.activity": "プリンターの稼働状況",
   "fleet.activityOf": "{name}: {summary}",
-  "fleet.printingShare": "印刷 {share} · {time}",
   "fleet.summaryUtilization": "フリート稼働率",
   "fleet.summaryPrinting": "印刷時間",
   "fleet.summaryBusiestOf": "最も稼働: {name}",

@@ -9,7 +9,7 @@ import { getFleetHistory, type FleetHistory, type FleetPeriod } from "@/lib/api/
 import { Link } from "@/lib/link";
 import {
   duration,
-  emptyStateSeconds,
+  type KnownState,
   stateSeconds,
   STATES,
 } from "@/features/printers/state-timeline";
@@ -17,13 +17,24 @@ import { StateSegments, StateSwatch } from "@/features/printers/state-segments";
 import { currentLocale, knownUiText, uiText } from "@/lib/locale";
 
 type Row = FleetHistory["rows"][number];
+const stateLabels = {
+  printing: "Printing",
+  paused: "Paused",
+  idle: "Idle",
+  offline: "Offline",
+} as const satisfies Record<KnownState, string>;
+
+function activityDuration(seconds: number) {
+  return seconds > 0 && seconds < 60 ? `<${duration(60)}` : duration(seconds);
+}
+
 // Few enough columns to print each rate inside its cell.
 const WIDE_COLUMNS = 12;
 
 /** Busier hours are a deeper shade of the chart colour. */
 function heat(rate: number) {
   return {
-    backgroundColor: `color-mix(in srgb, var(--chart-1) ${Math.round(10 + rate * 70)}%, transparent)`,
+    backgroundColor: `color-mix(in srgb, var(--chart-1) ${Math.round(24 + rate * 28)}%, transparent)`,
   };
 }
 
@@ -113,7 +124,7 @@ function FleetSummary({ data }: { data: FleetHistory }) {
     },
     {
       label: uiText("fleet.summaryPrinting"),
-      value: duration(printing),
+      value: activityDuration(printing),
       change: null,
       better: "neither",
     },
@@ -145,7 +156,7 @@ function axis(data: FleetHistory, period: FleetPeriod, tz: string) {
     currentLocale(),
     period === "24h"
       ? { timeZone: tz, hour: "2-digit", minute: "2-digit" }
-      : { timeZone: tz, weekday: "short", day: "numeric" },
+      : { timeZone: tz, month: "short", day: "numeric" },
   );
   const ticks = data.t
     .map((instant, index) => ({
@@ -154,7 +165,7 @@ function axis(data: FleetHistory, period: FleetPeriod, tz: string) {
       at: (Date.parse(instant) - from) / (to - from),
     }))
     // The first bucket can start before the period; keep labels on the bar.
-    .filter((tick) => tick.index % every === 0 && tick.at >= 0 && tick.at < 0.95);
+    .filter((tick) => tick.index % every === 0 && tick.at >= 0.05 && tick.at <= 0.95);
   return { from, to, ticks, time, every };
 }
 
@@ -174,92 +185,130 @@ function PrinterActivity({
       ? { timeZone: tz, hour: "2-digit", minute: "2-digit" }
       : { timeZone: tz, weekday: "short", hour: "2-digit", minute: "2-digit" },
   );
-  const fleet = emptyStateSeconds();
   const rows = data.rows.map((row) => {
     const seconds = stateSeconds(row.state, from, to);
-    for (const state of STATES) fleet[state] += seconds[state];
-    return { row, seconds, ...usage(row) };
+    // Unobserved time includes gaps before a printer first reported.
+    const observed = STATES.reduce((sum, state) => sum + seconds[state], 0);
+    const missing = Math.max(0, Math.round(to - from - observed * 1000) / 1000);
+    return { row, seconds, missing };
+  });
+  const columns = [...STATES, null].filter(
+    (state) => state !== "paused" || rows.some(({ seconds }) => seconds.paused > 0),
+  );
+  const range = new Intl.DateTimeFormat(currentLocale(), {
+    timeZone: tz,
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
   });
   return (
-    <StatsPanel
-      title={uiText("fleet.activity")}
-      status={
-        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {STATES.map((state) => (
-            <span key={state} className="flex items-center gap-1.5">
-              <StateSwatch state={state} />
-              {knownUiText(state)}
-              <span className="font-mono tabular-nums">{duration(fleet[state])}</span>
-            </span>
-          ))}
-          <span className="flex items-center gap-1.5">
-            <StateSwatch state={null} />
-            {uiText("No data")}
-          </span>
-        </span>
-      }
-    >
-      <div className="grid grid-cols-[12rem_minmax(0,1fr)] gap-x-4 gap-y-3 px-4 py-3">
-        <span aria-hidden />
-        <div aria-hidden className="relative h-4 font-mono text-xs text-muted-foreground">
-          {ticks.map((tick) => (
-            <span
-              key={tick.index}
-              className="absolute top-0 whitespace-nowrap"
-              style={{ left: `${100 * tick.at}%` }}
-            >
-              {tick.label}
-            </span>
-          ))}
-        </div>
-        {rows.map(({ row, seconds, printing, rate }) => (
-          <div key={row.printer_id} className="contents">
-            <div className="min-w-0">
-              <Link
-                href={`/printers/${row.printer_id}?tab=telemetry`}
-                className="block truncate text-sm font-medium hover:underline"
-              >
-                {row.name}
-              </Link>
-              <p className="truncate text-xs text-muted-foreground">
-                {rate !== null && printing > 0
-                  ? uiText("fleet.printingShare", { share: share(rate), time: duration(printing) })
-                  : STATES.filter((state) => seconds[state] > 0)
-                      .sort((a, b) => seconds[b] - seconds[a])
-                      .slice(0, 2)
-                      .map((state) => `${knownUiText(state)} ${duration(seconds[state])}`)
-                      .join(" · ") || uiText("No data")}
-              </p>
-            </div>
-            <div
-              role="img"
-              aria-label={uiText("fleet.activityOf", {
-                name: row.name,
-                summary: STATES.filter((state) => seconds[state] > 0)
-                  .map((state) => `${knownUiText(state)} ${duration(seconds[state])}`)
-                  .join(", "),
-              })}
-              className="relative h-8 self-center overflow-hidden rounded-md border border-border"
-            >
-              {ticks.map((tick) => (
-                <span
-                  key={tick.index}
-                  aria-hidden
-                  className="absolute inset-y-0 w-px bg-border"
-                  style={{ left: `${100 * tick.at}%` }}
-                />
+    <StatsPanel title={uiText("fleet.activity")} status={range.formatRange(from, to)}>
+      <div className="overflow-x-auto">
+        <table
+          className="w-full min-w-[78rem] table-fixed text-xs tabular-nums"
+          aria-label={uiText("fleet.activity")}
+        >
+          <thead>
+            <tr className="text-muted-foreground">
+              <th scope="col" className="w-48 px-4 py-3 text-start font-medium">
+                {uiText("Printer")}
+              </th>
+              <th scope="col" className="px-2 font-normal">
+                <span className="sr-only">{uiText("Time")}</span>
+                <div aria-hidden className="relative h-4">
+                  {ticks.map((tick) => (
+                    <span
+                      key={tick.index}
+                      className="absolute top-0 -translate-x-1/2 whitespace-nowrap"
+                      style={{ left: `${100 * tick.at}%` }}
+                    >
+                      {tick.label}
+                    </span>
+                  ))}
+                </div>
+              </th>
+              {columns.map((state) => (
+                <th
+                  key={state ?? "missing"}
+                  scope="col"
+                  className="w-28 px-2 last:pe-4 text-end font-medium"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <StateSwatch state={state} />
+                    {state ? uiText(stateLabels[state]) : uiText("No data")}
+                  </span>
+                </th>
               ))}
-              <StateSegments
-                intervals={row.state}
-                from={from}
-                to={to}
-                describe={(startsAt, endsAt) =>
-                  `${moment.format(startsAt)}–${moment.format(endsAt)} · ${duration((endsAt - startsAt) / 1000)}`
-                }
-              />
-            </div>
-          </div>
-        ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ row, seconds, missing }) => {
+              const totals = columns.map((state) => ({
+                state,
+                label: state ? knownUiText(state) : uiText("No data"),
+                value: state ? seconds[state] : missing,
+              }));
+              return (
+                <tr key={row.printer_id} className="border-t border-border hover:bg-muted/30">
+                  <th
+                    scope="row"
+                    className="px-4 py-3 text-start text-sm font-medium wrap-anywhere"
+                  >
+                    <Link
+                      href={`/printers/${row.printer_id}?tab=telemetry`}
+                      className="hover:underline"
+                    >
+                      {row.name}
+                    </Link>
+                  </th>
+                  <td className="px-2">
+                    <div
+                      role="img"
+                      aria-label={uiText("fleet.activityOf", {
+                        name: row.name,
+                        summary: totals
+                          .filter((item) => item.value > 0)
+                          .map((item) => `${item.label} ${activityDuration(item.value)}`)
+                          .join(", "),
+                      })}
+                      className="relative h-6 overflow-hidden"
+                    >
+                      <span
+                        aria-hidden
+                        className="absolute inset-x-0 top-1/2 border-t border-dashed border-muted-foreground/40"
+                      />
+                      {ticks.map((tick) => (
+                        <span
+                          key={tick.index}
+                          aria-hidden
+                          className="absolute inset-y-0 w-px bg-border"
+                          style={{ left: `${100 * tick.at}%` }}
+                        />
+                      ))}
+                      <StateSegments
+                        intervals={row.state}
+                        from={from}
+                        to={to}
+                        describe={(start, end) =>
+                          `${moment.format(start)}–${moment.format(end)} · ${activityDuration((end - start) / 1000)}`
+                        }
+                      />
+                    </div>
+                  </td>
+                  {totals.map(({ state, value }) => (
+                    <td
+                      key={state ?? "missing"}
+                      className={`px-2 last:pe-4 text-end ${value && state === "printing" ? "font-semibold" : "text-muted-foreground"}`}
+                    >
+                      {value ? activityDuration(value) : "—"}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
     </StatsPanel>
   );
@@ -302,22 +351,20 @@ function UtilizationHeatmap({
           title={uiText("fleet.utilizationCell", {
             time: time.format(new Date(data.t[index]!)),
             share: shown,
-            printing: duration(cell.printing_seconds),
+            printing: activityDuration(cell.printing_seconds),
           })}
         >
           <span
-            className={`flex h-7 items-center justify-center rounded-sm font-mono tabular-nums ${cell.rate === null ? "bg-muted/60" : ""}`}
-            style={cell.rate === null ? undefined : heat(cell.rate)}
+            className={`flex h-7 items-center justify-center rounded-sm tabular-nums ${cell.rate === null ? "text-muted-foreground" : cell.rate === 0 ? "bg-muted text-muted-foreground" : "font-medium"}`}
+            style={cell.rate ? heat(cell.rate) : undefined}
           >
-            {wide ? shown : <span className="sr-only">{shown}</span>}
+            {wide || cell.rate ? shown : <span className="sr-only">{shown}</span>}
           </span>
         </td>
       );
     });
   const total = (rate: number | null) => (
-    <td className="px-3 text-end font-mono font-medium tabular-nums">
-      {rate === null ? "—" : share(rate)}
-    </td>
+    <td className="px-3 text-end font-medium tabular-nums">{rate === null ? "—" : share(rate)}</td>
   );
   return (
     <StatsPanel
@@ -327,64 +374,73 @@ function UtilizationHeatmap({
           {uiText("fleet.lessBusy")}
           <span aria-hidden className="flex gap-0.5">
             {[0, 0.25, 0.5, 0.75, 1].map((rate) => (
-              <span key={rate} className="size-3 rounded-sm" style={heat(rate)} />
+              <span
+                key={rate}
+                className="size-3 rounded-sm bg-muted"
+                style={rate ? heat(rate) : undefined}
+              />
             ))}
           </span>
           {uiText("fleet.moreBusy")}
         </span>
       }
     >
-      <table className="w-full table-fixed text-xs" aria-label={uiText("fleet.utilization")}>
-        <thead>
-          <tr className="text-muted-foreground">
-            <th scope="col" className="w-48 px-4 py-2 text-start font-medium">
-              {uiText("Printer")}
-            </th>
-            {data.t.map((instant, index) => {
-              const label = time.format(new Date(instant));
-              return (
-                <th
-                  key={instant}
-                  scope="col"
-                  className="overflow-visible px-0 py-2 text-start font-mono font-normal whitespace-nowrap"
-                >
-                  {index % every === 0 ? label : <span className="sr-only">{label}</span>}
+      <div className="overflow-x-auto">
+        <table
+          className="w-full min-w-[78rem] table-fixed text-xs"
+          aria-label={uiText("fleet.utilization")}
+        >
+          <thead>
+            <tr className="text-muted-foreground">
+              <th scope="col" className="w-48 px-4 py-2 text-start font-medium">
+                {uiText("Printer")}
+              </th>
+              {data.t.map((instant, index) => {
+                const label = time.format(new Date(instant));
+                return (
+                  <th
+                    key={instant}
+                    scope="col"
+                    className="overflow-visible px-0 py-2 text-center font-normal whitespace-nowrap"
+                  >
+                    {index % every === 0 ? label : <span className="sr-only">{label}</span>}
+                  </th>
+                );
+              })}
+              <th scope="col" className="w-20 px-3 py-2 text-end font-medium">
+                {uiText("fleet.periodTotal")}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.rows.map((row) => (
+              <tr key={row.printer_id} className="border-t border-border">
+                <th scope="row" className="wrap-anywhere px-4 py-1.5 text-start font-medium">
+                  <Link
+                    href={`/printers/${row.printer_id}?tab=telemetry`}
+                    className="hover:underline"
+                  >
+                    {row.name}
+                  </Link>
                 </th>
-              );
-            })}
-            <th scope="col" className="w-20 px-3 py-2 text-end font-medium">
-              {uiText("fleet.periodTotal")}
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.rows.map((row) => (
-            <tr key={row.printer_id} className="border-t border-border">
-              <th scope="row" className="truncate px-4 py-1.5 text-start font-medium">
-                <Link
-                  href={`/printers/${row.printer_id}?tab=telemetry`}
-                  className="hover:underline"
-                >
-                  {row.name}
-                </Link>
-              </th>
-              {cells(row.utilization)}
-              {total(usage(row).rate)}
-            </tr>
-          ))}
-        </tbody>
-        {data.rows.length > 1 && (
-          <tfoot>
-            <tr className="border-t-2 border-border">
-              <th scope="row" className="truncate px-4 py-1.5 text-start font-semibold">
-                {uiText("fleet.allPrinters")}
-              </th>
-              {cells(fleet)}
-              {total(fleetRate)}
-            </tr>
-          </tfoot>
-        )}
-      </table>
+                {cells(row.utilization)}
+                {total(usage(row).rate)}
+              </tr>
+            ))}
+          </tbody>
+          {data.rows.length > 1 && (
+            <tfoot>
+              <tr className="border-t-2 border-border">
+                <th scope="row" className="wrap-anywhere px-4 py-1.5 text-start font-semibold">
+                  {uiText("fleet.allPrinters")}
+                </th>
+                {cells(fleet)}
+                {total(fleetRate)}
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
     </StatsPanel>
   );
 }

@@ -23,11 +23,11 @@ export function StateSegments({
       <span
         key={`${item.state}-${item.startsAt}`}
         title={title}
-        className={`absolute ${active ? "inset-y-1 rounded-sm" : "inset-y-0"} ${item.state ? STATE_COLOR[item.state] : ""}`}
+        className={`absolute ${active ? "inset-y-0 rounded-sm" : item.state === "idle" ? "inset-y-1.5" : "inset-y-2.5"} ${item.state ? STATE_COLOR[item.state] : ""}`}
         style={{
-          left: `${100 * item.left}%`,
+          left: active ? `min(${100 * item.left}%, 100% - 8px)` : `${100 * item.left}%`,
           // A print of a few minutes still shows on a week.
-          width: active ? `max(${100 * item.width}%, 3px)` : `${100 * item.width}%`,
+          width: active ? `max(${100 * item.width}%, 8px)` : `${100 * item.width}%`,
         }}
       >
         <span className="sr-only">{title}</span>
@@ -36,12 +36,12 @@ export function StateSegments({
   });
 }
 
-/** A legend swatch; no state is the empty, bordered track. */
+/** A legend swatch; missing samples use the dashed baseline. */
 export function StateSwatch({ state }: { state: KnownState | null }) {
   return (
     <span
       aria-hidden
-      className={`size-3 shrink-0 rounded-sm border border-border ${state ? STATE_COLOR[state] : ""}`}
+      className={`shrink-0 ${state ? `size-2.5 rounded-sm ${STATE_COLOR[state]}` : "w-3 border-t border-dashed border-muted-foreground"}`}
     />
   );
 }
