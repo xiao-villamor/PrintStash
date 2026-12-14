@@ -917,6 +917,9 @@ def persist_artifact(
         # Artifact's destination claim. The writer is free at this point.
         if command.on_reserved is not None:
             command.on_reserved()
+            # Opening the next window can block on storage. A withdrawal
+            # during that wait must precede even an add-only NAS write.
+            checkpoint(force=True)
         published = _publish(session, command, reserved, backend, library)
         file_row = _record(session, command, reserved, published, volume)
         # A driver may acknowledge a committed transaction as an exception

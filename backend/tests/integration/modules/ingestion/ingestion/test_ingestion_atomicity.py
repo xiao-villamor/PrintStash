@@ -109,6 +109,54 @@ def _persist(db_session: Session, model: Model, staged: Path, **kwargs):
 
 
 class TestPersistArtifact:
+    def test_withdrawal_during_lookahead_prevents_external_writeback(
+        self, db_session: Session, storage, model: Model, tmp_path: Path
+    ) -> None:
+        from app.core.cancellation import (
+            OperationCancelled,
+            cancellation_scope,
+            checkpoint,
+        )
+
+        nas = tmp_path / "nas"
+        nas.mkdir()
+        library = build_external_library(db_session, nas, writeback_enabled=True)
+        staged = _staged(tmp_path)
+        original = staged.read_bytes()
+        destination = nas / staged.name
+        withdraw = threading.Event()
+        writeback = ingestion.ExternalWriteback(str(destination), library.id)
+
+        def reserve_next_member() -> None:
+            checkpoint(force=True)
+            withdraw.set()
+
+        with cancellation_scope(withdraw.is_set), pytest.raises(OperationCancelled):
+            _persist(
+                db_session,
+                model,
+                staged,
+                destination=writeback,
+                on_reserved=reserve_next_member,
+                blob_hash=hashlib.sha256(original).hexdigest(),
+            )
+
+        assert withdraw.is_set()
+        assert not destination.exists()
+        assert staged.read_bytes() == original
+        files = select(File).where(File.model_id == model.id)
+        assert db_session.exec(files).all() == []
+
+        saved = _persist(
+            db_session,
+            model,
+            staged,
+            destination=writeback,
+            blob_hash=hashlib.sha256(original).hexdigest(),
+        )
+        assert destination.read_bytes() == original
+        assert db_session.exec(files).one().id == saved.id
+
     def test_external_writeback_rejects_replaced_root_then_retries_without_duplicate(
         self,
         db_session: Session,
