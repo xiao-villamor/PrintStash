@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -23,6 +24,7 @@ import app.modules.backups.backup.catalogue as backup_catalogue
 import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
 from app.core.config import settings
+from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import (
     Collection,
@@ -53,6 +55,7 @@ from app.modules.storage.storage_ownership import (
 )
 from app.runtime.maintenance import guarded_destructive_operation
 
+logger = get_logger(__name__)
 _DOCUMENT_IMAGE_RE = re.compile(
     r"/api/v1/documents/(\d+)/images/([0-9a-f]{64}\.(?:png|jpe?g|gif|webp))"
 )
@@ -87,6 +90,8 @@ class _Candidate:
     deleted_at: datetime
     key_count: int
     size_bytes: int
+    # Collection nesting: equally old collections are planned children first.
+    depth: int = 0
 
 
 def _restore_generation(session: Session) -> str:
@@ -193,7 +198,36 @@ def _collection_candidate(row: Collection) -> _Candidate:
         deleted_at=row.deleted_at,  # type: ignore[arg-type]
         key_count=len(images),
         size_bytes=0,
+        depth=row.path.count("/"),
     )
+
+
+def _purgeable_collections(
+    session: Session, collections: Iterable[Collection]
+) -> list[Collection]:
+    """Expired collections nothing live still needs, children before parents.
+
+    A collection that an active import, a live row or an unexpired child still
+    references stays in the Trash and is logged, so one blocked collection
+    never fails the whole plan. Children come first, so a bounded plan that
+    stops early keeps a parent rather than a child it would depend on.
+    """
+    from app.modules.library.trash import collection_purge_blocker
+
+    eligible: list[Collection] = []
+    for row in sorted(collections, key=lambda item: item.path.count("/"), reverse=True):
+        assert row.id is not None
+        blocker = collection_purge_blocker(
+            session, row.id, purging={int(item.id) for item in eligible}
+        )
+        if blocker is None:
+            eligible.append(row)
+        else:
+            logger.warning(
+                "gc skipped blocked collection",
+                extra={"collection_id": row.id, "reason": blocker},
+            )
+    return eligible
 
 
 def _candidate_pool(session: Session, cutoff: datetime) -> list[_Candidate]:
@@ -254,7 +288,10 @@ def _candidate_pool(session: Session, cutoff: datetime) -> list[_Candidate]:
         for row in files
         if row.model_id not in model_ids
     )
-    candidates.extend(_collection_candidate(row) for row in collections)
+    candidates.extend(
+        _collection_candidate(row)
+        for row in _purgeable_collections(session, collections)
+    )
     candidates.extend(
         _Candidate(
             kind="printer",
@@ -266,7 +303,8 @@ def _candidate_pool(session: Session, cutoff: datetime) -> list[_Candidate]:
         for row in printers
     )
     return sorted(
-        candidates, key=lambda item: (item.deleted_at, item.kind, item.resource_id)
+        candidates,
+        key=lambda item: (item.deleted_at, item.kind, -item.depth, item.resource_id),
     )
 
 
@@ -281,6 +319,7 @@ def _select_bounded(session: Session, pool: list[_Candidate]) -> list[_Candidate
     keys = 0
     size = 0
     resource_limit = _resource_limit(session)
+    collections: set[int] = set()
     for candidate in pool:
         if len(selected) >= resource_limit:
             break
@@ -288,6 +327,17 @@ def _select_bounded(session: Session, pool: list[_Candidate]) -> list[_Candidate
             break
         if size + candidate.size_bytes > _MAX_BYTES:
             break
+        if candidate.kind == "collection":
+            # A parent purges only after its children; one whose child is not
+            # in this plan waits for a later one.
+            children = session.exec(
+                select(Collection.id).where(
+                    Collection.parent_id == candidate.resource_id
+                )
+            ).all()
+            if not collections.issuperset(int(child) for child in children):
+                continue
+            collections.add(candidate.resource_id)
         selected.append(candidate)
         keys += candidate.key_count
         size += candidate.size_bytes
@@ -634,6 +684,14 @@ def finalize_plan(session: Session, run_id: int) -> GcRun:
         session.add(run)
         session.commit()
         resources = [_resource(session, item) for item in items]
+        # Collections last and deepest first: a parent purges once its
+        # children and the rows they held are gone.
+        resources.sort(
+            key=lambda resource: (
+                isinstance(resource, Collection),
+                -resource.path.count("/") if isinstance(resource, Collection) else 0,
+            )
+        )
         prepared = prepare_purge_deletions(session, resources)
         for resource in resources:
             if isinstance(resource, Model):

@@ -542,6 +542,57 @@ function useDeadlineReached(deadline: string | null): boolean {
   return deadline !== null && reachedDeadline === deadline;
 }
 
+/** The GC plan's name for a Trash row's resource kind. */
+function gcResourceKind(row: TrashRow): string {
+  switch (row.kind) {
+    case "model":
+      return "model";
+    case "multipart":
+      return "multipart_model";
+    case "collection":
+      return "collection";
+  }
+}
+
+/** What a Trash row says under its name: kind, size or contents, and expiry. */
+function trashRowMeta(row: TrashRow): string[] {
+  switch (row.kind) {
+    case "model":
+      return [uiText("counts.files", { count: row.file_count }), formatBytes(row.size_bytes)];
+    case "multipart":
+      return [
+        uiText("multipart.trashLabel"),
+        uiText("multipart.partsCount", { count: row.part_count }),
+      ];
+    case "collection":
+      return [
+        uiText("trash.collectionLabel"),
+        row.parent_path
+          ? uiText("trash.collectionIn", { value1: row.parent_path })
+          : uiText("trash.collectionAtRoot"),
+        ...(row.descendant_count > 0
+          ? [
+              uiText("trash.subfolderCount", {
+                value1: String(row.descendant_count),
+                count: row.descendant_count,
+              }),
+            ]
+          : []),
+      ];
+  }
+}
+
+function trashRowSelectLabel(row: TrashRow): string {
+  switch (row.kind) {
+    case "model":
+      return uiText("Select deleted model {value1}", { value1: row.name });
+    case "multipart":
+      return uiText("multipart.selectTrashed", { value1: row.name });
+    case "collection":
+      return uiText("trash.selectCollection", { value1: row.name });
+  }
+}
+
 function gcCandidateName(kind: string, id: number): string {
   switch (kind) {
     case "model":
@@ -1927,7 +1978,13 @@ export function SettingsPanel() {
       await trashCommand.run({ kind: "restore", target, session });
       if (accountCurrent(session))
         toast.success(
-          uiText(target.kind === "multipart" ? "multipart.restored" : "Model restored."),
+          uiText(
+            target.kind === "multipart"
+              ? "multipart.restored"
+              : target.kind === "collection"
+                ? "trash.collectionRestored"
+                : "Model restored.",
+          ),
         );
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
@@ -2319,8 +2376,7 @@ export function SettingsPanel() {
                     const row = trashItems.find(
                       (item) =>
                         item.id === candidate.resource_id &&
-                        (item.kind === "multipart" ? "multipart_model" : "model") ===
-                          candidate.resource_kind,
+                        gcResourceKind(item) === candidate.resource_kind,
                     );
                     return (
                       <li
@@ -2596,7 +2652,7 @@ export function SettingsPanel() {
           ) : trashItems.length === 0 ? (
             <SettingsEmptyRow className="px-5">
               <strong className="font-medium text-foreground">{uiText("Trash is empty.")}</strong>{" "}
-              {uiText("Deleted models wait here until the retention window ends.")}
+              {uiText("trash.emptyHelp")}
             </SettingsEmptyRow>
           ) : (
             trashItems.map((item) => (
@@ -2608,31 +2664,23 @@ export function SettingsPanel() {
                   checked={trashSelection.has(trashRowKey(item))}
                   onChange={() => toggleTrashItem(trashRowKey(item))}
                   disabled={trashBusy !== null}
-                  ariaLabel={uiText(
-                    item.kind === "multipart"
-                      ? "multipart.selectTrashed"
-                      : "Select deleted model {value1}",
-                    {
-                      value1: String(item.name),
-                    },
-                  )}
+                  ariaLabel={trashRowSelectLabel(item)}
                 />
                 <div
                   aria-hidden
                   className="flex size-12 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground"
                 >
-                  <Boxes className="h-5 w-5" />
+                  {item.kind === "collection" ? (
+                    <Folder className="h-5 w-5" />
+                  ) : (
+                    <Boxes className="h-5 w-5" />
+                  )}
                 </div>
                 <div className="min-w-0">
                   <p className="settings-list-title break-words">{item.name}</p>
                   <p className="settings-list-meta">
                     {[
-                      item.kind === "multipart"
-                        ? uiText("multipart.trashLabel")
-                        : uiText("counts.files", { count: item.file_count }),
-                      item.kind === "multipart"
-                        ? uiText("multipart.partsCount", { count: item.part_count })
-                        : formatBytes(item.size_bytes),
+                      ...trashRowMeta(item),
                       item.expires_at
                         ? uiText("Deleted {value1} · Expires {value2}", {
                             value1: String(formatDate(item.deleted_at)),
@@ -2716,7 +2764,9 @@ export function SettingsPanel() {
               ? uiText(
                   purgeTarget?.kind === "multipart"
                     ? "multipart.purgeHelp"
-                    : "This will delete the model and all its files immediately. This cannot be undone.",
+                    : purgeTarget?.kind === "collection"
+                      ? "trash.collectionPurgeHelp"
+                      : "This will delete the model and all its files immediately. This cannot be undone.",
                 )
               : t("storage.catalogOnly")
           }
@@ -2742,9 +2792,11 @@ export function SettingsPanel() {
           description={
             (trashOperations?.physical_delete.allowed ?? trashStorageTier === "verified")
               ? uiText(
-                  selectedTrash.some((row) => row.kind === "multipart")
-                    ? "multipart.purgeMixedHelp"
-                    : "This will delete the selected models and all their files immediately. This cannot be undone.",
+                  selectedTrash.some((row) => row.kind === "collection")
+                    ? "trash.purgeSelectedHelp"
+                    : selectedTrash.some((row) => row.kind === "multipart")
+                      ? "multipart.purgeMixedHelp"
+                      : "This will delete the selected models and all their files immediately. This cannot be undone.",
                 )
               : t("storage.catalogOnly")
           }

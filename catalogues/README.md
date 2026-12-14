@@ -278,13 +278,25 @@ only be corrected by publishing a newer version, so validate first.
 2. After the tag is published, validate the file against the registry. This
    runs the server-side schema and namespace checks:
    `mcp-publisher validate catalogues/mcp-registry/server.json`.
-3. Log in with the domain key. The `org.printstash` namespace is proven by a
-   `TXT` record on `printstash.org`
-   (`v=MCPv1; k=ed25519; p=<public key>`). The maintainer who holds the
-   matching Ed25519 private key runs
-   `mcp-publisher login dns --domain printstash.org --private-key-file <key.hex>`.
-   A GitHub login is not enough for this name. If you lose the key, generate a
-   new pair and replace the record. Never commit the private key.
+3. Log in with a domain key. The `org.printstash` namespace is proven by a
+   `TXT` record on `printstash.org` that holds an Ed25519 public key. A GitHub
+   login is not enough for this name. The key is disposable: if nobody has the
+   private half, make a new pair and replace the record. Use OpenSSL 3 (on macOS,
+   Homebrew's `openssl`; the system LibreSSL has no Ed25519). Run this outside
+   the repository and never commit the key:
+
+   ```bash
+   openssl genpkey -algorithm Ed25519 -out key.pem
+   openssl pkey -in key.pem -outform DER | tail -c 32 | xxd -p -c 64 > key.hex
+   echo "v=MCPv1; k=ed25519; p=$(openssl pkey -in key.pem -pubout -outform DER | tail -c 32 | base64)"
+   ```
+
+   In Cloudflare, open **printstash.org → DNS → Records**. Edit the `TXT` record
+   on `printstash.org` (name `@`) whose content starts with `v=MCPv1`, or add one
+   if none exists. Paste the line the last command printed as its content. Keep
+   only one `v=MCPv1` record. When `dig +short TXT printstash.org` shows the new
+   value, log in:
+   `mcp-publisher login dns --domain printstash.org --private-key-file key.hex`.
 4. Publish: `mcp-publisher publish catalogues/mcp-registry/server.json`.
 5. Verify the new version is live:
    `curl -s 'https://registry.modelcontextprotocol.io/v0.1/servers?search=printstash'`.

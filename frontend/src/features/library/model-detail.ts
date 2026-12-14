@@ -132,7 +132,7 @@ export function useModelPrintJobs(id: number, enabled: boolean) {
 }
 
 // Cover edits share the Model detail publication and editing authority.
-export { useModelCoverEditing } from "./model-covers";
+export { useModelCoverEditing, type PublishCover } from "./model-covers";
 
 export {
   pricingTemplatesOptions,

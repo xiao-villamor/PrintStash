@@ -1262,6 +1262,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/collections/trash") {
+    sendJson(res, []);
+    return;
+  }
   if (url.pathname === "/api/v1/collections/children") {
     const top = url.searchParams.get("parent_id") === null;
     sendJson(res, { items: top ? mockCollections().map(mockNode) : [], next_cursor: null });

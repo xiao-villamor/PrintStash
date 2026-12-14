@@ -402,7 +402,7 @@ test.describe("settings route", () => {
     );
     await expect(page.getByLabel("Keep deleted items for")).toBeVisible();
 
-    const panel = page.getByRole("region", { name: "Deleted models and multipart sets" });
+    const panel = page.getByRole("region", { name: "Deleted items" });
     const toolbar = panel.getByRole("group", { name: "Trash selection" });
     const selectAll = toolbar.getByRole("checkbox", { name: "Select all deleted items" });
     const selectRow = panel.getByRole("checkbox", { name: /Select deleted model/ });
@@ -487,7 +487,7 @@ test.describe("settings route", () => {
     await page.addInitScript(() => localStorage.setItem("printstash.theme", "dark"));
     await page.goto("/settings?section=trash");
     await collapseNavigationSidebar(page);
-    const trash = page.getByRole("region", { name: "Deleted models and multipart sets" });
+    const trash = page.getByRole("region", { name: "Deleted items" });
     await expect(trash.getByText("Expired", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Review expired" }).click();
 

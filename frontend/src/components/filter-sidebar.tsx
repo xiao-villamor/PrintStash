@@ -663,9 +663,9 @@ function CollectionTreeRow({
             <p className="text-3xs text-muted-foreground mb-1.5 leading-snug">
               {hasContent
                 ? uiText(
-                    "Folders cannot be restored. Their models can be restored from Trash to the Library root.",
+                    "Folders can be restored from Trash. Their models and documents restore separately, to the Library root.",
                   )
-                : uiText("This folder cannot be restored.")}
+                : uiText("This folder can be restored from Trash.")}
             </p>
             <div className="flex gap-1">
               <button

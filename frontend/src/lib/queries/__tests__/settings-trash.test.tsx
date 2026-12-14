@@ -14,13 +14,19 @@ import {
   type TrashCommand,
   type TrashRow,
 } from "@/lib/queries/settings-trash";
-import { aTrashedModel, aTrashedMultipartModel, aGcPlan } from "@/test-support/factories";
+import {
+  aTrashedCollection,
+  aTrashedModel,
+  aTrashedMultipartModel,
+  aGcPlan,
+} from "@/test-support/factories";
 import { json, renderApp, memberSession } from "@/test-support/render";
 
 const row = { ...aTrashedModel(), kind: "model" as const };
 const plan = aGcPlan();
 const reads = {
   "GET /api/v1/multipart-models/trash": json([]),
+  "GET /api/v1/collections/trash": json([]),
   "GET /api/v1/models/trash": json([row]),
   "GET /api/v1/admin/gc": json(plan),
 };
@@ -84,7 +90,7 @@ describe("Trash command ownership", () => {
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
       await screen.findByText("Saved");
       expect(app.client.getQueryData(settingsTrashKeys.rows)).toEqual([]);
-      expect(app.requestsWithMethod("GET")).toHaveLength(3);
+      expect(app.requestsWithMethod("GET")).toHaveLength(4);
     },
   );
   it("prevents a held trash read from resurrecting a restored row", async () => {
@@ -204,6 +210,43 @@ describe("Multipart Trash identity", () => {
         },
       });
       await screen.findByText(/Deleted kit/);
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      await screen.findByText("Saved");
+      expect(app.client.getQueryData(settingsTrashKeys.rows)).toEqual([row]);
+      expect(
+        app
+          .requestsWithMethod(kind === "restore" ? "POST" : "DELETE")
+          .map((request) => request.url),
+      ).toEqual([endpoint.slice(endpoint.indexOf(" ") + 1)]);
+    },
+  );
+});
+
+describe("Collection Trash identity", () => {
+  it.each(["restore", "purge"] as const)(
+    "%s preserves a model with the same numeric ID",
+    async (kind) => {
+      const target: TrashRow = { ...aTrashedCollection(), kind: "collection" };
+      const endpoint =
+        kind === "restore"
+          ? "POST /api/v1/collections/7/restore"
+          : "DELETE /api/v1/collections/7/purge?confirm_storage_risk=true";
+      const app = renderApp(<Editor kind={kind} target={target} />, {
+        routes: {
+          ...reads,
+          "GET /api/v1/collections/trash": json([target]),
+          [endpoint]:
+            kind === "restore"
+              ? json(null, 204)
+              : json({
+                  purged_model_ids: [],
+                  purged_collection_ids: [7],
+                  purged_count: 1,
+                  storage_cleanup_status: "completed",
+                }),
+        },
+      });
+      await screen.findByText(/Old prints/);
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
       await screen.findByText("Saved");
       expect(app.client.getQueryData(settingsTrashKeys.rows)).toEqual([row]);

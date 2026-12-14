@@ -990,7 +990,7 @@ describe("FilterSidebar", () => {
       expect(await screen.findByText("3 models")).toBeInTheDocument();
       expect(
         screen.getByText(
-          "Folders cannot be restored. Their models can be restored from Trash to the Library root.",
+          "Folders can be restored from Trash. Their models and documents restore separately, to the Library root.",
         ),
       ).toBeVisible();
     });
@@ -1029,8 +1029,10 @@ describe("FilterSidebar", () => {
 
       await user.click(await screen.findByTitle("Delete collection"));
 
-      expect(screen.getByText("This folder cannot be restored.")).toBeVisible();
-      expect(screen.queryByText(/Their models can be restored/)).not.toBeInTheDocument();
+      expect(screen.getByText("This folder can be restored from Trash.")).toBeVisible();
+      expect(
+        screen.queryByText(/Their models and documents restore separately/),
+      ).not.toBeInTheDocument();
     });
 
     it("backs out of the confirmation", async () => {

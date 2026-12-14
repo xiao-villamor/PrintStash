@@ -7,6 +7,13 @@ import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
 import { queryKeys } from "@/lib/query-client";
 import type { ModelRead } from "@/types";
+import type { EditingBase } from "@/types/editing";
+
+/**
+ * Publishes a confirmed cover with the base it was written against, so an
+ * owner holding its own draft base can tell its own write from a foreign one.
+ */
+export type PublishCover = (saved: ModelRead, base: EditingBase) => Promise<boolean>;
 
 type CoverState =
   | { phase: "ready"; base: ModelRead; rejected: boolean }
@@ -20,11 +27,7 @@ type CoverState =
     };
 
 /** The editor owns its original base and never replays an uncertain write automatically. */
-export function useModelCoverEditing(
-  model: ModelRead,
-  publish: (saved: ModelRead) => Promise<boolean>,
-  finish: () => void,
-) {
+export function useModelCoverEditing(model: ModelRead, publish: PublishCover, finish: () => void) {
   const client = useQueryClient();
   const [session] = useState(getSessionVersion);
   const currentSession = useSyncExternalStore(onAuthChange, getSessionVersion);
@@ -56,7 +59,7 @@ export function useModelCoverEditing(
     try {
       const saved = await saveModelCover(model.id, command, base);
       if (!current()) return;
-      if (!(await publish(saved))) throw new Error("Model changed before cover publication");
+      if (!(await publish(saved, base))) throw new Error("Model changed before cover publication");
       if (current()) finish();
     } catch (error) {
       if (!current()) return;

@@ -7660,6 +7660,66 @@
         "title": "CollectionStatRead",
         "type": "object"
       },
+      "CollectionTrashPurgeRead": {
+        "properties": {
+          "purged_collection_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Purged Collection Ids",
+            "type": "array"
+          },
+          "purged_count": {
+            "default": 0,
+            "title": "Purged Count",
+            "type": "integer"
+          },
+          "purged_model_ids": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Purged Model Ids",
+            "type": "array"
+          },
+          "resources_blocked": {
+            "default": 0,
+            "title": "Resources Blocked",
+            "type": "integer"
+          },
+          "storage_blocked": {
+            "default": 0,
+            "title": "Storage Blocked",
+            "type": "integer"
+          },
+          "storage_cleanup_status": {
+            "default": "completed",
+            "enum": [
+              "completed",
+              "pending",
+              "blocked",
+              "partial"
+            ],
+            "title": "Storage Cleanup Status",
+            "type": "string"
+          },
+          "storage_completed": {
+            "default": 0,
+            "title": "Storage Completed",
+            "type": "integer"
+          },
+          "storage_pending": {
+            "default": 0,
+            "title": "Storage Pending",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "purged_collection_ids"
+        ],
+        "title": "CollectionTrashPurgeRead",
+        "type": "object"
+      },
       "CompatibilityPolicy": {
         "enum": [
           "safe",
@@ -40279,6 +40339,64 @@
         "title": "TrashPurgeRead",
         "type": "object"
       },
+      "TrashedCollectionRead": {
+        "description": "A trashed collection whose parent is live, with the trashed tree below it.",
+        "properties": {
+          "deleted_at": {
+            "format": "date-time",
+            "title": "Deleted At",
+            "type": "string"
+          },
+          "descendant_count": {
+            "title": "Descendant Count",
+            "type": "integer"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parent_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Path"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "path",
+          "descendant_count",
+          "deleted_at"
+        ],
+        "title": "TrashedCollectionRead",
+        "type": "object"
+      },
       "TrashedModelRead": {
         "properties": {
           "collection": {
@@ -48070,6 +48188,72 @@
         ]
       }
     },
+    "/api/v1/collections/trash": {
+      "get": {
+        "description": "Trashed collections whose parent is live, for users who administer them. Trashed descendants are restored or purged with their parent.",
+        "operationId": "list_collection_trash_api_v1_collections_trash_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TrashedCollectionRead"
+                  },
+                  "title": "Response List Collection Trash Api V1 Collections Trash Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List collections in the Trash",
+        "tags": [
+          "taxonomy"
+        ]
+      }
+    },
     "/api/v1/collections/{collection_id}": {
       "delete": {
         "operationId": "delete_collection_api_v1_collections__collection_id__delete",
@@ -48609,6 +48793,64 @@
         ]
       }
     },
+    "/api/v1/collections/{collection_id}/purge": {
+      "delete": {
+        "description": "Purges the collection and its trashed descendants. Refused with a specific 409 while an active import, a live row or an External Library still uses one of them.",
+        "operationId": "purge_collection_api_v1_collections__collection_id__purge_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "confirm_storage_risk",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Confirm Storage Risk",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionTrashPurgeRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Permanently delete a collection from the Trash",
+        "tags": [
+          "taxonomy"
+        ]
+      }
+    },
     "/api/v1/collections/{collection_id}/readme": {
       "get": {
         "operationId": "get_collection_readme_api_v1_collections__collection_id__readme_get",
@@ -48706,6 +48948,47 @@
           }
         ],
         "summary": "Set a collection's markdown landing page",
+        "tags": [
+          "taxonomy"
+        ]
+      }
+    },
+    "/api/v1/collections/{collection_id}/restore": {
+      "post": {
+        "description": "Restores the collection and the descendants trashed with it. Refused with 409 while its parent is trashed or a live sibling holds its name.",
+        "operationId": "restore_collection_api_v1_collections__collection_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Restore a collection from the Trash",
         "tags": [
           "taxonomy"
         ]

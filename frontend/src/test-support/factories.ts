@@ -2,7 +2,7 @@ import { NO_PREVIEWS } from "@/types/previews";
 import type { SlicerProfileRead } from "@/types/slicer-profiles";
 import type { ComputeStatus } from "@/types/system";
 import type { GcPlan } from "@/lib/api/gc";
-import type { TrashedModelRead, TrashedMultipartModelRead } from "@/types";
+import type { TrashedCollectionRead, TrashedModelRead, TrashedMultipartModelRead } from "@/types";
 import type { VolumeMeasurement } from "@/types/models";
 import type { ArtifactCacheRead } from "@/lib/api/artifact-cache";
 import type { MeshWorkersRead } from "@/lib/api/mesh-workers";
@@ -1204,6 +1204,21 @@ export function aTrashedMultipartModel(
     slug: "deleted-kit",
     collection: null,
     part_count: 2,
+    deleted_at: "2026-01-01T00:00:00Z",
+    expires_at: "2026-01-31T00:00:00Z",
+    ...override,
+  };
+}
+
+export function aTrashedCollection(
+  override?: Partial<TrashedCollectionRead>,
+): TrashedCollectionRead {
+  return {
+    id: 7,
+    name: "Old prints",
+    path: "workshop/old-prints",
+    parent_path: "workshop",
+    descendant_count: 0,
     deleted_at: "2026-01-01T00:00:00Z",
     expires_at: "2026-01-31T00:00:00Z",
     ...override,
