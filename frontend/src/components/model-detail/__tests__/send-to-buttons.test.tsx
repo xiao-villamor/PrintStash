@@ -1634,6 +1634,95 @@ describe("Prepare print destination", () => {
     expect(screen.queryByRole("button", { name: "Remove Farm printer" })).not.toBeInTheDocument();
   });
 
+  describe("with revisions in different formats", () => {
+    const gcodePrinter = aPrinter({ id: 7, name: "Gcode printer" });
+    const bgcodePrinter = aPrinter({
+      id: 9,
+      name: "Bgcode printer",
+      capabilities: { ...printer.capabilities, accepted_print_formats: ["bgcode_binary"] },
+    });
+    const files = [
+      aRevision({ id: 42, original_filename: "part.gcode", is_recommended: true }),
+      aRevision({ id: 43, original_filename: "part.bgcode", version: 2 }),
+    ];
+
+    it.each(["send", "queue"] as const)(
+      "preselects the sole %s printer for the revision it opens on",
+      async (mode) => {
+        const panel = prepare({
+          open: false,
+          initialDeliveryMode: mode,
+          files,
+          printers: [gcodePrinter, bgcodePrinter],
+        });
+
+        panel.setOpen(true, 43);
+
+        await userEvent.click(
+          await screen.findByRole("button", { name: mode === "send" ? "Destination" : "Printer" }),
+        );
+        expect(await screen.findByRole("option", { name: /^Bgcode printer/ })).toHaveAttribute(
+          "aria-selected",
+          "true",
+        );
+      },
+    );
+
+    it("follows the sole printer when the operator switches revision", async () => {
+      prepare({ files, printers: [gcodePrinter, bgcodePrinter] });
+      expect(await screen.findByRole("button", { name: "Remove Gcode printer" })).toBeVisible();
+
+      await userEvent.click(screen.getByRole("button", { name: "Revision" }));
+      await userEvent.click(await screen.findByRole("option", { name: /part\.bgcode/ }));
+
+      expect(await screen.findByRole("button", { name: "Remove Bgcode printer" })).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Remove Gcode printer" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("drops its own pick when the new revision has several eligible printers", async () => {
+      const both = aPrinter({
+        id: 11,
+        name: "Both printer",
+        capabilities: {
+          ...printer.capabilities,
+          accepted_print_formats: ["gcode_text", "bgcode_binary"],
+        },
+      });
+      prepare({ files, printers: [both, bgcodePrinter] });
+      expect(await screen.findByRole("button", { name: "Remove Both printer" })).toBeVisible();
+
+      await userEvent.click(screen.getByRole("button", { name: "Revision" }));
+      await userEvent.click(await screen.findByRole("option", { name: /part\.bgcode/ }));
+
+      expect(await screen.findByText("Choose a printer to continue.")).toBeVisible();
+    });
+
+    it("keeps the operator's destination when the revision changes", async () => {
+      const both = aPrinter({
+        id: 11,
+        name: "Both printer",
+        capabilities: {
+          ...printer.capabilities,
+          accepted_print_formats: ["gcode_text", "bgcode_binary"],
+        },
+      });
+      prepare({ files, printers: [both, gcodePrinter, bgcodePrinter] });
+      await userEvent.click(await screen.findByRole("button", { name: "Destination" }));
+      await userEvent.click(await screen.findByRole("option", { name: /^Both printer/ }));
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+      await userEvent.click(screen.getByRole("button", { name: "Revision" }));
+      await userEvent.click(await screen.findByRole("option", { name: /part\.bgcode/ }));
+
+      expect(await screen.findByRole("button", { name: "Remove Both printer" })).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Remove Bgcode printer" }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   it("preselects the sole printer again on the next opening", async () => {
     const panel = prepare();
     await userEvent.click(await screen.findByRole("button", { name: "Remove Farm printer" }));
