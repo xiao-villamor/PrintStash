@@ -52,3 +52,32 @@ fn rejects_member_with_invalid_crc() {
         std::io::ErrorKind::InvalidData
     );
 }
+
+#[test]
+fn preserves_the_selection_digest() {
+    use printstash_native::zip_selection::{SelectedMember, SelectionLimits, verify_selection};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("source.zip");
+    let bytes = make_archive();
+    fs::write(&source, &bytes).unwrap();
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let entry = archive.by_index(0).unwrap();
+    let member = SelectedMember {
+        index: 0,
+        name: "synthetic.stl".to_owned(),
+        size: PAYLOAD.len() as u64,
+        compressed_size: entry.compressed_size(),
+        crc32: entry.crc32(),
+    };
+    let limits = SelectionLimits {
+        entries: 1,
+        entry_bytes: member.size,
+        total_bytes: member.size,
+    };
+    let hashes = verify_selection::<std::io::Error>(&source, &[member], limits, || Ok(())).unwrap();
+    assert_eq!(
+        hashes,
+        ["98aab410ee2d2908a1725688f5186a453e156c089a63bb682eaccc9ea5f49bc9"]
+    );
+}

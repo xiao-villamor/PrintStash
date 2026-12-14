@@ -1,5 +1,6 @@
 //! Read a caller-validated DEFLATE selection without publishing files.
 use std::{
+    fmt::Write as _,
     fs::File,
     io::{BufReader, Error, ErrorKind, Read},
     path::Path,
@@ -84,7 +85,11 @@ pub fn verify_selection<E: From<Error>>(
         if written != expected.size {
             return Err(invalid("ZIP selected entry size changed").into());
         }
-        hashes.push(format!("{:x}", digest.finalize()));
+        let mut hex = String::with_capacity(64);
+        for byte in digest.finalize() {
+            write!(hex, "{byte:02x}").expect("writing to a String cannot fail");
+        }
+        hashes.push(hex);
     }
     Ok(hashes)
 }
