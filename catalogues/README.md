@@ -6,6 +6,11 @@ and is submitted to that store's own repository. The Unraid template lives in
 [`templates/printstash.xml`](../templates/printstash.xml), which Community
 Applications reads directly.
 
+`mcp-registry/server.json` is the exception: it installs nothing. It lists the
+built-in MCP server in the Official MCP Registry, and is described in
+[its own section](#official-mcp-registry-mcp-publisher). None of the
+setup-mode notes below apply to it.
+
 | Store | Files | First administrator |
 | --- | --- | --- |
 | Unraid | `templates/printstash.xml` | **First-run setup** dropdown: `trusted_network` (default; register in the browser, fields blank) or `environment` (fields required) |
@@ -251,6 +256,42 @@ app.
 - **Once:** list the store in Runtipi's community app stores discussion
   (<https://github.com/runtipi/runtipi/discussions/categories/app-stores>) and
   link it from the PrintStash documentation.
+
+### Official MCP Registry: `mcp-publisher`
+
+`catalogues/mcp-registry/server.json` lists the built-in MCP server in the
+[Official MCP Registry](https://registry.modelcontextprotocol.io/) as
+`org.printstash/printstash`. It holds a single remote, Streamable HTTP at
+`https://{your-instance}/mcp`, and no package: the server ships inside
+PrintStash, and each user connects to their own instance. There is no central
+PrintStash endpoint, so never replace the variable with a real host. Directories
+that sync from the registry, such as Glama, pick the listing up from there.
+Nothing is submitted to them separately.
+
+The registry keeps every version it accepts and never edits one. A mistake can
+only be corrected by publishing a newer version, so validate first.
+
+1. **Every release:** bump `version` to the release version in the release commit.
+   `tests/repo/test_catalogue_manifests.py` fails until it matches, and it also
+   checks the name, the 100-character description limit and that the remote
+   is an endpoint `VAULT_MCP_PUBLIC_URL` accepts.
+2. After the tag is published, validate the file against the registry. This
+   runs the server-side schema and namespace checks:
+   `mcp-publisher validate catalogues/mcp-registry/server.json`.
+3. Log in with the domain key. The `org.printstash` namespace is proven by a
+   `TXT` record on `printstash.org`
+   (`v=MCPv1; k=ed25519; p=<public key>`). The maintainer who holds the
+   matching Ed25519 private key runs
+   `mcp-publisher login dns --domain printstash.org --private-key-file <key.hex>`.
+   A GitHub login is not enough for this name. If you lose the key, generate a
+   new pair and replace the record. Never commit the private key.
+4. Publish: `mcp-publisher publish catalogues/mcp-registry/server.json`.
+5. Verify the new version is live:
+   `curl -s 'https://registry.modelcontextprotocol.io/v0.1/servers?search=printstash'`.
+
+`$schema` pins the registry schema the file was validated against. When the
+registry publishes a newer schema, update it on purpose and re-validate.
+`mcp-publisher validate` reports a deprecated schema.
 
 ### Before a first submission
 
