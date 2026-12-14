@@ -243,6 +243,17 @@
   .bg-chart-rose {
     background-color: var(--chart-5);
   }
+  /* Printer states on a timeline: idle is a quiet tone, offline is absence. */
+  .bg-state-idle {
+    background-color: color-mix(in srgb, var(--muted-foreground) 24%, transparent);
+  }
+  .bg-state-offline {
+    background-image: repeating-linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--muted-foreground) 34%, transparent) 0 2px,
+      transparent 2px 7px
+    );
+  }
   .bg-chart-cyan-soft {
     background-color: color-mix(in srgb, var(--chart-2) 14%, transparent);
   }

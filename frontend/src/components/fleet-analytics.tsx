@@ -9,15 +9,16 @@ import { getFleetHistory, type FleetHistory, type FleetPeriod } from "@/lib/api/
 import { Link } from "@/lib/link";
 import { currentLocale, knownUiText, uiText } from "@/lib/locale";
 
-const SPAN_CELLS = 480;
 type Row = FleetHistory["rows"][number];
 type PrinterState = Row["state"][number]["state"];
 type KnownState = NonNullable<PrinterState>;
+// Printing is the one strong colour; paused is a status; idle and offline
+// recede so a short print still stands out against a long idle day.
 const STATE_COLOR = {
   printing: "bg-chart-blue",
-  idle: "bg-chart-cyan",
-  paused: "bg-chart-violet",
-  offline: "bg-muted-foreground",
+  paused: "bg-chart-amber",
+  idle: "bg-state-idle",
+  offline: "bg-state-offline",
 } satisfies Record<KnownState, string>;
 const STATES = ["printing", "paused", "idle", "offline"] as const;
 // Few enough columns to print each rate inside its cell.
@@ -31,8 +32,9 @@ function heat(rate: number) {
 }
 
 interface Segment {
+  /** Start and width as fractions of the period. */
   left: number;
-  right: number;
+  width: number;
   state: PrinterState;
   startsAt: number;
   endsAt: number;
@@ -43,16 +45,24 @@ function timeline(intervals: Row["state"], from: number, to: number) {
   for (const interval of intervals) {
     const startsAt = Math.max(from, Date.parse(interval.starts_at));
     const endsAt = Math.min(to, Date.parse(interval.ends_at));
-    const left = Math.round((SPAN_CELLS * (startsAt - from)) / (to - from));
-    const right = Math.round((SPAN_CELLS * (endsAt - from)) / (to - from));
-    if (left >= right) continue;
+    if (endsAt <= startsAt) continue;
     const previous = segments.at(-1);
-    if (previous?.right === left && previous.state === interval.state) {
-      previous.right = right;
+    if (previous && previous.endsAt === startsAt && previous.state === interval.state) {
       previous.endsAt = endsAt;
-    } else segments.push({ left, right, state: interval.state, startsAt, endsAt });
+      previous.width = (endsAt - previous.startsAt) / (to - from);
+    } else {
+      segments.push({
+        left: (startsAt - from) / (to - from),
+        width: (endsAt - startsAt) / (to - from),
+        state: interval.state,
+        startsAt,
+        endsAt,
+      });
+    }
   }
-  return segments;
+  // Prints and pauses draw last so a short one is never hidden by idle time.
+  const rank = (state: PrinterState) => (state === "printing" || state === "paused" ? 1 : 0);
+  return segments.sort((a, b) => rank(a.state) - rank(b.state));
 }
 
 /** Seconds spent in each printer state. */
@@ -263,13 +273,16 @@ function PrinterActivity({
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {STATES.map((state) => (
             <span key={state} className="flex items-center gap-1.5">
-              <span aria-hidden className={`size-2.5 rounded-sm ${STATE_COLOR[state]}`} />
+              <span
+                aria-hidden
+                className={`size-3 rounded-sm border border-border ${STATE_COLOR[state]}`}
+              />
               {knownUiText(state)}
               <span className="font-mono tabular-nums">{duration(fleet[state])}</span>
             </span>
           ))}
           <span className="flex items-center gap-1.5">
-            <span aria-hidden className="size-2.5 rounded-sm border border-border bg-muted" />
+            <span aria-hidden className="size-3 rounded-sm border border-border" />
             {uiText("No data")}
           </span>
         </span>
@@ -315,7 +328,7 @@ function PrinterActivity({
                   .map((state) => `${knownUiText(state)} ${duration(seconds[state])}`)
                   .join(", "),
               })}
-              className="relative h-8 self-center overflow-hidden rounded-md border border-border bg-muted"
+              className="relative h-8 self-center overflow-hidden rounded-md border border-border"
             >
               {ticks.map((tick) => (
                 <span
@@ -327,14 +340,16 @@ function PrinterActivity({
               ))}
               {timeline(row.state, from, to).map((item) => {
                 const label = item.state === null ? uiText("No data") : knownUiText(item.state);
+                const active = item.state === "printing" || item.state === "paused";
                 return (
                   <span
-                    key={item.left}
+                    key={`${item.state}-${item.startsAt}`}
                     title={`${label} · ${moment.format(item.startsAt)}–${moment.format(item.endsAt)} · ${duration((item.endsAt - item.startsAt) / 1000)}`}
-                    className={`absolute inset-y-0 ${item.state ? STATE_COLOR[item.state] : "bg-muted"}`}
+                    className={`absolute ${active ? "inset-y-1 rounded-sm" : "inset-y-0"} ${item.state ? STATE_COLOR[item.state] : ""}`}
                     style={{
-                      left: `${(100 * item.left) / SPAN_CELLS}%`,
-                      width: `${(100 * (item.right - item.left)) / SPAN_CELLS}%`,
+                      left: `${100 * item.left}%`,
+                      // A print of a few minutes still shows on a week.
+                      width: active ? `max(${100 * item.width}%, 3px)` : `${100 * item.width}%`,
                     }}
                   />
                 );
