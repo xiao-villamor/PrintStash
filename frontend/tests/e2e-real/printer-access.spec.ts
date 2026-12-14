@@ -68,10 +68,17 @@ test.describe("printer access", () => {
       expect(remaining).not.toContainEqual(expect.objectContaining({ user_id: userId }));
       expect(reads).toHaveLength(1);
 
-      const cameraAccess = card.getByRole("combobox", { name: "Camera access", exact: true });
-      await expect(cameraAccess).toBeEnabled();
-      await cameraAccess.selectOption("manage");
-      await expect(cameraAccess).toHaveValue("manage");
+      // Camera access is its own grant, chosen and then saved like the printer role.
+      const cameraAccess = card.getByRole("group", { name: "Camera access", exact: true });
+      const saveCamera = cameraAccess.getByRole("button", {
+        name: "Save camera access",
+        exact: true,
+      });
+      await expect(cameraAccess.getByRole("radio", { name: "No camera access" })).toBeChecked();
+      await expect(saveCamera).toBeDisabled();
+      await cameraAccess.getByRole("radio", { name: "Manage cameras", exact: true }).check();
+      await saveCamera.click();
+      await expect(saveCamera).toBeDisabled();
       await expect
         .poll(
           async () =>
@@ -80,8 +87,9 @@ test.describe("printer access", () => {
             ).json(),
         )
         .toContainEqual({ user_id: userId, role: "manage" });
-      await cameraAccess.selectOption("");
-      await expect(cameraAccess).toHaveValue("");
+      await cameraAccess.getByRole("radio", { name: "No camera access", exact: true }).check();
+      await saveCamera.click();
+      await expect(saveCamera).toBeDisabled();
       await expect
         .poll(
           async () =>
