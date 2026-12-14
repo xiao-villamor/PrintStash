@@ -39,6 +39,7 @@ from app.modules.library.trash import (
     hard_delete_document,
     hard_delete_file,
     hard_delete_model,
+    restore_collection,
     review_unavailable_revision,
 )
 from app.modules.library.trash import restore_resource as trash_restore_resource
@@ -253,6 +254,11 @@ def admin_delete_resource(
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT, detail=exc.detail
             ) from exc
+        except PurgeConflictError as exc:
+            session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+            ) from exc
         except UnsafeStorageDeleteError as exc:
             session.rollback()
             raise HTTPException(
@@ -284,12 +290,16 @@ def restore_resource(
     if row is None:
         raise HTTPException(status_code=404, detail="resource_id_not_found")
     try:
-        trash_restore_resource(session, row)
+        if isinstance(row, Collection):
+            if row.deleted_at is not None:
+                restore_collection(session, row)
+                session.commit()
+        else:
+            trash_restore_resource(session, row)
     except PurgeConflictError as exc:
         session.rollback()
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="storage_cleanup_blocked",
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
     return {"restored": True}
 

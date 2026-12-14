@@ -8,6 +8,7 @@ verified backup and finalization waits through the quarantine window.
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
@@ -23,11 +24,13 @@ import app.runtime.maintenance as backup_maintenance
 from app.core.config import _overlay
 from app.core.time import utcnow
 from app.db.models import (
+    Collection,
     Document,
     DocumentKind,
     FileType,
     GcRun,
     GcRunState,
+    InboxItemState,
     Model,
     RestoreMarker,
 )
@@ -40,6 +43,7 @@ from tests.factories import (
     build_collection,
     build_failure_domain_declaration,
     build_file,
+    build_inbox_item,
     build_model,
     build_user,
     detached_collection,
@@ -261,6 +265,64 @@ class TestCreateGcPlan:
             )
             == []
         )
+
+    def test_leaves_out_a_collection_an_active_import_targets(
+        self, db_session: Session, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        owner = build_user(db_session, "gc-import-owner")
+        target = build_collection(
+            db_session, "Target", trashed=utcnow() - timedelta(days=31)
+        )
+        build_inbox_item(
+            db_session,
+            owner,
+            state=InboxItemState.REVIEW,
+            target_collection_id=target.id,
+        )
+
+        with caplog.at_level(logging.WARNING):
+            run = gc_planner.create_plan(
+                db_session, retention_days=30, requested_by=None
+            )
+
+        assert run.candidate_pool_count == 0
+        assert [
+            record.reason
+            for record in caplog.records
+            if record.getMessage() == "gc skipped blocked collection"
+        ] == ["collection_has_active_imports"]
+
+    def test_leaves_out_the_parent_of_a_blocked_child(
+        self, db_session: Session
+    ) -> None:
+        owner = build_user(db_session, "gc-tree-owner")
+        expired = utcnow() - timedelta(days=31)
+        parent = build_collection(db_session, "Parent", trashed=expired)
+        child = build_collection(db_session, "Child", parent=parent, trashed=expired)
+        build_inbox_item(
+            db_session,
+            owner,
+            state=InboxItemState.CAPTURED,
+            target_collection_id=child.id,
+        )
+
+        run = gc_planner.create_plan(db_session, retention_days=30, requested_by=None)
+
+        assert run.candidate_pool_count == 0
+
+    def test_a_one_resource_plan_takes_the_child_before_its_parent(
+        self, db_session: Session
+    ) -> None:
+        expired = utcnow() - timedelta(days=31)
+        parent = build_collection(db_session, "Parent", trashed=expired)
+        child = build_collection(db_session, "Child", parent=parent, trashed=expired)
+
+        run = gc_planner.create_plan(db_session, retention_days=30, requested_by=None)
+
+        assert [
+            (item.resource_kind, item.resource_id)
+            for item in gc_planner._items(db_session, run.id)
+        ] == [("collection", child.id)]
 
 
 class TestApproveGcPlan:
@@ -838,6 +900,35 @@ class TestFinalizeGcPlan:
 
         assert finalized.state == GcRunState.COMPLETED
         assert db_session.get(Model, candidate.id) is None
+
+    def test_finalizes_an_expired_parent_with_its_expired_child(
+        self,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        admin = build_user(db_session, "gc-tree-admin", superuser=True)
+        # A library of 200 Models lets a plan take two resources.
+        for index in range(200):
+            build_model(db_session, name=f"gc-tree-{index}", slug=f"gc-tree-{index}")
+        expired = utcnow() - timedelta(days=31)
+        parent = build_collection(db_session, "Parent", trashed=expired)
+        child = build_collection(db_session, "Child", parent=parent, trashed=expired)
+        ids = (parent.id, child.id)
+        run = gc_planner.create_plan(
+            db_session, retention_days=30, requested_by=admin.id
+        )
+        monkeypatch.setattr(gc_planner, "find_backup_witness", lambda: _witness())
+        gc_planner.approve_plan(db_session, run.id, run.digest, admin.id)
+        run.quarantine_until = utcnow() - timedelta(seconds=1)
+        db_session.add(run)
+        db_session.commit()
+        monkeypatch.setattr(gc_planner, "_reverify_backup", lambda _run: None)
+
+        finalized = gc_planner.finalize_plan(db_session, run.id)
+
+        assert finalized.state == GcRunState.COMPLETED
+        db_session.expire_all()
+        assert [db_session.get(Collection, cid) for cid in ids] == [None, None]
 
     @pytest.mark.parametrize(
         ("result", "state", "error"),

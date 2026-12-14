@@ -122,7 +122,7 @@ test.describe("model library", () => {
 
       // ── Restore from Trash ─────────────────────────────────────────────────────
       await page.goto("/settings?section=trash");
-      const trash = page.getByRole("region", { name: "Deleted models and multipart sets" });
+      const trash = page.getByRole("region", { name: "Deleted items" });
       const trashedModel = trash.getByText(renamed, { exact: true });
       await expect(trashedModel).toBeVisible();
       const trashRow = trash

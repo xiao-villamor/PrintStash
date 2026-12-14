@@ -49,6 +49,53 @@ def effective_collection_role(
     ]
 
 
+def trashed_collection_roles(
+    session: Session, user: User, collections: Iterable[Collection]
+) -> dict[int, CollectionRole | None]:
+    """The role *user* would hold over each trashed collection were it live.
+
+    Grants on trashed collections stop counting everywhere else, so the
+    administrator who trashed a collection would lose sight of it. Its own
+    grants and those of its live ancestors decide who may restore or purge it:
+    the same users who could delete it.
+    """
+    rows = [(int(row.id), row.path) for row in collections if row.id is not None]
+    if user.is_superuser:
+        return {cid: CollectionRole.ADMIN for cid, _ in rows}
+    if not rows:
+        return {}
+    ids = [cid for cid, _ in rows]
+    grants = [
+        (collection_id, path, role, include_descendants)
+        for collection_id, path, role, include_descendants in session.exec(
+            select(
+                Collection.id,
+                Collection.path,
+                CollectionPermission.role,
+                CollectionPermission.include_descendants,
+            )
+            .join(
+                CollectionPermission,
+                CollectionPermission.collection_id == Collection.id,
+            )
+            .where(
+                CollectionPermission.user_id == user.id,
+                or_(live(Collection), col(Collection.id).in_(ids)),
+            )
+        )
+    ]
+    roles: dict[int, CollectionRole | None] = {}
+    for cid, path in rows:
+        # A grant on another trashed collection says nothing about this one.
+        own = {
+            grant_path: (role, include)
+            for grant_id, grant_path, role, include in grants
+            if grant_id == cid or grant_id not in ids
+        }
+        roles[cid] = _role_for_path(path, own)
+    return roles
+
+
 def require_collection_role(
     session: Session,
     user: User,

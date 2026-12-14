@@ -16,8 +16,10 @@ import {
   CollectionPermissionRead,
   CollectionPermissionUpdate,
   CollectionRead,
+  CollectionTrashPurgeRead,
   TagCreate,
   TagRead,
+  TrashedCollectionRead,
 } from "@/types";
 
 /** One page of a collection's children, or of the caller's top level when `parentId` is null. */
@@ -78,6 +80,37 @@ export function createCollection(payload: CollectionCreate): Promise<CollectionR
 export function deleteCollection(id: number, recursive = false): Promise<void> {
   const url = `/api/v1/collections/${id}${recursive ? "?recursive=true" : ""}`;
   return sendAction(url, "DELETE");
+}
+
+/** Trashed collections the caller administers, each the top of its trashed tree. */
+export function listCollectionTrash(
+  options: GetJsonOptions = {},
+): Promise<TrashedCollectionRead[]> {
+  return getJson<TrashedCollectionRead[]>("/api/v1/collections/trash", options);
+}
+
+/** Restores a trashed collection and the descendants trashed with it. */
+export function restoreCollection(
+  id: number,
+  options: Pick<GetJsonOptions, "signal"> = {},
+): Promise<void> {
+  return requestApi<void>(`/api/v1/collections/${id}/restore`, {
+    method: "POST",
+    signal: options.signal,
+  });
+}
+
+/** Permanently deletes a trashed collection and its trashed descendants. */
+export function purgeCollection(
+  id: number,
+  confirmStorageRisk: boolean,
+  options: Pick<GetJsonOptions, "signal"> = {},
+): Promise<CollectionTrashPurgeRead> {
+  const query = confirmStorageRisk ? "?confirm_storage_risk=true" : "";
+  return requestApi<CollectionTrashPurgeRead>(`/api/v1/collections/${id}/purge${query}`, {
+    method: "DELETE",
+    signal: options.signal,
+  });
 }
 
 export function moveCollection(id: number, parentId: number | null): Promise<CollectionRead> {

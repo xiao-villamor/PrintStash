@@ -22,6 +22,8 @@ from app.db.models import (
     Collection,
     File,
     FileType,
+    InboxItem,
+    InboxItemState,
     Model,
     PrintJobState,
     Tag,
@@ -36,6 +38,7 @@ from app.schemas.auth import UserUpdate
 from tests.factories import (
     build_collection,
     build_file,
+    build_inbox_item,
     build_model,
     build_printer,
     build_user,
@@ -558,6 +561,52 @@ class TestAdminDeleteResource:
         db_session.expire_all()
         assert db_session.get(Collection, col_id) is None
 
+    def test_hard_delete_clears_a_dismissed_import_target(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        """#815: a dismissed import's target used to fail the purge with 500."""
+        admin = build_user(db_session, "admin-815", superuser=True)
+        parent = build_collection(db_session, "Parent")
+        child = build_collection(db_session, "Child", parent=parent, trashed=True)
+        item = build_inbox_item(
+            db_session,
+            admin,
+            state=InboxItemState.DISMISSED,
+            target_collection_id=child.id,
+        )
+        child_id = child.id
+
+        response = client.delete(
+            f"/api/v1/admin/collections/{child_id}?hard=true", headers=_headers(admin)
+        )
+
+        assert response.status_code == 204, response.text
+        db_session.expire_all()
+        assert db_session.get(Collection, child_id) is None
+        assert db_session.get(InboxItem, item.id).target_collection_id is None
+
+    def test_hard_delete_refuses_a_collection_an_active_import_targets(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        admin = build_user(db_session, "admin-815-active", superuser=True)
+        target = build_collection(db_session, "Target", trashed=True)
+        build_inbox_item(
+            db_session,
+            admin,
+            state=InboxItemState.REVIEW,
+            target_collection_id=target.id,
+        )
+
+        response = client.delete(
+            f"/api/v1/admin/collections/{target.id}?hard=true",
+            headers=_headers(admin),
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "collection_has_active_imports"
+        db_session.expire_all()
+        assert db_session.get(Collection, target.id) is not None
+
     def test_hard_delete_file_also_removes_blob(
         self, client: TestClient, db_session: Session, tmp_path
     ) -> None:
@@ -787,6 +836,22 @@ class TestRestoreResource:
 
         assert response.status_code == 409, response.text
         assert response.json()["detail"] == "storage_cleanup_blocked"
+
+    def test_restore_refuses_a_collection_whose_name_a_live_sibling_holds(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        admin = build_user(db_session, "admin-815-restore", superuser=True)
+        trashed = build_collection(db_session, "Shelf", slug="shelf", trashed=True)
+        build_collection(db_session, "SHELF", slug="shelf-2")
+
+        response = client.post(
+            f"/api/v1/admin/collections/{trashed.id}/restore", headers=_headers(admin)
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "collection_already_exists"
+        db_session.expire_all()
+        assert db_session.get(Collection, trashed.id).deleted_at is not None
 
 
 class TestAuditLog:

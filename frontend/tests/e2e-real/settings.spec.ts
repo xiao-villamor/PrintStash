@@ -1572,7 +1572,7 @@ test.describe("settings", () => {
 
     await page.goto("/settings?section=trash");
     const item = page
-      .getByRole("region", { name: "Deleted models and multipart sets" })
+      .getByRole("region", { name: "Deleted items" })
       .getByText(name, { exact: true });
     await expect(item).toBeVisible();
 
@@ -1598,7 +1598,7 @@ test.describe("settings", () => {
       const candidates = page.getByRole("list", { name: "Items in this cleanup preview" });
       await expect(candidates.getByRole("listitem").first()).toBeVisible();
       await expect(
-        page.getByRole("region", { name: "Deleted models and multipart sets" }).getByText(name),
+        page.getByRole("region", { name: "Deleted items" }).getByText(name),
       ).toBeVisible();
       const digest = await page.getByText(/^[0-9a-f]{64}$/).textContent();
       expect(digest).not.toBeNull();
@@ -1613,7 +1613,7 @@ test.describe("settings", () => {
       await page.getByRole("button", { name: "Verify backup and quarantine" }).click();
       expect((await refused).status()).toBe(409);
       await expect(
-        page.getByRole("region", { name: "Deleted models and multipart sets" }).getByText(name),
+        page.getByRole("region", { name: "Deleted items" }).getByText(name),
       ).toBeVisible();
 
       await page.getByRole("button", { name: "Abort plan" }).click();
