@@ -1,10 +1,8 @@
-import { useId, useState } from "react";
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { FormField } from "@/components/ui/form-field";
-import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { deleteEnergyBinding, type BindingRead } from "@/lib/api/energy";
 import { useAuth } from "@/lib/auth-context";
@@ -18,12 +16,7 @@ import { BindingEditor } from "./binding-editor";
 import { EnergyDiagnostic, EnergyError, EnergySelect, EnergyStatus } from "./feedback";
 import { MeterHistory } from "./meter-history";
 import { energyDate } from "./presentation";
-import {
-  energyBindingOptions,
-  energyConnectionsOptions,
-  energyKeys,
-  energyMeterOptions,
-} from "./queries";
+import { energyBindingOptions, energyKeys, energyMeterOptions } from "./queries";
 
 export function PrinterEnergyPanel({
   printerId,
@@ -111,39 +104,7 @@ function PrinterEnergy({
   );
 }
 
-/**
- * The outlet assignment as a section of the printer's quick connection editor,
- * laid out like its other compact sections. Assignments are superuser-only on
- * the server, so other users see nothing.
- */
-export function PrinterOutletSettings({ printerId }: { printerId: number }) {
-  const { t } = useI18n();
-  const { user } = useAuth();
-  const headingId = useId();
-  if (!user?.is_superuser) return null;
-  const scope = `${user.id}:${getSessionVersion()}`;
-  return (
-    <section aria-labelledby={headingId} className="mt-4 space-y-3 border-t border-border pt-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id={headingId} className="text-sm font-semibold">
-          {t("energy.powerSection")}
-        </h2>
-        <span className="text-xs text-muted-foreground">{t("energy.powerSectionHint")}</span>
-      </div>
-      <BindingControls key={scope} scope={scope} printer={printerId} layout="field" />
-    </section>
-  );
-}
-
-function BindingControls({
-  scope,
-  printer,
-  layout = "panel",
-}: {
-  scope: string;
-  printer: number;
-  layout?: "panel" | "field";
-}) {
+function BindingControls({ scope, printer }: { scope: string; printer: number }) {
   const { t } = useI18n();
   const client = useQueryClient();
   const binding = useQuery(energyBindingOptions(scope, printer));
@@ -163,60 +124,6 @@ function BindingControls({
   const current = binding.isSuccess ? binding.data : null;
   // A fresh read may invalidate the edit base while the dialog is open.
   const changed = editor !== null && editor.base?.id !== current?.id;
-  const openRemove = (base: BindingRead) => {
-    remove.reset();
-    setEditor({ kind: "remove", base });
-  };
-  const openAssign = () => setEditor({ kind: "assign", base: current });
-  const dialogs = (
-    <>
-      {changed && (
-        <Modal
-          open
-          onClose={() => setEditor(null)}
-          title={t("energy.bindingChanged")}
-          description={t("energy.conflict")}
-        />
-      )}
-      {!changed && editor?.kind === "assign" && (
-        <BindingEditor
-          scope={scope}
-          printer={printer}
-          initial={editor.base}
-          close={() => setEditor(null)}
-        />
-      )}
-      {!changed && editor?.kind === "remove" && (
-        <Modal
-          open
-          onClose={() => setEditor(null)}
-          dismissible={!remove.isPending}
-          title={t("energy.unlink")}
-          description={t("energy.unlinkHint")}
-          footer={
-            <Button
-              variant="destructive"
-              disabled={remove.isPending || remove.isError}
-              onClick={() => remove.mutate(editor.base.id, { onSuccess: () => setEditor(null) })}
-            >
-              {t("energy.unlink")}
-            </Button>
-          }
-        >
-          <p className="text-sm font-medium break-all">{editor.base.physical_id}</p>
-          {remove.isError && <EnergyError error={remove.error} />}
-        </Modal>
-      )}
-    </>
-  );
-  if (layout === "field") {
-    return (
-      <>
-        <OutletField scope={scope} binding={binding} onAssign={openAssign} onRemove={openRemove} />
-        {binding.isSuccess && dialogs}
-      </>
-    );
-  }
   return (
     <div className="space-y-3 border-t border-border pt-3">
       {binding.isPending && (
@@ -256,79 +163,66 @@ function BindingControls({
             </div>
             <div className="flex flex-wrap gap-2">
               {current && (
-                <Button variant="ghost" size="sm" onClick={() => openRemove(current)}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    remove.reset();
+                    setEditor({ kind: "remove", base: current });
+                  }}
+                >
                   {t("energy.unlink")}
                 </Button>
               )}
-              <Button variant="outline" size="sm" onClick={openAssign}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setEditor({ kind: "assign", base: current })}
+              >
                 {t(current ? "energy.replaceBinding" : "energy.assign")}
               </Button>
             </div>
           </div>
-          {dialogs}
-        </>
-      )}
-    </div>
-  );
-}
-
-/** The current outlet as a read-only field, beside its actions. */
-function OutletField({
-  scope,
-  binding,
-  onAssign,
-  onRemove,
-}: {
-  scope: string;
-  binding: ReturnType<typeof useQuery<BindingRead | null>>;
-  onAssign: () => void;
-  onRemove: (current: BindingRead) => void;
-}) {
-  const { t } = useI18n();
-  const fieldId = useId();
-  const connections = useInfiniteQuery(energyConnectionsOptions(scope));
-  const current = binding.isSuccess ? binding.data : null;
-  const connection = connections.data?.pages
-    .flatMap((page) => page.items)
-    .find((item) => item.id === current?.connection_id);
-  const value = current ? [connection?.name, current.physical_id].filter(Boolean).join(" · ") : "";
-  return (
-    <div className="grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
-      <div className="min-w-0 space-y-2">
-        <FormField label={t("energy.outletSection")} htmlFor={fieldId}>
-          <Input
-            id={fieldId}
-            readOnly
-            value={value}
-            placeholder={binding.isPending ? t("energy.loading") : t("energy.noOutlet")}
-            aria-describedby={`${fieldId}-hint`}
-          />
-        </FormField>
-        {binding.isError ? (
-          <EnergyError error={binding.error} retry={() => void binding.refetch()} />
-        ) : (
-          <p id={`${fieldId}-hint`} className="max-w-prose text-xs text-muted-foreground">
-            {current
-              ? t(
-                  current.derived || !current.energy_entity
-                    ? "energy.estimatedSource"
-                    : "energy.measuredSource",
-                )
-              : t("energy.outletHintNone")}
-          </p>
-        )}
-      </div>
-      {binding.isSuccess && (
-        <div className="flex flex-wrap gap-2 justify-self-start sm:mt-6">
-          {current && (
-            <Button size="sm" variant="ghost" className="h-9" onClick={() => onRemove(current)}>
-              {t("energy.removeOutlet")}
-            </Button>
+          {changed && (
+            <Modal
+              open
+              onClose={() => setEditor(null)}
+              title={t("energy.bindingChanged")}
+              description={t("energy.conflict")}
+            />
           )}
-          <Button size="sm" variant="outline" className="h-9" onClick={onAssign}>
-            {t(current ? "energy.changeOutlet" : "energy.assign")}
-          </Button>
-        </div>
+          {!changed && editor?.kind === "assign" && (
+            <BindingEditor
+              scope={scope}
+              printer={printer}
+              initial={editor.base}
+              close={() => setEditor(null)}
+            />
+          )}
+          {!changed && editor?.kind === "remove" && (
+            <Modal
+              open
+              onClose={() => setEditor(null)}
+              dismissible={!remove.isPending}
+              title={t("energy.unlink")}
+              description={t("energy.unlinkHint")}
+              footer={
+                <Button
+                  variant="destructive"
+                  disabled={remove.isPending || remove.isError}
+                  onClick={() =>
+                    remove.mutate(editor.base.id, { onSuccess: () => setEditor(null) })
+                  }
+                >
+                  {t("energy.unlink")}
+                </Button>
+              }
+            >
+              <p className="text-sm font-medium break-all">{editor.base.physical_id}</p>
+              {remove.isError && <EnergyError error={remove.error} />}
+            </Modal>
+          )}
+        </>
       )}
     </div>
   );

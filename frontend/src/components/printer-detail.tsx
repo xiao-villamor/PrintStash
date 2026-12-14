@@ -1482,6 +1482,7 @@ export function PrinterSettings({
   modalActions,
   onCancel,
   onSaved,
+  afterSave,
   onRemove,
   onDiagnostics,
   onMaintenance,
@@ -1491,6 +1492,8 @@ export function PrinterSettings({
   modalActions?: { formId: string; target: HTMLElement | null };
   onCancel?: () => void;
   onSaved?: () => void;
+  /** Saves edits held outside this form, such as the outlet, after the printer. */
+  afterSave?: () => Promise<void>;
   onRemove?: () => void;
   onDiagnostics?: () => void;
   onMaintenance?: () => void;
@@ -1661,6 +1664,8 @@ export function PrinterSettings({
       const updated = await command.save(printer, payload, revised);
       if (!current()) return;
       adopt(updated);
+      await afterSave?.();
+      if (!current()) return;
       setSaved(true);
       setDiscarded(false);
       toast.success(uiText("Printer settings saved"));

@@ -15,6 +15,7 @@ import { knownUiText, uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { OutletCommit } from "@/features/printers/energy";
 import { Link } from "@/lib/link";
 import {
   PrinterRead,
@@ -162,6 +163,8 @@ export function PrintersPage() {
   const settingsFormId = useId();
   const [settingsFooter, setSettingsFooter] = useState<HTMLDivElement | null>(null);
   const [settingsTarget, setSettingsTarget] = useState<PrinterRead | null>(null);
+  // The outlet change picked in the connection editor, applied on its Save.
+  const outletCommit = useRef<OutletCommit | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PrinterRead | null>(null);
   const [modelTarget, setModelTarget] = useState<PrinterRead | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -570,13 +573,19 @@ export function PrintersPage() {
                   modalActions={{ formId: settingsFormId, target: settingsFooter }}
                   onCancel={() => setSettingsTarget(null)}
                   onSaved={() => setSettingsTarget(null)}
+                  afterSave={() => outletCommit.current?.() ?? Promise.resolve()}
                   onRemove={() => {
                     setDeleteTarget(settingsTarget);
                     setSettingsTarget(null);
                   }}
                 />
                 {/* Outside the connection form: the outlet editor submits its own form. */}
-                <PrinterOutletSettings printerId={settingsTarget.id} />
+                <PrinterOutletSettings
+                  printerId={settingsTarget.id}
+                  onChange={(commit) => {
+                    outletCommit.current = commit;
+                  }}
+                />
               </Suspense>
             )}
           </Modal>

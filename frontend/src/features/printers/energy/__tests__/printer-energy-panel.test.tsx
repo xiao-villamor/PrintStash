@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { adminSession, json, memberSession, renderApp } from "@/test-support/render";
 import { queryKeys } from "@/lib/query-client";
-import { PrinterEnergyPanel, PrinterOutletSettings } from "../printer-energy-panel";
+import { PrinterEnergyPanel } from "../printer-energy-panel";
 import type { BindingRead, MeterRead } from "@/lib/api/energy";
 
 const path = "/api/v1/printers/3/energy";
@@ -62,39 +62,38 @@ describe("printer energy", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Time range" }), "1");
     expect(app.requestsWithMethod("GET").at(-1)?.url).toBe(`${path}?limit=500&hours=1`);
   });
-});
-
-describe("printer outlet settings", () => {
-  const bindingPath = "/api/v1/printers/3/energy-binding";
-  const binding: BindingRead = {
-    id: 7,
-    connection_id: 4,
-    physical_id: "shelly-voron",
-    energy_entity: null,
-    power_entity: "switch:0",
-    cadence_s: 30,
-    publication_s: 30,
-    max_power_w: 3600,
-    derived: true,
-    started_at: "2026-12-01T10:00:00Z",
-    health: "connected",
-    last_success: null,
-    error_code: null,
-  };
 
   it("refreshes the fleet cards after the outlet is removed", async () => {
     const user = userEvent.setup();
-    const app = renderApp(<PrinterOutletSettings printerId={3} />, {
+    const bindingPath = "/api/v1/printers/3/energy-binding";
+    const binding: BindingRead = {
+      id: 7,
+      connection_id: 4,
+      physical_id: "shelly-voron",
+      energy_entity: null,
+      power_entity: "switch:0",
+      cadence_s: 30,
+      publication_s: 30,
+      max_power_w: 3600,
+      derived: true,
+      started_at: "2026-12-01T10:00:00Z",
+      health: "connected",
+      last_success: null,
+      error_code: null,
+    };
+    const app = renderApp(<PrinterEnergyPanel printerId={3} canView />, {
       auth: adminSession(),
       routes: {
+        [`GET ${path}?`]: () => json(meter),
         [`GET ${bindingPath}`]: () => json(binding),
-        ["GET /api/v1/energy/connections"]: () => json({ items: [], next_cursor: null }),
+        ["GET /api/v1/printers/3/energy-tariffs"]: () => json({ detail: "missing" }, 404),
+        ["GET /api/v1/printers/3/energy-alerts"]: () => json({ detail: "missing" }, 404),
         [`DELETE ${bindingPath}?`]: () => new Response(null, { status: 204 }),
       },
     });
     app.client.setQueryData(queryKeys.fleetSummary, { printers: [] });
 
-    await user.click(await screen.findByRole("button", { name: "Remove" }));
+    await user.click(await screen.findByRole("button", { name: "Remove assignment" }));
     await user.click(
       within(screen.getByRole("dialog", { name: "Remove assignment" })).getByRole("button", {
         name: "Remove assignment",
@@ -107,21 +106,5 @@ describe("printer outlet settings", () => {
     expect(app.requestsWithMethod("DELETE")).toEqual([
       { method: "DELETE", url: `${bindingPath}?previous_id=7`, body: "" },
     ]);
-  });
-
-  it("offers to assign an outlet when the printer has none", async () => {
-    renderApp(<PrinterOutletSettings printerId={3} />, {
-      auth: adminSession(),
-      routes: {
-        [`GET ${bindingPath}`]: () => json(null),
-        ["GET /api/v1/energy/connections"]: () => json({ items: [], next_cursor: null }),
-      },
-    });
-
-    expect(await screen.findByRole("button", { name: "Assign outlet" })).toBeVisible();
-    const field = screen.getByRole("textbox", { name: "Outlet" });
-    expect(field).toHaveValue("");
-    expect(field).toHaveAttribute("placeholder", "No outlet assigned");
-    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
   });
 });

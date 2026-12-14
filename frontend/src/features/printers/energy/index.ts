@@ -1,2 +1,3 @@
 export { EnergyConnectionsPanel } from "./connections-panel";
-export { PrinterEnergyPanel, PrinterOutletSettings } from "./printer-energy-panel";
+export { PrinterEnergyPanel } from "./printer-energy-panel";
+export { PrinterOutletSettings, type OutletCommit } from "./outlet-select";

@@ -891,33 +891,58 @@ describe("PrintersPage", () => {
       ).toBeInTheDocument();
     });
 
-    it("assigns the printer's outlet from connection settings", async () => {
-      fetchMock.mockImplementation((input) => {
+    it("assigns the outlet picked in connection settings when they are saved", async () => {
+      const probeId = "460277d9-60c7-41de-aa68-e15d6d900b2c";
+      const expires = new Date(Date.now() + 300_000).toISOString();
+      const plug = (id: number, name: string) => ({
+        id,
+        name,
+        version: 1,
+        provider: "shelly",
+        allow_http: true,
+        last_success: null,
+        health: "connected",
+        error_code: null,
+      });
+      fetchMock.mockImplementation((input, init) => {
         const url = String(input);
-        const body = url.includes("/energy-binding")
-          ? { ...OUTLET_BINDING }
-          : url.includes("/energy/connections")
-            ? {
-                items: [
-                  {
-                    id: 4,
-                    name: "Voron plug",
-                    version: 1,
-                    provider: "shelly",
-                    allow_http: true,
-                    last_success: null,
-                    health: "connected",
-                    error_code: null,
-                  },
-                ],
-                next_cursor: null,
-              }
-            : url.includes("/fleet/summary")
-              ? EMPTY_FLEET_SUMMARY
-              : [makePrinter()];
+        const method = init?.method ?? "GET";
+        const body =
+          method === "PATCH"
+            ? makePrinter({ edit_version: 2 })
+            : method === "PUT"
+              ? { ...OUTLET_BINDING, id: 8, connection_id: 5 }
+              : method === "POST"
+                ? { job_id: "probe", probe_id: probeId, expires_at: expires }
+                : url.includes("/energy-binding")
+                  ? { ...OUTLET_BINDING }
+                  : url.includes("/sensors?")
+                    ? {
+                        probe_id: probeId,
+                        expires_at: expires,
+                        health: "connected",
+                        error_code: null,
+                        bindable: true,
+                        sensors: [
+                          {
+                            entity_id: "switch:0",
+                            name: null,
+                            quantity: "power",
+                            value: 9000,
+                            unit: "W",
+                            observed_at: "2026-12-14T10:00:00Z",
+                            verified_time: true,
+                          },
+                        ],
+                      }
+                    : url.includes("/energy/connections")
+                      ? { items: [plug(4, "Voron plug"), plug(5, "Spare plug")], next_cursor: null }
+                      : url.includes("/fleet/summary")
+                        ? EMPTY_FLEET_SUMMARY
+                        : [makePrinter()];
         return Promise.resolve(
           new Response(JSON.stringify(body), {
-            status: 200,
+            status: method === "POST" ? 202 : 200,
             headers: { "content-type": "application/json" },
           }),
         );
@@ -927,19 +952,27 @@ describe("PrintersPage", () => {
       await selectAction("Voron 2.4", "Edit connection");
       const settings = screen.getByRole("dialog", { name: "Edit printer connection" });
       const power = await within(settings).findByRole("region", { name: "Power" });
+      const outlet = within(power).getByRole("combobox", { name: "Outlet" });
+      await waitFor(() => expect(outlet).toHaveValue("4"));
+
+      await userEvent.selectOptions(outlet, "5");
+      expect(
+        await within(power).findByText("Reads 9 W now. Assigned when you save."),
+      ).toBeVisible();
+      expect(requestsWithMethod("PUT")).toEqual([]);
+      await userEvent.click(within(settings).getByRole("button", { name: "Save changes" }));
 
       await waitFor(() =>
-        expect(within(power).getByRole("textbox", { name: "Outlet" })).toHaveValue(
-          "Voron plug · shelly-voron",
-        ),
+        expect(
+          screen.queryByRole("dialog", { name: "Edit printer connection" }),
+        ).not.toBeInTheDocument(),
       );
-      expect(within(power).getByRole("textbox", { name: "Outlet" })).toHaveAttribute("readonly");
-      expect(within(power).getByText("Estimated energy source")).toBeVisible();
-      expect(within(power).getByRole("button", { name: "Change outlet" })).toBeVisible();
-      expect(within(power).getByRole("button", { name: "Remove" })).toBeVisible();
-      expect(fetchMock.mock.calls.map(([input]) => String(input))).toContain(
-        "/api/v1/printers/1/energy-binding",
-      );
+      expect(requestsWithMethod("PUT")).toEqual([
+        expect.objectContaining({
+          url: "/api/v1/printers/1/energy-binding",
+          body: JSON.stringify({ probe_id: probeId, previous_id: 7, immediate: false }),
+        }),
+      ]);
     });
 
     it("leaves outlets out of connection settings for a printer admin who is not a superuser", async () => {

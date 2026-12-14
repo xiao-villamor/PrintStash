@@ -172,6 +172,25 @@ test.describe("spool fill, active spools and outlets", () => {
         },
       }),
     );
+    await page.route("**/api/v1/energy/connections?*", (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              id: 4,
+              name: "Voron plug",
+              version: 1,
+              provider: "shelly",
+              allow_http: true,
+              last_success: null,
+              health: "connected",
+              error_code: null,
+            },
+          ],
+          next_cursor: null,
+        },
+      }),
+    );
     await page.goto("/printers");
     await page
       .getByRole("article")
@@ -182,8 +201,9 @@ test.describe("spool fill, active spools and outlets", () => {
     const power = page
       .getByRole("dialog", { name: "Edit printer connection" })
       .getByRole("region", { name: "Power" });
-    await expect(power.getByRole("textbox", { name: "Outlet" })).toHaveValue(/shelly-voron$/);
-    await expect(power.getByRole("button", { name: "Change outlet" })).toBeVisible();
-    await expect(power.getByRole("button", { name: "Remove" })).toBeVisible();
+    const outlet = power.getByRole("combobox", { name: "Outlet" });
+    await expect(outlet).toHaveValue("4");
+    await expect(outlet.locator("option:checked")).toHaveText(/^Voron plug · Shelly/);
+    await expect(power).toContainText("Estimated energy source");
   });
 });
