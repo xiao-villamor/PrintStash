@@ -29,6 +29,7 @@ from tests._statements import StatementLog
 from tests.factories import (
     bearer,
     build_collection,
+    build_document,
     build_external_library,
     build_file,
     build_model,
@@ -1144,6 +1145,114 @@ class TestDeleteCollection:
         assert model.deleted_at is None
         assert model.collection_id == child.id
         assert db_session.get(MultipartModel, aggregate.id) is not None
+
+    def test_delete_refuses_a_collection_that_holds_a_document(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        # A live document left in a trashed collection is listed nowhere and
+        # blocks the collection's purge, so the delete refuses up front.
+        manuals = taxonomy.resolve_or_create_collection(db_session, "Manuals")
+        assert manuals is not None
+        document = build_document(db_session, collection_id=manuals.id)
+        db_session.commit()
+
+        resp = client.delete(f"/api/v1/collections/{manuals.id}", headers=auth_headers)
+
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "collection_has_documents"
+        db_session.refresh(manuals)
+        db_session.refresh(document)
+        assert manuals.deleted_at is None
+        assert document.deleted_at is None
+
+    def test_delete_refuses_a_collection_whose_trashed_child_holds_a_document(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        parent = taxonomy.resolve_or_create_collection(db_session, "Shelf")
+        assert parent is not None
+        child = build_collection(db_session, "Old", parent=parent, trashed=True)
+        build_document(db_session, collection_id=child.id)
+        db_session.commit()
+
+        resp = client.delete(f"/api/v1/collections/{parent.id}", headers=auth_headers)
+
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "collection_has_documents"
+
+    def test_delete_ignores_a_trashed_document(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        manuals = taxonomy.resolve_or_create_collection(db_session, "Binned")
+        assert manuals is not None
+        build_document(db_session, collection_id=manuals.id, trashed=True)
+        db_session.commit()
+
+        resp = client.delete(f"/api/v1/collections/{manuals.id}", headers=auth_headers)
+
+        assert resp.status_code == 204
+
+    def test_a_recursive_delete_trashes_a_document_in_the_tree(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        parent = taxonomy.resolve_or_create_collection(db_session, "Docs")
+        child = taxonomy.resolve_or_create_collection(db_session, "Docs/Guides")
+        assert parent is not None and child is not None
+        document = build_document(db_session, collection_id=child.id)
+        db_session.commit()
+
+        resp = client.delete(
+            f"/api/v1/collections/{parent.id}?recursive=true", headers=auth_headers
+        )
+
+        assert resp.status_code == 204
+        db_session.refresh(document)
+        assert document.deleted_at is not None
+
+    def test_a_recursive_delete_restores_its_documents_to_the_library_root(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        parent = taxonomy.resolve_or_create_collection(db_session, "Papers")
+        assert parent is not None
+        document = build_document(db_session, collection_id=parent.id)
+        db_session.commit()
+
+        client.delete(
+            f"/api/v1/collections/{parent.id}?recursive=true", headers=auth_headers
+        )
+
+        db_session.refresh(document)
+        assert document.collection_id is None
+
+    def test_a_recursive_delete_lists_its_documents_in_the_document_trash(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        parent = taxonomy.resolve_or_create_collection(db_session, "Leaflets")
+        assert parent is not None
+        document = build_document(db_session, collection_id=parent.id)
+        db_session.commit()
+        document_id = document.id
+
+        client.delete(
+            f"/api/v1/collections/{parent.id}?recursive=true", headers=auth_headers
+        )
+
+        trash = client.get("/api/v1/documents/trash", headers=auth_headers)
+        assert [item["id"] for item in trash.json()] == [document_id]
+
+    def test_a_recursive_delete_leaves_its_documents_out_of_the_document_list(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        parent = taxonomy.resolve_or_create_collection(db_session, "Brochures")
+        assert parent is not None
+        build_document(db_session, collection_id=parent.id)
+        db_session.commit()
+
+        client.delete(
+            f"/api/v1/collections/{parent.id}?recursive=true", headers=auth_headers
+        )
+
+        listing = client.get("/api/v1/documents", headers=auth_headers)
+        assert listing.json() == []
 
     def test_delete_leaf_no_children_no_models(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]

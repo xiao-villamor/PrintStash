@@ -45,6 +45,7 @@ from app.db.models import (
     CollectionPermission,
     CollectionRole,
     CollectionTagLink,
+    Document,
     FileTagLink,
     Model,
     ModelTagLink,
@@ -772,6 +773,26 @@ def delete_collection(
     cat = get_or_404(session, Collection, collection_id, "collection_not_found")
     rbac.require_collection_role(session, current_user, cat.id, CollectionRole.ADMIN)
     now = utcnow()
+    tree_ids = select(Collection.id).where(
+        (Collection.path == cat.path) | Collection.path.startswith(cat.path + "/")
+    )
+    # Multipart Models are independent rows that reference their collection.
+    # Both paths fail closed on one, and the check precedes every mutation
+    # below so a conflict leaves collections and Models untouched.
+    if session.exec(
+        select(func.count(MultipartModel.id)).where(
+            MultipartModel.collection_id.in_(tree_ids)  # type: ignore[union-attr]
+        )
+    ).one():
+        raise HTTPException(status_code=409, detail="collection_has_models")
+    # A live library document left in a trashed collection is listed nowhere
+    # and blocks the collection's purge, so it never stays behind.
+    documents_in_tree = session.exec(
+        select(Document).where(
+            live(Document),
+            col(Document.collection_id).in_(tree_ids),
+        )
+    ).all()
 
     if recursive:
         descendants = session.exec(
@@ -781,21 +802,6 @@ def delete_collection(
             )
         ).all()
         affected_ids = [cat.id] + [d.id for d in descendants]
-        # Multipart Models are independent rows that reference their
-        # collection.  Recursive deletion must fail closed just like the
-        # non-recursive path: otherwise the collection subtree is trashed
-        # first and the dangling composition only fails later at purge/FK
-        # handling.  This check deliberately precedes every mutation below so
-        # a conflict leaves collections and Models untouched.
-        multipart_collection_ids = select(Collection.id).where(
-            (Collection.path == cat.path) | Collection.path.startswith(cat.path + "/")
-        )
-        if session.exec(
-            select(func.count(MultipartModel.id)).where(
-                MultipartModel.collection_id.in_(multipart_collection_ids)  # type: ignore[union-attr]
-            )
-        ).one():
-            raise HTTPException(status_code=409, detail="collection_has_models")
         for desc in descendants:
             desc.deleted_at = now
             session.add(desc)
@@ -810,6 +816,13 @@ def delete_collection(
         for m in models_in_tree:
             m.collection_id = None
             session.add(m)
+        # Documents follow the same rule as Models.
+        for document in documents_in_tree:
+            document.deleted_at = now
+            document.deleted_by = current_user.id
+            document.collection_id = None
+            session.add(document)
+        content_changed(session, "document", [d.id for d in documents_in_tree])
     else:
         if session.exec(
             select(Collection).where(
@@ -820,15 +833,8 @@ def delete_collection(
             raise HTTPException(status_code=409, detail="collection_has_children")
         if _collection_model_count(session, cat.path, current_user):
             raise HTTPException(status_code=409, detail="collection_has_models")
-        multipart_ids = select(Collection.id).where(
-            (Collection.path == cat.path) | Collection.path.startswith(cat.path + "/")
-        )
-        if session.exec(
-            select(func.count(MultipartModel.id)).where(
-                MultipartModel.collection_id.in_(multipart_ids)  # type: ignore[union-attr]
-            )
-        ).one():
-            raise HTTPException(status_code=409, detail="collection_has_models")
+        if documents_in_tree:
+            raise HTTPException(status_code=409, detail="collection_has_documents")
 
     cat.deleted_at = now
     session.add(cat)
