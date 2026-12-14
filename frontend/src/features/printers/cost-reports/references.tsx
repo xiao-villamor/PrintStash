@@ -13,7 +13,8 @@ import {
 } from "@/lib/api/cost-reports";
 import { listShipmentHistory } from "@/lib/api/shipments";
 import { materialReviewNotice } from "../attempts/material-review";
-import { timestamp, valueText } from "./presentation";
+import { kwhFromMilliwattHours } from "@/lib/electricity";
+import { timestamp, energyText, valueText } from "./presentation";
 import { useReportRead } from "./access";
 import { Loading, ReportError } from "./status";
 import { Categories, Delivered, Manufacturing, Metrics } from "./summary";
@@ -183,7 +184,14 @@ function AttemptDetail({
                 t("energySource"),
                 value.energy.source === null ? t("noEnergy") : t(value.energy.source),
               ],
-              [t("receiptEnergy"), valueText(value.energy.energy_mwh, "mWh")],
+              [
+                t("receiptEnergy"),
+                energyText(
+                  value.energy.energy_mwh === null
+                    ? null
+                    : kwhFromMilliwattHours(value.energy.energy_mwh),
+                ),
+              ],
             ]}
           />
           {(value.breakdown.lines?.length ?? 0) > 0 && (
@@ -219,7 +227,7 @@ function AttemptAtCut({ value }: { value: AttemptReport }) {
           [t("state"), t(value.state)],
           [t("attemptCost"), valueText(value.known_cost, currency)],
           [t("completeCost"), valueText(value.complete_cost, currency)],
-          [t("receiptEnergy"), valueText(value.energy_kwh, "kWh")],
+          [t("receiptEnergy"), energyText(value.energy_kwh)],
           [t("energySource"), value.energy_source ? t(value.energy_source) : t("noEnergy")],
           [t("tariffRevision"), valueText(value.tariff_version)],
           [t("counterCoverage"), valueText(value.counter_seconds, "s")],

@@ -260,7 +260,8 @@
   border-bottom: 1px solid var(--border);
 }
 
-.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"]) .printer-workbench-column {
+.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"], [data-layout="telemetry"])
+  .printer-workbench-column {
   gap: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-popover);
@@ -268,18 +269,20 @@
   background: var(--card);
 }
 
-.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"]) .printer-desk-section {
+.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"], [data-layout="telemetry"])
+  .printer-desk-section {
   border: 0;
   background: transparent;
 }
 
-.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"])
+.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"], [data-layout="telemetry"])
   .printer-desk-section
   + .printer-desk-section {
   border-top: 1px solid var(--border);
 }
 
-.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"]) .printer-desk-heading {
+.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"], [data-layout="telemetry"])
+  .printer-desk-heading {
   min-height: 42px;
   background: color-mix(in srgb, var(--muted) 45%, var(--card));
 }
@@ -350,6 +353,20 @@
 
   .printer-workbench[data-layout="overview"] {
     grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.82fr);
+  }
+}
+
+/* Telemetry: the printer's history across the top, then what its outlet
+   measured beside how that outlet is set up. A viewer without setup access
+   gets the readings at full width. */
+.printer-workbench[data-layout="telemetry"] > :first-child,
+.printer-workbench[data-layout="telemetry"] > :nth-child(2):last-child {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 1024px) {
+  .printer-workbench[data-layout="telemetry"] {
+    grid-template-columns: minmax(0, 1.6fr) minmax(20rem, 1fr);
   }
 }
 

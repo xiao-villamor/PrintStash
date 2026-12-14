@@ -3,11 +3,8 @@ import { useEffect, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { StatsPanel } from "@/components/statistics/stats-panel";
-import {
-  bucketFormatter,
-  CHART_TICK,
-  type BucketStyle,
-} from "@/components/statistics/chart-format";
+import { bucketFormatter, type BucketStyle } from "@/components/statistics/chart-format";
+import { ChartTooltipCard, ChartTooltipRow } from "@/components/ui/chart";
 import { TrendChart, type TrendPoint } from "@/components/statistics/trend-chart";
 import { inputClasses } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -19,6 +16,7 @@ import {
 } from "@/lib/api/analytics";
 import { formatCurrency } from "@/lib/currency";
 import { followAnalytics } from "@/lib/events";
+import { CHART_BAR_CURSOR, CHART_GRID, CHART_TICK } from "@/lib/chart-style";
 import { formatNumber } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
@@ -77,19 +75,20 @@ function OutcomeTooltip({
   if (!active || !point || !label) return null;
   const decided = point.completed + point.failed;
   return (
-    <div className="min-w-48 rounded-lg border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-md">
-      <div className="mb-1.5 font-semibold">{formatBucket(label, "long")}</div>
-      {OUTCOMES.map(({ key, labelKey, swatch }) => (
-        <div key={key} className="flex items-center gap-2">
-          <span aria-hidden className={cn("size-2 rounded-sm", swatch)} />
-          <span className="flex-1">{uiText(labelKey)}</span>
-          <span className="font-mono tabular-nums">{formatNumber(point[key])}</span>
-        </div>
+    <ChartTooltipCard title={formatBucket(label, "long")}>
+      {OUTCOMES.map(({ key, labelKey, fill }) => (
+        <ChartTooltipRow
+          key={key}
+          bar
+          color={fill}
+          label={uiText(labelKey)}
+          value={formatNumber(point[key])}
+        />
       ))}
       {decided > 0 && (
         <div className="mt-1.5 flex justify-between gap-2 border-t pt-1.5 text-muted-foreground">
           <span>{uiText("stats.seriesSuccess")}</span>
-          <span className="font-mono tabular-nums">
+          <span className="tabular-nums">
             {formatNumber(point.completed / decided, {
               style: "percent",
               maximumFractionDigits: 1,
@@ -97,7 +96,7 @@ function OutcomeTooltip({
           </span>
         </div>
       )}
-    </div>
+    </ChartTooltipCard>
   );
 }
 
@@ -126,7 +125,7 @@ function OutcomesPanel({ rows, step }: { rows: OutcomeBucket[]; step: Step }) {
       <figure aria-label={uiText("stats.seriesOutcomes")} className="m-0 px-2 pb-2 pt-3">
         <ResponsiveContainer width="100%" height={240}>
           <BarChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barGap={0}>
-            <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
+            <CartesianGrid {...CHART_GRID} />
             <XAxis
               dataKey="bucket"
               tickFormatter={(bucket: string) => formatBucket(bucket, "short")}
@@ -144,7 +143,7 @@ function OutcomesPanel({ rows, step }: { rows: OutcomeBucket[]; step: Step }) {
             />
             <Tooltip
               isAnimationActive={false}
-              cursor={{ fill: "var(--muted)", opacity: 0.5 }}
+              cursor={CHART_BAR_CURSOR}
               content={<OutcomeTooltip formatBucket={formatBucket} />}
             />
             {OUTCOMES.map(({ key, labelKey, fill }) => (

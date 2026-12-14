@@ -24,7 +24,7 @@ import { queryKeys } from "@/lib/query-client";
 import { getSessionVersion } from "@/lib/session-transport";
 import { BindingEditor } from "./binding-editor";
 import { EnergyDiagnostic, EnergyError } from "./feedback";
-import { energyError, providerLabel, readingValue } from "./presentation";
+import { energyError, providerLabel, readingText } from "./presentation";
 import {
   energyBindingOptions,
   energyConnectionsOptions,
@@ -251,9 +251,7 @@ function ProbeHint({ outcome, error }: { outcome: ProbeRead | undefined; error: 
   return (
     <p role="status">
       {t("energy.readsNow", {
-        reading: t(`energy.value.${sensor.quantity}`, {
-          value: readingValue(sensor.quantity, sensor.value),
-        }),
+        reading: readingText(sensor.quantity, sensor.value),
       })}
     </p>
   );

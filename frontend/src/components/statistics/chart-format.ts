@@ -2,13 +2,6 @@ import { currentLocale, uiText } from "@/lib/locale";
 
 export type BucketStyle = "short" | "long";
 
-/** Mono 11px axis labels, shared by every Statistics chart. */
-export const CHART_TICK = {
-  className: "font-mono",
-  fontSize: 11,
-  fill: "var(--muted-foreground)",
-};
-
 export function dayLabel(day: string, style: BucketStyle) {
   return new Intl.DateTimeFormat(currentLocale(), {
     month: "short",

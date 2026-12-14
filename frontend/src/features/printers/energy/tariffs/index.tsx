@@ -1,12 +1,10 @@
-import { Disclosure } from "../../disclosure";
-import { useState, useSyncExternalStore } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
 import {
   useInfiniteQuery,
   type InfiniteData,
   type UseInfiniteQueryResult,
 } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
 import {
   readTariffSchedule,
@@ -36,6 +34,7 @@ export function EnergyTariffs({ printerId }: { printerId: number }) {
 
 function ScopedTariffs({ scope, printerId }: { scope: string; printerId: number }) {
   useUiLocale();
+  const headingId = useId();
   const [writeDenied, setWriteDenied] = useState(false);
   const query = useInfiniteQuery({
     queryKey: ["energy-tariffs", scope],
@@ -68,41 +67,39 @@ function ScopedTariffs({ scope, printerId }: { scope: string; printerId: number 
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("title")}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {(denied || query.isError) && (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p role="alert" className="text-sm">
-              {t(denied ? "denied" : "readFailed")}
-            </p>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={query.isFetching}
-              onClick={() => void reload()}
-            >
-              {t("retry")}
-            </Button>
-          </div>
-        )}
-        {!denied && query.isPending && (
-          <p role="status" className="text-sm text-muted-foreground">
-            {t("loading")}
+    <section className="printer-desk-section" aria-labelledby={headingId}>
+      <div className="printer-desk-heading">
+        <h2 id={headingId}>{t("title")}</h2>
+      </div>
+      {(denied || query.isError) && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p role="alert" className="text-sm">
+            {t(denied ? "denied" : "readFailed")}
           </p>
-        )}
-        {!denied && (
-          <TariffControls
-            printerId={printerId}
-            query={query}
-            denyWrite={() => setWriteDenied(true)}
-            reload={reload}
-          />
-        )}
-      </CardContent>
-    </Card>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={query.isFetching}
+            onClick={() => void reload()}
+          >
+            {t("retry")}
+          </Button>
+        </div>
+      )}
+      {!denied && query.isPending && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {t("loading")}
+        </p>
+      )}
+      {!denied && (
+        <TariffControls
+          printerId={printerId}
+          query={query}
+          denyWrite={() => setWriteDenied(true)}
+          reload={reload}
+        />
+      )}
+    </section>
   );
 }
 
@@ -159,7 +156,7 @@ function TariffControls({
             <div className="min-w-0">
               {head.current ? (
                 <>
-                  <p className="mb-1 text-xs text-muted-foreground">{t("current")}</p>
+                  <p className="mb-1 text-xs font-medium text-muted-foreground">{t("current")}</p>
                   <RevisionCaption revision={head.current} locale={locale} />
                 </>
               ) : (
@@ -171,58 +168,60 @@ function TariffControls({
                 <>
                   <Button
                     variant="outline"
-                    size="sm"
+                    size="xs"
                     onClick={() => setDetail(head.current?.version ?? null)}
                   >
                     {t("details")}
                   </Button>
                   <Button
                     variant="outline"
-                    size="sm"
+                    size="xs"
                     onClick={() => open("calendar", head.current)}
                   >
                     {t("editCalendar")}
                   </Button>
                 </>
               ) : (
-                <Button variant="outline" size="sm" onClick={() => open("calendar", null)}>
+                <Button variant="outline" size="xs" onClick={() => open("calendar", null)}>
                   {t("newCalendar")}
                 </Button>
               )}
               {revisions.some((revision) => revision.kind === "calendar") && (
-                <Button variant="ghost" size="sm" onClick={() => open("disabled", null)}>
+                <Button variant="ghost" size="xs" onClick={() => open("disabled", null)}>
                   {t("disable")}
                 </Button>
               )}
             </div>
           </div>
           {future.length > 0 && (
-            <Disclosure
+            <div
+              role="group"
+              aria-label={t("future")}
               className="space-y-2 border-t border-border pt-3"
-              triggerClassName="cursor-action text-sm font-semibold"
-              label={
-                <>
-                  {" "}
-                  {t("future")}
-                  {nextDate && (
-                    <span className="ms-2 font-normal text-muted-foreground">
-                      <time dateTime={future[0].effective_at}>
-                        {t("effective", { date: nextDate })}
-                      </time>
-                    </span>
-                  )}{" "}
-                </>
-              }
             >
-              <ul className="space-y-2">
+              <p className="text-xs font-medium text-muted-foreground">
+                {t("future")}
+                {nextDate && (
+                  <span className="ms-2 font-normal">
+                    <time dateTime={future[0].effective_at}>
+                      {t("effective", { date: nextDate })}
+                    </time>
+                  </span>
+                )}
+              </p>
+              <ul className="divide-y divide-border">
                 {future.map((revision) => (
                   <li
                     key={revision.version}
-                    className="flex flex-wrap items-center justify-between gap-2"
+                    className="flex flex-wrap items-center justify-between gap-2 py-2"
                   >
                     <RevisionCaption revision={revision} locale={locale} />
                     {revision.kind === "calendar" && (
-                      <Button variant="ghost" size="sm" onClick={() => setDetail(revision.version)}>
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        onClick={() => setDetail(revision.version)}
+                      >
                         {t("details")}
                       </Button>
                     )}
@@ -230,11 +229,11 @@ function TariffControls({
                 ))}
               </ul>
               {more && (
-                <Button variant="outline" size="sm" onClick={more} disabled={query.isFetching}>
+                <Button variant="outline" size="xs" onClick={more} disabled={query.isFetching}>
                   {t("more")}
                 </Button>
               )}
-            </Disclosure>
+            </div>
           )}
           {!consistent && (
             <div className="flex flex-wrap items-center gap-2">

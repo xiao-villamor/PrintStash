@@ -280,6 +280,10 @@ export function PrinterDetailPage({
   );
 }
 
+// Live telemetry reconnects quickly after a blip and backs off during a long outage.
+const RECONNECT_MIN_MS = 3_000;
+const RECONNECT_MAX_MS = 30_000;
+
 function PrinterDetailView({
   printerId,
   initialPrinter,
@@ -395,6 +399,7 @@ function PrinterDetailView({
     let controller: AbortController | null = null;
     let reconnect: ReturnType<typeof setTimeout> | null = null;
     let opened = false;
+    let failures = 0;
     let latest: PrinterSnapshot = {};
     let lastJobRead = 0;
 
@@ -416,6 +421,18 @@ function PrinterDetailView({
         previous.onerror = null;
         previous.close();
       }
+    }
+
+    // A lost socket or a failed ticket request is a transient outage (a
+    // server restart, a proxy drop, the laptop waking up): keep retrying with
+    // backoff while the header says Reconnecting. Only a refusal is final.
+    function scheduleReconnect() {
+      const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_MIN_MS * 2 ** failures);
+      failures += 1;
+      reconnect = setTimeout(() => {
+        reconnect = null;
+        void connect();
+      }, delay);
     }
 
     function disconnect(state: "waiting" | "offline") {
@@ -441,6 +458,8 @@ function PrinterDetailView({
         const current = () => !disposed && version === generation && socket === ws;
         ws.onopen = () => {
           if (!current()) return;
+          failures = 0;
+          setError(null);
           if (opened) void refreshAll();
           opened = true;
         };
@@ -452,10 +471,7 @@ function PrinterDetailView({
           ws.onmessage = null;
           ws.onerror = null;
           disconnect("waiting");
-          reconnect = setTimeout(() => {
-            reconnect = null;
-            void connect();
-          }, 3000);
+          scheduleReconnect();
         };
         ws.onerror = () => {};
         ws.onmessage = (ev) => {
@@ -498,9 +514,15 @@ function PrinterDetailView({
       } catch (e) {
         if (disposed || version !== generation) return;
         controller = null;
-        setError(
-          uiText("WS error: {value1}", { value1: String(e instanceof Error ? e.message : e) }),
-        );
+        const { status } = parseApiError(e);
+        if (status === 401 || status === 403 || status === 404) {
+          setError(
+            uiText("WS error: {value1}", { value1: String(e instanceof Error ? e.message : e) }),
+          );
+          return;
+        }
+        disconnect("waiting");
+        scheduleReconnect();
       }
     }
 
@@ -1341,9 +1363,11 @@ function PrinterDetailView({
           )}
 
           {activeTab === "telemetry" && (
-            <div className="space-y-4">
+            <div className="printer-workbench" data-layout="telemetry">
+              <div className="printer-workbench-column">
+                <PrinterTelemetryHistory key={printerId} printerId={printerId} jobs={jobs} />
+              </div>
               <PrinterEnergyPanel printerId={printerId} canView={printer.access.can_view} />
-              <PrinterTelemetryHistory key={printerId} printerId={printerId} jobs={jobs} />
             </div>
           )}
           {activeTab === "files" && (

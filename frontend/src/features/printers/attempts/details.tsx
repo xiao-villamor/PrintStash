@@ -1,6 +1,7 @@
 import { Disclosure } from "../disclosure";
 import type { ReactNode } from "react";
 import type { AttemptEnergy, AttemptReceipt, EnergySource } from "@/lib/api/attempt-receipts";
+import { formatEnergy, kwhFromMilliwattHours } from "@/lib/electricity";
 import { formatNumber } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
 import { expenseText as text } from "../expense-lines/text";
@@ -45,9 +46,7 @@ const diagnosticLabels = new Map(
 );
 
 function energyValue(value: number | null) {
-  return value === null
-    ? uiText("Not recorded")
-    : `${formatNumber(value / 1_000_000, { maximumFractionDigits: 6 })} kWh`;
+  return value === null ? uiText("Not recorded") : formatEnergy(kwhFromMilliwattHours(value));
 }
 
 function coverage(value: number | null) {

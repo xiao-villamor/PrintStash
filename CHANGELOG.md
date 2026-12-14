@@ -32,10 +32,13 @@
 
 ### Changed
 
+- The printer's **Telemetry** tab places the temperature history across the top, then the outlet's power and energy beside its outlet, tariff and alert setup. Each reading shows its latest value above its chart, and charts pick their window from **1h / 24h / 7d** buttons.
+- Electricity reads one way everywhere: power in watts with one decimal and energy in kWh to the watt-hour, on the printer, in cost reports and in **Statistics**. Statistics and printer charts share one style, hover card and legend.
 - At startup, PrintStash removes access for other host users from its data directories. The `PGID` group keeps its access. The all-in-one image runs its camera gateway as the reserved user `10002`, which cannot read the data. That image must start as root, and `PUID`/`PGID` cannot be `10002`. To run the image as a non-root Docker user, set `VAULT_CAMERA_GATEWAY_URL=` to run without the gateway.
 
 ### Fixed
 
+- The printer page reconnects its live updates after the server was briefly unreachable, instead of staying on **Reconnecting…**.
 - The browser extension follows the selected print profile when you switch profiles on a model page. It asks you to choose if the requested file is unavailable.
 - The extension finds additional print settings on Creality Cloud, recognizes Cults links with underscores and lists printable files alongside source projects on Thingiverse and MyMiniFactory.
 - The extension recognizes translated Cults pages, keeps the displayed title and finds earlier imports across languages. For a Cults model that requires manual attachment, you can choose which photos to include.

@@ -133,7 +133,7 @@ describe("outlet in the connection editor", () => {
 
     await user.selectOptions(await outletField(), "5");
 
-    expect(await screen.findByText("Reads 9 W now. Assigned when you save.")).toBeVisible();
+    expect(await screen.findByText("Reads 9.0 W now. Assigned when you save.")).toBeVisible();
     expect(app.requestsWithMethod("POST")).toEqual([
       expect.objectContaining({
         url: "/api/v1/energy/connections/5/probe",
@@ -175,7 +175,7 @@ describe("outlet in the connection editor", () => {
     await user.selectOptions(field, "4");
     await screen.findByText("Checking the meter…");
     await user.selectOptions(field, "5");
-    await screen.findByText("Reads 9 W now. Assigned when you save.");
+    await screen.findByText("Reads 9.0 W now. Assigned when you save.");
 
     await act(async () => {
       first.resolve(
@@ -223,7 +223,7 @@ describe("outlet in the connection editor", () => {
     const user = userEvent.setup();
     const { app, commit } = renderOutlet();
     await user.selectOptions(await outletField(), "5");
-    await screen.findByText("Reads 9 W now. Assigned when you save.");
+    await screen.findByText("Reads 9.0 W now. Assigned when you save.");
     app.route({
       [`GET /api/v1/energy/connections/5/sensors?probe_id=${probeId}`]: () => json(reading(false)),
     });

@@ -59,7 +59,10 @@ describe("printer energy", () => {
       routes: { [`GET ${path}?`]: () => json(meter) },
     });
     await screen.findByText("Delayed");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Time range" }), "1");
+    const range = screen.getByRole("radiogroup", { name: "Range" });
+    expect(within(range).getByRole("radio", { name: "24h" })).toBeChecked();
+    await user.click(within(range).getByRole("radio", { name: "1h" }));
+    expect(within(range).getByRole("radio", { name: "1h" })).toBeChecked();
     expect(app.requestsWithMethod("GET").at(-1)?.url).toBe(`${path}?limit=500&hours=1`);
   });
 
@@ -106,5 +109,48 @@ describe("printer energy", () => {
     expect(app.requestsWithMethod("DELETE")).toEqual([
       { method: "DELETE", url: `${bindingPath}?previous_id=7`, body: "" },
     ]);
+  });
+
+  it("shows the outlet with its state in the printer section language", async () => {
+    const bindingPath = "/api/v1/printers/3/energy-binding";
+    renderApp(<PrinterEnergyPanel printerId={3} canView />, {
+      auth: adminSession(),
+      routes: {
+        [`GET ${path}?`]: () => json({ ...meter, health: "connected" }),
+        [`GET ${bindingPath}`]: () =>
+          json({
+            id: 7,
+            connection_id: 4,
+            physical_id: "pr616-plug-voron",
+            energy_entity: "shelly:plug:0",
+            power_entity: "shelly:plug:0",
+            cadence_s: 30,
+            publication_s: 30,
+            max_power_w: 3600,
+            derived: false,
+            started_at: "2026-12-01T10:00:00Z",
+            health: "connected",
+            last_success: null,
+            error_code: null,
+          } satisfies BindingRead),
+        ["GET /api/v1/printers/3/energy-tariffs"]: () => json({ detail: "missing" }, 404),
+        ["GET /api/v1/printers/3/energy-alerts"]: () => json({ detail: "missing" }, 404),
+      },
+    });
+    const energy = await screen.findByRole("region", { name: "Energy" });
+    // A state beside a section title is a dot and a word, never a filled badge.
+    const state = await within(energy).findByText("Connected");
+    expect(state.closest('[data-slot="badge"]')).toBeNull();
+
+    const outlet = await screen.findByRole("region", { name: "Outlet" });
+    expect(within(outlet).getByText("pr616-plug-voron")).toBeVisible();
+    expect(within(outlet).getByText("Metered counter")).toBeVisible();
+    // The same entity serving power and energy is listed once.
+    expect(within(outlet).getByText("shelly:plug:0")).toBeVisible();
+    // Removal sits beside ordinary actions, so it is the danger variant.
+    expect(within(outlet).getByRole("button", { name: "Remove assignment" })).toHaveClass(
+      "text-destructive",
+    );
+    expect(screen.getByRole("complementary", { name: "Energy setup" })).toContainElement(outlet);
   });
 });

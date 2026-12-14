@@ -343,7 +343,8 @@ describe("CostReportsPanel", () => {
     await app.ready();
     await app.user.selectOptions(screen.getByLabelText("Outcome"), "failed");
     const panel = within(screen.getByRole("region", { name: "Print energy" }));
-    expect(panel.getByText("0.752 Wh")).toBeVisible();
+    // Below a watt-hour rounds to the plug's resolution, never to a written zero.
+    expect(panel.getByText("0.001 kWh")).toBeVisible();
     expect(panel.getByText(/28s \/ 1m 0s/)).toBeVisible();
     expect(panel.getByRole("link", { name: /Assign an outlet/ })).toHaveAttribute(
       "href",

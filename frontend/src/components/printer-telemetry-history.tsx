@@ -15,7 +15,6 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
-import { inputClasses } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getTelemetrySeries, TELEMETRY_STEPS, type TelemetrySeries } from "@/lib/api/analytics";
 import {
@@ -27,6 +26,16 @@ import {
   temperatureTicks,
   useTelemetryRefresh,
 } from "@/features/printers/telemetry";
+import { ChartFill, ChartTooltipCard, ChartTooltipRow, SeriesKey } from "@/components/ui/chart";
+import { RangeSegments } from "@/components/ui/range-segments";
+import {
+  activeDot,
+  CHART_GRID,
+  CHART_LINE_CURSOR,
+  CHART_STROKE_WIDTH,
+  CHART_TICK,
+  chartId,
+} from "@/lib/chart-style";
 import { userMessage } from "@/lib/errors";
 import { parseApiInstant } from "@/lib/format";
 import { Link } from "@/lib/link";
@@ -87,8 +96,7 @@ const STATE_PRIORITY = ["printing", "paused", "idle", "offline"] as const;
 // Gaps are a faint wash so a missing hour reads as absence, not as a value.
 const GAP_OPACITY = { offline: 0.08, other: 0.04 } as const;
 const TARGET_DASH = "4 4";
-const AXIS_TICK = { fill: "var(--muted-foreground)", fontSize: 11 } as const;
-const CURSOR = { stroke: "var(--border)", strokeWidth: 1 } as const;
+const CHART_HEIGHT = 220;
 const GAP_LABEL = {
   offline: "Offline",
   no_data: "No data",
@@ -172,61 +180,46 @@ export function TelemetryTooltip({
           },
         ];
   return (
-    <div className="min-w-48 rounded-md border border-border bg-popover px-3 py-2 text-xs shadow-md">
-      <p className="font-medium text-foreground">{formatTime.formatRange(point.at, point.end)}</p>
-      <p className="mb-1.5 text-muted-foreground">
+    <ChartTooltipCard title={formatTime.formatRange(point.at, point.end)}>
+      <p className="-mt-1 mb-1.5 text-xs text-muted-foreground">
         {point.state ? knownUiText(point.state) : uiText("No data")} · {uiText("Coverage")}{" "}
         {point.coverage.received}/{point.coverage.expected}
       </p>
       {rows.length === 0 ? (
         <p className="text-muted-foreground">{uiText("No data")}</p>
       ) : (
-        <dl className="space-y-1">
+        <div className="space-y-1">
           {rows.map((row) => (
-            <div key={row.key} className="flex items-baseline gap-2">
-              <span
-                aria-hidden
-                className="size-2 shrink-0 translate-y-px rounded-full"
-                style={{ backgroundColor: row.stroke }}
-              />
-              <dt className="text-muted-foreground">{row.name}</dt>
-              <dd className="ms-auto text-end">
-                <span className="font-medium tabular-nums text-foreground">{row.value}</span>
-                {row.detail && (
-                  <span className="block tabular-nums text-muted-foreground">{row.detail}</span>
-                )}
-              </dd>
+            <div key={row.key}>
+              <ChartTooltipRow color={row.stroke} label={row.name} value={row.value} />
+              {row.detail && (
+                <p className="ps-5 text-xs tabular-nums text-muted-foreground">{row.detail}</p>
+              )}
             </div>
           ))}
-        </dl>
+        </div>
       )}
-    </div>
+    </ChartTooltipCard>
   );
 }
 
-function LegendLine({
+/** A legend entry that also reads the series' latest value, as metrics dashboards do. */
+function LegendReading({
   stroke,
   label,
+  value,
   dashed = false,
 }: {
   stroke: string;
   label: string;
+  value: string | null;
   dashed?: boolean;
 }) {
   return (
     <span className="inline-flex items-center gap-1.5">
-      <svg width="16" height="8" aria-hidden="true">
-        <line
-          x1="0"
-          x2="16"
-          y1="4"
-          y2="4"
-          stroke={stroke}
-          strokeWidth="2"
-          strokeDasharray={dashed ? "3 3" : undefined}
-        />
-      </svg>
-      {label}
+      <SeriesKey color={stroke} dashed={dashed} />
+      <span className="text-muted-foreground">{label}</span>
+      {value && <span className="font-medium tabular-nums text-foreground">{value}</span>}
     </span>
   );
 }
@@ -241,6 +234,7 @@ function TelemetryGraphs({
   zoom: (from: number, to: number) => void;
 }) {
   const syncId = useId();
+  const fanFillId = chartId("fan", syncId);
   const tableId = useId();
   const [tableOpen, setTableOpen] = useState(false);
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
@@ -335,16 +329,23 @@ function TelemetryGraphs({
       : [],
   );
   const statesShown = STATES.filter((state) => stateTime[state] > 0);
+  /** The newest reading of a series in the range, for its legend entry. */
+  function latest(key: "nozzle" | "bed" | "chamber" | "nozzleTarget" | "bedTarget" | "fan") {
+    return points.findLast((point) => point[key] != null)?.[key] ?? null;
+  }
+  function celsius(value: number | null) {
+    return value == null ? null : `${formatValue(value)} °C`;
+  }
 
   function chart(temperature: boolean) {
     return (
       <div className="min-w-0">
-        <ResponsiveContainer width="100%" height={208}>
+        <ResponsiveContainer width="100%" height={temperature ? CHART_HEIGHT : CHART_HEIGHT * 0.6}>
           <ComposedChart
             data={points}
             syncId={syncId}
             // Room for the top tick and the last time label at the right edge.
-            margin={{ top: 8, right: 28, bottom: 0, left: 0 }}
+            margin={{ top: 8, right: 16, bottom: 0, left: 0 }}
             onMouseDown={(event) => {
               if (event?.activeLabel === undefined) return;
               const start = Number(event.activeLabel);
@@ -365,7 +366,8 @@ function TelemetryGraphs({
               setSelection(null);
             }}
           >
-            <CartesianGrid vertical={false} stroke="var(--chart-grid)" strokeOpacity={0.65} />
+            {!temperature && <ChartFill id={fanFillId} color={FAN_STROKE} />}
+            <CartesianGrid {...CHART_GRID} />
             <XAxis
               dataKey="at"
               type="number"
@@ -376,21 +378,22 @@ function TelemetryGraphs({
               tickLine={false}
               axisLine={false}
               tickMargin={8}
-              tick={AXIS_TICK}
+              tick={CHART_TICK}
             />
             <YAxis
               domain={temperature ? [0, temperatureScale.at(-1) ?? 50] : [0, 100]}
-              ticks={temperature ? temperatureScale : [0, 25, 50, 75, 100]}
-              tickFormatter={(value: number) => (temperature ? `${value} °C` : `${value}%`)}
+              ticks={temperature ? temperatureScale : [0, 50, 100]}
+              // The unit is in the chart's caption; ticks stay short.
+              tickFormatter={(value: number) => (temperature ? `${value}°` : `${value}%`)}
               tickLine={false}
               axisLine={false}
-              tickMargin={8}
-              width={64}
-              tick={AXIS_TICK}
+              tickMargin={6}
+              width={48}
+              tick={CHART_TICK}
             />
             <Tooltip
               isAnimationActive={false}
-              cursor={CURSOR}
+              cursor={CHART_LINE_CURSOR}
               content={
                 <TelemetryTooltip
                   points={points}
@@ -441,19 +444,23 @@ function TelemetryGraphs({
                     dataKey={key}
                     name={uiText(labelKey)}
                     stroke={stroke}
-                    strokeWidth={2}
+                    strokeWidth={CHART_STROKE_WIDTH}
                     dot={false}
+                    activeDot={activeDot(stroke)}
                     isAnimationActive={false}
                     connectNulls={false}
                   />,
                 ])
             ) : (
-              <Line
+              <Area
+                type="linear"
                 dataKey="fan"
                 name={uiText("Fan")}
                 stroke={FAN_STROKE}
-                strokeWidth={2}
+                strokeWidth={CHART_STROKE_WIDTH}
+                fill={`url(#${fanFillId})`}
                 dot={false}
+                activeDot={activeDot(FAN_STROKE)}
                 isAnimationActive={false}
                 connectNulls={false}
               />
@@ -465,9 +472,11 @@ function TelemetryGraphs({
                   dataKey="nozzleTarget"
                   name={uiText("Hotend target")}
                   stroke={SENSOR_STYLE[0].stroke}
-                  strokeOpacity={0.8}
+                  strokeOpacity={0.7}
+                  strokeWidth={1}
                   strokeDasharray={TARGET_DASH}
                   dot={false}
+                  activeDot={false}
                   isAnimationActive={false}
                   connectNulls={false}
                 />
@@ -476,9 +485,11 @@ function TelemetryGraphs({
                   dataKey="bedTarget"
                   name={uiText("Bed target")}
                   stroke={SENSOR_STYLE[1].stroke}
-                  strokeOpacity={0.8}
+                  strokeOpacity={0.7}
+                  strokeWidth={1}
                   strokeDasharray={TARGET_DASH}
                   dot={false}
+                  activeDot={false}
                   isAnimationActive={false}
                   connectNulls={false}
                 />
@@ -545,7 +556,7 @@ function TelemetryGraphs({
   return (
     <div className="space-y-4">
       {data.job?.summary && (
-        <dl className="grid gap-3 rounded border border-border p-3 sm:grid-cols-4">
+        <dl className="grid gap-3 rounded-md border border-border p-3 sm:grid-cols-4">
           <div>
             <dt className="text-xs text-muted-foreground">{uiText("telemetry.samples")}</dt>
             <dd>{data.job.summary.samples}</dd>
@@ -585,11 +596,22 @@ function TelemetryGraphs({
         </ul>
       </figure>
       <figure aria-label={uiText("Temperatures")}>
-        <figcaption className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <figcaption className="mb-3 flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-muted-foreground">
           {sensors.flatMap(({ key, target, labelKey, targetLabelKey, stroke }) => [
-            <LegendLine key={key} stroke={stroke} label={uiText(labelKey)} />,
+            <LegendReading
+              key={key}
+              stroke={stroke}
+              label={uiText(labelKey)}
+              value={celsius(latest(key))}
+            />,
             target && targetLabelKey && hasTarget[target] ? (
-              <LegendLine key={target} stroke={stroke} dashed label={uiText(targetLabelKey)} />
+              <LegendReading
+                key={target}
+                stroke={stroke}
+                dashed
+                label={uiText(targetLabelKey)}
+                value={celsius(latest(target))}
+              />
             ) : null,
           ])}
           {(["printing", "paused"] as const)
@@ -630,18 +652,24 @@ function TelemetryGraphs({
         </ul>
       )}
       <figure aria-label={uiText("Fan")}>
-        <figcaption className="mb-2 text-xs text-muted-foreground">{uiText("Fan")} (%)</figcaption>
+        <figcaption className="mb-3 text-xs">
+          <LegendReading
+            stroke={FAN_STROKE}
+            label={uiText("Fan")}
+            value={latest("fan") == null ? null : `${formatValue(latest("fan"))}%`}
+          />
+        </figcaption>
         {hasFan ? (
           chart(false)
         ) : (
-          <p className="rounded border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">
+          <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">
             {uiText("telemetry.noFanData")}
           </p>
         )}
       </figure>
-      <div className="rounded border border-border p-3">
+      <div className="space-y-2">
         <Button
-          variant="ghost"
+          variant="outline"
           size="sm"
           aria-expanded={tableOpen}
           aria-controls={tableId}
@@ -649,7 +677,11 @@ function TelemetryGraphs({
         >
           {uiText("View data table")}
         </Button>
-        <div id={tableId} hidden={!tableOpen} className="max-h-80 overflow-auto">
+        <div
+          id={tableId}
+          hidden={!tableOpen}
+          className="max-h-80 overflow-auto rounded-md border border-border"
+        >
           <table
             className="w-full text-start text-xs tabular-nums"
             aria-label={uiText("Telemetry data")}
@@ -804,17 +836,27 @@ export function PrinterTelemetryHistory({
         supportsTelemetryStep(candidate, Date.parse(data.from), Date.parse(data.to))),
   );
   return (
-    <section aria-label={uiText("Telemetry")} className="printer-desk-section space-y-4">
-      <div className="flex flex-wrap items-end gap-3">
-        <label htmlFor={`${viewId}-range`} className="grid gap-1 text-xs font-medium">
-          {uiText("Range")}
-          <select
-            id={`${viewId}-range`}
-            className={inputClasses}
-            value={custom ? "custom" : jobId !== null ? "job" : preset[0]}
-            onChange={(event) =>
+    <section aria-label={uiText("Telemetry")} className="printer-desk-section">
+      <div className="printer-desk-heading">
+        <h2>{uiText("Temperature history")}</h2>
+        <div className="flex flex-wrap items-center gap-4">
+          {custom && (
+            <Button variant="outline" size="xs" onClick={() => updateParams(resetZoom)}>
+              {uiText("Reset zoom")}
+            </Button>
+          )}
+          <RangeSegments
+            label={uiText("Range")}
+            // A zoom is none of the windows; Reset zoom returns to the preset.
+            value={custom ? undefined : jobId !== null ? "job" : preset[0]}
+            options={[
+              ...(selectableJob !== undefined
+                ? [{ value: "job", label: uiText("This print") }]
+                : []),
+              ...PRESETS.map(([value]) => ({ value, label: value })),
+            ]}
+            onChange={(selected) =>
               updateParams((next) => {
-                const selected = event.currentTarget.value;
                 if (selected === "job" && selectableJob !== undefined) {
                   next.set("job", String(selectableJob));
                 } else {
@@ -825,39 +867,29 @@ export function PrinterTelemetryHistory({
                 resetZoom(next);
               })
             }
+          />
+          <label
+            htmlFor={`${viewId}-step`}
+            className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground"
           >
-            {custom && <option value="custom">{uiText("Custom")}</option>}
-            {selectableJob !== undefined && <option value="job">{uiText("This print")}</option>}
-            {PRESETS.map(([value]) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label htmlFor={`${viewId}-step`} className="grid gap-1 text-xs font-medium">
-          {uiText("Step")}
-          <select
-            id={`${viewId}-step`}
-            className={inputClasses}
-            value={step}
-            onChange={(event) =>
-              updateParams((next) => next.set("step", event.currentTarget.value))
-            }
-          >
-            <option value="auto">{uiText("Auto")}</option>
-            {options.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-        </label>
-        {custom && (
-          <Button variant="outline" size="sm" onClick={() => updateParams(resetZoom)}>
-            {uiText("Reset zoom")}
-          </Button>
-        )}
+            {uiText("Step")}
+            <select
+              id={`${viewId}-step`}
+              className="dropdown-field h-8 px-2.5 text-sm text-foreground"
+              value={step}
+              onChange={(event) =>
+                updateParams((next) => next.set("step", event.currentTarget.value))
+              }
+            >
+              <option value="auto">{uiText("Auto")}</option>
+              {options.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       </div>
       {query.isError && (
         <ErrorState

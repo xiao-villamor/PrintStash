@@ -66,11 +66,11 @@ function ScopedAlerts({ printerId, scope }: { printerId: number; scope: string }
   const dates = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
 
   return (
-    <section aria-labelledby={headingId} className="rounded-lg border border-border p-3">
-      <h3 id={headingId} className="text-sm font-medium">
-        {t("title")}
-      </h3>
-      <div className="mt-2 space-y-3">
+    <section aria-labelledby={headingId} className="printer-desk-section">
+      <div className="printer-desk-heading">
+        <h2 id={headingId}>{t("title")}</h2>
+      </div>
+      <div className="space-y-3">
         {(denied || query.isError) && (
           <div className="flex flex-wrap items-center gap-2">
             <p role="alert" className="text-sm">
@@ -102,15 +102,19 @@ function ScopedAlerts({ printerId, scope }: { printerId: number; scope: string }
             <ul className="divide-y divide-border">
               {query.data.rules.map((rule) => (
                 <li key={rule.settings.kind}>
-                  <div className="flex flex-wrap items-center justify-between gap-2 py-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 py-2">
                     <span className="text-sm">{t(rule.settings.kind)}</span>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs text-muted-foreground">
+                    <div className="flex items-center gap-3">
+                      <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+                        <span
+                          aria-hidden
+                          className={`size-1.5 rounded-full ${rule.settings.enabled ? "bg-success" : "bg-muted-foreground/50"}`}
+                        />
                         {t(rule.settings.enabled ? "on" : "off")}
                       </span>
                       <Button
-                        size="sm"
-                        variant="ghost"
+                        size="xs"
+                        variant="outline"
                         type="button"
                         disabled={mutation.isPending || edit !== null}
                         aria-label={t("edit", { rule: t(rule.settings.kind) })}
@@ -142,7 +146,7 @@ function ScopedAlerts({ printerId, scope }: { printerId: number; scope: string }
               ))}
             </ul>
             {query.data.episodes.length > 0 ? (
-              <ul className="space-y-1 border-t border-border pt-2">
+              <ul className="space-y-1 border-t border-border pt-3">
                 {query.data.episodes.map((episode) => {
                   const value = episode.recovered_at ?? episode.opened_at;
                   const date = parseApiInstant(value);
@@ -164,7 +168,9 @@ function ScopedAlerts({ printerId, scope }: { printerId: number; scope: string }
                 })}
               </ul>
             ) : (
-              <p className="text-sm text-muted-foreground">{t("empty")}</p>
+              <p className="border-t border-border pt-3 text-sm text-muted-foreground">
+                {t("empty")}
+              </p>
             )}
           </>
         )}

@@ -26,6 +26,7 @@ import { useAuth } from "@/lib/auth-context";
 import { costDashboardText as t, costMetricClock, costMetricLabel } from "@/lib/dashboard-panels";
 import { costReportFilters } from "@/lib/dashboard-scope";
 import { ApiError } from "@/lib/errors";
+import { formatEnergy } from "@/lib/electricity";
 import { formatNumber } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { Link } from "@/lib/link";
@@ -91,6 +92,11 @@ function value(amount: string | null, unit: string) {
   return amount === null ? t("costDashboards.unknown") : `${amount} ${unit}`;
 }
 
+/** Energy in the app's one electricity format, wherever a report shows it. */
+function energyAmount(amount: string | null) {
+  return amount === null ? t("costDashboards.unknown") : formatEnergy(amount);
+}
+
 function coverage({ n, eligible }: CountCoverage) {
   return `${formatNumber(n)}/${formatNumber(eligible)}`;
 }
@@ -108,17 +114,17 @@ function readings(
     case "attempt_energy": {
       const { energy, counter_coverage, power_coverage } = totals.attempts;
       return [
-        [t("costDashboards.knownEnergy"), value(energy.known_kwh, "kWh")],
-        [t("costDashboards.measuredEnergy"), value(energy.measured_kwh, "kWh")],
-        [t("costDashboards.estimatedEnergy"), value(energy.estimated_kwh, "kWh")],
-        [t("costDashboards.manualEnergy"), value(energy.manual_kwh, "kWh")],
+        [t("costDashboards.knownEnergy"), energyAmount(energy.known_kwh)],
+        [t("costDashboards.measuredEnergy"), energyAmount(energy.measured_kwh)],
+        [t("costDashboards.estimatedEnergy"), energyAmount(energy.estimated_kwh)],
+        [t("costDashboards.manualEnergy"), energyAmount(energy.manual_kwh)],
         [t("costDashboards.coverage"), coverage(energy.coverage)],
         [t("costDashboards.counterCoverage"), timeCoverage(counter_coverage)],
         [t("costDashboards.powerCoverage"), timeCoverage(power_coverage)],
         [t("costDashboards.pending"), formatNumber(energy.pending_review)],
         ...(["completed", "failed", "cancelled"] as const).map((outcome) => [
           t(`costDashboards.${outcome}`),
-          value(totals.by_outcome[outcome].energy.known_kwh, "kWh"),
+          energyAmount(totals.by_outcome[outcome].energy.known_kwh),
         ]),
       ];
     }
@@ -126,7 +132,7 @@ function readings(
       return [
         [t("costDashboards.technicalCost"), value(totals.manufacturing.technical_cost, currency)],
         [t("costDashboards.accepted"), totals.manufacturing.accepted_units],
-        [t("costDashboards.perUnit"), value(totals.manufacturing.kwh_per_accepted_unit, "kWh")],
+        [t("costDashboards.perUnit"), energyAmount(totals.manufacturing.kwh_per_accepted_unit)],
       ];
     case "loss":
       return [

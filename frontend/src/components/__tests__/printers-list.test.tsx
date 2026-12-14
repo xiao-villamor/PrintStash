@@ -982,7 +982,7 @@ describe("PrintersPage", () => {
       expect(save).toBeDisabled();
       sample.resolve();
       expect(
-        await within(power).findByText("Reads 9 W now. Assigned when you save."),
+        await within(power).findByText("Reads 9.0 W now. Assigned when you save."),
       ).toBeVisible();
       expect(requestsWithMethod("PUT")).toEqual([]);
       expect(save).toBeEnabled();

@@ -1,3 +1,4 @@
+import { kilowattsFromWatts } from "@/lib/electricity";
 import { uiText } from "@/lib/locale";
 import type { PrinterExpenses } from "@/types/production-costing";
 
@@ -92,7 +93,7 @@ export function machineCostBreakdown(expenses: PrinterExpenses) {
   return {
     depreciation: expenses.acquisition_cost / expenses.lifetime_hours,
     maintenance: expenses.lifetime_maintenance / expenses.lifetime_hours,
-    electricity: (expenses.power_watts / 1000) * expenses.electricity_per_kwh,
+    electricity: kilowattsFromWatts(expenses.power_watts) * expenses.electricity_per_kwh,
     additional: expenses.extra_per_hour,
   };
 }
