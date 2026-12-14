@@ -1,5 +1,5 @@
 import { emitUnauthorized, getStoredToken } from "@/lib/auth";
-import { getUser } from "@/lib/auth-store";
+import { accountCachePath } from "@/lib/account-cache-scope";
 import { ApiError } from "@/lib/errors";
 import {
   getSessionVersion,
@@ -47,24 +47,6 @@ interface RequestContext extends ResponseContext {
   readonly signal: AbortSignal;
 }
 
-/** A content-versioned artifact URL (`?v=<digest>`): its bytes never change. */
-function isVersionedArtifact(path: string): boolean {
-  return /[?&]v=[^&]/.test(path);
-}
-
-/**
- * The URL a versioned artifact is cached under for the signed-in account, or
- * null when no account is known. The browser cache is keyed by URL alone, so
- * the account keeps the next account on a shared browser from reusing these
- * bytes. Sign-in and sign-out no longer send Clear-Site-Data (#802); the server
- * marks a thumbnail immutable only when the account matches the session.
- */
-function accountCachedPath(path: string): string | null {
-  if (!isVersionedArtifact(path)) return null;
-  const account = getUser()?.id;
-  return account === undefined ? null : `${path}&account=${account}`;
-}
-
 /** Revalidate artifact bytes (account-scoped versioned ones may come from the
  * HTTP cache); failed cross-origin delivery retries with the same credentials. */
 async function fetchArtifact(
@@ -74,7 +56,7 @@ async function fetchArtifact(
     headers: authHeaders(),
   },
 ): Promise<Response> {
-  const cached = accountCachedPath(requested);
+  const cached = accountCachePath(requested);
   const path = cached ?? requested;
   const options: RequestInit = {
     ...delivery,

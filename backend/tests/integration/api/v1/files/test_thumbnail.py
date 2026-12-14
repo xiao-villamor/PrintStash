@@ -244,9 +244,59 @@ class TestVersionedThumbnailCaching:
         )
 
         assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "private, max-age=86400, immutable"
+
+    def test_revalidation_renews_the_day_without_a_body(
+        self, client, auth_headers, db_session, make_model, make_file
+    ):
+        row, version = self._published(db_session, make_model, make_file)
+        url = f"/api/v1/files/{row.id}/thumbnail?v={version}&account={self._account(db_session)}"
+        etag = client.get(url, headers=auth_headers).headers["etag"]
+
+        revalidated = client.get(url, headers={**auth_headers, "if-none-match": etag})
+
+        assert revalidated.status_code == 304
+        assert revalidated.content == b""
         assert (
-            response.headers["cache-control"] == "private, max-age=31536000, immutable"
+            revalidated.headers["cache-control"] == "private, max-age=86400, immutable"
         )
+
+    def test_revalidation_after_revoked_access_is_refused(
+        self,
+        client,
+        db_session,
+        make_collection,
+        make_model,
+        make_file,
+        make_user,
+        headers_for,
+        grant_role,
+    ):
+        collection = make_collection("Revoked thumbnails")
+        row = make_file(make_model("Revoked", collection=collection))
+        key = f"{row.id}-0123456789ab-cdef.webp"
+        get_backend().write_bytes(b"revoked-thumbnail", key)
+        row.thumbnail_path = key
+        db_session.add(row)
+        db_session.commit()
+        reader = make_user("thumbnail-revoked")
+        membership = grant_role(reader, collection, CollectionRole.VIEW)
+        url = (
+            f"/api/v1/files/{row.id}/thumbnail"
+            f"?v={thumbnail_version(row.id, key)}&account={reader.id}"
+        )
+        cached = client.get(url, headers=headers_for(reader))
+        assert cached.headers["cache-control"] == "private, max-age=86400, immutable"
+        db_session.delete(membership)
+        db_session.commit()
+
+        revalidated = client.get(
+            url,
+            headers={**headers_for(reader), "if-none-match": cached.headers["etag"]},
+        )
+
+        assert revalidated.status_code == 403, revalidated.text
+        assert revalidated.content != b"revoked-thumbnail"
 
     @pytest.mark.parametrize(
         "query",

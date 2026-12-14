@@ -1,3 +1,4 @@
+import { accountCachePath } from "@/lib/account-cache-scope";
 import { getAssetUrl } from "@/lib/api";
 import { isArchiveImagePath } from "@/lib/asset-cache";
 import { onAuthChange } from "@/lib/auth-store";
@@ -24,7 +25,8 @@ export function thumbnailDelivery(path: string): ThumbnailDelivery {
   if (path.startsWith("https://") || path.startsWith("http://"))
     return { kind: "external", url: path };
   if (isArchiveImagePath(path)) return { kind: "leased", path };
-  return { kind: "direct", url: getAssetUrl(path) };
+  // The account-scoped URL is what the server lets the browser keep for a day.
+  return { kind: "direct", url: getAssetUrl(accountCachePath(path) ?? path) };
 }
 
 // Direct thumbnails this session already decoded. A card remounted by the

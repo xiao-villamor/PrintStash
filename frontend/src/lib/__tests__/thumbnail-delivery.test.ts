@@ -1,6 +1,6 @@
 /** Protected thumbnails load as plain images; only archive previews keep the serialized lease. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { retirePrivateSessionScope } from "@/lib/auth-store";
+import { clearLogin, retirePrivateSessionScope, storeLogin } from "@/lib/auth-store";
 import {
   markThumbnailPresented,
   preloadThumbnail,
@@ -28,6 +28,7 @@ function capturePreloads() {
 }
 
 afterEach(() => {
+  clearLogin();
   retirePrivateSessionScope();
   vi.unstubAllGlobals();
 });
@@ -37,6 +38,25 @@ describe("thumbnailDelivery", () => {
     expect(thumbnailDelivery("/api/v1/files/1/thumbnail?v=2")).toEqual({
       kind: "direct",
       url: "/api/v1/files/1/thumbnail?v=2",
+    });
+  });
+  it("scopes a versioned thumbnail to the signed-in account so the browser may keep it", () => {
+    storeLogin("", { id: 7, username: "owner", email: null, is_superuser: false });
+    expect(thumbnailDelivery("/api/v1/files/1/thumbnail?v=2")).toEqual({
+      kind: "direct",
+      url: "/api/v1/files/1/thumbnail?v=2&account=7",
+    });
+    storeLogin("", { id: 9, username: "next", email: null, is_superuser: false });
+    expect(thumbnailDelivery("/api/v1/files/1/thumbnail?v=2")).toEqual({
+      kind: "direct",
+      url: "/api/v1/files/1/thumbnail?v=2&account=9",
+    });
+  });
+  it("leaves an unversioned thumbnail unscoped", () => {
+    storeLogin("", { id: 7, username: "owner", email: null, is_superuser: false });
+    expect(thumbnailDelivery("/api/v1/files/1/thumbnail")).toEqual({
+      kind: "direct",
+      url: "/api/v1/files/1/thumbnail",
     });
   });
   it("leases an archive preview the server reads one at a time", () => {

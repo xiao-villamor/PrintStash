@@ -30,7 +30,9 @@ PRIVATE_REVALIDATION = "private, max-age=0, must-revalidate"
 PRIVATE_NO_STORE = "private, no-store"
 # A content-versioned, account-scoped URL never changes its bytes: the browser
 # keeps them without asking again, and another account requests another URL.
-PRIVATE_IMMUTABLE = "private, max-age=31536000, immutable"
+# One day bounds revoked access: then the browser revalidates (a bodiless 304
+# when the caller may still read it), and the route checks access again.
+PRIVATE_IMMUTABLE = "private, max-age=86400, immutable"
 MAX_REDIRECT_SECONDS = 60
 
 
