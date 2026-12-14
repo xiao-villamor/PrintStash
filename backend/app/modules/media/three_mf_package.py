@@ -18,6 +18,10 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+from app.modules.media.native_entry import NativeEntry
+
+_MESH_WINDOW = NativeEntry("mesh_window", "MESH_WINDOW_ABI", 1)
+
 CORE_NS = b"http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 PRODUCTION_NS = b"http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
 MODEL_RELATIONSHIP = b"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"
@@ -212,6 +216,27 @@ def linked_parts(
         if attrs.get((None, b"Type")) == MODEL_RELATIONSHIP and target is not None:
             targets.add(target.decode("utf-8", "strict").lstrip("/"))
     return frozenset(targets)
+
+
+def mesh_triangles(window: bytes) -> int | None:
+    """Conservative count, or None when the full markup must be inspected."""
+    module = _MESH_WINDOW.module()
+    if module is None:
+        return None
+    return module.mesh_window(window)
+
+
+def markup_windows(
+    archive: zipfile.ZipFile, info: zipfile.ZipInfo, *, whole: bool = True
+) -> Iterator[bytes]:
+    """Windows that might contain structural tags or declarations."""
+    for window in windows(archive, info):
+        if mesh_triangles(window) is None:
+            yield window
+        # A partial probe stops at the first *physical* window even when
+        # it was all mesh. A later model must not become the opening model.
+        if not whole:
+            break
 
 
 def windows(

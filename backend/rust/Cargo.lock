@@ -230,6 +230,7 @@ dependencies = [
 name = "printstash-native"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "printstash-3mf",
  "pyo3",
  "sha2",

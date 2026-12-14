@@ -12,7 +12,7 @@ import pytest
 from app.modules.media import canonical_3mf, native_packages, project_conversion
 from app.modules.media.mesh_contracts import ThumbnailFailureReason
 from app.modules.media.mesh_isolation import MeshWorkerError
-from app.modules.media.native_packages import NativeEntry
+from app.modules.media.native_entry import NativeEntry
 
 ENTRIES = [canonical_3mf.WRITER, project_conversion.CONVERTER]
 

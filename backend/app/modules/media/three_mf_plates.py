@@ -322,7 +322,7 @@ def _build_placements(
     unit: float | None = None
     placements: dict[int, list[tuple[float, float]]] = {}
     count = 0
-    for window in package.windows(archive, entries[root]):
+    for window in package.markup_windows(archive, entries[root]):
         if package.declares_dtd(window):
             raise PlateLayoutError(PlateLayoutFailure.MALFORMED)
         if unit is None and (model := _MODEL.search(window)):

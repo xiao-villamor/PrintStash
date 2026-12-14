@@ -138,8 +138,7 @@ def _scan_part(
     dtd = has_build = False
     current: _Object | None = None
 
-    def count(window: bytes, start: int = 0, end: int | None = None) -> None:
-        stray = window.count(b"triangle", start, len(window) if end is None else end)
+    def add_faces(stray: int) -> None:
         if stray:
             if current is None:
                 raise _Unresolvable("triangles outside an object")
@@ -147,15 +146,18 @@ def _scan_part(
 
     def scan(window: bytes) -> None:
         nonlocal current, model, dtd, has_build
+        if (faces := package.mesh_triangles(window)) is not None:
+            add_faces(faces)
+            return
         dtd = dtd or package.declares_dtd(window)
         # Mesh windows hold only vertex and triangle tags. A window without any
         # structural word has no structural match, so counting is all it needs.
         if model is not None and not any(word in window for word in _STRUCTURAL_WORDS):
-            count(window)
+            add_faces(window.count(b"triangle"))
             return
         position = 0
         for match in _STRUCTURE.finditer(window):
-            count(window, position, match.start())
+            add_faces(window.count(b"triangle", position, match.start()))
             position = match.end()
             prefix, tag, raw = match.group(1), match.group(2), match.group(3)
             attrs = package.attributes(raw)
@@ -188,7 +190,7 @@ def _scan_part(
                     raise _Unresolvable("component outside an object")
                 else:
                     current.children.append(reference)
-        count(window, position)
+        add_faces(window.count(b"triangle", position))
 
     for window in package.windows(
         archive, info, checkpoint=budget.check, chunk_bytes=_SCAN_CHUNK_BYTES
