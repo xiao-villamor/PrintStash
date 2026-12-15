@@ -469,7 +469,7 @@ function RevisionsPanel({
                       <div className="h-1.5 flex-1 rounded-full bg-muted">
                         {rate !== null && (
                           <div
-                            className="h-1.5 rounded-full bg-chart-blue"
+                            className="h-1.5 rounded-full bg-chart-1"
                             style={{ width: `${rate * 100}%` }}
                           />
                         )}

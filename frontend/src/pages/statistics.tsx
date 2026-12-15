@@ -611,7 +611,7 @@ function OutcomePanels({ stats, visible }: { stats: PrintStatisticsRead; visible
                   </dd>
                   <dd aria-hidden="true" className="col-span-2 h-1.5 overflow-hidden bg-muted">
                     <span
-                      className="block h-full origin-left bg-chart-cyan rtl:origin-right"
+                      className="block h-full origin-left bg-chart-2 rtl:origin-right"
                       style={{ transform: `scaleX(${completed > 0 ? count / completed : 0})` }}
                     />
                   </dd>

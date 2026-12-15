@@ -15,6 +15,7 @@ import {
   filamanSpoolReference,
   spoolDisplayColor,
   spoolIdentityLabel,
+  DEFAULT_FILAMENT_HEX,
 } from "@/features/printers/spool-display";
 import { chooseSpool, currentSpool, type SpoolChoice } from "@/features/printers/spool-plan";
 import { useAuth } from "@/lib/auth-context";
@@ -730,7 +731,7 @@ function MaterialEditor({
                     <input
                       type="color"
                       aria-label={uiText("Color")}
-                      value={draft.color_hex ?? "#808080"}
+                      value={draft.color_hex ?? DEFAULT_FILAMENT_HEX}
                       disabled={disabled || editing.state !== "loaded"}
                       onChange={(event) =>
                         changeMaterial("color_hex", event.target.value.toUpperCase())

@@ -35,6 +35,7 @@ import { bedCentre, type ToolpathData } from "@/lib/gcode";
 import { TOOLPATH_FEATURE_COLOURS, type ToolpathFeature } from "@/lib/gcode-features";
 import { createToolpathLines } from "@/lib/toolpath-lines";
 import { parseGcodeInWorker, ToolpathParseError } from "@/lib/gcode-worker-client";
+import { useSceneColors } from "@/lib/theme-tokens";
 
 import type { ViewerControls, ViewerCameraPreset } from "@/components/stl-viewer";
 
@@ -89,6 +90,7 @@ function GcodeScene({
   const interactionStart = useRef<THREE.Quaternion | null>(null);
   const presetRef = useRef<ViewerCameraPreset>("isometric");
 
+  const sceneColors = useSceneColors();
   const extrusions = useMemo(() => createToolpathLines(data), [data]);
 
   const travelGeo = useMemo(() => {
@@ -98,8 +100,9 @@ function GcodeScene({
   }, [data]);
 
   const travelMat = useMemo(
-    () => new THREE.LineBasicMaterial({ color: "#94a3b8", transparent: true, opacity: 0.2 }),
-    [],
+    () =>
+      new THREE.LineBasicMaterial({ color: sceneColors.travel, transparent: true, opacity: 0.2 }),
+    [sceneColors.travel],
   );
 
   // Stable LineSegments objects — must be memoized so <primitive> identity is stable across renders
@@ -246,18 +249,23 @@ function GcodeScene({
         >
           <mesh geometry={bedGeo}>
             <meshStandardMaterial
-              color="#1e3a5f"
+              color={sceneColors.bed}
               transparent
               opacity={0.15}
               side={THREE.DoubleSide}
             />
           </mesh>
           <lineSegments geometry={bedEdgesGeo}>
-            <lineBasicMaterial color="#3b82f6" transparent opacity={0.8} />
+            <lineBasicMaterial color={sceneColors.bed} transparent opacity={0.8} />
           </lineSegments>
           {showGrid && (
             <gridHelper
-              args={[Math.max(printerBedMm.x, printerBedMm.y), 10, "#1e40af", "#1e3a5f"]}
+              args={[
+                Math.max(printerBedMm.x, printerBedMm.y),
+                10,
+                sceneColors.gridMajor,
+                sceneColors.grid,
+              ]}
               rotation={[Math.PI / 2, 0, 0]}
             />
           )}
@@ -267,7 +275,7 @@ function GcodeScene({
       {/* Default floor grid (when not in bed-fit mode) */}
       {showGrid && (!showBed || !printerBedMm) && (
         <gridHelper
-          args={[gridHalfSize * 2, 20, "#475569", "#334155"]}
+          args={[gridHalfSize * 2, 20, sceneColors.gridMajor, sceneColors.grid]}
           position={[0, floorY - 0.5, 0]}
         />
       )}

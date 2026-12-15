@@ -52,7 +52,7 @@ export const Switch = forwardRef<
         <span
           aria-hidden
           className={cn(
-            "ml-0.5 inline-block size-4.5 rounded-full bg-white shadow-sm transition-transform duration-press",
+            "ml-0.5 inline-block size-4.5 rounded-full bg-background shadow-sm transition-transform duration-press",
             checked ? "translate-x-4" : "translate-x-0",
           )}
         />

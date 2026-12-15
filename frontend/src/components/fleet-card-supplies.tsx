@@ -32,11 +32,11 @@ function slotFill(slot: FleetLoadedSlot, level: FleetSpoolLevel | undefined) {
   };
 }
 
-/** Pick black or white digits for legibility on an arbitrary filament swatch. */
+/** Pick dark or light digits for legibility on an arbitrary filament swatch. */
 function badgeInk(hex: string): string {
   const [r, g, b] = [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16) / 255);
   const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return luminance > 0.55 ? "#000000" : "#FFFFFF";
+  return luminance > 0.55 ? "var(--ink-on-light)" : "var(--ink-on-dark)";
 }
 
 function FeedTile({

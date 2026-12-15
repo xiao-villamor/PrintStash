@@ -320,11 +320,11 @@ function PrintersTable({
           </span>
           {perMark > 1 && <span>{uiText("stats.daysPerMark", { count: perMark })}</span>}
           <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden className="size-2.5 rounded-xs bg-chart-rose" />
+            <span aria-hidden className="size-2.5 rounded-xs bg-chart-5" />
             {uiText("stats.dayKeyFailed")}
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden className="size-2.5 rounded-xs bg-chart-blue-soft" />
+            <span aria-hidden className="size-2.5 rounded-xs bg-chart-1-soft" />
             {uiText("stats.dayKeyClean")}
           </span>
           <span className="inline-flex items-center gap-1.5">

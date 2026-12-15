@@ -18,6 +18,9 @@ const knownColors: ReadonlyMap<string, MessageKey> = new Map([
   ["#FF00FF", "Magenta"],
 ]);
 
+/** The colour picker's starting value when a material has no colour yet. */
+export const DEFAULT_FILAMENT_HEX = "#808080";
+
 /** Use names only for exact, known swatches. Other RGB colors keep their measured hex. */
 export function spoolDisplayColor(
   raw: string | null,

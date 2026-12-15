@@ -26,7 +26,7 @@ export function RankBand({
         aria-hidden
         className={cn(
           "absolute inset-y-0 start-0 -z-10 rounded-md",
-          muted ? "bg-muted" : "bg-chart-blue-band",
+          muted ? "bg-muted" : "bg-chart-1-band",
         )}
         style={{ width: `${barFraction(fraction) * 100}%` }}
       />

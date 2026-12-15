@@ -23,6 +23,7 @@ import { storeLogin } from "@/lib/auth-store";
 import type { getDerivedText } from "@/lib/api/request";
 import { ApiError } from "@/lib/errors";
 import { parseGcode } from "@/lib/gcode";
+import { TEST_HEIGHT_RAMP } from "@/test-support/toolpath";
 
 import { GcodeViewer } from "@/components/gcode-viewer";
 import { I18nProvider } from "@/lib/i18n";
@@ -66,7 +67,7 @@ describe("GcodeViewer", () => {
       <GcodeViewer
         url="/toolpath"
         canvasRenderer={TestCanvas}
-        toolpathParser={async (text) => parseGcode(text)}
+        toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
       />,
     );
     const features = await screen.findByRole("region", { name: "Features" });
@@ -89,7 +90,7 @@ describe("GcodeViewer", () => {
       <GcodeViewer
         url="/toolpath"
         canvasRenderer={TestCanvas}
-        toolpathParser={async (text) => parseGcode(text)}
+        toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
       />,
     );
     await screen.findByRole("slider", { name: "Current layer" });
@@ -103,7 +104,7 @@ describe("GcodeViewer", () => {
       <GcodeViewer
         url="/toolpath"
         canvasRenderer={TestCanvas}
-        toolpathParser={async (text) => parseGcode(text)}
+        toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
       />,
     );
     const entry = await screen.findByRole("spinbutton", { name: "Layer number" });
@@ -126,7 +127,7 @@ describe("GcodeViewer", () => {
       <GcodeViewer
         url="/toolpath"
         canvasRenderer={TestCanvas}
-        toolpathParser={async (text) => parseGcode(text)}
+        toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
       />,
     );
     const entry = await screen.findByRole("spinbutton", { name: "Layer number" });
@@ -146,7 +147,7 @@ describe("GcodeViewer", () => {
       <GcodeViewer
         url="/toolpath"
         canvasRenderer={TestCanvas}
-        toolpathParser={async (text) => parseGcode(text)}
+        toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
       />,
     );
     const entry = await screen.findByRole("spinbutton", { name: "Layer number" });
@@ -165,7 +166,7 @@ describe("GcodeViewer", () => {
       <GcodeViewer
         url="/toolpath"
         canvasRenderer={TestCanvas}
-        toolpathParser={async (text) => parseGcode(text)}
+        toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
       />,
     );
     await user.click(await screen.findByRole("tab", { name: "View" }));
@@ -181,7 +182,7 @@ describe("GcodeViewer", () => {
       <GcodeViewer
         url="/toolpath"
         canvasRenderer={TestCanvas}
-        toolpathParser={async (text) => parseGcode(text)}
+        toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
       />,
     );
     await user.click(await screen.findByRole("tab", { name: "View" }));
@@ -196,7 +197,7 @@ describe("GcodeViewer", () => {
         url="/toolpath"
         printerBedMm={{ x: 256, y: 256 }}
         canvasRenderer={TestCanvas}
-        toolpathParser={async (text) => parseGcode(text)}
+        toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
       />,
     );
     await user.click(await screen.findByRole("tab", { name: "View" }));
@@ -211,7 +212,7 @@ describe("GcodeViewer", () => {
       <GcodeViewer
         url="/toolpath"
         canvasRenderer={TestCanvas}
-        toolpathParser={async (text) => parseGcode(text)}
+        toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
       />,
     );
     await user.click(await screen.findByRole("tab", { name: "View" }));
@@ -228,7 +229,7 @@ describe("GcodeViewer", () => {
         url="/toolpath"
         sharedControls
         canvasRenderer={TestCanvas}
-        toolpathParser={async (text) => parseGcode(text)}
+        toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
       />,
     );
     await user.click(await screen.findByRole("tab", { name: "View" }));
@@ -244,7 +245,7 @@ describe("GcodeViewer", () => {
       <GcodeViewer
         url="/toolpath"
         canvasRenderer={TestCanvas}
-        toolpathParser={async (text) => parseGcode(text)}
+        toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
       />,
     );
     await user.click(await screen.findByRole("tab", { name: "View" }));
@@ -278,7 +279,7 @@ describe("GcodeViewer", () => {
         toolpathFetcher={fetcher}
         privateEventsEnabled={false}
         canvasRenderer={TestCanvas}
-        toolpathParser={async (text) => parseGcode(text)}
+        toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
       />,
     );
     expect(await screen.findByRole("slider", { name: "Current layer" })).toBeInTheDocument();
@@ -290,7 +291,7 @@ describe("GcodeViewer", () => {
     const first = vi.fn<typeof getDerivedText>().mockResolvedValue({ ready: true, text: TOOLPATH });
     const pending = Promise.withResolvers<Awaited<ReturnType<typeof getDerivedText>>>();
     const second = vi.fn<typeof getDerivedText>().mockReturnValue(pending.promise);
-    const parser = async (text: string) => parseGcode(text);
+    const parser = async (text: string) => parseGcode(text, TEST_HEIGHT_RAMP);
     const { rerender, unmount } = render(
       <GcodeViewer
         url="/public/toolpath"
@@ -326,7 +327,7 @@ describe("GcodeViewer", () => {
           url="/api/v1/files/7/toolpath-preview"
           printerBedMm={{ x: 220, y: 220 }}
           canvasRenderer={TestCanvas}
-          toolpathParser={async (text) => parseGcode(text)}
+          toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
         />
       </I18nProvider>,
     );
@@ -360,7 +361,7 @@ describe("GcodeViewer", () => {
         <GcodeViewer
           url="/api/v1/files/7/toolpath-preview"
           canvasRenderer={TestCanvas}
-          toolpathParser={async (text) => parseGcode(text)}
+          toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
         />
       </I18nProvider>,
     );
@@ -395,7 +396,7 @@ describe("GcodeViewer", () => {
         <GcodeViewer
           url="/api/v1/files/7/toolpath-preview"
           canvasRenderer={TestCanvas}
-          toolpathParser={async (text) => parseGcode(text)}
+          toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
         />
       </I18nProvider>,
     );
@@ -444,7 +445,7 @@ describe("GcodeViewer", () => {
           url="/api/v1/files/7/toolpath-preview"
           printerBedMm={{ x: 220, y: 220 }}
           canvasRenderer={TestCanvas}
-          toolpathParser={async (text) => parseGcode(text)}
+          toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
         />
       </I18nProvider>,
     );
@@ -470,7 +471,7 @@ describe("GcodeViewer", () => {
         <GcodeViewer
           url="/api/v1/files/7/toolpath"
           canvasRenderer={TestCanvas}
-          toolpathParser={async (text) => parseGcode(text)}
+          toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
         />
       </I18nProvider>,
     );
@@ -531,7 +532,7 @@ describe("GcodeViewer", () => {
           <GcodeViewer
             url="/api/v1/files/7/toolpath"
             canvasRenderer={TestCanvas}
-            toolpathParser={async (text) => parseGcode(text)}
+            toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
           />
         </I18nProvider>,
       );
@@ -568,7 +569,7 @@ describe("disabled toolpaths", () => {
           url="/toolpath"
           canvasRenderer={TestCanvas}
           toolpathFetcher={fetcher}
-          toolpathParser={async (text) => parseGcode(text)}
+          toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
         />
       </I18nProvider>,
     );

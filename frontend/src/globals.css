@@ -14,74 +14,124 @@
     --font-sans: "Inter Variable", "Noto Sans JP Variable", ui-sans-serif, system-ui, sans-serif;
   }
 
+  /* Tierra, the one palette. Only the roles below read these primitives;
+     components use the roles (bg-card, text-muted-foreground, var(--chart-1))
+     and never a primitive or a colour literal. Light and dark pick different
+     steps from the same ramps. Every data hue clears 3:1 on its card and
+     stays apart from its neighbours under colour blindness. */
+  :root {
+    --tierra-neutral-0: #ffffff;
+    --tierra-neutral-50: #fafafa;
+    --tierra-neutral-100: #f5f5f5;
+    --tierra-neutral-200: #e5e5e5;
+    --tierra-neutral-300: #d4d4d4;
+    --tierra-neutral-400: #a1a1a1;
+    --tierra-neutral-450: #8f8f8f;
+    --tierra-neutral-500: #737373;
+    --tierra-neutral-550: #666666;
+    --tierra-neutral-600: #525252;
+    --tierra-neutral-700: #404040;
+    --tierra-neutral-750: #333333;
+    --tierra-neutral-800: #262626;
+    --tierra-neutral-900: #171717;
+    --tierra-neutral-950: #0a0a0a;
+    --tierra-neutral-1000: #000000;
+
+    --tierra-blue-200: #add0e8;
+    --tierra-blue-500: #4682b8;
+    --tierra-blue-600: #2d7eac;
+    --tierra-blue-800: #114d6d;
+    --tierra-ochre-300: #deb77a;
+    --tierra-ochre-500: #b78a42;
+    --tierra-ochre-600: #a4742d;
+    --tierra-ochre-700: #896027;
+    --tierra-plum-500: #ac658f;
+    --tierra-plum-600: #915281;
+    --tierra-green-300: #83c1a0;
+    --tierra-green-500: #49ad8e;
+    --tierra-green-600: #4e9563;
+    --tierra-green-700: #3d704c;
+    --tierra-terracotta-500: #ba6f51;
+    --tierra-terracotta-600: #9d523d;
+    --tierra-red-700: #a03f3d;
+    --tierra-red-800: #8c3433;
+  }
+
   :root,
   [data-preview-theme="light"] {
     /* Font families (previously injected by next/font; now from @fontsource). */
     --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
     --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
-    --background: #f6f7f9;
-    --foreground: #101828;
-    --brand: #141923;
-    --brand-fold: #4f535b;
-    --card: #ffffff;
-    --card-foreground: #101828;
-    --popover: #ffffff;
-    --popover-foreground: #101828;
-    --popover-hover: #f1f3f6;
-    --sidebar-bg: #fbfbfc;
-    --rail-bg: #eef0f3;
-    --primary: #4d6f9b;
-    --primary-foreground: #ffffff;
-    --secondary: #344054;
-    --secondary-foreground: #ffffff;
-    --muted: #f1f3f6;
-    --muted-foreground: #4b586b;
-    --accent: #c8d2e1;
-    --accent-foreground: #101828;
-    --destructive: #b42318;
-    --destructive-foreground: #ffffff;
-    --destructive-action: #a11c27;
-    --destructive-action-foreground: #ffffff;
-    --destructive-action-hover: #861726;
-    --border: #e4e7ec;
-    --border-strong: #cdd3db;
-    --overlay-scrim: rgb(16 24 40 / 0.28);
-    --plate: #f8fafc;
-    /* Neutral backing for transparent slicer images, independent of theme. */
-    --preview-image-matte: #eef0f3;
-    --dialog-shadow: rgb(16 24 40 / 0.12);
-    --input: #8190a3;
-    --field-surface: var(--card);
-    --ring: #4d6f9b;
     --radius: 6px;
     --radius-popover: 8px;
     color-scheme: light;
 
-    /* Interaction shades of primary (hover = one step darker; soft = 40% for
-       selection rings and tinted borders). */
-    --primary-hover: #41638e;
-    --primary-soft: rgb(77 111 155 / 0.4);
+    /* Surfaces and text */
+    --background: var(--tierra-neutral-0);
+    --foreground: var(--tierra-neutral-900);
+    --brand: var(--tierra-neutral-900);
+    --brand-fold: var(--tierra-neutral-600);
+    --card: var(--tierra-neutral-0);
+    --popover: var(--tierra-neutral-0);
+    --popover-hover: var(--tierra-neutral-100);
+    --sidebar-bg: var(--tierra-neutral-50);
+    --rail-bg: var(--tierra-neutral-50);
+    --muted: var(--tierra-neutral-100);
+    --muted-foreground: var(--tierra-neutral-550);
+    --accent: var(--tierra-neutral-200);
+    --border: var(--tierra-neutral-200);
+    --border-strong: var(--tierra-neutral-300);
+    --input: var(--tierra-neutral-450);
+    --plate: var(--tierra-neutral-50);
+    /* Neutral backing for transparent slicer images, independent of theme. */
+    --preview-image-matte: var(--tierra-neutral-100);
+    /* Printed pages are white in either theme. */
+    --paper: var(--tierra-neutral-0);
+    /* Text over a colour the user chose (a filament swatch): the darkest and
+       lightest inks, the same in both themes. */
+    --ink-on-light: var(--tierra-neutral-950);
+    --ink-on-dark: var(--tierra-neutral-0);
+    --overlay-scrim: color-mix(in srgb, var(--tierra-neutral-950) 28%, transparent);
+    --dialog-shadow: color-mix(in srgb, var(--tierra-neutral-950) 12%, transparent);
+    --menu-shadow: color-mix(in srgb, var(--tierra-neutral-1000) 10%, transparent);
+
+    /* Actions: ink-black primary; focus and selection keep the data blue. */
+    --primary: var(--tierra-neutral-900);
+    --primary-hover: var(--tierra-neutral-700);
+    --primary-foreground: var(--tierra-neutral-0);
+    --secondary: var(--tierra-neutral-800);
+    --secondary-foreground: var(--tierra-neutral-0);
+    --ring: var(--tierra-blue-600);
 
     /* Status */
-    --success: #067647;
-    --success-foreground: #ffffff;
-    --warning: #b54708;
-    --status-test-dot: #f79009;
-    --warning-foreground: #ffffff;
+    --destructive: var(--tierra-terracotta-600);
+    --destructive-foreground: var(--tierra-neutral-0);
+    --destructive-action: var(--tierra-red-700);
+    --destructive-action-foreground: var(--tierra-neutral-0);
+    --destructive-action-hover: var(--tierra-red-800);
+    --success: var(--tierra-green-700);
+    --success-foreground: var(--tierra-neutral-0);
+    --warning: var(--tierra-ochre-700);
+    --warning-foreground: var(--tierra-neutral-0);
 
-    /* Data visualisation palette. Stable semantic order across themes, each
-       theme stepped for its own surface: every slot sits in the same lightness
-       band and clears 3:1 on the card, and neighbours stay apart under colour
-       blindness. */
-    --chart-1: #3177dc;
-    --chart-2: #00897a;
-    --chart-3: #7453cc;
-    --chart-4: #b46d10;
-    --chart-5: #c24973;
-    /* A quiet neutral series, such as cancelled prints: lighter than any hue,
-       still 3:1 on the card. */
-    --chart-neutral: #8592a3;
-    --chart-grid: #cdd3db;
+    /* Data visualisation. Stable semantic order across themes; failure is the
+       destructive terracotta, so a failed print reads alike everywhere. */
+    --chart-1: var(--tierra-blue-600);
+    --chart-2: var(--tierra-ochre-600);
+    --chart-3: var(--tierra-plum-600);
+    --chart-4: var(--tierra-green-600);
+    /* A quiet neutral series, such as cancelled prints, still 3:1 on the card. */
+    --chart-neutral: var(--tierra-neutral-500);
+    --chart-grid: var(--tierra-neutral-200);
+
+    /* 3D scenes (model viewer, toolpath preview). Lights stay white so a
+       model's own colour renders true in both themes. */
+    --scene-grid: var(--tierra-neutral-400);
+    --scene-grid-major: var(--tierra-neutral-500);
+    --scene-height-low: var(--tierra-blue-800);
+    --scene-height-high: var(--tierra-blue-200);
+    --scene-light-sky: var(--tierra-neutral-0);
+    --scene-light-ground: var(--tierra-neutral-500);
 
     /* Shared feedback timing and a critically damped content-settle profile. */
     --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -96,165 +146,128 @@
     --scale-detail-enter: var(--scale-content-enter);
     --workbench-sidebar-width: 320px;
 
-    --surface: #ffffff;
-    --surface-container: #f1f3f6;
-    --surface-container-low: #f6f7f9;
-    --surface-container-lowest: #ffffff;
-    --surface-container-high: #e4e7ec;
-    --surface-container-highest: #cdd3db;
-    --surface-dim: #cdd3db;
-    --surface-bright: #ffffff;
-    --on-surface: #101828;
-    --on-surface-variant: #5d6b7e;
-    --outline: #8190a3;
-    --outline-variant: #e4e7ec;
-    --surface-tint: #4d6f9b;
-    --primary-container: #4d6f9b;
-    --on-primary-container: #ffffff;
-    --secondary-container: #eef0f3;
-    --on-secondary-container: #101828;
-    --tertiary: #c2410c;
-    --tertiary-container: #ffedd5;
-    --on-tertiary-container: #7c2d12;
-    --error: #dc2626;
-    --error-container: #fef2f2;
-    --on-error-container: #991b1b;
-    --inverse-surface: #101828;
-    --inverse-on-surface: #f6f7f9;
-    --inverse-primary: #7896bc;
-    --primary-fixed: #dbeafe;
-    --primary-fixed-dim: #93c5fd;
-    --secondary-fixed: #eff6ff;
-    --secondary-fixed-dim: #bfdbfe;
-    --tertiary-fixed: #ffedd5;
-    --tertiary-fixed-dim: #fb923c;
+    /* Surface ladder, older Material names kept for their callers. Each is a
+       step of the same neutral ramp, never a colour of its own. */
+    --surface: var(--tierra-neutral-0);
+    --surface-container-lowest: var(--tierra-neutral-0);
+    --surface-container-low: var(--tierra-neutral-50);
+    --surface-container: var(--tierra-neutral-100);
+    --surface-container-high: var(--tierra-neutral-200);
+    --surface-container-highest: var(--tierra-neutral-300);
+    --surface-bright: var(--tierra-neutral-0);
+    --on-surface-variant: var(--tierra-neutral-600);
+    --inverse-surface: var(--tierra-neutral-900);
+    --inverse-on-surface: var(--tierra-neutral-50);
   }
 
   .dark,
   [data-preview-theme="dark"] {
     color-scheme: dark;
 
-    /* Surfaces — distinct contrast steps */
-    --background: #0c0f14;
-    --sidebar-bg: #0f1318;
-    --rail-bg: #090c10;
-    --foreground: #edf1f7;
-    --brand: #f1f4fa;
-    --brand-fold: #b7bbc1;
-    --card: #13171e;
-    --card-foreground: #edf1f7;
-    --popover: #13171e;
-    --popover-foreground: #edf1f7;
-    --popover-hover: #1a2029;
+    /* Surfaces and text */
+    --background: var(--tierra-neutral-950);
+    --foreground: var(--tierra-neutral-50);
+    --brand: var(--tierra-neutral-50);
+    --brand-fold: var(--tierra-neutral-400);
+    --card: var(--tierra-neutral-900);
+    --popover: var(--tierra-neutral-900);
+    --popover-hover: var(--tierra-neutral-800);
+    --sidebar-bg: var(--tierra-neutral-950);
+    --rail-bg: var(--tierra-neutral-950);
+    --muted: var(--tierra-neutral-800);
+    --muted-foreground: var(--tierra-neutral-400);
+    /* Selection: one step above hover (muted), secondary text still 4.5:1. */
+    --accent: var(--tierra-neutral-750);
+    --border: var(--tierra-neutral-800);
+    --border-strong: var(--tierra-neutral-700);
+    --input: var(--tierra-neutral-500);
+    --plate: var(--tierra-neutral-800);
+    --overlay-scrim: color-mix(in srgb, var(--tierra-neutral-1000) 50%, transparent);
+    --dialog-shadow: color-mix(in srgb, var(--tierra-neutral-1000) 50%, transparent);
 
-    /* Interactive — action semantics stay blue in both themes. */
-    --primary: #4d6f9b;
-    --primary-foreground: #ffffff;
-    --secondary: #c3cbd7;
-    --secondary-foreground: #0c0f14;
-
-    /* Muted */
-    --muted: #1a2029;
-    --muted-foreground: #a3adbc;
-
-    /* Selected controls use a quiet neutral fill. */
-    --accent: rgb(255 255 255 / 0.18);
-    --accent-foreground: #edf1f7;
+    /* Actions */
+    --primary: var(--tierra-neutral-50);
+    --primary-hover: var(--tierra-neutral-200);
+    --primary-foreground: var(--tierra-neutral-900);
+    --secondary: var(--tierra-neutral-200);
+    --secondary-foreground: var(--tierra-neutral-900);
+    --ring: var(--tierra-blue-500);
 
     /* Status */
-    --destructive: #e08585;
-    --destructive-foreground: #2b1214;
-    --destructive-action: #8a3a40;
-    --destructive-action-hover: #903d43;
+    --destructive: var(--tierra-terracotta-500);
+    --destructive-foreground: var(--tierra-neutral-950);
+    --success: var(--tierra-green-300);
+    --success-foreground: var(--tierra-neutral-950);
+    --warning: var(--tierra-ochre-300);
+    --warning-foreground: var(--tierra-neutral-950);
 
-    /* Borders & inputs */
-    --border: #232a35;
-    --border-strong: #36404e;
-    --overlay-scrim: rgb(0 0 0 / 0.45);
-    --plate: #252c37;
-    --dialog-shadow: rgb(0 0 0 / 0.5);
-    --input: #697b92;
-    --field-surface: var(--surface-container-high);
-    --ring: #7896bc;
+    /* Data visualisation */
+    --chart-1: var(--tierra-blue-500);
+    --chart-2: var(--tierra-ochre-500);
+    --chart-3: var(--tierra-plum-500);
+    --chart-4: var(--tierra-green-500);
+    --chart-grid: var(--tierra-neutral-700);
+    --scene-grid: var(--tierra-neutral-700);
+    --scene-grid-major: var(--tierra-neutral-600);
 
-    --primary-hover: #5276a5;
-    --primary-soft: rgb(120 150 188 / 0.4);
-
-    --success: #86efac;
-    --success-foreground: #052e16;
-    --warning: #fcd34d;
-    --warning-foreground: #451a03;
-    --chart-1: #4a91f8;
-    --chart-2: #14b2b0;
-    --chart-3: #9074e9;
-    --chart-4: #d28a21;
-    --chart-5: #dd628e;
-    --chart-neutral: #6b7686;
-    --chart-grid: #36404e;
-
-    /* Surface scale — clear luminosity steps */
-    --surface: #0c0f14;
-    --surface-container: #13171e;
-    --surface-container-low: #0c0f14;
-    --surface-container-lowest: #090c10;
-    --surface-container-high: #1a2029;
-    --surface-container-highest: #232a35;
-    --surface-dim: #090c10;
-    --surface-bright: #36404e;
-    --on-surface: #edf1f7;
-    --on-surface-variant: #8c97a8;
-    --outline: #697b92;
-    --outline-variant: #232a35;
-    --surface-tint: #7896bc;
-
-    /* Containers */
-    --primary-container: #4d6f9b;
-    --on-primary-container: #ffffff;
-    --secondary-container: #1a2029;
-    --on-secondary-container: #edf1f7;
-    --tertiary: #fb923c;
-    --tertiary-container: #332316;
-    --on-tertiary-container: #fed7aa;
-    --error: #e08585;
-    --error-container: #2b1618;
-    --on-error-container: #f6dcdc;
-
-    /* Inverse */
-    --inverse-surface: #edf1f7;
-    --inverse-on-surface: #0c0f14;
-    --inverse-primary: #4d6f9b;
-
-    /* Fixed */
-    --primary-fixed: #dbeafe;
-    --primary-fixed-dim: #93c5fd;
-    --secondary-fixed: #eff6ff;
-    --secondary-fixed-dim: #bfdbfe;
-    --tertiary-fixed: #ffedd5;
-    --tertiary-fixed-dim: #fb923c;
+    /* Surface ladder */
+    --surface: var(--tierra-neutral-950);
+    --surface-container-lowest: var(--tierra-neutral-1000);
+    --surface-container-low: var(--tierra-neutral-950);
+    --surface-container: var(--tierra-neutral-900);
+    --surface-container-high: var(--tierra-neutral-800);
+    --surface-container-highest: var(--tierra-neutral-700);
+    --surface-bright: var(--tierra-neutral-700);
+    --on-surface-variant: var(--tierra-neutral-400);
+    --inverse-surface: var(--tierra-neutral-50);
+    --inverse-on-surface: var(--tierra-neutral-950);
+  }
+  /* Roles that name another role. Declared on every theme root so a nested
+     theme preview resolves them against its own theme, not the page's. */
+  :root,
+  [data-preview-theme] {
+    --card-foreground: var(--foreground);
+    --popover-foreground: var(--foreground);
+    --accent-foreground: var(--foreground);
+    --field-surface: var(--card);
+    --primary-soft: color-mix(in srgb, var(--ring) 40%, transparent);
+    --chart-5: var(--destructive);
+    --scene-overlay: var(--chart-1);
+    --scene-bed: var(--chart-1);
+    --scene-travel: var(--chart-neutral);
+    --on-surface: var(--foreground);
+    --outline: var(--input);
+    --outline-variant: var(--border);
+    --primary-container: var(--primary);
+    --on-primary-container: var(--primary-foreground);
+    --secondary-container: var(--muted);
+    --on-secondary-container: var(--foreground);
+    --error: var(--destructive);
+    --error-container: color-mix(in srgb, var(--destructive) 8%, var(--card));
   }
 }
 
 @layer utilities {
-  .bg-chart-blue {
+  .bg-chart-1 {
     background-color: var(--chart-1);
   }
-  .bg-chart-cyan {
+  .bg-chart-2 {
     background-color: var(--chart-2);
   }
-  .bg-chart-violet {
+  .bg-chart-3 {
     background-color: var(--chart-3);
   }
-  .bg-chart-amber {
+  .bg-chart-4 {
     background-color: var(--chart-4);
   }
-  .bg-chart-rose {
+  .bg-chart-5 {
     background-color: var(--chart-5);
   }
   .bg-chart-neutral {
     background-color: var(--chart-neutral);
   }
   .bg-state-idle {
-    background-color: color-mix(in srgb, var(--chart-2) 21%, var(--card));
+    background-color: color-mix(in srgb, var(--chart-4) 21%, var(--card));
   }
   .bg-state-offline {
     background-color: color-mix(in srgb, var(--muted-foreground) 10%, var(--card));
@@ -264,34 +277,34 @@
       transparent 1px 9px
     );
   }
-  .bg-chart-blue-soft {
+  .bg-chart-1-soft {
     background-color: color-mix(in srgb, var(--chart-1) 16%, transparent);
   }
   /* A ranked row's band: it deepens towards its end, where the reading is. */
-  .bg-chart-blue-band {
+  .bg-chart-1-band {
     background-image: linear-gradient(
       to right,
       color-mix(in srgb, var(--chart-1) 14%, transparent),
       color-mix(in srgb, var(--chart-1) 46%, transparent)
     );
   }
-  .bg-chart-blue-band:dir(rtl) {
+  .bg-chart-1-band:dir(rtl) {
     background-image: linear-gradient(
       to left,
       color-mix(in srgb, var(--chart-1) 14%, transparent),
       color-mix(in srgb, var(--chart-1) 46%, transparent)
     );
   }
-  .bg-chart-cyan-soft {
+  .bg-chart-2-soft {
     background-color: color-mix(in srgb, var(--chart-2) 14%, transparent);
   }
-  .bg-chart-violet-soft {
+  .bg-chart-3-soft {
     background-color: color-mix(in srgb, var(--chart-3) 14%, transparent);
   }
-  .text-chart-cyan {
+  .text-chart-2 {
     color: var(--chart-2);
   }
-  .text-chart-violet {
+  .text-chart-3 {
     color: var(--chart-3);
   }
 }
@@ -378,8 +391,8 @@
       background: var(--popover);
       color: var(--popover-foreground);
       box-shadow:
-        0 10px 15px -3px rgb(0 0 0 / 0.1),
-        0 4px 6px -4px rgb(0 0 0 / 0.1);
+        0 10px 15px -3px var(--menu-shadow),
+        0 4px 6px -4px var(--menu-shadow);
     }
 
     select:not([multiple]):not([size]) option {
@@ -474,7 +487,7 @@
 
 /* Upload field pickers use the native menu's surface and depth. */
 :where(.upload-dialog, .upload-field-panel) {
-  --upload-picker-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --upload-picker-shadow: 0 10px 15px -3px var(--menu-shadow), 0 4px 6px -4px var(--menu-shadow);
 }
 
 @supports (appearance: base-select) {
@@ -823,15 +836,6 @@
     inline-size: 100%;
     block-size: auto;
     max-inline-size: 54rem;
-  }
-}
-
-/* The action blue is too dark to read as text on dark surfaces (3.2:1); links
-   and primary-coloured labels use the lighter ring blue there. Fills keep the
-   action blue. */
-@layer utilities {
-  .dark .text-primary {
-    color: #7896bc;
   }
 }
 

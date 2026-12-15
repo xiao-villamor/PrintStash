@@ -10,7 +10,7 @@ export function PrinterProgress({ value, labelledBy }: { value: number; labelled
       className="h-1.5 overflow-hidden bg-muted"
     >
       <div
-        className="h-full origin-left bg-chart-blue transition-transform duration-fast ease-out motion-reduce:transition-none"
+        className="h-full origin-left bg-chart-1 transition-transform duration-fast ease-out motion-reduce:transition-none"
         style={{ transform: `scaleX(${percent / 100})` }}
       />
     </div>

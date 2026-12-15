@@ -16,9 +16,7 @@ export function FleetDeviation({ delta, span }: { delta: number | null; span: nu
         <span
           className={cn(
             "absolute inset-y-0",
-            delta > 0
-              ? "start-1/2 rounded-e-full bg-chart-blue"
-              : "end-1/2 rounded-s-full bg-chart-rose",
+            delta > 0 ? "start-1/2 rounded-e-full bg-chart-1" : "end-1/2 rounded-s-full bg-chart-5",
           )}
           style={{ width: `${Math.max(fraction * 50, 1)}%` }}
         />
@@ -39,8 +37,8 @@ function dayState(values: readonly (number | null)[]): Day {
 
 const DAY_FILL = {
   none: "bg-muted",
-  clean: "bg-chart-blue-soft",
-  failed: "bg-chart-rose",
+  clean: "bg-chart-1-soft",
+  failed: "bg-chart-5",
 } as const;
 
 /**

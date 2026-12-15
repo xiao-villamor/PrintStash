@@ -17,7 +17,7 @@ export function SpoolFillMeter({ percent, className }: { percent: number; classN
       className={`h-1.5 overflow-hidden rounded-full bg-muted ${className ?? ""}`}
     >
       <div
-        className={`h-full origin-left rounded-full ${isLowSpool(value) ? "bg-warning" : "bg-chart-blue"}`}
+        className={`h-full origin-left rounded-full ${isLowSpool(value) ? "bg-warning" : "bg-chart-1"}`}
         style={{ transform: `scaleX(${value / 100})` }}
       />
     </div>

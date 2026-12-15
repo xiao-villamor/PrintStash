@@ -113,9 +113,6 @@ class FeatureBuffer {
   }
 }
 
-// Unmarked G-code shades by height in one hue, lighter towards the top.
-const heightLow = linearRgb("#35507A");
-const heightHigh = linearRgb("#B5CBEA");
 // camelCase: the dev React refresh transform reads an upper-case `X = y.map(fn)`
 // as a component and injects registration code that breaks this worker module.
 const featureRgb = TOOLPATH_FEATURES.map((feature) => linearRgb(TOOLPATH_FEATURE_COLOURS[feature]));
@@ -135,7 +132,20 @@ function* lines(text: string): Generator<string> {
 
 // ---- G-code Parser ----
 
-export function parseGcode(text: string, segmentLimit = DEFAULT_SEGMENT_LIMIT): ToolpathData {
+/** Two hex colours, low to high: the `--scene-height-*` roles. */
+export type HeightRamp = readonly [low: string, high: string];
+
+/**
+ * Unmarked G-code shades by height in one hue, lighter towards the top. The
+ * caller passes the ramp because the parser runs in a worker, away from CSS.
+ */
+export function parseGcode(
+  text: string,
+  heightRamp: HeightRamp,
+  segmentLimit = DEFAULT_SEGMENT_LIMIT,
+): ToolpathData {
+  const heightLow = linearRgb(heightRamp[0]);
+  const heightHigh = linearRgb(heightRamp[1]);
   let position: Point = [0, 0, 0];
   const offset: Point = [0, 0, 0];
   let ce = 0,

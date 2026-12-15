@@ -61,7 +61,7 @@ describe("RankingList", () => {
       .map((item) => item.querySelector<HTMLElement>("[aria-hidden]"));
     expect(bands.map((band) => band?.style.width)).toEqual(["100%", "25%", "50%"]);
     expect(bands[2]).toHaveClass("bg-muted");
-    expect(bands[0]).toHaveClass("bg-chart-blue-band");
+    expect(bands[0]).toHaveClass("bg-chart-1-band");
   });
 
   it("names rows without linking away in a preview", () => {

@@ -91,7 +91,7 @@ const FAN_STROKE = "var(--chart-4)";
 // time stays clear, so the eye goes to when the printer worked.
 const STATE_SHADE = {
   printing: { fill: "var(--chart-1)", opacity: 0.14 },
-  paused: { fill: "var(--chart-4)", opacity: 0.16 },
+  paused: { fill: "var(--chart-2)", opacity: 0.16 },
 } as const;
 const STATE_PRIORITY = ["printing", "paused", "idle", "offline"] as const;
 // Gaps are a faint wash so a missing hour reads as absence, not as a value.

@@ -21,14 +21,14 @@ export function MeasureBar({
       aria-hidden
       className={cn(
         "block h-2 overflow-hidden rounded-full",
-        muted ? "bg-muted" : "bg-chart-blue-soft",
+        muted ? "bg-muted" : "bg-chart-1-soft",
         className,
       )}
     >
       <span
         className={cn(
           "block h-full origin-left rounded-full rtl:origin-right",
-          muted ? "bg-muted-foreground/50" : "bg-chart-blue",
+          muted ? "bg-muted-foreground/50" : "bg-chart-1",
         )}
         style={{ transform: `scaleX(${barFraction(fraction)})` }}
       />

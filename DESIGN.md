@@ -18,6 +18,19 @@ the feature. Add a reusable token or primitive only when none fits.
 - Use named utilities from `src/globals.css`, `tailwind.config.cjs`,
   `packages/ui/src/motion.css`, `packages/ui/src/cursors.css` and the UI preset.
   Define both themes at the owner. Never copy a palette value into a screen.
+- Tierra is the only palette. `src/globals.css` defines its `--tierra-*`
+  primitives once, and each role picks a step per theme or names another
+  role. Screens use roles only: no hex, `rgb()`, `bg-white`, `bg-black` or
+  primitive. Colours that are data stay with their owner and are listed in
+  the design guard: filament swatches, slicer feature colours and the
+  generated thumbnail looks.
+- `primary` is ink, near-black in light and near-white in dark. `ring` and
+  `chart-1` share the Tierra blue. `chart-5` is the destructive terracotta,
+  so a failure reads alike everywhere. Name chart colours by slot
+  (`bg-chart-1`…`bg-chart-5`), never by hue.
+- A renderer that cannot read CSS takes roles through
+  `src/lib/theme-tokens.ts`: `--scene-*` colours 3D scenes and the toolpath
+  height ramp. A nested theme preview sets `data-preview-theme`.
 - Pair `background`, `card`, `popover`, `muted`, `primary`, `accent` and
   `destructive-action` with their foregrounds. Use `surface-*`, `on-surface*`
   and `outline*` for layers, `field-surface` for text entry and `input` for

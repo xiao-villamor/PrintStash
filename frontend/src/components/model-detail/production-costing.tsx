@@ -172,11 +172,11 @@ type LegacyComponent =
   | "reprints";
 
 const costComponents = [
-  ["material", "Filament", "bg-chart-blue"],
-  ["electricity", "Electricity", "bg-chart-cyan"],
-  ["amortization", "Amortization", "bg-chart-violet"],
-  ["maintenance", "Maintenance", "bg-chart-amber"],
-  ["extra", "Additional hourly costs", "bg-chart-rose"],
+  ["material", "Filament", "bg-chart-1"],
+  ["electricity", "Electricity", "bg-chart-2"],
+  ["amortization", "Amortization", "bg-chart-3"],
+  ["maintenance", "Maintenance", "bg-chart-4"],
+  ["extra", "Additional hourly costs", "bg-chart-5"],
   ["reprints", "Expected reprints", "bg-muted-foreground"],
 ] as const satisfies readonly [LegacyComponent, string, string][];
 
