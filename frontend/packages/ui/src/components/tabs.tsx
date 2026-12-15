@@ -25,9 +25,15 @@ const TAB_FRAME_CLASS =
 const TAB_CLASS =
   "inline-flex h-7.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium text-muted-foreground transition-[color,background-color] duration-press hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const TAB_ACTIVE_CLASS = "bg-accent text-accent-foreground hover:text-accent-foreground";
-const SECTION_LIST_CLASS = "relative -mx-1 flex max-w-full gap-3 overflow-x-auto";
+const SECTION_LIST_CLASS = "relative -mx-2 flex max-w-full gap-1 overflow-x-auto";
+// The section tab is the full rule height so the underline sits on the rule,
+// but its hover fill and keyboard ring wrap only the label, as a compact pill.
 const SECTION_TAB_CLASS =
-  "inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm px-1 text-sm font-medium text-muted-foreground transition-[color] duration-press hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "group inline-flex h-11 shrink-0 items-center whitespace-nowrap text-sm font-medium text-muted-foreground transition-[color] duration-press hover:text-foreground focus-visible:outline-none";
+const SECTION_LABEL_CLASS =
+  "inline-flex items-center gap-1.5 rounded-md px-2 py-1 transition-[background-color] duration-press group-hover:bg-muted group-focus-visible:ring-2 group-focus-visible:ring-ring";
+/** The underline matches the label's text, inside the pill's padding. */
+const SECTION_UNDERLINE_INSET = 8;
 const SECTION_ACTIVE_CLASS = "text-foreground";
 
 export interface TabBarProps<K extends string> {
@@ -60,6 +66,7 @@ export function TabBar<K extends string>({
 }: TabBarProps<K>) {
   const framed = variant === "framed";
   const section = variant === "section";
+  const inset = section ? SECTION_UNDERLINE_INSET : indicatorInset;
   const listRef = useRef<HTMLDivElement>(null);
   const [moreAfter, setMoreAfter] = useState(false);
   const [moreBefore, setMoreBefore] = useState(false);
@@ -158,7 +165,7 @@ export function TabBar<K extends string>({
               isActive && activeTabClassName,
             )}
           >
-            {tab.label}
+            {section ? <span className={SECTION_LABEL_CLASS}>{tab.label}</span> : tab.label}
           </button>
         );
       })}
@@ -167,7 +174,7 @@ export function TabBar<K extends string>({
           aria-hidden
           className="absolute bottom-0 left-0 h-0.5 w-px origin-left bg-foreground"
           style={{
-            transform: `translateX(${indicator.left + indicatorInset}px) scaleX(${Math.max(0, indicator.width - indicatorInset * 2)})`,
+            transform: `translateX(${indicator.left + inset}px) scaleX(${Math.max(0, indicator.width - inset * 2)})`,
           }}
         />
       )}
