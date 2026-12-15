@@ -6,13 +6,13 @@ import type {
   ShipmentRange,
   ShipmentRead,
 } from "@/lib/api/shipments";
-import {
-  creditLineName,
-  lotName,
-  ordinalLabel,
-  postedMoney,
-  shipmentText as text,
-} from "./presentation";
+import { creditLineName, lotName, ordinalLabel, shipmentText as text } from "./presentation";
+import { formatMinorMoney, formatMoney } from "@/lib/currency";
+
+/** Posted minor units at the exponent the receipt was issued with. */
+function postedMoney(minor: string, allocation: ShipmentAllocation) {
+  return formatMinorMoney(minor, allocation.currency, allocation.currency_exponent);
+}
 
 export function Stock({ lot }: { lot: LotAvailability }) {
   return (
@@ -88,8 +88,10 @@ function Allocation({ value }: { value: ShipmentAllocation }) {
               {postedMoney(allocation.minor_units, value)}
               {!/^0(?:\.0+)?$/.test(rounding_adjustment) && (
                 <p className="text-muted-foreground">
-                  {text("technical", { amount: `${amount} ${value.currency}` })} ·{" "}
-                  {text("rounding", { amount: `${rounding_adjustment} ${value.currency}` })}
+                  {text("technical", { amount: formatMoney(amount, value.currency) })} ·{" "}
+                  {text("rounding", {
+                    amount: formatMoney(rounding_adjustment, value.currency),
+                  })}
                 </p>
               )}
               <PostedShares allocation={value} posted={allocation} />

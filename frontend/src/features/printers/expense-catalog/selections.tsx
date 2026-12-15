@@ -1,3 +1,5 @@
+import { formatMoney } from "@/lib/currency";
+import { formatNumber } from "@/lib/format";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { inputClasses } from "@/components/ui/input";
@@ -230,27 +232,23 @@ function UsageInput({
 export function LineValue({ line, currency }: { line: ExpenseLine; currency: string }) {
   switch (line.kind) {
     case "fixed":
-      return (
-        <span>
-          {line.amount} {currency}
-        </span>
-      );
+      return <span>{formatMoney(line.amount, currency)}</span>;
     case "unit":
       return (
         <span>
-          {line.unit_price} {currency} / {line.unit}
+          {formatMoney(line.unit_price, currency, { rate: true })} / {line.unit}
         </span>
       );
     case "duration":
       return (
         <span>
-          {line.hourly_rate} {currency} / {uiText("costs.hourUnit")}
+          {formatMoney(line.hourly_rate, currency, { rate: true })} / {uiText("costs.hourUnit")}
         </span>
       );
     case "percentage":
       return (
         <span>
-          {catalogText("percentageRate")} {line.rate}
+          {formatNumber(Number(line.rate), { style: "percent", maximumFractionDigits: 4 })}
         </span>
       );
   }

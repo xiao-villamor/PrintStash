@@ -16,9 +16,10 @@ import {
   type ExpensePeriod,
 } from "@/lib/api/expense-catalog";
 import { useAuth } from "@/lib/auth-context";
+import { exactMoneyTitle, formatMoney } from "@/lib/currency";
 import { parseApiError, userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
-import { currentLocale, uiText } from "@/lib/locale";
+import { uiText } from "@/lib/locale";
 import { vaultConfigOptions } from "@/lib/queries/settings-config";
 import { getSessionVersion } from "@/lib/session-transport";
 import { CommandFeedback } from "./command-feedback";
@@ -413,14 +414,9 @@ function Periods({
             </div>
             <span
               className="ms-auto font-medium tabular-nums"
-              title={item.total + " " + item.currency}
+              title={exactMoneyTitle(item.total, item.currency)}
             >
-              {new Intl.NumberFormat(currentLocale(), {
-                style: "currency",
-                currency: item.currency,
-                currencyDisplay: "code",
-                maximumFractionDigits: 6,
-              }).format(Number(item.total))}
+              {formatMoney(item.total, item.currency)}
             </span>
             <Button type="button" size="sm" variant="outline" onClick={() => onOpen(item)}>
               {catalogText("details")}
@@ -458,15 +454,15 @@ function PeriodReceipt({ receipt, onClose }: { receipt: ExpensePeriod; onClose: 
                   : catalogText("manualSource")}
               </span>
             </dt>
-            <dd className="tabular-nums">
-              {amount} {receipt.currency}
+            <dd className="tabular-nums" title={exactMoneyTitle(amount, receipt.currency)}>
+              {formatMoney(amount, receipt.currency)}
             </dd>
           </div>
         ))}
         <div className="flex justify-between gap-3 py-2 font-semibold">
           <dt>{uiText("Total")}</dt>
-          <dd className="tabular-nums">
-            {receipt.total} {receipt.currency}
+          <dd className="tabular-nums" title={exactMoneyTitle(receipt.total, receipt.currency)}>
+            {formatMoney(receipt.total, receipt.currency)}
           </dd>
         </div>
       </dl>

@@ -1,4 +1,5 @@
 import { InspectorSection, SoftCard } from "@/components/model-detail/inspector-section";
+import { exactMoneyTitle, formatMoney } from "@/lib/currency";
 import { uiText } from "@/lib/locale";
 import type { BudgetAmounts, VersionedProductionEstimate } from "@/types/production-costing";
 import { catalogText } from "./text";
@@ -36,8 +37,8 @@ export function BudgetBreakdown({
           {summary.map(([label, amount]) => (
             <div key={label} className="flex flex-wrap justify-between gap-x-3 py-1.5">
               <dt>{label}</dt>
-              <dd className="font-medium tabular-nums">
-                {amount} {currency}
+              <dd className="font-medium tabular-nums" title={exactMoneyTitle(amount, currency)}>
+                {formatMoney(amount, currency)}
               </dd>
             </div>
           ))}
@@ -49,8 +50,11 @@ export function BudgetBreakdown({
                 <dt className="wrap-anywhere">
                   {line.label} · {catalogText(scope)}
                 </dt>
-                <dd className="tabular-nums">
-                  {amounts.line_amounts[index]} {currency}
+                <dd
+                  className="tabular-nums"
+                  title={exactMoneyTitle(amounts.line_amounts[index], currency)}
+                >
+                  {formatMoney(amounts.line_amounts[index], currency)}
                 </dd>
               </div>
             ))}

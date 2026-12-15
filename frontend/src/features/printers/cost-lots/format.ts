@@ -49,21 +49,6 @@ export function quantity(value: number | null) {
   return value === null ? lotText("unavailable") : formatNumber(value);
 }
 
-export function money(value: string | null | undefined, currency: string | null) {
-  if (value == null) return lotText("unavailable");
-  if (currency === null) return value;
-  // Intl accepts decimal strings directly, preserving the six server digits.
-  const formatter = new Intl.NumberFormat(currentLocale(), {
-    style: "currency",
-    currency,
-    currencyDisplay: "code",
-    maximumFractionDigits: 6,
-  });
-  // SAFETY: ECMA-402 accepts numeric strings; the TS declaration omits this overload.
-  const formatDecimal = formatter.format as (value: string | number | bigint) => string;
-  return formatDecimal(value);
-}
-
 export function date(value: string | null) {
   const instant = parseApiInstant(value);
   return instant

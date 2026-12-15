@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type {
@@ -8,9 +9,15 @@ import type {
   LotAttemptEvidence,
   LotExpenseRead,
 } from "@/lib/api/cost-lots";
-import { attemptFacts, date, money, quantity } from "./format";
+import { exactMoneyTitle, formatMinorMoney, formatMoney } from "@/lib/currency";
+import { attemptFacts, date, quantity } from "./format";
 import { Facts, MissingList } from "./presentation";
 import { lotText } from "./text";
+
+/** A lot amount at its currency's precision; the stored decimal stays in the title. */
+function money(value: string | null | undefined, currency: string | null) {
+  return <span title={exactMoneyTitle(value, currency)}>{formatMoney(value, currency)}</span>;
+}
 
 function Expenses({
   title,
@@ -45,7 +52,7 @@ function AttemptCost({
   evidence: LotAttemptEvidence | undefined;
 }) {
   const { breakdown, currency } = charge;
-  const electricity: [string, string][] = breakdown.combined_machine
+  const electricity: [string, ReactNode][] = breakdown.combined_machine
     ? []
     : [[lotText("electricity"), money(breakdown.electricity, currency)]];
   return (
@@ -191,14 +198,27 @@ export function LotReview({ review }: { review: CostLotPreview | CostLotReceipt 
                   {lotText("positionShare", {
                     start: span.start,
                     end: span.end,
-                    amount: span.minor_units_per_position,
+                    amount: formatMinorMoney(
+                      span.minor_units_per_position,
+                      currency,
+                      review.currency_exponent,
+                    ),
                   })}
                 </li>
               ))}
             </ul>
             <Facts
               fields={[
-                [lotText("posted"), review.posted_minor_units ?? lotText("unavailable")],
+                [
+                  lotText("posted"),
+                  review.posted_minor_units === null
+                    ? lotText("unavailable")
+                    : formatMinorMoney(
+                        review.posted_minor_units,
+                        currency,
+                        review.currency_exponent,
+                      ),
+                ],
                 [lotText("rounding"), money(review.rounding_adjustment, currency)],
               ]}
             />

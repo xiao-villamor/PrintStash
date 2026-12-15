@@ -1,3 +1,4 @@
+import { formatMoney } from "@/lib/currency";
 import { useId, useState } from "react";
 import {
   Area,
@@ -24,7 +25,7 @@ import {
 } from "@/lib/chart-style";
 import { ENERGY_UNIT } from "@/lib/electricity";
 import { formatNumber } from "@/lib/format";
-import { coverageText, displayMoney, energyText, valueText } from "./presentation";
+import { coverageText, energyText, valueText } from "./presentation";
 import { reportText as t, type ReportMessage } from "./text";
 
 const SERIES = "var(--chart-1)";
@@ -133,7 +134,7 @@ export function Series({ days, currency }: { days: ReportDay[]; currency: string
   }));
   const shown = (exact: string | null) =>
     selected.unit === "currency"
-      ? displayMoney(exact, currency)
+      ? formatMoney(exact, currency)
       : selected.unit === "energy"
         ? energyText(exact)
         : valueText(exact);

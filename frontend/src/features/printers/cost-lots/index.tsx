@@ -9,7 +9,8 @@ import { onAuthChange } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
 import { useUiLocale } from "@/lib/i18n";
 import { getSessionVersion } from "@/lib/session-transport";
-import { date, money, quantity } from "./format";
+import { exactMoneyTitle, formatMoney } from "@/lib/currency";
+import { date, quantity } from "./format";
 import { Loading, ReadFailure } from "./presentation";
 import { clearLotReads, useCostLots, type LotAccess } from "./queries";
 import { lotText } from "./text";
@@ -82,8 +83,11 @@ function LotsList({
                     <span className="text-right tabular-nums">
                       {lotText("acceptedCount", { count: quantity(lot.accepted_units) })}
                     </span>
-                    <span className="text-right tabular-nums">
-                      {money(lot.total, lot.currency)}
+                    <span
+                      className="text-right tabular-nums"
+                      title={exactMoneyTitle(lot.total, lot.currency)}
+                    >
+                      {formatMoney(lot.total, lot.currency)}
                     </span>
                   </>
                 )}

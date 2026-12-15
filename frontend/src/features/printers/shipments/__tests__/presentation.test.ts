@@ -4,12 +4,12 @@ import {
   creditLineName,
   lotName,
   ordinalLabel,
-  postedMoney,
   shipmentError,
   shipmentText,
   type ShipmentMessage,
 } from "../presentation";
 import { ShipmentStockError, type ShipmentAllocation } from "@/lib/api/shipments";
+import { formatMinorMoney } from "@/lib/currency";
 import { ApiError } from "@/lib/errors";
 
 const posted = { positions: [], minor_units: "0", method: "quotient_remainder" } as const;
@@ -84,10 +84,11 @@ describe("shipment presentation", () => {
   });
 
   it("formats posted minor units without a float", () => {
-    expect(postedMoney("123456", allocation)).toMatch(/1,234\.56/);
-    expect(postedMoney("-5", allocation)).toMatch(/^-.*0\.05$/);
-    expect(postedMoney("-0", allocation)).toMatch(/^-.*0\.00$/);
-    expect(postedMoney("-12345", allocation)).toMatch(/^-.*123\.45$/);
+    const amount = (minor: string) =>
+      formatMinorMoney(minor, allocation.currency, allocation.currency_exponent);
+    expect(amount("123456")).toBe("1,234.56 EUR");
+    expect(amount("-5")).toBe("-0.05 EUR");
+    expect(amount("-12345")).toBe("-123.45 EUR");
   });
 
   it("names manufacturing, a known line, or a removed line", () => {

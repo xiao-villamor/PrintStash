@@ -9,17 +9,14 @@ export function energyText(value: string | number | null) {
   return value === null ? "—" : formatEnergy(value);
 }
 
-export function valueText(value: string | number | null, unit?: string) {
+/** A count, or a duration in seconds. Money goes through `formatMoney`. */
+export function valueText(value: string | number | null, unit?: "s") {
   if (value === null) return "—";
   const amount = Number(value);
   if (unit === "s")
     return amount > 0 && amount < 1 ? "< " + formatDuration(1) : formatDuration(Math.round(amount));
-  if (!unit) return formatNumber(amount);
-  // Keep the original decimal in receipts. Summary figures use displayMoney.
-  return `${value} ${unit}`;
+  return formatNumber(amount);
 }
-
-export { formatReportMoney as displayMoney } from "@/lib/currency";
 
 export function coverageText(
   { n, eligible }: CountCoverage,

@@ -27,7 +27,7 @@ import { useAuth } from "@/lib/auth-context";
 import { costDashboardText as t, costMetricClock, costMetricLabel } from "@/lib/dashboard-panels";
 import { costReportFilters } from "@/lib/dashboard-scope";
 import { OUTCOME_STYLE } from "@/lib/chart-style";
-import { formatReportMoney } from "@/lib/currency";
+import { formatMoney } from "@/lib/currency";
 import { ApiError } from "@/lib/errors";
 import { formatEnergy } from "@/lib/electricity";
 import { formatDuration, formatNumber } from "@/lib/format";
@@ -131,7 +131,7 @@ function costReading(
   { cut, totals }: Pick<CostReport, "cut" | "totals">,
 ): CostReading {
   const money = (amount: string | null) =>
-    amount === null ? null : formatReportMoney(amount, cut.currency);
+    amount === null ? null : formatMoney(amount, cut.currency);
   switch (metric) {
     case "attempt_energy": {
       const { energy } = totals.attempts;

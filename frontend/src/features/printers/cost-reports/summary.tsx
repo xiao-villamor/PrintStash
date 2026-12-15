@@ -1,3 +1,4 @@
+import { formatMoney } from "@/lib/currency";
 import { useState, type ReactNode } from "react";
 import { Figure } from "@/components/statistics/figure";
 import { MeasureBar } from "@/components/statistics/measure-bar";
@@ -14,7 +15,7 @@ import type {
 } from "@/lib/api/cost-reports";
 import { formatNumber } from "@/lib/format";
 import { Link } from "@/lib/link";
-import { coverageText, displayMoney, energyText, valueText } from "./presentation";
+import { coverageText, energyText, valueText } from "./presentation";
 import { label, reportText as t, type ReportMessage } from "./text";
 
 const linkClass = "text-sm font-medium underline underline-offset-4 focus-visible:outline-ring";
@@ -52,7 +53,7 @@ export function Categories({
       <Metrics
         entries={Object.entries(values).map(([key, amount]) => [
           label(key),
-          displayMoney(amount, currency),
+          formatMoney(amount, currency),
         ])}
       />
     </div>
@@ -141,12 +142,12 @@ function PrintSummary({ totals, currency }: { totals: ReportTotals; currency: st
       <div className="grid divide-border rounded-lg border bg-card sm:grid-cols-2 xl:grid-flow-col xl:auto-cols-fr xl:grid-cols-none xl:divide-x">
         <Headline
           title={t("attemptCost")}
-          value={attempts.known_cost === null ? null : displayMoney(attempts.known_cost, currency)}
+          value={attempts.known_cost === null ? null : formatMoney(attempts.known_cost, currency)}
           note={coverageText(cost, "priced")}
         />
         <Headline
           title={t("perPrint")}
-          value={complete ? displayMoney(Number(attempts.known_cost) / count, currency) : "—"}
+          value={complete ? formatMoney(Number(attempts.known_cost) / count, currency) : "—"}
           note={complete ? t("allPrints") : t("fullOnly")}
         />
         <Headline
@@ -158,7 +159,7 @@ function PrintSummary({ totals, currency }: { totals: ReportTotals; currency: st
         {material !== undefined && (
           <Headline
             title={t("materialCost")}
-            value={displayMoney(material, currency)}
+            value={formatMoney(material, currency)}
             note={t("closedClock")}
           />
         )}
@@ -214,7 +215,7 @@ function PrintSummary({ totals, currency }: { totals: ReportTotals; currency: st
                           ({formatNumber(n / count, { style: "percent" })})
                         </span>
                       </td>
-                      {hasCosts && <td>{displayMoney(row.known_cost, currency)}</td>}
+                      {hasCosts && <td>{formatMoney(row.known_cost, currency)}</td>}
                       {hasEnergy && <td>{energyText(row.energy.known_kwh)}</td>}
                     </tr>
                   );
@@ -280,7 +281,7 @@ export function Manufacturing({ data, currency }: { data: ManufacturingTotals; c
     <div className="grid gap-3">
       <Metrics
         entries={[
-          [t("technicalCost"), displayMoney(data.technical_cost, currency)],
+          [t("technicalCost"), formatMoney(data.technical_cost, currency)],
           [t("lots"), valueText(data.lot_count)],
           [t("produced"), valueText(data.produced_units)],
           [t("accepted"), valueText(data.accepted_units)],
@@ -288,7 +289,7 @@ export function Manufacturing({ data, currency }: { data: ManufacturingTotals; c
           [
             t("costPerUnit"),
             Number(data.accepted_units) > 0 && data.technical_cost !== null
-              ? displayMoney(Number(data.technical_cost) / Number(data.accepted_units), currency)
+              ? formatMoney(Number(data.technical_cost) / Number(data.accepted_units), currency)
               : "—",
           ],
           [t("energyPerUnit"), energyText(data.kwh_per_accepted_unit)],
@@ -303,11 +304,11 @@ export function Manufacturing({ data, currency }: { data: ManufacturingTotals; c
             entries={[
               [
                 t("lossLots") + " · " + valueText(data.loss_lot_count),
-                displayMoney(data.loss_lot_cost, currency),
+                formatMoney(data.loss_lot_cost, currency),
               ],
               [
                 t("lossAttempts") + " · " + valueText(data.failed_attempt_count),
-                displayMoney(data.failed_attempt_cost, currency),
+                formatMoney(data.failed_attempt_cost, currency),
               ],
             ]}
           />
@@ -327,7 +328,7 @@ export function Delivered({ data, currency }: { data: DeliveredTotals; currency:
     <>
       <Metrics
         entries={[
-          [t("postedCost"), displayMoney(data.posted_cost, currency)],
+          [t("postedCost"), formatMoney(data.posted_cost, currency)],
           [t("shipments"), valueText(data.shipments)],
           [t("deliveredUnits"), valueText(data.units)],
         ]}
@@ -342,8 +343,8 @@ function Ledger({ data, currency }: { data: LedgerTotal; currency: string }) {
     <Metrics
       entries={[
         [t("entries"), valueText(data.entry_count)],
-        [t("technicalCost"), displayMoney(data.technical_amount, currency)],
-        [t("postedCost"), displayMoney(data.posted_amount, currency)],
+        [t("technicalCost"), formatMoney(data.technical_amount, currency)],
+        [t("postedCost"), formatMoney(data.posted_amount, currency)],
         [t("unknownEntries"), valueText(data.unknown_entries)],
       ]}
     />

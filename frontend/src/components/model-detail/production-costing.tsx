@@ -11,6 +11,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { productionCostOptions, useProductionCostCommands } from "@/features/library/model-detail";
 import { parseApiError, userMessage } from "@/lib/errors";
 import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
+import { formatMoney } from "@/lib/currency";
 import { formatDuration, formatGrams, formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import { usePrinters, useSpoolmanStatus, useSpools } from "@/lib/queries";
@@ -202,13 +203,7 @@ function CostBreakdown({
     );
   }
 
-  const money = (value: number) =>
-    formatNumber(value, {
-      style: "currency",
-      currency: estimate.currency,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
+  const money = (value: number) => formatMoney(value, estimate.currency);
   const percent = (value: number) =>
     formatNumber(value, { style: "percent", maximumFractionDigits: 0 });
   const hasMachine = estimate.printer !== null;
