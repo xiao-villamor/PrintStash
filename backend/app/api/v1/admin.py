@@ -34,6 +34,7 @@ from app.modules.library.trash import (
     PurgeConflictError,
     StockPurgeConflictError,
     StorageRiskConfirmationRequired,
+    fence_revision_capture,
     guard_print_history_removal,
     hard_delete_collection,
     hard_delete_document,
@@ -266,6 +267,8 @@ def admin_delete_resource(
                 detail="storage_ownership_unverified",
             ) from exc
     else:
+        if isinstance(row, File):
+            fence_revision_capture(session, row)
         row.deleted_at = utcnow()
         session.add(row)
         if isinstance(row, File):

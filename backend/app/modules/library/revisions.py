@@ -24,6 +24,7 @@ from app.db.projections import content_changed
 from app.db.scopes import live
 from app.modules.identity import rbac
 from app.modules.library.trash import (
+    fence_revision_capture,
     record_source_tombstone,
     review_unavailable_revision,
 )
@@ -101,6 +102,7 @@ class SQLRevisionUnitOfWork:
     def apply(self, deletion: RevisionDeletion) -> None:
         assert self.model is not None
         file = self.files[deletion.file_id]
+        fence_revision_capture(self.session, file)
         now = utcnow()
         file.deleted_at = now
         file.deleted_by = self.actor.id

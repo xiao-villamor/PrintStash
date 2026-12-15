@@ -130,12 +130,30 @@ def _require_managed_source(file_row: File) -> None:
         raise SourceFileLifecycleError("linked_source_protected")
 
 
+def fence_revision_capture(session: Session, file_row: File) -> None:
+    """Lock a G-code Revision before the write that makes it unavailable.
+
+    Capture reads the File with KEY SHARE, which a non-key UPDATE such as a
+    soft delete does not block. On PostgreSQL a KEY SHARE read that then queues
+    behind a later FOR UPDATE on that row still returns the row as it was before
+    the update, so capture would pin the trashed Revision after the review below
+    walked its pending attempts. Taking FOR UPDATE before any write makes
+    capture wait and then read the trashed row. SQLite callers already hold the
+    writer reservation, so the lock is a no-op there.
+    """
+    if file_row.file_type != FileType.GCODE:
+        return
+    assert file_row.id is not None
+    session.exec(select(File.id).where(File.id == file_row.id).with_for_update())
+
+
 def review_unavailable_revision(session: Session, file_row: File) -> None:
     if file_row.file_type != FileType.GCODE:
         return
     assert file_row.id is not None
-    # The caller has reserved the SQLite writer. On PostgreSQL, take the
-    # exclusive File lock to fence capture's KEY SHARE before locking attempts.
+    # The caller has reserved the SQLite writer. On PostgreSQL the caller took
+    # the exclusive File lock (fence_revision_capture) before its write; this
+    # relock reads the Revision's hash and keeps capture out while attempts lock.
     revision_sha256 = session.exec(
         select(File.sha256).where(File.id == file_row.id).with_for_update()
     ).one_or_none()
