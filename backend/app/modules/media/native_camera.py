@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from functools import cache
 from types import ModuleType
 from typing import Any
@@ -10,6 +11,45 @@ from printstash_core.mesh import rasterizer as core
 from printstash_core.mesh.render_geometry import PreparedRender
 
 from . import native_render
+from .native_render import StudioCheck
+
+
+def _check_studio(module: ModuleType) -> StudioCheck:
+    """Run the same host comparisons that independent workers use."""
+    checks = StudioCheck(0)
+    if native_render._verify_default():
+        checks |= StudioCheck.SHADER
+    if _ordered_rotation(module):
+        checks |= StudioCheck.ROTATION
+        if _ordered_vertices(module):
+            checks |= StudioCheck.VERTICES
+    if _matches_pillow(module):
+        checks |= StudioCheck.PILLOW
+    if hasattr(module, "crease_normals") and native_render._ordered_crease_sums(
+        module.MAX_CREASE_DEGREE
+    ):
+        checks |= StudioCheck.CREASE_SUMS
+    return checks
+
+
+def warm_template(
+    isolate: Callable[[Callable[[], int]], int | None],
+) -> None:
+    """Only reuse a complete check made with the template's own imports."""
+
+    def verify(module: ModuleType) -> StudioCheck | None:
+        mask = isolate(lambda: int(_check_studio(module)))
+        if mask is None or mask < 0:
+            return None
+        try:
+            checks = StudioCheck(mask)
+        except ValueError:
+            return None
+        if StudioCheck.VERTICES in checks and StudioCheck.ROTATION not in checks:
+            return None
+        return checks
+
+    native_render.warm(verify)
 
 
 @cache
@@ -17,6 +57,9 @@ def _ordered_rotation(module: ModuleType) -> bool:
     """Check both the corner matrix and batched products on this CPU."""
     import numpy as np
 
+    checks = native_render.template_checks(module)
+    if checks is not None:
+        return StudioCheck.ROTATION in checks
     if not hasattr(module, "rotate_points"):
         return False
     rng = np.random.default_rng(20261214)
@@ -73,6 +116,9 @@ def _ordered_vertices(module: ModuleType) -> bool:
     """Verify the float32 vertex product as well as float64 corner normals."""
     import numpy as np
 
+    checks = native_render.template_checks(module)
+    if checks is not None:
+        return StudioCheck.VERTICES in checks
     if not hasattr(module, "rotate_vertices") or not _ordered_rotation(module):
         return False
     rng = np.random.default_rng(20261214)
@@ -94,6 +140,9 @@ def _matches_pillow(module: ModuleType) -> bool:
     import numpy as np
     from printstash_core.mesh.preview_profile import ThumbnailSupersample
 
+    checks = native_render.template_checks(module)
+    if checks is not None:
+        return StudioCheck.PILLOW in checks
     if not hasattr(module, "finish_studio_2x"):
         return False
     rng = np.random.default_rng(20261215)

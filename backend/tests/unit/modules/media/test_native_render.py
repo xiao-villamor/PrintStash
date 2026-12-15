@@ -40,6 +40,7 @@ def fresh_process_state(monkeypatch):
     monkeypatch.setattr(native_render, "_stats", native_render.NativeStats())
     monkeypatch.setattr(native_render, "_module", None)
     monkeypatch.setattr(native_render, "_verified", {})
+    monkeypatch.setattr(native_render, "_template_checks", None)
 
 
 def _torus(around: int = 48, section: int = 24, layers: int = 1):
@@ -212,6 +213,73 @@ class TestFallback:
         assert native_render.main(["--require"]) == 1
 
 
+class TestTemplateChecks:
+    @pytest.mark.parametrize("reply", [None, -9, 32, 255, 4])
+    def test_leaves_local_checks_intact_after_incomplete_verification(
+        self, monkeypatch, reply
+    ):
+        extension = _fake_extension()
+        monkeypatch.setattr(native_render, "kernels", lambda: extension)
+
+        native_camera.warm_template(lambda _probe: reply)
+
+        assert native_render.template_checks(extension) is None
+        assert native_render._verified == {}
+        assert native_render.counters().delegated_checks == 0
+
+    def test_binds_inherited_checks_to_the_loaded_extension(self, monkeypatch):
+        extension = _fake_extension()
+        monkeypatch.setattr(native_render, "kernels", lambda: extension)
+        allowed = native_render.StudioCheck.ROTATION
+
+        native_camera.warm_template(lambda _probe: int(allowed))
+
+        assert native_camera._ordered_rotation(extension)
+        assert not native_camera._ordered_rotation(_fake_extension())
+
+    def test_keeps_legacy_shaders_eligible_without_optional_kernels(self, monkeypatch):
+        extension = _fake_extension()
+        monkeypatch.setattr(native_render, "kernels", lambda: extension)
+        monkeypatch.setattr(native_render, "_verify_default", lambda: True)
+
+        native_camera.warm_template(lambda probe: probe())
+
+        assert (
+            native_render.template_checks(extension) == native_render.StudioCheck.SHADER
+        )
+
+    @pytest.mark.parametrize(
+        "shader,points,vertices,pillow,creases",
+        [
+            (True, True, True, False, False),
+            (True, True, False, True, True),
+            (True, False, False, True, True),
+            (False, True, True, True, True),
+            (False, False, False, False, False),
+        ],
+    )
+    def test_declines_mismatched_host_kernels_independently(
+        self, monkeypatch, shader, points, vertices, pillow, creases
+    ):
+        extension = _fake_extension(
+            MAX_CREASE_DEGREE=32, crease_normals=lambda *_: None
+        )
+        monkeypatch.setattr(native_render, "kernels", lambda: extension)
+        with monkeypatch.context() as checks:
+            checks.setattr(native_render, "_verify_default", lambda: shader)
+            checks.setattr(native_camera, "_ordered_rotation", lambda _: points)
+            checks.setattr(native_camera, "_ordered_vertices", lambda _: vertices)
+            checks.setattr(native_camera, "_matches_pillow", lambda _: pillow)
+            checks.setattr(native_render, "_ordered_crease_sums", lambda _: creases)
+            native_camera.warm_template(lambda probe: probe())
+
+        assert native_camera._ordered_rotation(extension) is points
+        assert native_camera._ordered_vertices(extension) is vertices
+        assert native_camera._matches_pillow(extension) is pillow
+        assert native_render._can_stream_creases(extension) is creases
+        assert next(iter(native_render._verified.values())) == (shader, -1)
+
+
 class TestDelegatedVerification:
     def test_explains_its_usage(self, capsys) -> None:
         assert native_render.main([]) == 2
@@ -305,6 +373,46 @@ class TestShaderRecognition:
 
 @pytest.mark.usefixtures("with_native_extension")
 class TestNativeKernels:
+    def test_reuses_each_host_check_across_covers(self, monkeypatch):
+        module = native_render.kernels()
+        assert module is not None
+        mesh = _torus()
+        expected = _reference_cover(mesh)
+        checks = (
+            native_camera._ordered_rotation,
+            native_camera._ordered_vertices,
+            native_camera._matches_pillow,
+            native_render._ordered_crease_sums,
+        )
+
+        # Simulate the verifier in one process. Its local caches must not
+        # supply any results to the template or to the two subsequent jobs.
+        def isolate(probe):
+            result = probe()
+            for check in checks:
+                check.cache_clear()
+            return result
+
+        native_camera.warm_template(isolate)
+        assert native_render.template_checks(module) is not None
+        before = native_render.counters()
+
+        def unexpected(*_a, **_kw):
+            pytest.fail("qualification repeated")
+
+        monkeypatch.setattr(native_render, "_verify_default", unexpected)
+        monkeypatch.setattr(native_render, "_self_check", unexpected)
+        monkeypatch.setattr(native_render, "_ordered_crease_sums", unexpected)
+        monkeypatch.setattr(module, "rotate_vertices", unexpected)
+        monkeypatch.setattr(module, "rotate_points", unexpected)
+
+        for _ in range(2):
+            assert _cover(mesh) == expected
+        after = native_render.counters()
+        assert after.delegated_checks == before.delegated_checks == 1
+        assert after.self_checks == before.self_checks
+        assert after.inherited_shader_hits > before.inherited_shader_hits
+
     @pytest.mark.parametrize("width,height", [(1, 1), (2, 4), (19, 11), (640, 480)])
     def test_matches_pillow_at_partial_alpha_edges(self, width, height):
         module = native_render.kernels()
