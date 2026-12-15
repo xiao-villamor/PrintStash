@@ -62065,7 +62065,7 @@
     },
     "/api/v1/models/stats/prints": {
       "get": {
-        "description": "Aggregates completed print jobs over a preset window (7d/30d/90d/1y/all): total cost and filament, average filament per print, total print time, and the collections and filaments with the most prints.",
+        "description": "Aggregates completed print jobs over a preset window (7d/30d/90d/1y/all), or over explicit `from`/`to` bounds when `from` is given: total cost and filament, average filament per print, total print time, and the collections and filaments with the most prints.",
         "operationId": "print_stats_api_v1_models_stats_prints_get",
         "parameters": [
           {
@@ -62078,6 +62078,44 @@
               "description": "Preset window: 7d, 30d, 90d, 1y, or all",
               "title": "Period",
               "type": "string"
+            }
+          },
+          {
+            "description": "Window start, inclusive; overrides period",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Window start, inclusive; overrides period",
+              "title": "From"
+            }
+          },
+          {
+            "description": "Window end, exclusive; defaults to now",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Window end, exclusive; defaults to now",
+              "title": "To"
             }
           }
         ],
@@ -62142,6 +62180,25 @@
               ],
               "title": "Period",
               "type": "string"
+            }
+          },
+          {
+            "description": "Window start, inclusive; overrides period",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Window start, inclusive; overrides period",
+              "title": "From"
             }
           },
           {
@@ -62256,6 +62313,25 @@
               ],
               "title": "Period",
               "type": "string"
+            }
+          },
+          {
+            "description": "Window start, inclusive; overrides period",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Window start, inclusive; overrides period",
+              "title": "From"
             }
           },
           {

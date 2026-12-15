@@ -9,7 +9,7 @@ from app.modules.analytics.monthly_prints import (
     MonthlyPrinterTotals,
     monthly_printer_totals,
 )
-from app.modules.library.model_views.statistics import print_statistics
+from app.modules.library.model_views.statistics import print_statistics, stats_window
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 
 JANUARY = datetime(2026, 1, 31, 23, 59, tzinfo=UTC)
@@ -45,7 +45,7 @@ class TestMonthlyPrinterTotals:
         )
 
         totals = monthly_printer_totals(db_session)
-        historic = print_statistics(db_session, "all")
+        historic = print_statistics(db_session, stats_window("all"))
 
         assert totals == [
             MonthlyPrinterTotals(
