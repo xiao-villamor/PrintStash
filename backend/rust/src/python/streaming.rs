@@ -34,6 +34,58 @@ pub(super) struct StreamingDepth {
     camera: Rotation,
 }
 
+#[pyclass]
+pub(super) struct BinaryStlScan(crate::binary_stl::Scan);
+
+fn scan_error(error: crate::binary_stl::Refusal) -> PyErr {
+    use crate::binary_stl::Refusal;
+    PyValueError::new_err(match error {
+        Refusal::Block => "invalid_binary_stl_block",
+        Refusal::Coordinate => "non-finite coordinate",
+    })
+}
+
+#[pymethods]
+impl BinaryStlScan {
+    #[new]
+    fn new() -> Self {
+        Self(crate::binary_stl::Scan::default())
+    }
+
+    fn update(&mut self, py: Python<'_>, block: &Bound<'_, PyBytes>) -> PyResult<()> {
+        let data = block.as_bytes();
+        detached(py, || self.0.push(data).map(|_| ()))?.map_err(scan_error)
+    }
+
+    fn evidence(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        use pyo3::IntoPyObjectExt;
+        let result = self
+            .0
+            .evidence()
+            .ok_or_else(|| PyValueError::new_err("empty_binary_stl_scan"))?;
+        (
+            result.count,
+            PyBytes::new(py, &result.digest),
+            result.lower,
+            result.upper,
+        )
+            .into_py_any(py)
+    }
+}
+
+impl StreamingDepth {
+    fn project(
+        &mut self,
+        triangles: &mut [crate::binary_stl::Triangle],
+        middle: [f64; 2],
+        scale: f64,
+        remaining: usize,
+    ) -> Option<(usize, bool)> {
+        self.camera.rotate(triangles.as_flattened_mut());
+        self.frame.draw(triangles, middle, scale, remaining)
+    }
+}
+
 #[pymethods]
 impl StreamingDepth {
     #[new]
@@ -64,9 +116,27 @@ impl StreamingDepth {
         let mut triangles = vec![[[0.0; 3]; 3]; source.shape()[0]];
         source.copy_to_slice(py, triangles.as_flattened_mut().as_flattened_mut())?;
         detached(py, || {
-            self.camera.rotate(triangles.as_flattened_mut());
-            self.frame.draw(&triangles, middle, scale, remaining)
+            self.project(&mut triangles, middle, scale, remaining)
         })
+    }
+
+    /// Keep the source hash, XYZ extrema and depth candidates on the same
+    /// decoded block. The reader has already bounded the input read.
+    fn draw_binary(
+        &mut self,
+        py: Python<'_>,
+        scan: &mut BinaryStlScan,
+        block: &Bound<'_, PyBytes>,
+        middle: [f64; 2],
+        scale: f64,
+        remaining: usize,
+    ) -> PyResult<Option<(usize, bool)>> {
+        let data = block.as_bytes();
+        detached(py, || {
+            let triangles = scan.0.push(data)?;
+            Ok(self.project(triangles, middle, scale, remaining))
+        })?
+        .map_err(scan_error)
     }
 
     fn write(&self, py: Python<'_>, target: PyBuffer<f32>) -> PyResult<()> {

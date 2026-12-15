@@ -24,6 +24,7 @@ prototypes separate from the application.
 | `SurfaceIndex` | Stable median splits and bounded closest-point queries over a snapshot of the cleaned triangles |
 | `floor_grid_candidates` | Per-pixel studio floor-grid pass; `hypot`/`pow` stay in NumPy on the compact candidates |
 | `rotate_points`, `rotate_vertices` | Translate and rotate float64 STL positions, and check the float32 studio product against the host BLAS |
+| `BinaryStlScan` | Validate complete binary STL chunks and retain the ordered float64 coordinate hash, count and bounds before rotation |
 | `StreamingDepth` | Project streamed STL chunks into one bounded depth buffer and charge each chunk to the shared candidate budget |
 | `StudioView` | Rotate the prepared vertices once and keep the depth and colour buffers across face chunks. Equal depths keep the first fragment. |
 | `finish_studio_2x` | Reduce a 2× RGBA frame with premultiplied Lanczos filtering, restore straight alpha and apply the shared vignette |
@@ -46,6 +47,13 @@ before the addition, as it does in older BLAS kernels. A worker compares
 both precisions with its installed BLAS before enabling the studio camera.
 If either check fails, the block renderer uses NumPy for rotation. The
 streamed camera only needs the float64 check.
+
+The STL reader keeps grammar selection, record counts, deadlines, EOF and
+source identity checks. On binary streaming reads the camera borrows the
+immutable records, updates scan evidence and projects the same decoded
+chunk in place. If a partial tile is required the depth field is handed off
+before the portable renderer processes the declined chunk. The source
+digest is compared across complete passes before any result is published.
 
 The filter is qualified independently against Pillow. A declined camera
 can still use it. Other sampling ratios, frames taller than twice their

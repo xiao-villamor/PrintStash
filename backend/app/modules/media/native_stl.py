@@ -1,4 +1,4 @@
-"""Optional native ASCII STL decoding.
+"""Optional native STL decoding and scan evidence.
 
 The native reader applies the Python reader's grammar and limits (line length,
 line count, source bytes, triangles and the deadline) and yields the same
@@ -19,6 +19,19 @@ from app.modules.media import native_render
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
+
+
+class BinaryScan(Protocol):
+    """Owned coordinates, bounds and digest for a single complete pass."""
+
+    def update(self, block: bytes) -> None: ...
+
+    def evidence(self) -> tuple[int, bytes, list[float], list[float]]: ...
+
+
+def binary_scan() -> BinaryScan | None:
+    create = getattr(native_render.kernels(), "BinaryStlScan", None)
+    return create() if create is not None else None
 
 
 class AsciiLimits(Protocol):

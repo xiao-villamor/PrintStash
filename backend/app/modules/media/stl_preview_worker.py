@@ -37,6 +37,7 @@ from app.modules.media.stl_reader import (
     STLReadLimits,
     STLSourceChanged,
     STLSourceSnapshot,
+    binary_vertices,
     scan_stl,
     snapshot_stl,
 )
@@ -44,6 +45,8 @@ from app.modules.media.stl_reader import (
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
+
+    from app.modules.media.native_stl import BinaryScan
 
 
 _WORKER_VERSION = 1
@@ -125,12 +128,17 @@ def _reader_limits(limits: _Limits) -> STLReadLimits:
 def _read_pass(
     path: Path,
     limits: _Limits,
-    callback: Callable[[object], None],
+    callback: Callable[[object], None] | None,
     *,
     snapshot: STLSourceSnapshot | None = None,
+    on_binary: Callable[[BinaryScan, bytes], None] | None = None,
 ) -> STLMeasurements:
     return scan_stl(
-        path, limits=_reader_limits(limits), snapshot=snapshot, on_block=callback
+        path,
+        limits=_reader_limits(limits),
+        snapshot=snapshot,
+        on_block=callback,
+        on_binary=on_binary,
     )
 
 
@@ -270,18 +278,34 @@ def _render(
 
     rendered = 0
 
-    def draw(vertices) -> None:
-        nonlocal rendered, native
+    def draw_binary(scan: BinaryScan, block: bytes) -> None:
         _check_deadline(limits)
-        import numpy as np
+        if native is None:
+            # An earlier partial tile moved the rest of the pass to the
+            # portable rasteriser. The source digest still owns every block.
+            scan.update(block)
+            result = None
+        else:
+            result = native.draw_binary(
+                scan, block, middle, scale, limits.max_candidates - raster_budget.used
+            )
+        # A declined draw leaves depth untouched. Only that path needs a
+        # materialized copy of the source coordinates for this block.
+        consume(result, binary_vertices(block) if result is None else None)
 
+    def draw(vertices) -> None:
+        _check_deadline(limits)
         tri = np.asarray(vertices, dtype=np.float64)
-        before = raster_budget.used
         result = (
-            native.draw(tri, middle, scale, limits.max_candidates - before)
+            native.draw(tri, middle, scale, limits.max_candidates - raster_budget.used)
             if native is not None and tri.flags.c_contiguous
             else None
         )
+        consume(result, tri)
+
+    def consume(result, tri) -> None:
+        nonlocal rendered, native
+        before = raster_budget.used
         if result is not None:
             charge, has_faces = result
             if not has_faces:
@@ -293,6 +317,7 @@ def _render(
                 # winners before the portable path chooses a partial tile.
                 native.write(zbuffer)
                 native = None
+
             view = native_camera.rotate_points(tri, center, rotation)
             # Apply the bounded image scale before converting projected coordinates.
             # Finite source values near float32 max can overflow after rotation.
@@ -332,7 +357,13 @@ def _render(
         ):
             raise _BudgetExceeded("candidate budget")
 
-    second = _read_pass(path, limits, draw, snapshot=first.snapshot)
+    second = _read_pass(
+        path,
+        limits,
+        draw,
+        snapshot=first.snapshot,
+        on_binary=draw_binary if hasattr(native, "draw_binary") else None,
+    )
     if second.coordinates_sha256 != first.coordinates_sha256:
         raise STLSourceChanged("source changed between passes")
     if second.triangle_count != first.triangle_count:
@@ -581,9 +612,7 @@ def main(
         first = (
             _reuse_measurements(measurements, source, limits)
             if measurements is not None
-            else _read_pass(
-                args.source, limits, lambda _vertices: None, snapshot=source
-            )
+            else _read_pass(args.source, limits, None, snapshot=source)
         )
         if first.triangle_count > limits.max_triangles:
             raise _BudgetExceeded("triangle budget")

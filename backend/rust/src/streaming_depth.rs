@@ -5,7 +5,7 @@ use crate::{
     cover_spans::{Span, clipped, fragments},
 };
 
-pub const MAX_FACES: usize = 8192;
+pub const MAX_FACES: usize = crate::binary_stl::MAX_BLOCK_FACES;
 const MAX_BATCH: usize = 125_000;
 const MAX_CANDIDATES: usize = 20_000_000;
 struct Footprint {

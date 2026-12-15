@@ -524,6 +524,100 @@ class TestDecodeResult:
 
 @pytest.mark.usefixtures("with_native_extension")
 class TestStreamingDepth:
+    @pytest.mark.parametrize("chunk", [1, 5, 8, 8192])
+    def test_preserves_the_binary_scan_across_block_boundaries(
+        self, tmp_path, monkeypatch, chunk
+    ):
+        from app.modules.media import stl_reader
+
+        path = tmp_path / "source.stl"
+        _binary_triangle_stl(path, count=10, offset=(-0.0, -17.25, 1.125))
+        data = bytearray(path.read_bytes())
+        struct.pack_into("<f", data, 84, math.nan)
+        struct.pack_into("<f", data, 84 + 12, -0.0)
+        data[-2:] = b"\xff\xff"
+        path.write_bytes(data)
+        limits = stl_reader.STLReadLimits(chunk_triangles=chunk)
+        with monkeypatch.context() as portable:
+            portable.setattr(native_render, "kernels", lambda: None)
+            expected = stl_reader.scan_stl(path, limits=limits)
+
+        def unexpected(*args):
+            pytest.fail("the raw scan must not expand records in NumPy")
+
+        monkeypatch.setattr(stl_reader, "binary_vertices", unexpected)
+        monkeypatch.setattr(stl_reader, "coordinate_bounds", unexpected)
+        assert stl_reader.scan_stl(path, limits=limits) == expected
+
+    @pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+    def test_refuses_nonfinite_binary_coordinates_on_the_raw_scan(self, tmp_path, bad):
+        from app.modules.media import stl_reader
+
+        path = tmp_path / "source.stl"
+        _binary_triangle_stl(path, count=2)
+        data = bytearray(path.read_bytes())
+        struct.pack_into("<f", data, 84 + 50 + 44, bad)
+        path.write_bytes(data)
+
+        with pytest.raises(stl_reader.InvalidSTL, match="non-finite coordinate"):
+            stl_reader.scan_stl(
+                path, limits=stl_reader.STLReadLimits(chunk_triangles=1)
+            )
+
+    def test_preserves_an_explicit_block_consumer(self, tmp_path):
+        import numpy as np
+
+        from app.modules.media import stl_reader
+
+        path = tmp_path / "source.stl"
+        _binary_triangle_stl(path, count=5)
+        limits = stl_reader.STLReadLimits(chunk_triangles=2)
+        blocks = []
+        observed = stl_reader.scan_stl(path, limits=limits, on_block=blocks.append)
+
+        assert observed == stl_reader.scan_stl(path, limits=limits)
+        assert [len(block) for block in blocks] == [2, 2, 1]
+        assert all(
+            block.dtype == np.float64 and block.flags.c_contiguous for block in blocks
+        )
+
+    def test_refuses_malformed_input_before_the_depth_pass(self):
+        import numpy as np
+
+        module = native_render.kernels()
+        assert module is not None
+        scan = module.BinaryStlScan()
+        frame = module.StreamingDepth(8, 8, 1000, [0.0] * 3, np.eye(3).tolist())
+        for block in (b"", bytes(49), bytes(50 * 8193)):
+            with pytest.raises(ValueError, match="invalid_binary_stl_block"):
+                frame.draw_binary(scan, block, (0.0, 0.0), 1.0, 1000)
+        with pytest.raises(ValueError, match="empty_binary_stl_scan"):
+            scan.evidence()
+        depth = np.empty((8, 8), np.float32)
+        frame.write(depth)
+        assert np.isposinf(depth).all()
+
+    def test_detects_an_ordered_coordinate_difference_across_passes(
+        self, tmp_path, monkeypatch
+    ):
+        from dataclasses import replace
+
+        from app.modules.media import stl_preview_worker as worker
+
+        path = tmp_path / "mesh.stl"
+        _binary_triangle_stl(path, count=4)
+        limits = worker._Limits(
+            100, 1 << 20, 2_000_000, 2, 1000, 1024, time.monotonic() + 10
+        )
+        first = worker._read_pass(path, limits, None)
+        wrong = replace(first, coordinates_sha256=bytes(32))
+        monkeypatch.setattr(native_camera, "_ordered_rotation", lambda _: True)
+        output = tmp_path / "preview.png"
+
+        with pytest.raises(worker.STLSourceChanged, match="between passes"):
+            worker._render(path, output, 128, 96, limits, wrong)
+        assert not output.exists()
+
     def test_camera_preserves_translated_rotation_bits(self):
         import numpy as np
 
@@ -645,6 +739,7 @@ class TestStreamingDepth:
 
     def test_streamed_png_matches_the_portable_renderer(self, tmp_path, monkeypatch):
         from app.modules.media import stl_preview_worker as worker
+        from app.modules.media import stl_reader
 
         path = tmp_path / "mesh.stl"
         _binary_annulus_stl(path)
@@ -653,8 +748,14 @@ class TestStreamingDepth:
         )
         first = worker._read_pass(path, limits, lambda _: None)
         output = tmp_path / "render.png"
+
+        def unexpected(*args):
+            pytest.fail("binary projection must not materialize Python coordinates")
+
         with monkeypatch.context() as native:
             native.setattr(native_camera, "_ordered_rotation", lambda _: True)
+            native.setattr(stl_reader, "binary_vertices", unexpected)
+            native.setattr(worker, "binary_vertices", unexpected)
             native.setattr(
                 mesh_render,
                 "_rasterise_triangles",

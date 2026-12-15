@@ -17,6 +17,7 @@ import struct
 import time
 from dataclasses import dataclass, field
 from enum import Enum
+from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Callable, Iterator
 
@@ -25,6 +26,8 @@ from printstash_core.mesh.bounds import coordinate_bounds
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
+
+    from app.modules.media.native_stl import BinaryScan
 
 _BINARY_HEADER_BYTES = 84
 _BINARY_RECORD_BYTES = 50
@@ -276,7 +279,38 @@ def iter_stl_blocks(
     snapshot: STLSourceSnapshot | None = None,
 ) -> Iterator[NDArray[np.float64]]:
     """Yield bounded float64 source facets; certify the snapshot only at EOF."""
+    for block in _source_chunks(
+        path, limits, source_format=source_format, snapshot=snapshot
+    ):
+        yield binary_vertices(block) if isinstance(block, bytes) else block
+
+
+def binary_vertices(block: bytes) -> NDArray[np.float64]:
+    """Decode complete little-endian records for consumers of array blocks."""
     import numpy as np
+
+    # A record stores a 12-byte normal, three XYZ positions and two
+    # attribute bytes. Neither the stored normal nor attributes are geometry.
+    vertices = np.ndarray(
+        (len(block) // _BINARY_RECORD_BYTES, 3, 3),
+        dtype="<f4",
+        buffer=block,
+        offset=12,
+        strides=(_BINARY_RECORD_BYTES, 12, 4),
+    ).astype(np.float64)
+    if not np.isfinite(vertices).all():
+        raise InvalidSTL("non-finite coordinate")
+    return vertices
+
+
+def _source_chunks(
+    path: Path,
+    limits: STLReadLimits,
+    *,
+    source_format: STLFormat | None,
+    snapshot: STLSourceSnapshot | None,
+) -> Iterator[bytes | NDArray[np.float64]]:
+    """One owner for grammar selection, budgets and source identity at EOF."""
 
     with path.open("rb") as stream:
         before = _identity(os.fstat(stream.fileno()))
@@ -303,13 +337,7 @@ def iter_stl_blocks(
         if binary:
             if count > limits.max_triangles:
                 raise STLBudgetExceeded("triangle budget")
-            dtype = np.dtype(
-                [
-                    ("normal", "<f4", (3,)),
-                    ("vertices", "<f4", (3, 3)),
-                    ("attribute", "<u2"),
-                ]
-            )
+
             parsed = 0
             while parsed < count:
                 check_deadline(limits)
@@ -317,13 +345,9 @@ def iter_stl_blocks(
                 raw = stream.read(chunk_count * _BINARY_RECORD_BYTES)
                 if len(raw) != chunk_count * _BINARY_RECORD_BYTES:
                     raise InvalidSTL("truncated record")
-                vertices = np.frombuffer(raw, dtype=dtype)["vertices"].astype(
-                    np.float64
-                )
-                if not np.isfinite(vertices).all():
-                    raise InvalidSTL("non-finite coordinate")
                 parsed += chunk_count
-                yield vertices
+                yield raw
+
             if stream.read(1):
                 raise InvalidSTL("content after binary records")
         else:
@@ -400,21 +424,86 @@ def scan_stl(
     source_format: STLFormat | None = None,
     snapshot: STLSourceSnapshot | None = None,
     on_block: Callable[[NDArray[np.float64]], None] | None = None,
+    on_binary: Callable[[BinaryScan, bytes], None] | None = None,
 ) -> STLMeasurements:
-    """Return exact source bounds/count after a complete, stable bounded read."""
-    import numpy as np
+    """Choose one scan for the complete, stable source.
 
+    An array callback always receives decoded float64 blocks unless it also
+    supplies a raw binary consumer. The latter must advance the scan exactly
+    once per block before it returns.
+    """
     source = snapshot if snapshot is not None else snapshot_stl(path)
-    lower = np.full(3, np.inf, dtype=np.float64)
-    upper = np.full(3, -np.inf, dtype=np.float64)
-    parsed = 0
-    coordinates = hashlib.sha256()
-    for vertices in iter_stl_blocks(
+    chunks = _source_chunks(
         path,
         limits if limits is not None else STLReadLimits(),
         source_format=source_format,
         snapshot=source,
-    ):
+    )
+    first = next(chunks, None)
+    if first is None:
+        raise InvalidSTL("empty source")
+    scan = None
+    if isinstance(first, bytes) and (on_block is None or on_binary is not None):
+        from app.modules.media.native_stl import binary_scan
+
+        scan = binary_scan()
+    blocks = chain((first,), chunks)
+    del first
+    if scan is not None:
+        measured = _scan_binary(source, blocks, scan, on_binary)
+    else:
+        measured = _scan_arrays(source, blocks, on_block)
+    if source != _identity(path.stat()):
+        raise STLSourceChanged("source changed before completing scan")
+    return measured
+
+
+def _scan_binary(
+    source: STLSourceSnapshot,
+    blocks: Iterator[bytes | NDArray[np.float64]],
+    scan: BinaryScan,
+    on_binary: Callable[[BinaryScan, bytes], None] | None,
+) -> STLMeasurements:
+    records = 0
+    for block in blocks:
+        if not isinstance(block, bytes):
+            raise InvalidSTL("binary scan changed format")
+        try:
+            if on_binary is None:
+                scan.update(block)
+            else:
+                on_binary(scan, block)
+        except ValueError as exc:
+            if exc.args == ("non-finite coordinate",):
+                raise InvalidSTL("non-finite coordinate") from exc
+            raise
+        records += len(block) // _BINARY_RECORD_BYTES
+    count, digest, low, high = scan.evidence()
+    if count != records:
+        raise InvalidSTL("incomplete binary scan")
+    return STLMeasurements(
+        snapshot=source,
+        coordinates_sha256=digest,
+        triangle_count=count,
+        scanned_bytes=source.size,
+        bounds_min=(low[0], low[1], low[2]),
+        bounds_max=(high[0], high[1], high[2]),
+    )
+
+
+def _scan_arrays(
+    source: STLSourceSnapshot,
+    blocks: Iterator[bytes | NDArray[np.float64]],
+    on_block: Callable[[NDArray[np.float64]], None] | None,
+) -> STLMeasurements:
+    import numpy as np
+
+    lower = np.full(3, np.inf, dtype=np.float64)
+    upper = np.full(3, -np.inf, dtype=np.float64)
+    coordinates = hashlib.sha256()
+    parsed = 0
+    for block in blocks:
+        vertices = binary_vertices(block) if isinstance(block, bytes) else block
         coordinates.update(memoryview(vertices))
         if on_block is not None:
             on_block(vertices)
@@ -422,8 +511,6 @@ def scan_stl(
         lower = np.minimum(lower, block_lower)
         upper = np.maximum(upper, block_upper)
         parsed += len(vertices)
-    if source != _identity(path.stat()):
-        raise STLSourceChanged("source changed before completing scan")
     return STLMeasurements(
         snapshot=source,
         coordinates_sha256=coordinates.digest(),
