@@ -51,12 +51,12 @@ def backend(request: pytest.FixtureRequest) -> NativeRenderState:
 
 def _reference_cover(path: Path) -> bytes:
     """The cover from the Python reader and the NumPy rasteriser."""
-    from app.modules.media import native_stl
-    from app.modules.media.visual_loading import load_visual_mesh
+    from app.modules.media import native_stl, visual_loading
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(native_stl, "ascii_blocks", lambda stream, limits, failure: None)
-        mesh = load_visual_mesh(path, ".stl")
+        patch.setattr(visual_loading, "read_preview", lambda source, limits: None)
+        mesh = visual_loading.load_visual_mesh(path, path.suffix)
     cover = mesh_render._core.render_mesh_thumbnail(
         mesh,
         path.name,
@@ -255,3 +255,30 @@ class TestAsciiSource:
 
         assert result.image == _reference_cover(path)
         assert result.geometry["triangle_count"] == 48 * 24 * 2
+
+
+class TestObjSource:
+    def test_the_engine_reads_obj_previews_through_the_selected_reader(
+        self, tmp_path: Path, backend: NativeRenderState
+    ) -> None:
+        from app.modules.media.thumbnail_engine import ThumbnailEngine
+
+        path = tmp_path / "torus.obj"
+        path.write_text(
+            trimesh.creation.torus(4, 1, 48, 24).export(
+                file_type="obj", include_normals=True
+            )
+        )
+
+        result = ThumbnailEngine().generate(
+            ThumbnailRequest(
+                path, file_type="obj", include_geometry=False, output_format="WEBP"
+            )
+        )
+
+        snapshot = native_render.stats()
+        native = backend is NativeRenderState.NATIVE
+        assert (snapshot["obj_native_reads"], snapshot["obj_reference_reads"]) == (
+            (1, 0) if native else (0, 1)
+        )
+        assert result.image == _reference_cover(path)
