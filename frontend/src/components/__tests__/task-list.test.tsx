@@ -34,6 +34,7 @@ function renderTaskList(tasks: TaskItem[], user: AuthState["user"] = null) {
           user,
           loading: false,
           login: async () => {},
+          establishVerifiedSession: () => {},
           logout: async () => {},
           refresh: async () => {},
         }}

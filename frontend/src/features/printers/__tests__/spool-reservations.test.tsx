@@ -29,6 +29,7 @@ const auth: AuthState = {
   verified: true,
   loading: false,
   login: async () => {},
+  establishVerifiedSession: () => {},
   logout: async () => {},
   refresh: async () => {},
 };

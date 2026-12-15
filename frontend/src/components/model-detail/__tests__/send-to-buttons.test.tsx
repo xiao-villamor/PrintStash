@@ -67,6 +67,7 @@ const adminAuth: AuthState = {
   loading: false,
   verified: true,
   login: async () => {},
+  establishVerifiedSession: () => {},
   logout: async () => {},
   refresh: async () => {},
 };
