@@ -109,6 +109,15 @@ an explicit user request. Before running browser tests, follow the
 
 ## Task completion
 
+Track each task's container IDs, Compose project, services, PIDs and ports
+on every host. Keep automatic restart off for temporary services. As soon
+as they are no longer needed, including on failure or cancellation, stop
+the services and their child processes and remove the task's containers,
+including stopped containers and orphans. Verify that the resources are
+gone and their ports are free. Report any leftovers. Preserve pre-existing
+services, shared resources and data volumes. Leave a task service running
+only when the user explicitly requests it.
+
 For every task that changes repository files, do not stop or declare the task
 complete until all changes belonging to that task are committed with the
 repository's configured identity, pushed to the remote, included in a pull
