@@ -8,6 +8,7 @@
 - **Materials** shows how much filament each spool has left as a gauge beside its weight, with spools at 15% or less marked as low.
 - Printer cards show a **Filaments** strip with a tile for each loaded feed: its colour, material, spool and how much is left, with a detail panel to assign or change the spool. Levels come from Spoolman for anyone who can view the printer, or from the printer's own estimate.
 - Printer cards show the bound smart outlet under **Power** with its latest power reading.
+- Moonraker printers with a QIDI Box report whether each Box slot holds a spool. The printer's **Materials** tab and Prepare print show the slots, with the spool number FilaMan recorded for a loaded slot as an unverified reference. [Material and tool state](docs/provider-support.md#material-and-tool-state)
 - **Edit connection** on a printer card now lets administrators assign, change or remove the printer's outlet. Saving waits for a valid reading from the last Shelly outlet selected.
 - Browser extension users can search files and print profiles, select matching items and see how many selected files are outside the search.
 - Choose **Use downloaded file** to attach a model or ZIP directly from the extension's review and keep the selected photos.

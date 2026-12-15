@@ -45,6 +45,7 @@ from .moonraker_spoolman import (
     native_spoolman_status,
     spoolman_component,
 )
+from .qidi_box import QIDI_BOX_OBJECTS
 
 
 class MoonrakerError(RuntimeError):
@@ -92,6 +93,8 @@ SUBSCRIPTIONS: dict[str, list[str] | None] = {
     "fan": ["speed"],  # Optional Klipper object; absent hardware returns no speed.
     "idle_timeout": ["state"],
     "webhooks": ["state", "state_message"],
+    # Optional QIDI Box objects; Klipper omits objects a printer lacks.
+    **QIDI_BOX_OBJECTS,
 }
 
 _BED_MEASUREMENT_OBJECTS = {
