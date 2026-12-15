@@ -9,6 +9,7 @@ import pytest
 from app.modules.media.mesh_telemetry import (
     MeshPhase,
     NativeFallback,
+    NativePreflight,
     NativeRenderState,
     PhaseOutcome,
     PhaseRecorder,
@@ -109,10 +110,11 @@ class TestReaderChoice:
     @pytest.mark.parametrize(
         "choice",
         [
-            ReaderChoice(ThreeMFReader.LIB3MF),
+            ReaderChoice(ThreeMFReader.LIB3MF, preflight=NativePreflight.WORKER),
+            ReaderChoice(ThreeMFReader.LIB3MF, preflight=NativePreflight.ADMISSION),
             ReaderChoice(ThreeMFReader.XML, NativeFallback.MIXED_UNITS),
         ],
-        ids=["lib3mf", "xml-fallback"],
+        ids=["lib3mf-worker-preflight", "lib3mf-admitted-preflight", "xml-fallback"],
     )
     def test_round_trips_on_the_load_stage(
         self, stats: PhaseStats, choice: ReaderChoice
@@ -135,7 +137,24 @@ class TestReaderChoice:
         self, reader: ThreeMFReader, fallback: NativeFallback | None
     ) -> None:
         with pytest.raises(ValueError, match="exactly one fallback reason"):
-            ReaderChoice(reader, fallback)
+            ReaderChoice(reader, fallback, NativePreflight.WORKER)
+
+    @pytest.mark.parametrize(
+        ("reader", "fallback", "preflight"),
+        [
+            (ThreeMFReader.LIB3MF, None, None),
+            (ThreeMFReader.XML, NativeFallback.NOT_OPC, NativePreflight.ADMISSION),
+        ],
+        ids=["lib3mf-without-preflight", "xml-with-preflight"],
+    )
+    def test_refuses_a_preflight_that_does_not_match_the_reader(
+        self,
+        reader: ThreeMFReader,
+        fallback: NativeFallback | None,
+        preflight: NativePreflight | None,
+    ) -> None:
+        with pytest.raises(ValueError, match="only a lib3mf read names its preflight"):
+            ReaderChoice(reader, fallback, preflight)
 
     def test_refuses_a_reader_on_another_stage(self) -> None:
         with pytest.raises(ValueError, match="only the load stage"):
@@ -146,18 +165,27 @@ class TestReaderChoice:
                 None,
                 None,
                 PhaseOutcome.COMPLETED,
-                ReaderChoice(ThreeMFReader.LIB3MF),
+                ReaderChoice(ThreeMFReader.LIB3MF, preflight=NativePreflight.WORKER),
             )
 
     @pytest.mark.parametrize(
         "reader",
         [
-            {"reader": "xml", "fallback": None},
-            {"reader": "xml", "fallback": "/private/path"},
-            {"reader": "invented", "fallback": None},
-            {"reader": "lib3mf"},
+            {"reader": "xml", "fallback": None, "preflight": None},
+            {"reader": "xml", "fallback": "/private/path", "preflight": None},
+            {"reader": "invented", "fallback": None, "preflight": None},
+            {"reader": "lib3mf", "fallback": None},
+            {"reader": "lib3mf", "fallback": None, "preflight": None},
+            {"reader": "lib3mf", "fallback": None, "preflight": "client"},
         ],
-        ids=["xml-without-reason", "unknown-reason", "unknown-reader", "missing"],
+        ids=[
+            "xml-without-reason",
+            "unknown-reason",
+            "unknown-reader",
+            "missing",
+            "lib3mf-without-preflight",
+            "unknown-preflight",
+        ],
     )
     def test_decoding_refuses_an_invalid_reader(
         self, stats: PhaseStats, reader: object

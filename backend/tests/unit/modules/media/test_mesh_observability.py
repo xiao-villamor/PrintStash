@@ -109,6 +109,44 @@ class TestRecordPhases:
         assert payload["stages"][0]["reader"] == {
             "reader": "xml",
             "fallback": "mixed units",
+            "preflight": None,
+        }
+        assert counter._value.get() == before + 1
+
+    def test_logs_who_established_a_lib3mf_preflight(
+        self, supervision: SupervisionStats, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from app.modules.media.mesh_telemetry import (
+            NativePreflight,
+            ReaderChoice,
+            ThreeMFReader,
+        )
+
+        phase = PhaseStats(
+            MeshPhase.LOAD,
+            100,
+            12,
+            None,
+            4,
+            PhaseOutcome.COMPLETED,
+            ReaderChoice(ThreeMFReader.LIB3MF, preflight=NativePreflight.ADMISSION),
+        )
+        counter = mesh_observability._three_mf_reads.labels("lib3mf", "none")
+        before = counter._value.get()
+        caplog.set_level(logging.INFO, logger=mesh_observability.logger.name)
+
+        mesh_observability.record_phases((phase,), supervision)
+
+        record = next(
+            record
+            for record in caplog.records
+            if record.getMessage().startswith("mesh_phases ")
+        )
+        payload = json.loads(record.getMessage().removeprefix("mesh_phases "))
+        assert payload["stages"][0]["reader"] == {
+            "reader": "lib3mf",
+            "fallback": None,
+            "preflight": "admission",
         }
         assert counter._value.get() == before + 1
 

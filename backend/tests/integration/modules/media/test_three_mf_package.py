@@ -55,6 +55,32 @@ class TestMarkupWindows:
         assert actual == data
 
 
+class TestDirectoryDigest:
+    def _digest(self, entries: dict[str, bytes]) -> str:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes(entries))) as archive:
+            return package.directory_digest(archive)
+
+    def test_is_the_same_for_the_same_entries(self):
+        entries = {PART: b"<model/>", "Metadata/a.txt": b"a"}
+
+        assert self._digest(entries) == self._digest(dict(entries))
+
+    def test_changes_with_a_parts_content_of_the_same_size(self):
+        assert self._digest({PART: b"<model a='1'/>"}) != self._digest(
+            {PART: b"<model a='2'/>"}
+        )
+
+    def test_changes_with_an_entry_name(self):
+        assert self._digest({PART: b"<model/>"}) != self._digest(
+            {"3D/other.model": b"<model/>"}
+        )
+
+    def test_changes_with_an_added_entry(self):
+        assert self._digest({PART: b"<model/>"}) != self._digest(
+            {PART: b"<model/>", "Metadata/a.txt": b""}
+        )
+
+
 @pytest.mark.usefixtures("native_windows")
 class TestNativeWindows:
     @pytest.mark.parametrize("compressed", [False, True])
@@ -211,6 +237,45 @@ class TestNativeWindows:
         assert result is not None
         # The conservative count includes the opening and closing triangles tags.
         assert result.placed_faces == 2 * (4 + 2)
+
+    @pytest.mark.parametrize("compressed", [False, True], ids=["stored", "deflated"])
+    @pytest.mark.parametrize("scan_chunk", [17, 64], ids=lambda c: f"scan-{c}")
+    @pytest.mark.parametrize(
+        "build",
+        [
+            pytest.param(((1, None),), id="one-item"),
+            pytest.param(
+                ((1, None), (1, "1 0 0 0 1 0 0 0 1 20 0 0"), (1, None)), id="placed"
+            ),
+        ],
+    )
+    def test_admission_proves_the_answer_the_native_preflight_reads(
+        self, tmp_path, monkeypatch, compressed, scan_chunk, build
+    ):
+        # Admission reads raw windows; the worker reads native markup windows
+        # cut at other offsets. Whatever admission carries must be their answer.
+        monkeypatch.setattr(three_mf_bounds, "_SCAN_CHUNK_BYTES", scan_chunk)
+        root = three_mf(build=build, unit="inch")
+        with zipfile.ZipFile(io.BytesIO(root)) as archive:
+            entries = {name: archive.read(name) for name in archive.namelist()}
+        entries[PART] = entries[PART].replace(b"<item ", b'<item printable="0" ', 1)
+        path = tmp_path / "package.3mf"
+        path.write_bytes(zip_bytes(entries, compress=compressed))
+
+        result = three_mf_bounds.bounds(
+            path,
+            face_cap=2_000_000,
+            max_model_bytes=three_mf_native.max_model_bytes(),
+            wall_seconds=60,
+            cpu_seconds=60,
+        )
+
+        assert result is not None and result.preflight is not None
+        answer = result.preflight.answer
+        assert (package.UNITS[answer.unit], answer.printable) == (
+            three_mf_native._preflight(path)
+        )
+        assert answer.printable == (False, *(True,) * (len(build) - 1))
 
     @pytest.mark.parametrize("declaration", [b"<!DOCTYPE", b"<!ENTITY"])
     def test_keeps_a_declaration_at_a_mesh_boundary(self, declaration):

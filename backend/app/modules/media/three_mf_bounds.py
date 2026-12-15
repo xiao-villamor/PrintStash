@@ -12,10 +12,17 @@ the worker.
 Anything this scanner cannot resolve with certainty returns ``None`` and keeps
 the whole-pool claim: an unsafe or ambiguous package is the guarded reader's to
 refuse, not this estimate's to guess.
+
+The same pass reads a single-part package as the worker's lib3mf preflight
+would. When it proves the preflight's answer for the unchanged file, the answer
+goes to the worker with the claim (``ThreeMFBounds.preflight``), which then
+need not scan the package again. Any doubt, and every package with more than
+one model part, leaves the worker to run the preflight itself.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import threading
 import time
@@ -25,8 +32,12 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from io import BufferedReader, FileIO
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
 from app.modules.media import three_mf_package as package
+
+if TYPE_CHECKING:
+    from app.modules.media.three_mf_native import AdmittedPreflight, PreflightPart
 
 MAX_DEPTH = 64
 _STRUCTURE = re.compile(
@@ -51,11 +62,13 @@ class ThreeMFBounds:
     every part a reachable object lives in: the reader parses exactly those.
     ``placed_faces`` counts triangles once per placement reachable from a build
     item, through components, capped at ``face_cap + 1``.
+    ``preflight`` is the worker preflight's answer when this scan proved it.
     """
 
     reached_model_bytes: int
     placed_faces: int
     lib3mf_readable: bool
+    preflight: AdmittedPreflight | None
 
 
 @dataclass(frozen=True)
@@ -65,6 +78,8 @@ class _Semantics:
     plain: bool
     unit: bytes
     has_build: bool
+    # The worker preflight's reading of the part, if certain.
+    preflight: PreflightPart | None
 
 
 @dataclass
@@ -131,12 +146,26 @@ def _scan_part(
     budget: _Budget,
 ) -> tuple[dict[int, _Object], list[tuple[str, int]], _Semantics]:
     """Objects and build items of one part, read in bounded windows."""
+    from app.modules.media import three_mf_native
+
     name = info.filename
     objects: dict[int, _Object] = {}
     items: list[tuple[str, int]] = []
     model: package.ModelElement | None = None
     dtd = has_build = False
     current: _Object | None = None
+    reading: three_mf_native.PartReading | None = three_mf_native.PartReading()
+
+    def read(window: bytes) -> None:
+        # The preflight's reading is extra evidence; its doubts never
+        # change the bounds this scan computes.
+        nonlocal reading
+        if reading is None:
+            return
+        try:
+            reading.closed_markup(window)
+        except three_mf_native.NativeUnavailable, _Unresolvable:
+            reading = None
 
     def add_faces(stray: int) -> None:
         if stray:
@@ -152,9 +181,11 @@ def _scan_part(
         dtd = dtd or package.declares_dtd(window)
         # Mesh windows hold only vertex and triangle tags. A window without any
         # structural word has no structural match, so counting is all it needs.
+        # Without "model" or "item" it holds nothing the preflight reads either.
         if model is not None and not any(word in window for word in _STRUCTURAL_WORDS):
             add_faces(window.count(b"triangle"))
             return
+        read(window)
         position = 0
         for match in _STRUCTURE.finditer(window):
             add_faces(window.count(b"triangle", position, match.start()))
@@ -198,10 +229,19 @@ def _scan_part(
         scan(window)
     if model is None:
         raise _Unresolvable("part without a model element")
+    try:
+        preflight = None if reading is None else reading.part()
+    except three_mf_native.NativeUnavailable:
+        preflight = None
     return (
         objects,
         items,
-        _Semantics(plain=model.plain and not dtd, unit=model.unit, has_build=has_build),
+        _Semantics(
+            plain=model.plain and not dtd,
+            unit=model.unit,
+            has_build=has_build,
+            preflight=preflight,
+        ),
     )
 
 
@@ -222,22 +262,14 @@ def bounds(
         stat = path.stat()
     except OSError:
         return None
-    key = (
-        str(path),
-        stat.st_dev,
-        stat.st_ino,
-        stat.st_size,
-        stat.st_mtime_ns,
-        stat.st_ctime_ns,
-        face_cap,
-        max_model_bytes,
-    )
+    key = _key(path, stat, face_cap, max_model_bytes)
     with _CACHE_LOCK:
         if key in _CACHE:
             _CACHE.move_to_end(key)
             return _CACHE[key]
     measured = _bounds(
         path,
+        stat,
         face_cap=face_cap,
         max_model_bytes=max_model_bytes,
         wall_seconds=wall_seconds,
@@ -250,6 +282,36 @@ def bounds(
     return measured
 
 
+def remembered(
+    path: Path, *, face_cap: int, max_model_bytes: int
+) -> ThreeMFBounds | None:
+    """What :func:`bounds` answered for *path* as it is now, without scanning it.
+
+    ``None`` when no answer is remembered for the file in its current state.
+    """
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    with _CACHE_LOCK:
+        return _CACHE.get(_key(path, stat, face_cap, max_model_bytes))
+
+
+def _key(
+    path: Path, stat: os.stat_result, face_cap: int, max_model_bytes: int
+) -> tuple[object, ...]:
+    return (
+        str(path),
+        stat.st_dev,
+        stat.st_ino,
+        stat.st_size,
+        stat.st_mtime_ns,
+        stat.st_ctime_ns,
+        face_cap,
+        max_model_bytes,
+    )
+
+
 def forget_bounds() -> None:
     """Drop every remembered answer."""
     with _CACHE_LOCK:
@@ -258,6 +320,7 @@ def forget_bounds() -> None:
 
 def _bounds(
     path: Path,
+    stat: os.stat_result,
     *,
     face_cap: int,
     max_model_bytes: int,
@@ -285,6 +348,7 @@ def _bounds(
             root = package.root_part(archive, names, models)
             linked = package.linked_parts(archive, names, root)
             parts = {name: _scan_part(archive, names[name], budget) for name in models}
+            directory = package.directory_digest(archive)
     except (
         _Unresolvable,
         OSError,
@@ -325,6 +389,7 @@ def _bounds(
         return None
     reached = {root} | {part for part, _ in placed}
     semantics = [parts[name][2] for name in models]
+    native = lib3mf_available()
     return ThreeMFBounds(
         sum(names[part].file_size for part in reached),
         total,
@@ -332,12 +397,56 @@ def _bounds(
         # reader's meaning: an OPC package whose reached parts the root links,
         # each with its own build, plain core semantics and one unit. Anything
         # else falls back to the XML reader, which this claim must then cover.
-        lib3mf_readable=lib3mf_available()
+        lib3mf_readable=native
         and opc
         and reached - {root} <= linked
         and all(part.plain and part.has_build for part in semantics)
         and len({part.unit for part in semantics}) == 1,
+        preflight=_admitted_preflight(
+            path,
+            stat,
+            parts[root][2],
+            directory,
+            max_model_bytes=max_model_bytes,
+        )
+        # The worker reads any other part through its first window only,
+        # which a whole-part scan cannot vouch for; such packages scan again.
+        if native and opc and models == [root]
+        else None,
     )
+
+
+def _admitted_preflight(
+    path: Path,
+    stat: os.stat_result,
+    root: _Semantics,
+    directory: str,
+    *,
+    max_model_bytes: int,
+) -> AdmittedPreflight | None:
+    """The worker preflight's answer for a single-part package, if certain.
+
+    The preflight reads the root part whole, under the envelope and choice of
+    root this scan used. The part must have read as plain core 3MF without a
+    document type, from a file that did not change while it was read.
+    """
+    from app.modules.media import three_mf_native
+
+    answer = root.preflight
+    if (
+        answer is None
+        or not root.plain
+        or len(answer.printable) > three_mf_native.MAX_ADMITTED_ITEMS
+    ):
+        return None
+    try:
+        current = path.stat()
+    except OSError:
+        return None
+    source = three_mf_native.source_identity(stat)
+    if three_mf_native.source_identity(current) != source:
+        return None
+    return three_mf_native.AdmittedPreflight(answer, source, directory, max_model_bytes)
 
 
 def lib3mf_available() -> bool:

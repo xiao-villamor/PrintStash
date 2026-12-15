@@ -9,16 +9,23 @@ semantics. Anything else raises :class:`NativeUnavailable` and the caller reads
 the package with the XML reader, which owns every refusal and its
 classification: required extensions, units, archive limits, damaged XML and
 the production packages lib3mf rejects (non-root parts without a build).
+
+Before lib3mf reads a package, a preflight establishes its unit and which root
+build items print. Admission already streams every model part to bound the
+package, so for a single-part package it can carry that answer to the worker
+(:class:`AdmittedPreflight`) when its own scan proves the worker would read the
+package the same way.
 """
 
 from __future__ import annotations
 
 import ctypes
+import os
 import re
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from printstash_core.mesh.similarity import GeometryError
 from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_VERTICES
@@ -32,7 +39,7 @@ from printstash_core.mesh.similarity.components import (
 
 from app.core.native_settings import settings
 from app.modules.media import three_mf_package as package
-from app.modules.media.mesh_telemetry import NativeFallback
+from app.modules.media.mesh_telemetry import NativeFallback, NativePreflight
 
 if TYPE_CHECKING:
     import numpy as np
@@ -46,6 +53,17 @@ SINGLE_PRECISION_REACH_MM = 65536.0
 MAX_RESOURCES = 4096
 MAX_BUILD_ITEMS = 2048
 _TAG = re.compile(rb"<(?:([A-Za-z_][\w.-]*):)?(model|item)(?=[\s/>])([^>]*)>")
+# Admission reads raw windows cut at other offsets than the worker's markup
+# windows. A tag that closes before any other "<" is whole in every windowing
+# and survives markup retention unchanged, so both read the same tags.
+_CLOSED_TAG = re.compile(
+    rb"<(?:([A-Za-z_][\w.-]*):)?(model|item)(?=[\s/>])([^<>]*)(>?)"
+)
+# Build items an admitted preflight may carry to its worker. The answer
+# travels in the worker's argument, so a larger build is scanned again there.
+MAX_ADMITTED_ITEMS = MAX_BUILD_ITEMS
+_SOURCE_FIELDS = 5
+_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 class NativeUnavailable(Exception):
@@ -82,42 +100,83 @@ def lib3mf_loaded() -> bool:
 
 
 @dataclass(frozen=True)
-class _Part:
+class PreflightPart:
+    """One part's model unit and its build items' printability, in order."""
+
     unit: bytes
     printable: tuple[bool, ...]
 
 
+class PartReading:
+    """The preflight's reading of one part, one window at a time.
+
+    The part's model element must open it, plain, before any build item; a
+    document type declaration or a second model element declines the package.
+    """
+
+    def __init__(self) -> None:
+        self._model: package.ModelElement | None = None
+        self._printable: list[bool] = []
+
+    def markup(self, window: bytes) -> None:
+        """Read one of the worker's own markup windows."""
+        if package.declares_dtd(window):
+            raise NativeUnavailable(NativeFallback.DOCUMENT_TYPE)
+        for match in _TAG.finditer(window):
+            self._tag(match.group(1), match.group(2), match.group(3))
+
+    def closed_markup(self, window: bytes) -> None:
+        """Read an admission window, or raise ``Ambiguous`` where its cut could matter.
+
+        Admission's raw windows end elsewhere than the worker's markup windows.
+        Only tags that close before another ``<`` read alike in both, so any
+        other model or item tag makes the reading uncertain.
+        """
+        if package.declares_dtd(window):
+            raise NativeUnavailable(NativeFallback.DOCUMENT_TYPE)
+        for match in _CLOSED_TAG.finditer(window):
+            if not match.group(4):
+                raise package.Ambiguous("unclosed model or item tag")
+            self._tag(match.group(1), match.group(2), match.group(3))
+
+    def _tag(self, prefix: bytes | None, tag: bytes, raw: bytes) -> None:
+        attrs = package.attributes(raw)
+        if tag == b"model":
+            if self._model is not None:
+                raise NativeUnavailable(NativeFallback.SECOND_MODEL)
+            self._model = package.model_element(prefix, attrs)
+            if not self._model.plain:
+                raise NativeUnavailable(NativeFallback.MODEL_SEMANTICS)
+        elif self._model is None:
+            raise NativeUnavailable(NativeFallback.STRUCTURE_BEFORE_MODEL)
+        else:
+            self._printable.append(
+                attrs.get((None, b"printable"), b"1") in (b"1", b"true")
+            )
+
+    def part(self) -> PreflightPart:
+        if self._model is None:
+            raise NativeUnavailable(NativeFallback.MODEL_BEYOND_WINDOW)
+        return PreflightPart(self._model.unit, tuple(self._printable))
+
+
 def _scan_part(
     archive: zipfile.ZipFile, info: zipfile.ZipInfo, *, whole: bool
-) -> _Part:
+) -> PreflightPart:
     """The part's model element and, when *whole*, its build items' printability.
 
     A part that is not *whole* is read only through its first window: the model
     element opens the part, and a DTD can only precede it.
     """
-    model: package.ModelElement | None = None
-    printable: list[bool] = []
+    reading = PartReading()
     for window in package.markup_windows(archive, info, whole=whole):
-        if package.declares_dtd(window):
-            raise NativeUnavailable(NativeFallback.DOCUMENT_TYPE)
-        for match in _TAG.finditer(window):
-            prefix, tag, raw = match.group(1), match.group(2), match.group(3)
-            attrs = package.attributes(raw)
-            if tag == b"model":
-                if model is not None:
-                    raise NativeUnavailable(NativeFallback.SECOND_MODEL)
-                model = package.model_element(prefix, attrs)
-                if not model.plain:
-                    raise NativeUnavailable(NativeFallback.MODEL_SEMANTICS)
-            elif model is None:
-                raise NativeUnavailable(NativeFallback.STRUCTURE_BEFORE_MODEL)
-            else:
-                printable.append(
-                    attrs.get((None, b"printable"), b"1") in (b"1", b"true")
-                )
-    if model is None:
-        raise NativeUnavailable(NativeFallback.MODEL_BEYOND_WINDOW)
-    return _Part(model.unit, tuple(printable))
+        reading.markup(window)
+    return reading.part()
+
+
+def max_model_bytes() -> int:
+    """The model-part limit both the preflight and admission read packages under."""
+    return settings.mesh_3mf_max_xml_mb * 1024 * 1024
 
 
 def _preflight(path: Path) -> tuple[float, tuple[bool, ...]]:
@@ -125,7 +184,7 @@ def _preflight(path: Path) -> tuple[float, tuple[bool, ...]]:
     try:
         with zipfile.ZipFile(path) as archive:
             names, models = package.model_parts(
-                archive, max_model_bytes=settings.mesh_3mf_max_xml_mb * 1024 * 1024
+                archive, max_model_bytes=max_model_bytes()
             )
             if not package.is_opc(names):
                 raise NativeUnavailable(NativeFallback.NOT_OPC)
@@ -150,6 +209,121 @@ def _preflight(path: Path) -> tuple[float, tuple[bool, ...]]:
     return package.UNITS[parts[root].unit], parts[root].printable
 
 
+def source_identity(stat: os.stat_result) -> tuple[int, int, int, int, int]:
+    """The file a scan read: device, inode, size and both change times."""
+    return (
+        stat.st_dev,
+        stat.st_ino,
+        stat.st_size,
+        stat.st_mtime_ns,
+        stat.st_ctime_ns,
+    )
+
+
+@dataclass(frozen=True)
+class AdmittedPreflight:
+    """The preflight's answer, established by admission for one unchanged file.
+
+    ``source`` and ``directory`` name the file and archive admission read;
+    ``max_model_bytes`` is the limit it read them under. The worker takes the
+    answer only when all three still hold, and otherwise runs the preflight.
+    """
+
+    answer: PreflightPart
+    source: tuple[int, int, int, int, int]
+    directory: str
+    max_model_bytes: int
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.answer.unit) is not bytes
+            or self.answer.unit not in package.UNITS
+            or len(self.answer.printable) > MAX_ADMITTED_ITEMS
+            or any(type(flag) is not bool for flag in self.answer.printable)
+        ):
+            raise ValueError("invalid admitted preflight answer")
+        if (
+            type(self.source) is not tuple
+            or len(self.source) != _SOURCE_FIELDS
+            or any(type(field) is not int or field < 0 for field in self.source)
+        ):
+            raise ValueError("invalid admitted preflight source")
+        if type(self.directory) is not str or not _DIGEST.fullmatch(self.directory):
+            raise ValueError("invalid admitted preflight directory")
+        if type(self.max_model_bytes) is not int or self.max_model_bytes < 1:
+            raise ValueError("invalid admitted preflight limit")
+
+    def encode(self) -> dict[str, object]:
+        return {
+            "unit": self.answer.unit.decode("ascii"),
+            "printable": "".join(
+                "1" if flag else "0" for flag in self.answer.printable
+            ),
+            "source": list(self.source),
+            "directory": self.directory,
+            "max_model_bytes": self.max_model_bytes,
+        }
+
+    @classmethod
+    def decode(cls, raw: object) -> AdmittedPreflight:
+        """Parse :meth:`encode`'s form, refusing anything else with ``ValueError``."""
+        if not isinstance(raw, dict) or set(raw) != {
+            "unit",
+            "printable",
+            "source",
+            "directory",
+            "max_model_bytes",
+        }:
+            raise ValueError("invalid admitted preflight fields")
+        units = {name.decode("ascii"): name for name in package.UNITS}
+        unit, printable, source = raw["unit"], raw["printable"], raw["source"]
+        if (
+            type(unit) is not str
+            or unit not in units
+            or type(printable) is not str
+            or not set(printable) <= {"0", "1"}
+            or type(source) is not list
+        ):
+            raise ValueError("invalid admitted preflight fields")
+        return cls(
+            PreflightPart(units[unit], tuple(flag == "1" for flag in printable)),
+            # Each field's type and range are checked on construction.
+            cast(tuple[int, int, int, int, int], tuple(source)),
+            raw["directory"],
+            raw["max_model_bytes"],
+        )
+
+
+def _admitted(
+    path: Path, admitted: AdmittedPreflight
+) -> tuple[float, tuple[bool, ...]] | None:
+    """*admitted*'s answer when it is still about the package at *path*.
+
+    The same file, unchanged since admission read it, with the same central
+    directory (every entry's name, size, CRC and placement) under the same
+    limit gives the preflight the same answer; anything else is scanned again.
+    """
+    if admitted.max_model_bytes != max_model_bytes():
+        return None
+    try:
+        if source_identity(path.stat()) != admitted.source:
+            return None
+        with zipfile.ZipFile(path) as archive:
+            if package.directory_digest(archive) != admitted.directory:
+                return None
+    except (
+        OSError,
+        ValueError,
+        EOFError,
+        RuntimeError,
+        NotImplementedError,
+        zipfile.BadZipFile,
+    ):
+        # The preflight reports an unreadable package with its own reason.
+        return None
+    return package.UNITS[admitted.answer.unit], admitted.answer.printable
+
+
 def _transform(fields: Any, unit: float) -> NDArray[np.float64]:
     import numpy as np
 
@@ -167,18 +341,32 @@ def _transform(fields: Any, unit: float) -> NDArray[np.float64]:
     return transform
 
 
-def read_scene(path: Path, *, max_faces: int) -> ExpandedScene:
+def read_scene(
+    path: Path, *, max_faces: int, admitted: AdmittedPreflight | None = None
+) -> ExpandedScene:
     """The package's scene, or ``NativeUnavailable`` for the XML reader."""
+    return read_scene_with_preflight(path, max_faces=max_faces, admitted=admitted)[0]
+
+
+def read_scene_with_preflight(
+    path: Path, *, max_faces: int, admitted: AdmittedPreflight | None = None
+) -> tuple[ExpandedScene, NativePreflight]:
+    """The package's scene and who established its preflight.
+
+    *admitted* answers the preflight only while it still describes the file;
+    otherwise the worker scans the package itself.
+    """
     if _BINDING is None:
         raise NativeUnavailable(NativeFallback.BINDING_UNAVAILABLE)
     # The generated binding declares every handle optional; a failed call
     # raises instead of returning None, so its objects are used untyped.
     lib3mf, wrapper = _BINDING
     try:
-        unit, printable = _preflight(path)
+        reused = None if admitted is None else _admitted(path, admitted)
+        unit, printable = _preflight(path) if reused is None else reused
         model: Any = wrapper.CreateModel()
         model.QueryReader("3mf").ReadFromFile(str(path))
-        return _scene(lib3mf, wrapper, model, unit, printable, max_faces=max_faces)
+        scene = _scene(lib3mf, wrapper, model, unit, printable, max_faces=max_faces)
     except MemoryError as exc:
         # Out of memory under the worker's ceiling is a valid package too
         # large to read here; the heavier XML reader would fail the same way.
@@ -187,6 +375,9 @@ def read_scene(path: Path, *, max_faces: int) -> ExpandedScene:
         if "bad_alloc" in str(exc):
             raise GeometryError("resource_limit") from exc
         raise NativeUnavailable(NativeFallback.LIB3MF_REFUSED) from exc
+    return scene, (
+        NativePreflight.WORKER if reused is None else NativePreflight.ADMISSION
+    )
 
 
 def _scene(

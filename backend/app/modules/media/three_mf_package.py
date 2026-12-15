@@ -12,6 +12,7 @@ each caller then takes its conservative path.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import re
@@ -156,6 +157,33 @@ def model_parts(
     ):
         raise Ambiguous("model limits")
     return names, models
+
+
+_DIRECTORY_ENTRY = struct.Struct("<IIQQQHH")
+
+
+def directory_digest(archive: zipfile.ZipFile) -> str:
+    """A SHA-256 over every central directory entry, in directory order.
+
+    Each entry contributes its name, CRC, sizes, codec, flags and offset, so
+    two reads agree on it only when they read the same parts at the same places.
+    """
+    digest = hashlib.sha256()
+    for info in archive.infolist():
+        name = info.filename.encode("utf-8", "surrogatepass")
+        digest.update(
+            _DIRECTORY_ENTRY.pack(
+                len(name),
+                info.CRC,
+                info.file_size,
+                info.compress_size,
+                info.header_offset,
+                info.compress_type,
+                info.flag_bits,
+            )
+        )
+        digest.update(name)
+    return digest.hexdigest()
 
 
 def is_opc(names: dict[str, zipfile.ZipInfo]) -> bool:
