@@ -16,6 +16,7 @@ import {
   type RenderAppOptions,
 } from "@/test-support/render";
 import { AuthContext } from "@/lib/auth-context";
+import { lotText } from "../text";
 import { CostLotsPanel } from "..";
 
 const path = "/api/v1/cost-lots";
@@ -28,8 +29,10 @@ const failure: CostLotCandidate = {
   historical_job_id: 7,
   ordinal: 1,
   model_id: 5,
+  model_name: "Bracket",
   remote_filename: "bracket.gcode",
   printer_id: 2,
+  printer_name: "Workshop SV08",
   state: "failed",
   finished_at: moment,
   build_id: null,
@@ -43,6 +46,8 @@ const draft: CostLot = {
   version: 1,
   accepted_units: 0,
   total: null,
+  cost_per_unit: null,
+  available_units: null,
   build_id: null,
   closed_at: null,
   created_at: moment,
@@ -51,6 +56,20 @@ const draft: CostLot = {
   piece_lines: [],
   confirmation: null,
   receipt: null,
+  attempt_labels: [
+    {
+      attempt_id: 41,
+      model_name: "Bracket",
+      printer_name: "Workshop SV08",
+      file_name: "bracket.gcode",
+    },
+    {
+      attempt_id: 42,
+      model_name: "Bracket",
+      printer_name: "Workshop SV08",
+      file_name: "bracket.gcode",
+    },
+  ],
 };
 
 const pending: CostLotPreview = {
@@ -194,8 +213,17 @@ const closed: CostLot = {
   state: "closed",
   closed_at: moment,
   total: reviewed.total,
+  cost_per_unit: reviewed.cost_per_unit,
+  available_units: 4,
   receipt,
 };
+const completedPrint = /^bracket\.gcode · Bracket · Workshop SV08 · Completed/;
+const failedPrint = /^bracket\.gcode · Bracket · Workshop SV08 · Failed/;
+
+/** The reading under a headline figure of the lot. */
+function headline(label: string) {
+  return screen.getAllByTitle(label)[0]?.nextElementSibling;
+}
 
 function setup(options: RenderAppOptions = {}) {
   const app = renderApp(<CostLotsPanel />, {
@@ -214,13 +242,18 @@ function setup(options: RenderAppOptions = {}) {
     user,
     async open() {
       await user.click(await screen.findByRole("button", { name: /^Workshop run/ }));
-      await screen.findByRole("button", { name: "Preview lot" });
+      await screen.findByRole("button", { name: /^(Preview lot|Refresh preview)$/ });
     },
+    /** Waits for the preview a draft loads on entry, or asks for one when none is shown. */
     async preview() {
-      const button = await screen.findByRole("button", { name: "Preview lot" });
+      const button = await screen.findByRole("button", {
+        name: /^(Preview lot|Refresh preview)$/,
+      });
       await waitFor(() => expect(button).toBeEnabled());
-      await user.click(button);
-      await screen.findByRole("heading", { name: "Lot preview" });
+      if (button.textContent === "Preview lot") await user.click(button);
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Refresh preview" })).toBeEnabled(),
+      );
     },
   };
 }
@@ -235,8 +268,8 @@ describe("CostLotsPanel", () => {
       },
     });
     await app.user.click(await screen.findByRole("button", { name: "Load more lots" }));
-    expect(await screen.findByRole("button", { name: /^Second lot/ })).toHaveTextContent("Closed");
-    expect(screen.getByRole("button", { name: /^Second lot/ })).toHaveTextContent("4 accepted");
+    expect(await screen.findByRole("row", { name: /^Second lot/ })).toHaveTextContent("Closed");
+    expect(screen.getByRole("row", { name: /^Second lot/ })).toHaveTextContent("4 / 4");
     expect(screen.getByRole("button", { name: /^Workshop run/ })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Load more lots" })).not.toBeInTheDocument();
   });
@@ -253,13 +286,14 @@ describe("CostLotsPanel", () => {
     });
     await app.user.click(screen.getByRole("button", { name: "New lot" }));
     await app.user.type(screen.getByRole("textbox", { name: "Lot reference" }), draft.reference);
+    await app.user.clear(screen.getByRole("textbox", { name: "Currency code" }));
     await app.user.type(screen.getByRole("textbox", { name: "Currency code" }), "eur");
-    await app.user.click(await screen.findByRole("checkbox", { name: /Attempt #42/ }));
-    await app.user.click(screen.getByRole("button", { name: "Load more attempts" }));
-    await app.user.click(await screen.findByRole("checkbox", { name: /Attempt #41/ }));
+    await app.user.click(await screen.findByRole("checkbox", { name: completedPrint }));
+    await app.user.click(screen.getByRole("button", { name: "Load more prints" }));
+    await app.user.click(await screen.findByRole("checkbox", { name: failedPrint }));
     await app.user.type(screen.getByRole("searchbox", { name: "Search prints" }), "filter{Enter}");
-    expect(await screen.findByText("No available attempts match this search.")).toBeVisible();
-    expect(screen.getByText("Selected attempts (2)")).toBeVisible();
+    expect(await screen.findByText("No finished prints match this search.")).toBeVisible();
+    expect(screen.getByText("Selected prints (2)")).toBeVisible();
     await app.user.click(screen.getByRole("button", { name: "Save draft" }));
     expect(await screen.findByRole("heading", { name: draft.reference })).toBeVisible();
     expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toEqual({
@@ -290,10 +324,13 @@ describe("CostLotsPanel", () => {
     });
     await app.open();
     await app.preview();
-    expect(screen.getByRole("heading", { name: /^Attempt #41 · EUR/ })).toBeVisible();
-    expect(screen.getByText(/Job #7, execution 1.*Failed/)).toBeVisible();
-    expect(screen.getByRole("heading", { name: /^Attempt #42 · EUR/ })).toBeVisible();
-    expect(screen.getByText(/Job #7, execution 2.*Completed/)).toBeVisible();
+    // Each print reads by its file, printer, outcome and cost.
+    expect(screen.getByRole("row", { name: /Failed/ })).toHaveTextContent(
+      /^bracket\.gcode · Plate 1Workshop SV08.*Failed2\.001\.000\.003\.00$/,
+    );
+    expect(screen.getByRole("row", { name: /Completed/ })).toHaveTextContent(
+      /Completed3\.001\.001\.005\.00Estimated$/,
+    );
     await app.user.type(screen.getByRole("textbox", { name: "Produced" }), "5");
     await app.user.type(screen.getByRole("textbox", { name: "Accepted" }), "6");
     expect(screen.getByRole("button", { name: "Confirm quantities" })).toBeDisabled();
@@ -301,17 +338,18 @@ describe("CostLotsPanel", () => {
     await app.user.type(screen.getByRole("textbox", { name: "Accepted" }), "4");
     await app.user.click(screen.getByRole("button", { name: "Confirm quantities" }));
     await screen.findByText("Output confirmed. Review the updated costs before closing.");
-    expect(JSON.parse(app.requestsWithMethod("POST").at(-1)?.body ?? "")).toEqual({
+    const confirmation = app
+      .requestsWithMethod("POST")
+      .findLast(({ url }) => url.endsWith("/confirm-output"));
+    expect(JSON.parse(confirmation?.body ?? "")).toEqual({
       version: 1,
       preview_hash: pending.preview_hash,
       produced_units: 5,
       accepted_units: 4,
     });
     await app.preview();
-    expect(screen.getByText("Cost per accepted piece").nextElementSibling).toHaveTextContent(
-      "EUR 2.35",
-    );
-    expect(screen.getByText("Bag").nextElementSibling).toHaveTextContent("EUR 0.40");
+    expect(headline("Cost per accepted piece")).toHaveTextContent("2.35 EUR");
+    expect(screen.getByRole("row", { name: /^Bag/ })).toHaveTextContent(/0\.40$/);
     expect(screen.getByRole("button", { name: "Close lot" })).toBeDisabled();
     await app.user.click(
       screen.getByRole("checkbox", { name: "I accept the estimated costs in this preview." }),
@@ -319,8 +357,11 @@ describe("CostLotsPanel", () => {
     await app.user.click(screen.getByRole("button", { name: "Close lot" }));
     const dialog = within(screen.getByRole("dialog", { name: "Close lot" }));
     await app.user.click(dialog.getByRole("button", { name: "Close lot" }));
-    expect(await screen.findByRole("heading", { name: "Closed receipt" })).toBeVisible();
-    expect(screen.getByText("Estimates accepted at closing.")).toBeVisible();
+    expect(await screen.findByText("Estimates accepted at closing.")).toBeVisible();
+    expect(screen.getByRole("heading", { name: draft.reference }).parentElement).toHaveTextContent(
+      "Closed",
+    );
+    expect(screen.queryByRole("button", { name: "Close lot" })).toBeNull();
     expect(JSON.parse(app.requestsWithMethod("POST").at(-1)?.body ?? "")).toEqual({
       version: 2,
       preview_hash: reviewed.preview_hash,
@@ -358,20 +399,17 @@ describe("CostLotsPanel", () => {
     });
     await app.open();
     await app.preview();
-    expect(screen.getByText("Cost per accepted piece").nextElementSibling).toHaveTextContent(
-      "Unavailable",
-    );
-    expect(screen.queryByText("Shipment positions")).not.toBeInTheDocument();
+    // A loss has no cost per piece: the whole lot cost reads as the loss.
+    expect(screen.queryByTitle("Cost per accepted piece")).toBeNull();
+    expect(headline("Loss")).toHaveTextContent("8.00 EUR");
     await app.user.click(screen.getByRole("button", { name: "Close as loss" }));
     await app.user.click(
       within(screen.getByRole("dialog", { name: "Close as loss" })).getByRole("button", {
         name: "Close as loss",
       }),
     );
-    expect(await screen.findByRole("heading", { name: "Closed receipt" })).toBeVisible();
-    expect(
-      screen.getByText("Production loss. No accepted pieces or shipment positions."),
-    ).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Close as loss" })).toBeNull());
+    expect(screen.getByText(lotText("loss"))).toBeVisible();
   });
 
   it("links an assembly explicitly when selecting attempts for multiple component models", async () => {
@@ -391,10 +429,11 @@ describe("CostLotsPanel", () => {
     });
     await app.user.click(screen.getByRole("button", { name: "New lot" }));
     await app.user.type(screen.getByRole("textbox", { name: "Lot reference" }), draft.reference);
+    await app.user.clear(screen.getByRole("textbox", { name: "Currency code" }));
     await app.user.type(screen.getByRole("textbox", { name: "Currency code" }), "EUR");
-    const selector = (await screen.findAllByRole("button", { name: "Use assembly #9" }))[0];
+    const selector = (await screen.findAllByRole("button", { name: lotText("assemblySelect") }))[0];
     await app.user.click(selector);
-    expect(await screen.findByText("Assembly #9 · Bracket assembly")).toBeVisible();
+    expect(await screen.findByText("Bracket assembly")).toBeVisible();
     await app.user.click(screen.getByRole("checkbox", { name: /fastener.gcode/ }));
     await app.user.click(screen.getByRole("button", { name: "Save draft" }));
     await screen.findByRole("heading", { name: draft.reference });
@@ -487,10 +526,10 @@ describe("CostLotsPanel", () => {
     });
     await app.open();
     await app.preview();
-    expect(screen.getAllByText("Known subtotal")[0].nextElementSibling).toHaveTextContent(
-      "EUR 0.00",
-    );
-    expect(screen.getByText("At least one attempt has incomplete costs.")).toBeVisible();
+    expect(headline("Known cost so far")).toHaveTextContent("0.00 EUR");
+    // The print's own step names the missing cost and where to set it.
+    expect(screen.getByText("1 print has no electricity cost.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Set an electricity tariff" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Close lot" })).not.toBeInTheDocument();
   });
 
@@ -521,7 +560,7 @@ describe("CostLotsPanel", () => {
       }),
     );
     await app.user.click(await screen.findByRole("button", { name: "Retry original request" }));
-    expect(await screen.findByRole("heading", { name: "Closed receipt" })).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Close lot" })).toBeNull());
     expect(calls[0].key).toMatch(/^[a-f0-9]{32}$/);
     expect(calls[1]).toEqual(calls[0]);
   });
@@ -563,7 +602,7 @@ describe("CostLotsPanel", () => {
     await app.user.clear(reference);
     await app.user.type(reference, "Updated run");
     await app.user.click(screen.getByRole("button", { name: "Save draft" }));
-    const rebase = await screen.findByRole("button", { name: "Keep my edits on version 2" });
+    const rebase = await screen.findByRole("button", { name: lotText("keepEdits") });
     expect(reference).toHaveValue("Updated run");
     expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
     await app.user.click(rebase);
@@ -588,16 +627,22 @@ describe("CostLotsPanel", () => {
       },
     });
     await app.open();
+    const archives = () =>
+      app.requestsWithMethod("POST").filter(({ url }) => url.endsWith("/archive"));
     await app.user.click(screen.getByRole("button", { name: "Archive draft" }));
-    expect(app.requestsWithMethod("POST")).toHaveLength(0);
+    expect(archives()).toHaveLength(0);
     await app.user.click(
       within(screen.getByRole("dialog", { name: "Archive draft" })).getByRole("button", {
         name: "Archive lot",
       }),
     );
-    expect(await screen.findByText("Archived · EUR")).toBeVisible();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: draft.reference }).parentElement,
+      ).toHaveTextContent("Archived"),
+    );
     expect(screen.queryByRole("button", { name: "Archive draft" })).not.toBeInTheDocument();
-    expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toEqual({ version: 1 });
+    expect(JSON.parse(archives()[0]?.body ?? "")).toEqual({ version: 1 });
   });
 
   it("does not fetch private lots for a member", () => {
@@ -646,5 +691,196 @@ describe("CostLotsPanel", () => {
     expect(screen.queryByText("Workshop run")).not.toBeInTheDocument();
     expect(app.client.getQueriesData({ queryKey: ["cost-lots"] })).toEqual([]);
     expect(app.client.getMutationCache().getAll()).toHaveLength(0);
+  });
+
+  describe("review failures", () => {
+    /** Opening a draft with prints asks for its preview on its own. */
+    async function requestPreview(app: ReturnType<typeof setup>) {
+      await app.open();
+    }
+
+    it("asks for a new preview when the draft moved during review", async () => {
+      const app = setup({
+        routes: { [`POST ${lotPath}/preview`]: () => json({ ...pending, version: 9 }) },
+      });
+      await requestPreview(app);
+      expect(await screen.findByRole("alert")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Confirm quantities" })).toBeNull();
+    });
+
+    it("reports a preview the server could not build", async () => {
+      const app = setup({
+        routes: { [`POST ${lotPath}/preview`]: () => json({ detail: "boom" }, 500) },
+      });
+      await requestPreview(app);
+      expect(await screen.findByRole("alert")).toBeVisible();
+    });
+
+    it("rereads a draft whose preview conflicts", async () => {
+      const app = setup({
+        routes: {
+          [`POST ${lotPath}/preview`]: () => json({ detail: "cost_lot_version_conflict" }, 409),
+        },
+      });
+      await requestPreview(app);
+      expect(await screen.findByRole("alert")).toBeVisible();
+      await waitFor(() =>
+        expect(app.requests().filter(({ url }) => url === lotPath).length).toBeGreaterThan(1),
+      );
+    });
+
+    it("withholds closure while confirmed output is being changed", async () => {
+      const app = setup({
+        routes: {
+          [`GET ${lotPath}`]: () => json(confirmed),
+          [`POST ${lotPath}/preview`]: () => json(reviewed),
+        },
+      });
+      await app.open();
+      await app.preview();
+      const produced = screen.getByRole("textbox", { name: "Produced" });
+      await app.user.clear(produced);
+      await app.user.type(produced, "x");
+      expect(screen.getByText(lotText("outputUnconfirmed"))).toBeVisible();
+      expect(
+        screen.getByRole("checkbox", { name: "I accept the estimated costs in this preview." }),
+      ).toBeDisabled();
+    });
+  });
+
+  describe("draft editing", () => {
+    it("discards changed edits only after confirmation", async () => {
+      const app = setup();
+      await app.open();
+      await app.user.click(screen.getByRole("button", { name: "Edit draft" }));
+      await app.user.type(screen.getByRole("textbox", { name: "Lot reference" }), " B");
+      await app.user.click(screen.getByRole("button", { name: "Cancel" }));
+      const dialog = screen.getByRole("dialog", { name: lotText("discard") });
+      await app.user.click(within(dialog).getByRole("button", { name: lotText("discard") }));
+      expect(screen.queryByRole("textbox", { name: "Lot reference" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Edit draft" })).toBeVisible();
+    });
+
+    it("leaves an unchanged edit at once", async () => {
+      const app = setup();
+      await app.open();
+      await app.user.click(screen.getByRole("button", { name: "Edit draft" }));
+      await app.user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("textbox", { name: "Lot reference" })).toBeNull();
+    });
+
+    it("rereads candidates when an attempt was assigned elsewhere", async () => {
+      const app = setup({
+        routes: { [`PATCH ${lotPath}`]: () => json({ detail: "cost_lot_attempt_assigned" }, 409) },
+      });
+      await app.open();
+      await app.user.click(screen.getByRole("button", { name: "Edit draft" }));
+      await app.user.type(screen.getByRole("textbox", { name: "Lot reference" }), " B");
+      const candidateReads = () =>
+        app.requests().filter(({ url }) => url.startsWith(`${path}/candidates`)).length;
+      const before = candidateReads();
+      await app.user.click(screen.getByRole("button", { name: "Save draft" }));
+      expect(await screen.findByRole("alert")).toBeVisible();
+      await waitFor(() => expect(candidateReads()).toBeGreaterThan(before));
+    });
+  });
+
+  describe("attempt picker", () => {
+    async function newLot(app: ReturnType<typeof setup>) {
+      await app.user.click(screen.getByRole("button", { name: "New lot" }));
+    }
+
+    it("marks attempts of another model unavailable", async () => {
+      const unnamed: CostLotCandidate = {
+        ...failure,
+        id: 43,
+        ordinal: 3,
+        model_id: 99,
+        remote_filename: "",
+      };
+      const app = setup({
+        routes: {
+          [`GET ${candidatesPath}`]: () => json({ items: [retry, unnamed], next_cursor: null }),
+        },
+      });
+      await newLot(app);
+      await app.user.click(await screen.findByRole("checkbox", { name: completedPrint }));
+      const other = screen.getByRole("checkbox", {
+        name: new RegExp(`^${lotText("untitledPrint")}`),
+      });
+      expect(other).toBeDisabled();
+      expect(screen.getByText(new RegExp(lotText("otherProduct")))).toBeVisible();
+      await app.user.click(screen.getByRole("checkbox", { name: completedPrint }));
+      expect(other).toBeEnabled();
+    });
+
+    it("retries candidates that could not be read", async () => {
+      const app = setup({ routes: { [`GET ${candidatesPath}`]: () => json({}, 500) } });
+      await newLot(app);
+      expect(await screen.findByText(lotText("candidatesFailed"))).toBeVisible();
+      app.route({
+        [`GET ${candidatesPath}`]: () => json({ items: [retry], next_cursor: null }),
+      });
+      await app.user.click(screen.getByRole("button", { name: "Retry" }));
+      expect(await screen.findByRole("checkbox", { name: completedPrint })).toBeVisible();
+    });
+
+    it("shows every candidate again when the search is cleared", async () => {
+      const app = setup({
+        routes: { [`GET ${candidatesPath}&q=none`]: () => json({ items: [], next_cursor: null }) },
+      });
+      await newLot(app);
+      const search = await screen.findByRole("searchbox", { name: "Search prints" });
+      await app.user.type(search, "none{Enter}");
+      expect(await screen.findByText(lotText("candidatesEmpty"))).toBeVisible();
+      await app.user.clear(search);
+      expect(await screen.findByRole("checkbox", { name: completedPrint })).toBeVisible();
+    });
+  });
+
+  describe("draft facts", () => {
+    const linked: CostLot = {
+      ...draft,
+      build_id: 9,
+      attempt_ids: [],
+      lot_lines: [{ kind: "fixed", label: "Setup", category: "labor", amount: "1.00" }],
+      piece_lines: [{ kind: "fixed", label: "Bag", category: "packaging", amount: "0.10" }],
+    };
+
+    it("lists the assembly, lines, or missing attempts of a draft", async () => {
+      const app = setup({
+        routes: {
+          [`GET ${lotPath}`]: () => json(linked),
+          "GET /api/v1/multipart-builds/9": () => json({ id: 9, name: "Bracket assembly" }),
+        },
+      });
+      await app.user.click(await screen.findByRole("button", { name: /^Workshop run/ }));
+      expect(await screen.findByText("Bracket assembly")).toBeVisible();
+      expect(screen.getByText(lotText("noSelection"))).toBeVisible();
+      expect(screen.getByText("Setup")).toBeVisible();
+      expect(screen.getByText("Bag")).toBeVisible();
+    });
+
+    it("shows the saved lines of a draft that changed during an edit", async () => {
+      let saved = draft;
+      const app = setup({
+        routes: {
+          [`GET ${lotPath}`]: () => json(saved),
+          [`PATCH ${lotPath}`]: () => {
+            saved = { ...linked, version: 2 };
+            return json({ detail: "cost_lot_version_conflict" }, 409);
+          },
+          "GET /api/v1/multipart-builds/9": () => json({ id: 9, name: "Bracket assembly" }),
+        },
+      });
+      await app.open();
+      await app.user.click(screen.getByRole("button", { name: "Edit draft" }));
+      await app.user.type(screen.getByRole("textbox", { name: "Lot reference" }), " B");
+      await app.user.click(screen.getByRole("button", { name: "Save draft" }));
+      expect(await screen.findByRole("heading", { name: lotText("currentDraft") })).toBeVisible();
+      expect(screen.getAllByDisplayValue("Setup")[0]).toBeDisabled();
+      expect(screen.getAllByDisplayValue("Bag")[0]).toBeDisabled();
+    });
   });
 });

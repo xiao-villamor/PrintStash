@@ -83,7 +83,7 @@ test.describe("dropdown viewport placement", () => {
         expect(bounds!.y).toBeGreaterThanOrEqual(0);
         expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(260);
       }).toPass();
-      for (const name of ["Most printed models", "Top collections"]) {
+      for (const name of ["Most printed Models", "Top collections"]) {
         const option = panel.getByRole("checkbox", { name });
         await option.scrollIntoViewIfNeeded();
         await expect(async () => {

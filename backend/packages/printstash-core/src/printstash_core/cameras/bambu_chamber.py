@@ -8,7 +8,9 @@ from functools import lru_cache
 from printstash_core.networking.url_safety import PinnedTarget
 
 # The existing Bambu provider owns the manufacturer's trust roots.
-from printstash_core.printers.bambu import _BAMBU_CA_CERTIFICATES  # pyright: ignore[reportPrivateUsage]
+from printstash_core.printers.bambu import (
+    _BAMBU_CA_CERTIFICATES,  # pyright: ignore[reportPrivateUsage]
+)
 
 
 @lru_cache(maxsize=1)

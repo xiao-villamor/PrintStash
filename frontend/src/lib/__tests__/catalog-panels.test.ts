@@ -87,7 +87,7 @@ describe("catalogFigure", () => {
     );
 
     expect(figure.shown).toBe("847 g");
-    expect(figure.detail).toMatch(/16\.00/);
+    expect(figure.detail).toMatch(/16\.00 of material lost$/);
   });
 
   it("has no figure without prints to measure", () => {
@@ -111,14 +111,14 @@ describe("catalogList", () => {
       "queue_wait",
       row({ printer_id: 1 }, { p50_seconds: value(600), p95_seconds: value(1800) }),
       "Voron",
-      /typical.*slow/,
+      /^10m.*Slow waits: 30m/,
     ],
     ["dispatch_retries", row({ printer_id: 2 }, { retries: value(7) }), "Ender", /^7$/],
     [
       "between_failures",
       row({ printer_id: 1 }, { mean_prints: value(6.7), mean_hours: value(8.7) }),
       "Voron",
-      /6\.7 prints · 8\.7 h/,
+      /^6\.7 prints · 8\.7 h of printing between failures$/,
     ],
     ["printer_utilization", row({ printer_id: 1 }, { utilization: rate(1, 4) }), "Voron", /^25%$/],
     [
@@ -128,7 +128,7 @@ describe("catalogList", () => {
         { print_hours: value(108), elapsed_hours: value(48) },
       ),
       "Voron · belts",
-      /108 h printed · 2 d ago/,
+      /^108 h · Serviced 2 d ago$/,
     ],
     ["top_models", row({ model_id: 5 }, { completed: value(58) }), "Benchy", /^58$/],
     ["printed_revisions", row({ model_id: 5 }, { revisions: value(3) }), "Benchy", /^3$/],
@@ -142,7 +142,7 @@ describe("catalogList", () => {
     [
       "thermal_stability",
       row({ printer_id: 1, material_type: "ASA", sensor: "bed" }, { stddev_c: value(0.4) }),
-      "Voron · ASA · Bed",
+      "Voron · Bed · ASA",
       /±0\.4 °C/,
     ],
     [
@@ -151,13 +151,13 @@ describe("catalogList", () => {
         { printer_id: 1, material_type: "ASA", sensor: "nozzle" },
         { mean_deviation_c: value(5) },
       ),
-      "Voron · ASA · Nozzle",
+      "Voron · Nozzle · ASA",
       /\+5 °C/,
     ],
     [
       "heatup_time",
       row({ printer_id: 2, material_type: "PLA", sensor: "chamber" }, { mean_seconds: value(130) }),
-      "Ender · PLA · Chamber",
+      "Ender · Chamber · PLA",
       /2/,
     ],
     [
@@ -172,8 +172,10 @@ describe("catalogList", () => {
   ])("reads %s", (metric, source, label, shown) => {
     const [read] = catalogList(metric, [source], ctx);
 
-    expect(read?.label).toBe(label);
-    expect(read?.shown).toMatch(shown);
+    // The name reads in full: the group, then its quieter detail.
+    expect([read?.label, read?.detail].filter(Boolean).join(" · ")).toBe(label);
+    // The reading, then the second reading under its bar.
+    expect([read?.shown, read?.note].filter(Boolean).join(" · ")).toMatch(shown);
   });
 
   it("orders rows by their bar, largest first", () => {

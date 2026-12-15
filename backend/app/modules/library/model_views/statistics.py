@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from time import monotonic
 from typing import Literal, Optional
@@ -12,6 +13,7 @@ from sqlalchemy.engine import RowMapping
 from sqlmodel import Session, col, select
 
 from app.core.config import settings
+from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     SENTINEL_FILE_HASH,
@@ -38,6 +40,7 @@ from app.modules.analytics.reads import projected_dashboard_prints
 from app.schemas.models import (
     CollectionStatRead,
     FilamentStatRead,
+    LibraryCountsRead,
     ModelStatRead,
     PrintDataCoverageRead,
     PrinterFailuresRead,
@@ -57,10 +60,9 @@ from app.schemas.print_history_statistics import (
     PrintHistoryJobRead,
     PrintHistoryJobsRead,
     PrintHistoryTotals,
-    StatsPeriod,
 )
 
-from .access import _apply_model_access
+from .access import accessible_live_model_ids_stmt
 
 # ---------------------------------------------------------------------------
 # Vault stats
@@ -93,13 +95,27 @@ def _cached_storage_usage(session: Session) -> dict:
     return usage
 
 
+def library_counts(session: Session, user: User) -> LibraryCountsRead:
+    """The Model and file totals of ``vault_stats``, without vault-wide facts.
+
+    A read-only dashboard key reads this instead of ``vault_stats``, whose
+    collection, tag, printer and storage figures ignore the caller's access.
+    """
+    model_ids = accessible_live_model_ids_stmt(session, user).cte("vault_models")
+    model_count, file_count = session.execute(
+        select(
+            select(func.count()).select_from(model_ids).scalar_subquery(),
+            select(func.count(File.id))
+            .join(model_ids, model_ids.c.id == File.model_id)
+            .where(live(File))
+            .scalar_subquery(),
+        )
+    ).one()
+    return LibraryCountsRead(model_count=model_count, file_count=file_count)
+
+
 def vault_stats(session: Session, user: User) -> VaultStatsRead:
-    live_model_ids = select(Model.id).where(
-        live(Model), Model.hash != SENTINEL_MODEL_HASH
-    )
-    live_model_ids = _apply_model_access(live_model_ids, session, user).cte(
-        "vault_models"
-    )
+    live_model_ids = accessible_live_model_ids_stmt(session, user).cte("vault_models")
     file_stats = (
         select(
             func.count(File.id).label("file_count"),
@@ -170,8 +186,45 @@ _STATS_PERIODS: dict[str, Optional[int]] = {
 }
 
 
-def print_statistics(session: Session, period: str) -> PrintStatisticsRead:
-    """Aggregate print outcomes and completed-job costs over a preset time window.
+@dataclass(frozen=True)
+class StatsWindow:
+    """Prints that finished in ``[start_at, end_at)``; no start reaches all history.
+
+    ``period`` names the preset that produced the window, or ``custom`` for
+    explicit bounds, so a read reports which window it answered.
+    """
+
+    period: str
+    start_at: datetime | None
+    end_at: datetime
+
+
+def stats_window(
+    period: str,
+    start_at: datetime | None = None,
+    end_at: datetime | None = None,
+) -> StatsWindow:
+    """Resolve a preset, or explicit bounds when a start is given.
+
+    Explicit bounds win over the preset and must be ordered. Without a start the
+    preset counts back from ``end_at`` (now by default).
+    """
+    end = ensure_utc(end_at) if end_at is not None else utcnow()
+    if start_at is not None:
+        start = ensure_utc(start_at)
+        if start >= end:
+            raise OperationError("stats_window_empty", kind=ErrorKind.UNPROCESSABLE)
+        return StatsWindow("custom", start, end)
+    if period not in _STATS_PERIODS:
+        period = "30d"
+    lookback = _STATS_PERIODS[period]
+    return StatsWindow(
+        period, end - timedelta(days=lookback) if lookback is not None else None, end
+    )
+
+
+def print_statistics(session: Session, window: StatsWindow) -> PrintStatisticsRead:
+    """Aggregate print outcomes and completed-job costs over a time window.
 
     Reads the cost and effective filament grams that were resolved and
     frozen once, at completion time (see
@@ -180,17 +233,10 @@ def print_statistics(session: Session, period: str) -> PrintStatisticsRead:
     load. A profile's price edited after a print completed does not change
     that print's historical cost.
     """
-    if period not in _STATS_PERIODS:
-        period = "30d"
-    lookback_days = _STATS_PERIODS[period]
-
-    end_at = utcnow()
-    start_at: Optional[datetime] = (
-        end_at - timedelta(days=lookback_days) if lookback_days is not None else None
-    )
-    rows = projected_dashboard_prints(session, start_at)
+    start_at, end_at = window.start_at, window.end_at
+    rows = projected_dashboard_prints(session, start_at, end_at)
     if rows is None:
-        rows = _transactional_print_rows(session, start_at)
+        rows = _transactional_print_rows(session, start_at, end_at)
 
     terminal_counts: Counter[PrintJobState] = Counter()
     printer_outcomes: defaultdict[
@@ -206,7 +252,7 @@ def print_statistics(session: Session, period: str) -> PrintStatisticsRead:
     grams_samples = 0
     grams_sum = 0.0
 
-    bucket_monthly = lookback_days is None or lookback_days > 90
+    bucket_monthly = start_at is None or end_at - start_at > timedelta(days=90)
 
     collection_acc: dict[Optional[int], dict] = {}
     filament_acc: dict[tuple, dict] = {}
@@ -430,7 +476,7 @@ def print_statistics(session: Session, period: str) -> PrintStatisticsRead:
     )[:10]
 
     return PrintStatisticsRead(
-        period=period,
+        period=window.period,
         start_at=start_at,
         end_at=end_at,
         total_prints=terminal_counts[PrintJobState.COMPLETED],
@@ -474,7 +520,7 @@ def print_statistics(session: Session, period: str) -> PrintStatisticsRead:
 
 
 def _transactional_print_rows(
-    session: Session, start_at: datetime | None
+    session: Session, start_at: datetime | None, end_at: datetime
 ) -> list[DashboardPrint]:
     scope = live_terminal_prints()
     anchor = scope.selected_columns.occurred_at
@@ -499,20 +545,21 @@ def _transactional_print_rows(
     ).outerjoin(Metadata, col(Metadata.file_id) == col(PrintJob.file_id))
     if start_at is not None:
         query = query.where(anchor >= ensure_utc(start_at).replace(tzinfo=None))
+    query = query.where(anchor < ensure_utc(end_at).replace(tzinfo=None))
     return [
         DashboardPrint(*row)
         for row in session.execute(query.order_by(col(PrintJob.id)))
     ]
 
 
-def _printer_history_rows(printer_id: int, period: StatsPeriod, end_at: datetime):
+def _printer_history_rows(printer_id: int, window: StatsWindow):
     anchor = func.coalesce(PrintJob.finished_at, PrintJob.created_at)
     known_revision = and_(
         File.file_type == FileType.GCODE,
         File.sha256 != SENTINEL_FILE_HASH,
         Model.hash != SENTINEL_MODEL_HASH,
     )
-    end_at = ensure_utc(end_at).replace(tzinfo=None)
+    end_at = window.end_at.replace(tzinfo=None)
     query = (
         select(
             PrintJob.id,
@@ -550,9 +597,8 @@ def _printer_history_rows(printer_id: int, period: StatsPeriod, end_at: datetime
             anchor < end_at,
         )
     )
-    lookback = _STATS_PERIODS[period]
-    if lookback is not None:
-        query = query.where(anchor >= end_at - timedelta(days=lookback))
+    if window.start_at is not None:
+        query = query.where(anchor >= window.start_at.replace(tzinfo=None))
     return query.subquery()
 
 
@@ -585,12 +631,11 @@ def _printed_revision(row: RowMapping) -> PrintedRevision | None:
 def printer_print_history(
     session: Session,
     printer_id: int,
-    period: StatsPeriod,
-    end_at: datetime,
+    window: StatsWindow,
     limit: int,
     offset: int,
 ) -> PrinterPrintHistoryRead:
-    rows = _printer_history_rows(printer_id, period, end_at)
+    rows = _printer_history_rows(printer_id, window)
     totals = _history_totals(rows)
     total = session.execute(select(*totals).select_from(rows)).mappings().one()
     revision = (
@@ -614,7 +659,7 @@ def printer_print_history(
         .all()
     )
     return PrinterPrintHistoryRead(
-        end_at=end_at,
+        end_at=window.end_at,
         totals=PrintHistoryTotals.model_validate(total),
         revisions=[
             PrintedRevisionTotals.model_validate(
@@ -629,14 +674,13 @@ def printer_print_history(
 def printer_print_history_jobs(
     session: Session,
     printer_id: int,
-    period: StatsPeriod,
-    end_at: datetime,
+    window: StatsWindow,
     limit: int,
     offset: int,
     state: FinishedPrintState | None,
     revision: int | Literal["unknown"] | None,
 ) -> PrintHistoryJobsRead:
-    rows = _printer_history_rows(printer_id, period, end_at)
+    rows = _printer_history_rows(printer_id, window)
     query = select(rows)
     if state is not None:
         query = query.where(rows.c.state == PrintJobState(state))

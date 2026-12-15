@@ -7,6 +7,7 @@ import {
   purgeMultipartModel,
 } from "@/lib/api/multipart-models";
 import { listTrash, restoreModel, purgeModel } from "@/lib/api/models";
+import { listCollectionTrash, restoreCollection, purgeCollection } from "@/lib/api/taxonomy";
 import {
   getActiveGcPlan,
   createGcPlan,
@@ -20,11 +21,17 @@ import { onAuthChange } from "@/lib/auth-store";
 import { ApiError, parseApiError } from "@/lib/errors";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { queryKeys } from "@/lib/query-client";
-import type { TrashedModelRead, TrashedMultipartModelRead, TrashPurgeRead } from "@/types";
+import type {
+  TrashedCollectionRead,
+  TrashedModelRead,
+  TrashedMultipartModelRead,
+  TrashPurgeRead,
+} from "@/types";
 
 export type TrashRow =
   | ({ kind: "model" } & TrashedModelRead)
-  | ({ kind: "multipart" } & TrashedMultipartModelRead);
+  | ({ kind: "multipart" } & TrashedMultipartModelRead)
+  | ({ kind: "collection" } & TrashedCollectionRead);
 export type TrashRowKey = `${TrashRow["kind"]}:${number}`;
 export function trashRowKey(row: TrashRow): TrashRowKey {
   return `${row.kind}:${row.id}`;
@@ -38,13 +45,15 @@ export function settingsTrashOptions() {
   return queryOptions({
     queryKey: settingsTrashKeys.rows,
     queryFn: async ({ signal }): Promise<TrashRow[]> => {
-      const [models, sets] = await Promise.all([
+      const [models, sets, collections] = await Promise.all([
         listTrash({ signal }),
         listMultipartTrash({ signal }),
+        listCollectionTrash({ signal }),
       ]);
       const rows: TrashRow[] = [
         ...models.map((row): TrashRow => ({ ...row, kind: "model" })),
         ...sets.map((row): TrashRow => ({ ...row, kind: "multipart" })),
+        ...collections.map((row): TrashRow => ({ ...row, kind: "collection" })),
       ];
       return rows.sort(
         (a, b) =>
@@ -72,6 +81,35 @@ export type TrashReceipt =
   | { kind: "restored" }
   | { kind: "purged"; result: TrashPurgeRead }
   | { kind: "plan"; plan: GcPlan };
+
+async function restoreTrashRow(row: TrashRow, options: { signal: AbortSignal }): Promise<void> {
+  switch (row.kind) {
+    case "model":
+      await restoreModel(row.id, options);
+      return;
+    case "multipart":
+      await restoreMultipartModel(row.id, options);
+      return;
+    case "collection":
+      await restoreCollection(row.id, options);
+      return;
+  }
+}
+
+function purgeTrashRow(
+  row: TrashRow,
+  confirmStorageRisk: boolean,
+  options: { signal: AbortSignal },
+): Promise<TrashPurgeRead> {
+  switch (row.kind) {
+    case "model":
+      return purgeModel(row.id, confirmStorageRisk, options);
+    case "multipart":
+      return purgeMultipartModel(row.id, confirmStorageRisk, options);
+    case "collection":
+      return purgeCollection(row.id, confirmStorageRisk, options);
+  }
+}
 
 export function useSettingsTrashCommand() {
   const client = useQueryClient();
@@ -142,18 +180,13 @@ export function useSettingsTrashCommand() {
       let receipt: TrashReceipt;
       switch (command.kind) {
         case "restore":
-          if (command.target.kind === "multipart")
-            await restoreMultipartModel(command.target.id, options);
-          else await restoreModel(command.target.id, options);
+          await restoreTrashRow(command.target, options);
           receipt = { kind: "restored" };
           break;
         case "purge":
           receipt = {
             kind: "purged",
-            result:
-              command.target.kind === "multipart"
-                ? await purgeMultipartModel(command.target.id, command.confirmStorageRisk, options)
-                : await purgeModel(command.target.id, command.confirmStorageRisk, options),
+            result: await purgeTrashRow(command.target, command.confirmStorageRisk, options),
           };
           break;
         case "preview": {

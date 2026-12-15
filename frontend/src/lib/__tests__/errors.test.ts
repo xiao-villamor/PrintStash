@@ -127,6 +127,34 @@ describe("getErrorMessage", () => {
     expect(getErrorMessage("root_path_unreadable")).toMatch(/container mount and permissions/i);
   });
 
+  // A refused rename or move must say which rule it broke and what to do next;
+  // "could not be completed" leaves the user retrying the same name (#809).
+  it.each([
+    ["collection_already_exists", /already in this folder\. Choose another name or destination/],
+    ["collection_name_in_trash", /still holds that name.*Settings → Trash/],
+    ["collection_path_conflict", /subfolder of this collection would clash/],
+    ["collection_busy", /in progress\. Try again/],
+  ])("explains the collection conflict %s", (code, sentence) => {
+    const message = userMessage(new ApiError(409, code, ""));
+    expect(message).toMatch(sentence);
+    expect(message).not.toMatch(/could not be completed/);
+  });
+
+  // A refused Trash restore or purge names what still needs the collection,
+  // never a bare 409, so the administrator knows what to move first (#815).
+  it.each([
+    ["collection_has_children", /still has subfolders/],
+    ["collection_has_models", /still contains models or multipart sets/],
+    ["collection_has_documents", /still contains documents/],
+    ["collection_has_active_imports", /Pending Import still targets this collection/],
+    ["collection_used_by_external_library", /External Library still files into this collection/],
+    ["collection_parent_in_trash", /parent folder is in the Trash/],
+  ])("explains the Trash refusal %s", (code, sentence) => {
+    const message = userMessage(new ApiError(409, code, ""));
+    expect(message).toMatch(sentence);
+    expect(message).not.toMatch(/could not be completed/);
+  });
+
   it("explains an analysis conflict without implying the server is down", () => {
     const message = userMessage(new ApiError(409, "similarity_run_active", ""));
     expect(message).toMatch(/analysis for this scope is already running/i);

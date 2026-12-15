@@ -385,8 +385,16 @@ export function modelCard(page: Page, name: string) {
 
 /** Open the full Model page through the Library inspector's explicit link. */
 export async function openModelPage(page: Page, name: string): Promise<void> {
-  await modelCard(page, name).click();
-  await page.locator("#model-drawer").getByRole("link", { name: "Open page", exact: true }).click();
+  const openPage = page
+    .locator("#model-drawer")
+    .getByRole("link", { name: "Open page", exact: true });
+  // A Library read that lands with the click replaces the inspector's scope,
+  // so the drawer can stay closed. Choose the card again until it opens.
+  await expect(async () => {
+    if (!(await openPage.isVisible())) await modelCard(page, name).click();
+    await expect(openPage).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
+  await openPage.click();
   await expect(page).toHaveURL(/\/models\/\d+(?:\?|$)/);
 }
 

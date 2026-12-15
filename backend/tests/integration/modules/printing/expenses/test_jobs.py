@@ -132,3 +132,47 @@ class TestJobs:
             assert due is not None
             requested = ensure_utc(due) - timedelta(seconds=delay)
             assert ensure_utc(before) <= requested <= ensure_utc(after)
+
+
+class _Cancelled:
+    # A step that went on would refuse this subject while parsing it.
+    subject_key = "not-an-attempt"
+
+    def cancelled(self) -> bool:
+        return True
+
+
+class TestSettlementHooks:
+    def test_reads_no_work_without_capacity(self, db_session: Session) -> None:
+        source = jobs.SettlementSource()
+
+        assert source.pending(db_session, now=utcnow(), limit=0) == []
+
+    def test_refuses_a_foreign_subject(self, db_session: Session) -> None:
+        with pytest.raises(ValueError, match="invalid_attempt_subject"):
+            jobs.cancel(db_session, "energy/1")
+
+    def test_ignores_hooks_for_a_missing_settlement(self, db_session: Session) -> None:
+        jobs.cancel(db_session, "attempt/999999")
+        jobs._failed(db_session, "attempt/999999", "boom")
+
+        assert jobs._retry(db_session, "attempt/999999") is False
+
+    def test_failure_parks_the_settlement_until_retried(
+        self, db_session: Session, attempt: ProductionAttempt
+    ) -> None:
+        jobs.request(db_session, attempt)
+        db_session.flush()
+        subject = f"attempt/{attempt.id}"
+
+        jobs._failed(db_session, subject, "boom")
+        row = db_session.get(AttemptSettlement, attempt.id)
+        assert row is not None
+        assert (row.due_at, row.error_code) == (None, "reconciliation_failed")
+
+        assert jobs._retry(db_session, subject) is True
+        assert row.due_at is not None
+        assert row.error_code is None
+
+    def test_step_stops_before_reading_its_subject_when_cancelled(self) -> None:
+        assert jobs._step(_Cancelled()) is None  # pyright: ignore[reportArgumentType]

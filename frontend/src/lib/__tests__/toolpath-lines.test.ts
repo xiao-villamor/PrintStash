@@ -1,6 +1,7 @@
 /** Extrusions draw as print-width tubes, and the legend and layer controls cull them on the GPU. */
 import { describe, expect, it } from "vitest";
 import { parseGcode } from "@/lib/gcode";
+import { TEST_HEIGHT_RAMP } from "@/test-support/toolpath";
 import { createToolpathLines, hiddenFeatureMask, toolpathLineWidth } from "@/lib/toolpath-lines";
 
 const layers = (...heights: number[]) =>
@@ -40,7 +41,7 @@ describe("createToolpathLines", () => {
   ].join("\n");
 
   it("gives each extrusion segment its own feature, with its colour", () => {
-    const data = parseGcode(gcode);
+    const data = parseGcode(gcode, TEST_HEIGHT_RAMP);
     const { lines, dispose } = createToolpathLines(data);
     const geometry = lines.geometry;
     expect(geometry.getAttribute("instanceStart").count).toBe(3);
@@ -55,7 +56,7 @@ describe("createToolpathLines", () => {
   });
 
   it("culls hidden features, with out-of-range layers, in the line shader", () => {
-    const toolpath = createToolpathLines(parseGcode(gcode));
+    const toolpath = createToolpathLines(parseGcode(gcode, TEST_HEIGHT_RAMP));
     const uniforms: Record<string, { value: unknown }> = {};
     const shader = {
       uniforms,

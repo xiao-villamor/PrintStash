@@ -67,6 +67,7 @@ const adminAuth: AuthState = {
   loading: false,
   verified: true,
   login: async () => {},
+  establishVerifiedSession: () => {},
   logout: async () => {},
   refresh: async () => {},
 };
@@ -202,6 +203,8 @@ interface PanelOptions {
   plates?: number[];
   files?: ComponentProps<typeof SendToButtons>["gcodeFiles"];
   printers?: ReturnType<typeof aPrinter>[];
+  /** Recorded printer slots, seeded before the panel can preselect a printer. */
+  materialStates?: PrinterMaterialStateRead[];
 }
 
 // The shared reads (printers, Spoolman) go through the real query hooks against
@@ -223,6 +226,7 @@ function renderPanel({
   initialDeliveryMode = "send",
   open,
   preselectPrinterId,
+  materialStates = [],
 }: PanelOptions = {}) {
   const client = new QueryClient({
     defaultOptions: {
@@ -231,6 +235,9 @@ function renderPanel({
   });
   if (plates !== undefined) client.setQueryData(["gcode-plates", 42], { plates });
   client.setQueryData(queryKeys.printers, printers);
+  for (const state of materialStates) {
+    client.setQueryData(["printers", state.printer_id, "material-state"], state);
+  }
   client.setQueryData(queryKeys.spoolmanStatus, spoolmanStatus(readSpools || spools !== undefined));
   if (!readSpools) client.setQueryData(queryKeys.spools, spools ?? []);
 
@@ -1563,41 +1570,250 @@ describe("SendToQueue", () => {
   });
 });
 
+describe("Prepare print destination", () => {
+  const prepare = (options: PanelOptions = {}) =>
+    renderPanel({
+      open: true,
+      onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+      ...options,
+    });
+
+  it("preselects the only eligible printer without sending", async () => {
+    const noAccess = aPrinter({
+      id: 8,
+      name: "Shared printer",
+      access: { ...printer.access, can_print: false },
+    });
+    const noUpload = aPrinter({
+      id: 9,
+      name: "Watch-only printer",
+      capabilities: { ...printer.capabilities, can_upload: false },
+    });
+    prepare({ printers: [noAccess, printer, noUpload] });
+
+    expect(await screen.findByRole("button", { name: "Remove Farm printer" })).toBeVisible();
+    expect(screen.queryByText("Choose a printer to continue.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send to printer" })).toBeEnabled();
+    expect(sendToPrinter).not.toHaveBeenCalled();
+  });
+
+  it("preselects the only eligible printer for a manual queue", async () => {
+    prepare({ initialDeliveryMode: "queue" });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Printer" }));
+    expect(await screen.findByRole("option", { name: /^Farm printer/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(enqueueFleetJob).not.toHaveBeenCalled();
+  });
+
+  it.each(["send", "queue"] as const)(
+    "asks for a %s destination when several printers accept the revision",
+    async (mode) => {
+      prepare({
+        initialDeliveryMode: mode,
+        printers: [printer, aPrinter({ id: 9, name: "Second printer" })],
+      });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: mode === "send" ? "Destination" : "Printer" }),
+      );
+      for (const option of await screen.findAllByRole("option", { name: /printer/ })) {
+        expect(option).toHaveAttribute("aria-selected", "false");
+      }
+    },
+  );
+
+  it("keeps a cleared destination cleared when the printers refresh", async () => {
+    const { client } = prepare();
+    await userEvent.click(await screen.findByRole("button", { name: "Remove Farm printer" }));
+
+    act(() => client.setQueryData(queryKeys.printers, [{ ...printer }]));
+
+    expect(await screen.findByText("Choose a printer to continue.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Remove Farm printer" })).not.toBeInTheDocument();
+  });
+
+  describe("with revisions in different formats", () => {
+    const gcodePrinter = aPrinter({ id: 7, name: "Gcode printer" });
+    const bgcodePrinter = aPrinter({
+      id: 9,
+      name: "Bgcode printer",
+      capabilities: { ...printer.capabilities, accepted_print_formats: ["bgcode_binary"] },
+    });
+    const files = [
+      aRevision({ id: 42, original_filename: "part.gcode", is_recommended: true }),
+      aRevision({ id: 43, original_filename: "part.bgcode", version: 2 }),
+    ];
+
+    it.each(["send", "queue"] as const)(
+      "preselects the sole %s printer for the revision it opens on",
+      async (mode) => {
+        const panel = prepare({
+          open: false,
+          initialDeliveryMode: mode,
+          files,
+          printers: [gcodePrinter, bgcodePrinter],
+        });
+
+        panel.setOpen(true, 43);
+
+        await userEvent.click(
+          await screen.findByRole("button", { name: mode === "send" ? "Destination" : "Printer" }),
+        );
+        expect(await screen.findByRole("option", { name: /^Bgcode printer/ })).toHaveAttribute(
+          "aria-selected",
+          "true",
+        );
+      },
+    );
+
+    it("follows the sole printer when the operator switches revision", async () => {
+      prepare({ files, printers: [gcodePrinter, bgcodePrinter] });
+      expect(await screen.findByRole("button", { name: "Remove Gcode printer" })).toBeVisible();
+
+      await userEvent.click(screen.getByRole("button", { name: "Revision" }));
+      await userEvent.click(await screen.findByRole("option", { name: /part\.bgcode/ }));
+
+      expect(await screen.findByRole("button", { name: "Remove Bgcode printer" })).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Remove Gcode printer" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("drops its own pick when the new revision has several eligible printers", async () => {
+      const both = aPrinter({
+        id: 11,
+        name: "Both printer",
+        capabilities: {
+          ...printer.capabilities,
+          accepted_print_formats: ["gcode_text", "bgcode_binary"],
+        },
+      });
+      prepare({ files, printers: [both, bgcodePrinter] });
+      expect(await screen.findByRole("button", { name: "Remove Both printer" })).toBeVisible();
+
+      await userEvent.click(screen.getByRole("button", { name: "Revision" }));
+      await userEvent.click(await screen.findByRole("option", { name: /part\.bgcode/ }));
+
+      expect(await screen.findByText("Choose a printer to continue.")).toBeVisible();
+    });
+
+    it("keeps the operator's destination when the revision changes", async () => {
+      const both = aPrinter({
+        id: 11,
+        name: "Both printer",
+        capabilities: {
+          ...printer.capabilities,
+          accepted_print_formats: ["gcode_text", "bgcode_binary"],
+        },
+      });
+      prepare({ files, printers: [both, gcodePrinter, bgcodePrinter] });
+      await userEvent.click(await screen.findByRole("button", { name: "Destination" }));
+      await userEvent.click(await screen.findByRole("option", { name: /^Both printer/ }));
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+      await userEvent.click(screen.getByRole("button", { name: "Revision" }));
+      await userEvent.click(await screen.findByRole("option", { name: /part\.bgcode/ }));
+
+      expect(await screen.findByRole("button", { name: "Remove Both printer" })).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Remove Bgcode printer" }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it("preselects the sole printer again on the next opening", async () => {
+    const panel = prepare();
+    await userEvent.click(await screen.findByRole("button", { name: "Remove Farm printer" }));
+
+    panel.setOpen(false);
+    panel.setOpen(true);
+
+    expect(await screen.findByRole("button", { name: "Remove Farm printer" })).toBeVisible();
+  });
+});
+
 describe("SendToButtons sliced archives", () => {
+  it("shows the QIDI Box slots a Moonraker printer reports", async () => {
+    const box = (position: number, state: "loaded" | "empty", number: number | null) => ({
+      label: `Box 1 slot ${position}`,
+      slot_key: `qidi_box:0:${position}`,
+      source: "qidi_box" as const,
+      confidence: "provider_reported" as const,
+      observed_at: "2026-01-01T04:30:00Z",
+      stale: false,
+      state,
+      material_type: null,
+      material_brand: null,
+      color_hex: null,
+      spool_id: null,
+      spool_name: null,
+      spool_filament_id: null,
+      tool_key: null,
+      external_spool_id: number,
+    });
+    renderPanel({
+      open: true,
+      initialDeliveryMode: "queue",
+      onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+      printers: [aPrinter({ id: 7, name: "QIDI Plus4", provider: "moonraker" })],
+      materialStates: [
+        {
+          printer_id: 7,
+          updated_at: "2026-01-01T04:30:00Z",
+          provider_sync_enabled: true,
+          slots: [box(1, "loaded", 7), box(2, "empty", null)],
+          tools: [],
+        } satisfies PrinterMaterialStateRead,
+      ],
+    });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Recorded printer slots" }));
+
+    expect(screen.getByText("Box 1 slot 1").parentElement).toHaveTextContent(
+      "Provider state · Loaded · FilaMan #7 (unverified)",
+    );
+    expect(screen.getByText("Box 1 slot 2").parentElement).toHaveTextContent(
+      "Provider state · Empty",
+    );
+  });
+
   it("shows recorded Moonraker slots when inventory is off", async () => {
-    const { client } = renderPanel({
+    renderPanel({
       open: true,
       initialDeliveryMode: "queue",
       onDelivered: vi.fn<(fileId: number, message: string) => void>(),
       printers: [aPrinter({ id: 7, name: "Farm printer", provider: "moonraker" })],
-    });
-    client.setQueryData(["printers", 7, "material-state"], {
-      printer_id: 7,
-      updated_at: "2026-01-01T04:30:00Z",
-      provider_sync_enabled: true,
-      slots: [
+      materialStates: [
         {
-          label: "Moonraker active spool",
-          slot_key: "tool0",
-          source: "moonraker_spoolman",
-          confidence: "externally_tracked",
-          observed_at: "2026-01-01T04:30:00Z",
-          stale: true,
-          state: "unknown",
-          material_type: null,
-          material_brand: null,
-          color_hex: null,
-          spool_id: null,
-          spool_name: null,
-          spool_filament_id: null,
-          tool_key: "tool0",
-          external_spool_id: 7,
-        },
+          printer_id: 7,
+          updated_at: "2026-01-01T04:30:00Z",
+          provider_sync_enabled: true,
+          slots: [
+            {
+              label: "Moonraker active spool",
+              slot_key: "tool0",
+              source: "moonraker_spoolman",
+              confidence: "externally_tracked",
+              observed_at: "2026-01-01T04:30:00Z",
+              stale: true,
+              state: "unknown",
+              material_type: null,
+              material_brand: null,
+              color_hex: null,
+              spool_id: null,
+              spool_name: null,
+              spool_filament_id: null,
+              tool_key: "tool0",
+              external_spool_id: 7,
+            },
+          ],
+          tools: [],
+        } satisfies PrinterMaterialStateRead,
       ],
-      tools: [],
-    } satisfies PrinterMaterialStateRead);
-    await userEvent.click(screen.getByRole("button", { name: "Printer" }));
-    await userEvent.click(await screen.findByRole("option", { name: /Farm printer/ }));
+    });
     await userEvent.click(await screen.findByRole("button", { name: "Recorded printer slots" }));
     expect(screen.getByText("Moonraker reported Spoolman #7 (unverified)")).toBeVisible();
 
@@ -1616,6 +1832,32 @@ describe("SendToButtons sliced archives", () => {
       filename: "project.gcode.3mf",
       plates: [2],
       printers: [aPrinter({ id: 7, name: "Farm printer", provider: "bambu_lan" })],
+      materialStates: [
+        {
+          printer_id: 7,
+          updated_at: "2026-01-01T04:30:00Z",
+          provider_sync_enabled: true,
+          slots: [
+            {
+              label: "Mismatched AMS slot",
+              slot_key: "ams:0:1",
+              source: "bambu_ams",
+              confidence: "provider_reported",
+              observed_at: "2026-01-01T04:30:00Z",
+              state: "loaded",
+              material_type: "ABS",
+              material_brand: null,
+              color_hex: "#0000FF",
+              spool_id: null,
+              spool_name: null,
+              spool_filament_id: null,
+              tool_key: null,
+              stale: false,
+            },
+          ],
+          tools: [],
+        } satisfies PrinterMaterialStateRead,
+      ],
     });
     act(() => {
       client.setQueryData(["gcode-plates", 42], {
@@ -1624,33 +1866,7 @@ describe("SendToButtons sliced archives", () => {
           2: [{ tool_index: 0, material_type: "PLA", color_hex: "#FF0000", used_g: 40 }],
         },
       });
-      client.setQueryData(["printers", 7, "material-state"], {
-        printer_id: 7,
-        updated_at: "2026-01-01T04:30:00Z",
-        provider_sync_enabled: true,
-        slots: [
-          {
-            label: "Mismatched AMS slot",
-            slot_key: "ams:0:1",
-            source: "bambu_ams",
-            confidence: "provider_reported",
-            observed_at: "2026-01-01T04:30:00Z",
-            state: "loaded",
-            material_type: "ABS",
-            material_brand: null,
-            color_hex: "#0000FF",
-            spool_id: null,
-            spool_name: null,
-            spool_filament_id: null,
-            tool_key: null,
-            stale: false,
-          },
-        ],
-        tools: [],
-      } satisfies PrinterMaterialStateRead);
     });
-    await userEvent.click(screen.getByRole("button", { name: "Printer" }));
-    await userEvent.click(await screen.findByRole("option", { name: /Farm printer/ }));
     expect(await screen.findByText("Filament feeds")).toBeVisible();
     const recorded = await screen.findByRole("button", { name: "Recorded printer slots" });
     recorded.focus();
@@ -1717,6 +1933,7 @@ describe("SendToButtons sliced archives", () => {
       preselectPlate: 10,
       filename: "project.gcode.3mf",
       plates: [2, 10],
+      printers: [printer, aPrinter({ id: 9, name: "Second printer" })],
     });
     expect(
       await screen.findByRole("radio", { name: /Plate 10.*Selected in preview/ }),

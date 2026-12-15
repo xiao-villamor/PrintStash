@@ -1645,11 +1645,8 @@ test.describe("model detail route", () => {
     await page.getByRole("button", { name: "Prepare print", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Prepare print", exact: true });
     await expect(dialog).toBeVisible();
+    // The only eligible printer is already the destination (#747).
     const destination = dialog.getByRole("button", { name: "Destination", exact: true });
-    await destination.click();
-    const picker = page.getByRole("dialog", { name: "Destination", exact: true });
-    await picker.getByRole("option", { name: /^ender\b/i }).click();
-    await picker.getByRole("button", { name: "Done", exact: true }).click();
     await expect(destination).toContainText("ender");
     await expect(dialog.getByRole("button", { name: "Revision", exact: true })).toBeVisible();
     await expect(dialog.getByRole("checkbox", { name: "Start print immediately" })).toBeVisible();

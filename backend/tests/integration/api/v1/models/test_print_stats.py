@@ -379,6 +379,49 @@ class TestPrintStats:
         assert counts["1y"] == 3
         assert counts["all"] == 4
 
+    def test_counts_only_the_jobs_inside_explicit_bounds(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        # A calendar range, such as last month, has an end before now: a job
+        # after it must not count, and the bounds win over the preset.
+        model = _model(db_session, slug="bounded")
+        file_row = _file_with_material(db_session, model, sha="b", material_type="PLA")
+        _job(db_session, model, file_row, grams=10.0, finished_days_ago=2)
+        _job(db_session, model, file_row, grams=10.0, finished_days_ago=15)
+        _job(db_session, model, file_row, grams=10.0, finished_days_ago=40)
+        now = utcnow()
+
+        resp = client.get(
+            "/api/v1/models/stats/prints",
+            params={
+                "period": "7d",
+                "from": (now - timedelta(days=30)).isoformat(),
+                "to": (now - timedelta(days=10)).isoformat(),
+            },
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["period"] == "custom"
+        assert body["total_prints"] == 1
+
+    def test_rejects_bounds_that_end_before_they_start(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        now = utcnow()
+
+        resp = client.get(
+            "/api/v1/models/stats/prints",
+            params={
+                "from": now.isoformat(),
+                "to": (now - timedelta(days=1)).isoformat(),
+            },
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 422
+
     def test_dates_a_manual_job_with_no_finish_time_by_when_it_was_logged(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
     ) -> None:

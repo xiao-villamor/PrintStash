@@ -23,7 +23,6 @@ test.describe("Shared keyboard commands", () => {
       "Show or hide the sidebar",
       "Show or hide details",
       "Move in the collection tree",
-      "Move in the collection tree without arrow keys",
       "Focus Library results",
       "Move between Library results",
       "Close details, then clear the selection",
@@ -36,6 +35,13 @@ test.describe("Shared keyboard commands", () => {
       "Save the failure note",
     ])
       await expect(help.getByText(label, { exact: true })).toBeVisible();
+    // The arrow keys and their WASD alternative share one action row.
+    await expect(
+      help
+        .locator("dl > div")
+        .filter({ has: page.getByText("Move in the collection tree", { exact: true }) })
+        .getByRole("definition"),
+    ).toHaveText("↑↓←→WASD");
     const groupPositions = await help
       .getByRole("heading", { level: 3 })
       .evaluateAll((headings) => headings.map((heading) => heading.getBoundingClientRect().x));

@@ -38,6 +38,23 @@
   border-top: 1px solid var(--border);
 }
 
+/* A translated action can be wider than a phone-width card. It wraps inside the
+   card instead of overflowing past its start, and keeps one-line height otherwise. */
+.settings-card-foot > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.settings-card-foot button {
+  max-width: 100%;
+  height: auto;
+  min-height: 2rem;
+  /* A one-line label plus padding and border fits the 2rem control height. */
+  padding-block: 0.25rem;
+  white-space: normal;
+  text-wrap: balance;
+}
+
 .settings-grouped > [role="alert"],
 .settings-grouped > [role="status"] {
   padding: 16px 20px;
@@ -680,7 +697,8 @@ div:has(> .settings-page .settings-layout-single) {
   }
 }
 
-/* Theme tiles show each theme regardless of the one in use. */
+/* Theme tiles show each theme regardless of the one in use: the layer's
+   data-preview-theme resolves that theme's roles. */
 .settings-theme-swatch {
   position: relative;
 }
@@ -690,16 +708,8 @@ div:has(> .settings-page .settings-layout-single) {
   inset: 0;
   display: flex;
   flex-direction: column;
-}
-
-.settings-theme-layer[data-theme="light"] {
-  background: #f6f7f9;
-  color: #0c0f14;
-}
-
-.settings-theme-layer[data-theme="dark"] {
-  background: #0c0f14;
-  color: #edf1f7;
+  background: var(--background);
+  color: var(--foreground);
 }
 
 .settings-theme-layer[data-clip="half"] {

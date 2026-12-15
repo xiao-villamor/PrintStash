@@ -45,37 +45,45 @@ test.describe("Production expenses", () => {
 
   test("downloads a report reconciled to the recorded period expense", async ({ page }) => {
     const reference = `Workshop rent ${Date.now()}`;
+    // The real backend keeps earlier runs and retries. A past month of its own
+    // (1980-2019) keeps the period total equal to this run's single expense;
+    // a report counts nothing after its as-of time.
+    const slot = Date.now() % 480;
+    const month = `${1980 + Math.floor(slot / 12)}-${String((slot % 12) + 1).padStart(2, "0")}`;
+    const next = new Date(`${month}-01T00:00:00Z`);
+    next.setUTCMonth(next.getUTCMonth() + 1);
+    const nextMonth = next.toISOString().slice(0, 7);
+    const lastDay = new Date(next.getTime() - 86_400_000).toISOString().slice(0, 10);
     await page.goto("/statistics?tab=costs&view=expenses");
     await collapseNavigationSidebar(page);
     await page.getByRole("button", { name: "Record period expense" }).click();
     const dialog = page.getByRole("dialog", { name: "Record period expense" });
     await dialog.getByLabel("Currency").fill("EUR");
     await dialog.getByLabel("Period reference").fill(reference);
-    await dialog.getByLabel("Period start (local time)").fill("2025-03-01T00:00");
-    await dialog.getByLabel("Period end (exclusive, local time)").fill("2025-04-01T00:00");
-    await dialog.getByLabel("Expense date (local time)").fill("2025-03-06T09:00");
+    await dialog.getByLabel("Period start (local time)").fill(`${month}-01T00:00`);
+    await dialog.getByLabel("Period end (exclusive, local time)").fill(`${nextMonth}-01T00:00`);
+    await dialog.getByLabel("Expense date (local time)").fill(`${month}-06T09:00`);
     await dialog.getByRole("button", { name: "Add expense" }).click();
     await dialog.getByLabel("Label", { exact: true }).fill("Rental");
     await dialog.getByLabel("Amount", { exact: true }).fill("14.65");
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("dialog", { name: reference })).toBeVisible();
     await page.goto("/statistics?tab=costs&view=reports");
-    await page.getByLabel("From", { exact: true }).fill("2025-03-01");
-    await page.getByLabel("Through (inclusive)").fill("2025-03-31");
+    await page.getByLabel("From", { exact: true }).fill(`${month}-01`);
+    await page.getByLabel("Through (inclusive)").fill(lastDay);
     await page.getByLabel("Currency code").fill("EUR");
     await page.getByRole("button", { name: "Apply filters" }).click();
-    await expect(page.getByRole("region", { name: "Period expenses" })).toContainText(
-      "14.650000 EUR",
-    );
-    const attempts = await page
-      .getByRole("region", { name: "Attempts", exact: true })
-      .boundingBox();
-    const manufacturing = await page
-      .getByRole("region", { name: "Manufacturing cost", exact: true })
-      .boundingBox();
-    expect(attempts).not.toBeNull();
-    expect(manufacturing).not.toBeNull();
-    expect(manufacturing!.x).toBeGreaterThan(attempts!.x + attempts!.width);
+    // Summary figures use display precision; receipts keep the stored decimal.
+    await expect(page.getByRole("region", { name: "Period expenses" })).toContainText("14.65 EUR");
+    // A period without prints shows the three ledgers side by side on desktop.
+    const ledgers = [];
+    for (const name of ["Manufacturing cost", "Deliveries", "Period expenses"])
+      ledgers.push(await page.getByRole("region", { name, exact: true }).boundingBox());
+    for (const [index, box] of ledgers.entries()) {
+      expect(box).not.toBeNull();
+      if (index > 0)
+        expect(box!.x).toBeGreaterThan(ledgers[index - 1]!.x + ledgers[index - 1]!.width);
+    }
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download CSV ZIP" }).click();
     expect((await download).suggestedFilename()).toBe("cost-report.zip");

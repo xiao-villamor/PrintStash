@@ -26,7 +26,7 @@ function day(bucket: string, values: Record<string, number | null>, keys = {}): 
 
 describe("overviewWindows", () => {
   it("places the previous window right before the one ending today", () => {
-    const windows = overviewWindows("7d", NOW);
+    const windows = overviewWindows({ kind: "preset", preset: "7d" }, NOW);
 
     expect(windows?.current.days).toEqual([
       "2026-11-30",
@@ -42,14 +42,34 @@ describe("overviewWindows", () => {
     expect(windows?.previous.days[0]).toBe("2026-11-23");
   });
 
+  it("compares a calendar month with the same number of days before it", () => {
+    const windows = overviewWindows({ kind: "preset", preset: "lastMonth" }, NOW);
+
+    expect(windows?.current.days).toHaveLength(30);
+    expect(windows?.current.days[0]).toBe("2026-11-01");
+    expect(windows?.current.days.at(-1)).toBe("2026-11-30");
+    expect(windows?.previous.days[0]).toBe("2026-10-02");
+    expect(windows?.previous.days.at(-1)).toBe("2026-10-31");
+  });
+
+  it("keeps whole days across a daylight-saving change", () => {
+    const windows = overviewWindows(
+      { kind: "custom", start: "2026-03-20", through: "2026-04-05" },
+      NOW,
+    );
+
+    expect(windows?.current.days).toHaveLength(17);
+    expect(windows?.current.to).toEqual(new Date(2026, 3, 6));
+  });
+
   it("has nothing to compare for all history", () => {
-    expect(overviewWindows("all", NOW)).toBeNull();
+    expect(overviewWindows({ kind: "preset", preset: "all" }, NOW)).toBeNull();
   });
 });
 
 describe("outcomeDays", () => {
   it("counts a day without prints as zero", () => {
-    const window = overviewWindows("7d", NOW)?.current;
+    const window = overviewWindows({ kind: "preset", preset: "7d" }, NOW)?.current;
     if (!window) throw new Error("a seven-day window");
 
     const days = outcomeDays(
@@ -118,7 +138,7 @@ describe("pointChange", () => {
 
 describe("printerSummaries", () => {
   it("groups each printer's days, busiest first", () => {
-    const window = overviewWindows("7d", NOW)?.current;
+    const window = overviewWindows({ kind: "preset", preset: "7d" }, NOW)?.current;
     if (!window) throw new Error("a seven-day window");
     const voron = { printer_id: 1, printer_name: "Voron" };
     const ender = { printer_id: 3, printer_name: "Ender" };
@@ -138,7 +158,7 @@ describe("printerSummaries", () => {
       completed: 4,
       failed: 3,
       cancelled: 1,
-      cost: 2,
+      costPerPrint: 2,
     });
     expect(first?.rate).toBeCloseTo(4 / 7);
     expect(first?.daily.slice(-2)).toEqual([0.8, 0]);

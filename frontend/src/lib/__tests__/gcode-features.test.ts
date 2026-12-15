@@ -1,6 +1,7 @@
 /** Each slicer's feature names land in the one set the G-code viewer colours. */
 import { describe, expect, it } from "vitest";
 import { bedCentre, parseGcode } from "../gcode";
+import { TEST_HEIGHT_RAMP } from "@/test-support/toolpath";
 import {
   TOOLPATH_FEATURE_COLOURS,
   classifyFeature,
@@ -64,6 +65,7 @@ describe("feature colouring", () => {
       ["M83", ";TYPE:External perimeter", "G1 X10 E1", ";TYPE:Internal infill", "G1 Y10 E1"].join(
         "\n",
       ),
+      TEST_HEIGHT_RAMP,
     );
 
     expect(result.features).toEqual(["outer_wall", "sparse_infill"]);
@@ -76,14 +78,20 @@ describe("feature colouring", () => {
   });
 
   it("does not count travel under a marked feature", () => {
-    const result = parseGcode(["M83", ";TYPE:Support material", "G0 X10", "G1 Y10 E1"].join("\n"));
+    const result = parseGcode(
+      ["M83", ";TYPE:Support material", "G0 X10", "G1 Y10 E1"].join("\n"),
+      TEST_HEIGHT_RAMP,
+    );
 
     expect(result.features).toEqual(["support"]);
     expect(result.extrudeFeatures).toHaveLength(2);
   });
 
   it("shades unmarked G-code in one hue, lighter towards the top", () => {
-    const result = parseGcode(["M83", "G1 Z0.2", "G1 X10 E1", "G1 Z10", "G1 X0 E1"].join("\n"));
+    const result = parseGcode(
+      ["M83", "G1 Z0.2", "G1 X10 E1", "G1 Z10", "G1 X0 E1"].join("\n"),
+      TEST_HEIGHT_RAMP,
+    );
 
     expect(result.features).toEqual([]);
     const bottom = rgbAt(result.extrudeColors, 0);
@@ -110,7 +118,7 @@ describe("toolpath placement", () => {
   ].join("\n");
 
   it("frames the printed object, not the purge line", () => {
-    const { bounds } = parseGcode(PURGED);
+    const { bounds } = parseGcode(PURGED, TEST_HEIGHT_RAMP);
 
     expect(bounds.centerX).toBe(110);
     expect(bounds.centerY).toBe(110);
@@ -118,13 +126,16 @@ describe("toolpath placement", () => {
   });
 
   it("puts a corner-origin bed under the object despite a purge line off its edge", () => {
-    const { bounds } = parseGcode(PURGED);
+    const { bounds } = parseGcode(PURGED, TEST_HEIGHT_RAMP);
 
     expect(bedCentre(bounds, { x: 220, y: 220 })).toEqual({ x: 0, z: 0 });
   });
 
   it("centres a centre-origin bed on the machine origin", () => {
-    const { bounds } = parseGcode(["M83", "G1 Z0.2", "G1 X-20 Y-10", "G1 X10 Y-10 E1"].join("\n"));
+    const { bounds } = parseGcode(
+      ["M83", "G1 Z0.2", "G1 X-20 Y-10", "G1 X10 Y-10 E1"].join("\n"),
+      TEST_HEIGHT_RAMP,
+    );
 
     // The object's centre is (-5, -10); the bed's centre is the origin.
     expect(bedCentre(bounds, { x: 200, y: 200 })).toEqual({ x: 5, z: -10 });

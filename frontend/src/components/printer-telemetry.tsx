@@ -42,14 +42,14 @@ export function HeaterChart({
       label: uiText("Hotend"),
       readings: snapshot.extruder,
       samples: history.extruder,
-      stroke: "text-chart-cyan",
+      stroke: "text-chart-2",
     },
     {
       id: "heater_bed" as const,
       label: uiText("Bed"),
       readings: snapshot.heater_bed,
       samples: history.heater_bed,
-      stroke: "text-chart-violet",
+      stroke: "text-chart-3",
     },
   ].map((entry) => {
     const segments = heaterSegments(
@@ -223,7 +223,7 @@ export function PartCoolingFan({
         className={`grid place-items-center rounded-full border border-border bg-card ${smallRotor ? "size-6" : "size-10"}`}
       >
         <Fan
-          className={`transition-transform duration-fast ease-out motion-reduce:transition-none ${smallRotor ? "size-4" : "size-7"} ${percent !== null && percent > 0 ? "text-chart-cyan" : "text-muted-foreground"}`}
+          className={`transition-transform duration-fast ease-out motion-reduce:transition-none ${smallRotor ? "size-4" : "size-7"} ${percent !== null && percent > 0 ? "text-chart-2" : "text-muted-foreground"}`}
           style={{ transform: `rotate(${percent === null ? 0 : percent * 2.7}deg)` }}
         />
       </div>

@@ -19,16 +19,19 @@ function Editor({
 }) {
   const [model, setModel] = useState(initial);
   const [open, setOpen] = useState(true);
+  const [writtenOver, setWrittenOver] = useState<number | null>(null);
   return (
     <>
       <output>{model.has_custom_cover ? "Saved custom cover" : "Saved automatic cover"}</output>
+      <output aria-label="Published over version">{writtenOver ?? "none"}</output>
       {open && (
         <ModelCoverEditor
           model={model}
           capture={capture}
           onClose={() => setOpen(false)}
-          publish={async (next) => {
+          publish={async (next, base) => {
             setModel(next);
+            setWrittenOver(base.edit_version);
             return true;
           }}
         />
@@ -95,6 +98,7 @@ describe("Model cover editor", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByText("Saved custom cover")).toBeVisible();
     expect(new Headers(sent?.headers).get("If-Match")).toBe(`"model-1-e${model.edit_epoch}-v1"`);
+    expect(screen.getByRole("status", { name: "Published over version" })).toHaveTextContent("1");
     const body = sent?.body;
     if (!(body instanceof FormData)) throw new Error("Expected a multipart image upload");
     expect(body.get("file")).toMatchObject({
@@ -219,6 +223,7 @@ describe("Model cover editor", () => {
       expect(writes).toBe(2);
       expect(matches[1]).toContain("-v3");
       expect(screen.getByText("Saved automatic cover")).toBeVisible();
+      expect(screen.getByRole("status", { name: "Published over version" })).toHaveTextContent("3");
     },
   );
 

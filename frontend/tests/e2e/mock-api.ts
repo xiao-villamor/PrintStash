@@ -965,6 +965,22 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     return;
   }
 
+  // Server-rendered MCP OAuth hops, shaped like the API's /authorize and consent pages.
+  if (url.pathname === "/authorize") {
+    res.writeHead(302, { Location: "/mcp/consent/pwa-consent" });
+    res.end();
+    return;
+  }
+  if (url.pathname === "/mcp/consent/pwa-consent") {
+    res.writeHead(303, { Location: "/login?mcp_request=pwa-consent" });
+    res.end();
+    return;
+  }
+  if (url.pathname === "/mcp/consent/expired") {
+    res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><title>Authorization request expired</title><h1>Request expired</h1>");
+    return;
+  }
   if (url.pathname === "/api/v1/pwa-old-worker.js") {
     res.writeHead(200, { "Content-Type": "application/javascript", "Service-Worker-Allowed": "/" });
     res.end(
@@ -1244,6 +1260,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         sendJson(res, { readme: update.readme });
       }
     });
+    return;
+  }
+  if (url.pathname === "/api/v1/collections/trash") {
+    sendJson(res, []);
     return;
   }
   if (url.pathname === "/api/v1/collections/children") {
@@ -2771,6 +2791,11 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       started_at: now,
       finished_at: now,
     });
+    return;
+  }
+  // Spoolman settings list consumption receipts that need review; none are pending here.
+  if (url.pathname === "/api/v1/spoolman/consumption-receipts" && req.method === "GET") {
+    sendJson(res, { items: [], next_cursor: null });
     return;
   }
   if (url.pathname === "/api/v1/spoolman") {

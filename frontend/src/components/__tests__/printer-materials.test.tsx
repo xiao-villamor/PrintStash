@@ -320,6 +320,38 @@ describe("PrinterMaterials", () => {
       expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(1);
     });
 
+    it("lists QIDI Box occupancy read-only with FilaMan's number", async () => {
+      const box = (position: number, over: Partial<MaterialSlotRead>) =>
+        aSlot({
+          slot_key: `qidi_box:0:${position}`,
+          label: `Box 1 slot ${position}`,
+          tool_key: null,
+          source: "qidi_box",
+          confidence: "provider_reported",
+          material_type: null,
+          material_brand: null,
+          color_hex: null,
+          ...over,
+        });
+      renderMaterials({
+        state: materialState({
+          slots: [
+            box(1, { state: "loaded", external_spool_id: 7 }),
+            box(2, { state: "empty", external_spool_id: null }),
+          ],
+        }),
+      });
+
+      const loaded = await screen.findByRole("heading", { name: "Box 1 slot 1" });
+      expect(loaded.parentElement).toHaveTextContent(
+        "Provider state · Unknown · Loaded · FilaMan #7 (unverified)",
+      );
+      const empty = screen.getByRole("heading", { name: "Box 1 slot 2" });
+      expect(empty.parentElement).toHaveTextContent("Provider state · Empty");
+      expect(empty.parentElement).not.toHaveTextContent("FilaMan");
+      expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    });
+
     it.each([null, undefined])(
       "omits a Moonraker row without a reported number (%s)",
       async (number) => {

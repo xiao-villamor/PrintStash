@@ -111,8 +111,10 @@ def _time_coverage(attempts: list[Attempt], *, counter: bool) -> TimeCoverage:
     return TimeCoverage(
         observed_seconds=known_sum(observed for _, observed in windows),
         possible_seconds=known_sum(possible for possible, _ in windows),
+        # A meter that observed no time saw nothing: only positive time counts
+        # the print as covered, so the count agrees with the observed seconds.
         attempts=CountCoverage(
-            n=sum(observed is not None for _, observed in windows),
+            n=sum(observed is not None and observed > 0 for _, observed in windows),
             eligible=len(windows),
         ),
     )

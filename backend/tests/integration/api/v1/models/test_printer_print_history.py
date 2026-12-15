@@ -170,6 +170,29 @@ class TestPrinterPrintHistory:
         assert job["id"] == history["external"].id
         assert job["revision"] is None
 
+    def test_counts_only_jobs_inside_explicit_bounds(
+        self, client, auth_headers, history
+    ):
+        # Only the job that finished eight days ago lies in this past range.
+        now = utcnow()
+        response = client.get(
+            history["path"],
+            params={
+                "from": (now - timedelta(days=10)).isoformat(),
+                "end_at": (now - timedelta(days=5)).isoformat(),
+            },
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["totals"] == {
+            "completed": 1,
+            "failed": 0,
+            "cancelled": 0,
+            "known_cost": 1,
+            "total_cost": 5,
+        }
+
     def test_paginates_revision_groups(self, client, auth_headers, history, report):
         response = client.get(
             history["path"],

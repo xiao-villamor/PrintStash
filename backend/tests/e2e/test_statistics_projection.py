@@ -378,7 +378,9 @@ class TestStatisticsProjection:
             ("1y", 365),
             ("all", None),
         ):
-            legacy = statistics.print_statistics(e2e_db, period)
+            legacy = statistics.print_statistics(
+                e2e_db, statistics.stats_window(period)
+            )
             window = [
                 row
                 for row in rows
@@ -425,7 +427,7 @@ class TestStatisticsProjection:
         filters = MetricFilters(
             start_at=now - timedelta(days=days) if days is not None else None
         )
-        expected = statistics.print_statistics(e2e_db, period)
+        expected = statistics.print_statistics(e2e_db, statistics.stats_window(period))
 
         outcomes = catalog_metric(e2e_db, operator, MetricKind.PRINT_OUTCOMES, filters)
         assert isinstance(outcomes, MetricReport)
@@ -532,7 +534,7 @@ class TestStatisticsProjection:
         vault.manual.actual_duration_s = 210
         e2e_db.commit()
         monkeypatch.setattr(statistics, "utcnow", lambda: STATISTICS_NOW)
-        expected = statistics.print_statistics(e2e_db, period)
+        expected = statistics.print_statistics(e2e_db, statistics.stats_window(period))
         _project(work_engine)
 
         def unavailable(*_args):
@@ -540,7 +542,10 @@ class TestStatisticsProjection:
 
         monkeypatch.setattr(statistics, "_transactional_print_rows", unavailable)
 
-        assert statistics.print_statistics(e2e_db, period) == expected
+        assert (
+            statistics.print_statistics(e2e_db, statistics.stats_window(period))
+            == expected
+        )
 
     @pytest.mark.parametrize(
         ("subject", "remaining"),
@@ -565,22 +570,33 @@ class TestStatisticsProjection:
         parent = getattr(vault, subject)
         monkeypatch.setattr(statistics, "utcnow", lambda: STATISTICS_NOW)
         _project(work_engine)
-        baseline = statistics.print_statistics(e2e_db, "all")
+        baseline = statistics.print_statistics(e2e_db, statistics.stats_window("all"))
         parent.deleted_at = STATISTICS_NOW
         e2e_db.commit()
 
-        during_replay = statistics.print_statistics(e2e_db, "all")
+        during_replay = statistics.print_statistics(
+            e2e_db, statistics.stats_window("all")
+        )
 
         assert during_replay.total_prints == remaining
         assert during_replay.top_models == []
         assert during_replay.outcomes.failed == during_replay.outcomes.cancelled == 0
         _project(work_engine)
-        assert statistics.print_statistics(e2e_db, "all") == during_replay
+        assert (
+            statistics.print_statistics(e2e_db, statistics.stats_window("all"))
+            == during_replay
+        )
         parent.deleted_at = None
         e2e_db.commit()
-        assert statistics.print_statistics(e2e_db, "all") == baseline
+        assert (
+            statistics.print_statistics(e2e_db, statistics.stats_window("all"))
+            == baseline
+        )
         _project(work_engine)
-        assert statistics.print_statistics(e2e_db, "all") == baseline
+        assert (
+            statistics.print_statistics(e2e_db, statistics.stats_window("all"))
+            == baseline
+        )
 
     @pytest.mark.asyncio
     async def test_dashboard_endpoint_uses_the_current_projection(
@@ -595,7 +611,9 @@ class TestStatisticsProjection:
     ):
         make_statistics_vault()
         monkeypatch.setattr(statistics, "utcnow", lambda: STATISTICS_NOW)
-        expected = statistics.print_statistics(e2e_db, "all").model_dump(mode="json")
+        expected = statistics.print_statistics(
+            e2e_db, statistics.stats_window("all")
+        ).model_dump(mode="json")
         _project(work_engine)
 
         def unavailable(*_args):
@@ -614,12 +632,15 @@ class TestStatisticsProjection:
     ):
         make_statistics_vault()
         monkeypatch.setattr(statistics, "utcnow", lambda: STATISTICS_NOW)
-        expected = statistics.print_statistics(e2e_db, "all")
+        expected = statistics.print_statistics(e2e_db, statistics.stats_window("all"))
         _project(work_engine)
         with duckdb_projection.connect(report.path) as engine:
             engine.execute("DROP TABLE analytics_model")
 
-        assert statistics.print_statistics(e2e_db, "all") == expected
+        assert (
+            statistics.print_statistics(e2e_db, statistics.stats_window("all"))
+            == expected
+        )
 
     def test_dashboard_falls_back_when_replay_finishes_during_the_read(
         self, report, e2e_db, work_engine, make_statistics_vault, monkeypatch
@@ -628,8 +649,8 @@ class TestStatisticsProjection:
         _project(work_engine)
         read = duckdb_projection.dashboard_print_rows
 
-        def read_during_replay(path, start_at):
-            rows = read(path, start_at)
+        def read_during_replay(path, start_at, end_at):
+            rows = read(path, start_at, end_at)
             vault.manual.deleted_at = STATISTICS_NOW
             e2e_db.commit()
             _project(work_engine)
@@ -638,7 +659,7 @@ class TestStatisticsProjection:
         monkeypatch.setattr(
             duckdb_projection, "dashboard_print_rows", read_during_replay
         )
-        result = statistics.print_statistics(e2e_db, "all")
+        result = statistics.print_statistics(e2e_db, statistics.stats_window("all"))
 
         assert result.total_prints == 1
         assert result.total_cost is None

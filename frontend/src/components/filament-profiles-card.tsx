@@ -3,6 +3,7 @@
 import { PrintInsights } from "@/components/print-insights";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
+import { formatMoney } from "@/lib/currency";
 import { formatNumber, parseDecimalInput } from "@/lib/format";
 import { useSearchParams } from "@/lib/navigation";
 import { Link } from "@/lib/link";
@@ -550,18 +551,9 @@ function ProfileFacts({
   );
 }
 
-function formatProfileRate(
-  value: number | null,
-  currency: string | null,
-  maximumFractionDigits = 4,
-): string | null {
-  if (value === null) return null;
-  const options: Intl.NumberFormatOptions = { maximumFractionDigits };
-  if (currency) {
-    options.style = "currency";
-    options.currency = currency;
-  }
-  return formatNumber(value, options);
+/** A price per kilogram is an amount; per-hour machine rates keep rate precision. */
+function formatProfileRate(value: number | null, currency: string | null, rate = true) {
+  return value === null ? null : formatMoney(value, currency, { rate });
 }
 
 export function FilamentProfilesCard() {
@@ -1416,7 +1408,7 @@ export function FilamentProfilesCard() {
                           notes={profile.notes}
                           rate={{
                             label: uiText("Cost per kg"),
-                            value: formatProfileRate(profile.cost_per_kg, currency, 2),
+                            value: formatProfileRate(profile.cost_per_kg, currency, false),
                             canConfigure: false,
                           }}
                           summary={[

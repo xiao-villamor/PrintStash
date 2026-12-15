@@ -192,7 +192,7 @@ describe("BatchToolbar", () => {
     await user.click(screen.getByRole("button", { name: /^delete$/i }));
 
     expect(screen.getByRole("dialog")).toHaveTextContent(
-      "Folders cannot be restored. Their models can be restored from Trash to the Library root.",
+      "Folders can be restored from Trash. Their models and documents restore separately, to the Library root.",
     );
   });
 
@@ -205,7 +205,7 @@ describe("BatchToolbar", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent(
       "They move to trash and can be restored until purged.",
     );
-    expect(screen.getByRole("dialog")).not.toHaveTextContent("Folders cannot be restored");
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("Folders can be restored");
   });
 
   it("adapts actions and renames selected folders", async () => {

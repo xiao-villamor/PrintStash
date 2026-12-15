@@ -1,0 +1,138 @@
+"""Encode a Bambu feed mapping only from a fresh report that still matches the plan."""
+
+from typing import Any
+
+import pytest
+
+from printstash_core.printers.bambu_feeds import (
+    FeedAssignment,
+    ProjectFeeds,
+    feed_address,
+    hex_bits,
+    project_feed_payload,
+    tray_state,
+)
+from printstash_core.printers.models import ProviderError
+
+SERIAL = "01S00C123456789"
+PLA = FeedAssignment(0, "ams:0:1", "PLA", "#112233", None)
+
+
+def _report(*units: dict[str, Any]) -> dict[str, Any]:
+    return {"ams": {"ams": list(units)}}
+
+
+def _slot(**overrides: Any) -> dict[str, Any]:
+    return {
+        "state": "loaded",
+        "material_type": "PLA",
+        "color_hex": "#112233",
+        "tray_uuid": None,
+        **overrides,
+    }
+
+
+def _payload(
+    feeds: ProjectFeeds,
+    *,
+    report: dict[str, Any] | None = None,
+    slots: dict[str, dict[str, Any]] | None = None,
+    serial: str = SERIAL,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    return project_feed_payload(
+        serial,
+        _report({"id": "0", "info": "1"}) if report is None else report,
+        feeds,
+        {"ams:0:1": _slot()} if slots is None else slots,
+    )
+
+
+def _refusal(feeds: ProjectFeeds, **options: Any) -> str:
+    with pytest.raises(ProviderError) as refused:
+        _payload(feeds, **options)
+    return str(refused.value.code)
+
+
+class TestFeedAddress:
+    def test_rejects_an_address_outside_the_ams_grid(self) -> None:
+        with pytest.raises(ProviderError) as refused:
+            feed_address("ams:4:0")
+        assert refused.value.code == "feed_mapping_unsupported"
+
+
+class TestHexBits:
+    @pytest.mark.parametrize(
+        ("value", "bits"),
+        [("0x1f", 31), ("ff", 255), (6, 6), ("zz", None), (True, None), (1.5, None)],
+    )
+    def test_reads_only_hex_strings_or_plain_integers(
+        self, value: object, bits: int | None
+    ) -> None:
+        assert hex_bits(value) == bits
+
+
+class TestTrayState:
+    def test_trusts_a_reported_physical_presence(self) -> None:
+        tray = tray_state({"tray_type": ""}, physically_present=True)
+        assert tray["state"] == "unknown"
+
+
+class TestUnmappedProject:
+    @pytest.mark.parametrize(
+        ("used", "report"),
+        [(1, {}), (None, _report())],
+        ids=["single-filament", "no-ams-units"],
+    )
+    def test_sends_an_empty_mapping_without_assignments(
+        self, used: int | None, report: dict[str, Any]
+    ) -> None:
+        feeds = ProjectFeeds(used_filament_count=used, project_filament_count=1)
+        assert _payload(feeds, report=report) == ({"ams_mapping2": []}, {})
+
+    @pytest.mark.parametrize(
+        ("used", "code"),
+        [(None, "feed_state_unknown"), (2, "feed_assignment_required")],
+        ids=["unknown-count", "multi-filament"],
+    )
+    def test_requires_assignments_for_ams_projects(
+        self, used: int | None, code: str
+    ) -> None:
+        feeds = ProjectFeeds(used_filament_count=used, project_filament_count=2)
+        assert _refusal(feeds) == code
+
+    def test_refuses_a_report_without_ams_state(self) -> None:
+        feeds = ProjectFeeds(None, 1, (PLA,))
+        assert _refusal(feeds, report={}) == "feed_state_unknown"
+
+
+class TestAssignmentChecks:
+    @pytest.mark.parametrize(
+        "count", [None, 0, 257], ids=["unknown", "zero", "too-many"]
+    )
+    def test_refuses_an_unusable_project_filament_count(
+        self, count: int | None
+    ) -> None:
+        assert _refusal(ProjectFeeds(1, count, (PLA,))) == "feed_state_unknown"
+
+    @pytest.mark.parametrize(
+        "assignments",
+        [(PLA, PLA), (FeedAssignment(3, "ams:0:1", "PLA", "#112233", None),)],
+        ids=["duplicate-index", "index-outside-project"],
+    )
+    def test_refuses_an_assignment_outside_the_project(
+        self, assignments: tuple[FeedAssignment, ...]
+    ) -> None:
+        assert _refusal(ProjectFeeds(1, 3, assignments)) == "feed_state_unknown"
+
+    def test_refuses_a_slot_without_a_known_color(self) -> None:
+        slots = {"ams:0:1": _slot(color_hex=None)}
+        assert _refusal(ProjectFeeds(1, 1, (PLA,)), slots=slots) == "feed_state_unknown"
+
+    def test_maps_a_matching_slot_in_both_generations(self) -> None:
+        payload, replaced = _payload(ProjectFeeds(1, 1, (PLA,)))
+        assert payload == {
+            "ams_mapping": [1],
+            "ams_mapping2": [{"ams_id": 0, "slot_id": 1}],
+            "use_ams": True,
+        }
+        assert replaced == {}

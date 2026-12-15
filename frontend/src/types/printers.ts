@@ -549,7 +549,7 @@ export interface MaterialToolRead {
   tool_key: string;
   label: string;
   nozzle_diameter_mm: number | null;
-  source: "manual" | "bambu_ams" | "moonraker_spoolman";
+  source: "manual" | "bambu_ams" | "moonraker_spoolman" | "qidi_box";
   observed_at: string | null;
   stale: boolean;
 }
@@ -562,12 +562,12 @@ export interface MaterialSlotRead {
   label: string;
   tool_key: string | null;
   state: "loaded" | "empty" | "unknown";
-  source: "manual" | "bambu_ams" | "moonraker_spoolman";
+  source: "manual" | "bambu_ams" | "moonraker_spoolman" | "qidi_box";
   confidence: "operator_set" | "provider_reported" | "externally_tracked";
   material_type: string | null;
   material_brand: string | null;
   color_hex: string | null;
-  /** A Moonraker-reported reference with unverified inventory identity. */
+  /** A Moonraker or FilaMan reference with unverified inventory identity. */
   external_spool_id?: number | null;
   spool_id: number | null;
   spool_name: string | null;

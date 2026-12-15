@@ -23,6 +23,7 @@ function session(overrides: Partial<AuthState> = {}): AuthState {
     user: { id: 1, username: "admin", email: null, is_superuser: true },
     loading: false,
     login: async () => {},
+    establishVerifiedSession: () => {},
     logout: async () => {},
     refresh: async () => {},
     ...overrides,

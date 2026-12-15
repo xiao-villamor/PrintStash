@@ -10,26 +10,28 @@ import {
   YAxis,
 } from "recharts";
 
-import { dayLabel, type BucketStyle } from "@/components/statistics/chart-format";
-import { ChartFill, ChartTooltipCard, ChartTooltipRow } from "@/components/ui/chart";
+import {
+  dayLabel,
+  drawn,
+  type BucketStep,
+  type BucketStyle,
+  type DrawnPoint,
+  type TrendPoint,
+} from "@/components/statistics/chart-format";
+import { ChartFill, ChartLegend, ChartTooltipCard, ChartTooltipRow } from "@/components/ui/chart";
 import {
   activeDot,
   CHART_GRID,
   CHART_LINE_CURSOR,
+  CHART_MARGIN,
   CHART_STROKE_WIDTH,
   CHART_TICK,
   chartId,
+  valueAxis,
 } from "@/lib/chart-style";
 import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
-
-export interface TrendPoint {
-  day: string;
-  /** Null where the bucket has nothing to measure, such as a rate without prints. */
-  current: number | null;
-  /** The same position in the previous window; absent without one. */
-  previous?: number | null;
-}
+import { cn } from "@/lib/utils";
 
 const SERIES = "var(--chart-1)";
 
@@ -47,7 +49,7 @@ function TrendTooltip({
   formatBucket,
 }: {
   active?: boolean;
-  payload?: { payload: TrendPoint }[];
+  payload?: { payload: DrawnPoint }[];
   label?: string;
   comparing: boolean;
   seriesLabel: string;
@@ -59,7 +61,13 @@ function TrendTooltip({
   const shown = (value: number | null | undefined) =>
     value === null || value === undefined ? "—" : formatValue(value);
   return (
-    <ChartTooltipCard title={formatBucket(label, "long")}>
+    <ChartTooltipCard
+      title={
+        point.partial
+          ? uiText("stats.soFar", { bucket: formatBucket(label, "long") })
+          : formatBucket(label, "long")
+      }
+    >
       <ChartTooltipRow color={SERIES} label={seriesLabel} value={shown(point.current)} />
       {comparing && point.previous !== undefined && (
         <ChartTooltipRow
@@ -75,6 +83,9 @@ function TrendTooltip({
 }
 
 /** One measure over time, optionally against the same days of the previous window. */
+// The shortest a filling chart gets: two ticks and the date axis still read.
+const FILL_MIN = 112;
+
 export function TrendChart({
   points,
   label,
@@ -85,6 +96,10 @@ export function TrendChart({
   domain,
   height = 220,
   allowDecimals = false,
+  step = "day",
+  now = new Date(),
+  legend = true,
+  ticks = 4,
 }: {
   points: TrendPoint[];
   label: string;
@@ -94,15 +109,49 @@ export function TrendChart({
   formatValue?: (value: number) => string;
   formatBucket?: (bucket: string, style: BucketStyle) => string;
   domain?: [number, number];
-  height?: number;
+  /** Pixels, or "fill" to take the height its flex column leaves, at least a short chart's. */
+  height?: number | "fill";
   /** Fractional ticks, for measures such as kilograms that rarely reach a whole unit. */
   allowDecimals?: boolean;
+  /** How long each bucket is, to tell whether the last one is still running. */
+  step?: BucketStep;
+  now?: Date;
+  /** Name the series above the plot; a small preview leaves the key out. */
+  legend?: boolean;
+  /** About how many value ticks to draw; a short chart under a figure wants two. */
+  ticks?: number;
 }) {
   const fillId = chartId("trend", useId());
+  const data = drawn(points, step, now);
+  const axis = valueAxis(
+    points.flatMap((point) => [point.current, point.previous]),
+    formatValue,
+    { domain, integers: !allowDecimals, count: ticks },
+  );
   return (
-    <figure aria-label={label} className="m-0">
-      <ResponsiveContainer width="100%" height={height}>
-        <ComposedChart data={points} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+    <figure
+      aria-label={label}
+      className={cn("m-0 flex flex-col gap-2", height === "fill" && "min-h-0 flex-1")}
+    >
+      {comparing && legend && (
+        <ChartLegend
+          entries={[
+            { color: SERIES, label: seriesLabel },
+            {
+              color: "var(--muted-foreground)",
+              dashed: true,
+              muted: true,
+              label: uiText("stats.previousPeriod"),
+            },
+          ]}
+        />
+      )}
+      <ResponsiveContainer
+        width="100%"
+        height={height === "fill" ? "100%" : height}
+        minHeight={height === "fill" ? FILL_MIN : undefined}
+      >
+        <ComposedChart data={data} margin={CHART_MARGIN}>
           <ChartFill id={fillId} color={SERIES} />
           <CartesianGrid {...CHART_GRID} />
           <XAxis
@@ -113,15 +162,7 @@ export function TrendChart({
             minTickGap={40}
             tick={CHART_TICK}
           />
-          <YAxis
-            allowDecimals={allowDecimals}
-            width={52}
-            tickLine={false}
-            axisLine={false}
-            tick={CHART_TICK}
-            tickFormatter={(value: number) => formatValue(value)}
-            domain={domain}
-          />
+          <YAxis {...axis} tickLine={false} axisLine={false} tick={CHART_TICK} />
           <Tooltip
             isAnimationActive={false}
             cursor={CHART_LINE_CURSOR}
@@ -148,11 +189,21 @@ export function TrendChart({
             />
           )}
           <Area
-            dataKey="current"
+            dataKey="settled"
             type="monotone"
             stroke={SERIES}
             strokeWidth={CHART_STROKE_WIDTH}
             fill={`url(#${fillId})`}
+            dot={false}
+            activeDot={activeDot(SERIES)}
+            isAnimationActive={false}
+          />
+          <Line
+            dataKey="running"
+            type="monotone"
+            stroke={SERIES}
+            strokeWidth={CHART_STROKE_WIDTH}
+            strokeDasharray="2 3"
             dot={false}
             activeDot={activeDot(SERIES)}
             isAnimationActive={false}

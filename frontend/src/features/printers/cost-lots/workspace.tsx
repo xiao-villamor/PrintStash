@@ -1,7 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, RefreshCw } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Chip } from "@/components/ui/chip";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import {
   previewCostLot,
@@ -13,9 +15,9 @@ import {
 } from "@/lib/api/cost-lots";
 import { ApiError } from "@/lib/errors";
 import { DraftEditor, DraftFacts } from "./draft-editor";
-import { date, quantity, reason } from "./format";
+import { date, printNames, quantity, reason } from "./format";
 import { Facts, Loading, ReadFailure, RefreshButton } from "./presentation";
-import { accessDenied, lotKeys, useCostLot, type LotAccess } from "./queries";
+import { accessDenied, lotKeys, useCostLot, useLotBuild, type LotAccess } from "./queries";
 import { LotReview, OutputForm, type OutputInputs } from "./review";
 import { lotText, type LotMessage } from "./text";
 
@@ -42,6 +44,10 @@ export function LotWorkspace({
   const client = useQueryClient();
   const detail = useCostLot(access, id);
   const lot = detail.data ?? undefined;
+  const build = useLotBuild(access, lot?.build_id ?? null);
+  const names = new Map(
+    lot?.attempt_labels.map((label) => [label.attempt_id, printNames(label)]) ?? [],
+  );
   const [editing, setEditing] = useState(id === null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [preview, setPreview] = useState<CostLotPreview | null>(null);
@@ -53,7 +59,13 @@ export function LotWorkspace({
   const [pending, setPending] = useState<"preview" | "write" | null>(null);
   const request = useRef<AbortController | null>(null);
 
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(
+    () => () => {
+      request.current?.abort();
+      request.current = null;
+    },
+    [],
+  );
 
   const busy = pending !== null || uncertain !== null;
   const latest = lot && !detail.error;
@@ -85,7 +97,7 @@ export function LotWorkspace({
     request.current = controller;
     setPending(operation);
     setFailure(null);
-    setFeedback(null);
+    if (operation === "write") setFeedback(null);
     return controller;
   }
 
@@ -97,6 +109,16 @@ export function LotWorkspace({
     request.current = null;
     setPending(null);
   }
+
+  // A preview reads a snapshot. Start it on entry or return from editing only.
+  // A version conflict or failed preview needs explicit review, never a retry loop.
+  const enterDraft = useEffectEvent(() => {
+    if (lot && !detail.error) void loadPreview(lot);
+  });
+  const reviewingDraft = !editing && lot?.state === "draft" && lot.attempt_ids.length > 0;
+  useEffect(() => {
+    if (reviewingDraft) enterDraft();
+  }, [reviewingDraft]);
 
   async function loadPreview(base: CostLot) {
     const controller = begin("preview");
@@ -143,6 +165,7 @@ export function LotWorkspace({
     );
     void client.invalidateQueries({ queryKey: key });
     if (command.kind === "edit" || command.kind === "confirm-output") {
+      if (command.kind === "confirm-output") void loadPreview(value);
       setFeedback(command.kind === "edit" ? "saved" : "outputSaved");
     }
   }
@@ -209,27 +232,79 @@ export function LotWorkspace({
   return (
     <div className="grid gap-4">
       {!editing && (
-        <Button
-          className="justify-self-start"
-          size="sm"
-          variant="ghost"
-          disabled={busy}
-          onClick={onBack}
-        >
-          <ArrowLeft className="size-4" aria-hidden />
-          {lotText("back")}
-        </Button>
+        <div className="flex flex-wrap items-center gap-4">
+          <Button
+            className="shrink-0"
+            size="sm"
+            variant="ghost"
+            disabled={busy && pending !== "preview"}
+            onClick={onBack}
+          >
+            <ArrowLeft className="size-4" aria-hidden />
+            {lotText("back")}
+          </Button>
+          <div className="grid min-w-0 flex-1 gap-0.5 border-l pl-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-lg font-semibold wrap-anywhere">
+                {lot?.reference ?? lotText("title")}
+              </h3>
+              {lot && (
+                <Chip tone={lot.state === "closed" ? "success" : "neutral"}>
+                  {lotText(lot.state)}
+                </Chip>
+              )}
+            </div>
+            {lot && (
+              <p className="text-sm text-muted-foreground">
+                {lot.closed_at
+                  ? lotText("receiptDate", { date: date(lot.closed_at) })
+                  : lotText("createdDate", { date: date(lot.created_at) })}{" "}
+                · {lot.currency}
+              </p>
+            )}
+          </div>
+          {latest && lot.state === "draft" && (
+            <div className="flex flex-wrap gap-2">
+              {reviewingDraft && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  loading={pending === "preview"}
+                  disabled={busy || detail.isFetching}
+                  onClick={() => void loadPreview(lot)}
+                >
+                  <RefreshCw className="size-4" aria-hidden />
+                  {lotText(review ? "refreshPreview" : "preview")}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant={reviewingDraft ? "outline" : "default"}
+                disabled={busy}
+                onClick={() => {
+                  clearReview();
+                  setInputs(null);
+                  setFailure(null);
+                  setFeedback(null);
+                  setEditing(true);
+                }}
+              >
+                {lotText("edit")}
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={busy || detail.isFetching}
+                onClick={() =>
+                  setConfirmation({ kind: "archive", id: lot.id, body: { version: lot.version } })
+                }
+              >
+                {lotText("archive")}
+              </Button>
+            </div>
+          )}
+        </div>
       )}
-      <div className="grid gap-1">
-        <h3 className="text-base font-semibold break-words">
-          {lot?.reference ?? lotText(id === null ? "newLot" : "title")}
-        </h3>
-        {lot && (
-          <p className="text-sm text-muted-foreground">
-            {lotText(lot.state)} · {lot.currency}
-          </p>
-        )}
-      </div>
       {detail.isPending && id !== null && <Loading />}
       {detail.error && (
         <ReadFailure
@@ -279,10 +354,12 @@ export function LotWorkspace({
       )}
       {!editing && latest && (
         <>
-          {lot.receipt && <LotReview review={lot.receipt} />}
+          {lot.receipt && (
+            <LotReview review={lot.receipt} names={names} available={lot.available_units} />
+          )}
           {lot.state === "archived" && (
             <>
-              <DraftFacts lot={lot} />
+              <DraftFacts lot={lot} buildName={build.data?.name} />
               {lot.confirmation && (
                 <>
                   <p className="text-sm text-muted-foreground">
@@ -301,7 +378,18 @@ export function LotWorkspace({
           )}
           {lot.state === "draft" && (
             <>
-              {!review && <DraftFacts lot={lot} />}
+              {pending === "preview" ? (
+                <Loading />
+              ) : (
+                !review && (
+                  <>
+                    {lot.attempt_ids.length === 0 && (
+                      <p className="text-sm">{lotText("includePrints")}</p>
+                    )}
+                    <DraftFacts lot={lot} buildName={build.data?.name} />
+                  </>
+                )
+              )}
               {preview && !review && !failure && (
                 <p role="status" className="text-sm">
                   {lotText("stalePreview")}
@@ -312,91 +400,56 @@ export function LotWorkspace({
                   {lotText("confirmedDate", { date: date(lot.confirmation.confirmed_at) })}
                 </p>
               )}
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  variant={review ? "outline" : "default"}
-                  loading={pending === "preview"}
-                  disabled={busy || detail.isFetching}
-                  onClick={() => void loadPreview(lot)}
-                >
-                  {lotText(review ? "refreshPreview" : "preview")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => {
-                    clearReview();
-                    setInputs(null);
-                    setFailure(null);
-                    setFeedback(null);
-                    setEditing(true);
-                  }}
-                >
-                  {lotText("edit")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy || detail.isFetching}
-                  onClick={() =>
-                    setConfirmation({ kind: "archive", id: lot.id, body: { version: lot.version } })
-                  }
-                >
-                  {lotText("archive")}
-                </Button>
-              </div>
               {review && (
                 <>
-                  <LotReview review={review} />
-                  <OutputForm
-                    review={review}
-                    values={values}
-                    onChange={setInputs}
-                    onConfirm={submit}
-                    disabled={busy || detail.isFetching}
-                  />
-                  {review.total === null ? (
-                    <p className="text-sm text-muted-foreground">{lotText("closeBlocked")}</p>
-                  ) : (
-                    <div className="grid justify-items-start gap-2">
-                      {alteredOutput && (
-                        <p className="text-sm text-muted-foreground">
-                          {lotText("outputUnconfirmed")}
-                        </p>
-                      )}
-                      {review.estimated && (
-                        <label className="flex items-center gap-2 text-sm">
-                          <input
-                            type="checkbox"
-                            className="size-4 accent-primary focus-visible:ring-ring"
-                            checked={consent}
-                            disabled={busy || alteredOutput}
-                            onChange={(event) => setConsent(event.target.checked)}
-                          />
-                          {lotText("estimateConsent")}
-                        </label>
-                      )}
-                      <Button
-                        size="sm"
-                        disabled={!canClose || busy || detail.isFetching}
-                        onClick={() =>
-                          setConfirmation({
-                            kind: "close",
-                            id: lot.id,
-                            body: {
-                              version: review.version,
-                              preview_hash: review.preview_hash,
-                              accept_estimates: review.estimated && consent,
-                            },
-                          })
-                        }
-                      >
-                        {lotText(review.loss ? "closeLoss" : "close")}
-                      </Button>
-                    </div>
-                  )}
+                  <LotReview review={review} names={names}>
+                    <OutputForm
+                      review={review}
+                      values={values}
+                      onChange={setInputs}
+                      onConfirm={submit}
+                      disabled={busy || detail.isFetching}
+                    />
+                    {review.total !== null && (
+                      <div className="grid justify-items-start gap-2">
+                        {alteredOutput && (
+                          <p className="text-sm text-muted-foreground">
+                            {lotText("outputUnconfirmed")}
+                          </p>
+                        )}
+                        {review.estimated && (
+                          <label className="flex items-center gap-2 text-sm">
+                            <Checkbox
+                              ariaLabel={lotText("estimateConsent")}
+                              className="shrink-0"
+                              checked={consent}
+                              disabled={busy || alteredOutput}
+                              onChange={setConsent}
+                            />
+                            {lotText("estimateConsent")}
+                          </label>
+                        )}
+                        <Button
+                          size="sm"
+                          variant={alteredOutput ? "outline" : review.loss ? "danger" : "default"}
+                          disabled={!canClose || busy || detail.isFetching}
+                          onClick={() =>
+                            setConfirmation({
+                              kind: "close",
+                              id: lot.id,
+                              body: {
+                                version: review.version,
+                                preview_hash: review.preview_hash,
+                                accept_estimates: review.estimated && consent,
+                              },
+                            })
+                          }
+                        >
+                          {lotText(review.loss ? "closeLoss" : "close")}
+                        </Button>
+                      </div>
+                    )}
+                  </LotReview>
                 </>
               )}
             </>

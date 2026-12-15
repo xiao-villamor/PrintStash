@@ -1,23 +1,27 @@
 """Index round trips preserve active ownership, retired generations and revocations."""
 
 import pytest
-from sqlalchemy import Engine, event, inspect
+from alembic.script.revision import RevisionError
+from sqlalchemy import Engine, event, inspect, text
 from sqlmodel import Session, create_engine, select
 
 from alembic import command
 from app.core.time import utcnow
-from app.db.migrate import _alembic_config, run_migrations
+from app.db.migrate import _alembic_config, run_migrations, schema_is_current
 from app.db.models import OwnedStorageObject, StorageDeleteIntent, StorageObjectState
 from app.db.url import normalize_database_url
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_receipts import provider_ref_for_backend
 from tests.containers import fresh_postgres_database
+from tests.factories.migration_rows import seed_schema_row
 from tests.factories.storage import (
     build_owned_storage_object,
     build_storage_delete_intent,
 )
 
 _BEFORE = "76f146557fe9"
+_MATERIAL_SOURCE = "19ce525a74b8"
+_STORAGE_INDEXES = "42223f5020db"
 
 
 def _history(engine):
@@ -151,5 +155,119 @@ class TestStorageLookupIndexes:
             _check_indexes(engine, upgraded=not upgrade)
             migrate()
             _check_indexes(engine, upgraded=upgrade)
+        finally:
+            engine.dispose()
+
+
+class TestStorageIndexMerge:
+    @pytest.mark.parametrize(
+        "postgres", [False, pytest.param(True, marks=pytest.mark.postgres)]
+    )
+    @pytest.mark.parametrize(
+        ("installed", "source", "expected"),
+        [
+            pytest.param(_MATERIAL_SOURCE, "qidi_box", "qidi_box", id="material"),
+            pytest.param(_STORAGE_INDEXES, "BAMBU_AMS", "bambu_ams", id="storage"),
+        ],
+    )
+    def test_upgrades_populated_vault_from_either_revision(
+        self, tmp_path, postgres, installed, source, expected
+    ):
+        url = (
+            fresh_postgres_database("storage_index_merge")
+            if postgres
+            else f"sqlite:///{tmp_path / 'installed.db'}"
+        )
+        config = _alembic_config(url)
+        if postgres:
+            # The historical baseline is SQLite-only. Start from the last
+            # shared revision on PostgreSQL via the supported downgrade path.
+            run_migrations(url)
+            command.downgrade(config, _BEFORE)
+        command.upgrade(config, installed)
+        engine = create_engine(normalize_database_url(url))
+        try:
+            with engine.begin() as connection:
+                seed_schema_row(
+                    connection,
+                    "printers",
+                    id=1,
+                    name="Workshop",
+                    provider="BAMBU_LAN",
+                    status="READY",
+                )
+                seed_schema_row(
+                    connection,
+                    "printer_material_slots",
+                    id=1,
+                    printer_id=1,
+                    slot_key="slot-1",
+                    label="Slot 1",
+                    state="LOADED",
+                    source=source,
+                    spool_id=10,
+                )
+            with Session(engine) as session:
+                build_owned_storage_object(
+                    session, key="files/part.stl", committed_at=utcnow()
+                )
+            history = _history(engine)
+            assert len(history[0]) == 1
+
+            run_migrations(url)
+
+            assert schema_is_current(url)
+            assert _history(engine) == history
+            _check_indexes(engine, upgraded=True)
+            with engine.connect() as connection:
+                assert connection.execute(
+                    text("SELECT source, spool_id FROM printer_material_slots")
+                ).one() == (expected, 10)
+        finally:
+            engine.dispose()
+
+    def test_resumes_with_both_parent_revisions(self, tmp_path):
+        url = f"sqlite:///{tmp_path / 'resume.db'}"
+        config = _alembic_config(url)
+        # Reproduce SQLite's durable state between the second parent upgrade
+        # and recording the merge revision.
+        command.upgrade(config, _MATERIAL_SOURCE)
+        command.upgrade(config, _STORAGE_INDEXES)
+        engine = create_engine(url)
+        try:
+            with engine.connect() as connection:
+                revisions = connection.execute(
+                    text("SELECT version_num FROM alembic_version")
+                ).scalars()
+                assert set(revisions) == {_MATERIAL_SOURCE, _STORAGE_INDEXES}
+
+            run_migrations(url)
+
+            assert schema_is_current(url)
+            _check_indexes(engine, upgraded=True)
+        finally:
+            engine.dispose()
+
+    def test_rejects_overlapping_revisions(self, tmp_path):
+        url = f"sqlite:///{tmp_path / 'overlap.db'}"
+        command.upgrade(_alembic_config(url), _MATERIAL_SOURCE)
+        engine = create_engine(url)
+        try:
+            # A parent and its own ancestor cannot both be branch tips.
+            with engine.begin() as connection:
+                connection.execute(
+                    text("INSERT INTO alembic_version (version_num) VALUES (:version)"),
+                    {"version": _BEFORE},
+                )
+
+            with pytest.raises(RevisionError, match="overlaps"):
+                run_migrations(url)
+
+            with engine.connect() as connection:
+                revisions = connection.execute(
+                    text("SELECT version_num FROM alembic_version")
+                ).scalars()
+                assert set(revisions) == {_MATERIAL_SOURCE, _BEFORE}
+            _check_indexes(engine, upgraded=False)
         finally:
             engine.dispose()

@@ -34,6 +34,14 @@ as an advisory only.
   manual feed. It supplies no material, color or automatic spool selection.
   The material-state API exposes this number as `external_spool_id` and
   reports the physical state as `unknown`, including for older observations.
+- Moonraker on a QIDI printer with one QIDI Box reports whether each of the
+  four Box slots holds a spool. The Box must be online, otherwise its slots
+  read as unknown. When FilaMan records a spool number for a loaded slot in
+  `save_variables` (`spool_slot0` to `spool_slot3`), the slot shows that number as
+  an unverified reference: FilaMan may use a different inventory. The API
+  reports it as `external_spool_id`. A Box slot reports no material or color.
+  It plays no part in compatibility checks, routing or spool selection, and
+  it is not mapped to a slicer tool. Other Box layouts report no slots.
 - PrusaLink, OctoPrint, and Elegoo feeds are manual in this release.
 
 Provider synchronization can be disabled per printer. A current Bambu feed

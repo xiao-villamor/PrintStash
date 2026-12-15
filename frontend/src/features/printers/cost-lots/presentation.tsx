@@ -1,18 +1,62 @@
-import { RefreshCw } from "lucide-react";
+import { CircleAlert, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
+import { exactMoneyTitle, formatMoney } from "@/lib/currency";
 import { uiText } from "@/lib/locale";
-import { reason } from "./format";
+import { splitUnit } from "@/lib/statistics-readings";
+import { cn } from "@/lib/utils";
+import { missingText } from "./format";
 import { lotText, type LotMessage } from "./text";
 
-export function MissingList({ codes }: { codes: string[] }) {
-  const labels = [...new Set(codes.map((code) => reason(code, "missing")))];
+/**
+ * A lot amount at its currency's precision, its code drawn quieter so a
+ * column of amounts reads as numbers; the stored decimal stays in the title.
+ */
+export function Money({
+  value,
+  currency,
+  showUnit = true,
+}: {
+  value: string | null | undefined;
+  currency: string | null;
+  showUnit?: boolean;
+}) {
+  if (value == null)
+    return (
+      <span className="font-sans text-sm font-normal text-muted-foreground">
+        {lotText("notPriced")}
+      </span>
+    );
+  const { number, space, unit } = splitUnit(formatMoney(value, currency));
+  return (
+    <span title={exactMoneyTitle(value, currency)}>
+      {number}
+      {showUnit && space}
+      {showUnit && unit && (
+        <span className="text-xs font-normal text-muted-foreground">{unit}</span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * What a lot or a print still lacks, drawn like the report's setup checklist:
+ * the warning icon carries the state and the words stay in body text.
+ */
+export function MissingList({ codes, compact }: { codes: string[]; compact?: boolean }) {
+  const labels = [...new Set(codes.map(missingText))];
   if (labels.length === 0) return null;
   return (
-    <ul className="list-disc space-y-1 ps-5 text-sm text-warning">
+    <ul className={cn("grid gap-1.5", compact ? "text-xs text-muted-foreground" : "text-sm")}>
       {labels.map((label) => (
-        <li key={label}>{label}</li>
+        <li key={label} className="flex items-start gap-2">
+          <CircleAlert
+            aria-hidden
+            className={cn("shrink-0 text-warning", compact ? "mt-px size-3.5" : "mt-0.5 size-4")}
+          />
+          <span className="min-w-0">{label}</span>
+        </li>
       ))}
     </ul>
   );

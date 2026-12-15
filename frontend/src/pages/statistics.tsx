@@ -27,6 +27,7 @@ import { StatisticsSeries } from "@/components/statistics-series";
 import { CatalogRankings } from "@/components/statistics/catalog-rankings";
 import { RankingTable } from "@/components/statistics/ranking-table";
 import { StatisticsDashboards } from "@/components/statistics/statistics-dashboards";
+import { StatsRangePicker } from "@/components/statistics/stats-range-picker";
 import { OverviewDashboard } from "@/components/statistics/overview-dashboard";
 import { useSearchParams, useRouter, usePathname } from "@/lib/navigation";
 import { PrinterPrintHistory } from "@/components/printer-print-history";
@@ -35,8 +36,12 @@ import { ChartFill, ChartTooltipCard, ChartTooltipRow } from "@/components/ui/ch
 import {
   activeDot,
   CHART_BAR_CURSOR,
+  CHART_COLUMN_MAX,
+  CHART_COLUMN_RADIUS,
   CHART_GRID,
   CHART_LINE_CURSOR,
+  CHART_MARGIN,
+  OUTCOME_STYLE,
   CHART_STROKE_WIDTH,
   CHART_TICK,
   chartId,
@@ -50,45 +55,12 @@ import { TabBar } from "@/components/ui/tabs";
 import { inputClasses } from "@/components/ui/input";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { usePrintStatistics, useVaultConfig } from "@/lib/queries";
-import type { StatsPeriod } from "@/lib/api";
+import { readStatsRange, writeStatsRange, type StatsRange } from "@/lib/stats-range";
 import { formatDuration } from "@/lib/format";
 import { formatCurrency } from "@/lib/currency";
 import { useI18n } from "@/lib/i18n";
 import { translateUiText } from "@/lib/locale";
 import type { CollectionStatRead, FilamentStatRead, PrintStatisticsRead } from "@/types";
-
-const PERIODS: { value: StatsPeriod; label: string }[] = [
-  {
-    value: "7d",
-    get label() {
-      return uiText("7 days");
-    },
-  },
-  {
-    value: "30d",
-    get label() {
-      return uiText("30 days");
-    },
-  },
-  {
-    value: "90d",
-    get label() {
-      return uiText("90 days");
-    },
-  },
-  {
-    value: "1y",
-    get label() {
-      return uiText("1 year");
-    },
-  },
-  {
-    value: "all",
-    get label() {
-      return uiText("All time");
-    },
-  },
-];
 
 const METRICS = [
   {
@@ -231,35 +203,6 @@ function MetricCard({ label, value }: { label: string; value: string }) {
         {value}
       </div>
     </div>
-  );
-}
-
-function PeriodSelector({
-  period,
-  onChange,
-}: {
-  period: StatsPeriod;
-  onChange: (period: StatsPeriod) => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <label className="inline-flex items-center gap-2 whitespace-nowrap text-xs text-foreground">
-      {t("Period")}
-      <select
-        value={period}
-        onChange={(event) => {
-          const selected = PERIODS.find((option) => option.value === event.target.value);
-          if (selected) onChange(selected.value);
-        }}
-        className={`${inputClasses} h-9 w-auto`}
-      >
-        {PERIODS.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </label>
   );
 }
 
@@ -452,7 +395,7 @@ function TimeSeriesCard({
         ) : (
           <ResponsiveContainer width="100%" height={280}>
             {chartType === "area" ? (
-              <AreaChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <AreaChart data={data} margin={CHART_MARGIN}>
                 <ChartFill id={fillId} color={ACCENT} />
                 {grid}
                 {xAxis}
@@ -469,7 +412,7 @@ function TimeSeriesCard({
                 />
               </AreaChart>
             ) : chartType === "line" ? (
-              <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <LineChart data={data} margin={CHART_MARGIN}>
                 {grid}
                 {xAxis}
                 {yAxis}
@@ -485,12 +428,18 @@ function TimeSeriesCard({
                 />
               </LineChart>
             ) : (
-              <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <BarChart data={data} margin={CHART_MARGIN}>
                 {grid}
                 {xAxis}
                 {yAxis}
                 {tooltip(CHART_BAR_CURSOR)}
-                <Bar dataKey="value" fill={ACCENT} maxBarSize={28} isAnimationActive={false} />
+                <Bar
+                  dataKey="value"
+                  fill={ACCENT}
+                  radius={CHART_COLUMN_RADIUS}
+                  maxBarSize={CHART_COLUMN_MAX}
+                  isAnimationActive={false}
+                />
               </BarChart>
             )}
           </ResponsiveContainer>
@@ -507,9 +456,9 @@ function OutcomePanels({ stats, visible }: { stats: PrintStatisticsRead; visible
   const settled = decided + cancelled;
   const coverage = stats.data_coverage;
   const outcomes = [
-    { label: uiText("Completed"), count: completed, color: "bg-chart-blue" },
-    { label: uiText("Failed"), count: failed, color: "bg-chart-violet" },
-    { label: uiText("Cancelled"), count: cancelled, color: "bg-chart-cyan" },
+    { label: uiText("Completed"), count: completed, color: OUTCOME_STYLE.completed.swatch },
+    { label: uiText("Failed"), count: failed, color: OUTCOME_STYLE.failed.swatch },
+    { label: uiText("Cancelled"), count: cancelled, color: OUTCOME_STYLE.cancelled.swatch },
   ];
   const sources = [
     [uiText("Recorded print time"), coverage.recorded_time],
@@ -601,7 +550,7 @@ function OutcomePanels({ stats, visible }: { stats: PrintStatisticsRead; visible
                   </dd>
                   <dd aria-hidden="true" className="col-span-2 h-1.5 overflow-hidden bg-muted">
                     <span
-                      className="block h-full origin-left bg-chart-cyan rtl:origin-right"
+                      className="block h-full origin-left bg-chart-2 rtl:origin-right"
                       style={{ transform: `scaleX(${completed > 0 ? count / completed : 0})` }}
                     />
                   </dd>
@@ -844,10 +793,14 @@ export default function StatisticsPage() {
   useUiLocale();
   const { locale, t } = useI18n();
   const { user } = useAuth();
-  const [period, setPeriod] = useState<StatsPeriod>("30d");
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
+  const range = readStatsRange(params);
+  function setRange(next: StatsRange) {
+    const target = writeStatsRange(params, next);
+    router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
+  }
   const [legacySection, setLegacySection] = useState<"overview" | "rankings" | "printer-history">(
     "overview",
   );
@@ -881,7 +834,7 @@ export default function StatisticsPage() {
     button?.focus({ preventScroll: true });
   }, []);
   const [visibleWidgets, setVisibleWidgets] = useState<Set<WidgetId>>(loadVisibleWidgets);
-  const { data, error, isLoading, isError, refetch } = usePrintStatistics(period);
+  const { data, error, isLoading, isError, refetch } = usePrintStatistics(range);
   const denied = error instanceof ApiError && [401, 403, 404].includes(error.status);
   const config = useVaultConfig({ enabled: !!user?.is_superuser, retry: false });
   const currency = config.isError ? null : (config.data?.currency ?? null);
@@ -906,8 +859,8 @@ export default function StatisticsPage() {
         )}
         actions={
           <div className="flex flex-wrap items-center gap-3">
-            {section !== "insights" && section !== "series" && section !== "costs" && (
-              <PeriodSelector period={period} onChange={setPeriod} />
+            {section !== "insights" && section !== "costs" && (
+              <StatsRangePicker range={range} onChange={setRange} />
             )}
             {showReports && (
               <DropdownMenu
@@ -984,11 +937,11 @@ export default function StatisticsPage() {
         <CostWorkspace key={user.id} currency={currency} />
       )}
       {section === "printer-history" && user?.is_superuser && (
-        <PrinterPrintHistory period={period} currency={currency} />
+        <PrinterPrintHistory range={range} currency={currency} />
       )}
-      {section === "series" && <StatisticsSeries stats={data} currency={currency} />}
+      {section === "series" && <StatisticsSeries range={range} stats={data} currency={currency} />}
       {section === "insights" && <PrintInsights standalone />}
-      {section === "dashboards" && <StatisticsDashboards period={period} currency={currency} />}
+      {section === "dashboards" && <StatisticsDashboards range={range} currency={currency} />}
       {showReports && isLoading && (
         <div className="animate-panel-in py-16 text-center text-sm text-muted-foreground">
           {translateUiText(locale, "Loading statistics…")}
@@ -1008,7 +961,7 @@ export default function StatisticsPage() {
       {(section === "overview" || section === "rankings") && (
         <div hidden={section !== "overview"}>
           <OverviewDashboard
-            period={period}
+            range={range}
             currency={currency}
             onFallbackChange={setOverviewFallback}
             fallback={
@@ -1027,7 +980,7 @@ export default function StatisticsPage() {
       )}
       {section === "rankings" && (
         <CatalogRankings
-          period={period}
+          range={range}
           currency={currency}
           onFallbackChange={setRankingsFallback}
           fallback={

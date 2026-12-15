@@ -1,3 +1,5 @@
+import { X } from "lucide-react";
+import { shipmentKey } from "./draft-state";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -104,26 +106,16 @@ function RangePicker({
         const change = (next: RangeInput) =>
           onChange(value.map((item) => (item === row ? next : item)));
         return (
-          <div key={row.id} className="grid gap-2 rounded-md border border-border p-3">
-            <label className="grid gap-1 text-sm">
-              {text("positionRange")}
-              <select
-                className={inputClasses}
-                required
-                value={current ? source.indexOf(current) : ""}
-                onChange={(event) => change(applySource(row, source[Number(event.target.value)]))}
-              >
-                <option value="" disabled>
-                  {uiText("Select")}
-                </option>
-                {source.map((range, index) => (
-                  <option key={`${range.lot_id}:${range.start}`} value={index}>
-                    {lotName(allocation, range.lot_id)} · {ordinalLabel(range)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="grid grid-cols-2 gap-2">
+          <div key={row.id} className="grid gap-3 rounded-lg bg-muted/40 p-3">
+            <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_7rem_7rem_auto]">
+              <div className="grid min-w-0 gap-1 self-center text-sm">
+                <span className="font-medium wrap-anywhere">
+                  {lotName(allocation, row.source.lot_id)}
+                </span>
+                <span className="text-muted-foreground">
+                  {current ? ordinalLabel(current) : text("returnError")}
+                </span>
+              </div>
               <label className="grid gap-1 text-sm">
                 {text("firstPiece")}
                 <Input
@@ -146,44 +138,62 @@ function RangePicker({
                   onChange={(event) => change({ ...row, last: event.target.value })}
                 />
               </label>
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-label={
+                  uiText("Remove") +
+                  " " +
+                  lotName(allocation, row.source.lot_id) +
+                  " · " +
+                  ordinalLabel(row.source)
+                }
+                onClick={() => onChange(value.filter((item) => item !== row))}
+              >
+                <X aria-hidden size={16} />
+              </Button>
             </div>
             {physical && (
-              <div className="flex items-center gap-2 text-sm">
+              <label className="flex w-fit items-center gap-2 text-sm">
                 <Checkbox
                   checked={row.restock}
                   ariaLabel={text("restock")}
                   onChange={(restock) => change({ ...row, restock })}
                 />
-                <span>{text("restock")}</span>
-              </div>
+                {text("restock")}
+              </label>
             )}
-            <Button
-              type="button"
-              size="sm"
-              className="justify-self-start"
-              variant="ghost"
-              onClick={() => onChange(value.filter((item) => item !== row))}
-            >
-              {uiText("Remove")}
-            </Button>
           </div>
         );
       })}
       {source.length > 0 && (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="justify-self-start"
-          onClick={() =>
-            onChange([
-              ...value,
-              applySource({ id: crypto.randomUUID(), restock: false }, source[0]),
-            ])
-          }
-        >
-          {text("addRange")}
-        </Button>
+        <label className="grid gap-1 text-sm">
+          {value.length ? text("addRange") : text("positionRange")}
+          <select
+            className={inputClasses}
+            value=""
+            required={!value.length}
+            onChange={(event) =>
+              onChange([
+                ...value,
+                applySource(
+                  { id: shipmentKey(), restock: false },
+                  source[Number(event.target.value)],
+                ),
+              ])
+            }
+          >
+            <option value="" disabled>
+              {uiText("Select")}
+            </option>
+            {source.map((range, index) => (
+              <option key={`${range.lot_id}:${range.start}`} value={index}>
+                {lotName(allocation, range.lot_id)} · {ordinalLabel(range)}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
     </div>
   );
@@ -251,7 +261,7 @@ export function ReturnFields({
         <MorePages query={query} />
         {!query.hasNextPage && source.length > 0 && (
           <Button
-            className="justify-self-start"
+            className="justify-self-end"
             type="submit"
             disabled={query.isFetching || !ranges.length}
           >
@@ -261,6 +271,10 @@ export function ReturnFields({
       </ReadState>
     </form>
   );
+}
+
+function newCredit(): CreditInput {
+  return { id: shipmentKey(), line: 0, amount: "", ranges: [] };
 }
 
 export function CreditFields({
@@ -274,7 +288,7 @@ export function CreditFields({
   reasonField: ReactNode;
   onReview: (event: FormEvent<HTMLFormElement>, value: ShipmentCorrection | null) => void;
 }) {
-  const [credits, setCredits] = useState<CreditInput[]>([]);
+  const [credits, setCredits] = useState<CreditInput[]>(() => [newCredit()]);
   return (
     <form
       className="grid gap-3"
@@ -296,28 +310,30 @@ export function CreditFields({
         const update = (next: CreditInput) =>
           setCredits(credits.map((item) => (item === row ? next : item)));
         return (
-          <fieldset key={row.id} className="grid gap-2 rounded-md border border-border p-3">
-            <label className="grid gap-1 text-sm">
-              {text("creditLine")}
-              <select
-                className={inputClasses}
-                value={row.line}
-                onChange={(event) => update({ ...row, line: Number(event.target.value) })}
-              >
-                {[0, ...allocation.lines.map((line) => line.line_id)].map((line) => (
-                  <option key={line} value={line}>
-                    {creditLineName(allocation, line)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <DecimalField
-              label={text("amountOptional")}
-              required={false}
-              value={row.amount}
-              onChange={(amount) => update({ ...row, amount })}
-              pattern="(?=[0-9.]*[1-9])[0-9]{1,19}(?:[.][0-9]{1,6})?"
-            />
+          <fieldset key={row.id} className="grid min-w-0 gap-3 border-t pt-4">
+            <div className="grid items-end gap-3 sm:grid-cols-2">
+              <label className="grid gap-1 text-sm">
+                {text("creditLine")}
+                <select
+                  className={inputClasses}
+                  value={row.line}
+                  onChange={(event) => update({ ...row, line: Number(event.target.value) })}
+                >
+                  {[0, ...allocation.lines.map((line) => line.line_id)].map((line) => (
+                    <option key={line} value={line}>
+                      {creditLineName(allocation, line)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <DecimalField
+                label={text("amountOptional")}
+                required={false}
+                value={row.amount}
+                onChange={(amount) => update({ ...row, amount })}
+                pattern="(?=[0-9.]*[1-9])[0-9]{1,19}(?:[.][0-9]{1,6})?"
+              />
+            </div>
             <p className="text-sm text-muted-foreground">{text("fullCredit")}</p>
             <RangePicker
               value={row.ranges}
@@ -325,29 +341,29 @@ export function CreditFields({
               source={allocation.positions}
               allocation={allocation}
             />
-            <Button
-              type="button"
-              size="sm"
-              className="justify-self-start"
-              variant="ghost"
-              onClick={() => setCredits(credits.filter((item) => item !== row))}
-            >
-              {uiText("Remove")} · {text("creditLine")}
-            </Button>
+            {credits.length > 1 && (
+              <Button
+                type="button"
+                size="sm"
+                className="justify-self-start"
+                variant="danger"
+                onClick={() => setCredits(credits.filter((item) => item !== row))}
+              >
+                {uiText("Remove")} · {text("creditLine")}
+              </Button>
+            )}
           </fieldset>
         );
       })}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap justify-between gap-2 border-t pt-4">
         <Button
           type="button"
           variant="outline"
-          onClick={() =>
-            setCredits([...credits, { id: crypto.randomUUID(), line: 0, amount: "", ranges: [] }])
-          }
+          onClick={() => setCredits([...credits, newCredit()])}
         >
           {text("addCredit")}
         </Button>
-        <Button type="submit" disabled={!credits.length}>
+        <Button type="submit" disabled={credits.some((row) => !row.ranges.length)}>
           {text("reviewChanges")}
         </Button>
       </div>

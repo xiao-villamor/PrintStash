@@ -295,6 +295,24 @@ const ERROR_MESSAGES = {
   // Taxonomy
   collection_not_found: "Collection not found.",
   collection_not_empty: "Cannot delete: collection still has models assigned.",
+  collection_already_exists:
+    "A collection with that name is already in this folder. Choose another name or destination.",
+  collection_name_in_trash:
+    "A collection in the Trash still holds that name in this folder. Restore or permanently delete it in Settings → Trash, or choose another name or destination.",
+  collection_has_children: "This collection still has subfolders. Move or delete them first.",
+  collection_has_models:
+    "This collection still contains models or multipart sets. Move or delete them first.",
+  collection_has_documents: "This collection still contains documents. Move or delete them first.",
+  collection_has_active_imports:
+    "A Pending Import still targets this collection. Finish, retarget or dismiss it first.",
+  collection_used_by_external_library:
+    "An External Library still files into this collection. Change its destination first.",
+  collection_parent_in_trash:
+    "This collection's parent folder is in the Trash. Restore the parent first.",
+  collection_not_in_trash: "This collection is not in the Trash.",
+  collection_path_conflict:
+    "A subfolder of this collection would clash with another collection at the destination. Choose another name or destination.",
+  collection_busy: "Another change to this folder is in progress. Try again.",
   tag_not_found: "Tag not found.",
   // Setup
   already_configured: "This vault has already been set up.",

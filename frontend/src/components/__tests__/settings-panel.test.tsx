@@ -38,6 +38,7 @@ import { clearLogin } from "@/lib/auth-store";
 import { BROWSER_EXTENSION_SETUP_STORAGE_KEY } from "@/lib/browser-extension-setup";
 import {
   aCollection,
+  aTrashedCollection,
   aTrashedMultipartModel,
   aJob,
   aPrinter,
@@ -133,6 +134,7 @@ function renderSettings(options: RenderAppOptions = {}) {
       "GET /api/v1/maintenance/audits": json([]),
       "GET /api/v1/models/trash": json([]),
       "GET /api/v1/multipart-models/trash": json([]),
+      "GET /api/v1/collections/trash": json([]),
       "GET /api/v1/admin/gc": json(null),
       "GET /api/v1/backups": json([]),
       "GET /api/v1/backups/sources": json([]),
@@ -3273,6 +3275,93 @@ describe("SettingsPanel", () => {
       expect(await screen.findByText("Trash is empty.")).toBeVisible();
     });
 
+    it("lists a trashed collection with where it restores to", async () => {
+      renderSettings({
+        at: "/settings?section=trash",
+        routes: {
+          "GET /api/v1/collections/trash": json([aTrashedCollection({ descendant_count: 2 })]),
+        },
+      });
+
+      const region = await screen.findByRole("region", { name: "Deleted items" });
+      expect(
+        await within(region).findByRole("checkbox", {
+          name: "Select deleted collection Old prints",
+        }),
+      ).toBeVisible();
+      expect(within(region).getByText(/Collection · In workshop · 2 subfolders/)).toBeVisible();
+    });
+
+    it("restores a collection out of the trash", async () => {
+      const user = userEvent.setup();
+      const { requestsWithMethod } = renderSettings({
+        at: "/settings?section=trash",
+        routes: {
+          "GET /api/v1/collections/trash": json([aTrashedCollection()]),
+          "POST /api/v1/collections/7/restore": json(null, 204),
+        },
+      });
+
+      await user.click(await screen.findByRole("button", { name: /Restore/ }));
+
+      await waitFor(() =>
+        expect(requestsWithMethod("POST").map((call) => call.url)).toEqual([
+          "/api/v1/collections/7/restore",
+        ]),
+      );
+      expect(await screen.findByText("Collection restored.")).toBeVisible();
+    });
+
+    it("explains what a collection purge removes before deleting it", async () => {
+      const user = userEvent.setup();
+      const { requestsWithMethod } = renderSettings({
+        at: "/settings?section=trash",
+        routes: {
+          "GET /api/v1/config": json({ ...VAULT_CONFIG, storage_tier: "verified" }),
+          "GET /api/v1/collections/trash": json([aTrashedCollection()]),
+          "DELETE /api/v1/collections/7/purge": json({
+            purged_model_ids: [],
+            purged_collection_ids: [7],
+            purged_count: 1,
+            storage_cleanup_status: "completed",
+          }),
+        },
+      });
+      await user.click(await screen.findByRole("button", { name: /Delete/ }));
+
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent("its subfolders and their readme images");
+      await user.click(within(dialog).getByRole("button", { name: "Delete forever" }));
+
+      await waitFor(() =>
+        expect(requestsWithMethod("DELETE").map((call) => call.url)).toEqual([
+          "/api/v1/collections/7/purge",
+        ]),
+      );
+    });
+
+    it("names what still needs a collection when its purge is refused", async () => {
+      const user = userEvent.setup();
+      renderSettings({
+        at: "/settings?section=trash",
+        routes: {
+          "GET /api/v1/config": json({ ...VAULT_CONFIG, storage_tier: "verified" }),
+          "GET /api/v1/collections/trash": json([aTrashedCollection()]),
+          "DELETE /api/v1/collections/7/purge": json(
+            { detail: "collection_has_active_imports" },
+            409,
+          ),
+        },
+      });
+      await user.click(await screen.findByRole("button", { name: /Delete/ }));
+      await user.click(await screen.findByRole("button", { name: "Delete forever" }));
+
+      expect(
+        await screen.findByText(/A Pending Import still targets this collection/),
+      ).toBeVisible();
+      expect(screen.getByText("Old prints")).toBeVisible();
+    });
+
     it("omits live thumbnails from trashed Model rows", async () => {
       const thumbnail = "/api/v1/files/8/thumbnail";
       const app = renderSettings({
@@ -3285,11 +3374,7 @@ describe("SettingsPanel", () => {
       expect(await screen.findByText(TRASHED_MODEL.name)).toBeVisible();
 
       expect(app.requestsWithMethod("GET").map((request) => request.url)).not.toContain(thumbnail);
-      expect(
-        screen
-          .getByRole("region", { name: "Deleted models and multipart sets" })
-          .querySelector("img"),
-      ).toBeNull();
+      expect(screen.getByRole("region", { name: "Deleted items" }).querySelector("img")).toBeNull();
     });
 
     it("shows how long each trashed item has left", async () => {

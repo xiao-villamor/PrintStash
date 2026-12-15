@@ -163,6 +163,7 @@ from app.schemas.models import (
     ArtifactOutcomeRead,
     FileRevisionUpdate,
     ImportedPrintJobRead,
+    LibraryCountsRead,
     ManualPrintJobCreate,
     ModelBatchDelete,
     ModelBatchMove,
@@ -850,22 +851,51 @@ def vault_stats(
 
 
 @router.get(
+    "/stats/library",
+    response_model=LibraryCountsRead,
+    summary="Model and file totals for dashboards",
+    description=(
+        "Counts the live Models and their files that the caller can view. A "
+        "Read library API key can call it, so a dashboard such as Homarr needs "
+        "no account credential. Unlike /models/stats it returns no vault-wide "
+        "counts or storage usage."
+    ),
+)
+@allow_scoped_api_key(ApiKeyOperation.READ)
+def library_counts(
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> LibraryCountsRead:
+    return models_statistics.library_counts(session, current_user)
+
+
+@router.get(
     "/stats/prints",
     response_model=PrintStatisticsRead,
     dependencies=[Depends(require_superuser)],
     summary="Print analytics over a time window",
     description=(
-        "Aggregates completed print jobs over a preset window (7d/30d/90d/1y/all): "
-        "total cost and filament, average filament per print, total print time, "
-        "and the collections and filaments with the most prints."
+        "Aggregates completed print jobs over a preset window (7d/30d/90d/1y/all), "
+        "or over explicit `from`/`to` bounds when `from` is given: total cost and "
+        "filament, average filament per print, total print time, and the "
+        "collections and filaments with the most prints."
     ),
 )
 @allow_mcp_administration
 def print_stats(
     period: str = Query("30d", description="Preset window: 7d, 30d, 90d, 1y, or all"),
+    start_at: Annotated[
+        AwareDatetime | None,
+        Query(alias="from", description="Window start, inclusive; overrides period"),
+    ] = None,
+    end_at: Annotated[
+        AwareDatetime | None,
+        Query(alias="to", description="Window end, exclusive; defaults to now"),
+    ] = None,
     session: Session = Depends(get_session),
 ) -> PrintStatisticsRead:
-    return models_statistics.print_statistics(session, period)
+    window = models_statistics.stats_window(period, start_at, end_at)
+    return models_statistics.print_statistics(session, window)
 
 
 @router.get(
@@ -876,13 +906,18 @@ def print_stats(
 def printer_print_history(
     printer_id: int,
     period: StatsPeriod = "30d",
+    start_at: Annotated[
+        AwareDatetime | None,
+        Query(alias="from", description="Window start, inclusive; overrides period"),
+    ] = None,
     end_at: AwareDatetime | None = None,
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     session: Session = Depends(get_session),
 ) -> PrinterPrintHistoryRead:
+    window = models_statistics.stats_window(period, start_at, end_at)
     return models_statistics.printer_print_history(
-        session, printer_id, period, end_at or utcnow(), limit, offset
+        session, printer_id, window, limit, offset
     )
 
 
@@ -895,14 +930,19 @@ def printer_print_history_jobs(
     printer_id: int,
     end_at: AwareDatetime,
     period: StatsPeriod = "30d",
+    start_at: Annotated[
+        AwareDatetime | None,
+        Query(alias="from", description="Window start, inclusive; overrides period"),
+    ] = None,
     state: FinishedPrintState | None = None,
     revision: Annotated[int, Query(gt=0)] | Literal["unknown"] | None = None,
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     session: Session = Depends(get_session),
 ) -> PrintHistoryJobsRead:
+    window = models_statistics.stats_window(period, start_at, end_at)
     return models_statistics.printer_print_history_jobs(
-        session, printer_id, period, end_at, limit, offset, state, revision
+        session, printer_id, window, limit, offset, state, revision
     )
 
 

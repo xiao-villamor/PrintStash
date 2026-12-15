@@ -11,6 +11,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { productionCostOptions, useProductionCostCommands } from "@/features/library/model-detail";
 import { parseApiError, userMessage } from "@/lib/errors";
 import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
+import { formatMoney } from "@/lib/currency";
 import { formatDuration, formatGrams, formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import { usePrinters, useSpoolmanStatus, useSpools } from "@/lib/queries";
@@ -171,11 +172,11 @@ type LegacyComponent =
   | "reprints";
 
 const costComponents = [
-  ["material", "Filament", "bg-chart-blue"],
-  ["electricity", "Electricity", "bg-chart-cyan"],
-  ["amortization", "Amortization", "bg-chart-violet"],
-  ["maintenance", "Maintenance", "bg-chart-amber"],
-  ["extra", "Additional hourly costs", "bg-chart-rose"],
+  ["material", "Filament", "bg-chart-1"],
+  ["electricity", "Electricity", "bg-chart-2"],
+  ["amortization", "Amortization", "bg-chart-3"],
+  ["maintenance", "Maintenance", "bg-chart-4"],
+  ["extra", "Additional hourly costs", "bg-chart-5"],
   ["reprints", "Expected reprints", "bg-muted-foreground"],
 ] as const satisfies readonly [LegacyComponent, string, string][];
 
@@ -202,13 +203,7 @@ function CostBreakdown({
     );
   }
 
-  const money = (value: number) =>
-    formatNumber(value, {
-      style: "currency",
-      currency: estimate.currency,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
+  const money = (value: number) => formatMoney(value, estimate.currency);
   const percent = (value: number) =>
     formatNumber(value, { style: "percent", maximumFractionDigits: 0 });
   const hasMachine = estimate.printer !== null;

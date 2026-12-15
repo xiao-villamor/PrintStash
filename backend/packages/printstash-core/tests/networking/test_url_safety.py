@@ -46,6 +46,7 @@ from printstash_core.networking import (
     pinned_transport,
     resolve_public_target,
 )
+from printstash_core.networking.url_safety import resolve_http_target
 
 PUBLIC_IP = "93.184.216.34"
 LOOPBACK = "127.0.0.1"
@@ -254,6 +255,44 @@ class TestResolvePublicTarget:
         )
 
         assert target.ip == LOOPBACK
+
+
+class TestResolveHttpTarget:
+    """The event-loop resolver applies the same pinning as the blocking one."""
+
+    @pytest.mark.anyio
+    async def test_pins_the_resolved_address(self, monkeypatch) -> None:
+        monkeypatch.setattr(socket, "getaddrinfo", _resolver(PUBLIC_IP))
+
+        target = await resolve_http_target("https://example.com/hook")
+
+        assert (target.host, target.port, target.ip) == ("example.com", 443, PUBLIC_IP)
+
+    @pytest.mark.anyio
+    async def test_refuses_a_private_answer(self, monkeypatch) -> None:
+        monkeypatch.setattr(socket, "getaddrinfo", _resolver(LOOPBACK))
+
+        with pytest.raises(UnsafeUrlError, match="url_target_not_public"):
+            await resolve_http_target("http://example.com/hook")
+
+    @pytest.mark.anyio
+    async def test_reports_a_dns_failure_as_its_own_reason(self, monkeypatch) -> None:
+        def fail(*_args: object, **_kwargs: object):
+            raise socket.gaierror("no such host")
+
+        monkeypatch.setattr(socket, "getaddrinfo", fail)
+
+        with pytest.raises(UnsafeUrlError, match="url_dns_resolution_failed"):
+            await resolve_http_target("http://nonexistent.example/hook")
+
+    def test_refuses_port_zero_before_resolving(self, monkeypatch) -> None:
+        def fail(*_args: object, **_kwargs: object):
+            raise AssertionError("must not resolve a URL with port zero")
+
+        monkeypatch.setattr(socket, "getaddrinfo", fail)
+
+        with pytest.raises(UnsafeUrlError, match="url_invalid"):
+            resolve_public_target("http://example.com:0/hook")
 
 
 class TestIsPublicUrl:

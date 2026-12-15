@@ -36,6 +36,8 @@ describe("printMarkdown", () => {
     expect(sheet?.querySelector("h1")?.textContent).toBe("Instructions");
     expect(sheet?.querySelector("p")?.textContent).toBe("Assembly");
     expect(sheet?.querySelector("button")).toBeNull();
+    // Paper is light whatever the screen theme.
+    expect(sheet?.getAttribute("data-preview-theme")).toBe("light");
     expect(content.querySelector(".prose img")).not.toBeNull();
     expect(document.title).toBe("Instructions");
     await printMarkdown("Another print", content);

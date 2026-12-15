@@ -30,6 +30,8 @@ export default defineConfig({
     "environment-admin/**/*.spec.ts",
     "delivery/**/*.spec.ts",
     "migration/**/*.spec.ts",
+    // Needs the API with remote MCP behind the shipped nginx; its own config starts both.
+    "mcp-oauth/**/*.spec.ts",
   ],
   // Generous: some specs upload a file and wait on real async ingestion.
   timeout: 120_000,

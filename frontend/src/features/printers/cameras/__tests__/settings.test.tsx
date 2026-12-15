@@ -6,7 +6,7 @@
 import "@testing-library/jest-dom/vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CameraSettings } from "../settings";
 import type { CameraCatalog, PrinterCamera } from "@/lib/api/printer-cameras";
@@ -84,5 +84,273 @@ describe("CameraSettings", () => {
     const dialog = screen.getByRole("dialog", { name: "Edit camera" });
     expect(within(dialog).getByRole("radio", { name: "Keep saved credentials" })).toBeChecked();
     expect(within(dialog).getByRole("checkbox", { name: "Primary camera" })).toBeChecked();
+  });
+
+  describe("listing", () => {
+    it("names each source with its enabled state", () => {
+      renderApp(
+        <CameraSettings
+          printer={3}
+          catalog={catalog({
+            cameras: [
+              { ...bed, id: "a", name: "Chamber", kind: "bambu_chamber", is_primary: false },
+              {
+                ...bed,
+                id: "b",
+                name: "Toolhead",
+                kind: "moonraker_webcam",
+                is_primary: false,
+                enabled: false,
+              },
+              { ...bed, id: "c", name: "Room", kind: "gateway", is_primary: false },
+              { ...bed, id: "d", name: "Door", kind: "mjpeg", is_primary: false },
+            ],
+          })}
+        />,
+      );
+      expect(screen.getByText("Bambu chamber camera")).toBeInTheDocument();
+      expect(screen.getByText("Moonraker webcam · Disabled")).toBeInTheDocument();
+      expect(screen.getByText("go2rtc gateway")).toBeInTheDocument();
+      expect(screen.getByText("MJPEG")).toBeInTheDocument();
+    });
+
+    it("explains disabled sources without offering an add", () => {
+      renderApp(
+        <CameraSettings printer={3} catalog={catalog({ sources_enabled: false, cameras: [] })} />,
+      );
+      expect(
+        screen.getByText("Camera sources are disabled on this installation."),
+      ).toBeInTheDocument();
+      expect(screen.getByText("No cameras configured")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Add camera" })).toBeNull();
+    });
+
+    it("reports a removal the server refused", async () => {
+      renderApp(<CameraSettings printer={3} catalog={catalog()} />, {
+        routes: { "DELETE /api/v1/printers/3/cameras/bed": json({ detail: "camera_busy" }, 409) },
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+      const dialog = screen.getByRole("dialog", { name: "Remove camera?" });
+      await userEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: "Remove camera?" })).toBeNull();
+    });
+  });
+
+  describe("adding", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("saves a snapshot camera with HTTP Basic credentials", async () => {
+      const app = renderApp(<CameraSettings printer={3} catalog={catalog({ cameras: [] })} />, {
+        routes: {
+          "POST /api/v1/printers/3/cameras": json(bed, 201),
+          "GET /api/v1/printers/3/cameras": json(catalog()),
+        },
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Add camera" }));
+      const dialog = screen.getByRole("dialog", { name: "Add camera" });
+      await userEvent.type(within(dialog).getByLabelText("Camera name"), " Bed ");
+      await userEvent.type(within(dialog).getByLabelText("Camera URL"), " http://cam.local/snap ");
+      await userEvent.click(within(dialog).getByRole("radio", { name: "HTTP Basic" }));
+      await userEvent.type(within(dialog).getByLabelText("Username"), "viewer");
+      await userEvent.type(within(dialog).getByLabelText("Password", { exact: true }), "secret");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+      expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toEqual({
+        kind: "http_snapshot",
+        url: "http://cam.local/snap",
+        credential: { mode: "basic", username: "viewer", password: "secret" },
+        name: "Bed",
+        enabled: true,
+        is_primary: true,
+      });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("picks an advertised Moonraker webcam", async () => {
+      const app = renderApp(
+        <CameraSettings printer={3} provider="moonraker" catalog={catalog()} />,
+        {
+          routes: {
+            "GET /api/v1/printers/3/cameras/advertised": json([
+              { id: "cam-1", name: "Nozzle cam" },
+            ]),
+            "POST /api/v1/printers/3/cameras": json(bed, 201),
+            "GET /api/v1/printers/3/cameras": json(catalog()),
+          },
+        },
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Add camera" }));
+      const dialog = screen.getByRole("dialog", { name: "Add camera" });
+      await userEvent.click(within(dialog).getByRole("radio", { name: "Moonraker webcam" }));
+      expect(within(dialog).queryByLabelText("Camera URL")).toBeNull();
+      const select = within(dialog).getByLabelText("Advertised webcam");
+      await within(dialog).findByRole("option", { name: "Nozzle cam" });
+      await userEvent.selectOptions(select, "cam-1");
+      await userEvent.type(within(dialog).getByLabelText("Camera name"), "Nozzle");
+      await userEvent.click(within(dialog).getByRole("checkbox", { name: "Enabled" }));
+      expect(within(dialog).getByRole("checkbox", { name: "Primary camera" })).toBeDisabled();
+      await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+      expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toMatchObject({
+        kind: "moonraker_webcam",
+        webcam_id: "cam-1",
+        credential: null,
+        enabled: false,
+        is_primary: false,
+      });
+    });
+
+    it("explains the busy Bambu chamber without asking for a URL", async () => {
+      renderApp(<CameraSettings printer={3} provider="bambu_lan" catalog={catalog()} />);
+      await userEvent.click(screen.getByRole("button", { name: "Add camera" }));
+      const dialog = screen.getByRole("dialog", { name: "Add camera" });
+      await userEvent.click(within(dialog).getByRole("radio", { name: "Bambu chamber camera" }));
+      expect(
+        within(dialog).getByText("Close Bambu Studio live view if the chamber camera is busy."),
+      ).toBeInTheDocument();
+      expect(within(dialog).queryByLabelText("Camera URL")).toBeNull();
+      expect(within(dialog).queryByRole("radio", { name: "HTTP Basic" })).toBeNull();
+      expect(within(dialog).getByRole("button", { name: "Test camera" })).toBeEnabled();
+    });
+
+    it("reports a draft test the camera failed", async () => {
+      const app = renderApp(<CameraSettings printer={3} catalog={catalog()} />, {
+        routes: {
+          "POST /api/v1/printers/3/cameras/test": json({ detail: "camera_unreachable" }, 502),
+        },
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Add camera" }));
+      const dialog = screen.getByRole("dialog", { name: "Add camera" });
+      const test = within(dialog).getByRole("button", { name: "Test camera" });
+      expect(test).toBeDisabled();
+      await userEvent.type(within(dialog).getByLabelText("Camera URL"), "http://cam.local/snap");
+      await userEvent.click(test);
+
+      expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+      expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toEqual({
+        kind: "http_snapshot",
+        url: "http://cam.local/snap",
+        credential: null,
+      });
+    });
+
+    it("shows the frame a draft test captured", async () => {
+      vi.stubGlobal(
+        "URL",
+        Object.assign(URL, { createObjectURL: () => "blob:frame", revokeObjectURL: () => {} }),
+      );
+      renderApp(<CameraSettings printer={3} catalog={catalog()} />, {
+        routes: {
+          "POST /api/v1/printers/3/cameras/test": new Response(new Blob(["jpeg"]), {
+            headers: { "X-Captured-At": "2026-12-10T00:00:00Z", "content-type": "image/jpeg" },
+          }),
+        },
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Add camera" }));
+      const dialog = screen.getByRole("dialog", { name: "Add camera" });
+      await userEvent.type(within(dialog).getByLabelText("Camera URL"), "http://cam.local/snap");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Test camera" }));
+
+      expect(await within(dialog).findByRole("img")).toBeInTheDocument();
+    });
+  });
+
+  describe("editing", () => {
+    it("replaces the URL without its saved credentials", async () => {
+      const app = renderApp(<CameraSettings printer={3} catalog={catalog()} />, {
+        routes: {
+          "PATCH /api/v1/printers/3/cameras/bed": json(bed),
+          "GET /api/v1/printers/3/cameras": json(catalog()),
+        },
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+      const dialog = screen.getByRole("dialog", { name: "Edit camera" });
+      await userEvent.type(within(dialog).getByLabelText("Camera URL"), "http://cam.local/new");
+      await userEvent.click(within(dialog).getByRole("radio", { name: "None" }));
+      await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(app.requestsWithMethod("PATCH")).toHaveLength(1));
+      expect(JSON.parse(app.requestsWithMethod("PATCH")[0].body)).toEqual({
+        name: "Bed",
+        enabled: true,
+        is_primary: true,
+        url: "http://cam.local/new",
+        credential: null,
+      });
+    });
+
+    it("changes only the gateway transcoding", async () => {
+      const gateway: PrinterCamera = {
+        ...bed,
+        id: "room",
+        name: "Room",
+        kind: "gateway",
+        has_credential: false,
+        transcode: "h264",
+        hardware: "vaapi",
+      };
+      const app = renderApp(
+        <CameraSettings
+          printer={3}
+          catalog={catalog({ gateway_configured: true, cameras: [gateway] })}
+        />,
+        {
+          routes: {
+            "PATCH /api/v1/printers/3/cameras/room": json(gateway),
+            "GET /api/v1/printers/3/cameras": json(catalog()),
+          },
+        },
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+      const dialog = screen.getByRole("dialog", { name: "Edit camera" });
+      await userEvent.selectOptions(within(dialog).getByLabelText("Hardware acceleration"), "cuda");
+      await userEvent.click(within(dialog).getByRole("radio", { name: "MJPEG" }));
+      await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(app.requestsWithMethod("PATCH")).toHaveLength(1));
+      expect(JSON.parse(app.requestsWithMethod("PATCH")[0].body)).toEqual({
+        name: "Room",
+        enabled: true,
+        is_primary: true,
+        transcode: "mjpeg",
+        hardware: "cuda",
+      });
+    });
+
+    it("reports a saved camera that failed its test", async () => {
+      const app = renderApp(<CameraSettings printer={3} catalog={catalog()} />, {
+        routes: {
+          "POST /api/v1/printers/3/cameras/bed/test": json({ detail: "camera_unreachable" }, 502),
+        },
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+      const dialog = screen.getByRole("dialog", { name: "Edit camera" });
+      await userEvent.click(within(dialog).getByRole("button", { name: "Test saved camera" }));
+
+      expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+      expect(app.requestsWithMethod("POST")[0].url).toContain("/cameras/bed/test");
+    });
+
+    it("reports a save the server refused", async () => {
+      renderApp(<CameraSettings printer={3} catalog={catalog()} />, {
+        routes: { "PATCH /api/v1/printers/3/cameras/bed": json({ detail: "edit_conflict" }, 409) },
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+      const dialog = screen.getByRole("dialog", { name: "Edit camera" });
+      await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+      expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+    });
+
+    it("keeps the source read-only for a manager without source rights", async () => {
+      renderApp(<CameraSettings printer={3} catalog={catalog({ can_configure_source: false })} />);
+      await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+      const dialog = screen.getByRole("dialog", { name: "Edit camera" });
+      expect(within(dialog).queryByLabelText("Camera URL")).toBeNull();
+      expect(within(dialog).queryByRole("radio", { name: "Keep saved credentials" })).toBeNull();
+    });
   });
 });

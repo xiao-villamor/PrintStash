@@ -12,7 +12,6 @@ from sqlmodel import Session, select
 from app.core.cancellation import OperationCancelled
 from app.core.errors import OperationError
 from app.db.models import (
-    Collection,
     CollectionRole,
     Document,
     JobState,
@@ -103,10 +102,7 @@ def finalize(
         user = session.get(User, actor_user_id)
         if user is None or not user.is_active:
             raise OperationError("archive_actor_unavailable")
-        path = taxonomy.collection_path_for(collection_path)
-        collection = session.exec(
-            select(Collection).where(Collection.path == path, live(Collection))
-        ).first()
+        collection = taxonomy.find_collection(session, collection_path)
         if collection is None:
             raise OperationError("archive_collection_unavailable")
         collection_id = collection.id

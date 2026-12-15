@@ -1,6 +1,6 @@
 import { currentLocale, translate, uiText, type Locale, type MessageKey } from "@/lib/locale";
 import { formatNumber } from "@/lib/format";
-import type { SpoolRead } from "@/types";
+import type { MaterialSlotRead, SpoolRead } from "@/types";
 
 const knownColors: ReadonlyMap<string, MessageKey> = new Map([
   ["#FF0000", "Red"],
@@ -17,6 +17,9 @@ const knownColors: ReadonlyMap<string, MessageKey> = new Map([
   ["#00FFFF", "Cyan"],
   ["#FF00FF", "Magenta"],
 ]);
+
+/** The colour picker's starting value when a material has no colour yet. */
+export const DEFAULT_FILAMENT_HEX = "#808080";
 
 /** Use names only for exact, known swatches. Other RGB colors keep their measured hex. */
 export function spoolDisplayColor(
@@ -51,6 +54,15 @@ export function spoolWeight(grams: number | null): string {
 export function spoolIdentityLabel(id: number, name: string | null): string {
   const label = name?.trim();
   return label ? `#${id} · ${label}` : `#${id}`;
+}
+
+/** FilaMan's number for an occupied QIDI Box slot. Its inventory is unverified. */
+export function filamanSpoolReference(
+  slot: Pick<MaterialSlotRead, "source" | "state" | "external_spool_id" | "stale">,
+): string | null {
+  if (slot.source !== "qidi_box" || slot.stale || slot.state !== "loaded") return null;
+  if (slot.external_spool_id == null) return null;
+  return uiText("materials.filamanSpoolReference", { number: slot.external_spool_id });
 }
 
 export function spoolLocationLabel(spool: Pick<SpoolRead, "location">): string {

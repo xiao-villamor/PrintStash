@@ -40,6 +40,7 @@ export function adminSession(override?: Partial<AuthState>): AuthState {
     user: { id: 1, username: "admin", email: null, is_superuser: true },
     loading: false,
     login: vi.fn<AuthState["login"]>(),
+    establishVerifiedSession: () => {},
     logout: vi.fn<AuthState["logout"]>(),
     refresh: vi.fn<AuthState["refresh"]>(),
     ...override,

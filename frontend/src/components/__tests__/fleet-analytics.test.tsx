@@ -122,10 +122,11 @@ describe("FleetAnalytics", () => {
     renderAnalytics({ [HISTORY]: json(twoPrinters()) });
 
     const summary = await screen.findByRole("region", { name: "Period summary" });
-    expect(within(summary).getByText("Fleet utilization").previousSibling).toHaveTextContent("25%");
-    expect(within(summary).getByText("Time printing").previousSibling).toHaveTextContent("1 hr");
-    expect(within(summary).getByText("Busiest: Voron").previousSibling).toHaveTextContent("50%");
-    expect(within(summary).getByText("Time offline").previousSibling).toHaveTextContent("50%");
+    // Each figure names itself first, then its reading.
+    expect(within(summary).getByText("Fleet utilization").nextSibling).toHaveTextContent("25%");
+    expect(within(summary).getByText("Time printing").nextSibling).toHaveTextContent("1 hr");
+    expect(within(summary).getByText("Busiest: Voron").nextSibling).toHaveTextContent("50%");
+    expect(within(summary).getByText("Time offline").nextSibling).toHaveTextContent("50%");
   });
 
   it("steps through adjacent states from the keyboard", async () => {

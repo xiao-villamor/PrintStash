@@ -206,3 +206,272 @@ class TestCollector:
             collector.collect(HA, ProbeRequest(version=1), authorized=lambda: True)
         assert raised.value.code == ErrorCode.UNSAFE_TARGET
         assert "better-not-use-this" not in str(raised.value)
+
+
+TASMOTA = collector.Target(
+    StoredProvider.TASMOTA, "mqtts://broker.invalid:8883", "secret", False, "plug"
+)
+
+
+def _reading(
+    provider: EnergyProvider,
+    channel: str,
+    unit: SourceUnit,
+    semantics: SensorSemantics,
+    value: int = 1000,
+) -> MeterReading:
+    now = utcnow()
+    return MeterReading(
+        SourceIdentity(provider, "device", channel, unit, semantics),
+        value,
+        ReadingQuality.REPORTED,
+        now,
+        now.isoformat(),
+        now,
+        now,
+    )
+
+
+def _code(target: collector.Target, selection: ProbeRequest, **options) -> ErrorCode:
+    with pytest.raises(EnergyError) as raised:
+        collector.collect(target, selection, authorized=lambda: True, **options)
+    return raised.value.code
+
+
+class TestCollectionAuthority:
+    def test_withdraws_before_calling_a_provider(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(collector.HomeAssistantClient, "discover", pytest.fail)
+
+        with pytest.raises(collector.CollectionWithdrawn):
+            collector.collect(HA, ProbeRequest(version=1), authorized=lambda: False)
+
+    def test_withdraws_a_result_read_after_authority_changed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        checks = iter([True, False])
+
+        async def discover(_client, *, max_age: timedelta):
+            return ()
+
+        monkeypatch.setattr(collector.HomeAssistantClient, "discover", discover)
+
+        with pytest.raises(collector.CollectionWithdrawn):
+            collector.collect(
+                HA, ProbeRequest(version=1), authorized=lambda: next(checks)
+            )
+
+    def test_reports_a_pass_that_spent_its_budget(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(collector, "PASS_TIMEOUT", 0)
+        monkeypatch.setattr(collector.HomeAssistantClient, "discover", pytest.fail)
+
+        assert _code(HA, ProbeRequest(version=1)) == ErrorCode.TIMEOUT
+
+
+class TestHomeAssistantSelection:
+    def test_requires_a_token(self) -> None:
+        target = collector.Target(
+            StoredProvider.HOME_ASSISTANT, "https://meter.invalid", None, False
+        )
+
+        assert _code(target, ProbeRequest(version=1)) == ErrorCode.INVALID_CREDENTIAL
+
+    def test_refuses_a_shelly_output(self) -> None:
+        selection = ProbeRequest(version=1, physical_id="bench", output=1)
+
+        assert _code(HA, selection) == ErrorCode.INVALID_SELECTION
+
+    def test_refuses_a_reading_for_another_entity(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def read(_client, selection: HomeAssistantSelection) -> MeterReading:
+            return _ha_reading("sensor.other", SourceUnit.WATT, 10)
+
+        monkeypatch.setattr(collector.HomeAssistantClient, "read", read)
+        selection = ProbeRequest(
+            version=1, physical_id="bench", power_entity="sensor.power"
+        )
+
+        assert _code(HA, selection) == ErrorCode.IDENTITY_CHANGED
+
+    def test_requires_confirmation_for_a_resettable_total(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def read(_client, selection: HomeAssistantSelection) -> MeterReading:
+            return _reading(
+                EnergyProvider.HOME_ASSISTANT,
+                selection.entity_id,
+                SourceUnit.KILOWATT_HOUR,
+                SensorSemantics.TOTAL,
+            )
+
+        monkeypatch.setattr(collector.HomeAssistantClient, "read", read)
+        selection = ProbeRequest(
+            version=1, physical_id="bench", energy_entity="sensor.total"
+        )
+
+        assert _code(HA, selection) == ErrorCode.CONFIRM_CONSUMPTION_TOTAL
+
+    @pytest.mark.parametrize(
+        ("options", "origin"),
+        [({"confirmed_total": True}, "measured"), ({"derived": True}, "derived")],
+        ids=["confirmed", "derived"],
+    )
+    def test_reads_a_lifetime_counter_with_its_origin(
+        self, monkeypatch: pytest.MonkeyPatch, options: dict[str, bool], origin: str
+    ) -> None:
+        seen: list[HomeAssistantSelection] = []
+
+        async def read(_client, selection: HomeAssistantSelection) -> MeterReading:
+            seen.append(selection)
+            return _reading(
+                EnergyProvider.HOME_ASSISTANT,
+                selection.entity_id,
+                SourceUnit.KILOWATT_HOUR,
+                SensorSemantics.TOTAL_INCREASING,
+            )
+
+        monkeypatch.setattr(collector.HomeAssistantClient, "read", read)
+        selection = ProbeRequest(
+            version=1, physical_id="bench", energy_entity="sensor.total", **options
+        )
+
+        collector.collect(HA, selection, authorized=lambda: True)
+
+        (channel,) = seen
+        assert channel.consumption_counter is not None
+        assert channel.consumption_counter.origin.value == origin
+
+
+class TestTasmotaSelection:
+    @pytest.mark.parametrize(
+        "target",
+        [
+            collector.Target(
+                StoredProvider.TASMOTA, "mqtts://broker.invalid", "secret", False
+            ),
+            collector.Target(
+                StoredProvider.TASMOTA, "mqtts://broker.invalid", None, False, "u"
+            ),
+        ],
+        ids=["no-username", "no-password"],
+    )
+    def test_requires_broker_credentials(self, target: collector.Target) -> None:
+        selection = ProbeRequest(
+            version=1, physical_id="bench", topic="tele/plug/SENSOR"
+        )
+
+        assert _code(target, selection) == ErrorCode.INVALID_CREDENTIAL
+
+    @pytest.mark.parametrize(
+        ("target", "topic"),
+        [
+            (TASMOTA, None),
+            (
+                collector.Target(
+                    StoredProvider.TASMOTA,
+                    "mqtts://broker.invalid",
+                    "secret",
+                    True,
+                    "plug",
+                ),
+                "tele/plug/SENSOR",
+            ),
+        ],
+        ids=["no-topic", "http-allowed"],
+    )
+    def test_requires_a_topic_over_tls(
+        self, target: collector.Target, topic: str | None
+    ) -> None:
+        selection = ProbeRequest(version=1, physical_id="bench", topic=topic)
+
+        assert _code(target, selection) == ErrorCode.INVALID_SELECTION
+
+    def test_refuses_a_broker_without_tls(self) -> None:
+        target = collector.Target(
+            StoredProvider.TASMOTA, "mqtt://broker.invalid", "secret", False, "plug"
+        )
+        selection = ProbeRequest(
+            version=1, physical_id="bench", topic="tele/plug/SENSOR"
+        )
+
+        assert _code(target, selection) == ErrorCode.UNSAFE_TARGET
+
+    def test_describes_the_latest_report_of_each_quantity(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from app.modules.printing.energy import tasmota
+
+        reports = (
+            _reading(
+                EnergyProvider.TASMOTA,
+                "tele/plug/SENSOR",
+                SourceUnit.WATT,
+                SensorSemantics.INSTANTANEOUS,
+                10,
+            ),
+            _reading(
+                EnergyProvider.TASMOTA,
+                "tele/plug/SENSOR",
+                SourceUnit.WATT,
+                SensorSemantics.INSTANTANEOUS,
+                20,
+            ),
+        )
+
+        async def read(_client, device: str, *, max_age: timedelta):
+            assert device == "plug"
+            return reports
+
+        monkeypatch.setattr(tasmota.TasmotaClient, "read", read)
+        selection = ProbeRequest(
+            version=1, physical_id="bench", topic="tele/plug/SENSOR"
+        )
+
+        result = collector.collect(TASMOTA, selection, authorized=lambda: True)
+
+        assert result.readings == reports
+        assert [sensor.value for sensor in result.evidence.sensors] == [20]
+
+    def test_refuses_reports_from_another_topic(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from app.modules.printing.energy import tasmota
+
+        async def read(_client, device: str, *, max_age: timedelta):
+            return (
+                _reading(
+                    EnergyProvider.TASMOTA,
+                    "tele/other/SENSOR",
+                    SourceUnit.WATT,
+                    SensorSemantics.INSTANTANEOUS,
+                ),
+            )
+
+        monkeypatch.setattr(tasmota.TasmotaClient, "read", read)
+        selection = ProbeRequest(
+            version=1, physical_id="bench", topic="tele/plug/SENSOR"
+        )
+
+        assert _code(TASMOTA, selection) == ErrorCode.IDENTITY_CHANGED
+
+
+class TestShellySelection:
+    def test_requires_an_output(self) -> None:
+        assert _code(SHELLY, ProbeRequest(version=1)) == ErrorCode.INVALID_SELECTION
+
+    def test_refuses_a_different_output(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        async def discover(_client, channels: tuple[int, ...]):
+            return (
+                ShellyOutlet(
+                    ShellySelection(ShellyDevice("shelly-1", "model1", 2), 0), ()
+                ),
+            )
+
+        monkeypatch.setattr(collector.ShellyClient, "discover", discover)
+        selection = ProbeRequest(version=1, physical_id="bench", output=1)
+
+        assert _code(SHELLY, selection) == ErrorCode.IDENTITY_CHANGED

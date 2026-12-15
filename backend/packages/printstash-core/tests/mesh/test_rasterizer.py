@@ -49,6 +49,7 @@ from printstash_core.mesh.preview_profile import (
     appearance_scope,
 )
 from printstash_core.mesh.rasterizer import (
+    MatteHits,
     RasterBudget,
     RenderedPixels,
     RGBBackground,
@@ -2032,3 +2033,89 @@ class TestSupersample:
 
         assert (result.width, result.height) == (320, 240)
         assert len(result.rgba) == 320 * 240 * 4
+
+
+def _hits(count: int) -> MatteHits:
+    return MatteHits(
+        front_count=count,
+        pixels=np.zeros(count, dtype=np.uint32),
+        faces=np.zeros(count, dtype=np.uint32),
+        depths=np.zeros(count, dtype=np.float64),
+        weights=np.full((count, 3), 1 / 3, dtype=np.float64),
+    )
+
+
+class TestMatteDepthKernel:
+    """A native depth kernel replaces only the per-chunk visibility search."""
+
+    def test_falls_back_to_the_silhouette_when_no_face_is_in_front(self, prepared_box):
+        log = RecordingLogger()
+
+        drawn = render_prepared_pixels(
+            prepared_box,
+            "kernel-empty",
+            width=32,
+            height=32,
+            face_chunk_size=5,
+            logger=log,
+            view_rotation=np.eye(3),
+            matte=True,
+            matte_depth=lambda *_args: _hits(0),
+        )
+
+        assert drawn is not None
+        assert log.warnings == [
+            "mesh_render: no visible triangles for kernel-empty — using silhouette"
+        ]
+
+    def test_shades_only_the_pixels_the_kernel_reports(self, prepared_box):
+        chunks = []
+
+        def kernel(view, screen, handedness, width, height):
+            chunks.append(len(view))
+            return _hits(1 if len(chunks) == 1 else 0)
+
+        drawn = render_prepared_pixels(
+            prepared_box,
+            "kernel-one-hit",
+            width=32,
+            height=32,
+            face_chunk_size=5,
+            view_rotation=np.eye(3),
+            matte=True,
+            matte_depth=kernel,
+        )
+
+        assert drawn is not None
+        assert chunks == [5, 5, 2]
+        rgba = np.frombuffer(drawn.rgba, dtype=np.uint8).reshape(32, 32, 4)
+        # Only the corner the kernel hit differs from the empty background.
+        assert rgba[0, 0, 3] > 0
+        assert not rgba[16:, 16:, 3].any()
+
+    @pytest.mark.parametrize(
+        "options",
+        [{"matte": False}, {"matte": True, "rasterise_triangles": lambda *_a: None}],
+        ids=["studio", "custom-rasteriser"],
+    )
+    def test_refuses_a_kernel_outside_the_default_matte_path(
+        self, prepared_box, options
+    ):
+        log = RecordingLogger()
+        calls = []
+
+        drawn = render_prepared_pixels(
+            prepared_box,
+            "kernel-misused",
+            width=32,
+            height=32,
+            logger=log,
+            matte_depth=lambda *args: calls.append(args) or _hits(0),
+            **options,
+        )
+
+        assert drawn is None
+        assert calls == []
+        assert log.warnings == [
+            "mesh_render: render_thumbnail failed for kernel-misused"
+        ]

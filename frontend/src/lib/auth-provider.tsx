@@ -159,6 +159,16 @@ export function AuthProvider({
     };
   }, [api, run]);
 
+  const establishVerifiedSession = useCallback((stored: StoredUser) => {
+    // Publishing the new identity retires the previous session synchronously.
+    // Mark the resulting version verified after the store's change handlers run.
+    storeLogin("", stored);
+    const currentVersion = getSessionVersion();
+    setUser(stored);
+    setObservedVersion(currentVersion);
+    setVerifiedVersion(currentVersion);
+  }, []);
+
   const login = useCallback(
     async (
       username: string,
@@ -172,31 +182,23 @@ export function AuthProvider({
       const version = getSessionVersion();
       const started = epoch.current;
       try {
-        const { token, me } = await run(async (request) => {
-          const token = await api.login(
-            { username, password, remember_me },
-            { signal: request.signal },
-          );
+        const me = await run(async (request) => {
+          await api.login({ username, password, remember_me }, { signal: request.signal });
           request.assertCurrent();
           const me = await api.getMe({ signal: request.signal });
           request.assertCurrent();
-          return { token, me };
+          return me;
         }, signal);
         requireSessionVersion(version);
         if (signal?.aborted) throw signal.reason;
         if (started !== epoch.current)
           throw new DOMException("auth_provider_disposed", "AbortError");
-        const stored: StoredUser = {
+        establishVerifiedSession({
           id: me.id,
           username: me.username,
           email: me.email,
           is_superuser: me.is_superuser,
-        };
-        // This verified publication intentionally starts the next session incarnation.
-        storeLogin(token.access_token, stored);
-        setUser(stored);
-        setObservedVersion(getSessionVersion());
-        setVerifiedVersion(getSessionVersion());
+        });
       } catch (error) {
         if (
           version === getSessionVersion() &&
@@ -208,7 +210,7 @@ export function AuthProvider({
         throw error;
       }
     },
-    [api, run],
+    [api, establishVerifiedSession, run],
   );
 
   const logout = useCallback(async () => {
@@ -268,6 +270,7 @@ export function AuthProvider({
         verified: verifiedVersion === version,
         externalSessionCheck: observedVersion === version ? externalSessionCheck : undefined,
         login,
+        establishVerifiedSession,
         logout,
         refresh,
       }}

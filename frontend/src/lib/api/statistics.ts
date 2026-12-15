@@ -1,13 +1,26 @@
 import { getJson, GetJsonOptions } from "@/lib/api/request";
 import type { FailureCategory, PrintStatisticsRead } from "@/types";
 
+/** The server's own rolling periods, each ending when it reads. */
 export type StatsPeriod = "7d" | "30d" | "90d" | "1y" | "all";
 
+/** What a statistics read covers: a rolling period, or bounds with `to` exclusive. */
+export type StatsWindow = { period: StatsPeriod } | { from: string; to: string };
+
+function windowSearch(window: StatsWindow) {
+  return "period" in window
+    ? new URLSearchParams({ period: window.period })
+    : new URLSearchParams({ from: window.from, to: window.to });
+}
+
 export function getPrintStatistics(
-  period: StatsPeriod,
+  window: StatsWindow,
   options?: GetJsonOptions,
 ): Promise<PrintStatisticsRead> {
-  return getJson<PrintStatisticsRead>(`/api/v1/models/stats/prints?period=${period}`, options);
+  return getJson<PrintStatisticsRead>(
+    `/api/v1/models/stats/prints?${windowSearch(window)}`,
+    options,
+  );
 }
 
 export type FinishedPrintState = "completed" | "failed" | "cancelled";
@@ -49,8 +62,9 @@ interface PrintHistoryJobs {
 }
 
 interface HistoryParams {
-  period: StatsPeriod;
+  window: StatsWindow;
   offset: number;
+  /** The end of the first page's read, so later pages count the same jobs. */
   endAt?: string;
 }
 
@@ -62,13 +76,14 @@ interface HistoryJobsParams extends HistoryParams {
 
 export const PRINT_HISTORY_PAGE_SIZE = 20;
 
-function historySearch({ period, offset, endAt }: HistoryParams) {
-  const params = new URLSearchParams({
-    period,
-    limit: String(PRINT_HISTORY_PAGE_SIZE),
-    offset: String(offset),
-  });
-  if (endAt) params.set("end_at", endAt);
+function historySearch({ window, offset, endAt }: HistoryParams) {
+  const params = windowSearch(window);
+  params.set("limit", String(PRINT_HISTORY_PAGE_SIZE));
+  params.set("offset", String(offset));
+  // The history routes name the window end `end_at`.
+  const end = endAt ?? params.get("to");
+  params.delete("to");
+  if (end) params.set("end_at", end);
   return params;
 }
 

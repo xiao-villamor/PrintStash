@@ -25,27 +25,29 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { usePathname } from "@/lib/navigation";
 import { createTask, listTasks } from "@/lib/task-center";
-import SetupPage, { type SetupPageDeps } from "@/pages/setup";
+import SetupPage from "@/pages/setup";
+import type { SetupEntryApi } from "@/features/setup/entry";
+import { AuthContext, type AuthState } from "@/lib/auth-context";
+import { adminSession } from "@/test-support/render";
 import type { SetupResponse, SetupStatus, StorageProvider } from "@/types";
 
-// The wizard takes its endpoints and login store as an injected `deps` bag, and
-// navigates through the real router, so this test needs no module replacement.
-function stubDeps(): SetupPageDeps {
+// The wizard uses injected endpoints and navigates through the real router.
+function stubDeps(): SetupEntryApi {
   return {
     beginSetup: vi
-      .fn<SetupPageDeps["beginSetup"]>()
+      .fn<SetupEntryApi["beginSetup"]>()
       .mockResolvedValue({ csrf: "automatic-csrf", expires_in: 3600 }),
     checkSetupStorage: vi
-      .fn<SetupPageDeps["checkSetupStorage"]>()
+      .fn<SetupEntryApi["checkSetupStorage"]>()
       .mockResolvedValue({ ready: true, storage_provider: "local", checks: [] }),
-    getSetupStatus: vi.fn<SetupPageDeps["getSetupStatus"]>(),
-    getStorageProviders: vi.fn<SetupPageDeps["getStorageProviders"]>(),
-    completeSetup: vi.fn<SetupPageDeps["completeSetup"]>(),
-    storeLogin: vi.fn<SetupPageDeps["storeLogin"]>(),
+    getSetupStatus: vi.fn<SetupEntryApi["getSetupStatus"]>(),
+    getStorageProviders: vi.fn<SetupEntryApi["getStorageProviders"]>(),
+    completeSetup: vi.fn<SetupEntryApi["completeSetup"]>(),
   };
 }
 
 let deps = stubDeps();
+const establishVerifiedSession = vi.fn<AuthState["establishVerifiedSession"]>();
 
 const status: SetupStatus = {
   configured: false,
@@ -212,7 +214,9 @@ function renderSetup() {
     <QueryClientProvider client={queryClient}>
       <TestRouter initialEntries={["/setup"]}>
         <I18nProvider>
-          <SetupPage deps={deps} />
+          <AuthContext.Provider value={adminSession({ user: null, establishVerifiedSession })}>
+            <SetupPage deps={deps} />
+          </AuthContext.Provider>
         </I18nProvider>
         <CurrentPath />
       </TestRouter>
@@ -258,6 +262,7 @@ beforeEach(() => {
   queryClient.clear();
   localStorage.setItem("printstash.locale", "en");
   deps = stubDeps();
+  establishVerifiedSession.mockClear();
   vi.mocked(deps.getSetupStatus).mockResolvedValue(status);
   vi.mocked(deps.getStorageProviders).mockResolvedValue(providers);
   vi.mocked(deps.completeSetup).mockResolvedValue(setupResponse);
@@ -513,10 +518,12 @@ describe("SetupPage", () => {
     await continueToReview(user);
     await user.click(screen.getByRole("button", { name: "Create account" }));
     await waitFor(() => expect(currentPath()).toBe("/getting-started"));
-    expect(deps.storeLogin).toHaveBeenCalledWith(
-      "token",
-      expect.objectContaining({ username: "admin" }),
-    );
+    expect(establishVerifiedSession).toHaveBeenCalledWith({
+      id: setupResponse.user_id,
+      username: "admin",
+      email: null,
+      is_superuser: true,
+    });
   });
   it("removes tasks from an earlier installation after account creation", async () => {
     createTask({ title: "reconcile", jobId: "old-install-job", status: "running" });
@@ -789,7 +796,7 @@ describe("Storage form recovery", () => {
   });
 
   it("invalidates a check when its storage values have changed", async () => {
-    let completeCheck!: (value: Awaited<ReturnType<SetupPageDeps["checkSetupStorage"]>>) => void;
+    let completeCheck!: (value: Awaited<ReturnType<SetupEntryApi["checkSetupStorage"]>>) => void;
     vi.mocked(deps.checkSetupStorage).mockReturnValueOnce(
       new Promise((resolve) => {
         completeCheck = resolve;
@@ -841,7 +848,7 @@ describe("Storage form recovery", () => {
 
 describe("setup entry lifetime", () => {
   it("stops setup bootstrap after its session stage is disposed", async () => {
-    const session = Promise.withResolvers<Awaited<ReturnType<SetupPageDeps["beginSetup"]>>>();
+    const session = Promise.withResolvers<Awaited<ReturnType<SetupEntryApi["beginSetup"]>>>();
     vi.mocked(deps.beginSetup).mockReturnValueOnce(session.promise);
     const view = renderSetup();
     await waitFor(() => expect(deps.beginSetup).toHaveBeenCalledTimes(1));
@@ -854,7 +861,7 @@ describe("setup entry lifetime", () => {
 
   it("stops a disposed storage check before sending its payload", async () => {
     const user = await reachStorage();
-    const session = Promise.withResolvers<Awaited<ReturnType<SetupPageDeps["beginSetup"]>>>();
+    const session = Promise.withResolvers<Awaited<ReturnType<SetupEntryApi["beginSetup"]>>>();
     vi.mocked(deps.beginSetup).mockReturnValueOnce(session.promise);
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
@@ -867,7 +874,7 @@ describe("setup entry lifetime", () => {
   it("stops a disposed setup command before account creation", async () => {
     const user = await reachStorage();
     await continueToReview(user);
-    const session = Promise.withResolvers<Awaited<ReturnType<SetupPageDeps["beginSetup"]>>>();
+    const session = Promise.withResolvers<Awaited<ReturnType<SetupEntryApi["beginSetup"]>>>();
     vi.mocked(deps.beginSetup).mockReturnValueOnce(session.promise);
     await user.click(screen.getByRole("button", { name: "Create account" }));
 
@@ -888,7 +895,7 @@ describe("setup entry lifetime", () => {
     cleanup();
     await act(async () => completed.resolve(setupResponse));
 
-    expect(deps.storeLogin).not.toHaveBeenCalled();
+    expect(establishVerifiedSession).not.toHaveBeenCalled();
     expect(listTasks().map((item) => item.id)).toContain(task);
   });
 
@@ -919,7 +926,7 @@ describe("setup entry lifetime", () => {
     await act(async () => recovered.resolve({ configured: true, user_count: 1 }));
 
     expect(listTasks().map((item) => item.id)).toContain(task);
-    expect(deps.storeLogin).not.toHaveBeenCalled();
+    expect(establishVerifiedSession).not.toHaveBeenCalled();
   });
 
   it("holds setup fields until bootstrap preparation succeeds", async () => {

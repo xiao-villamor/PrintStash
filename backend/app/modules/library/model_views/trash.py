@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import List
 
-from sqlalchemy import func
-from sqlmodel import Session, select
+from sqlalchemy import func, or_
+from sqlalchemy.orm import aliased
+from sqlmodel import Session, col, select
 
 from app.db.models import (
     Collection,
@@ -16,10 +17,11 @@ from app.db.models import (
     MultipartPart,
     User,
 )
-from app.db.scopes import trashed
+from app.db.scopes import live, trashed
 from app.modules.identity import rbac
 from app.modules.library.trash import trash_expires_at
 from app.schemas.models import (
+    TrashedCollectionRead,
     TrashedModelRead,
 )
 from app.schemas.multipart_models import TrashedMultipartModelRead
@@ -123,3 +125,51 @@ def list_trashed_multipart(
         )
         for row, path, count in session.exec(stmt).all()
     ]
+
+
+def list_trashed_collections(
+    session: Session, user: User, *, limit: int, offset: int, retention_days: int
+) -> list[TrashedCollectionRead]:
+    """Trashed collections under a live parent, for users who could delete them.
+
+    A trashed descendant of a trashed collection is not listed on its own:
+    restoring it would hide it under its parent, and purging the parent takes
+    it too. Restore and purge need the delete authority, Collection admin.
+    """
+    parent = aliased(Collection)
+    tops = session.exec(
+        select(Collection, parent.path)
+        .outerjoin(parent, parent.id == Collection.parent_id)
+        .where(
+            trashed(Collection),
+            or_(col(Collection.parent_id).is_(None), live(parent)),
+        )
+        .order_by(col(Collection.deleted_at).desc(), col(Collection.id).desc())
+    ).all()
+    roles = rbac.trashed_collection_roles(session, user, [row for row, _ in tops])
+    allowed = [
+        (row, parent_path)
+        for row, parent_path in tops
+        if rbac.role_allows(roles.get(int(row.id)), CollectionRole.ADMIN)  # type: ignore[arg-type]
+    ][offset : offset + limit]
+    out: list[TrashedCollectionRead] = []
+    for row, parent_path in allowed:
+        assert row.deleted_at is not None
+        descendants = session.exec(
+            select(func.count(Collection.id)).where(
+                col(Collection.path).startswith(row.path + "/", autoescape=True),
+                trashed(Collection),
+            )
+        ).one()
+        out.append(
+            TrashedCollectionRead(
+                id=row.id,  # type: ignore[arg-type]
+                name=row.name,
+                path=row.path,
+                parent_path=parent_path,
+                descendant_count=int(descendants or 0),
+                deleted_at=row.deleted_at,
+                expires_at=trash_expires_at(row.deleted_at, retention_days),
+            )
+        )
+    return out

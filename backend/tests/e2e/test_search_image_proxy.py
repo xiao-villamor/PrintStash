@@ -1,16 +1,9 @@
 """The shipped nginx route streams image bodies into the real in-memory API.
 
 A read-only request-body directory makes even transient nginx spooling fail.
-NGINX_TEST_IMAGE may select an already-built frontend image; CI uses the same
-nginx base image as frontend/Dockerfile.
 """
 
-import hashlib
 import io
-import os
-import socket
-import subprocess
-import time
 
 import httpx
 import pytest
@@ -24,7 +17,7 @@ from app.schemas.inference import SearchSettings
 from tests import containers
 from tests.factories import bearer, build_user
 from tests.fakes.server import start_server
-from tests.paths import REPO_ROOT
+from tests.nginx import shipped_frontend
 
 pytestmark = pytest.mark.slow
 
@@ -44,78 +37,19 @@ class TestSearchImageProxy:
             await app(scope, receive, send)
 
         upstream = start_server(configured_app)
-        with socket.socket() as socket_:
-            socket_.bind(("127.0.0.1", 0))
-            port = socket_.getsockname()[1]
         upstream_port = upstream.base_url.rsplit(":", 1)[1]
-        server = (
-            (REPO_ROOT / "frontend/nginx.conf")
-            .read_text()
-            .replace("${NGINX_CLIENT_MAX_BODY_SIZE}", "528m")
-            .replace("listen 3000;", f"listen {port};")
-            .replace("http://api:8000", f"http://127.0.0.1:{upstream_port}")
-        )
-        configuration_file = tmp_path / "nginx.conf"
-        configuration_file.write_text(
-            "pid /tmp/nginx.pid; error_log stderr; events {} http { "
-            "client_body_temp_path /query-body; proxy_temp_path /tmp/proxy; "
-            "fastcgi_temp_path /tmp/fastcgi; uwsgi_temp_path /tmp/uwsgi; scgi_temp_path /tmp/scgi; "
-            "access_log off; " + server + " }"
-        )
-        configuration_file.chmod(0o644)
         body_directory = tmp_path / "body"
         body_directory.mkdir(mode=0o755)
-        name = (
-            "printstash-image-proxy-"
-            + hashlib.sha256(str(tmp_path).encode()).hexdigest()[:12]
-        )
-        image = os.environ.get("NGINX_TEST_IMAGE", "nginxinc/nginx-unprivileged:alpine")
-        started = False
         try:
-            subprocess.run(
-                [
-                    "docker",
-                    "run",
-                    "--detach",
-                    "--name",
-                    name,
-                    "--network",
-                    "host",
-                    "--read-only",
-                    "--tmpfs",
-                    "/tmp:rw,noexec,nosuid,size=16m",
-                    "--mount",
-                    f"type=bind,source={configuration_file},target=/etc/nginx/nginx.conf,readonly",
-                    "--mount",
-                    f"type=bind,source={body_directory},target=/query-body,readonly",
-                    "--mount",
-                    f"type=bind,source={REPO_ROOT / 'frontend/security-headers.conf'},target=/etc/nginx/security-headers.conf,readonly",
-                    "--entrypoint",
-                    "nginx",
-                    image,
-                    "-g",
-                    "daemon off;",
-                ],
-                check=True,
-                capture_output=True,
-                timeout=60,
-            )
-            started = True
-            origin = f"http://127.0.0.1:{port}"
-            with httpx.Client(base_url=origin, timeout=20, trust_env=False) as client:
-                for _ in range(100):
-                    try:
-                        if client.get("/api/v1/health").status_code == 200:
-                            break
-                    except httpx.TransportError:
-                        pass
-                    time.sleep(0.05)
-                else:
-                    raise AssertionError(
-                        subprocess.run(
-                            ["docker", "logs", name], capture_output=True, text=True
-                        ).stderr
-                    )
+            with (
+                shipped_frontend(
+                    f"http://127.0.0.1:{upstream_port}",
+                    tmp_path,
+                    client_body_temp_path="/query-body",
+                    mounts=[(body_directory, "/query-body")],
+                ) as origin,
+                httpx.Client(base_url=origin, timeout=20, trust_env=False) as client,
+            ):
                 # Incompressible, valid 3-MiB image exceeds nginx's ordinary body buffer.
                 import random
 
@@ -163,8 +97,4 @@ class TestSearchImageProxy:
                 assert list(body_directory.iterdir()) == []
                 assert db_session.exec(select(PassageVector.id)).all() == before
         finally:
-            if started:
-                subprocess.run(
-                    ["docker", "rm", "--force", name], capture_output=True, timeout=20
-                )
             upstream.stop()

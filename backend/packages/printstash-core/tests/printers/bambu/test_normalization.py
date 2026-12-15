@@ -487,6 +487,88 @@ class TestNormalizeAmsSlots:
     def test_ignores_a_virtual_tray_that_is_not_a_mapping(self) -> None:
         assert make_client()._normalize_ams_slots({"vt_tray": "none"}) == []
 
+    def test_reads_tray_presence_from_the_existence_bits(self) -> None:
+        trays = [{"id": "0", "tray_type": "PLA"}, {"id": "1", "tray_type": "PETG"}]
+        slots = make_client()._normalize_ams_slots(
+            {"ams": {"tray_exist_bits": "1", "ams": [{"id": "0", "tray": trays}]}}
+        )
+
+        assert [(slot["slot_key"], slot["state"]) for slot in slots] == [
+            ("ams:0:0", "loaded"),
+            ("ams:0:1", "empty"),
+        ]
+
+    def test_lists_both_external_feeds_of_a_dual_input_printer(self) -> None:
+        slots = make_client()._normalize_ams_slots(
+            {
+                "vir_slot": [
+                    {"id": "255", "tray_type": "PLA", "tray_color": "11223300"},
+                    {"id": 254, "tray_type": "TPU"},
+                    {"id": "3"},
+                    "not a feed",
+                ]
+            }
+        )
+
+        assert [
+            (slot["slot_key"], slot["label"], slot["tool_key"]) for slot in slots
+        ] == [
+            ("external", "External spool 255", None),
+            ("external:254", "External spool 254", None),
+        ]
+
+    def test_prefers_the_legacy_external_report_for_the_main_feed(self) -> None:
+        slots = make_client()._normalize_ams_slots(
+            {
+                "vt_tray": {"tray_type": "PLA"},
+                "vir_slot": [{"id": "255", "tray_type": "PETG"}],
+            }
+        )
+
+        assert [(slot["slot_key"], slot["material_type"]) for slot in slots] == [
+            ("external", "PLA"),
+        ]
+
+
+class TestFreshRfidReport:
+    def test_reports_tag_readings_from_a_full_status_push(self) -> None:
+        tray = {
+            "id": "0",
+            "tray_type": "PLA",
+            "tray_uuid": "A1B2C3D4E5F60718293A4B5C6D7E8F90",
+            "tag_uid": "1234ABCD",
+            "remain": 80,
+        }
+        status = make_client()._normalize_status(
+            {
+                "print": {
+                    "command": "push_status",
+                    "ams": {"ams": [{"id": "0", "tray": [tray]}]},
+                }
+            }
+        )
+
+        assert status["bambu_rfid"] == {
+            "ams:0:0": {
+                "tray_uuid": "A1B2C3D4E5F60718293A4B5C6D7E8F90",
+                "remain_percent": 80,
+            }
+        }
+
+    def test_omits_tag_readings_when_no_tray_has_one(self) -> None:
+        status = make_client()._normalize_status(
+            {
+                "print": {
+                    "command": "push_status",
+                    "ams": {
+                        "ams": [{"id": "0", "tray": [{"id": "0", "tray_type": "PLA"}]}]
+                    },
+                }
+            }
+        )
+
+        assert "bambu_rfid" not in status
+
 
 class TestNormalizeProjectRequest:
     def test_captures_the_artifact_url_alongside_the_status(self) -> None:

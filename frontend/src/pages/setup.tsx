@@ -33,7 +33,7 @@ import {
   authFieldInput,
   authFieldLabel,
 } from "@/components/auth-field-classes";
-import { storeLogin } from "@/lib/auth";
+import { useAuth } from "@/lib/auth-context";
 import { resetTasksForNewSetup } from "@/lib/task-center";
 import { useI18n } from "@/lib/i18n";
 import { SetupFrame, type SetupStep } from "@/components/setup-frame";
@@ -54,16 +54,12 @@ import type {
   SetupTelemetrySampling,
 } from "@/types/config";
 
-export interface SetupPageDeps extends SetupEntryApi {
-  storeLogin: typeof storeLogin;
-}
-const LIVE_DEPS: SetupPageDeps = {
+const LIVE_DEPS: SetupEntryApi = {
   getSetupStatus,
   getStorageProviders,
   beginSetup,
   checkSetupStorage,
   completeSetup,
-  storeLogin,
 };
 type AccountField = "username" | "password" | "confirm" | "email";
 const ACCOUNT_FIELDS = ["username", "email", "password", "confirm"] as const;
@@ -86,15 +82,16 @@ function invalidAccountFields(account: Record<AccountField, string>): AccountFie
   });
 }
 
-export default function SetupPage({ deps = LIVE_DEPS }: { deps?: SetupPageDeps }) {
+export default function SetupPage({ deps = LIVE_DEPS }: { deps?: SetupEntryApi }) {
   const [port, setPort] = useState({ deps, generation: 0 });
   if (port.deps !== deps) setPort({ deps, generation: port.generation + 1 });
   return <SetupEntry key={port.generation} deps={deps} />;
 }
 
-function SetupEntry({ deps }: { deps: SetupPageDeps }) {
+function SetupEntry({ deps }: { deps: SetupEntryApi }) {
   useUiLocale();
   const router = useRouter();
+  const { establishVerifiedSession } = useAuth();
   const { t } = useI18n();
   const entry = useId();
   const client = useQueryClient();
@@ -252,8 +249,8 @@ function SetupEntry({ deps }: { deps: SetupPageDeps }) {
         return;
       }
       const result = completion.response;
-      // This verified publication intentionally starts the authenticated scope.
-      deps.storeLogin(result.access_token, {
+      // Setup creates the administrator and issues the session cookie together.
+      establishVerifiedSession({
         id: result.user_id,
         username: result.username,
         email: body.email ?? null,

@@ -312,6 +312,39 @@ class TestReadMaterialState:
             (MaterialSource.MOONRAKER_SPOOLMAN, None),
         }
 
+    @pytest.mark.parametrize("status", [PrinterStatus.READY, PrinterStatus.OFFLINE])
+    def test_projects_qidi_box_occupancy_with_a_filaman_reference(
+        self, db_session: Session, printer: Printer, status: PrinterStatus
+    ) -> None:
+        printer.status = status
+        db_session.add(printer)
+        for position, (state, number) in enumerate(
+            (("loaded", 7), ("empty", None), ("unknown", None)), start=1
+        ):
+            build_material_slot(
+                db_session,
+                printer,
+                source=MaterialSource.QIDI_BOX,
+                slot_key=f"qidi_box:0:{position}",
+                label=f"Box 1 slot {position}",
+                state=state,
+                material_type=None,
+                spool_id=number,
+            )
+
+        slots = materials.read_material_state(db_session, int(printer.id)).slots
+
+        assert [
+            (slot.slot_key, slot.state, slot.external_spool_id, slot.spool_id)
+            for slot in slots
+        ] == [
+            ("qidi_box:0:1", "loaded", 7, None),
+            ("qidi_box:0:2", "empty", None, None),
+            ("qidi_box:0:3", "unknown", None, None),
+        ]
+        assert {slot.confidence for slot in slots} == {"provider_reported"}
+        assert {slot.stale for slot in slots} == {status == PrinterStatus.OFFLINE}
+
     def test_reports_a_printer_that_does_not_exist(self, db_session: Session) -> None:
         with pytest.raises(materials.MaterialStateError, match="printer_not_found"):
             materials.read_material_state(db_session, 999_999)

@@ -37,6 +37,7 @@ from pathlib import Path
 
 import pytest
 from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.util.exc import CommandError
 from sqlalchemy import create_engine, inspect, text
@@ -597,7 +598,8 @@ def _head_revision() -> str:
 def _current(url: str) -> str | None:
     engine = create_engine(url)
     try:
-        return migrate_mod._current_revision(engine)
+        with engine.connect() as connection:
+            return MigrationContext.configure(connection).get_current_revision()
     finally:
         engine.dispose()
 
@@ -1062,7 +1064,7 @@ class TestInitDb:
             before = set(inspect(engine).get_table_names())
             init_db(engine)  # must NOT call create_all
             assert set(inspect(engine).get_table_names()) == before
-            assert migrate_mod._current_revision(engine) == _head_revision()
+            assert _current(url) == _head_revision()
         finally:
             engine.dispose()
 
@@ -1078,7 +1080,8 @@ class TestUpgrade:
     ) -> None:
         db_path = tmp_path / "parent.sqlite"
         config = _upgrade_to(db_path, parent_revision)
-        engine = create_engine(f"sqlite:///{db_path}")
+        url = f"sqlite:///{db_path}"
+        engine = create_engine(url)
         try:
             with engine.begin() as connection:
                 seed_schema_row(connection, "system_config", id=1, currency="EUR")
@@ -1109,7 +1112,7 @@ class TestUpgrade:
                     ).scalar_one()
                     == "Existing Model"
                 )
-            assert migrate_mod._current_revision(engine) == _head_revision()
+            assert _current(url) == _head_revision()
         finally:
             engine.dispose()
 

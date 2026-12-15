@@ -1,7 +1,5 @@
 "use client";
 
-import { Link } from "@/lib/link";
-
 /**
  * What is still being derived from one Artifact, and what failed.
  *
@@ -14,7 +12,7 @@ import { Link } from "@/lib/link";
  * shown as pending rather than hidden.
  */
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, ChevronRight, Loader2 } from "lucide-react";
+import { AlertTriangle, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { listDerivatives, retryDerivative } from "@/lib/api";
@@ -128,17 +126,20 @@ export function DerivativeStatus({
     const cause = derivativeFailureCause(item.failure_reason);
     failures.set(cause, [...(failures.get(cause) ?? []), item]);
   }
-  const disabled = derivatives.some((item) => item.state === "disabled");
   const previewJobs = derivatives.filter(
     (item) => item.kind === "viewer_stl" || item.kind === "previews" || item.kind === "plates",
   );
-  const previewDisabled = previewJobs.some((item) => item.state === "disabled");
-  const ready = showReady && previewJobs.some((item) => item.state === "ready");
+  const ready =
+    showReady &&
+    previewJobs.some((item) => item.state === "ready") &&
+    !previewJobs.some((item) => item.state === "disabled");
   const previewMessage = previewFailure === null ? null : stlPreviewMessage(previewFailure);
   const showPreviewFailure =
     previewMessage !== null && ![...failures.keys()].some((cause) => cause === previewFailure);
-  if (preparing.length === 0 && failed.length === 0 && !disabled && !showPreviewFailure && !ready)
-    return null;
+  // A disabled kind follows the processing policy an administrator chose, so
+  // every file would repeat it. Settings owns that notice; a card shows only
+  // work in flight, results and actionable failures (#756).
+  if (preparing.length === 0 && failed.length === 0 && !showPreviewFailure && !ready) return null;
 
   const kindList = new Intl.ListFormat(locale, { style: "narrow" });
   return (
@@ -152,7 +153,7 @@ export function DerivativeStatus({
           </div>
         </li>
       )}
-      {ready && !previewDisabled && (
+      {ready && (
         <li className="flex items-start gap-2.5 text-sm">
           <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full bg-success" />
           <span className="min-w-0 flex-1 leading-5">
@@ -165,33 +166,6 @@ export function DerivativeStatus({
                 : uiText("Thumbnail and dimensions available")}
             </span>
           </span>
-        </li>
-      )}
-      {showReady && previewDisabled && (
-        <li role="status" className="flex items-start gap-2.5 text-sm">
-          <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full bg-muted-foreground" />
-          <span className="min-w-0 flex-1 leading-5">
-            {uiText("3D preview processing is disabled")}
-            <span className="block text-muted-foreground">
-              {uiText(
-                "No server thumbnail, plate detection or dimensions for this file. The browser preview still works.",
-              )}
-            </span>
-          </span>
-          {canRetry && (
-            <Link
-              href="/settings?section=work"
-              className="inline-flex h-8 shrink-0 items-center gap-1 px-2 text-sm text-foreground hover:underline"
-            >
-              {uiText("Processing settings")}
-              <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden />
-            </Link>
-          )}
-        </li>
-      )}
-      {disabled && !(showReady && previewDisabled) && (
-        <li role="status" className="text-2xs text-on-surface-variant">
-          {uiText("Processing disabled")}
         </li>
       )}
       {preparing.length > 0 && (

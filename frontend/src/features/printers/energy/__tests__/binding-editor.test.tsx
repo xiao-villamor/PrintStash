@@ -2,7 +2,7 @@
 import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { json, renderApp } from "@/test-support/render";
+import { json, renderApp, type RouteTable } from "@/test-support/render";
 import { BindingEditor } from "../binding-editor";
 import type { BindingRead, ConnectionRead, ProbeRead } from "@/lib/api/energy";
 
@@ -182,5 +182,103 @@ describe("outlet binding", () => {
       previous_id: 7,
       immediate: true,
     });
+  });
+});
+
+describe("binding form", () => {
+  function editor(routes: RouteTable = {}) {
+    const app = renderApp(
+      <BindingEditor scope="fixture" printer={3} initial={null} close={vi.fn<() => void>()} />,
+      {
+        routes: {
+          [`GET ${connections}?`]: () => json({ items: [connection], next_cursor: null }),
+          ...routes,
+        },
+      },
+    );
+    return { app, user: userEvent.setup() };
+  }
+
+  async function choose(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByRole("option", { name: /Workshop/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Connection" }), "4");
+    fireEvent.change(screen.getByLabelText("Physical outlet ID"), {
+      target: { value: "outlet-b" },
+    });
+  }
+
+  it("retries connections that could not be read", async () => {
+    const { app, user } = editor({ [`GET ${connections}?`]: () => json({}, 500) });
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    app.route({
+      [`GET ${connections}?`]: () => json({ items: [connection], next_cursor: null }),
+    });
+    await user.click(retry);
+    expect(await screen.findByRole("option", { name: /Workshop/ })).toBeVisible();
+  });
+
+  it("points to Settings when every connection is paused", async () => {
+    editor({
+      [`GET ${connections}?`]: () =>
+        json({ items: [{ ...connection, health: "paused" }], next_cursor: null }),
+    });
+    expect(
+      await screen.findByText("Add or resume a connection in Settings, then return here."),
+    ).toBeVisible();
+  });
+
+  it("reads the next page of connections on request", async () => {
+    const { user } = editor({
+      [`GET ${connections}?`]: (url) =>
+        new URL(url, "http://localhost").searchParams.get("cursor") === "4"
+          ? json({ items: [{ ...connection, id: 5, name: "Garage" }], next_cursor: null })
+          : json({ items: [connection], next_cursor: 4 }),
+    });
+    await user.click(await screen.findByRole("button", { name: "Load more connections" }));
+    expect(await screen.findByRole("option", { name: /Garage/ })).toBeVisible();
+  });
+
+  it("asks for a sensor before testing a Home Assistant outlet", async () => {
+    const { app, user } = editor();
+    await choose(user);
+    await user.click(screen.getByRole("button", { name: "Test reading" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Select an energy sensor, a power sensor, or two distinct sensors.",
+    );
+    expect(app.requestsWithMethod("POST")).toEqual([]);
+  });
+
+  it("refuses one sensor named for both quantities", async () => {
+    const { app, user } = editor();
+    await choose(user);
+    fireEvent.change(screen.getByLabelText("Energy sensor"), { target: { value: "sensor.plug" } });
+    fireEvent.change(screen.getByLabelText("Power sensor"), { target: { value: "sensor.plug" } });
+    await user.click(screen.getByRole("button", { name: "Test reading" }));
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(app.requestsWithMethod("POST")).toEqual([]);
+  });
+
+  it("tests a power sensor alone", async () => {
+    const { app, user } = editor({
+      [`POST ${connections}/4/probe`]: () => json({ detail: "energy_unreachable" }, 502),
+    });
+    await choose(user);
+    fireEvent.change(screen.getByLabelText("Power sensor"), {
+      target: { value: "sensor.plug_power" },
+    });
+    await user.click(screen.getByRole("button", { name: "Test reading" }));
+    expect(await screen.findByRole("alert")).toBeVisible();
+    const body = JSON.parse(app.requestsWithMethod("POST")[0].body);
+    expect(body).toMatchObject({ physical_id: "outlet-b", power_entity: "sensor.plug_power" });
+    expect(body).not.toHaveProperty("energy_entity");
+  });
+
+  it("reports a sensor search that failed", async () => {
+    const { user } = editor({
+      [`POST ${connections}/4/probe`]: () => json({ detail: "energy_unreachable" }, 502),
+    });
+    await choose(user);
+    await user.click(screen.getByRole("button", { name: "Find Home Assistant sensors" }));
+    expect(await screen.findByRole("alert")).toBeVisible();
   });
 });

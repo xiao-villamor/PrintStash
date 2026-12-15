@@ -1,10 +1,11 @@
 /*
  * The quiet status pill shared by revision cards and multipart parts.
  *
- * Its contract is that the neutral tone stays uncoloured and each semantic tone
- * tints only lightly: a tone silently falling back would repaint every ordinary
- * status in the failure colour, or hide a real failure. The icon is decoration, so
- * it must never be announced, and the caller's own attributes must survive.
+ * Its contract is that the state colour sits only on the dot or the icon and the
+ * word stays in body text: a tone silently falling back would repaint every
+ * ordinary status in the failure colour, or hide a real failure. The icon is
+ * decoration, so it must never be announced, and the caller's own attributes
+ * must survive.
  */
 
 import { render, screen } from "@testing-library/react";
@@ -22,16 +23,30 @@ describe("Chip", () => {
   });
 
   it.each([
-    ["success", "bg-success/10", "text-success"],
-    ["warning", "bg-warning/10", "text-warning"],
-    ["destructive", "bg-destructive/10", "text-destructive"],
-  ] as const)("tints the %s tone lightly", (tone, fill, text) => {
+    ["success", "bg-success"],
+    ["warning", "bg-warning"],
+    ["destructive", "bg-destructive"],
+  ] as const)("colours only the dot of the %s tone", (tone, dot) => {
     render(<Chip tone={tone}>State</Chip>);
 
     const chip = screen.getByText("State");
     expect(chip).toHaveAttribute("data-tone", tone);
-    expect(chip).toHaveClass(fill, text);
-    expect(chip).not.toHaveClass("bg-foreground/10");
+    expect(chip.firstElementChild).toHaveClass(dot);
+    expect(chip).toHaveClass("text-foreground/80");
+  });
+
+  it.each([
+    ["success", "text-success"],
+    ["destructive", "text-destructive"],
+  ] as const)("colours the icon of the %s tone in place of the dot", (tone, ink) => {
+    render(
+      <Chip tone={tone} icon={<svg data-testid="icon" />}>
+        State
+      </Chip>,
+    );
+
+    expect(screen.getByTestId("icon").parentElement).toHaveClass(ink);
+    expect(screen.getByText("State")).toHaveClass("text-foreground/80");
   });
 
   it("hides its icon from assistive technology", () => {

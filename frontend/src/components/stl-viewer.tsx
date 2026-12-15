@@ -37,6 +37,7 @@ import {
   VIEWER_POLE_MARGIN,
 } from "@/lib/thumbnail-camera";
 import { useViewerReadiness } from "@/lib/use-viewer-readiness";
+import { useSceneColors } from "@/lib/theme-tokens";
 import { useStlPreview, stlPreviewMessage, type StlPreviewFailure } from "@/lib/use-stl-preview";
 import type { PlateRegion } from "@/types";
 import type { PreviewLook } from "@/types/config";
@@ -127,6 +128,7 @@ function Mesh({
   overlay?: boolean;
 }) {
   useUiLocale();
+  const sceneColors = useSceneColors();
   const meshRef = useRef<THREE.Mesh>(null);
   const filamentColor = useMemo(() => {
     if (!color) return undefined;
@@ -176,7 +178,7 @@ function Mesh({
     <mesh ref={meshRef} geometry={geometry} onAfterRender={onRendered}>
       {overlay ? (
         <meshStandardMaterial
-          color="#497bbd"
+          color={sceneColors.overlay}
           roughness={0.45}
           metalness={0.1}
           wireframe={displayMode === "wireframe"}
@@ -259,6 +261,7 @@ function Scene({
     rememberPose: (pose: CameraPose) => void;
   }) {
   useUiLocale();
+  const sceneColors = useSceneColors();
   const orbitRef = useRef<OrbitControlsImpl>(null);
   const interactionStart = useRef<THREE.Quaternion | null>(null);
   const syncing = useRef(false);
@@ -475,10 +478,10 @@ function Scene({
     <>
       <PerspectiveCamera ref={cameraRef} makeDefault position={DEFAULT_CAMERA_POSITION} />
       <ambientLight intensity={0.5} />
-      <hemisphereLight args={["#eef3ff", "#7d8798", 0.65]} />
+      <hemisphereLight args={[sceneColors.lightSky, sceneColors.lightGround, 0.65]} />
       <directionalLight position={[8, 12, 6]} intensity={1.2} castShadow />
       <directionalLight position={[-6, 3, -8]} intensity={0.5} />
-      <directionalLight position={[0, -8, 0]} intensity={0.15} color="#8899bb" />
+      <directionalLight position={[0, -8, 0]} intensity={0.15} color={sceneColors.lightGround} />
       <>
         <Mesh
           key={url}
@@ -503,7 +506,10 @@ function Scene({
         )}
       </>
       {showGrid && (
-        <gridHelper args={[gridSize, 26, "#94a3b8", "#475569"]} position={[0, floorY, 0]} />
+        <gridHelper
+          args={[gridSize, 26, sceneColors.gridMajor, sceneColors.grid]}
+          position={[0, floorY, 0]}
+        />
       )}
       <OrbitControls
         ref={orbitRef}

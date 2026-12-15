@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Layers, Plus } from "lucide-react";
+import { Archive, ChevronRight, Layers, Plus } from "lucide-react";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -8,12 +8,92 @@ import { ErrorState } from "@/components/ui/error-state";
 import { onAuthChange } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
 import { useUiLocale } from "@/lib/i18n";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { getSessionVersion } from "@/lib/session-transport";
-import { date, money, quantity } from "./format";
-import { Loading, ReadFailure } from "./presentation";
+import type { CostLotSummary } from "@/lib/api/cost-lots";
+import { cn } from "@/lib/utils";
+import { MeasureBar } from "@/components/statistics/measure-bar";
+import { date, quantity } from "./format";
+import { Loading, ReadFailure, Money } from "./presentation";
 import { clearLotReads, useCostLots, type LotAccess } from "./queries";
 import { lotText } from "./text";
 import { LotWorkspace } from "./workspace";
+
+const head = "whitespace-nowrap px-3 py-2 text-right font-medium";
+const figure = "whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums";
+
+function LotRow({ lot, onSelect }: { lot: CostLotSummary; onSelect: () => void }) {
+  const loss = lot.state === "closed" && lot.cost_per_unit === null;
+  const tone = loss ? "destructive" : lot.state === "closed" ? "success" : "neutral";
+  return (
+    <tr
+      className={cn(
+        "group cursor-pointer border-t hover:bg-muted/50 focus-within:bg-muted/50",
+        lot.state === "archived" && "text-muted-foreground",
+      )}
+      onClick={onSelect}
+    >
+      <th scope="row" className="max-w-0 min-w-48 py-2 pr-3 pl-2 text-left font-normal">
+        <Button
+          variant="ghost"
+          size="sm"
+          title={lot.reference}
+          className="max-w-full justify-start px-2 font-medium"
+          onClick={(event) => {
+            event.stopPropagation();
+            onSelect();
+          }}
+        >
+          <span className="truncate">{lot.reference}</span>
+        </Button>
+      </th>
+      <td colSpan={lot.state !== "closed" ? 4 : loss ? 3 : 1} className="px-3 py-2">
+        <div className="flex items-center gap-3">
+          <Chip tone={tone}>{lotText(loss ? "lossTag" : lot.state)}</Chip>
+          {(loss || lot.state !== "closed") && (
+            <span className="text-muted-foreground">
+              {lotText(loss ? "noAccepted" : lot.state === "draft" ? "draftRow" : "archivedRow")}
+            </span>
+          )}
+        </div>
+      </td>
+      {lot.state === "closed" && (
+        <>
+          {!loss && (
+            <>
+              <td className={cn(figure, "font-semibold")}>
+                <Money value={lot.cost_per_unit} currency={lot.currency} />
+              </td>
+              <td className={figure}>
+                <span className="flex items-center justify-end gap-3">
+                  {lot.available_units !== null && lot.accepted_units > 0 && (
+                    <MeasureBar
+                      className="w-32"
+                      fraction={lot.available_units / lot.accepted_units}
+                    />
+                  )}
+                  <span className="min-w-16">
+                    <span className="font-semibold">{quantity(lot.available_units)}</span>
+                    <span className="text-muted-foreground"> / {quantity(lot.accepted_units)}</span>
+                  </span>
+                </span>
+              </td>
+            </>
+          )}
+          <td className={figure}>
+            <Money value={lot.total} currency={lot.currency} />
+          </td>
+        </>
+      )}
+      <td className="w-0 px-3 py-2 text-right whitespace-nowrap text-muted-foreground">
+        {date(lot.closed_at ?? lot.created_at)}
+      </td>
+      <td className="w-0 px-4 text-muted-foreground group-hover:text-foreground">
+        <ChevronRight className="size-4" aria-hidden />
+      </td>
+    </tr>
+  );
+}
 
 function LotsList({
   access,
@@ -25,16 +105,40 @@ function LotsList({
   const query = useCostLots(access);
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
   const empty = query.isSuccess && items.length === 0;
+  // Archived lots hold no cost; they stay one click away instead of in the way.
+  const [showArchived, setShowArchived] = useState(false);
+  const archived = items.filter((lot) => lot.state === "archived");
+  // Group only the loaded rows, retaining cursor order within each state.
+  const shown = [
+    ...items.filter((lot) => lot.state === "draft"),
+    ...items.filter((lot) => lot.state === "closed"),
+    ...(showArchived ? archived : []),
+  ];
   return (
     <div className="grid gap-3">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">{lotText("title")}</h2>
-        {!empty && (
-          <Button size="sm" onClick={() => onSelect("new")}>
-            <Plus className="size-4" aria-hidden />
-            {lotText("newLot")}
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {archived.length > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-pressed={showArchived}
+              onClick={() => setShowArchived((value) => !value)}
+            >
+              <Archive className="size-4" aria-hidden />
+              {showArchived
+                ? lotText("hideArchived")
+                : lotText("showArchived", { count: archived.length })}
+            </Button>
+          )}
+          {!empty && (
+            <Button size="sm" onClick={() => onSelect("new")}>
+              <Plus className="size-4" aria-hidden />
+              {lotText("newLot")}
+            </Button>
+          )}
+        </div>
       </header>
 
       {query.isPending && <Loading />}
@@ -58,39 +162,42 @@ function LotsList({
           description={<span className="mx-auto block max-w-lg">{lotText("empty")}</span>}
         />
       )}
-      {items.length > 0 && (
-        <ul className="divide-y divide-border border-t">
-          {items.map((lot) => (
-            <li key={lot.id}>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="grid h-auto w-full grid-cols-2 items-center gap-3 py-3 text-start whitespace-normal md:grid-cols-[2fr_1fr_1fr_1fr_1fr]"
-                onClick={() => onSelect(lot.id)}
-              >
-                <span className="min-w-0 break-words">{lot.reference}</span>
-                <span>
-                  <Chip tone={lot.state === "closed" ? "success" : "neutral"}>
-                    {lotText(lot.state)}
-                  </Chip>
-                </span>
-                <span className="font-normal text-muted-foreground">
-                  {date(lot.closed_at ?? lot.created_at)}
-                </span>
-                {lot.state === "closed" && (
-                  <>
-                    <span className="text-right tabular-nums">
-                      {lotText("acceptedCount", { count: quantity(lot.accepted_units) })}
-                    </span>
-                    <span className="text-right tabular-nums">
-                      {money(lot.total, lot.currency)}
-                    </span>
-                  </>
-                )}
-              </Button>
-            </li>
-          ))}
-        </ul>
+      {items.length > 0 && shown.length === 0 && (
+        <p className="text-sm text-muted-foreground">{lotText("allArchived")}</p>
+      )}
+      {shown.length > 0 && (
+        <div className="overflow-x-auto rounded-lg border">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/30 text-sm text-muted-foreground">
+              <tr>
+                <th scope="col" className={cn(head, "w-1/4 pl-4 text-left")}>
+                  {lotText("colLot")}
+                </th>
+                <th scope="col" className={cn(head, "text-left")}>
+                  {lotText("colStatus")}
+                </th>
+                <th scope="col" className={head}>
+                  {lotText("colPerPiece")}
+                </th>
+                <th scope="col" className={head}>
+                  {lotText("stock")}
+                </th>
+                <th scope="col" className={head}>
+                  {lotText("colTotal")}
+                </th>
+                <th scope="col" className={head}>
+                  {lotText("colDate")}
+                </th>
+                <th scope="col" aria-hidden />
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((lot) => (
+                <LotRow key={lot.id} lot={lot} onSelect={() => onSelect(lot.id)} />
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {query.hasNextPage && (
         <Button
@@ -109,7 +216,20 @@ function LotsList({
 
 function AdminCostLots({ scope, session }: { scope: string; session: number }) {
   const client = useQueryClient();
-  const [selected, setSelected] = useState<number | "new" | null>(null);
+  const params = useSearchParams();
+  const router = useRouter();
+  const path = usePathname();
+  // The open lot lives in the URL, so a report row or a shared link can open it
+  // and Back returns to the list.
+  const raw = params.get("lot");
+  const selected: number | "new" | null =
+    raw === "new" ? "new" : raw !== null && /^\d+$/.test(raw) ? Number(raw) : null;
+  const setSelected = (next: number | "new" | null) => {
+    const search = new URLSearchParams(params);
+    if (next === null) search.delete("lot");
+    else search.set("lot", String(next));
+    router.replace(`${path}?${search}`, { resetScroll: false });
+  };
   const [denied, setDenied] = useState(false);
   const revoked = useRef(false);
 
@@ -126,7 +246,7 @@ function AdminCostLots({ scope, session }: { scope: string; session: number }) {
   };
 
   return (
-    <section className="grid gap-4 rounded-lg border border-border bg-card p-4 text-card-foreground">
+    <section className="grid gap-4">
       {denied ? (
         <ErrorState message={lotText("accessDenied")} />
       ) : (

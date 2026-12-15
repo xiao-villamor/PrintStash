@@ -7660,6 +7660,66 @@
         "title": "CollectionStatRead",
         "type": "object"
       },
+      "CollectionTrashPurgeRead": {
+        "properties": {
+          "purged_collection_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Purged Collection Ids",
+            "type": "array"
+          },
+          "purged_count": {
+            "default": 0,
+            "title": "Purged Count",
+            "type": "integer"
+          },
+          "purged_model_ids": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Purged Model Ids",
+            "type": "array"
+          },
+          "resources_blocked": {
+            "default": 0,
+            "title": "Resources Blocked",
+            "type": "integer"
+          },
+          "storage_blocked": {
+            "default": 0,
+            "title": "Storage Blocked",
+            "type": "integer"
+          },
+          "storage_cleanup_status": {
+            "default": "completed",
+            "enum": [
+              "completed",
+              "pending",
+              "blocked",
+              "partial"
+            ],
+            "title": "Storage Cleanup Status",
+            "type": "string"
+          },
+          "storage_completed": {
+            "default": 0,
+            "title": "Storage Completed",
+            "type": "integer"
+          },
+          "storage_pending": {
+            "default": 0,
+            "title": "Storage Pending",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "purged_collection_ids"
+        ],
+        "title": "CollectionTrashPurgeRead",
+        "type": "object"
+      },
       "CompatibilityPolicy": {
         "enum": [
           "safe",
@@ -9136,7 +9196,7 @@
                 }
               ]
             },
-            "maxItems": 24,
+            "maxItems": 60,
             "title": "Panels",
             "type": "array"
           }
@@ -9304,7 +9364,7 @@
                     }
                   ]
                 },
-                "maxItems": 24,
+                "maxItems": 60,
                 "type": "array"
               },
               {
@@ -16384,6 +16444,25 @@
         "title": "LegacyUnassessedVolumeRead",
         "type": "object"
       },
+      "LibraryCountsRead": {
+        "description": "Model and file totals for a dashboard, scoped to the caller's model access.",
+        "properties": {
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
+          "model_count": {
+            "title": "Model Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model_count",
+          "file_count"
+        ],
+        "title": "LibraryCountsRead",
+        "type": "object"
+      },
       "LibraryCreate": {
         "additionalProperties": false,
         "properties": {
@@ -17194,6 +17273,49 @@
         "title": "LotAttemptEvidence",
         "type": "object"
       },
+      "LotAttemptLabel": {
+        "description": "Current display names for a lot attempt, outside the frozen receipt.",
+        "properties": {
+          "attempt_id": {
+            "title": "Attempt Id",
+            "type": "integer"
+          },
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "printer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Name"
+          }
+        },
+        "required": [
+          "attempt_id",
+          "model_name",
+          "printer_name",
+          "file_name"
+        ],
+        "title": "LotAttemptLabel",
+        "type": "object"
+      },
       "LotAvailability": {
         "properties": {
           "accepted": {
@@ -17274,6 +17396,17 @@
             "title": "Model Id",
             "type": "integer"
           },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
           "ordinal": {
             "title": "Ordinal",
             "type": "integer"
@@ -17289,6 +17422,17 @@
             ],
             "title": "Printer Id"
           },
+          "printer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Name"
+          },
           "remote_filename": {
             "title": "Remote Filename",
             "type": "string"
@@ -17302,8 +17446,10 @@
           "historical_job_id",
           "ordinal",
           "model_id",
+          "model_name",
           "remote_filename",
           "printer_id",
+          "printer_name",
           "state",
           "finished_at",
           "build_id"
@@ -18126,6 +18272,26 @@
             "title": "Attempt Ids",
             "type": "array"
           },
+          "attempt_labels": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/LotAttemptLabel"
+            },
+            "title": "Attempt Labels",
+            "type": "array"
+          },
+          "available_units": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Accepted pieces of a closed lot not reserved, shipped or returned unusable.",
+            "title": "Available Units"
+          },
           "build_id": {
             "anyOf": [
               {
@@ -18158,6 +18324,18 @@
                 "type": "null"
               }
             ]
+          },
+          "cost_per_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Closed lot total per accepted piece.",
+            "title": "Cost Per Unit"
           },
           "created_at": {
             "format": "date-time",
@@ -18558,6 +18736,18 @@
             "title": "Accepted Units",
             "type": "integer"
           },
+          "available_units": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Accepted pieces of a closed lot not reserved, shipped or returned unusable.",
+            "title": "Available Units"
+          },
           "build_id": {
             "anyOf": [
               {
@@ -18580,6 +18770,18 @@
               }
             ],
             "title": "Closed At"
+          },
+          "cost_per_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Closed lot total per accepted piece.",
+            "title": "Cost Per Unit"
           },
           "created_at": {
             "format": "date-time",
@@ -19793,7 +19995,7 @@
                 "type": "null"
               }
             ],
-            "description": "Spool number reported by Moonraker. Inventory is unverified.",
+            "description": "Spool number reported by Moonraker or recorded by FilaMan for a QIDI Box slot. Inventory is unverified.",
             "title": "External Spool Id"
           },
           "label": {
@@ -20072,7 +20274,8 @@
         "enum": [
           "manual",
           "bambu_ams",
-          "moonraker_spoolman"
+          "moonraker_spoolman",
+          "qidi_box"
         ],
         "title": "MaterialSource",
         "type": "string"
@@ -40260,6 +40463,64 @@
         "title": "TrashPurgeRead",
         "type": "object"
       },
+      "TrashedCollectionRead": {
+        "description": "A trashed collection whose parent is live, with the trashed tree below it.",
+        "properties": {
+          "deleted_at": {
+            "format": "date-time",
+            "title": "Deleted At",
+            "type": "string"
+          },
+          "descendant_count": {
+            "title": "Descendant Count",
+            "type": "integer"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parent_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Path"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "path",
+          "descendant_count",
+          "deleted_at"
+        ],
+        "title": "TrashedCollectionRead",
+        "type": "object"
+      },
       "TrashedModelRead": {
         "properties": {
           "collection": {
@@ -48051,6 +48312,72 @@
         ]
       }
     },
+    "/api/v1/collections/trash": {
+      "get": {
+        "description": "Trashed collections whose parent is live, for users who administer them. Trashed descendants are restored or purged with their parent.",
+        "operationId": "list_collection_trash_api_v1_collections_trash_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TrashedCollectionRead"
+                  },
+                  "title": "Response List Collection Trash Api V1 Collections Trash Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List collections in the Trash",
+        "tags": [
+          "taxonomy"
+        ]
+      }
+    },
     "/api/v1/collections/{collection_id}": {
       "delete": {
         "operationId": "delete_collection_api_v1_collections__collection_id__delete",
@@ -48590,6 +48917,64 @@
         ]
       }
     },
+    "/api/v1/collections/{collection_id}/purge": {
+      "delete": {
+        "description": "Purges the collection and its trashed descendants. Refused with a specific 409 while an active import, a live row or an External Library still uses one of them.",
+        "operationId": "purge_collection_api_v1_collections__collection_id__purge_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "confirm_storage_risk",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Confirm Storage Risk",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionTrashPurgeRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Permanently delete a collection from the Trash",
+        "tags": [
+          "taxonomy"
+        ]
+      }
+    },
     "/api/v1/collections/{collection_id}/readme": {
       "get": {
         "operationId": "get_collection_readme_api_v1_collections__collection_id__readme_get",
@@ -48687,6 +49072,47 @@
           }
         ],
         "summary": "Set a collection's markdown landing page",
+        "tags": [
+          "taxonomy"
+        ]
+      }
+    },
+    "/api/v1/collections/{collection_id}/restore": {
+      "post": {
+        "description": "Restores the collection and the descendants trashed with it. Refused with 409 while its parent is trashed or a live sibling holds its name.",
+        "operationId": "restore_collection_api_v1_collections__collection_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Restore a collection from the Trash",
         "tags": [
           "taxonomy"
         ]
@@ -61610,9 +62036,36 @@
         ]
       }
     },
+    "/api/v1/models/stats/library": {
+      "get": {
+        "description": "Counts the live Models and their files that the caller can view. A Read library API key can call it, so a dashboard such as Homarr needs no account credential. Unlike /models/stats it returns no vault-wide counts or storage usage.",
+        "operationId": "library_counts_api_v1_models_stats_library_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryCountsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Model and file totals for dashboards",
+        "tags": [
+          "models"
+        ]
+      }
+    },
     "/api/v1/models/stats/prints": {
       "get": {
-        "description": "Aggregates completed print jobs over a preset window (7d/30d/90d/1y/all): total cost and filament, average filament per print, total print time, and the collections and filaments with the most prints.",
+        "description": "Aggregates completed print jobs over a preset window (7d/30d/90d/1y/all), or over explicit `from`/`to` bounds when `from` is given: total cost and filament, average filament per print, total print time, and the collections and filaments with the most prints.",
         "operationId": "print_stats_api_v1_models_stats_prints_get",
         "parameters": [
           {
@@ -61625,6 +62078,44 @@
               "description": "Preset window: 7d, 30d, 90d, 1y, or all",
               "title": "Period",
               "type": "string"
+            }
+          },
+          {
+            "description": "Window start, inclusive; overrides period",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Window start, inclusive; overrides period",
+              "title": "From"
+            }
+          },
+          {
+            "description": "Window end, exclusive; defaults to now",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Window end, exclusive; defaults to now",
+              "title": "To"
             }
           }
         ],
@@ -61689,6 +62180,25 @@
               ],
               "title": "Period",
               "type": "string"
+            }
+          },
+          {
+            "description": "Window start, inclusive; overrides period",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Window start, inclusive; overrides period",
+              "title": "From"
             }
           },
           {
@@ -61803,6 +62313,25 @@
               ],
               "title": "Period",
               "type": "string"
+            }
+          },
+          {
+            "description": "Window start, inclusive; overrides period",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Window start, inclusive; overrides period",
+              "title": "From"
             }
           },
           {

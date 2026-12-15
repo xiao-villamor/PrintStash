@@ -157,12 +157,20 @@ async function releaseResponse(page: Page, gate: ReturnType<typeof holdResponse>
   );
 }
 
-async function visitRecent(page: Page, label: string) {
+/** The Recent menu names a folder only after its own lookup succeeds. Hold a
+ *  visit's reads after this returns, so the gates hold the navigation, not the menu. */
+async function openRecentEntry(page: Page, label: string) {
   await page
     .getByRole("navigation", { name: "Breadcrumbs" })
     .getByRole("button", { name: "Recent", exact: true })
     .click();
-  await page.getByRole("menuitem", { name: `Snapshot ${label}`, exact: true }).click();
+  const entry = page.getByRole("menuitem", { name: `Snapshot ${label}`, exact: true });
+  await expect(entry).toBeVisible();
+  return entry;
+}
+
+async function visitRecent(page: Page, label: string) {
+  await (await openRecentEntry(page, label)).click();
   await expect(page).toHaveURL(new RegExp(`c=snapshot-${label.toLowerCase()}`));
 }
 
@@ -236,21 +244,23 @@ async function expectPrivateRetired(page: Page) {
 test.describe("Library snapshots", () => {
   test("keeps one coherent snapshot during rapid collection navigation", async ({ page }) => {
     const api = await snapshotApi(page);
-    const bBrowse = api.hold("snapshot-b", "browse");
-    const bLookup = api.hold("snapshot-b", "lookup");
-    const bChildren = api.hold("snapshot-b", "children");
-    const cBrowse = api.hold("snapshot-c", "browse");
-    const cLookup = api.hold("snapshot-c", "lookup");
-    const cChildren = api.hold("snapshot-c", "children");
     await page.goto("/?c=snapshot-a&type=all&sort=name-asc");
     await expectSnapshot(page, "A");
     await watchSnapshots(page, "coherent");
-    await visitRecent(page, "B");
+    const toB = await openRecentEntry(page, "B");
+    const bBrowse = api.hold("snapshot-b", "browse");
+    const bLookup = api.hold("snapshot-b", "lookup");
+    const bChildren = api.hold("snapshot-b", "children");
+    await toB.click();
     await Promise.all([bBrowse.started.promise, bLookup.started.promise]);
     await releaseResponse(page, bLookup);
     await bChildren.started.promise;
     await expectSnapshot(page, "A");
-    await visitRecent(page, "C");
+    const toC = await openRecentEntry(page, "C");
+    const cBrowse = api.hold("snapshot-c", "browse");
+    const cLookup = api.hold("snapshot-c", "lookup");
+    const cChildren = api.hold("snapshot-c", "children");
+    await toC.click();
     await Promise.all([cBrowse.started.promise, cLookup.started.promise]);
     await releaseResponse(page, cBrowse);
     await expectSnapshot(page, "A");

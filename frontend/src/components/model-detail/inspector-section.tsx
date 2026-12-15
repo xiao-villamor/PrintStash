@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * A small label above a soft card, with at most one action on the label line.
- * See DESIGN.md "Model detail".
+ * See DESIGN.md "Sections and records" (Inspector).
  */
 export function InspectorSection({
   title,

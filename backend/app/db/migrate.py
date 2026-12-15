@@ -25,7 +25,14 @@ from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import CheckConstraint, UniqueConstraint, create_engine, inspect, text
+from sqlalchemy import (
+    CheckConstraint,
+    Engine,
+    UniqueConstraint,
+    create_engine,
+    inspect,
+    text,
+)
 from sqlmodel import SQLModel
 
 from alembic import command
@@ -73,17 +80,20 @@ def schema_is_current(database_url: str) -> bool:
     heads = set(ScriptDirectory.from_config(_alembic_config(url)).get_heads())
     engine = create_engine(url)
     try:
-        with engine.connect() as connection:
-            current = set(MigrationContext.configure(connection).get_current_heads())
+        current = set(_current_revisions(engine))
     finally:
         engine.dispose()
     return bool(current) and current == heads
 
 
-def _current_revision(engine) -> str | None:
-    """The DB's recorded Alembic revision, or None when it has never been stamped."""
+def _current_revisions(engine: Engine) -> tuple[str, ...]:
+    """Read all installed branches, or an empty tuple for an unstamped database.
+
+    SQLite can commit both parents before the merge revision is recorded.
+    On restart Alembic needs both stamps to validate the graph and resume.
+    """
     with engine.connect() as conn:
-        return MigrationContext.configure(conn).get_current_revision()
+        return MigrationContext.configure(conn).get_current_heads()
 
 
 def _has_application_tables(engine) -> bool:
@@ -270,9 +280,11 @@ def _create_all(url: str) -> None:
         engine.dispose()
 
 
-def _upgrade_managed_database(cfg: Config, url: str, revision: str) -> None:
+def _upgrade_managed_database(
+    cfg: Config, url: str, revisions: tuple[str, ...]
+) -> None:
     scripts = ScriptDirectory.from_config(cfg)
-    pending = scripts.iterate_revisions("head", revision, implicit_base=True)
+    pending = scripts.iterate_revisions("head", revisions, implicit_base=True)
     if any(script.revision == _JOB_KIND_CHECK for script in pending):
         # Stop after the historical rename and before the published CHECK.
         # The old Job registry defaulted to ingestion even though the table
@@ -313,15 +325,15 @@ def run_migrations(database_url: str | None = None) -> None:
 
     engine = create_engine(url)
     try:
-        revision = _current_revision(engine)
+        revisions = _current_revisions(engine)
         has_tables = _has_application_tables(engine)
     finally:
         engine.dispose()
 
     cfg = _alembic_config(url)
 
-    if revision is not None:
-        _upgrade_managed_database(cfg, url, revision)
+    if revisions:
+        _upgrade_managed_database(cfg, url, revisions)
     elif has_tables:
         # Orphan: only a full schema built from the current models is safe to
         # adopt at head. Any older/partial shape has an unknown baseline and

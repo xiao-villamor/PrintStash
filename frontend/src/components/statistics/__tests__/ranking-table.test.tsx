@@ -20,7 +20,7 @@ function row(name: string, measure: number): RankingRow {
 function renderRanking(rows: RankingRow[]) {
   return renderApp(
     <RankingTable
-      title="Most printed models"
+      title="Most printed Models"
       nameLabel="Model"
       measureLabel="Prints"
       formatMeasure={String}

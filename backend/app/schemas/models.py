@@ -495,6 +495,24 @@ class TrashPurgeRead(BaseModel):
     resources_blocked: int = 0
 
 
+class TrashedCollectionRead(BaseModel):
+    """A trashed collection whose parent is live, with the trashed tree below it."""
+
+    id: int
+    name: str
+    path: str
+    # Where a restore puts it back: the live parent's path, or None at the root.
+    parent_path: Optional[str] = None
+    # Trashed collections below it, purged with it.
+    descendant_count: int
+    deleted_at: datetime
+    expires_at: Optional[datetime] = None
+
+
+class CollectionTrashPurgeRead(TrashPurgeRead):
+    purged_collection_ids: List[int]
+
+
 class ModelBatchFailure(BaseModel):
     model_id: int
     reason: str
@@ -573,6 +591,13 @@ class VaultStatsRead(BaseModel):
     printer_count: int = 0
     indexed_size_bytes: int = 0
     storage: StorageUsageRead
+
+
+class LibraryCountsRead(BaseModel):
+    """Model and file totals for a dashboard, scoped to the caller's model access."""
+
+    model_count: int
+    file_count: int
 
 
 class CollectionStatRead(BaseModel):

@@ -431,3 +431,125 @@ class TestPrinterCameras:
 
         assert response.status_code == 502
         assert requests == []
+
+
+class TestCameraReads:
+    def test_lists_printers_with_cameras(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        printer = build_printer(db_session, name="Watched printer")
+        build_printer(db_session, name="Unwatched printer")
+        created = client.post(
+            f"/api/v1/printers/{printer.id}/cameras",
+            headers=auth_headers,
+            json={
+                "name": "Bed",
+                "kind": "http_snapshot",
+                "url": "http://192.168.10.2/image",
+            },
+        )
+        assert created.status_code == 201
+
+        response = client.get("/api/v1/printer-camera-access", headers=auth_headers)
+
+        assert response.status_code == 200
+        assert response.json() == [printer.id]
+
+    def test_lists_camera_grants(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        printer = build_printer(db_session, name="Shared camera printer")
+        user_headers(db_session, "camera-viewer")
+        viewer = db_session.exec(
+            select(User).where(User.username == "camera-viewer")
+        ).one()
+        permissions = f"/api/v1/printers/{printer.id}/camera-permissions"
+        assert (
+            client.put(
+                f"{permissions}/{viewer.id}",
+                headers=auth_headers,
+                json={"role": "view"},
+            ).status_code
+            == 204
+        )
+
+        response = client.get(permissions, headers=auth_headers)
+
+        assert response.status_code == 200
+        assert [(row["user_id"], row["role"]) for row in response.json()] == [
+            (viewer.id, "view")
+        ]
+
+    def test_refuses_live_view_of_a_snapshot_source(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        printer = build_printer(db_session, name="Snapshot printer")
+        base = f"/api/v1/printers/{printer.id}/cameras"
+        created = client.post(
+            base,
+            headers=auth_headers,
+            json={
+                "name": "Bed",
+                "kind": "http_snapshot",
+                "url": "http://192.168.10.2/image",
+            },
+        )
+
+        response = client.get(
+            f"{base}/{created.json()['id']}/live", headers=auth_headers
+        )
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == "camera_live_unavailable"
+        assert response.headers["Cache-Control"] == "private, no-store"
+
+
+class TestUnavailableMoonrakerWebcams:
+    @pytest.fixture
+    def base(self, db_session: Session, monkeypatch: pytest.MonkeyPatch) -> str:
+        printer = build_printer(db_session, name="Offline Klipper")
+        printer.moonraker_url = "http://192.168.10.5:7125"
+        db_session.add(printer)
+        db_session.commit()
+
+        async def upstream(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(500, stream=FrameBytes(b"internal error"))
+
+        monkeypatch.setattr(
+            network, "pinned_transport", lambda _: httpx.MockTransport(upstream)
+        )
+        return f"/api/v1/printers/{printer.id}/cameras"
+
+    def test_reports_unavailable_advertised_webcams(
+        self, client: TestClient, auth_headers: dict[str, str], base: str
+    ) -> None:
+        response = client.get(f"{base}/advertised", headers=auth_headers)
+
+        assert response.status_code == 502
+        assert response.json()["detail"] == "camera_bad_response"
+
+    def test_refuses_to_add_an_unreachable_webcam(
+        self, client: TestClient, auth_headers: dict[str, str], base: str
+    ) -> None:
+        response = client.post(
+            base,
+            headers=auth_headers,
+            json={"name": "Upper", "kind": "moonraker_webcam", "webcam_id": "upper"},
+        )
+
+        assert response.status_code == 502
+        assert response.json()["detail"] == "camera_bad_response"
+        assert client.get(base, headers=auth_headers).json()["cameras"] == []
+
+    def test_reports_an_unreachable_draft_webcam(
+        self, client: TestClient, auth_headers: dict[str, str], base: str
+    ) -> None:
+        response = client.post(
+            f"{base}/test",
+            headers=auth_headers,
+            json={"kind": "moonraker_webcam", "webcam_id": "upper"},
+        )
+
+        assert response.status_code == 502
+        assert response.json()["detail"] == "camera_bad_response"
+        assert response.headers["Cache-Control"] == "private, no-store"

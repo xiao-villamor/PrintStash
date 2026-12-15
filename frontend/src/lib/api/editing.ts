@@ -41,6 +41,20 @@ export function requireEditingReceipt(saved: EditingBase, base: EditingBase): vo
     throw new Error("Invalid editing acknowledgement");
 }
 
+/** Whether two snapshots name the same point in one editing history. */
+export function isSameEditingBase(left: EditingBase, right: EditingBase): boolean {
+  return left.edit_epoch === right.edit_epoch && left.edit_version === right.edit_version;
+}
+
+/**
+ * Whether `saved` is exactly one write after `base`. A conditional write
+ * advances the version by one, so a receipt further ahead also carries a
+ * write made by someone else after this one committed.
+ */
+export function isNextEditingVersion(saved: EditingBase, base: EditingBase): boolean {
+  return saved.edit_epoch === base.edit_epoch && saved.edit_version === base.edit_version + 1;
+}
+
 /** Copy the immutable editing pair when a user starts an intent. */
 export function captureEditingBase(snapshot: EditingBase): EditingBase {
   requireEditingBase(snapshot);

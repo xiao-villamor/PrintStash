@@ -85,6 +85,13 @@ function renderStatistics(options: RenderAppOptions & { stats?: PrintStatisticsR
   });
 }
 
+/** Choose a quick range from the Statistics time picker. */
+async function pickRange(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(screen.getByRole("button", { name: /^Time range:/ }));
+  const panel = await screen.findByRole("dialog", { name: "Time range" });
+  await user.click(within(panel).getByRole("button", { name }));
+}
+
 beforeEach(() => {
   window.localStorage.clear();
 });
@@ -97,11 +104,11 @@ describe("StatisticsPage", () => {
   it("retains the chart choice after visiting Rankings", async () => {
     const user = userEvent.setup();
     renderStatistics();
-    await screen.findByText("Most printed models");
+    await screen.findByText("Most printed Models");
     await user.click(screen.getByRole("button", { name: "Line" }));
     await user.click(screen.getByRole("tab", { name: "Rankings" }));
     // The hidden overview stays mounted, so only one accessible heading remains.
-    expect(screen.getByRole("heading", { name: "Most printed models" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Most printed Models" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Line" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Overview" }));
     expect(screen.getByRole("button", { name: "Line" })).toHaveAttribute("aria-pressed", "true");
@@ -189,7 +196,7 @@ describe("StatisticsPage", () => {
     it("lists the models printed most", async () => {
       renderStatistics();
 
-      expect(await screen.findByText("Most printed models")).toBeInTheDocument();
+      expect(await screen.findByText("Most printed Models")).toBeInTheDocument();
     });
   });
 
@@ -219,7 +226,7 @@ describe("StatisticsPage", () => {
       const { requests } = renderStatistics();
       await screen.findByText("Total cost");
 
-      await user.selectOptions(screen.getByRole("combobox", { name: "Period" }), "7d");
+      await pickRange(user, "Last 7 days");
 
       await waitFor(() =>
         expect(requests().some((call) => call.url.includes("period=7d"))).toBe(true),
@@ -246,7 +253,7 @@ describe("StatisticsPage", () => {
       });
       await waitFor(() => expect(signal).toBeDefined());
 
-      await user.selectOptions(screen.getByRole("combobox", { name: "Period" }), "7d");
+      await pickRange(user, "Last 7 days");
       expect(await screen.findByText("77.00", { exact: false })).toBeInTheDocument();
       expect(signal?.aborted).toBe(true);
       await act(async () => {
@@ -258,12 +265,73 @@ describe("StatisticsPage", () => {
       expect(app.client.getQueryData(queryKeys.printStats("30d"))).toBeUndefined();
     });
 
+    it("asks for a calendar month as its local-day bounds", async () => {
+      const user = userEvent.setup();
+      const { requests } = renderStatistics();
+      await screen.findByText("Total cost");
+
+      await pickRange(user, "Last month");
+
+      const today = new Date();
+      const read = await waitFor(() => {
+        const call = requests().find((item) => item.url.includes("stats/prints?from="));
+        if (!call) throw new Error("no bounded read yet");
+        return new URL(call.url, window.location.origin).searchParams;
+      });
+      expect(read.has("period")).toBe(false);
+      expect(read.get("from")).toBe(
+        new Date(today.getFullYear(), today.getMonth() - 1, 1).toISOString(),
+      );
+      expect(read.get("to")).toBe(new Date(today.getFullYear(), today.getMonth(), 1).toISOString());
+      expect(screen.getByRole("button", { name: /^Time range: Last month, / })).toBeVisible();
+    });
+
+    it("applies a custom range picked on the calendar", async () => {
+      const user = userEvent.setup();
+      const { requests } = renderStatistics();
+      await screen.findByText("Total cost");
+      const today = new Date();
+      const first = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+      const tenth = new Date(today.getFullYear(), today.getMonth() - 1, 10);
+      const full = new Intl.DateTimeFormat("en", { dateStyle: "full" });
+
+      await user.click(screen.getByRole("button", { name: /^Time range:/ }));
+      const panel = await screen.findByRole("dialog", { name: "Time range" });
+      await user.click(within(panel).getByRole("button", { name: full.format(first) }));
+      expect(within(panel).getByText("Now pick the last day")).toBeVisible();
+      expect(within(panel).getByRole("button", { name: "Apply" })).toBeDisabled();
+      await user.click(within(panel).getByRole("button", { name: full.format(tenth) }));
+      await user.click(within(panel).getByRole("button", { name: "Apply" }));
+
+      await waitFor(() =>
+        expect(
+          requests().some(
+            (call) =>
+              call.url.includes(`from=${encodeURIComponent(first.toISOString())}`) &&
+              call.url.includes(
+                `to=${encodeURIComponent(new Date(today.getFullYear(), today.getMonth() - 1, 11).toISOString())}`,
+              ),
+          ),
+        ).toBe(true),
+      );
+      expect(screen.getByRole("button", { name: /^Time range:/ })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      const medium = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
+      expect(
+        screen.getByRole("button", {
+          name: `Time range: ${medium.format(first)} – ${medium.format(tenth)}`,
+        }),
+      ).toBeVisible();
+    });
+
     it("asks for everything when the user picks all time", async () => {
       const user = userEvent.setup();
       const { requests } = renderStatistics();
       await screen.findByText("Total cost");
 
-      await user.selectOptions(screen.getByRole("combobox", { name: "Period" }), "all");
+      await pickRange(user, "All history");
 
       await waitFor(() =>
         expect(requests().some((call) => call.url.includes("period=all"))).toBe(true),
@@ -443,7 +511,7 @@ describe("StatisticsPage", () => {
       (await screen.findByRole("button", { name: "Customize" })).focus();
       await user.keyboard("{Enter}");
 
-      expect(await screen.findByRole("checkbox", { name: "Most printed models" })).toHaveFocus();
+      expect(await screen.findByRole("checkbox", { name: "Most printed Models" })).toHaveFocus();
     });
 
     it("returns focus to Customize when dismissed with Escape", async () => {
@@ -646,7 +714,7 @@ describe("Printer history in Statistics", () => {
   it("carries the selected reporting scope into paginated jobs", async () => {
     const user = userEvent.setup();
     const app = renderHistory();
-    await user.selectOptions(screen.getByRole("combobox", { name: "Period" }), "7d");
+    await pickRange(user, "Last 7 days");
     await selectPrinter(user);
     await user.click(await screen.findByRole("button", { name: "View jobs" }));
 
