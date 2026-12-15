@@ -24,7 +24,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -32,30 +31,19 @@ describe("getPrintStatistics", () => {
   it("asks for the window the caller chose", async () => {
     respondWith({ total_cost: 0 });
 
-    await getPrintStatistics({ kind: "preset", preset: "90d" });
+    await getPrintStatistics({ period: "90d" });
 
     expectRequest("/api/v1/models/stats/prints?period=90d");
   });
 
-  it("sends a calendar range as its local-day bounds", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 11, 15, 10));
+  it("sends explicit bounds in place of a period", async () => {
     respondWith({ total_cost: 0 });
 
-    await getPrintStatistics({ kind: "preset", preset: "lastMonth" });
+    await getPrintStatistics({ from: "2026-11-01T00:00:00.000Z", to: "2026-12-01T00:00:00.000Z" });
 
     expect(query().has("period")).toBe(false);
-    expect(query().get("from")).toBe(new Date(2026, 10, 1).toISOString());
-    expect(query().get("to")).toBe(new Date(2026, 11, 1).toISOString());
-  });
-
-  it("sends a custom range through the day after its last day", async () => {
-    respondWith({ total_cost: 0 });
-
-    await getPrintStatistics({ kind: "custom", start: "2026-03-05", through: "2026-03-07" });
-
-    expect(query().get("from")).toBe(new Date(2026, 2, 5).toISOString());
-    expect(query().get("to")).toBe(new Date(2026, 2, 8).toISOString());
+    expect(query().get("from")).toBe("2026-11-01T00:00:00.000Z");
+    expect(query().get("to")).toBe("2026-12-01T00:00:00.000Z");
   });
 });
 
@@ -64,15 +52,15 @@ describe("getPrinterPrintHistory", () => {
     respondWith({ end_at: "", totals: {}, revisions: [], has_more: false });
 
     await getPrinterPrintHistory(3, {
-      range: { kind: "custom", start: "2026-03-05", through: "2026-03-07" },
+      window: { from: "2026-03-05T00:00:00.000Z", to: "2026-03-08T00:00:00.000Z" },
       offset: 0,
     });
 
     expect(new URL(lastCall().url, "http://localhost").pathname).toBe(
       "/api/v1/models/stats/prints/printers/3",
     );
-    expect(query().get("from")).toBe(new Date(2026, 2, 5).toISOString());
-    expect(query().get("end_at")).toBe(new Date(2026, 2, 8).toISOString());
+    expect(query().get("from")).toBe("2026-03-05T00:00:00.000Z");
+    expect(query().get("end_at")).toBe("2026-03-08T00:00:00.000Z");
     expect(query().has("to")).toBe(false);
   });
 
@@ -80,7 +68,7 @@ describe("getPrinterPrintHistory", () => {
     respondWith({ end_at: "", totals: {}, revisions: [], has_more: false });
 
     await getPrinterPrintHistory(3, {
-      range: { kind: "preset", preset: "30d" },
+      window: { period: "30d" },
       offset: 20,
       endAt: "2026-03-01T00:00:00Z",
     });

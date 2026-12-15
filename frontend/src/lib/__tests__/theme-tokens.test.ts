@@ -49,7 +49,7 @@ describe("readColorToken", () => {
 });
 
 describe("useSceneColors", () => {
-  it("reads the scene roles and reads them again when the theme flips", async () => {
+  it("rereads the scene roles when the theme flips", async () => {
     const { result } = renderHook(() => useSceneColors());
     expect(result.current).toMatchObject({ dark: false, grid: "#a1a1a1", overlay: "#2d7eac" });
 

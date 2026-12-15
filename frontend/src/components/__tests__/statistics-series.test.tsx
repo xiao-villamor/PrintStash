@@ -197,7 +197,7 @@ describe("StatisticsSeries", () => {
     expect(metricQueries(requests).at(-1)?.get("printer_id")).toBe("4");
   });
 
-  it("names a chosen printer and collection that printed nothing in the range", async () => {
+  it("names a chosen filter that printed nothing in the range", async () => {
     renderApp(<StatisticsSeries range={LAST_30} stats={statistics()} />, {
       at: "/statistics?tab=series&printer=9&collection=7&material=PETG",
       routes: {

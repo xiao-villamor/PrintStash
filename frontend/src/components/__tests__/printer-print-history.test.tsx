@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { PrinterPrintHistory } from "@/components/printer-print-history";
 import { aPrinter } from "@/test-support/factories";
+import { reading } from "@/test-support/readings";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
 
 const HISTORY = "/api/v1/models/stats/prints/printers/4";
@@ -78,7 +79,7 @@ describe("PrinterPrintHistory", () => {
 
     expect(await screen.findByRole("button", { name: "Printer" })).toHaveTextContent("Ender");
     const summary = within(await screen.findByRole("region", { name: "Period summary" }));
-    expect(summary.getByText("71.4%")).toBeVisible();
+    expect(summary.getByText(reading("71.4%"))).toBeVisible();
     expect(await screen.findByRole("table", { name: "Print jobs" })).toBeVisible();
   });
 

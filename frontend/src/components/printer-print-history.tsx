@@ -27,7 +27,7 @@ import { formatNumber } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
 import { usePrinters } from "@/lib/queries";
 import { overviewWindows } from "@/lib/statistics-overview";
-import { statsRangeKey, type StatsRange } from "@/lib/stats-range";
+import { statsRangeKey, statsWindow, type StatsRange } from "@/lib/stats-range";
 import { nextSort, sortRows, type SortState } from "@/lib/table-sort";
 import { cn } from "@/lib/utils";
 
@@ -162,7 +162,11 @@ function HistoryJobs({
       offset,
     ],
     queryFn: ({ signal }) =>
-      getPrinterPrintHistoryJobs(printerId, { range, endAt, revision, state, offset }, { signal }),
+      getPrinterPrintHistoryJobs(
+        printerId,
+        { window: statsWindow(range, new Date()), endAt, revision, state, offset },
+        { signal },
+      ),
   });
 
   return (
@@ -531,7 +535,12 @@ function PrinterReport({
   const [filter, setFilter] = useState<JobFilter>(null);
   const result = useQuery({
     queryKey: ["print-stats", "printer", printerId, statsRangeKey(range), page],
-    queryFn: ({ signal }) => getPrinterPrintHistory(printerId, { range, ...page }, { signal }),
+    queryFn: ({ signal }) =>
+      getPrinterPrintHistory(
+        printerId,
+        { window: statsWindow(range, new Date()), ...page },
+        { signal },
+      ),
   });
 
   if (result.isError) {

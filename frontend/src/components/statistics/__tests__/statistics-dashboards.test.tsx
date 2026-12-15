@@ -397,7 +397,7 @@ describe("StatisticsDashboards", () => {
     await user.click(dialog.getByRole("button", { name: "Rename" }));
 
     expect(
-      await screen.findByRole("option", { name: "Monthly costs", selected: true }),
+      await screen.findByRole("tab", { name: "Monthly costs 1", selected: true }),
     ).toBeInTheDocument();
   });
 

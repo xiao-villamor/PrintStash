@@ -1,4 +1,5 @@
 import { dayCounts, daysPerMark } from "@/components/statistics/day-marks";
+import { OUTCOME_STYLE } from "@/lib/chart-style";
 import { currentLocale, uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 
@@ -38,7 +39,7 @@ function dayState(values: readonly (number | null)[]): Day {
 const DAY_FILL = {
   none: "bg-muted",
   clean: "bg-chart-1-soft",
-  failed: "bg-chart-5",
+  failed: OUTCOME_STYLE.failed.swatch,
 } as const;
 
 /**

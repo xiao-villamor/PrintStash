@@ -906,7 +906,7 @@ describe("CostReportsPanel", () => {
       period_expenses: empty,
     };
 
-    it("says no lot closed in the period and offers the way out", async () => {
+    it("offers a way out of a period where no lot closed", async () => {
       const app = renderCostReportsPanel({
         routes: { [`GET ${path}?`]: (url) => json({ ...payload(url), totals: quiet }) },
       });

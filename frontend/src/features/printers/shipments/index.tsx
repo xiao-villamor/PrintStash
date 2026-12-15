@@ -464,9 +464,7 @@ function Workspace() {
                       size="sm"
                       variant="ghost"
                       className={`grid h-auto w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 py-2.5 text-start font-normal ${
-                        selected === item.id
-                          ? "bg-accent text-accent-foreground hover:bg-accent"
-                          : ""
+                        selected === item.id ? "bg-accent text-accent-foreground" : ""
                       }`}
                       aria-pressed={selected === item.id}
                       onClick={() => {

@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 import { dayKey } from "@/lib/calendar-days";
 import {
   readStatsRange,
-  rollingPeriod,
   statsRangeBounds,
   statsRangeDays,
+  statsWindow,
   writeStatsRange,
   type StatsRange,
 } from "@/lib/stats-range";
@@ -23,7 +23,7 @@ describe("readStatsRange", () => {
     expect(readStatsRange(new URLSearchParams())).toEqual({ kind: "preset", preset: "30d" });
   });
 
-  it("reads a preset and a custom range", () => {
+  it("reads each kind of range", () => {
     expect(readStatsRange(new URLSearchParams("range=thisQuarter"))).toEqual({
       kind: "preset",
       preset: "thisQuarter",
@@ -44,7 +44,7 @@ describe("readStatsRange", () => {
 });
 
 describe("writeStatsRange", () => {
-  it("keeps the other parameters and drops the default", () => {
+  it("writes only a range that differs from the default", () => {
     const params = new URLSearchParams("tab=series&range=custom&from=2026-03-05&to=2026-03-07");
 
     expect(writeStatsRange(params, { kind: "preset", preset: "30d" }).toString()).toBe(
@@ -88,13 +88,25 @@ describe("statsRangeDays", () => {
   });
 });
 
-describe("rollingPeriod", () => {
-  it("names only the presets the server rolls itself", () => {
-    expect(rollingPeriod({ kind: "preset", preset: "1y" })).toBe("1y");
-    expect(rollingPeriod({ kind: "preset", preset: "all" })).toBe("all");
-    expect(rollingPeriod({ kind: "preset", preset: "thisYear" })).toBeNull();
+describe("statsWindow", () => {
+  it("leaves a rolling preset to the server's own period", () => {
+    expect(statsWindow({ kind: "preset", preset: "1y" }, NOW)).toEqual({ period: "1y" });
+    expect(statsWindow({ kind: "preset", preset: "all" }, NOW)).toEqual({ period: "all" });
+  });
+
+  it("sends a calendar range as its local-day bounds", () => {
+    expect(statsWindow({ kind: "preset", preset: "lastMonth" }, NOW)).toEqual({
+      from: new Date(2026, 10, 1).toISOString(),
+      to: new Date(2026, 11, 1).toISOString(),
+    });
+  });
+
+  it("sends a custom range through the day after its last day", () => {
     expect(
-      rollingPeriod({ kind: "custom", start: "2026-01-01", through: "2026-01-02" }),
-    ).toBeNull();
+      statsWindow({ kind: "custom", start: "2026-03-05", through: "2026-03-07" }, NOW),
+    ).toEqual({
+      from: new Date(2026, 2, 5).toISOString(),
+      to: new Date(2026, 2, 8).toISOString(),
+    });
   });
 });

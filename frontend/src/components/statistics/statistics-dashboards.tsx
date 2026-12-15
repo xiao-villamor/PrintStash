@@ -297,7 +297,7 @@ export function StatisticsDashboards({
             key: String(entry.id),
             label: (
               <>
-                {entry.name}
+                {entry.name}{" "}
                 <span className="font-mono text-xs tabular-nums text-muted-foreground">
                   {entry.panels.length}
                 </span>

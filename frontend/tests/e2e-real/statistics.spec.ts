@@ -7,7 +7,7 @@ import { test, expect } from "./helpers";
 import { collapseNavigationSidebar, modelCard, openModelPage, uploadModel } from "./util";
 
 test.describe("Statistics", () => {
-  test("keeps the time range across tabs and a reload", async ({ page }) => {
+  test("keeps the time range in the page address", async ({ page }) => {
     await page.goto("/statistics");
     await collapseNavigationSidebar(page);
 

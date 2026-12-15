@@ -314,7 +314,10 @@ describe("StatisticsPage", () => {
           ),
         ).toBe(true),
       );
-      expect(screen.queryByRole("dialog", { name: "Time range" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Time range:/ })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
       const medium = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
       expect(
         screen.getByRole("button", {

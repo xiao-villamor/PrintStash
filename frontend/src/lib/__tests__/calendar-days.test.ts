@@ -13,7 +13,7 @@ describe("isDayKey", () => {
 });
 
 describe("pickRangeDay", () => {
-  it("starts with the first pick and closes with the second", () => {
+  it("closes a range with the second pick", () => {
     const first = pickRangeDay({ start: "2026-03-01", through: "2026-03-31" }, "2026-03-05");
     expect(first).toEqual({ start: "2026-03-05", through: null });
     expect(pickRangeDay(first, "2026-03-09")).toEqual({
