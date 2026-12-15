@@ -126,6 +126,8 @@ def torus(around, section, layers):
 def cover_cases(adapter, core):
     """Whole covers (WebP bytes) for studio and matte shading, native and fallback."""
 
+    from app.modules.media.native_camera import StudioRasteriser
+
     def render(mesh, rasterise, matte=False):
         return core.render_mesh_thumbnail(
             mesh,
@@ -141,6 +143,7 @@ def cover_cases(adapter, core):
         studio = render(mesh, core._rasterise_triangles)
         assert studio is not None
         assert render(mesh, adapter.rasterise) == studio, "native shading differs"
+        assert render(mesh, StudioRasteriser()) == studio, "studio camera differs"
         # Matte covers use another shader: hits and normals stay native, NumPy shades.
         assert render(mesh, adapter.rasterise, matte=True) == render(
             mesh, core._rasterise_triangles, matte=True
@@ -152,6 +155,7 @@ def cover_cases(adapter, core):
         )
         try:
             assert render(mesh, adapter.rasterise) == studio
+            assert render(mesh, StudioRasteriser()) == studio
         finally:
             adapter._verified.clear()
             adapter._verified.update(saved)

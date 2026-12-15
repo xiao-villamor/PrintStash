@@ -46,9 +46,11 @@ def _torus(around: int = 48, section: int = 24, layers: int = 1):
     import trimesh
 
     torus = trimesh.creation.torus(4, 1, around, section)
-    return trimesh.util.concatenate(
+    mesh = trimesh.util.concatenate(
         [torus.copy().apply_translation([0, 0, 0.12 * k]) for k in range(layers)]
     )
+    assert isinstance(mesh, trimesh.Trimesh)
+    return mesh
 
 
 def _cover(mesh) -> str:
@@ -96,9 +98,11 @@ class TestFallback:
     def test_retains_pillow_without_matching_native_reduction(
         self, reason, monkeypatch
     ):
-        module = _fake_extension()
-        if reason == "incompatible":
-            module.finish_studio_2x = lambda *_: b"incorrect"
+        module = (
+            _fake_extension(finish_studio_2x=lambda *_: b"incorrect")
+            if reason == "incompatible"
+            else _fake_extension()
+        )
         monkeypatch.setattr(native_render, "kernels", lambda: module)
         pixels = np.full((24, 32, 4), [245, 100, 25, 144], np.uint8)
 
@@ -497,14 +501,22 @@ class TestNativeKernels:
         monkeypatch.setattr(native_camera, "_ordered_vertices", lambda _: True)
         mesh = prepare_mesh_render(_torus())
         assert mesh is not None
-        options = dict(
-            width=80, height=60, view_rotation=np.eye(3), face_chunk_size=137
-        )
-        expected = core.render_prepared_pixels(mesh, "reference", **options)
-        with mesh_render._cpu_kernels(studio=True) as renderer:
-            actual = core.render_prepared_pixels(
-                mesh, "camera", rasterise_triangles=renderer, **options
+        rotation = np.eye(3)
+
+        def render(renderer):
+            return core.render_prepared_pixels(
+                mesh,
+                "fixture",
+                80,
+                60,
+                view_rotation=rotation,
+                face_chunk_size=137,
+                rasterise_triangles=renderer,
             )
+
+        expected = render(core._rasterise_triangles)
+        with mesh_render._cpu_kernels(studio=True) as renderer:
+            actual = render(renderer)
         assert actual is not None and actual == expected
         assert native_render.stats()["raster_native"] > 1
 

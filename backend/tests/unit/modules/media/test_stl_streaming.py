@@ -220,11 +220,7 @@ class TestWorkerMemoryBudget:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(
-            native_camera,
-            native_process,
-            native_render,
-            "native_memory_budget_bytes",
-            lambda: 64 * 1024 * 1024,
+            native_process, "native_memory_budget_bytes", lambda: 64 * 1024 * 1024
         )
 
         assert stl_streaming._worker_memory_budget() == 64 * 1024 * 1024
