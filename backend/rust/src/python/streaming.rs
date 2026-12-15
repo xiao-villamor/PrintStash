@@ -45,6 +45,33 @@ fn scan_error(error: crate::binary_stl::Refusal) -> PyErr {
     })
 }
 
+/// The reader supplies a private slice of its final facet array. Never
+/// expose a partial array to a caller if a later record or the EOF check fails.
+#[pyfunction]
+pub(super) fn decode_binary_into(
+    block: &Bound<'_, PyBytes>,
+    target: PyBuffer<f64>,
+) -> PyResult<()> {
+    use crate::binary_stl::{self, Triangle};
+    let records = binary_stl::records(block.as_bytes()).map_err(scan_error)?;
+    let invalid_target = || PyValueError::new_err("invalid_binary_stl_target");
+    if target.readonly() || target.shape() != [records.len(), 3, 3] {
+        return Err(invalid_target());
+    }
+    let out = target.as_slice_ptr().ok_or_else(invalid_target)?;
+    if out.len() != 9 * records.len() {
+        return Err(invalid_target());
+    }
+    for (i, record) in records.iter().enumerate() {
+        let triangle = binary_stl::decode(record).map_err(scan_error)?;
+        // SAFETY: PyBuffer pins a writable, aligned C-order target of exactly
+        // records.len() triangles, isolated from the immutable bytes. The
+        // GIL stays held. Write without reading uninitialized storage.
+        unsafe { out.cast::<Triangle>().add(i).write(triangle) };
+    }
+    Ok(())
+}
+
 #[pymethods]
 impl BinaryStlScan {
     #[new]

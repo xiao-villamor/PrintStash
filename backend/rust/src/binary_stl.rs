@@ -1,4 +1,4 @@
-//! Bounded binary STL scan for streaming previews. Only the nine little-
+//! Bounded binary STL decoding and streaming evidence. Only the nine little-
 //! endian coordinates are evidence. The stored normal and attribute are
 //! ignored, and the digest is over the unrotated native float64 positions.
 use sha2::{Digest, Sha256};
@@ -11,6 +11,31 @@ pub type Triangle = [[f64; 3]; 3];
 pub enum Refusal {
     Block,
     Coordinate,
+}
+
+pub fn records(data: &[u8]) -> Result<&[[u8; RECORD_BYTES]], Refusal> {
+    let (records, remainder) = data.as_chunks::<RECORD_BYTES>();
+    if !remainder.is_empty() || !(1..=MAX_BLOCK_FACES).contains(&records.len()) {
+        return Err(Refusal::Block);
+    }
+    Ok(records)
+}
+
+/// Ignore normal and attribute bytes even when their bits encode a NaN.
+#[inline]
+pub fn decode(record: &[u8; RECORD_BYTES]) -> Result<Triangle, Refusal> {
+    let mut triangle = [[0.0; 3]; 3];
+    for (field, out) in record[12..48]
+        .chunks_exact(4)
+        .zip(triangle.as_flattened_mut())
+    {
+        let value = f32::from_le_bytes(field.try_into().expect("four-byte field"));
+        if !value.is_finite() {
+            return Err(Refusal::Coordinate);
+        }
+        *out = f64::from(value);
+    }
+    Ok(triangle)
 }
 
 pub struct Scan {
@@ -44,10 +69,7 @@ impl Scan {
     /// Scratch may be rotated in place only after all evidence for the
     /// block is complete. A rejected record cannot advance that evidence.
     pub fn push(&mut self, data: &[u8]) -> Result<&mut [Triangle], Refusal> {
-        let (records, remainder) = data.as_chunks::<RECORD_BYTES>();
-        if !remainder.is_empty() || !(1..=MAX_BLOCK_FACES).contains(&records.len()) {
-            return Err(Refusal::Block);
-        }
+        let records = records(data)?;
         let count = self
             .count
             .checked_add(records.len())
@@ -55,15 +77,9 @@ impl Scan {
         let (mut lower, mut upper) = (self.lower, self.upper);
         self.triangles.resize(records.len(), [[0.0; 3]; 3]);
         for (record, triangle) in records.iter().zip(&mut self.triangles) {
-            for (xyz, point) in record[12..48].chunks_exact(12).zip(triangle) {
-                for axis in 0..3 {
-                    let offset = axis * 4;
-                    let raw = xyz[offset..offset + 4].try_into().expect("four-byte field");
-                    let value = f64::from(f32::from_le_bytes(raw));
-                    if !value.is_finite() {
-                        return Err(Refusal::Coordinate);
-                    }
-                    point[axis] = value;
+            *triangle = decode(record)?;
+            for point in triangle.iter() {
+                for (axis, &value) in point.iter().enumerate() {
                     // NumPy keeps the later operand when two extrema tie,
                     // including positive and negative zero.
                     if value <= lower[axis] {

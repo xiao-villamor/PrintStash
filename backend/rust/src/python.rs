@@ -976,6 +976,7 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.py().get_type::<ProjectConversionError>(),
     )?;
     module.add_class::<AsciiStlReader>()?;
+    module.add_function(wrap_pyfunction!(streaming::decode_binary_into, module)?)?;
     module.add_class::<streaming::BinaryStlScan>()?;
     module.add_class::<streaming::StreamingDepth>()?;
     module.add_class::<studio::StudioView>()?;

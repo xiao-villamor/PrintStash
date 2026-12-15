@@ -289,18 +289,28 @@ def binary_vertices(block: bytes) -> NDArray[np.float64]:
     """Decode complete little-endian records for consumers of array blocks."""
     import numpy as np
 
-    # A record stores a 12-byte normal, three XYZ positions and two
-    # attribute bytes. Neither the stored normal nor attributes are geometry.
+    vertices = np.empty((len(block) // _BINARY_RECORD_BYTES, 3, 3), dtype=np.float64)
+    _portable_binary_into(block, vertices)
+    return vertices
+
+
+def _portable_binary_into(block: bytes, out: NDArray[np.float64]) -> None:
+    import numpy as np
+
+    # Skip a 12-byte normal and two attribute bytes. Cast the unaligned
+    # little-endian view directly into the destination, without a temporary.
+    if not len(out) or len(block) != len(out) * _BINARY_RECORD_BYTES:
+        raise InvalidSTL("truncated record")
     vertices = np.ndarray(
-        (len(block) // _BINARY_RECORD_BYTES, 3, 3),
+        out.shape,
         dtype="<f4",
         buffer=block,
         offset=12,
         strides=(_BINARY_RECORD_BYTES, 12, 4),
-    ).astype(np.float64)
-    if not np.isfinite(vertices).all():
+    )
+    np.copyto(out, vertices)
+    if not np.isfinite(out).all():
         raise InvalidSTL("non-finite coordinate")
-    return vertices
 
 
 def _source_chunks(
@@ -532,33 +542,47 @@ def _materialized_facets(
 ) -> NDArray[np.float64]:
     import numpy as np
 
-    if source.size > limits.max_source_bytes:
-        raise STLBudgetExceeded("source budget")
-    info = binary_stl_info(path)
-    if info is None:
-        # ASCII has no count header. Retain bounded blocks from its one complete
-        # validated pass instead of decoding every coordinate again after a scan.
-        # Concatenation briefly owns both blocks and output (144 bytes/facet);
-        # the guarded worker's existing whole-pipeline face budget includes this
-        # workspace. No partial result escapes before EOF/snapshot validation.
-        blocks = list(iter_stl_blocks(path, limits, snapshot=source))
-        facets = blocks[0] if len(blocks) == 1 else np.concatenate(blocks, axis=0)
-        del blocks
-    else:
-        count = info[0]
-        if count > limits.max_triangles:
-            raise STLBudgetExceeded("triangle budget")
-        check_deadline(limits)
-        facets = np.empty((count, 3, 3), dtype=np.float64)
-        parsed = 0
-        for block in iter_stl_blocks(path, limits, snapshot=source):
-            stop = parsed + len(block)
-            if stop > count:
-                raise STLSourceChanged("source facet count changed")
-            facets[parsed:stop] = block
-            parsed = stop
-        if parsed != count:
+    from app.modules.media.native_stl import binary_decoder
+
+    chunks = _source_chunks(path, limits, source_format=None, snapshot=source)
+    first = next(chunks, None)
+    if first is None:
+        raise InvalidSTL("empty source")
+    if not isinstance(first, bytes):
+        # ASCII has no count header. Retain the blocks of this one complete
+        # validated pass. Concatenation briefly owns 144 bytes/facet, within
+        # the guarded worker's whole-pipeline face budget.
+        arrays = [first]
+        for block in chunks:
+            if isinstance(block, bytes):
+                raise InvalidSTL("ASCII read changed format")
+            arrays.append(block)
+        return first if len(arrays) == 1 else np.concatenate(arrays, axis=0)
+
+    # The first binary block proves the descriptor has an exact, admitted
+    # count. Derive it from that same snapshot without reopening the file.
+    count = (source.size - _BINARY_HEADER_BYTES) // _BINARY_RECORD_BYTES
+    check_deadline(limits)
+    facets = np.empty((count, 3, 3), dtype=np.float64)
+    decode = binary_decoder() or _portable_binary_into
+    parsed = 0
+    blocks = chain((first,), chunks)
+    del first
+    for block in blocks:
+        if not isinstance(block, bytes):
+            raise InvalidSTL("binary read changed format")
+        stop = parsed + len(block) // _BINARY_RECORD_BYTES
+        if stop > count:
             raise STLSourceChanged("source facet count changed")
+        try:
+            decode(block, facets[parsed:stop])
+        except ValueError as exc:
+            if exc.args == ("non-finite coordinate",):
+                raise InvalidSTL("non-finite coordinate") from exc
+            raise
+        parsed = stop
+    if parsed != count:
+        raise STLSourceChanged("source facet count changed")
     return facets
 
 

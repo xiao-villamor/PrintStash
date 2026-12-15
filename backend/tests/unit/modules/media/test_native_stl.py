@@ -9,6 +9,7 @@ never the source geometry.
 from __future__ import annotations
 
 import random
+import struct
 import sys
 import time
 from pathlib import Path
@@ -27,6 +28,7 @@ from app.modules.media import (
 from app.modules.media.array_measurements import geometry_from_arrays
 from app.modules.media.stl_reader import STLReadLimits, iter_stl_blocks
 from app.modules.media.visual_loading import VisualMesh
+from tests.factories.content import binary_stl_facets
 from tests.factories.geometry import tetrahedron
 from tests.fixtures.native_extension import (
     native_extension_dir as native_extension_dir,
@@ -482,3 +484,103 @@ class TestPortableFacetPath:
         assert geometry_from_arrays(
             _facets(tetrahedron().triangles)
         ).volume == VolumeMeasured(1000)
+
+
+@pytest.mark.usefixtures("with_native_extension")
+class TestBinaryDestination:
+    def test_writes_each_record_to_its_final_position(self, tmp_path, monkeypatch):
+        source = tmp_path / "mesh.stl"
+        coordinates = [
+            ((-0.0, i, 0.125), (i + 1, -3.2, 0.0), (0.25, 1, i / 3)) for i in range(5)
+        ]
+        data = bytearray(binary_stl_facets(coordinates))
+        struct.pack_into("<f", data, 84, np.nan)
+        data[-2:] = b"\xff\xff"
+        source.write_bytes(data)
+        module = native_render.kernels()
+        assert module is not None
+        original = module.decode_binary_into
+        slices = []
+
+        def observe(block, out):
+            original(block, out)
+            slices.append(out)
+
+        def redundant(*args):
+            pytest.fail("native loading must write directly into the final buffer")
+
+        monkeypatch.setattr(module, "decode_binary_into", observe)
+        monkeypatch.setattr(stl_reader, "_portable_binary_into", redundant)
+        facets = stl_reader.read_stl_triangles(
+            source, limits=STLReadLimits(chunk_triangles=2)
+        )
+        expected = np.asarray(coordinates, dtype="<f4").astype(np.float64)
+        assert facets.tobytes() == expected.tobytes()
+        assert [len(block) for block in slices] == [2, 2, 1]
+        assert all(np.shares_memory(facets, block) for block in slices)
+
+    @pytest.mark.parametrize(
+        "case", ["rank", "length", "stride", "readonly", "short", "over_cap"]
+    )
+    def test_rejects_a_mismatched_native_destination(self, case):
+        module = native_render.kernels()
+        assert module is not None
+        n = 8193 if case == "over_cap" else 2
+        block = bytes(50 * n - (case == "short"))
+        target = np.full((n, 3, 3), 9.0)
+        if case == "rank":
+            target = target.reshape(n, 9)
+        elif case == "length":
+            target = target[:1]
+        elif case == "stride":
+            target = target[:, ::-1]
+        elif case == "readonly":
+            target.setflags(write=False)
+        with pytest.raises(ValueError, match="invalid_binary_stl_"):
+            module.decode_binary_into(block, target)
+        assert np.all(target == 9.0)
+
+    @pytest.mark.parametrize("bad", [np.nan, -np.inf, np.inf])
+    @pytest.mark.parametrize("native", [False, True])
+    def test_refuses_bad_coordinates_during_materialization(
+        self, tmp_path, monkeypatch, bad, native
+    ):
+        source = tmp_path / "mesh.stl"
+        data = bytearray(binary_stl_facets([((0, 0, 0), (1, 0, 0), (0, 1, 0))] * 3))
+        struct.pack_into("<f", data, 84 + 2 * 50 + 44, bad)
+        source.write_bytes(data)
+        if not native:
+            monkeypatch.setattr(native_render, "kernels", lambda: None)
+        with pytest.raises(stl_reader.InvalidSTL, match="non-finite coordinate"):
+            stl_reader.read_stl_triangles(
+                source, limits=STLReadLimits(chunk_triangles=2)
+            )
+
+    @pytest.mark.parametrize("native", [False, True])
+    @pytest.mark.parametrize("ascii_source", [False, True])
+    def test_completes_one_materialization_without_reopening_the_header(
+        self, tmp_path, monkeypatch, native, ascii_source
+    ):
+        source = tmp_path / "mesh.stl"
+        coordinates = [((0, 0, 0), (1, 0, 0), (0, 1, 0))] * 3
+        source.write_bytes(
+            _solid(3).encode("ascii")
+            if ascii_source
+            else binary_stl_facets(coordinates)
+        )
+        if not native:
+            monkeypatch.setattr(native_render, "kernels", lambda: None)
+        original = Path.open
+        opens = []
+
+        def observe(path, *args, **kwargs):
+            if path == source:
+                opens.append(path)
+            return original(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", observe)
+        actual = stl_reader.materialize_stl(
+            source, limits=STLReadLimits(chunk_triangles=2)
+        )
+        np.testing.assert_array_equal(actual.triangles, coordinates)
+        assert opens == [source]

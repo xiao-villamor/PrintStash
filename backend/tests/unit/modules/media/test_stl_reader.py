@@ -531,7 +531,7 @@ class TestVisualFacets:
         self, stl, limits, monkeypatch
     ):
         source = stl(_binary_stl([TRIANGLE]))
-        original = reader.iter_stl_blocks
+        original = reader._source_chunks
 
         def replace_at_eof(*args, **kwargs):
             yield from original(*args, **kwargs)
@@ -539,7 +539,7 @@ class TestVisualFacets:
             replacement.write_bytes(source.read_bytes())
             replacement.replace(source)
 
-        monkeypatch.setattr(reader, "iter_stl_blocks", replace_at_eof)
+        monkeypatch.setattr(reader, "_source_chunks", replace_at_eof)
         with pytest.raises(STLSourceChanged, match="completing materialization"):
             reader.read_stl_triangles(source, limits=limits())
 
@@ -547,7 +547,7 @@ class TestVisualFacets:
         from types import SimpleNamespace
 
         source = stl(_binary_stl([TRIANGLE]))
-        original = reader.iter_stl_blocks
+        original = reader._source_chunks
         budget = limits(deadline=100.0)
         now = [0.0]
 
@@ -556,7 +556,7 @@ class TestVisualFacets:
             now[0] = 101.0
 
         monkeypatch.setattr(reader, "time", SimpleNamespace(monotonic=lambda: now[0]))
-        monkeypatch.setattr(reader, "iter_stl_blocks", expire_at_eof)
+        monkeypatch.setattr(reader, "_source_chunks", expire_at_eof)
         with pytest.raises(STLBudgetExceeded, match="deadline"):
             reader.read_stl_triangles(source, limits=budget)
 
@@ -568,14 +568,16 @@ class TestMaterializeStl:
     def test_decodes_source_facets_once(self, stl, limits, monkeypatch, encode):
         source = stl(encode([TRIANGLE, SECOND] * 5))
         decoded = []
-        original = reader.iter_stl_blocks
+        original = reader._source_chunks
 
         def observe(*args, **kwargs):
             for block in original(*args, **kwargs):
-                decoded.append(len(block))
+                decoded.append(
+                    len(block) // 50 if isinstance(block, bytes) else len(block)
+                )
                 yield block
 
-        monkeypatch.setattr(reader, "iter_stl_blocks", observe)
+        monkeypatch.setattr(reader, "_source_chunks", observe)
 
         result = reader.materialize_stl(source, limits=limits(chunk_triangles=4))
 
@@ -612,7 +614,7 @@ class TestMaterializeStl:
         self, stl, limits, monkeypatch
     ):
         source = stl(_ascii_stl([TRIANGLE] * 10))
-        original = reader.iter_stl_blocks
+        original = reader._source_chunks
 
         def replace_after_block(*args, **kwargs):
             blocks = original(*args, **kwargs)
@@ -622,7 +624,7 @@ class TestMaterializeStl:
             replacement.replace(source)
             yield from blocks
 
-        monkeypatch.setattr(reader, "iter_stl_blocks", replace_after_block)
+        monkeypatch.setattr(reader, "_source_chunks", replace_after_block)
 
         with pytest.raises(reader.STLSourceChanged):
             reader.materialize_stl(source, limits=limits(chunk_triangles=4))

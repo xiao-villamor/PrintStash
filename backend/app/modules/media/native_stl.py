@@ -29,6 +29,11 @@ class BinaryScan(Protocol):
     def evidence(self) -> tuple[int, bytes, list[float], list[float]]: ...
 
 
+def binary_decoder() -> Callable[[bytes, NDArray[np.float64]], None] | None:
+    """Resolve the bounded, in-place decoder once for a complete read."""
+    return getattr(native_render.kernels(), "decode_binary_into", None)
+
+
 def binary_scan() -> BinaryScan | None:
     create = getattr(native_render.kernels(), "BinaryStlScan", None)
     return create() if create is not None else None

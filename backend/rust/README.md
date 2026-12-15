@@ -24,6 +24,7 @@ prototypes separate from the application.
 | `SurfaceIndex` | Stable median splits and bounded closest-point queries over a snapshot of the cleaned triangles |
 | `floor_grid_candidates` | Per-pixel studio floor-grid pass; `hypot`/`pow` stay in NumPy on the compact candidates |
 | `rotate_points`, `rotate_vertices` | Translate and rotate float64 STL positions, and check the float32 studio product against the host BLAS |
+| `decode_binary_into` | Decode a bounded chunk directly into the final float64 facet buffer after validating the output layout |
 | `BinaryStlScan` | Validate complete binary STL chunks and retain the ordered float64 coordinate hash, count and bounds before rotation |
 | `StreamingDepth` | Project streamed STL chunks into one bounded depth buffer and charge each chunk to the shared candidate budget |
 | `StudioView` | Rotate the prepared vertices once and keep the depth and colour buffers across face chunks. Equal depths keep the first fragment. |
@@ -49,7 +50,9 @@ If either check fails, the block renderer uses NumPy for rotation. The
 streamed camera only needs the float64 check.
 
 The STL reader keeps grammar selection, record counts, deadlines, EOF and
-source identity checks. On binary streaming reads the camera borrows the
+source identity checks. A full binary read preallocates from the same
+descriptor's validated header and writes only to private, disjoint slices
+until EOF. On binary streaming reads the camera borrows the
 immutable records, updates scan evidence and projects the same decoded
 chunk in place. If a partial tile is required the depth field is handed off
 before the portable renderer processes the declined chunk. The source
