@@ -596,6 +596,60 @@ class TestBrowseThumbnails:
                 == revision(session).authorization_revision
             )
 
+    def test_projects_each_cover_from_its_own_model(self, pg_library):
+        import json
+
+        from app.db.models import DerivativeKind
+        from app.modules.library.model_views.browse import thumbnail_items
+        from tests.factories import build_derivative
+
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            chosen = build_model(session, "Chosen")
+            build_model_cover(session, chosen, filename="it's \u00e9.webp")
+            meshless = build_model(session, "Meshless")
+            archive = build_file(
+                session,
+                meshless,
+                file_type=FileType.THREE_MF,
+                filename="plate.gcode.3mf",
+            )
+            build_derivative(
+                session,
+                archive,
+                DerivativeKind.METADATA,
+                output_json=json.dumps(
+                    {
+                        "geometry": "gcode_only",
+                        "source_sha256": archive.sha256,
+                        "archive_images": [
+                            {
+                                "member": "Metadata/plate_1.png",
+                                "plate": 1,
+                                "media_type": "image/png",
+                            }
+                        ],
+                    }
+                ),
+            )
+            legacy = build_model(session, "Legacy", thumbnail_path="123.png")
+
+            result = thumbnail_items(session, user, [chosen.id, meshless.id, legacy.id])
+
+            previews = {item.model_id: item.previews for item in result.items}
+            assert [
+                previews[model.id].cover_image_kind
+                for model in (chosen, meshless, legacy)
+            ] == [
+                "photo",
+                None,
+                "render",
+            ]
+            assert [image.plate for image in previews[meshless.id].archive_images] == [
+                1
+            ]
+            assert previews[chosen.id].archive_images == []
+
     def test_rejects_permission_revocation_during_projection(self, pg_library):
         from sqlalchemy import event
 

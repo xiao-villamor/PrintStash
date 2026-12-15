@@ -1,5 +1,16 @@
-"""Disabled image generation must not keep readers polling for pending views."""
+"""Preview state for a batch of Models, as library cards and detail pages read it.
 
+Disabled image generation must not keep readers polling for pending views. A
+batch must describe each Model exactly as a read of that Model alone would,
+and keep one statement structure whatever the batch size.
+"""
+
+import json
+
+from sqlalchemy import event
+from sqlalchemy.engine.default import CACHE_HIT
+
+from app.db.models import DerivativeKind, FileType
 from app.modules.library.model_views.previews import summaries
 
 
@@ -117,3 +128,82 @@ class TestSummaries:
         assert result.state == "disabled"
         assert result.published is None
         assert preview_activity(db_session).total == 1
+
+    def test_describes_each_model_of_a_batch_as_alone(
+        self, db_session, make_model, make_file, make_derivative, make_model_cover
+    ):
+        chosen = make_model()
+        make_file(chosen, filename="part.stl")
+        make_model_cover(chosen, filename='a "quoted" cover \u00e9.webp')
+        rendered = make_model()
+        render = make_file(rendered, filename="render.stl")
+        make_derivative(
+            render,
+            DerivativeKind.THUMBNAIL,
+            storage_key=f"thumbnails/{render.id}-abc.webp",
+            output_json=json.dumps({"strategy": "full", "sha256": "f" * 64}),
+        )
+        rendered.thumbnail_file_id = render.id
+        rendered.thumbnail_path = f"thumbnails/{render.id}-abc.webp"
+        meshless = make_model()
+        archive = make_file(
+            meshless, filename="plate.gcode.3mf", file_type=FileType.THREE_MF
+        )
+        make_derivative(
+            archive,
+            DerivativeKind.METADATA,
+            output_json=json.dumps(
+                {
+                    "geometry": "gcode_only",
+                    "source_sha256": archive.sha256,
+                    "archive_images": [
+                        {
+                            "member": "Metadata/plate_1.png",
+                            "plate": 1,
+                            "media_type": "image/png",
+                        }
+                    ],
+                }
+            ),
+        )
+        bare = make_model()
+        db_session.flush()
+        db_session.expire_all()
+        models = [chosen, rendered, meshless, bare]
+
+        batch = summaries(db_session, models)
+
+        assert batch == {
+            model.id: summaries(db_session, [model])[model.id] for model in models
+        }
+        assert [batch[model.id].cover_image_kind for model in models] == [
+            "photo",
+            "render",
+            None,
+            None,
+        ]
+        assert batch[meshless.id].large_cover_url == (
+            batch[meshless.id].archive_images[0].url
+        )
+
+    def test_reuses_compiled_statements_across_batch_sizes(
+        self, db_session, make_model, make_file
+    ):
+        models = [make_model() for _ in range(3)]
+        for model in models:
+            make_file(model, filename="part.stl")
+        summaries(db_session, models[:1])
+        cached = []
+
+        def record(_conn, _cursor, _statement, _parameters, context, _many):
+            cached.append(context.cache_hit)
+
+        engine = db_session.get_bind()
+        event.listen(engine, "after_cursor_execute", record)
+        try:
+            summaries(db_session, models)
+        finally:
+            event.remove(engine, "after_cursor_execute", record)
+
+        assert cached
+        assert all(hit is CACHE_HIT for hit in cached), cached

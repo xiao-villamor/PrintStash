@@ -1,8 +1,9 @@
 """Read the meshless-archive publication using the Artifact's current bytes."""
 
 import json
+from functools import lru_cache
 
-from sqlalchemy import cast, func, select
+from sqlalchemy import BindParameter, bindparam, cast, func, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Session, col
 
@@ -17,16 +18,25 @@ from app.db.scopes import live
 from app.modules.media.sliced_archive import ArchiveImage, SlicedGeometry
 
 
-def meshless_archive_rows(session: Session, model_ids: list[int]):
-    """Select only publications that describe the Artifact's current bytes."""
+def meshless_archive_rows(dialect: str, model_ids: BindParameter):
+    """Select only publications that describe the Artifact's current bytes.
+
+    *model_ids* is the caller's expanding bind parameter, so the statement keeps
+    one structure while each read binds its own Models.
+    """
     output = col(ArtifactDerivative.output_json)
-    if session.get_bind().dialect.name == "postgresql":
+    if dialect == "postgresql":
         document = cast(output, JSONB)
         geometry = document["geometry"].astext
         source_sha256 = document["source_sha256"].astext
     else:
         geometry = func.json_extract(output, "$.geometry")
         source_sha256 = func.json_extract(output, "$.source_sha256")
+    requested = select(col(File.id)).where(
+        col(File.model_id).in_(model_ids),
+        col(File.file_type).in_((FileType.THREE_MF, FileType.GCODE)),
+        live(File),
+    )
     return (
         select(
             col(File.id).label("file_id"),
@@ -36,11 +46,13 @@ def meshless_archive_rows(session: Session, model_ids: list[int]):
             col(File.version).label("file_version"),
             col(ArtifactDerivative.recipe_version).label("recipe_version"),
         )
-        .join(ArtifactDerivative, col(ArtifactDerivative.file_id) == col(File.id))
+        .select_from(ArtifactDerivative)
+        .join(File, col(File.id) == col(ArtifactDerivative.file_id))
         .where(
-            col(File.model_id).in_(model_ids),
-            col(File.file_type).in_((FileType.THREE_MF, FileType.GCODE)),
-            live(File),
+            # Keying the publications by the requested Artifacts lets SQLite
+            # use the (file_id, kind) key before it decodes any JSON, rather
+            # than reading every Metadata publication in the catalog.
+            col(ArtifactDerivative.file_id).in_(requested),
             col(ArtifactDerivative.kind) == DerivativeKind.METADATA,
             col(ArtifactDerivative.state) == DerivativeState.READY,
             geometry == SlicedGeometry.GCODE_ONLY.value,
@@ -49,15 +61,24 @@ def meshless_archive_rows(session: Session, model_ids: list[int]):
     )
 
 
+@lru_cache(maxsize=2)
+def _meshless_archives_query(dialect: str):
+    """Immutable statement structure; each read binds its own Models."""
+    candidates = meshless_archive_rows(
+        dialect, bindparam("archive_model_ids", expanding=True)
+    ).subquery()
+    return select(
+        candidates.c.file_id,
+        candidates.c.model_id,
+        candidates.c.sha256,
+        candidates.c.output,
+    ).order_by(candidates.c.file_version.desc(), candidates.c.recipe_version.desc())
+
+
 def meshless_archives(session: Session, model_ids: list[int]):
-    candidates = meshless_archive_rows(session, model_ids).subquery()
     rows = session.execute(
-        select(
-            candidates.c.file_id,
-            candidates.c.model_id,
-            candidates.c.sha256,
-            candidates.c.output,
-        ).order_by(candidates.c.file_version.desc(), candidates.c.recipe_version.desc())
+        _meshless_archives_query(session.get_bind().dialect.name),
+        {"archive_model_ids": model_ids},
     )
     result: dict[int, tuple[int, str, tuple[ArchiveImage, ...]]] = {}
     for file_id, model_id, sha256, output in rows:

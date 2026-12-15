@@ -14,6 +14,7 @@ other card receives its measured extent through the arrival read.
 import base64
 import hashlib
 import hmac
+import json
 
 import pytest
 from sqlalchemy import event, func, literal, select, text
@@ -22,7 +23,13 @@ from sqlmodel import Session, SQLModel, col, create_engine
 from app.core.config import settings
 from app.core.errors import OperationError
 from app.db.content_search import bind_content_search
-from app.db.models import CollectionPermission, FileType, Model, User
+from app.db.models import (
+    CollectionPermission,
+    DerivativeKind,
+    FileType,
+    Model,
+    User,
+)
 from app.db.session import _set_sqlite_pragmas
 from app.modules.library.model_views.browse import (
     collection_preview,
@@ -34,12 +41,15 @@ from app.schemas.models import ModelBoundingBoxRead, ModelDimensionRange, ModelS
 from tests._browse_orders import build_ordered_library, entry, walk
 from tests.factories import (
     build_collection,
+    build_derivative,
     build_file,
     build_metadata,
     build_model,
+    build_model_cover,
     build_user,
     grant_collection_role,
 )
+from tests.fakes.sqlite_work import query_plans, sqlite_work
 
 
 @pytest.fixture
@@ -240,6 +250,98 @@ class TestThumbnailItems:
                 writer.commit()
             with pytest.raises(OperationError, match="collection_permission_denied"):
                 thumbnail_items(reader, user, [model_id])
+
+    def test_projects_only_visible_models_in_requested_order(self, browse_database):
+        from app.modules.library.model_views.browse import thumbnail_items
+
+        engine, _, root_model = browse_database
+        with Session(engine) as reader:
+            folder = build_collection(reader, "Allowed")
+            private = build_collection(reader, "Private")
+            user = build_user(reader)
+            first = build_model(reader, collection=folder)
+            second = build_model(reader, collection=folder, thumbnail_path="123.png")
+            hidden = build_model(reader, collection=private)
+            trashed = build_model(reader, collection=folder, trashed=True)
+            grant_collection_role(reader, user, folder)
+            requested = [second.id, hidden.id, root_model, first.id, trashed.id]
+
+            result = thumbnail_items(reader, user, [*requested, second.id, 10**9])
+
+        assert [(item.model_id, item.thumbnail_url) for item in result.items] == [
+            (second.id, "/api/v1/files/123/thumbnail"),
+            (first.id, None),
+        ]
+
+    def test_reads_a_cover_chosen_after_the_model_loaded(self, browse_database):
+        from app.modules.library.model_views.browse import thumbnail_items
+
+        engine, user_id, model_id = browse_database
+        with Session(engine) as reader:
+            user = reader.get_one(User, user_id)
+            assert reader.get_one(Model, model_id).cover_filename is None
+            with Session(engine) as writer:
+                cover = build_model_cover(writer, writer.get_one(Model, model_id))
+                writer.commit()
+                filename = cover.filename
+
+            [item] = thumbnail_items(reader, user, [model_id]).items
+
+        assert item.thumbnail_url == (
+            f"/api/v1/models/{model_id}/cover/content?v={filename}&size=thumbnail"
+        )
+        assert item.previews.cover_image_kind == "photo"
+
+    @pytest.mark.parametrize("superuser", [True, False], ids=["admin", "viewer"])
+    # PrintStash never gathers statistics, but an operator may ANALYZE a vault.
+    @pytest.mark.parametrize(
+        "analyzed", [False, True], ids=["without-statistics", "after-analyze"]
+    )
+    def test_work_stays_flat_as_the_catalog_grows(
+        self, browse_database, superuser, analyzed
+    ):
+        from app.modules.library.model_views.browse import thumbnail_items
+
+        engine, _, _ = browse_database
+        with Session(engine) as reader:
+            folder = build_collection(reader, "Allowed")
+            user = build_user(reader, superuser=superuser)
+            grant_collection_role(reader, user, folder)
+
+            def publish(model: Model) -> None:
+                file = build_file(reader, model, file_type=FileType.THREE_MF)
+                build_derivative(
+                    reader,
+                    file,
+                    DerivativeKind.METADATA,
+                    output_json=json.dumps(
+                        {"geometry": "mesh", "source_sha256": file.sha256}
+                    ),
+                )
+
+            requested = build_model(reader, collection=folder)
+            publish(requested)
+
+            def read() -> tuple[int, list[str]]:
+                if analyzed:
+                    reader.connection().exec_driver_sql("ANALYZE")
+                reader.commit()
+                with query_plans(reader) as plans, sqlite_work(reader) as work:
+                    result = thumbnail_items(reader, user, [requested.id])
+                assert [item.model_id for item in result.items] == [requested.id]
+                return work.instructions, plans
+
+            small, _ = read()
+            for _ in range(400):
+                publish(build_model(reader, collection=folder))
+            large, plans = read()
+
+        assert not [
+            plan
+            for plan in plans
+            if plan.startswith("SCAN models") or "kind_recipe_state" in plan
+        ], plans
+        assert large <= max(1000, small * 2)
 
 
 def _measure(session: Session, model_id: int, extent: float) -> int:
