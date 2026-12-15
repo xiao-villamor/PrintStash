@@ -164,7 +164,17 @@ test.describe("Loaded Library surfaces", () => {
     await scrollLibrary(page, "end");
     const last = page.getByRole("link", { name: /^Model 143 / });
     await expect(last).toBeVisible();
-    const anchor = await page.locator("main").evaluate((main) => {
+    // Rows mounted at the end are measured on later frames and move the
+    // scroll position. Pick the reading card only once three frames agree, or
+    // the grid restores a card the test did not choose.
+    const anchor = await page.locator("main").evaluate(async (main) => {
+      let settled = 0;
+      let last = -1;
+      while (settled < 3) {
+        await new Promise(requestAnimationFrame);
+        settled = main.scrollTop === last ? settled + 1 : 0;
+        last = main.scrollTop;
+      }
       const { top, bottom } = main.getBoundingClientRect();
       const node = Array.from(main.querySelectorAll<HTMLElement>("[data-library-key]")).find(
         (candidate) => {
