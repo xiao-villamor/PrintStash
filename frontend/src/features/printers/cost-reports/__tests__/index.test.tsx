@@ -930,4 +930,32 @@ describe("CostReportsPanel", () => {
       expect(screen.getByRole("link", { name: reportText("powerHelp") })).toBeVisible();
     });
   });
+
+  describe("daily series", () => {
+    async function indicator(metric: Parameters<typeof reportText>[0]) {
+      const app = renderCostReportsPanel();
+      await app.ready();
+      await app.user.selectOptions(
+        screen.getByRole("combobox", { name: reportText("indicator") }),
+        metric,
+      );
+      return screen.getByText(new RegExp(`^${reportText(metric)}`), { selector: "caption" });
+    }
+
+    it("shows a unitless count without a coverage column", async () => {
+      const caption = await indicator("deliveredUnits");
+      expect(caption).toHaveTextContent(
+        `${reportText("deliveredUnits")} · ${reportText("dispatchClock")}`,
+      );
+      const table = within(caption.closest("table") ?? document.body);
+      expect(table.queryByRole("columnheader", { name: reportText("coverage") })).toBeNull();
+    });
+
+    it("names the report currency for a cost", async () => {
+      const caption = await indicator("attemptCost");
+      expect(caption).toHaveTextContent(`${reportText("attemptCost")} (EUR)`);
+      const table = within(caption.closest("table") ?? document.body);
+      expect(table.getByRole("columnheader", { name: reportText("coverage") })).toBeVisible();
+    });
+  });
 });
