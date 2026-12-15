@@ -30,7 +30,7 @@ import { PeriodEditor } from "./period-editor";
 import { LineValue } from "./selections";
 import { TemplateEditor } from "./template-editor";
 import { expenseCatalogKey } from "./queries";
-import { catalogText, expenseCategories, expenseDate } from "./text";
+import { catalogText, expenseCategories, expenseDate, periodSpan } from "./text";
 
 type TemplateAction =
   | { kind: "edit"; id: number | null }
@@ -360,10 +360,7 @@ function ArchiveTemplate({
 }
 
 function interval(period: ExpensePeriod) {
-  return catalogText("dates", {
-    start: expenseDate(period.starts_at),
-    end: expenseDate(period.ends_at),
-  });
+  return periodSpan(period.starts_at, period.ends_at);
 }
 
 function Periods({ onOpen }: { onOpen: (period: ExpensePeriod) => void }) {

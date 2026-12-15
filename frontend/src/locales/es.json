@@ -7942,7 +7942,6 @@
   "expenseCatalog.amount": "Importe",
   "expenseCatalog.expenseType": "Tipo de gasto",
   "expenseCatalog.details": "Detalles del gasto",
-  "expenseCatalog.dates": "Del {start} al {end} (sin incluir)",
   "expenseCatalog.recordedOn": "Fecha del gasto: {date}",
   "expenseCatalog.templateSource": "De una plantilla guardada",
   "expenseCatalog.manualSource": "Gasto manual",

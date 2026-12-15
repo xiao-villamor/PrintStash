@@ -7867,7 +7867,6 @@
   "expenseCatalog.amount": "金額",
   "expenseCatalog.expenseType": "経費の種類",
   "expenseCatalog.details": "経費の詳細",
-  "expenseCatalog.dates": "{start}から{end}の直前まで",
   "expenseCatalog.recordedOn": "経費の発生日時：{date}",
   "expenseCatalog.templateSource": "保存済みテンプレートから",
   "expenseCatalog.manualSource": "手入力の経費",

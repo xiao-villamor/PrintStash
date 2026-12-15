@@ -7942,7 +7942,6 @@
   "expenseCatalog.amount": "Amount",
   "expenseCatalog.expenseType": "Expense type",
   "expenseCatalog.details": "Expense details",
-  "expenseCatalog.dates": "{start} until {end} (exclusive)",
   "expenseCatalog.recordedOn": "Expense date {date}",
   "expenseCatalog.templateSource": "From a saved template",
   "expenseCatalog.manualSource": "Manual expense",

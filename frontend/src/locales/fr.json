@@ -7942,7 +7942,6 @@
   "expenseCatalog.amount": "Montant",
   "expenseCatalog.expenseType": "Type de dépense",
   "expenseCatalog.details": "Détails de la dépense",
-  "expenseCatalog.dates": "Du {start} au {end} (exclu)",
   "expenseCatalog.recordedOn": "Date de la dépense : {date}",
   "expenseCatalog.templateSource": "Depuis un modèle enregistré",
   "expenseCatalog.manualSource": "Dépense manuelle",

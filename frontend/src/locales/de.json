@@ -7942,7 +7942,6 @@
   "expenseCatalog.amount": "Betrag",
   "expenseCatalog.expenseType": "Ausgabenart",
   "expenseCatalog.details": "Ausgabendetails",
-  "expenseCatalog.dates": "{start} bis {end} (exklusiv)",
   "expenseCatalog.recordedOn": "Ausgabenzeitpunkt: {date}",
   "expenseCatalog.templateSource": "Aus einer gespeicherten Vorlage",
   "expenseCatalog.manualSource": "Manuelle Ausgabe",

@@ -7867,7 +7867,6 @@
   "expenseCatalog.amount": "金额",
   "expenseCatalog.expenseType": "支出类型",
   "expenseCatalog.details": "支出详情",
-  "expenseCatalog.dates": "{start} 至 {end}（不含结束时间）",
   "expenseCatalog.recordedOn": "支出日期：{date}",
   "expenseCatalog.templateSource": "来自已保存的模板",
   "expenseCatalog.manualSource": "手动支出",
