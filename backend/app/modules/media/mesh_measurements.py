@@ -25,7 +25,6 @@ from app.modules.media.mesh_contracts import MeshMeasurements
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
-    from printstash_core.mesh.similarity.components import MeshResource
     from trimesh import Trimesh
 
 logger = get_logger(__name__)
@@ -55,18 +54,6 @@ def signed_batch_volume(
     """
     import numpy as np
 
-    kernel = getattr(native_render.kernels(), "volume_terms", None)
-    if (
-        kernel is not None
-        and vertices.dtype == np.float64
-        and faces.dtype == origins.dtype == np.int64
-        and all(
-            x.flags.c_contiguous and x.flags.aligned for x in (vertices, faces, origins)
-        )
-    ):
-        terms = np.frombuffer(kernel(vertices, faces, origins), np.float64)
-        return float(np.sum(terms) / 6.0)
-
     triangles = vertices[faces]
     triangles -= vertices[origins][:, None, :]
     a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
@@ -76,27 +63,54 @@ def signed_batch_volume(
     return float(np.sum(cross_x * (a[:, 0] + b[:, 0] + c[:, 0])) / 6.0)
 
 
-def indexed_volume_roots(mesh: MeshResource) -> NDArray[np.int64] | None:
-    """Prove indexed closure and get the first face in each component.
-
-    An unresolved resource needs the existing whole-scene topology rules.
-    Older extensions also leave that decision to Trimesh.
-    """
+def _native_layout(vertices: NDArray[np.float64], faces: NDArray[np.int64]) -> bool:
     import numpy as np
+    from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_FACES
 
-    kernel = getattr(native_render.kernels(), "indexed_volume_roots", None)
-    if kernel is None:
+    return (
+        vertices.dtype == np.float64
+        and faces.dtype == np.int64
+        and 0 < len(vertices) <= 3 * MAX_ANALYSIS_FACES
+        and 0 < len(faces) <= MAX_ANALYSIS_FACES
+        and all(x.flags.c_contiguous and x.flags.aligned for x in (vertices, faces))
+    )
+
+
+def _finite_integral(value: float) -> float | VolumeUnavailable:
+    if not math.isfinite(value):
+        return VolumeUnavailable(VolumeUnavailableCause.NONFINITE_INTEGRAL)
+    return value
+
+
+def _signed_result(raw: float | str) -> float | VolumeUnavailable:
+    if isinstance(raw, str):
+        return VolumeUnavailable(VolumeUnavailableCause(raw))
+    return _finite_integral(raw)
+
+
+def facet_measurements(
+    vertices: NDArray[np.float64], faces: NDArray[np.int64]
+) -> tuple[tuple[float, float, float], float | VolumeUnavailable] | None:
+    """Reduce admitted independent corners before building any Python index."""
+    kernel = getattr(native_render.kernels(), "facet_measurements", None)
+    if kernel is None or not _native_layout(vertices, faces):
         return None
-    faces = np.asarray(mesh.faces)
-    if (
-        mesh.vertices.dtype != np.float64
-        or faces.dtype != np.int64
-        or not faces.flags.c_contiguous
-        or not faces.flags.aligned
-    ):
+    result = kernel(vertices, faces)
+    if result is None:
+        # Indexed input with unused slots needs referenced bounds.
         return None
-    result = kernel(faces, len(mesh.vertices))
-    return None if result is None else np.frombuffer(result, np.int64)
+    size, integral = result
+    return (size[0], size[1], size[2]), _signed_result(integral)
+
+
+def indexed_volume(
+    vertices: NDArray[np.float64], faces: NDArray[np.int64]
+) -> float | VolumeUnavailable | None:
+    """Report closure, winding or the signed integral without welding."""
+    kernel = getattr(native_render.kernels(), "indexed_volume", None)
+    if kernel is None or not _native_layout(vertices, faces):
+        return None
+    return _signed_result(kernel(vertices, faces))
 
 
 def signed_mesh_integral(mesh: Trimesh) -> float | VolumeUnavailable:
@@ -127,6 +141,9 @@ def signed_component_integral(
     origins: NDArray[np.int64],
 ) -> float | VolumeUnavailable:
     """Integrate in face order, relative to each component's first vertex."""
+    # A portable topology stays portable. Native measurements reduce all
+    # their components before crossing the extension boundary.
+
     integrals: list[float] = []
     for offset in range(0, len(faces), _VOLUME_INTEGRAL_BATCH_FACES):
         end = min(offset + _VOLUME_INTEGRAL_BATCH_FACES, len(faces))
@@ -141,13 +158,12 @@ def signed_component_integral(
         total = math.fsum(integrals)
     except OverflowError:
         return VolumeUnavailable(VolumeUnavailableCause.NONFINITE_INTEGRAL)
-    if not math.isfinite(total):
-        return VolumeUnavailable(VolumeUnavailableCause.NONFINITE_INTEGRAL)
-    return total
+    return _finite_integral(total)
 
 
-def _volume_from_closed_mesh(mesh: Trimesh) -> VolumeMeasured | VolumeUnavailable:
-    integral = signed_mesh_integral(mesh)
+def positive_volume(
+    integral: float | VolumeUnavailable,
+) -> VolumeMeasured | VolumeUnavailable:
     if isinstance(integral, VolumeUnavailable):
         return integral
     if integral <= 0:
@@ -173,6 +189,40 @@ def _has_sequential_facets(mesh: Trimesh) -> bool:
         if not np.array_equal(faces[offset:end], expected):
             return False
     return True
+
+
+def _source_volume(mesh: Trimesh) -> VolumeMeasured | VolumeUnavailable:
+    import numpy as np
+
+    # A closed indexed surface needs neither a Trimesh edge table nor a
+    # second connectivity pass. Only an open source can require a weld.
+    if not _has_sequential_facets(mesh):
+        raw = indexed_volume(np.asarray(mesh.vertices), np.asarray(mesh.faces))
+        if raw is not None:
+            if (
+                not isinstance(raw, VolumeUnavailable)
+                or raw.cause is not VolumeUnavailableCause.NOT_WATERTIGHT
+            ):
+                return positive_volume(raw)
+        elif mesh.is_watertight:
+            return _portable_closed_volume(mesh)
+
+    # Trimesh owns seam rules for textured and normal-bearing formats.
+    # A measurement-only copy must never repair winding on the source.
+    measured = mesh.copy()
+    measured.merge_vertices()
+    merged = indexed_volume(np.asarray(measured.vertices), np.asarray(measured.faces))
+    if merged is not None:
+        return positive_volume(merged)
+    if not measured.is_watertight:
+        return VolumeUnavailable(VolumeUnavailableCause.NOT_WATERTIGHT)
+    return _portable_closed_volume(measured)
+
+
+def _portable_closed_volume(mesh: Trimesh) -> VolumeMeasured | VolumeUnavailable:
+    if not mesh.is_winding_consistent:
+        return VolumeUnavailable(VolumeUnavailableCause.INCONSISTENT_WINDING)
+    return positive_volume(signed_mesh_integral(mesh))
 
 
 def geometry_from_mesh(mesh: Trimesh | None) -> MeshMeasurements:
@@ -201,18 +251,8 @@ def geometry_from_mesh(mesh: Trimesh | None) -> MeshMeasurements:
         )
 
     try:
-        measured = mesh
-        if _has_sequential_facets(measured) or not measured.is_watertight:
-            # STL stores independent facet vertices. A measurement copy welds
-            # them without repairing winding or changing source buffers.
-            measured = mesh.copy()
-            measured.merge_vertices()
-        if not measured.is_watertight:
-            volume = VolumeUnavailable(VolumeUnavailableCause.NOT_WATERTIGHT)
-        elif not measured.is_winding_consistent:
-            volume = VolumeUnavailable(VolumeUnavailableCause.INCONSISTENT_WINDING)
-        else:
-            volume = _volume_from_closed_mesh(measured)
+        volume = _source_volume(mesh)
+
     except MemoryError:
         raise
     except Exception:

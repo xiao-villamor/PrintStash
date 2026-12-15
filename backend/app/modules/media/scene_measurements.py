@@ -25,8 +25,7 @@ from printstash_core.mesh.similarity.components import ExpandedScene, MeshResour
 from app.core.logging import get_logger
 from app.modules.media.mesh_contracts import Geometry, MeshMeasurements
 from app.modules.media.mesh_measurements import (
-    indexed_volume_roots,
-    signed_component_integral,
+    indexed_volume,
     signed_mesh_integral,
 )
 from app.modules.media.mesh_resources import PreparedScene
@@ -102,12 +101,15 @@ class SceneMeasurements:
 def _source_integral(
     vertices: NDArray[np.float64],
     faces: NDArray[np.int64],
-    roots: NDArray[np.int64] | None,
 ) -> float | VolumeUnavailable | VolumeTopologyRequired:
-    if roots is not None:
-        # The native labels are face indices, so the first vertex is already
-        # addressable without constructing a Trimesh or expanding its edges.
-        return signed_component_integral(vertices, faces, roots, faces[:, 0])
+    integral = indexed_volume(vertices, faces)
+    if integral is not None:
+        if (
+            isinstance(integral, VolumeUnavailable)
+            and integral.cause is VolumeUnavailableCause.NOT_WATERTIGHT
+        ):
+            return VolumeTopologyRequired()
+        return integral
 
     import trimesh
 
@@ -130,8 +132,7 @@ def _resource_integral(
     """
     import numpy as np
 
-    roots = indexed_volume_roots(mesh)
-    integral = _source_integral(mesh.vertices, mesh.faces, roots)
+    integral = _source_integral(mesh.vertices, mesh.faces)
     if isinstance(integral, VolumeTopologyRequired):
         return integral
     if isinstance(integral, VolumeUnavailable):
@@ -143,7 +144,7 @@ def _resource_integral(
     if magnitude == 0:
         return 0.0, 0
     _, exponent = math.frexp(magnitude)
-    integral = _source_integral(np.ldexp(mesh.vertices, -exponent), mesh.faces, roots)
+    integral = _source_integral(np.ldexp(mesh.vertices, -exponent), mesh.faces)
     if isinstance(integral, (VolumeUnavailable, VolumeTopologyRequired)):
         return integral
     return integral, exponent
@@ -233,7 +234,7 @@ def _scene_volume(scene: ExpandedScene) -> SceneVolume:
         return VolumeUnavailable(VolumeUnavailableCause.MEASUREMENT_FAILED)
 
 
-def measure_scene(scene: ExpandedScene) -> SceneMeasurements:
+def measure_scene(scene: ExpandedScene | PreparedScene) -> SceneMeasurements:
     """Measure source precision without allocating whole placed geometry.
 
     Retained indices cost O(unique referenced vertices). Placed scratch is
@@ -241,7 +242,11 @@ def measure_scene(scene: ExpandedScene) -> SceneMeasurements:
     """
     import numpy as np
 
-    scene = PreparedScene(scene).scene
+    # The thumbnail worker just admitted this private source. Raw callers
+    # still pass through the same admission before any indexed access.
+    scene = (
+        scene.scene if isinstance(scene, PreparedScene) else PreparedScene(scene).scene
+    )
     by_id = {resource.resource_id: resource for resource in scene.resources}
     referenced: dict[str, NDArray[np.int64]] = {}
     for resource in scene.resources:

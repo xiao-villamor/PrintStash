@@ -14,7 +14,8 @@ prototypes separate from the application.
 | --- | --- |
 | `mesh_window` | Count triangle words in bounded 3MF windows with only literal vertex and triangle starts. Defer ambiguous windows to the structural reader. |
 | `AsciiStlReader` | ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
-| `facet_topology` | Weld independent corners for measurement, check edge pairing and winding, and find the first face per component |
+| `facet_measurements` | Check independent corners, measure source extents, weld positions and return a signed integral or a topology verdict |
+| `indexed_volume` | Check the original indexed surface and integrate closed components without exporting edge or component arrays |
 | `canonical_geometry` | Physical and normalized geometry keys, the exact indexed sample and the D2 seed for a normalized fingerprint mesh |
 | `matte_depth` | Front-face count and nearest pixel fragments for the six orthographic fingerprint views |
 | `face_frame` | Studio unit normals and angle cosines for a bounded batch of float32 triangles, with float64 intermediate arithmetic |
@@ -57,12 +58,20 @@ limits, CRC checks, chunk boundaries, cancellation and XML interpretation.
 The native scan inspects every opening delimiter and counts every occurrence
 of `triangle`, including those in text, for the existing admission limit.
 
-STL measurement can use the native facet kernel on admitted float64 corners
-and int64 faces. Quantization groups positions, while each group keeps its
-first source coordinate. The NumPy integral still uses the first face of each
-connected component as its origin. Rendering keeps the original corners.
-Indexed meshes, noncontiguous inputs and earlier extensions keep the NumPy
-topology path. The prototype C entry points stay behind `prototypes`.
+Independent STL corners keep the first source coordinate in each weld.
+The visual loader validates the complete read and retains the source snapshot
+check. Only consumers of scan evidence compute the coordinate digest. The
+measurement kernel computes dimensions on all original corners before the
+weld. An indexed array with unused slots keeps referenced-only dimensions.
+
+Both volume kernels keep the first face of each shell as the local origin.
+For compatibility with the source recipe, Rust reduces contiguous groups of
+4096 terms in NumPy's float64 pairwise order, divides each subtotal by six,
+then uses `fsum` for the final rounded result. An open 3MF resource still
+requires whole-scene evaluation. Neither source buffers nor winding are
+repaired in place. Older extensions and unsupported layouts keep the
+portable implementation. The prototype C entry points stay behind
+`prototypes`.
 
 The fingerprint adapter supplies the recipe version and formatted physical
 scale. Rust sorts the quantized cells with original indices as tie breakers

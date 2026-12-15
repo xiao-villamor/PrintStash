@@ -1,0 +1,88 @@
+//! Volume adapters. A detached topology pass owns every byte it reads.
+//! For indexed resources the source can contain millions of unused positions.
+//! Gather only the referenced rows with the GIL after proving connectivity.
+
+use super::{detached, indexed_faces};
+use crate::{
+    MAX_ANALYSIS_FACES, MAX_ANALYSIS_VERTICES,
+    topology::{self, FacetVolume, Topology},
+    volume,
+};
+use pyo3::{IntoPyObjectExt, buffer::PyBuffer, exceptions::PyValueError, prelude::*};
+
+#[pyfunction]
+pub(super) fn facet_measurements(
+    py: Python<'_>,
+    vertices: PyBuffer<f64>,
+    faces: PyBuffer<i64>,
+) -> PyResult<Py<PyAny>> {
+    if !faces.is_c_contiguous() || !matches!(faces.shape(), [1..=MAX_ANALYSIS_FACES, 3]) {
+        return Err(PyValueError::new_err("invalid_facet_faces"));
+    }
+    let count = faces.shape()[0];
+    if !vertices.is_c_contiguous() || vertices.shape() != [count * 3, 3] {
+        return Err(PyValueError::new_err("invalid_facet_vertices"));
+    }
+    let mut points = vec![[0.0; 3]; count * 3];
+    let mut indices = vec![[0; 3]; count];
+    vertices.copy_to_slice(py, points.as_flattened_mut())?;
+    faces.copy_to_slice(py, indices.as_flattened_mut())?;
+    let result = detached(py, move || topology::facet_measurements(points, indices))?
+        .map_err(PyValueError::new_err)?;
+    match result {
+        None => Ok(py.None()),
+        Some((size, FacetVolume::NotWatertight)) => (size, "not_watertight").into_py_any(py),
+        Some((size, FacetVolume::InconsistentWinding)) => {
+            (size, "inconsistent_winding").into_py_any(py)
+        }
+        Some((size, FacetVolume::Signed(value))) => (size, value).into_py_any(py),
+    }
+}
+
+fn invalid() -> PyErr {
+    PyValueError::new_err("invalid_volume_input")
+}
+
+fn positions(vertices: &PyBuffer<f64>) -> PyResult<impl Fn(usize) -> [f64; 3] + '_> {
+    if !matches!(vertices.shape(), [1..=MAX_ANALYSIS_VERTICES, 3]) {
+        return Err(invalid());
+    }
+    let points = vertices.as_slice_ptr().ok_or_else(invalid)?;
+    let count = vertices.shape()[0];
+    if points.len() != 3 * count {
+        return Err(invalid());
+    }
+    Ok(move |index| {
+        assert!(index < count);
+        // SAFETY: PyBuffer pins a typed, aligned, contiguous buffer of count
+        // triples. The private mesh has no other writers. The gather holds
+        // the GIL, makes no Python calls and never aliases a Rust reference.
+        unsafe { points.cast::<[f64; 3]>().add(index).read() }
+    })
+}
+
+/// Keep topology and origins private. An open or misoriented resource still
+/// needs the caller's existing whole-scene rules, without a local repair.
+#[pyfunction]
+pub(super) fn indexed_volume(
+    py: Python<'_>,
+    vertices: PyBuffer<f64>,
+    faces: PyBuffer<i64>,
+) -> PyResult<Py<PyAny>> {
+    let count = match vertices.shape() {
+        &[count @ 1..=MAX_ANALYSIS_VERTICES, 3] if vertices.is_c_contiguous() => count,
+        _ => return Err(invalid()),
+    };
+    let indices = indexed_faces(py, faces, count)?;
+    let mut roots = vec![0; indices.len()];
+    let state = detached(py, || topology::components(&indices, count, &mut roots))?
+        .map_err(PyValueError::new_err)?;
+    match state {
+        Topology::NotWatertight => "not_watertight".into_py_any(py),
+        Topology::InconsistentWinding => "inconsistent_winding".into_py_any(py),
+        Topology::Closed => {
+            let point = positions(&vertices)?;
+            volume::from_roots(&indices, &roots, point).into_py_any(py)
+        }
+    }
+}

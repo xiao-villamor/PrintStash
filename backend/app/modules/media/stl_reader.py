@@ -440,11 +440,11 @@ class STLMaterialized:
     measurements: STLMeasurements
 
 
-def materialize_stl(path: Path, *, limits: STLReadLimits) -> STLMaterialized:
-    """Materialize admitted source facets, preserving typed refusal and snapshot."""
+def _materialized_facets(
+    path: Path, limits: STLReadLimits, source: STLSourceSnapshot
+) -> NDArray[np.float64]:
     import numpy as np
 
-    source = snapshot_stl(path)
     if source.size > limits.max_source_bytes:
         raise STLBudgetExceeded("source budget")
     info = binary_stl_info(path)
@@ -457,7 +457,6 @@ def materialize_stl(path: Path, *, limits: STLReadLimits) -> STLMaterialized:
         blocks = list(iter_stl_blocks(path, limits, snapshot=source))
         facets = blocks[0] if len(blocks) == 1 else np.concatenate(blocks, axis=0)
         del blocks
-        count = len(facets)
     else:
         count = info[0]
         if count > limits.max_triangles:
@@ -473,17 +472,43 @@ def materialize_stl(path: Path, *, limits: STLReadLimits) -> STLMaterialized:
             parsed = stop
         if parsed != count:
             raise STLSourceChanged("source facet count changed")
-    lower, upper = coordinate_bounds(facets)
-    coordinates = hashlib.sha256(memoryview(facets)).digest()
+    return facets
+
+
+def _check_materialization(
+    path: Path, limits: STLReadLimits, source: STLSourceSnapshot
+) -> None:
     check_deadline(limits)
     if snapshot_stl(path) != source:
         raise STLSourceChanged("source changed before completing materialization")
+
+
+def read_stl_triangles(path: Path, *, limits: STLReadLimits) -> NDArray[np.float64]:
+    """One validated read for the visual worker.
+
+    Its render and measurements consume the same array. There is no second
+    pass to authenticate and no need to measure unreferenced geometry here.
+    """
+    source = snapshot_stl(path)
+    facets = _materialized_facets(path, limits, source)
+    _check_materialization(path, limits, source)
+    return facets
+
+
+def materialize_stl(path: Path, *, limits: STLReadLimits) -> STLMaterialized:
+    """Materialize admitted source facets with the complete scan evidence."""
+    source = snapshot_stl(path)
+    facets = _materialized_facets(path, limits, source)
+    lower, upper = coordinate_bounds(facets)
+    coordinates = hashlib.sha256(memoryview(facets)).digest()
+    _check_materialization(path, limits, source)
+
     return STLMaterialized(
         triangles=facets,
         measurements=STLMeasurements(
             snapshot=source,
             coordinates_sha256=coordinates,
-            triangle_count=count,
+            triangle_count=len(facets),
             scanned_bytes=source.size,
             bounds_min=(float(lower[0]), float(lower[1]), float(lower[2])),
             bounds_max=(float(upper[0]), float(upper[1]), float(upper[2])),

@@ -503,6 +503,64 @@ class TestCompletionBudget:
             next(blocks)
 
 
+class TestVisualFacets:
+    @pytest.mark.parametrize(
+        "encode", [_ascii_stl, _binary_stl], ids=["ascii", "binary"]
+    )
+    def test_returns_complete_facets_for_the_visual_reader(
+        self, stl, limits, encode, monkeypatch
+    ):
+        from types import SimpleNamespace
+
+        import numpy as np
+
+        triangles = [TRIANGLE, SECOND] * 5
+        source = stl(encode(triangles))
+
+        def redundant(*args, **kwargs):
+            pytest.fail("visual loading must leave bounds to the measurement owner")
+
+        monkeypatch.setattr(reader, "coordinate_bounds", redundant)
+        monkeypatch.setattr(reader, "hashlib", SimpleNamespace(sha256=redundant))
+        result = reader.read_stl_triangles(source, limits=limits(chunk_triangles=4))
+
+        np.testing.assert_array_equal(result, triangles)
+        assert result.dtype == np.float64
+
+    def test_refuses_replacement_before_the_visual_reader_returns(
+        self, stl, limits, monkeypatch
+    ):
+        source = stl(_binary_stl([TRIANGLE]))
+        original = reader.iter_stl_blocks
+
+        def replace_at_eof(*args, **kwargs):
+            yield from original(*args, **kwargs)
+            replacement = source.with_suffix(".replacement")
+            replacement.write_bytes(source.read_bytes())
+            replacement.replace(source)
+
+        monkeypatch.setattr(reader, "iter_stl_blocks", replace_at_eof)
+        with pytest.raises(STLSourceChanged, match="completing materialization"):
+            reader.read_stl_triangles(source, limits=limits())
+
+    def test_enforces_the_final_visual_read_deadline(self, stl, limits, monkeypatch):
+        from types import SimpleNamespace
+
+        source = stl(_binary_stl([TRIANGLE]))
+        original = reader.iter_stl_blocks
+        budget = limits(deadline=100.0)
+        now = [0.0]
+
+        def expire_at_eof(*args, **kwargs):
+            yield from original(*args, **kwargs)
+            now[0] = 101.0
+
+        monkeypatch.setattr(reader, "time", SimpleNamespace(monotonic=lambda: now[0]))
+        monkeypatch.setattr(reader, "iter_stl_blocks", expire_at_eof)
+        with pytest.raises(STLBudgetExceeded, match="deadline"):
+            reader.read_stl_triangles(source, limits=budget)
+
+
 class TestMaterializeStl:
     @pytest.mark.parametrize(
         "encode", [_ascii_stl, _binary_stl], ids=["ascii", "binary"]

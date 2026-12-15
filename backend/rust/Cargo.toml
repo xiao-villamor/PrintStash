@@ -16,6 +16,7 @@ prototypes = ["dep:tempfile", "dep:zip"]
 
 [dependencies]
 bytemuck = "=1.25.2"
+fsum = "=0.1.4"
 memchr = "=2.8.4"
 printstash-3mf = { path = "../packages/printstash-3mf", optional = true }
 pyo3 = { version = "=0.30.1", features = ["extension-module", "abi3-py311"], optional = true }

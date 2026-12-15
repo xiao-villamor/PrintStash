@@ -47,41 +47,86 @@ pub enum Topology {
     Closed,
 }
 
-/// Remap independent corners onto the original first representative of each
-/// weld key. Release the snapshot and mapping before building the edge table.
-pub fn facet_topology(
+/// Independent corners are welded in source order. The returned scalar is
+/// signed because shells can enclose cavities or be entirely inverted.
+#[derive(Debug, PartialEq)]
+pub enum FacetVolume {
+    NotWatertight,
+    InconsistentWinding,
+    Signed(f64),
+}
+
+/// A mesh with one vertex slot per corner can still be indexed. Decline
+/// that layout before including any unreferenced position in the bounds.
+pub fn facet_measurements(
     points: Vec<[f64; 3]>,
-    faces: &mut [[i64; 3]],
-    roots: &mut [i64],
-) -> Result<Topology, &'static str> {
-    if points.len() != faces.len() * 3 || !points.iter().flatten().all(|v| v.is_finite()) {
+    mut faces: Vec<[i64; 3]>,
+) -> Result<Option<([f64; 3], FacetVolume)>, &'static str> {
+    if !(1..=crate::MAX_ANALYSIS_FACES).contains(&faces.len()) || points.len() != faces.len() * 3 {
         return Err("invalid_facet_vertices");
     }
-    // The bound below counts source corners, so require a permutation of
-    // them. Reuse this scratch space for the actual weld.
-    let mut mapping = vec![-1; points.len()];
-    for &corner in faces.as_flattened() {
-        let index = usize::try_from(corner).map_err(|_| "invalid_facet_index")?;
-        let slot = mapping.get_mut(index).ok_or("invalid_facet_index")?;
-        if *slot != -1 {
-            return Err("invalid_facet_index");
+    let corners = faces.as_flattened_mut();
+    let mut permutation = if corners.iter().copied().eq(0..points.len() as i64) {
+        // The STL loader emits identity indices. The owned face buffer is
+        // also the weld map. No membership bitmap or gather is needed.
+        None
+    } else {
+        let mut mapping = vec![-1; points.len()];
+        for &corner in corners.iter() {
+            let index = usize::try_from(corner).map_err(|_| "invalid_facet_index")?;
+            let slot = mapping.get_mut(index).ok_or("invalid_facet_index")?;
+            if *slot != -1 {
+                return Ok(None);
+            }
+            *slot = 0;
         }
-        *slot = 0;
+        Some(mapping)
+    };
+
+    let mut low = points[0];
+    let mut high = points[0];
+    for point in &points {
+        for axis in 0..3 {
+            let value = point[axis];
+            if !value.is_finite() {
+                return Err("invalid_facet_vertices");
+            }
+            low[axis] = low[axis].min(value);
+            high[axis] = high[axis].max(value);
+        }
     }
-    // A closed surface has exactly 3F/2 distinct edges. Each connected
-    // component contains a triangle or a self-loop, so it has at least as
-    // many edges as vertices. Stop before disconnected facets grow the map.
-    if !crate::weld::weld_into(&points, &mut mapping, points.len() / 2, |index| {
-        index as i64
+    let extents = std::array::from_fn(|i| high[i] - low[i]);
+    if !extents.iter().all(|v| v.is_finite()) {
+        // The portable owner classifies invalid dimensions before topology.
+        return Ok(None);
+    }
+
+    // A closed surface has 3F/2 distinct edges. Every component contains a
+    // cycle or self-loop, so it has at most as many vertices as edges.
+    // Dense IDs keep the edge table proportional to welded positions.
+    let mut first = Vec::with_capacity(points.len() / 6);
+    let inverse = permutation.as_deref_mut().unwrap_or(corners);
+    if !crate::weld::weld_into(&points, inverse, points.len() / 2, |index| {
+        let id = first.len() as i64;
+        first.push(index as u32);
+        id
     }) {
-        return Ok(Topology::NotWatertight);
+        return Ok(Some((extents, FacetVolume::NotWatertight)));
     }
-    drop(points);
-    for corner in faces.as_flattened_mut() {
-        *corner = mapping[*corner as usize];
+    if let Some(mapping) = permutation {
+        for corner in corners {
+            *corner = mapping[*corner as usize];
+        }
     }
-    drop(mapping);
-    components(faces, faces.len() * 3, roots)
+    let mut roots = vec![0; faces.len()];
+    let volume = match components(&faces, first.len(), &mut roots)? {
+        Topology::NotWatertight => FacetVolume::NotWatertight,
+        Topology::InconsistentWinding => FacetVolume::InconsistentWinding,
+        Topology::Closed => FacetVolume::Signed(crate::volume::from_roots(&faces, &roots, |id| {
+            points[first[id] as usize]
+        })),
+    };
+    Ok(Some((extents, volume)))
 }
 
 fn root(parent: &mut [i64], mut face: usize) -> usize {

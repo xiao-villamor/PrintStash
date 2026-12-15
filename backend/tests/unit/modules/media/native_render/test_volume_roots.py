@@ -1,8 +1,8 @@
 """Indexed 3MF resources retain their original winding and component origins."""
 
+import math
 import sys
 from types import ModuleType
-from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -13,7 +13,8 @@ from printstash_core.mesh.similarity.components import (
     MeshResource,
 )
 
-from app.modules.media import native_render
+from app.modules.media import mesh_measurements, native_render
+from app.modules.media.mesh_resources import PreparedScene
 from app.modules.media.scene_measurements import measure_scene
 from tests.factories.geometry import tetrahedron
 from tests.fixtures.native_extension import (
@@ -70,8 +71,7 @@ class TestNativeVolumeRoots:
         assert measure_scene(scene) == expected
         assert expected.geometry["volume_mm3"] == 2000.0
         assert (vertices.tobytes(), faces.tobytes()) == before
-        roots = module.indexed_volume_roots(faces, len(vertices))
-        assert np.frombuffer(roots, np.int64).tolist() == [0, 1, 1, 0, 1, 0, 0, 1]
+        assert module.indexed_volume(vertices, faces) == 2000.0
 
     def test_keeps_the_portable_verdict_for_unresolved_topology(self, monkeypatch):
         module = native_render.kernels()
@@ -81,77 +81,146 @@ class TestNativeVolumeRoots:
         faces = np.asarray(mesh.faces)
         reverse = faces.copy()
         reverse[1] = reverse[1, ::-1]
-        compute = Mock(wraps=module.indexed_volume_roots)
-        monkeypatch.setattr(module, "indexed_volume_roots", compute)
-
-        for corners in (reverse, faces[1:], np.vstack((faces, faces))):
+        for corners, cause in (
+            (reverse, "inconsistent_winding"),
+            (faces[1:], "not_watertight"),
+            (np.vstack((faces, faces)), "not_watertight"),
+        ):
             scene = _scene(vertices, corners)
             with monkeypatch.context() as portable:
                 portable.setattr(native_render, "kernels", lambda: None)
                 expected = measure_scene(scene)
+            with monkeypatch.context() as native:
+                native.setitem(sys.modules, "trimesh", None)
+                assert measure_scene(scene) == expected
+            assert module.indexed_volume(vertices, corners) == cause
+
+    def test_keeps_a_closed_indexed_mesh_native(self, monkeypatch):
+        mesh = tetrahedron()
+
+        def unexpected(*args):
+            pytest.fail("the indexed kernel already established connectivity")
+
+        for name in ("face_adjacency", "is_watertight", "is_winding_consistent"):
+            monkeypatch.setattr(trimesh.Trimesh, name, property(unexpected))
+        monkeypatch.setattr(mesh_measurements, "signed_batch_volume", unexpected)
+
+        actual = mesh_measurements.geometry_from_mesh(mesh)
+
+        assert actual.geometry["volume_mm3"] == 1000.0
+
+    def test_keeps_an_admitted_resource_on_the_scalar_path(self, monkeypatch):
+        mesh = tetrahedron()
+        scene = _scene(np.asarray(mesh.vertices), np.asarray(mesh.faces))
+        source = PreparedScene(ExpandedScene(scene.resources, scene.instances * 32))
+        module = native_render.kernels()
+        assert module is not None
+        original = module.indexed_volume
+
+        def unexpected(*args):
+            pytest.fail("a repeated placement must not recompute the source integral")
+
+        def once(*args):
+            monkeypatch.setattr(module, "indexed_volume", unexpected)
+            return original(*args)
+
+        monkeypatch.setattr(module, "indexed_volume", once)
+        monkeypatch.setattr(mesh_measurements, "signed_batch_volume", unexpected)
+        monkeypatch.setitem(sys.modules, "trimesh", None)
+
+        result = measure_scene(source)
+
+        assert result.triangle_count == 128
+        assert result.geometry["volume_mm3"] == 32000.0
+
+    @pytest.mark.parametrize(
+        ("source_scale", "placement_scale"),
+        [(1e-110, 1e120), (1e105, 1e-100), (1.0, -2.0), (0.0, 1.0)],
+    )
+    def test_matches_the_signed_integral_across_the_resource_boundary(
+        self, source_scale, placement_scale, monkeypatch
+    ):
+        mesh = tetrahedron()
+        vertices = np.asarray(mesh.vertices) * source_scale
+        local = _scene(vertices, np.asarray(mesh.faces))
+        transform = np.diag([placement_scale] * 3 + [1.0])
+        scene = ExpandedScene(local.resources, (Instance("part", transform),))
+        with np.errstate(over="ignore", invalid="ignore"):
+            with monkeypatch.context() as portable:
+                portable.setattr(native_render, "kernels", lambda: None)
+                expected = measure_scene(scene)
             assert measure_scene(scene) == expected
-            assert module.indexed_volume_roots(corners, len(vertices)) is None
-        assert compute.call_count == 6
 
     def test_checks_native_input_before_allocating_an_edge_table(self):
         module = native_render.kernels()
         assert module is not None
-        compute = module.indexed_volume_roots
+        compute = module.indexed_volume
         faces = np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int64)
-        for indices, vertices in (
-            (faces[:0], 4),
-            (faces.ravel(), 4),
-            (faces.T.copy(), 4),
-            (faces[::-1], 4),
-            (np.empty((2_000_001, 3), np.int64), 4),
-            (faces, 0),
-            (faces, 6_000_001),
-            (faces, 3),
-            (faces - 1, 4),
-            (faces + 2**32, 4),
+        points = np.zeros((4, 3))
+        for vertices, indices in (
+            (points, faces[:0]),
+            (points, faces.ravel()),
+            (points, faces.T.copy()),
+            (points, faces[::-1]),
+            (points, np.empty((2_000_001, 3), np.int64)),
+            (points[:0], faces),
+            (np.empty((6_000_001, 3)), faces),
+            (points[:3], faces),
+            (points[::-1], faces),
+            (points.ravel(), faces),
+            (points, faces - 1),
+            (points, faces + 2**32),
         ):
-            with pytest.raises(ValueError, match="invalid_indexed"):
-                compute(indices, vertices)
+            with pytest.raises(ValueError, match="invalid_(indexed|volume)"):
+                compute(vertices, indices)
         with pytest.raises(BufferError):
-            compute(faces.astype(np.float64), 4)
+            compute(points, faces.astype(np.float64))
 
-    @pytest.mark.parametrize("count", [1, 23, 4096])
-    def test_centered_terms_match_numpy_before_reduction(self, count):
+    @pytest.mark.parametrize(
+        "count", [2, 4, 6, 8, 22, 126, 128, 130, 258, 4094, 4096, 4098, 8210]
+    )
+    def test_reduces_signed_terms_in_host_order(self, count):
         module = native_render.kernels()
         assert module is not None
+        # Disjoint tetrahedra and an optional paired face exercise odd
+        # reduction tails on either side of every native batch boundary.
         rng = np.random.default_rng(814625)
-        points = rng.normal(size=(100, 3)) * [1e-14, 1e6, 1e2]
-        faces = rng.integers(0, len(points), size=(count, 3), dtype=np.int64)
-        origins = rng.integers(0, len(points), size=count, dtype=np.int64)
+        shells, extra = divmod(count, 4)
+        points = rng.normal(size=(4 * shells + (3 if extra else 0), 3)) * [
+            1e-14,
+            1e6,
+            1e2,
+        ]
+        offsets = 4 * np.arange(shells, dtype=np.int64)
+        faces = (np.asarray(tetrahedron().faces) + offsets[:, None, None]).reshape(
+            -1, 3
+        )
+        origins = offsets.repeat(4)
+        if extra:
+            faces = np.vstack(
+                [faces, 4 * shells + np.array([[0, 1, 2], [2, 1, 0]], dtype=np.int64)]
+            )
+            origins = np.append(origins, [4 * shells] * 2)
+        # Interleaving different terms makes a linear reduction observable.
+        order = np.arange(count).reshape(-1, 2).T.ravel()
+        faces, origins = faces[order], origins[order]
         points.flags.writeable = False
         faces.flags.writeable = False
-        origins.flags.writeable = False
         a, b, c = np.moveaxis(points[faces] - points[origins, None, :], 1, 0)
-        expected = np.cross(b - a, c - b)[:, 0] * (a[:, 0] + b[:, 0] + c[:, 0])
+        terms = np.cross(b - a, c - b)[:, 0] * (a[:, 0] + b[:, 0] + c[:, 0])
+        expected = math.fsum(
+            float(np.sum(terms[i : i + 4096]) / 6.0) for i in range(0, count, 4096)
+        )
 
-        assert module.volume_terms(points, faces, origins) == expected.tobytes()
+        assert module.indexed_volume(points, faces).hex() == expected.hex()
 
-    def test_volume_terms_reject_invalid_buffers_before_each_gather(self):
+    @pytest.mark.parametrize("offset", [-1, 1, 2**32])
+    def test_rejects_invalid_buffers_before_each_gather(self, offset):
         module = native_render.kernels()
         assert module is not None
-        points = np.eye(3, dtype=np.float64)
-        faces = np.array([[0, 1, 2], [0, 2, 1]], dtype=np.int64)
-        origins = np.array([0, 1], dtype=np.int64)
-        for vertices, indices, first in (
-            (points[::-1], faces, origins),
-            (points.ravel(), faces, origins),
-            (points, faces[::-1], origins),
-            (points, faces, origins[::-1]),
-            (points, faces, origins[:1]),
-            (points, faces, origins + len(points) - 1),
-            (points, faces - 1, origins),
-            (points, faces + 1, origins),
-            (points, faces, origins - 1),
-            (points, faces + 2**32, origins),
-            (points, faces, origins + 2**32),
-            (points, np.zeros((4097, 3), np.int64), np.zeros(4097, np.int64)),
-        ):
-            with pytest.raises(ValueError, match="invalid_volume_batch"):
-                module.volume_terms(vertices, indices, first)
-        with pytest.raises(BufferError):
-            module.volume_terms(points.astype(np.float32), faces, origins)
+        mesh = tetrahedron()
+        faces = np.asarray(mesh.faces).copy()
+        faces[-1, -1] = offset if offset < 0 else len(mesh.vertices) - 1 + offset
+
+        with pytest.raises(ValueError, match="invalid_indexed"):
+            module.indexed_volume(np.asarray(mesh.vertices), faces)

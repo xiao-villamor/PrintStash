@@ -27,6 +27,7 @@ pub mod rotation;
 pub mod streaming_depth;
 pub mod studio;
 pub mod topology;
+mod volume;
 pub mod weld;
 
 #[cfg(feature = "prototypes")]

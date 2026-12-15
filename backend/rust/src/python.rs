@@ -885,65 +885,7 @@ fn indexed_faces(
     Ok(indices)
 }
 
-/// Gather one batch from the worker's private mesh while holding the GIL.
-/// Copy only the referenced rows. Copying all vertices for every batch would
-/// turn a linear scan into a full mesh copy per 4096 faces.
-#[pyfunction]
-fn volume_terms<'py>(
-    py: Python<'py>,
-    vertices: PyBuffer<f64>,
-    faces: PyBuffer<i64>,
-    origins: PyBuffer<i64>,
-) -> PyResult<Bound<'py, PyBytes>> {
-    let invalid = || PyValueError::new_err("invalid_volume_batch");
-    if !matches!(vertices.shape(), [1..=crate::MAX_ANALYSIS_VERTICES, 3])
-        || !matches!(faces.shape(), [1..=4096, 3])
-        || origins.shape() != [faces.shape()[0]]
-    {
-        return Err(invalid());
-    }
-    let count = vertices.shape()[0];
-    let batch = faces.shape()[0];
-    let points = vertices.as_slice_ptr().ok_or_else(invalid)?;
-    let indices = faces.as_slice_ptr().ok_or_else(invalid)?;
-    let roots = origins.as_slice_ptr().ok_or_else(invalid)?;
-    if points.len() != 3 * count || indices.len() != 3 * batch || roots.len() != batch {
-        return Err(invalid());
-    }
-    let point = |index: i64| -> PyResult<[f64; 3]> {
-        let i = usize::try_from(index).map_err(|_| invalid())?;
-        if i >= count {
-            return Err(invalid());
-        }
-        // SAFETY: PyBuffer pins aligned, typed storage. The C-contiguous
-        // buffer has three values per checked row. The worker has no other
-        // writers and this loop never detaches or calls back into Python.
-        Ok(unsafe { points.cast::<[f64; 3]>().add(i).read() })
-    };
-    let mut terms = Vec::with_capacity(batch);
-    for row in 0..batch {
-        // SAFETY: the same pinned layout and ownership apply to these
-        // buffers. Both lengths cover this row. Copy values without making
-        // Rust references to storage that may alias another input.
-        let (face, origin) = unsafe {
-            (
-                indices.cast::<[i64; 3]>().add(row).read(),
-                roots.cast::<i64>().add(row).read(),
-            )
-        };
-        let p = point(origin)?;
-        let relative = |index| -> PyResult<[f64; 3]> {
-            let v = point(index)?;
-            Ok(std::array::from_fn(|j| v[j] - p[j]))
-        };
-        let a = relative(face[0])?;
-        let b = relative(face[1])?;
-        let c = relative(face[2])?;
-        let cross = (b[1] - a[1]) * (c[2] - b[2]) - (b[2] - a[2]) * (c[1] - b[1]);
-        terms.push(cross * (a[0] + b[0] + c[0]));
-    }
-    Ok(PyBytes::new(py, bytes_of(&terms)))
-}
+mod volume;
 
 /// Measure indexed topology without retaining a Python buffer across detach.
 #[pyfunction]
@@ -956,63 +898,6 @@ fn indexed_edges(
     let edges = detached(py, move || topology::indexed::count(&indices, vertex_count))?
         .map_err(PyValueError::new_err)?;
     Ok((edges.distinct, edges.watertight, edges.winding_consistent))
-}
-
-/// Return a component origin per face only for already closed, oriented
-/// resources. Neither weld nor repair the original indexed surface.
-#[pyfunction]
-fn indexed_volume_roots<'py>(
-    py: Python<'py>,
-    faces: PyBuffer<i64>,
-    vertex_count: usize,
-) -> PyResult<Option<Bound<'py, PyBytes>>> {
-    let indices = indexed_faces(py, faces, vertex_count)?;
-    let result = detached(py, move || {
-        let mut roots = vec![0; indices.len()];
-        topology::components(&indices, vertex_count, &mut roots)
-            .map(|state| (state == topology::Topology::Closed).then_some(roots))
-    })?
-    .map_err(PyValueError::new_err)?;
-    Ok(result.map(|roots| PyBytes::new(py, bytes_of(&roots))))
-}
-
-/// The signed volume integral stays in NumPy. Return either an unavailable
-/// cause or the original vertex indices and first face per component it needs.
-#[pyfunction]
-fn facet_topology(
-    py: Python<'_>,
-    vertices: PyBuffer<f64>,
-    faces: PyBuffer<i64>,
-) -> PyResult<Py<PyAny>> {
-    use pyo3::IntoPyObjectExt;
-    use topology::Topology;
-
-    if !faces.is_c_contiguous() || !matches!(faces.shape(), [1..=2_000_000, 3]) {
-        return Err(PyValueError::new_err("invalid_facet_faces"));
-    }
-    let count = faces.shape()[0];
-    if !vertices.is_c_contiguous() || vertices.shape() != [count * 3, 3] {
-        return Err(PyValueError::new_err("invalid_facet_vertices"));
-    }
-    // Never access a Python-owned buffer while running without the GIL.
-    let mut points = vec![[0.0; 3]; count * 3];
-    let mut mapped = vec![[0; 3]; count];
-    vertices.copy_to_slice(py, points.as_flattened_mut())?;
-    faces.copy_to_slice(py, mapped.as_flattened_mut())?;
-    let mut roots = vec![0; count];
-    match detached(py, || {
-        topology::facet_topology(points, &mut mapped, &mut roots)
-    })?
-    .map_err(PyValueError::new_err)?
-    {
-        Topology::NotWatertight => "not_watertight".into_py_any(py),
-        Topology::InconsistentWinding => "inconsistent_winding".into_py_any(py),
-        Topology::Closed => (
-            PyBytes::new(py, bytes_of(&mapped)),
-            PyBytes::new(py, bytes_of(&roots)),
-        )
-            .into_py_any(py),
-    }
 }
 
 /// The bounded ASCII STL reader (`ascii::Reader`) over a descriptor it owns.
@@ -1107,10 +992,9 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(matte::matte_depth, module)?)?;
     module.add_function(wrap_pyfunction!(face_frame, module)?)?;
     module.add_function(wrap_pyfunction!(weld_ids, module)?)?;
-    module.add_function(wrap_pyfunction!(facet_topology, module)?)?;
+    module.add_function(wrap_pyfunction!(volume::facet_measurements, module)?)?;
     module.add_function(wrap_pyfunction!(indexed_edges, module)?)?;
-    module.add_function(wrap_pyfunction!(indexed_volume_roots, module)?)?;
-    module.add_function(wrap_pyfunction!(volume_terms, module)?)?;
+    module.add_function(wrap_pyfunction!(volume::indexed_volume, module)?)?;
     module.add_class::<cloud::CloudIndex>()?;
     module.add_class::<proximity::SurfaceIndex>()?;
     module.add_function(wrap_pyfunction!(cover_block_spans, module)?)?;

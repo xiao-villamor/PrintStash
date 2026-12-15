@@ -655,7 +655,7 @@ class _Generation:
                 # Release them before rendering, even without fingerprints.
                 self.scene_cleanup_pending = True
                 try:
-                    scene_measurements = measure_scene(self.source_scene.scene)
+                    scene_measurements = measure_scene(self.source_scene)
                 except GeometryError as exc:
                     # Source syntax may be valid while placed coordinates
                     # exceed the numeric range. Embedded output is independent.

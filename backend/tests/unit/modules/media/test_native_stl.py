@@ -17,7 +17,13 @@ import numpy as np
 import pytest
 from printstash_core.mesh.measurements import VolumeMeasured
 
-from app.modules.media import native_render, native_stl, stl_reader
+from app.modules.media import (
+    array_measurements,
+    mesh_measurements,
+    native_render,
+    native_stl,
+    stl_reader,
+)
 from app.modules.media.array_measurements import geometry_from_arrays
 from app.modules.media.stl_reader import STLReadLimits, iter_stl_blocks
 from app.modules.media.visual_loading import VisualMesh
@@ -285,7 +291,7 @@ class TestNativeTopology:
         source = _facets(triangles)
         vertices, faces = source.vertices.copy(), source.faces.copy()
         with monkeypatch.context() as patch:
-            patch.delattr(native_render.kernels(), "facet_topology")
+            patch.setattr(native_render, "kernels", lambda: None)
             expected = geometry_from_arrays(source)
 
         actual = geometry_from_arrays(source)
@@ -294,20 +300,82 @@ class TestNativeTopology:
         np.testing.assert_array_equal(source.vertices, vertices)
         np.testing.assert_array_equal(source.faces, faces)
 
-    def test_uses_first_source_vertex_in_each_weld(self):
+    def test_uses_first_source_vertex_in_each_weld(self, monkeypatch):
         source = _facets(tetrahedron().triangles)
-        # Reorder the faces so that vertex 0 occurs after the other two
-        # representatives of its key. A half-way value rounds to even.
+        # Reordering the faces must not change the first source representative
+        # of this ties-to-even weld, even if it is visited last.
         source.vertices[0, 0] = 5e-9
         faces = source.faces[::-1].copy()
+        with monkeypatch.context() as portable:
+            portable.setattr(native_render, "kernels", lambda: None)
+            expected = geometry_from_arrays(VisualMesh(source.vertices, faces))
 
-        result = native_stl.facet_topology(source.vertices, faces)
+        module = native_render.kernels()
+        assert module is not None
+        size, value = module.facet_measurements(source.vertices, faces)
 
-        assert isinstance(result, tuple)
-        mapped, _ = result
-        np.testing.assert_array_equal(
-            mapped, [[2, 1, 5], [0, 5, 1], [0, 2, 5], [0, 1, 2]]
-        )
+        assert tuple(size) == (10.0, 20.0, 30.0)
+        assert value < 1000.0
+        assert VolumeMeasured(value) == expected.volume
+
+    @pytest.mark.parametrize("count", [1023, 1024, 1025])
+    def test_preserves_the_reduction_across_facet_batches(self, count, monkeypatch):
+        offsets = np.zeros((count, 1, 1, 3))
+        offsets[..., 0] = np.arange(count)[:, None, None] * 100.0
+        shells = np.asarray(tetrahedron().triangles) + offsets
+        shells[::3] = shells[::3, :, ::-1].copy()
+        source = _facets(shells)
+        with monkeypatch.context() as portable:
+            portable.setattr(native_render, "kernels", lambda: None)
+            expected = geometry_from_arrays(source)
+
+        assert geometry_from_arrays(source) == expected
+        assert expected.volume == VolumeMeasured(1000 * (count - 2 * len(shells[::3])))
+
+    def test_keeps_the_complete_facet_pass_native(self, monkeypatch):
+        source = _facets(tetrahedron().triangles)
+        module = native_render.kernels()
+        assert module is not None
+        original = module.facet_measurements
+
+        def unexpected(*args, **kwargs):
+            pytest.fail(
+                "the complete facet measurement must not re-enter another kernel"
+            )
+
+        def once(*args):
+            monkeypatch.setattr(module, "facet_measurements", unexpected)
+            return original(*args)
+
+        monkeypatch.setattr(module, "facet_measurements", once)
+        monkeypatch.setattr(module, "indexed_volume", unexpected)
+        for name in ("coordinate_bounds", "_weld", "_edge_pairs", "_component_roots"):
+            monkeypatch.setattr(array_measurements, name, unexpected)
+        monkeypatch.setattr(mesh_measurements, "signed_batch_volume", unexpected)
+
+        result = geometry_from_arrays(source)
+
+        assert result.geometry == {
+            "bbox_x_mm": 10.0,
+            "bbox_y_mm": 20.0,
+            "bbox_z_mm": 30.0,
+            "triangle_count": 4,
+            "volume_mm3": 1000.0,
+        }
+        assert result.volume == VolumeMeasured(1000.0)
+
+    def test_defers_indexing_with_unused_slots(self):
+        mesh = tetrahedron()
+        vertices = np.vstack([mesh.vertices, np.full((8, 3), 1e9)])
+        faces = np.asarray(mesh.faces)
+        module = native_render.kernels()
+        assert module is not None
+
+        assert module.facet_measurements(vertices, faces) is None
+        result = geometry_from_arrays(VisualMesh(vertices, faces))
+
+        assert result.geometry["bbox_x_mm"] == 10.0
+        assert result.volume == VolumeMeasured(1000.0)
 
     @pytest.mark.parametrize("degenerate", [False, True])
     def test_accepts_the_vertex_bound_for_paired_edges(self, degenerate):
@@ -315,19 +383,22 @@ class TestNativeTopology:
         triangles = [[a, a, b], [a, a, c]] if degenerate else [[a, b, c], [c, b, a]]
         source = _facets(triangles)
 
-        result = native_stl.facet_topology(source.vertices, source.faces)
+        module = native_render.kernels()
+        assert module is not None
+        size, value = module.facet_measurements(source.vertices, source.faces)
 
-        assert isinstance(result, tuple)
-        np.testing.assert_array_equal(result[1], [0, 0])
+        assert tuple(size) == (1.0, 1.0, 1.0)
+        assert value == 0.0
 
     def test_uses_the_first_face_of_each_shell(self):
-        triangles = tetrahedron().triangles
-        source = _facets(np.stack([triangles, triangles + 100], axis=1))
+        triangles = np.asarray(tetrahedron().triangles)
+        source = _facets(np.stack([triangles, triangles + [1e10, -1e10, 4e9]], axis=1))
+        module = native_render.kernels()
+        assert module is not None
 
-        result = native_stl.facet_topology(source.vertices, source.faces)
+        _, value = module.facet_measurements(source.vertices, source.faces)
 
-        assert isinstance(result, tuple)
-        np.testing.assert_array_equal(result[1], [0, 1, 0, 1, 0, 1, 0, 1])
+        assert value == 2000.0
 
     @pytest.mark.parametrize("layout", ["indexed", "unused", "strided"])
     def test_skips_native_welding_for_other_layouts(self, layout, monkeypatch):
@@ -345,7 +416,7 @@ class TestNativeTopology:
         def unexpected(*args):
             pytest.fail("unexpected native facet call")
 
-        monkeypatch.setattr(native_render.kernels(), "facet_topology", unexpected)
+        monkeypatch.setattr(native_render.kernels(), "facet_measurements", unexpected)
 
         assert geometry_from_arrays(source).volume == VolumeMeasured(1000)
 
@@ -353,7 +424,7 @@ class TestNativeTopology:
         def fail(*args):
             raise RuntimeError("facet failure")
 
-        monkeypatch.setattr(native_render.kernels(), "facet_topology", fail)
+        monkeypatch.setattr(native_render.kernels(), "facet_measurements", fail)
 
         with pytest.raises(RuntimeError, match="facet failure"):
             geometry_from_arrays(_facets(tetrahedron().triangles))
@@ -367,7 +438,6 @@ class TestNativeTopology:
             "vertices",
             "strided",
             "nan",
-            "duplicate",
             "negative",
             "past-end",
         ],
@@ -387,8 +457,6 @@ class TestNativeTopology:
             faces = faces[::-1]
         elif defect == "nan":
             vertices[0, 0] = np.nan
-        elif defect == "duplicate":
-            faces[0, 0] = faces[0, 1]
         elif defect == "negative":
             faces[-1, -1] = -1
         else:
@@ -397,7 +465,7 @@ class TestNativeTopology:
         assert module is not None
 
         with pytest.raises(ValueError, match="invalid_facet"):
-            module.facet_topology(vertices, faces)
+            module.facet_measurements(vertices, faces)
 
 
 class TestPortableFacetPath:
@@ -409,7 +477,7 @@ class TestPortableFacetPath:
     ):
         request.getfixturevalue(extension)
         if extension == "with_native_extension":
-            monkeypatch.delattr(native_render.kernels(), "facet_topology")
+            monkeypatch.delattr(native_render.kernels(), "facet_measurements")
 
         assert geometry_from_arrays(
             _facets(tetrahedron().triangles)
