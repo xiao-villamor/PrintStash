@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { Figure } from "@/components/statistics/figure";
+import { MeasureBar } from "@/components/statistics/measure-bar";
 import { StatsPanel } from "@/components/statistics/stats-panel";
 import { Chip } from "@/components/ui/chip";
 import { currentLocale } from "@/lib/locale";
@@ -14,7 +15,7 @@ import type {
   LotAttemptEvidence,
 } from "@/lib/api/cost-lots";
 import { formatMinorMoney, formatMoney, sumAmounts } from "@/lib/currency";
-import { date, missingText, quantity, stateText, type PrintNames } from "./format";
+import { date, missingText, quantity, stateText, stateTone, type PrintNames } from "./format";
 import { CircleAlert } from "lucide-react";
 import { Link } from "@/lib/link";
 import { formatNumber } from "@/lib/format";
@@ -22,19 +23,6 @@ import { setupSteps, type SetupStep } from "../cost-reports/setup-steps";
 import { reportText } from "../cost-reports/text";
 import { Facts, MissingList, Money } from "./presentation";
 import { lotText } from "./text";
-
-const STATE_TONE = { completed: "success", failed: "destructive", cancelled: "warning" } as const;
-
-function stateTone(state: string) {
-  switch (state) {
-    case "completed":
-    case "failed":
-    case "cancelled":
-      return STATE_TONE[state];
-    default:
-      return "neutral";
-  }
-}
 
 const cell = "w-0 whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums";
 const head = "w-0 whitespace-nowrap px-3 pt-3 pb-1.5 text-right font-medium";
@@ -66,9 +54,10 @@ function PrintsTable({
       evidence.get(b.attempt_id)?.finished_at ?? "",
     ),
   );
+  const sameCurrency = attempts.every((charge) => charge.currency === currency);
   const combined = attempts.some((charge) => charge.breakdown.combined_machine);
   const column = (pick: (charge: LotAttemptCharge) => string | null | undefined) =>
-    sumAmounts(attempts.map(pick));
+    sameCurrency ? sumAmounts(attempts.map(pick)) : null;
   // A money column that is zero on every print says nothing; it is left out
   // rather than shown as a stack of 0.00.
   const shows = (pick: (charge: LotAttemptCharge) => string | null | undefined) =>
@@ -84,18 +73,26 @@ function PrintsTable({
   const failed = attempts.filter(
     (charge) => evidence.get(charge.attempt_id)?.state === "failed",
   ).length;
+  // Show a shared model once, keeping the file and plate on each print.
+  const models = new Set(attempts.map((charge) => names.get(charge.attempt_id)?.model));
+  const commonModel = models.size === 1 ? models.values().next().value : undefined;
   const status = [
+    commonModel,
     lotText("printsLine", { count: attempts.length }),
     failed > 0 && lotText("failedCount", { count: failed }),
+    sameCurrency && currency,
   ]
     .filter(Boolean)
     .join(" · ");
   return (
-    <StatsPanel title={lotText("attempts")} status={status}>
+    <StatsPanel
+      title={lotText("attempts")}
+      status={<span className="text-sm wrap-anywhere">{status}</span>}
+    >
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="text-xs text-muted-foreground">
+            <tr className="text-sm text-muted-foreground">
               <th scope="col" className={cn(head, "w-auto pl-4 text-left")}>
                 {lotText("colPrint")}
               </th>
@@ -145,14 +142,23 @@ function PrintsTable({
                       scope="row"
                       className="max-w-0 min-w-56 py-2 pr-3 pl-4 text-left font-normal"
                     >
-                      <div className="truncate font-medium" title={print?.file}>
+                      <div className="font-medium wrap-anywhere">
                         {print?.file ?? lotText("printUnavailable")}
+                        {facts?.plate_index != null && (
+                          <span className="font-normal text-muted-foreground">
+                            {" "}
+                            · {lotText("plate", { plate: facts.plate_index })}
+                          </span>
+                        )}
                       </div>
-                      <div className="truncate text-xs text-muted-foreground" title={print?.model}>
-                        {print?.model ?? lotText("modelUnavailable")}
-                        {facts?.plate_index != null &&
-                          ` · ${lotText("plate", { plate: facts.plate_index })}`}
-                      </div>
+                      {!commonModel && (
+                        <div
+                          className="truncate text-sm text-muted-foreground"
+                          title={print?.model}
+                        >
+                          {print?.model ?? lotText("modelUnavailable")}
+                        </div>
+                      )}
                     </th>
                     <td
                       className={cn(
@@ -170,12 +176,20 @@ function PrintsTable({
                     </td>
                     {material && (
                       <td className={cn(cell, wide)}>
-                        <Money value={breakdown.material} currency={charge.currency} />
+                        <Money
+                          showUnit={!sameCurrency}
+                          value={breakdown.material}
+                          currency={charge.currency}
+                        />
                       </td>
                     )}
                     {machine && (
                       <td className={cn(cell, wide)}>
-                        <Money value={breakdown.machine} currency={charge.currency} />
+                        <Money
+                          showUnit={!sameCurrency}
+                          value={breakdown.machine}
+                          currency={charge.currency}
+                        />
                       </td>
                     )}
                     {electricity && (
@@ -189,7 +203,11 @@ function PrintsTable({
                         {breakdown.combined_machine ? (
                           lotText("inMachine")
                         ) : (
-                          <Money value={breakdown.electricity} currency={charge.currency} />
+                          <Money
+                            showUnit={!sameCurrency}
+                            value={breakdown.electricity}
+                            currency={charge.currency}
+                          />
                         )}
                       </td>
                     )}
@@ -202,13 +220,21 @@ function PrintsTable({
                           )
                           .join("\n")}
                       >
-                        <Money value={breakdown.expenses} currency={charge.currency} />
+                        <Money
+                          showUnit={!sameCurrency}
+                          value={breakdown.expenses}
+                          currency={charge.currency}
+                        />
                       </td>
                     )}
                     <td className={cn(cell, "pr-4 font-semibold")}>
-                      <Money value={chargeAmount(charge)} currency={charge.currency} />
+                      <Money
+                        showUnit={!sameCurrency}
+                        value={chargeAmount(charge)}
+                        currency={charge.currency}
+                      />
                       {charge.estimated && (
-                        <div className="font-sans text-xs font-normal text-warning">
+                        <div className="font-sans text-sm font-normal text-muted-foreground">
                           {lotText("estimate")}
                         </div>
                       )}
@@ -226,13 +252,14 @@ function PrintsTable({
             })}
           </tbody>
           <tfoot>
-            <tr className="border-t-2 font-semibold">
+            <tr className="border-t bg-muted/30 font-semibold">
               <th scope="row" colSpan={4} className="py-2 pl-4 text-left">
                 {lotText("colTotal")}
               </th>
               {material && (
                 <td className={cn(cell, wide)}>
                   <Money
+                    showUnit={!sameCurrency}
                     value={column((charge) => charge.breakdown.material)}
                     currency={currency}
                   />
@@ -240,7 +267,11 @@ function PrintsTable({
               )}
               {machine && (
                 <td className={cn(cell, wide)}>
-                  <Money value={column((charge) => charge.breakdown.machine)} currency={currency} />
+                  <Money
+                    showUnit={!sameCurrency}
+                    value={column((charge) => charge.breakdown.machine)}
+                    currency={currency}
+                  />
                 </td>
               )}
               {electricity && (
@@ -249,6 +280,7 @@ function PrintsTable({
                     lotText("inMachine")
                   ) : (
                     <Money
+                      showUnit={!sameCurrency}
                       value={column((charge) => charge.breakdown.electricity)}
                       currency={currency}
                     />
@@ -258,13 +290,14 @@ function PrintsTable({
               {extras && (
                 <td className={cn(cell, wide)}>
                   <Money
+                    showUnit={!sameCurrency}
                     value={column((charge) => charge.breakdown.expenses ?? "0")}
                     currency={currency}
                   />
                 </td>
               )}
               <td className={cn(cell, "pr-4")}>
-                <Money value={column(chargeAmount)} currency={currency} />
+                <Money showUnit={!sameCurrency} value={column(chargeAmount)} currency={currency} />
               </td>
             </tr>
           </tfoot>
@@ -284,22 +317,24 @@ function Breakdown({ review }: { review: CostLotPreview | CostLotReceipt }) {
     <tr key={key} className="border-t">
       <th scope="row" className="py-2 pl-4 text-left font-normal">
         <div className="wrap-anywhere">{label}</div>
-        {note && <div className="text-xs text-muted-foreground">{note}</div>}
+        {note && <div className="text-sm text-muted-foreground">{note}</div>}
       </th>
       <td className={cn(cell, "pr-4 align-top")}>
-        <Money value={amount} currency={currency} />
+        <Money showUnit={false} value={amount} currency={currency} />
       </td>
     </tr>
   );
   return (
-    <StatsPanel title={lotText("breakdown")} status={currency}>
+    <StatsPanel title={lotText("breakdown")} status={<span className="text-sm">{currency}</span>}>
       <table className="w-full text-sm">
         <tbody>
           {line(
             "prints",
             lotText("printsLine", { count: review.attempts.length }),
             null,
-            sumAmounts(review.attempts.map(chargeAmount)),
+            review.attempts.every((charge) => charge.currency === currency)
+              ? sumAmounts(review.attempts.map(chargeAmount))
+              : null,
           )}
           {review.lot_lines.map((expense, index) =>
             line(`lot-${index}`, expense.line.label, lotText("lotExpenseNote"), expense.amount),
@@ -309,21 +344,28 @@ function Breakdown({ review }: { review: CostLotPreview | CostLotReceipt }) {
           )}
         </tbody>
         <tfoot>
-          <tr className="border-t-2 font-semibold">
+          <tr className="border-t bg-muted/30 font-semibold">
             <th scope="row" className="py-2 pl-4 text-left">
               {lotText(review.total === null ? "subtotal" : "total")}
             </th>
             <td className={cn(cell, "pr-4")}>
-              <Money value={review.total ?? review.known_subtotal} currency={currency} />
+              <Money
+                showUnit={false}
+                value={review.total ?? review.known_subtotal}
+                currency={currency}
+              />
             </td>
           </tr>
           {review.cost_per_unit !== null && (
             <tr>
-              <th scope="row" className="pb-3 pl-4 text-left font-normal text-muted-foreground">
+              <th
+                scope="row"
+                className="pt-2 pb-3 pl-4 text-left font-normal text-muted-foreground"
+              >
                 {lotText("perPiece")}
               </th>
               <td className={cn(cell, "pr-4 pb-3")}>
-                <Money value={review.cost_per_unit} currency={currency} />
+                <Money showUnit={false} value={review.cost_per_unit} currency={currency} />
               </td>
             </tr>
           )}
@@ -468,7 +510,12 @@ function Headline({
 }) {
   return (
     <div className="min-w-0 p-4 wrap-anywhere">
-      <Figure label={label} shown={shown} note={note} />
+      <Figure
+        size="md"
+        label={label}
+        shown={shown}
+        note={note && <span className="text-sm">{note}</span>}
+      />
     </div>
   );
 }
@@ -559,12 +606,25 @@ export function LotReview({
   }
   // A loss lot has nothing to ship, so it does not count what is free to.
   if (available !== undefined && !review.loss) {
-    figures.push(
+    figures.splice(
+      1,
+      0,
       <Headline
         key="ready"
         label={lotText("colReady")}
         shown={available === null ? null : reportText("piecesCount", { count: available })}
-        note={available === null ? reportText("lotAvailabilityMissing") : lotText("readyNote")}
+        note={
+          available === null ? (
+            reportText("lotAvailabilityMissing")
+          ) : (
+            <span className="grid gap-2">
+              {lotText("readyNote")}
+              {review.accepted_units !== null && review.accepted_units > 0 && (
+                <MeasureBar className="w-32" fraction={available / review.accepted_units} />
+              )}
+            </span>
+          )
+        }
       />,
     );
   }
@@ -573,7 +633,7 @@ export function LotReview({
       <div className="grid divide-y divide-border rounded-lg border bg-card xl:auto-cols-fr xl:grid-flow-col xl:divide-x xl:divide-y-0">
         {figures}
         {children && (
-          <div className="grid content-start gap-4 p-4 xl:col-span-2">
+          <div className="grid content-start gap-3 bg-muted/30 p-4 xl:col-span-2">
             {children}
             {blockerCount > 0 && (
               <div className="grid gap-2">
@@ -661,23 +721,25 @@ export function OutputForm({
       }}
     >
       <fieldset className="flex min-w-0 flex-wrap items-end gap-3" disabled={disabled || blocked}>
-        <legend className="mb-1 grid gap-0.5">
-          <span className="text-sm font-medium">{lotText("outputTitle")}</span>
+        <legend className="mb-2 grid gap-1">
+          <span className="text-sm font-semibold">{lotText("outputTitle")}</span>
           {!review.output_confirmed && (
             <span className="text-sm text-muted-foreground">{lotText("outputHint")}</span>
           )}
         </legend>
-        <label className="grid w-24 gap-1 text-sm">
+        <label className="grid min-w-24 gap-1 text-sm">
           {lotText("produced")}
           <Input
+            className="w-28 font-mono tabular-nums"
             inputMode="numeric"
             value={values.produced}
             onChange={(event) => onChange({ ...values, produced: event.target.value })}
           />
         </label>
-        <label className="grid w-24 gap-1 text-sm">
+        <label className="grid min-w-24 gap-1 text-sm">
           {lotText("accepted")}
           <Input
+            className="w-28 font-mono tabular-nums"
             inputMode="numeric"
             value={values.accepted}
             onChange={(event) => onChange({ ...values, accepted: event.target.value })}
@@ -702,7 +764,7 @@ export function OutputForm({
           {lotText("confirmOutput")}
         </Button>
       </fieldset>
-      <p role="status" className="text-sm text-muted-foreground">
+      <p role="status" className="text-sm text-muted-foreground empty:hidden">
         {!unchanged &&
           quantityValid &&
           !overMaximum &&

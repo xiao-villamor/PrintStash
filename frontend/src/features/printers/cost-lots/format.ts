@@ -107,3 +107,16 @@ export function reason(code: string, fallback: LotMessage = "writeFailed") {
 export function missingText(code: string) {
   return materialReviewNotice([code])?.message ?? reason(code, "missing");
 }
+
+const STATE_TONE = { completed: "success", failed: "destructive", cancelled: "warning" } as const;
+
+export function stateTone(state: string) {
+  switch (state) {
+    case "completed":
+    case "failed":
+    case "cancelled":
+      return STATE_TONE[state];
+    default:
+      return "neutral";
+  }
+}

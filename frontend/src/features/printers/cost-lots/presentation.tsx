@@ -16,13 +16,15 @@ import { lotText, type LotMessage } from "./text";
 export function Money({
   value,
   currency,
+  showUnit = true,
 }: {
   value: string | null | undefined;
   currency: string | null;
+  showUnit?: boolean;
 }) {
   if (value == null)
     return (
-      <span className="font-sans text-xs font-normal text-muted-foreground">
+      <span className="font-sans text-sm font-normal text-muted-foreground">
         {lotText("notPriced")}
       </span>
     );
@@ -30,8 +32,10 @@ export function Money({
   return (
     <span title={exactMoneyTitle(value, currency)}>
       {number}
-      {space}
-      {unit && <span className="text-xs font-normal text-muted-foreground">{unit}</span>}
+      {showUnit && space}
+      {showUnit && unit && (
+        <span className="text-xs font-normal text-muted-foreground">{unit}</span>
+      )}
     </span>
   );
 }

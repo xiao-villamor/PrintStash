@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Layers, Plus } from "lucide-react";
+import { Archive, ChevronRight, Layers, Plus } from "lucide-react";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -13,100 +13,83 @@ import { getSessionVersion } from "@/lib/session-transport";
 import type { CostLotSummary } from "@/lib/api/cost-lots";
 import { cn } from "@/lib/utils";
 import { MeasureBar } from "@/components/statistics/measure-bar";
-import { reportText } from "../cost-reports/text";
-import { date } from "./format";
+import { date, quantity } from "./format";
 import { Loading, ReadFailure, Money } from "./presentation";
 import { clearLotReads, useCostLots, type LotAccess } from "./queries";
 import { lotText } from "./text";
 import { LotWorkspace } from "./workspace";
 
-const head = " whitespace-nowrap px-3 py-2 text-right font-medium";
-const figure = " whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums";
+const head = "whitespace-nowrap px-3 py-2 text-right font-medium";
+const figure = "whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums";
 
-/** Why a lot has no cost per piece yet, in the words of what to do about it. */
-function pendingCost(lot: CostLotSummary) {
-  if (lot.state === "draft") return lotText("draftRow");
-  if (lot.state === "archived") return lotText("archivedRow");
-  return lotText("noAccepted");
-}
-
-/** A closed lot without a cost per piece accepted nothing: the whole lot is a loss. */
-function isLoss(lot: CostLotSummary) {
-  return lot.state === "closed" && lot.cost_per_unit === null;
-}
-
-/**
- * One lot as a row: the pieces it accepted, what each cost and how many are
- * still free to ship. A lot without those figures says why instead.
- */
 function LotRow({ lot, onSelect }: { lot: CostLotSummary; onSelect: () => void }) {
-  const priced = lot.state === "closed" && lot.cost_per_unit !== null;
+  const loss = lot.state === "closed" && lot.cost_per_unit === null;
+  const tone = loss ? "destructive" : lot.state === "closed" ? "success" : "neutral";
   return (
     <tr
       className={cn(
-        "cursor-pointer border-t hover:bg-muted/50",
+        "group cursor-pointer border-t hover:bg-muted/50 focus-within:bg-muted/50",
         lot.state === "archived" && "text-muted-foreground",
       )}
       onClick={onSelect}
     >
-      <th scope="row" className="max-w-0 min-w-48 py-1.5 pr-3 pl-2 text-left font-normal">
-        <div className="flex min-w-0 items-center gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-auto min-w-0 justify-start px-2 py-1 font-medium"
-            onClick={(event) => {
-              event.stopPropagation();
-              onSelect();
-            }}
-          >
-            <span className="truncate">{lot.reference}</span>
-          </Button>
-          {/* Closed is the usual state, so only a draft, an archive or a loss is marked. */}
-          {isLoss(lot) ? (
-            <Chip tone="destructive">{lotText("lossTag")}</Chip>
-          ) : (
-            lot.state !== "closed" && <Chip tone="neutral">{lotText(lot.state)}</Chip>
+      <th scope="row" className="max-w-0 min-w-48 py-2 pr-3 pl-2 text-left font-normal">
+        <Button
+          variant="ghost"
+          size="sm"
+          title={lot.reference}
+          className="max-w-full justify-start px-2 font-medium"
+          onClick={(event) => {
+            event.stopPropagation();
+            onSelect();
+          }}
+        >
+          <span className="truncate">{lot.reference}</span>
+        </Button>
+      </th>
+      <td colSpan={lot.state !== "closed" ? 4 : loss ? 3 : 1} className="px-3 py-2">
+        <div className="flex items-center gap-3">
+          <Chip tone={tone}>{lotText(loss ? "lossTag" : lot.state)}</Chip>
+          {(loss || lot.state !== "closed") && (
+            <span className="text-muted-foreground">
+              {lotText(loss ? "noAccepted" : lot.state === "draft" ? "draftRow" : "archivedRow")}
+            </span>
           )}
         </div>
-      </th>
-      {priced ? (
+      </td>
+      {lot.state === "closed" && (
         <>
-          <td className={figure}>{reportText("piecesCount", { count: lot.accepted_units })}</td>
-          <td className={cn(figure, "font-semibold")}>
-            <Money value={lot.cost_per_unit} currency={lot.currency} />
-          </td>
-          <td className={figure}>
-            {lot.available_units === null ? (
-              lotText("unavailable")
-            ) : (
-              <span className="flex items-center justify-end gap-3">
-                <MeasureBar className="w-24" fraction={lot.available_units / lot.accepted_units} />
-                <span className="min-w-20">
-                  {reportText("piecesCount", { count: lot.available_units })}
+          {!loss && (
+            <>
+              <td className={cn(figure, "font-semibold")}>
+                <Money value={lot.cost_per_unit} currency={lot.currency} />
+              </td>
+              <td className={figure}>
+                <span className="flex items-center justify-end gap-3">
+                  {lot.available_units !== null && lot.accepted_units > 0 && (
+                    <MeasureBar
+                      className="w-32"
+                      fraction={lot.available_units / lot.accepted_units}
+                    />
+                  )}
+                  <span className="min-w-16">
+                    <span className="font-semibold">{quantity(lot.available_units)}</span>
+                    <span className="text-muted-foreground"> / {quantity(lot.accepted_units)}</span>
+                  </span>
                 </span>
-              </span>
-            )}
-          </td>
-        </>
-      ) : (
-        <>
-          {isLoss(lot) && (
-            <td className={figure}>{reportText("piecesCount", { count: lot.accepted_units })}</td>
+              </td>
+            </>
           )}
-          <td
-            colSpan={isLoss(lot) ? 2 : 3}
-            className="px-3 py-2.5 text-left text-sm text-muted-foreground"
-          >
-            {pendingCost(lot)}
+          <td className={figure}>
+            <Money value={lot.total} currency={lot.currency} />
           </td>
         </>
       )}
-      <td className={figure}>
-        {lot.total !== null && <Money value={lot.total} currency={lot.currency} />}
-      </td>
-      <td className="w-0 px-3 py-2.5 pr-4 text-right whitespace-nowrap text-muted-foreground">
+      <td className="w-0 px-3 py-2 text-right whitespace-nowrap text-muted-foreground">
         {date(lot.closed_at ?? lot.created_at)}
+      </td>
+      <td className="w-0 px-4 text-muted-foreground group-hover:text-foreground">
+        <ChevronRight className="size-4" aria-hidden />
       </td>
     </tr>
   );
@@ -124,23 +107,29 @@ function LotsList({
   const empty = query.isSuccess && items.length === 0;
   // Archived lots hold no cost; they stay one click away instead of in the way.
   const [showArchived, setShowArchived] = useState(false);
-  const archived = items.filter((lot) => lot.state === "archived").length;
-  const shown = showArchived ? items : items.filter((lot) => lot.state !== "archived");
+  const archived = items.filter((lot) => lot.state === "archived");
+  // Group only the loaded rows, retaining cursor order within each state.
+  const shown = [
+    ...items.filter((lot) => lot.state === "draft"),
+    ...items.filter((lot) => lot.state === "closed"),
+    ...(showArchived ? archived : []),
+  ];
   return (
     <div className="grid gap-3">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">{lotText("title")}</h2>
         <div className="flex flex-wrap items-center gap-2">
-          {archived > 0 && (
+          {archived.length > 0 && (
             <Button
               size="sm"
               variant="ghost"
               aria-pressed={showArchived}
               onClick={() => setShowArchived((value) => !value)}
             >
+              <Archive className="size-4" aria-hidden />
               {showArchived
                 ? lotText("hideArchived")
-                : lotText("showArchived", { count: archived })}
+                : lotText("showArchived", { count: archived.length })}
             </Button>
           )}
           {!empty && (
@@ -179,26 +168,27 @@ function LotsList({
       {shown.length > 0 && (
         <div className="overflow-x-auto rounded-lg border">
           <table className="w-full text-sm">
-            <thead className="bg-muted/30 text-xs text-muted-foreground">
+            <thead className="bg-muted/30 text-sm text-muted-foreground">
               <tr>
-                <th scope="col" className={cn(head, "w-1/3 pl-4 text-left")}>
+                <th scope="col" className={cn(head, "w-1/4 pl-4 text-left")}>
                   {lotText("colLot")}
                 </th>
-                <th scope="col" className={head}>
-                  {lotText("colAccepted")}
+                <th scope="col" className={cn(head, "text-left")}>
+                  {lotText("colStatus")}
                 </th>
                 <th scope="col" className={head}>
                   {lotText("colPerPiece")}
                 </th>
                 <th scope="col" className={head}>
-                  {lotText("colReady")}
+                  {lotText("stock")}
                 </th>
                 <th scope="col" className={head}>
                   {lotText("colTotal")}
                 </th>
-                <th scope="col" className={cn(head, "pr-4")}>
+                <th scope="col" className={head}>
                   {lotText("colDate")}
                 </th>
+                <th scope="col" aria-hidden />
               </tr>
             </thead>
             <tbody>
