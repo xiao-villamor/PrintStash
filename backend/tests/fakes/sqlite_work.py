@@ -23,3 +23,26 @@ def sqlite_work(session):
         yield work
     finally:
         connection.set_progress_handler(None, 0)
+
+
+@contextmanager
+def query_plans(session):
+    """Collect the plan of every read the block runs, explained once it exits.
+
+    Explaining afterwards keeps diagnostics out of a nested ``sqlite_work``
+    count. The trace callback sees the SQL exactly as SQLite ran it.
+    """
+    connection = session.connection().connection.driver_connection
+    statements: list[str] = []
+    plans: list[str] = []
+    connection.set_trace_callback(statements.append)
+    try:
+        yield plans
+    finally:
+        connection.set_trace_callback(None)
+    plans.extend(
+        row[3]
+        for statement in statements
+        if statement.lstrip().upper().startswith(("SELECT", "WITH"))
+        for row in connection.execute("EXPLAIN QUERY PLAN " + statement).fetchall()
+    )
