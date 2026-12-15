@@ -28,45 +28,48 @@ function cause(category: string, failed: number) {
 }
 
 function renderHistory(routes: RouteTable = {}) {
-  return renderApp(<PrinterPrintHistory period="30d" currency="EUR" />, {
-    routes: {
-      "GET /api/v1/printers": json([
-        aPrinter({ id: 4, name: "Ender" }),
-        aPrinter({ id: 5, name: "Voron" }),
-      ]),
-      [`GET ${HISTORY}`]: json({
-        totals: totals(10, 4),
-        end_at: "2026-01-31T00:00:00Z",
-        revisions: [
-          { ...totals(8, 0), revision: revision(1, "Cube") },
-          { ...totals(1, 3), revision: revision(2, "Clip") },
-          { ...totals(1, 1), revision: revision(3, "Hinge") },
-        ],
-        has_more: false,
-      }),
-      [`GET ${HISTORY}/jobs`]: json({
-        items: [
-          {
-            id: 9,
-            filename: "Clip.gcode",
-            state: "failed",
-            revision: revision(2, "Clip"),
-            failure_category: null,
-            occurred_at: "2026-01-30T10:00:00Z",
-            cost: null,
-          },
-        ],
-        has_more: false,
-      }),
-      [CAUSES]: (request: string) =>
-        json({
-          rows: new URL(request, window.location.origin).searchParams.has("printer_id")
-            ? [cause("clog", 3), cause("adhesion", 1)]
-            : [cause("clog", 3), cause("adhesion", 5)],
+  return renderApp(
+    <PrinterPrintHistory range={{ kind: "preset", preset: "30d" }} currency="EUR" />,
+    {
+      routes: {
+        "GET /api/v1/printers": json([
+          aPrinter({ id: 4, name: "Ender" }),
+          aPrinter({ id: 5, name: "Voron" }),
+        ]),
+        [`GET ${HISTORY}`]: json({
+          totals: totals(10, 4),
+          end_at: "2026-01-31T00:00:00Z",
+          revisions: [
+            { ...totals(8, 0), revision: revision(1, "Cube") },
+            { ...totals(1, 3), revision: revision(2, "Clip") },
+            { ...totals(1, 1), revision: revision(3, "Hinge") },
+          ],
+          has_more: false,
         }),
-      ...routes,
+        [`GET ${HISTORY}/jobs`]: json({
+          items: [
+            {
+              id: 9,
+              filename: "Clip.gcode",
+              state: "failed",
+              revision: revision(2, "Clip"),
+              failure_category: null,
+              occurred_at: "2026-01-30T10:00:00Z",
+              cost: null,
+            },
+          ],
+          has_more: false,
+        }),
+        [CAUSES]: (request: string) =>
+          json({
+            rows: new URL(request, window.location.origin).searchParams.has("printer_id")
+              ? [cause("clog", 3), cause("adhesion", 1)]
+              : [cause("clog", 3), cause("adhesion", 5)],
+          }),
+        ...routes,
+      },
     },
-  });
+  );
 }
 
 describe("PrinterPrintHistory", () => {

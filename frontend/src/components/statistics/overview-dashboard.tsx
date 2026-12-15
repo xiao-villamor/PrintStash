@@ -12,7 +12,7 @@ import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { StatsPeriod } from "@/lib/api";
+import type { StatsRange } from "@/lib/stats-range";
 import {
   getOverview,
   resetOverview,
@@ -34,19 +34,19 @@ const OVERVIEW = ["statistics-overview-layout"] as const;
  * Without the analytics projection it renders `fallback`.
  */
 export function OverviewDashboard({
-  period,
+  range,
   currency,
   fallback,
   onFallbackChange,
 }: {
-  period: StatsPeriod;
+  range: StatsRange;
   currency: string | null;
   fallback: ReactNode;
   /** Told whether the legacy overview is showing, for controls that only apply to it. */
   onFallbackChange?: (showing: boolean) => void;
 }) {
   const client = useQueryClient();
-  const windows = overviewWindows(period, new Date());
+  const windows = overviewWindows(range, new Date());
   const choices = useScopeChoices(windows);
   const [adding, setAdding] = useState(false);
   const [resetting, setResetting] = useState(false);

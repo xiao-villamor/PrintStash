@@ -73,41 +73,44 @@ function renderDashboards(
   at = "/statistics?tab=dashboards",
   auth?: ReturnType<typeof memberSession>,
 ) {
-  return renderApp(<StatisticsDashboards period="30d" currency="EUR" />, {
-    at,
-    ...(auth && { auth }),
-    routes: {
-      [`GET ${BASE}`]: json(list),
-      "GET /api/v1/printers": json([
-        aPrinter({ id: 4, name: "Ender" }),
-        aPrinter({ id: 5, name: "Voron" }),
-      ]),
-      "GET /api/v1/analytics/metrics/failures_by_printer": json({
-        rows: [
-          { ...cause("clog", 2), keys: { printer_id: 5, failure_category: "clog" } },
-          { ...cause("adhesion", 3), keys: { printer_id: 4, failure_category: "adhesion" } },
-          { ...cause("adhesion", 2), keys: { printer_id: 5, failure_category: "adhesion" } },
-        ],
-        labels: { printers: { "4": "Ender", "5": "Voron" }, models: {}, collections: {} },
-      }),
-      "GET /api/v1/analytics/metrics/print_outcomes/series": json({ rows: [] }),
-      "GET /api/v1/analytics/metrics/print_hours/series": (url: string) => {
-        // The figure reads this period and the one before; only this one starts within a month.
-        const from = new URL(url, window.location.origin).searchParams.get("from") ?? "";
-        const current = Date.parse(from) > Date.now() - 31 * 86_400_000;
-        return json({
+  return renderApp(
+    <StatisticsDashboards range={{ kind: "preset", preset: "30d" }} currency="EUR" />,
+    {
+      at,
+      ...(auth && { auth }),
+      routes: {
+        [`GET ${BASE}`]: json(list),
+        "GET /api/v1/printers": json([
+          aPrinter({ id: 4, name: "Ender" }),
+          aPrinter({ id: 5, name: "Voron" }),
+        ]),
+        "GET /api/v1/analytics/metrics/failures_by_printer": json({
           rows: [
-            {
-              keys: { bucket: "2026-03-01" },
-              n: 1,
-              values: { print_hours: { value: current ? 30 : 20, n: 4 } },
-            },
+            { ...cause("clog", 2), keys: { printer_id: 5, failure_category: "clog" } },
+            { ...cause("adhesion", 3), keys: { printer_id: 4, failure_category: "adhesion" } },
+            { ...cause("adhesion", 2), keys: { printer_id: 5, failure_category: "adhesion" } },
           ],
-        });
+          labels: { printers: { "4": "Ender", "5": "Voron" }, models: {}, collections: {} },
+        }),
+        "GET /api/v1/analytics/metrics/print_outcomes/series": json({ rows: [] }),
+        "GET /api/v1/analytics/metrics/print_hours/series": (url: string) => {
+          // The figure reads this period and the one before; only this one starts within a month.
+          const from = new URL(url, window.location.origin).searchParams.get("from") ?? "";
+          const current = Date.parse(from) > Date.now() - 31 * 86_400_000;
+          return json({
+            rows: [
+              {
+                keys: { bucket: "2026-03-01" },
+                n: 1,
+                values: { print_hours: { value: current ? 30 : 20, n: 4 } },
+              },
+            ],
+          });
+        },
+        ...routes,
       },
-      ...routes,
     },
-  });
+  );
 }
 
 function patches(requests: () => { method: string; url: string; body: string }[]) {

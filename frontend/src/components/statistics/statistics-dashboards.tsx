@@ -16,7 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TabBar } from "@/components/ui/tabs";
-import type { StatsPeriod } from "@/lib/api";
+import type { StatsRange } from "@/lib/stats-range";
 import {
   createDashboard,
   deleteDashboard,
@@ -154,10 +154,10 @@ function DashboardMenu({ onRename, onDelete }: { onRename: () => void; onDelete:
  * read for the period chosen above and changed in place.
  */
 export function StatisticsDashboards({
-  period,
+  range,
   currency,
 }: {
-  period: StatsPeriod;
+  range: StatsRange;
   currency: string | null;
 }) {
   const client = useQueryClient();
@@ -176,7 +176,7 @@ export function StatisticsDashboards({
     id: null,
     count: BATCH,
   });
-  const windows = overviewWindows(period, new Date());
+  const windows = overviewWindows(range, new Date());
   const choices = useScopeChoices(windows);
 
   const list = dashboards.data ?? [];

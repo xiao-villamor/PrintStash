@@ -11,7 +11,7 @@ import { reading } from "@/test-support/readings";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
 
 const NOW = new Date(2026, 11, 6, 12);
-const windows = overviewWindows("7d", NOW);
+const windows = overviewWindows({ kind: "preset", preset: "7d" }, NOW);
 const today = windows?.current.days.at(-1) ?? "";
 const before = windows?.previous.days.at(-1) ?? "";
 const SERIES = "GET /api/v1/analytics/metrics/";
@@ -112,7 +112,11 @@ const ROUTES: RouteTable = {
 
 function renderOverview(routes: RouteTable = ROUTES, period: "7d" | "all" = "7d") {
   return renderApp(
-    <OverviewDashboard period={period} currency="EUR" fallback={<p>Legacy overview</p>} />,
+    <OverviewDashboard
+      range={{ kind: "preset", preset: period }}
+      currency="EUR"
+      fallback={<p>Legacy overview</p>}
+    />,
     { routes },
   );
 }
@@ -265,7 +269,7 @@ describe("OverviewDashboard", () => {
     const onFallbackChange = vi.fn<(showing: boolean) => void>();
     renderApp(
       <OverviewDashboard
-        period="7d"
+        range={{ kind: "preset", preset: "7d" }}
         currency="EUR"
         fallback={<p>Legacy overview</p>}
         onFallbackChange={onFallbackChange}

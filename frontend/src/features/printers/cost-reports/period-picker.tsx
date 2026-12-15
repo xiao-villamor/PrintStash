@@ -1,31 +1,14 @@
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { CalendarDays, ChevronDown } from "lucide-react";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { RangeCalendar } from "@/components/ui/range-calendar";
+import { addDays, dayKey, parseDay, pickRangeDay } from "@/lib/calendar-days";
 import { useUiLocale } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { resolveFilters, type ReportDraft } from "./filters";
 import { reportText as t, type ReportMessage } from "./text";
-
-/** A day as the report stores it: the local calendar date, `YYYY-MM-DD`. */
-function dayKey(value: Date) {
-  const year = String(value.getFullYear()).padStart(4, "0");
-  const month = String(value.getMonth() + 1).padStart(2, "0");
-  const day = String(value.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function parseDay(value: string) {
-  const [year, month, day] = value.split("-").map(Number);
-  return new Date(year, month - 1, day);
-}
-
-function addDays(value: Date, days: number) {
-  const next = new Date(value);
-  next.setDate(next.getDate() + days);
-  return next;
-}
 
 /**
  * Ready-made periods, all within the report's 93-day limit, computed from
@@ -64,114 +47,6 @@ const PRESETS = [
   range: (today: Date) => readonly [Date, Date];
 }[];
 
-/** Sunday-first calendars for the locales that read them that way; Monday elsewhere. */
-function firstWeekday(locale: string) {
-  return /^(en|ja)\b/.test(locale) && locale !== "en-GB" ? 0 : 1;
-}
-
-/** One month as rows of weeks, padded with nulls before the first day. */
-function monthGrid(month: Date, firstDay: number) {
-  const first = new Date(month.getFullYear(), month.getMonth(), 1);
-  const length = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
-  const lead = (first.getDay() - firstDay + 7) % 7;
-  const cells: (Date | null)[] = Array.from({ length: lead }, () => null);
-  for (let day = 1; day <= length; day += 1)
-    cells.push(new Date(month.getFullYear(), month.getMonth(), day));
-  while (cells.length % 7) cells.push(null);
-  return Array.from({ length: cells.length / 7 }, (_, row) => cells.slice(row * 7, row * 7 + 7));
-}
-
-function Month({
-  month,
-  locale,
-  start,
-  through,
-  today,
-  onPick,
-}: {
-  month: Date;
-  locale: string;
-  start: string;
-  through: string | null;
-  today: string;
-  onPick: (day: string) => void;
-}) {
-  const firstDay = firstWeekday(locale);
-  const weekday = new Intl.DateTimeFormat(locale, { weekday: "narrow" });
-  const full = new Intl.DateTimeFormat(locale, { dateStyle: "full" });
-  // 2023-01-01 was a Sunday; step from it to name the columns.
-  const names = Array.from({ length: 7 }, (_, index) =>
-    weekday.format(new Date(2023, 0, 1 + ((index + firstDay) % 7))),
-  );
-  const title = new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(month);
-  return (
-    <table
-      className="border-separate border-spacing-x-0 border-spacing-y-0.5 text-sm"
-      aria-label={title}
-    >
-      <caption className="pb-2 text-sm font-medium">{title}</caption>
-      <thead>
-        <tr>
-          {names.map((name, index) => (
-            <th
-              // Narrow names repeat (T, T); the weekday number is the identity.
-              key={(index + firstDay) % 7}
-              scope="col"
-              className="size-8 text-xs font-normal text-muted-foreground"
-            >
-              {name}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {monthGrid(month, firstDay).map((week) => (
-          <tr key={week.find(Boolean)?.toISOString()}>
-            {week.map((date, index) => {
-              if (!date) return <td key={`pad-${index}`} className="size-8" />;
-              const key = dayKey(date);
-              const end = through ?? start;
-              const edge = key === start || key === through;
-              const selected = key >= start && key <= end;
-              const future = key > today;
-              return (
-                <td
-                  key={key}
-                  className={cn(
-                    "p-0",
-                    selected && "bg-accent text-accent-foreground",
-                    selected && (key === start || !week[index - 1]) && "rounded-s-md",
-                    selected && (key === end || !week[index + 1]) && "rounded-e-md",
-                  )}
-                >
-                  <button
-                    type="button"
-                    disabled={future}
-                    aria-pressed={selected}
-                    aria-label={full.format(date)}
-                    onClick={() => onPick(key)}
-                    className={cn(
-                      "relative grid h-8 w-full min-w-8 place-items-center font-mono text-xs tabular-nums transition-[color,background-color] duration-press focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:text-muted-foreground/40",
-                      edge
-                        ? "rounded-md bg-foreground font-semibold text-background"
-                        : selected
-                          ? "hover:underline"
-                          : "rounded-md hover:bg-muted",
-                      key === today && !edge && "font-semibold underline underline-offset-4",
-                    )}
-                  >
-                    {date.getDate()}
-                  </button>
-                </td>
-              );
-            })}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
 /**
  * The report period as one control: the applied range on a button, and a
  * panel with ready-made periods, a two-month range calendar and the
@@ -199,7 +74,6 @@ export function PeriodPicker({
   const [currency, setCurrency] = useState(applied.currency);
   const [error, setError] = useState<ReportMessage | null>(null);
   const [anchor, setAnchor] = useState(() => parseDay(applied.through));
-  const previous = new Date(anchor.getFullYear(), anchor.getMonth() - 1, 1);
   const format = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
   const label = t("appliedRange", {
     start: format.format(parseDay(applied.start)),
@@ -219,16 +93,11 @@ export function PeriodPicker({
     onOpenChange(next);
   }
 
-  // The first pick starts a new range; the second closes it, in either order.
   function pick(day: string) {
     setError(null);
-    if (through !== null) {
-      setStart(day);
-      setThrough(null);
-    } else if (day < start) {
-      setThrough(start);
-      setStart(day);
-    } else setThrough(day);
+    const next = pickRangeDay({ start, through }, day);
+    setStart(next.start);
+    setThrough(next.through);
   }
 
   function apply() {
@@ -297,49 +166,26 @@ export function PeriodPicker({
             </li>
           ))}
         </ul>
-        <div className="grid gap-3 p-3">
-          <div className="flex items-center justify-between">
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              type="button"
-              aria-label={t("previousMonth")}
-              onClick={() => setAnchor(previous)}
-            >
-              <ChevronLeft className="size-4" aria-hidden />
-            </Button>
-            <p className="text-sm text-muted-foreground" aria-live="polite">
-              {through === null
+        <div className="p-3">
+          <RangeCalendar
+            locale={locale}
+            anchor={anchor}
+            onAnchorChange={setAnchor}
+            start={start}
+            through={through}
+            today={today}
+            onPick={pick}
+            previousLabel={t("previousMonth")}
+            nextLabel={t("nextMonth")}
+            status={
+              through === null
                 ? t("pickLastDay")
                 : t("appliedRange", {
                     start: format.format(parseDay(start)),
                     end: format.format(parseDay(through)),
-                  })}
-            </p>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              type="button"
-              aria-label={t("nextMonth")}
-              disabled={dayKey(new Date(anchor.getFullYear(), anchor.getMonth() + 1, 1)) > today}
-              onClick={() => setAnchor(new Date(anchor.getFullYear(), anchor.getMonth() + 1, 1))}
-            >
-              <ChevronRight className="size-4" aria-hidden />
-            </Button>
-          </div>
-          <div className="grid items-start gap-6 sm:grid-cols-2">
-            {[previous, anchor].map((month) => (
-              <Month
-                key={dayKey(month)}
-                month={month}
-                locale={locale}
-                start={start}
-                through={through}
-                today={today}
-                onPick={pick}
-              />
-            ))}
-          </div>
+                  })
+            }
+          />
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-3 border-t p-3">

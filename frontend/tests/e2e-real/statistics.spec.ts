@@ -1,25 +1,45 @@
 /*
- * Overview and Rankings share the reporting period. The real desktop flow
- * checks the persisted selection across tabs without depending on the vault's
- * starting print history.
+ * Every Statistics tab shares the time range, held in the page URL. The real
+ * desktop flow checks the selection across tabs and a reload without
+ * depending on the vault's starting print history.
  */
 import { test, expect } from "./helpers";
 import { collapseNavigationSidebar, modelCard, openModelPage, uploadModel } from "./util";
 
 test.describe("Statistics", () => {
-  test("keeps the reporting period when switching to Rankings", async ({ page }) => {
+  test("keeps the time range across tabs and a reload", async ({ page }) => {
     await page.goto("/statistics");
     await collapseNavigationSidebar(page);
 
-    const period = page.getByRole("combobox", { name: "Period" });
-    const result = page.waitForResponse((response) =>
+    const picker = page.getByRole("button", { name: /^Time range:/ });
+    const all = page.waitForResponse((response) =>
       response.url().includes("/models/stats/prints?period=all"),
     );
-    await period.selectOption("all");
-    expect((await result).ok()).toBe(true);
-
+    await picker.click();
+    await page
+      .getByRole("dialog", { name: "Time range" })
+      .getByRole("button", { name: "All history" })
+      .click();
+    expect((await all).ok()).toBe(true);
     await page.getByRole("tab", { name: "Rankings" }).click();
-    await expect(period).toHaveValue("all");
+    await expect(picker).toHaveAccessibleName("Time range: All history");
+
+    const month = page.waitForResponse(
+      (response) =>
+        response.url().includes("/models/stats/prints?from=") && response.url().includes("&to="),
+    );
+    await picker.click();
+    await page
+      .getByRole("dialog", { name: "Time range" })
+      .getByRole("button", { name: "This month" })
+      .click();
+    expect((await month).ok()).toBe(true);
+    await expect(page).toHaveURL(/range=thisMonth/);
+
+    await page.getByRole("tab", { name: "Time series" }).click();
+    await expect(picker).toHaveAccessibleName(/^Time range: This month, /);
+    await page.reload();
+    await expect(page.getByRole("button", { name: /^Time range: This month, / })).toBeVisible();
   });
 
   test("persists the failures panel for a manually recorded print", async ({ page }) => {
@@ -92,7 +112,11 @@ test.describe("Statistics", () => {
       await page.goto("/statistics");
       await collapseNavigationSidebar(page);
       await page.getByRole("tab", { name: "Printer history" }).click();
-      await page.getByRole("combobox", { name: "Period" }).selectOption("7d");
+      await page.getByRole("button", { name: /^Time range:/ }).click();
+      await page
+        .getByRole("dialog", { name: "Time range" })
+        .getByRole("button", { name: "Last 7 days" })
+        .click();
       await page.getByRole("button", { name: "Printer", exact: true }).click();
       await page.getByRole("option", { name: printerName }).click();
       const row = page

@@ -19,7 +19,11 @@ function measured(values: Record<string, number>) {
 
 function renderRankings(routes: RouteTable = {}) {
   return renderApp(
-    <CatalogRankings period="30d" currency="EUR" fallback={<p>Legacy rankings</p>} />,
+    <CatalogRankings
+      range={{ kind: "preset", preset: "30d" }}
+      currency="EUR"
+      fallback={<p>Legacy rankings</p>}
+    />,
     {
       routes: {
         [`${METRICS}/top_models`]: report(

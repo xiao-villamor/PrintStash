@@ -1,5 +1,5 @@
 import { keepPreviousData, useQueries } from "@tanstack/react-query";
-import { useEffect, type ReactNode } from "react";
+import { useEffect } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { Reading } from "@/components/statistics/figure";
@@ -8,7 +8,8 @@ import { bucketFormatter, type BucketStyle } from "@/components/statistics/chart
 import { ChartTooltipCard, ChartTooltipRow } from "@/components/ui/chart";
 import { TrendChart } from "@/components/statistics/trend-chart";
 import type { TrendPoint } from "@/components/statistics/chart-format";
-import { inputClasses } from "@/components/ui/input";
+import { OptionPicker } from "@/components/ui/option-picker";
+import { RangeSegments } from "@/components/ui/range-segments";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   getBusinessSeries,
@@ -30,21 +31,24 @@ import {
   valueAxisWidth,
   type Outcome,
 } from "@/lib/chart-style";
-import { overviewWindows } from "@/lib/statistics-overview";
 import { formatNumber } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import { useCollectionLookupById, usePrinters } from "@/lib/queries";
+import { statsRangeDays, type StatsRange } from "@/lib/stats-range";
 import { cn } from "@/lib/utils";
 import type { PrintStatisticsRead } from "@/types";
 
-const PERIODS = ["7d", "30d", "90d", "1y", "all", "custom"] as const;
 const METRICS: readonly BusinessMetric[] = [
   "print_outcomes",
   "success_rate",
   "print_cost",
   "print_filament_kg",
 ];
-type Step = "day" | "week" | "month";
+const STEPS = ["day", "week", "month"] as const;
+type Step = (typeof STEPS)[number];
+/** Longer ranges than this read month by month unless a step is chosen. */
+const DAILY_LIMIT_DAYS = 92;
 const OUTCOMES = [
   { key: "completed", labelKey: "Completed", ...OUTCOME_STYLE.completed },
   { key: "failed", labelKey: "Failed", ...OUTCOME_STYLE.failed },
@@ -220,55 +224,31 @@ function MeasurePanel({
   );
 }
 
-function FilterSelect({
-  label,
-  value: selected,
-  onChange,
-  children,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  children: ReactNode;
-}) {
-  return (
-    <label className="flex items-center gap-2 text-xs text-muted-foreground">
-      {label}
-      <select
-        className={cn(inputClasses, "h-8 w-auto text-sm text-foreground")}
-        value={selected}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {children}
-      </select>
-    </label>
-  );
-}
-
+/**
+ * The page's range bucket by bucket, narrowed to one printer, material or
+ * collection. The range comes from the Statistics time picker; the step and
+ * the filters live in the URL beside it.
+ */
 export function StatisticsSeries({
+  range,
   stats,
   currency = null,
 }: {
+  range: StatsRange;
   stats: PrintStatisticsRead | undefined;
   currency?: string | null;
 }) {
   const params = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
-  const period = PERIODS.find((option) => option === params.get("range")) ?? "30d";
-  const defaultStep = period === "all" || period === "1y" ? "month" : "day";
-  const step: Step =
-    (["day", "week", "month"] as const).find((item) => item === params.get("step")) ?? defaultStep;
-  const customFrom = params.get("from") ?? "";
-  const customTo = params.get("to") ?? "";
-  const firstDay = new Date(`${customFrom}T00:00:00`);
-  const lastDay = new Date(`${customTo}T00:00:00`);
-  const validCustom =
-    Number.isFinite(firstDay.getTime()) &&
-    Number.isFinite(lastDay.getTime()) &&
-    firstDay <= lastDay;
+  const span = statsRangeDays(range, new Date());
+  const defaultStep: Step =
+    span === null ||
+    (span.through.getTime() - span.start.getTime()) / 86_400_000 >= DAILY_LIMIT_DAYS
+      ? "month"
+      : "day";
+  const step: Step = STEPS.find((item) => item === params.get("step")) ?? defaultStep;
   const getFilters = (): BusinessSeriesFilter => {
-    const now = new Date();
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const weekStart = currentLocale() === "en" ? 6 : 0;
     const filters: BusinessSeriesFilter = {
@@ -276,18 +256,13 @@ export function StatisticsSeries({
       timezone: tz,
       weekStart,
     };
-    if (period === "custom" && validCustom) {
-      filters.from = firstDay.toISOString();
-      const last = new Date(lastDay);
-      last.setDate(last.getDate() + 1);
-      filters.to = last.toISOString();
-    } else if (period !== "all" && period !== "custom") {
-      // The same whole local days as the overview, so both count the same prints.
-      const windows = overviewWindows(period, now);
-      if (windows) {
-        filters.from = windows.current.from.toISOString();
-        filters.to = windows.current.to.toISOString();
-      }
+    // The same whole local days as the overview, so both count the same prints.
+    const days = statsRangeDays(range, new Date());
+    if (days) {
+      const end = new Date(days.through);
+      end.setDate(end.getDate() + 1);
+      filters.from = days.start.toISOString();
+      filters.to = end.toISOString();
     }
     const printer = params.get("printer");
     const collection = params.get("collection");
@@ -297,14 +272,12 @@ export function StatisticsSeries({
     if (material) filters.material = material;
     return filters;
   };
-  const enabled = period !== "custom" || validCustom;
   const [outcomes, success, cost, filament] = useQueries({
     queries: METRICS.map((metric) => ({
       queryKey: ["business-analytics-series", metric, params.toString(), currentLocale()],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         getBusinessSeries(metric, getFilters(), signal),
       placeholderData: keepPreviousData,
-      enabled,
       staleTime: 30_000,
       refetchOnWindowFocus: false,
     })),
@@ -312,7 +285,6 @@ export function StatisticsSeries({
   const refetchers = [outcomes.refetch, success.refetch, cost.refetch, filament.refetch];
   const [refreshOutcomes, refreshSuccess, refreshCost, refreshFilament] = refetchers;
   useEffect(() => {
-    if (!enabled) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = followAnalytics(() => {
       clearTimeout(timer);
@@ -325,7 +297,7 @@ export function StatisticsSeries({
       clearTimeout(timer);
       unsubscribe();
     };
-  }, [enabled, refreshOutcomes, refreshSuccess, refreshCost, refreshFilament]);
+  }, [refreshOutcomes, refreshSuccess, refreshCost, refreshFilament]);
 
   function update(key: string, nextValue: string) {
     const next = new URLSearchParams(params);
@@ -333,31 +305,59 @@ export function StatisticsSeries({
     else next.delete(key);
     router.replace(`${pathname}?${next}`, { resetScroll: false });
   }
+  const selectedPrinter = params.get("printer") ?? "";
+  const selectedMaterial = params.get("material") ?? "";
+  const selectedCollection = params.get("collection") ?? "";
+  // The pickers list what printed in the range; a chosen one outside it is still named.
+  const printerOptions = (stats?.top_printers ?? []).flatMap((item) =>
+    item.printer_id === null ? [] : [{ value: String(item.printer_id), label: item.name }],
+  );
+  const collectionOptions = (stats?.top_collections ?? []).flatMap((item) =>
+    item.collection_id === null ? [] : [{ value: String(item.collection_id), label: item.name }],
+  );
+  const printerMissing =
+    selectedPrinter !== "" && !printerOptions.some((item) => item.value === selectedPrinter);
+  const collectionMissing =
+    selectedCollection !== "" &&
+    !collectionOptions.some((item) => item.value === selectedCollection);
+  const printers = usePrinters({ enabled: printerMissing });
+  const missingCollection = useCollectionLookupById(
+    collectionMissing ? Number(selectedCollection) : null,
+  );
+  const printerName = printers.data?.find((item) => String(item.id) === selectedPrinter)?.name;
+  if (printerMissing && printerName)
+    printerOptions.push({ value: selectedPrinter, label: printerName });
+  const collectionName = missingCollection.data?.collection.name;
+  if (collectionMissing && collectionName)
+    collectionOptions.push({ value: selectedCollection, label: collectionName });
+  const materials = [
+    ...new Set(
+      stats?.top_filaments.flatMap((item) => (item.material_type ? [item.material_type] : [])) ??
+        [],
+    ),
+  ];
+  if (selectedMaterial && !materials.includes(selectedMaterial)) materials.push(selectedMaterial);
   const filters = [
     {
       key: "printer",
       labelKey: "Printer",
-      options: (stats?.top_printers ?? []).flatMap((item) =>
-        item.printer_id === null ? [] : [{ value: String(item.printer_id), text: item.name }],
-      ),
+      allKey: "stats.seriesAllPrinters",
+      selected: selectedPrinter,
+      options: printerOptions,
     },
     {
       key: "material",
       labelKey: "Material",
-      options: [
-        ...new Set(
-          stats?.top_filaments.flatMap((item) =>
-            item.material_type ? [item.material_type] : [],
-          ) ?? [],
-        ),
-      ].map((text) => ({ value: text, text })),
+      allKey: "stats.seriesAllMaterials",
+      selected: selectedMaterial,
+      options: materials.map((text) => ({ value: text, label: text })),
     },
     {
       key: "collection",
       labelKey: "Collection",
-      options: (stats?.top_collections ?? []).flatMap((item) =>
-        item.collection_id === null ? [] : [{ value: String(item.collection_id), text: item.name }],
-      ),
+      allKey: "stats.seriesAllCollections",
+      selected: selectedCollection,
+      options: collectionOptions,
     },
   ] as const;
   const responses = [outcomes, success, cost, filament];
@@ -393,63 +393,35 @@ export function StatisticsSeries({
   const ready = responses.some((result) => result.data && "rows" in result.data);
   return (
     <section aria-label={uiText("stats.series")} className="space-y-4">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <FilterSelect
-          label={uiText("Range")}
-          value={period}
-          onChange={(next) => update("range", next)}
-        >
-          {PERIODS.map((item) => (
-            <option key={item} value={item}>
-              {item === "all" ? uiText("All") : item === "custom" ? uiText("Custom") : item}
-            </option>
-          ))}
-        </FilterSelect>
-        {period === "custom" && (
-          <>
-            <label className="flex items-center gap-2 text-xs text-muted-foreground">
-              {uiText("stats.seriesFrom")}
-              <input
-                type="date"
-                className={cn(inputClasses, "h-8 w-auto text-sm text-foreground")}
-                value={customFrom}
-                onChange={(event) => update("from", event.target.value)}
-              />
-            </label>
-            <label className="flex items-center gap-2 text-xs text-muted-foreground">
-              {uiText("stats.seriesTo")}
-              <input
-                type="date"
-                className={cn(inputClasses, "h-8 w-auto text-sm text-foreground")}
-                value={customTo}
-                onChange={(event) => update("to", event.target.value)}
-              />
-            </label>
-          </>
-        )}
-        <FilterSelect label={uiText("Step")} value={step} onChange={(next) => update("step", next)}>
-          <option value="day">{uiText("stats.seriesDay")}</option>
-          <option value="week">{uiText("stats.seriesWeek")}</option>
-          <option value="month">{uiText("stats.seriesMonth")}</option>
-        </FilterSelect>
-        <span aria-hidden className="hidden h-5 border-l sm:block" />
-        {filters.map(({ key, labelKey, options }) => (
-          <FilterSelect
-            key={key}
-            label={uiText(labelKey)}
-            value={params.get(key) ?? ""}
-            onChange={(next) => update(key, next)}
-          >
-            <option value="">{uiText("All")}</option>
-            {options.map((item) => (
-              <option key={item.value} value={item.value}>
-                {item.text}
-              </option>
-            ))}
-          </FilterSelect>
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+        <div className="space-y-1">
+          <p className="text-sm font-medium">{uiText("Step")}</p>
+          <div className="flex h-9 items-center">
+            <RangeSegments
+              label={uiText("Step")}
+              value={step}
+              options={[
+                { value: "day", label: uiText("stats.seriesDay") },
+                { value: "week", label: uiText("stats.seriesWeek") },
+                { value: "month", label: uiText("stats.seriesMonth") },
+              ]}
+              onChange={(next) => update("step", next)}
+            />
+          </div>
+        </div>
+        <span aria-hidden className="hidden h-9 border-l sm:block" />
+        {filters.map(({ key, labelKey, allKey, selected, options }) => (
+          <div key={key} className="w-52">
+            <OptionPicker
+              label={uiText(labelKey)}
+              options={[{ value: "", label: uiText(allKey) }, ...options]}
+              value={selected}
+              onChange={(next) => update(key, next)}
+            />
+          </div>
         ))}
       </div>
-      {!ready && enabled && responses.some((result) => result.isLoading) && (
+      {!ready && responses.some((result) => result.isLoading) && (
         <div className="space-y-4">
           <Skeleton className="h-72" />
           <div className="grid gap-4 lg:grid-cols-3">
@@ -459,7 +431,7 @@ export function StatisticsSeries({
           </div>
         </div>
       )}
-      {!ready && enabled && responses.every((result) => !result.isFetching) && (
+      {!ready && responses.every((result) => !result.isFetching) && (
         <p className="rounded-lg border bg-card px-4 py-6 text-sm text-muted-foreground">
           {uiText("stats.seriesUnavailable")}
         </p>

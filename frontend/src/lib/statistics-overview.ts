@@ -1,5 +1,6 @@
 import type { BusinessMetricRow } from "@/lib/api/analytics";
-import type { StatsPeriod } from "@/lib/api";
+import { addDays, dayKey } from "@/lib/calendar-days";
+import { statsRangeDays, type StatsRange } from "@/lib/stats-range";
 
 export interface Window {
   from: Date;
@@ -13,20 +14,6 @@ export interface OverviewWindows {
   previous: Window;
 }
 
-const PERIOD_DAYS = {
-  "7d": 7,
-  "30d": 30,
-  "90d": 90,
-  "1y": 365,
-} satisfies Record<Exclude<StatsPeriod, "all">, number>;
-
-function localDay(date: Date) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
 function window(endExclusive: Date, days: number): Window {
   const from = new Date(endExclusive);
   from.setDate(from.getDate() - days);
@@ -36,21 +23,27 @@ function window(endExclusive: Date, days: number): Window {
     days: Array.from({ length: days }, (_, index) => {
       const day = new Date(from);
       day.setDate(day.getDate() + index);
-      return localDay(day);
+      return dayKey(day);
     }),
   };
 }
 
 /**
- * Whole local days ending with today, and the same number of days before them.
- * Series compare day by day, so both windows hold exactly `days` buckets. All
+ * The range's whole local days, and the same number of days just before them.
+ * Series compare day by day, so both windows hold one bucket per day. All
  * history has no window to compare with.
  */
-export function overviewWindows(period: StatsPeriod, now: Date): OverviewWindows | null {
-  if (period === "all") return null;
-  const days = PERIOD_DAYS[period];
-  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  const current = window(tomorrow, days);
+export function overviewWindows(range: StatsRange, now: Date): OverviewWindows | null {
+  const span = statsRangeDays(range, now);
+  if (!span) return null;
+  const end = addDays(span.through, 1);
+  // Count calendar days, not hours, so a daylight-saving change keeps whole days.
+  const days = Math.round(
+    (Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()) -
+      Date.UTC(span.start.getFullYear(), span.start.getMonth(), span.start.getDate())) /
+      86_400_000,
+  );
+  const current = window(end, days);
   return { current, previous: window(current.from, days) };
 }
 

@@ -20,7 +20,6 @@ import {
   type FinishedPrintState,
   type PrintedRevision,
   type PrintHistoryTotals,
-  type StatsPeriod,
 } from "@/lib/api/statistics";
 import { formatCurrency } from "@/lib/currency";
 import { failureCategoryLabel } from "@/lib/failure-categories";
@@ -28,6 +27,7 @@ import { formatNumber } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
 import { usePrinters } from "@/lib/queries";
 import { overviewWindows } from "@/lib/statistics-overview";
+import { statsRangeKey, type StatsRange } from "@/lib/stats-range";
 import { nextSort, sortRows, type SortState } from "@/lib/table-sort";
 import { cn } from "@/lib/utils";
 
@@ -130,14 +130,14 @@ type JobFilter = { revision: number | "unknown"; label: string } | null;
 
 function HistoryJobs({
   printerId,
-  period,
+  range,
   endAt,
   currency,
   filter,
   onClear,
 }: {
   printerId: number;
-  period: StatsPeriod;
+  range: StatsRange;
   endAt: string;
   currency: string | null;
   filter: JobFilter;
@@ -151,9 +151,18 @@ function HistoryJobs({
   });
   const revision = filter?.revision ?? null;
   const result = useQuery({
-    queryKey: ["print-stats", "printer-jobs", printerId, period, endAt, revision, state, offset],
+    queryKey: [
+      "print-stats",
+      "printer-jobs",
+      printerId,
+      statsRangeKey(range),
+      endAt,
+      revision,
+      state,
+      offset,
+    ],
     queryFn: ({ signal }) =>
-      getPrinterPrintHistoryJobs(printerId, { period, endAt, revision, state, offset }, { signal }),
+      getPrinterPrintHistoryJobs(printerId, { range, endAt, revision, state, offset }, { signal }),
   });
 
   return (
@@ -296,18 +305,18 @@ function causeCounts(data: { rows: MetricReportRow[] } | { status: "unavailable"
 }
 
 /** What this printer's failures were, against how often each cause happens fleet-wide. */
-function FailureCauses({ printerId, period }: { printerId: number; period: StatsPeriod }) {
+function FailureCauses({ printerId, range }: { printerId: number; range: StatsRange }) {
   const [now] = useState(() => new Date());
-  const range = overviewWindows(period, now)?.current;
-  const filters = range ? { from: range.from.toISOString(), to: range.to.toISOString() } : {};
+  const span = overviewWindows(range, now)?.current;
+  const filters = span ? { from: span.from.toISOString(), to: span.to.toISOString() } : {};
   const printer = useQuery({
-    queryKey: ["print-stats", "printer-causes", printerId, period],
+    queryKey: ["print-stats", "printer-causes", printerId, statsRangeKey(range)],
     queryFn: ({ signal }) =>
       getMetricReport("failures_by_category", { ...filters, printer: String(printerId) }, signal),
     retry: false,
   });
   const fleet = useQuery({
-    queryKey: ["print-stats", "fleet-causes", period],
+    queryKey: ["print-stats", "fleet-causes", statsRangeKey(range)],
     queryFn: ({ signal }) => getMetricReport("failures_by_category", filters, signal),
     retry: false,
   });
@@ -511,18 +520,18 @@ function RevisionsPanel({
 
 function PrinterReport({
   printerId,
-  period,
+  range,
   currency,
 }: {
   printerId: number;
-  period: StatsPeriod;
+  range: StatsRange;
   currency: string | null;
 }) {
   const [page, setPage] = useState<{ offset: number; endAt?: string }>({ offset: 0 });
   const [filter, setFilter] = useState<JobFilter>(null);
   const result = useQuery({
-    queryKey: ["print-stats", "printer", printerId, period, page],
-    queryFn: ({ signal }) => getPrinterPrintHistory(printerId, { period, ...page }, { signal }),
+    queryKey: ["print-stats", "printer", printerId, statsRangeKey(range), page],
+    queryFn: ({ signal }) => getPrinterPrintHistory(printerId, { range, ...page }, { signal }),
   });
 
   if (result.isError) {
@@ -603,12 +612,12 @@ function PrinterReport({
           onPage={(offset) => setPage({ offset, endAt })}
           onFilter={setFilter}
         />
-        <FailureCauses printerId={printerId} period={period} />
+        <FailureCauses printerId={printerId} range={range} />
       </div>
       <HistoryJobs
         key={`${endAt}:${filter?.revision ?? "all"}`}
         printerId={printerId}
-        period={period}
+        range={range}
         endAt={endAt}
         currency={currency}
         filter={filter}
@@ -623,10 +632,10 @@ function PrinterReport({
 }
 
 export function PrinterPrintHistory({
-  period,
+  range,
   currency,
 }: {
-  period: StatsPeriod;
+  range: StatsRange;
   currency: string | null;
 }) {
   const [printerId, setPrinterId] = useState<number | null>(null);
@@ -671,9 +680,9 @@ export function PrinterPrintHistory({
       </div>
       {selected && (
         <PrinterReport
-          key={`${selected.id}:${period}`}
+          key={`${selected.id}:${statsRangeKey(range)}`}
           printerId={selected.id}
-          period={period}
+          range={range}
           currency={currency}
         />
       )}

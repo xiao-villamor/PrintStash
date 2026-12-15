@@ -4,7 +4,7 @@ import { useEffect, type ReactNode } from "react";
 import { RankingTable } from "@/components/statistics/ranking-table";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { StatsPeriod } from "@/lib/api";
+import type { StatsRange } from "@/lib/stats-range";
 import { getMetricReport, type MetricReport, type MetricReportRow } from "@/lib/api/analytics";
 import { formatCurrency } from "@/lib/currency";
 import { formatNumber } from "@/lib/format";
@@ -41,18 +41,18 @@ function kilograms(value: number) {
  * viewer may see. Without the analytics projection it renders `fallback`.
  */
 export function CatalogRankings({
-  period,
+  range,
   currency,
   fallback,
   onFallbackChange,
 }: {
-  period: StatsPeriod;
+  range: StatsRange;
   currency: string | null;
   fallback: ReactNode;
   /** Told whether the legacy rankings are showing, for controls that only apply to them. */
   onFallbackChange?: (showing: boolean) => void;
 }) {
-  const windows = overviewWindows(period, new Date());
+  const windows = overviewWindows(range, new Date());
   const from = windows?.current.from.toISOString();
   const to = windows?.current.to.toISOString();
   const reads = useQueries({
