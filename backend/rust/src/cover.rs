@@ -37,18 +37,18 @@ impl<'a> Winners<'a> {
         }
     }
 
-    fn flush(&mut self, paint: &mut impl FnMut(Hit)) {
+    fn flush(&mut self, paint: &mut impl FnMut(&[Hit])) {
         if self.hits.is_empty() {
             return;
         }
         self.batches += 1;
+        paint(&self.hits);
         for hit in self.hits.drain(..) {
             self.slots[hit.pixel as usize] = 0;
-            paint(hit);
         }
     }
 
-    fn replace(&mut self, hit: Hit, paint: &mut impl FnMut(Hit)) {
+    fn replace(&mut self, hit: Hit, paint: &mut impl FnMut(&[Hit])) {
         let pixel = hit.pixel as usize;
         let slot = self.slots[pixel];
         if slot != 0 {
@@ -91,9 +91,14 @@ pub fn draw(
     let height = depth.len() / width;
     let mut slots = vec![0; depth.len()];
     let mut winners = Winners::new(&mut slots, MAX_WINNERS.min(depth.len()));
-    let mut paint = |hit: Hit| {
-        let unit = interpolate(hit.weights, &normals[hit.face as usize]);
-        image[hit.pixel as usize] = shader.pixel(unit);
+    let mut paint = |hits: &[Hit]| {
+        shader.paint(
+            image,
+            hits.iter().map(|hit| {
+                let unit = interpolate(hit.weights, &normals[hit.face as usize]);
+                (hit.pixel as usize, unit)
+            }),
+        );
     };
     let mut seen = HashSet::with_capacity(triangles.len());
     let mut candidates = 0u64;
@@ -136,7 +141,10 @@ mod tests {
         let mut slots = [0; 4];
         let mut buffer = Winners::new(&mut slots, 2);
         let mut order = Vec::new();
-        let mut emit = |hit: Hit| order.push((hit.pixel, hit.face));
+        let mut emit = |hits: &[Hit]| {
+            assert_eq!(hits.len(), 2);
+            order.extend(hits.iter().map(|hit| (hit.pixel, hit.face)));
+        };
         for (face, pixel) in [0, 1, 0, 1, 2, 3].into_iter().enumerate() {
             buffer.replace(
                 Hit {

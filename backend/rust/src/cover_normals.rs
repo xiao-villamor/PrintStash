@@ -9,11 +9,15 @@
 
 /// The ordered NumPy output and direct studio shader share the exact
 /// interpolation and normalization order, including zero-length normals.
+// A call per winning pixel also makes the compiler pass the vector through
+// memory. Keep the three components in the shader loop across codegen units.
+#[inline(always)]
 pub fn interpolate([w0, w1, w2]: [f64; 3], [n0, n1, n2]: &[[f64; 3]; 3]) -> [f64; 3] {
-    let v = [0, 1, 2].map(|axis| (w0 * n0[axis] + w1 * n1[axis]) + w2 * n2[axis]);
+    let component = |axis: usize| (w0 * n0[axis] + w1 * n1[axis]) + w2 * n2[axis];
+    let v = [component(0), component(1), component(2)];
     let length = ((v[0] * v[0] + v[1] * v[1]) + v[2] * v[2]).sqrt();
     let divisor = if length == 0.0 { 1.0 } else { length };
-    v.map(|value| value / divisor)
+    [v[0] / divisor, v[1] / divisor, v[2] / divisor]
 }
 
 /// Sort the unique hits of one depth call and interpolate their normals.
@@ -81,23 +85,47 @@ fn dot(normal: [f64; 3], direction: [f64; 3]) -> f64 {
 }
 
 impl Shader {
-    /// `np.clip(base * shade(n), 0, 255).astype(np.uint8)` for one unit normal.
-    pub fn pixel(&self, n: [f64; 3]) -> [u8; 3] {
+    /// Choose the CPU path once per batch. Inline the iterator and its
+    /// interpolation into that loop on both portable and FMA targets.
+    pub(crate) fn paint(
+        &self,
+        image: &mut [[u8; 3]],
+        normals: impl Iterator<Item = (usize, [f64; 3])>,
+    ) {
         #[cfg(target_arch = "x86_64")]
         if std::is_x86_feature_detected!("fma") {
-            // SAFETY: the CPU supports FMA. Both paths use the same explicit
-            // mul_add order, including when verifying against the host BLAS.
-            return unsafe { self.pixel_fma(n) };
+            // SAFETY: this CPU supports FMA. Both paths use the same mul_add order.
+            return unsafe { self.paint_fma(image, normals) };
         }
-        self.shade(n)
+        self.paint_inner(image, normals)
     }
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "fma")]
-    fn pixel_fma(&self, n: [f64; 3]) -> [u8; 3] {
-        self.shade(n)
+    fn paint_fma(&self, image: &mut [[u8; 3]], normals: impl Iterator<Item = (usize, [f64; 3])>) {
+        self.paint_inner(image, normals)
     }
 
+    #[inline(always)]
+    fn paint_inner(&self, image: &mut [[u8; 3]], normals: impl Iterator<Item = (usize, [f64; 3])>) {
+        // Consecutive pixels on flat faces can have exactly the same normal.
+        // Match all bits after normalization (including signed zero) and keep
+        // just the last colour, local to this batch and lighting configuration.
+        let mut previous = None;
+        for (pixel, unit) in normals {
+            let key = unit.map(f64::to_bits);
+            image[pixel] = match previous {
+                Some((old, colour)) if old == key => colour,
+                _ => {
+                    let colour = self.shade(unit);
+                    previous = Some((key, colour));
+                    colour
+                }
+            };
+        }
+    }
+
+    /// `np.clip(base * shade(n), 0, 255).astype(np.uint8)` for one unit normal.
     #[inline(always)]
     fn shade(&self, n: [f64; 3]) -> [u8; 3] {
         let diff_k = clip(dot(n, self.key), 0.0, 1.0);
@@ -108,13 +136,14 @@ impl Shader {
         let fill = self.fill_strength * diff_f;
         let rim = self.rim_strength * fresnel;
         let shine = self.specular_strength * specular;
-        [0, 1, 2].map(|c| {
+        let channel = |c: usize| {
             let diffuse = ((self.ambient + key * self.key_colour[c]) + fill * self.fill_colour[c])
                 * self.body[c];
             let rgb = clip((diffuse + rim * self.rim_colour[c]) + shine, 0.0, 1.0);
             // float64 -> uint8 truncates like NumPy's cast of an in-range value.
             clip(self.base[c] * rgb, 0.0, 255.0) as u8
-        })
+        };
+        [channel(0), channel(1), channel(2)]
     }
 }
 
@@ -122,9 +151,8 @@ impl Shader {
 mod tests {
     use super::*;
 
-    #[test]
-    fn dispatched_lighting_matches_the_portable_fused_order() {
-        let shader = Shader {
+    fn lighting() -> Shader {
+        Shader {
             key: [0.36, -0.48, 0.8],
             fill: [0.0, 0.6, 0.8],
             half: [0.28, 0.0, 0.96],
@@ -140,16 +168,109 @@ mod tests {
             specular_strength: 0.14,
             specular_power: 36.0,
             base: [255.0; 3],
-        };
-        for normal in [
+        }
+    }
+
+    #[test]
+    fn dispatched_lighting_matches_the_portable_fused_order() {
+        let shader = lighting();
+        let normals = [
             shader.key,
             shader.fill,
             shader.half,
             [0.6, 0.0, -0.8],
             [0.0; 3],
-        ] {
-            assert_eq!(shader.pixel(normal), shader.shade(normal));
+        ];
+        let mut pixels = [[0; 3]; 5];
+        shader.paint(&mut pixels, normals.into_iter().enumerate());
+        assert_eq!(pixels, normals.map(|n| shader.shade(n)));
+    }
+
+    #[test]
+    fn interpolates_and_shades_each_winner_in_the_portable_order() {
+        let shader = lighting();
+        let corners = [[1e16, 0.0, 0.0], [-1e16, 0.0, 0.0], [1.0, 0.0, 0.0]];
+        let oblique = [[1.0, 2.0, -2.0]; 3];
+        let hits = [
+            (3, [0.25, 0.25, 0.5], &corners),
+            (0, [0.5, 0.5, 0.0], &corners),
+            (2, [0.5, 0.25, 0.25], &oblique),
+        ];
+        let mut pixels = [[9; 3]; 4];
+        shader.paint(
+            &mut pixels,
+            hits.into_iter().map(|(i, w, n)| (i, interpolate(w, n))),
+        );
+        assert_eq!(
+            pixels,
+            [
+                shader.shade([0.0; 3]),
+                [9; 3],
+                shader.shade([1.0 / 3.0, 2.0 / 3.0, -2.0 / 3.0]),
+                shader.shade([1.0, 0.0, 0.0]),
+            ]
+        );
+    }
+
+    fn key_only() -> Shader {
+        Shader {
+            key: [0.0, 0.0, 1.0],
+            key_colour: [1.0; 3],
+            body: [1.0; 3],
+            ambient: 0.0,
+            key_strength: 1.0,
+            fill_strength: 0.0,
+            rim_strength: 0.0,
+            specular_strength: 0.0,
+            ..lighting()
         }
+    }
+
+    #[test]
+    fn keeps_per_channel_rounding_at_lighting_boundaries() {
+        let shader = Shader {
+            base: [255.0, 111.0, 30.0],
+            ..key_only()
+        };
+        let normals = [
+            [0.0, 0.0, -1.0],
+            [0.0, 0.0, 1.0],
+            [0.75_f64.sqrt(), 0.0, 0.5],
+        ];
+        let expected = [[0; 3], [255, 111, 30], [127, 55, 15]];
+        let mut pixels = [[0; 3]; 3];
+        shader.paint_inner(&mut pixels, normals.into_iter().enumerate());
+        assert_eq!(pixels, expected);
+        pixels.fill([9; 3]);
+        shader.paint(&mut pixels, normals.into_iter().enumerate());
+        assert_eq!(pixels, expected);
+    }
+
+    #[test]
+    fn separates_the_last_colour_by_normal_and_shader() {
+        let shader = Shader {
+            base: [254.0, 128.0, 64.0],
+            ..key_only()
+        };
+        let mut pixels = [[0; 3]; 5];
+        let a = [0.75_f64.sqrt(), 0.0, 0.5];
+        let b = [a[0], a[1], 0.5_f64.next_down()];
+        shader.paint(&mut pixels, [a, a, b, a].into_iter().enumerate());
+        let dark = Shader {
+            key_strength: 0.0,
+            ..shader
+        };
+        dark.paint(&mut pixels, std::iter::once((4, a)));
+        assert_eq!(
+            pixels,
+            [
+                [127, 64, 32],
+                [127, 64, 32],
+                [126, 63, 31],
+                [127, 64, 32],
+                [0; 3]
+            ]
+        );
     }
 
     #[test]

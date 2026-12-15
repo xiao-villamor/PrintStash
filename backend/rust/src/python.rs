@@ -364,7 +364,9 @@ fn preview_shade<'py>(
     let rgb: Vec<[u8; 3]> = detached(py, move || {
         // SAFETY: `normals` was checked to hold `count` contiguous triples.
         let normals = unsafe { std::slice::from_raw_parts(address as *const [f64; 3], count) };
-        normals.iter().map(|&n| shader.pixel(n)).collect()
+        let mut rgb = vec![[0; 3]; count];
+        shader.paint(&mut rgb, normals.iter().copied().enumerate());
+        rgb
     })?;
     drop(normals);
     Ok(PyBytes::new(py, bytes_of(&rgb)))
@@ -431,10 +433,16 @@ fn cover_depth_shade(
         };
         // Depth has already resolved ties and reduced each pixel to one
         // winner. Only the NumPy callback needs hits sorted by pixel.
-        for (&[pixel, face], &weight) in winners.iter().zip(&weights) {
-            let n = cover_normals::interpolate(weight, &normals[face as usize]);
-            image[pixel as usize] = shader.pixel(n);
-        }
+        shader.paint(
+            image,
+            winners
+                .iter()
+                .zip(&weights)
+                .map(|(&[pixel, face], &weight)| {
+                    let unit = cover_normals::interpolate(weight, &normals[face as usize]);
+                    (pixel as usize, unit)
+                }),
+        );
         Ok(winners.len())
     })?;
     drop((triangles, denominators, spans, depth, slots, normals, image));
