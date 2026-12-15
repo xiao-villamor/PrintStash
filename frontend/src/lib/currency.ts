@@ -41,6 +41,25 @@ export function minorUnitsToDecimal(minor: string, exponent: number) {
   return `${sign}${padded.slice(0, -exponent)}.${padded.slice(-exponent)}`;
 }
 
+const SUM_DIGITS = 6;
+
+/**
+ * Add decimal amounts exactly, as the API stores them (up to six fractional
+ * digits). Null when any amount is unknown, so a column total never hides a gap.
+ */
+export function sumAmounts(values: readonly (string | null | undefined)[]) {
+  let total = 0n;
+  for (const value of values) {
+    if (value === null || value === undefined || value === "") return null;
+    const match = /^(-?)(\d+)(?:\.(\d{1,6}))?$/.exec(value);
+    if (!match) throw new RangeError(`Invalid amount: ${value}`);
+    const [, sign, whole, fraction = ""] = match;
+    const units = BigInt(whole + fraction.padEnd(SUM_DIGITS, "0"));
+    total += sign ? -units : units;
+  }
+  return minorUnitsToDecimal(total.toString(), SUM_DIGITS);
+}
+
 function decimal(value: Amount, options: Intl.NumberFormatOptions) {
   const formatter = display.numberFormat(currentLocale(), options);
   // SAFETY: ECMA-402 formats a decimal string exactly; the lib typing omits it.

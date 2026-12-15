@@ -29,8 +29,10 @@ const failure: CostLotCandidate = {
   historical_job_id: 7,
   ordinal: 1,
   model_id: 5,
+  model_name: "Bracket",
   remote_filename: "bracket.gcode",
   printer_id: 2,
+  printer_name: "Workshop SV08",
   state: "failed",
   finished_at: moment,
   build_id: null,
@@ -44,6 +46,8 @@ const draft: CostLot = {
   version: 1,
   accepted_units: 0,
   total: null,
+  cost_per_unit: null,
+  available_units: null,
   build_id: null,
   closed_at: null,
   created_at: moment,
@@ -52,6 +56,20 @@ const draft: CostLot = {
   piece_lines: [],
   confirmation: null,
   receipt: null,
+  attempt_labels: [
+    {
+      attempt_id: 41,
+      model_name: "Bracket",
+      printer_name: "Workshop SV08",
+      file_name: "bracket.gcode",
+    },
+    {
+      attempt_id: 42,
+      model_name: "Bracket",
+      printer_name: "Workshop SV08",
+      file_name: "bracket.gcode",
+    },
+  ],
 };
 
 const pending: CostLotPreview = {
@@ -764,7 +782,7 @@ describe("CostLotsPanel", () => {
       });
       await newLot(app);
       await app.user.click(await screen.findByRole("checkbox", { name: /Attempt #42/ }));
-      const other = screen.getByRole("checkbox", { name: lotText("attempt", { id: 43 }) });
+      const other = screen.getByRole("checkbox", { name: lotText("untitledPrint") });
       expect(other).toBeDisabled();
       expect(screen.getByText(new RegExp(lotText("otherProduct")))).toBeVisible();
       await app.user.click(screen.getByRole("checkbox", { name: /Attempt #42/ }));
@@ -812,7 +830,7 @@ describe("CostLotsPanel", () => {
         },
       });
       await app.user.click(await screen.findByRole("button", { name: /^Workshop run/ }));
-      expect(await screen.findByText(lotText("assemblyId", { id: 9 }))).toBeVisible();
+      expect(await screen.findByText("Bracket assembly")).toBeVisible();
       expect(screen.getByText(lotText("noSelection"))).toBeVisible();
       expect(screen.getByText("Setup")).toBeVisible();
       expect(screen.getByText("Bag")).toBeVisible();

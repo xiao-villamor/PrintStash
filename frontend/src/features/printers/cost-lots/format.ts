@@ -58,15 +58,39 @@ export function date(value: string | null) {
     : lotText("unavailable");
 }
 
-export function attemptFacts(item: CostLotCandidate | LotAttemptEvidence) {
-  const state = states.get(item.state);
+/** The names an operator recognizes for one print, read live outside the receipt. */
+export interface PrintNames {
+  file: string;
+  model: string;
+  printer: string | null;
+}
+
+type Named = { model_name: string | null; printer_name: string | null } & (
+  | { file_name: string }
+  | { remote_filename: string }
+);
+
+export function printNames(item: Named): PrintNames {
+  const path = "file_name" in item ? item.file_name : item.remote_filename;
+  return {
+    file: path.split("/").pop() || lotText("untitledPrint"),
+    model: item.model_name ?? lotText("externalModel"),
+    printer: item.printer_name,
+  };
+}
+
+export function stateText(state: string) {
+  const key = states.get(state);
+  return key ? uiText(key) : state;
+}
+
+/** Model, printer, outcome, end time and plate, without internal identifiers. */
+export function attemptFacts(item: CostLotCandidate | LotAttemptEvidence, names?: PrintNames) {
   return [
-    lotText("run", { job: item.historical_job_id, ordinal: item.ordinal }),
-    lotText("model", { id: item.model_id }),
-    state ? uiText(state) : item.state,
-    ...(item.printer_id === null ? [] : [lotText("printer", { id: item.printer_id })]),
+    names?.model ?? lotText("modelUnavailable"),
+    ...(names?.printer ? [names.printer] : []),
+    stateText(item.state),
     ...(item.finished_at === null ? [] : [date(item.finished_at)]),
-    ...("file_id" in item ? [lotText("file", { id: item.file_id })] : []),
     ...("plate_index" in item && item.plate_index !== null
       ? [lotText("plate", { plate: item.plate_index })]
       : []),

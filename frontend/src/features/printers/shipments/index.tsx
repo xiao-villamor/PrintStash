@@ -13,6 +13,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useUiLocale } from "@/lib/i18n";
 import { currentLocale, uiText } from "@/lib/locale";
 import { getSessionVersion } from "@/lib/session-transport";
+import { LineValue } from "../expense-catalog/selections";
 import { LotName } from "./draft";
 import { ShipmentFlow, type ShipmentTask } from "./flow";
 import { shipmentText as text } from "./presentation";
@@ -57,13 +58,15 @@ function Status({ state }: { state: ShipmentSummary["state"] }) {
 }
 
 function ShipmentRevision({ value }: { value: ShipmentRead }) {
+  // The chip already names the state, so a change that produced it only adds its date.
+  const change = operation[value.change.operation];
   return (
     <div className="grid gap-3">
       <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         <Status state={value.state} />
-        <span>{text("revision", { version: value.version })}</span>
         <span>
-          {text(operation[value.change.operation])} · {timestamp(value.change.created_at)}
+          {change !== value.state && `${text(change)} · `}
+          {timestamp(value.change.created_at)}
         </span>
       </div>
       {value.change.reason && (
@@ -75,20 +78,24 @@ function ShipmentRevision({ value }: { value: ShipmentRead }) {
         <Receipt shipment={value} />
       ) : (
         <div className="grid gap-2 text-sm">
-          <p className="font-medium">{value.currency}</p>
           <ul className="grid gap-1">
             {value.items.map((row, index) => (
               <li key={row.lot_id}>
-                <LotName id={row.lot_id} fallback={text("lotFallback", { number: index + 1 })} /> ·{" "}
-                {row.quantity}
+                <span className="font-medium">
+                  <LotName id={row.lot_id} fallback={text("lotFallback", { number: index + 1 })} />
+                </span>{" "}
+                · {text("pieceCount", { count: row.quantity })}
               </li>
             ))}
           </ul>
           {value.lines.length > 0 && (
             <ul className="grid gap-1">
               {value.lines.map((line, index) => (
-                <li key={index} className="wrap-anywhere">
-                  {line.label}
+                <li key={index} className="flex justify-between gap-4">
+                  <span className="wrap-anywhere">{line.label}</span>
+                  <span className="text-right tabular-nums">
+                    <LineValue line={line} currency={value.currency} />
+                  </span>
                 </li>
               ))}
             </ul>
@@ -119,8 +126,7 @@ function History({ id }: { id: number }) {
             aria-pressed={selectedVersion === item.version}
             onClick={() => setSelectedVersion(item.version)}
           >
-            {text("revision", { version: item.version })} · {text(operation[item.change.operation])}{" "}
-            · {timestamp(item.change.created_at)}
+            {text(operation[item.change.operation])} · {timestamp(item.change.created_at)}
           </Button>
         ))}
         {selected && (
@@ -326,23 +332,24 @@ function Workspace() {
                   <li key={item.id} className="p-1">
                     <Button
                       size="sm"
-                      variant={selected === item.id ? "secondary" : "ghost"}
-                      className="w-full justify-between gap-2"
-                      aria-label={`${shipmentName(item)} · ${text(item.state)}`}
+                      variant="ghost"
+                      className={`grid h-auto w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 py-2 text-start font-normal ${
+                        selected === item.id ? "bg-accent text-accent-foreground" : ""
+                      }`}
                       aria-pressed={selected === item.id}
                       onClick={() => {
                         setSelected(item.id);
                         setSaved(false);
                       }}
                     >
-                      <span className="min-w-0 truncate" title={shipmentName(item)}>
+                      <span className="min-w-0 truncate font-medium" title={shipmentName(item)}>
                         {shipmentName(item)}
                       </span>
                       <Status state={item.state} />
+                      <span className="col-span-2 text-muted-foreground">
+                        {timestamp(item.dispatched_at ?? item.created_at)}
+                      </span>
                     </Button>
-                    <p className="px-3 pb-1 text-sm text-muted-foreground">
-                      {timestamp(item.created_at)}
-                    </p>
                   </li>
                 ))}
               </ul>

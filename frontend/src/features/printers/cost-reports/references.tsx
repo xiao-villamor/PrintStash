@@ -13,6 +13,7 @@ import {
 } from "@/lib/api/cost-reports";
 import { listShipmentHistory } from "@/lib/api/shipments";
 import { materialReviewNotice } from "../attempts/material-review";
+import { creditLineName } from "../shipments/presentation";
 import { kwhFromMilliwattHours } from "@/lib/electricity";
 import { exactMoneyTitle, formatMinorMoney, formatMoney } from "@/lib/currency";
 import { timestamp, energyText, valueText } from "./presentation";
@@ -171,7 +172,6 @@ function AttemptDetail({
         <>
           <Metrics
             entries={[
-              [t("revision"), valueText(value.version)],
               [t("state"), t(value.state)],
               [t("receiptCost"), money(value.total, value.currency)],
               [t("material"), money(value.breakdown.material ?? null, value.currency)],
@@ -234,7 +234,6 @@ function AttemptAtCut({ value }: { value: AttemptReport }) {
           [t("completeCost"), money(value.complete_cost, currency)],
           [t("receiptEnergy"), energyText(value.energy_kwh)],
           [t("energySource"), value.energy_source ? t(value.energy_source) : t("noEnergy")],
-          [t("tariffRevision"), valueText(value.tariff_version)],
           [t("counterCoverage"), valueText(value.counter_seconds, "s")],
           [t("powerCoverage"), valueText(value.power_seconds, "s")],
           [t("possibleSeconds"), valueText(value.possible_seconds, "s")],
@@ -276,12 +275,7 @@ function Attempts({ items, zone }: { items: (AttemptReference | AttemptReport)[]
           {attempt.receipt_id === null || attempt.receipt_version === null ? (
             <p className="text-sm text-muted-foreground">{t("noReceiptAtCut")}</p>
           ) : (
-            <RecordDetail
-              title={t("receiptAtCut", {
-                id: attempt.receipt_id,
-                version: attempt.receipt_version,
-              })}
-            >
+            <RecordDetail title={t("receiptAtCut")}>
               <AttemptDetail attempt={attempt} historical />
             </RecordDetail>
           )}
@@ -360,7 +354,9 @@ function PositionRanges({
       items={positions}
       id={({ lot_id, start, end }) => `${lot_id}:${start}:${end}`}
       render={({ lot_id, start, end }) => (
-        <p className="p-2 text-sm tabular-nums">{t("positionRange", { id: lot_id, start, end })}</p>
+        <p className="p-2 text-sm tabular-nums">
+          {t("positionRange", { id: lot_id, start, last: end - 1 })}
+        </p>
       )}
     />
   );
@@ -395,7 +391,7 @@ function ShipmentDetail({
           {value.change.adjustment?.kind === "credit" && (
             <Metrics
               entries={value.change.adjustment.credits.map(({ line_id, allocation }) => [
-                t("creditLine", { id: line_id }),
+                value.receipt ? creditLineName(value.receipt.allocation, line_id) : t("creditLine"),
                 formatMinorMoney(
                   allocation.minor_units,
                   value.currency,
@@ -496,11 +492,7 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
           id={(item) => item.lot_id}
           render={(item) => (
             <RecordDetail
-              title={
-                t("lotRef", { id: item.lot_id, version: item.receipt_version }) +
-                " · " +
-                timestamp(item.closed_at, zone)
-              }
+              title={t("lotRef", { id: item.lot_id }) + " · " + timestamp(item.closed_at, zone)}
             >
               <Manufacturing data={item.totals} currency={currency} />
               <RecordDetail title={t("lotReceipt")}>
@@ -521,18 +513,12 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
           render={(item) => (
             <RecordDetail
               title={
-                t("shipmentRef", { id: item.shipment_id, version: item.dispatch_version }) +
+                t("shipmentRef", { id: item.shipment_id }) +
                 " · " +
                 timestamp(item.dispatched_at, zone)
               }
             >
               <Delivered data={item.totals} currency={currency} />
-              <Metrics
-                entries={[
-                  [t("issuedVersion"), valueText(item.issued_version)],
-                  [t("allocationVersion"), valueText(item.allocation_version)],
-                ]}
-              />
               <RecordDetail title={t("dispatchReceipt")}>
                 <ShipmentDetail
                   id={item.shipment_id}
@@ -545,9 +531,7 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
                   items={item.lots}
                   id={(lot) => lot.lot_id}
                   render={(lot) => (
-                    <RecordDetail
-                      title={t("lotRef", { id: lot.lot_id, version: lot.receipt_version })}
-                    >
+                    <RecordDetail title={t("lotRef", { id: lot.lot_id })}>
                       <Metrics
                         entries={[
                           [t("deliveredUnits"), valueText(lot.units)],
@@ -578,7 +562,7 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
             <RecordDetail
               title={[
                 t(item.kind),
-                t("shipmentRef", { id: item.shipment_id, version: item.revision }),
+                t("shipmentRef", { id: item.shipment_id }),
                 timestamp(item.effective_at, zone),
               ].join(" · ")}
             >

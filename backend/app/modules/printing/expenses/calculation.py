@@ -223,12 +223,14 @@ def calculate_lot(
         + lot.amount.micros
         + piece.amount.micros,
     )
-    average = (
-        Money(currency, round_half_up(Fraction(total.micros, accepted_units)))
-        if accepted_units
-        else None
-    )
-    return LotCost(accepted_units, lot, piece, total, average)
+    return LotCost(accepted_units, lot, piece, total, piece_cost(total, accepted_units))
+
+
+def piece_cost(total: Money, accepted_units: int) -> Money | None:
+    """The lot total spread over its accepted pieces; a loss lot has none."""
+    if accepted_units == 0:
+        return None
+    return Money(total.currency, round_half_up(Fraction(total.micros, accepted_units)))
 
 
 @dataclass(frozen=True, slots=True)

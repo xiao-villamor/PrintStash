@@ -25,6 +25,8 @@ const firstLot = {
   state: "closed",
   version: 1,
   total: "6",
+  cost_per_unit: "2.000000",
+  available_units: 3,
   build_id: null,
   closed_at: date,
   created_at: date,

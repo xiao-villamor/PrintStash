@@ -9,12 +9,78 @@ import { onAuthChange } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
 import { useUiLocale } from "@/lib/i18n";
 import { getSessionVersion } from "@/lib/session-transport";
-import { exactMoneyTitle, formatMoney } from "@/lib/currency";
+import type { CostLotSummary } from "@/lib/api/cost-lots";
+import { cn } from "@/lib/utils";
 import { date, quantity } from "./format";
-import { Loading, ReadFailure } from "./presentation";
+import { Loading, ReadFailure, Money } from "./presentation";
 import { clearLotReads, useCostLots, type LotAccess } from "./queries";
 import { lotText } from "./text";
 import { LotWorkspace } from "./workspace";
+
+const head = "w-0 whitespace-nowrap px-3 py-2 text-right font-medium";
+const figure = "w-0 whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums";
+
+/** Why a lot has no cost per piece yet, in the words of what to do about it. */
+function pendingCost(lot: CostLotSummary) {
+  if (lot.state === "draft") return lotText("draftRow");
+  if (lot.state === "archived") return lotText("archivedRow");
+  return lotText("lossRow");
+}
+
+/**
+ * One lot as a row: the pieces it accepted, what each cost and how many are
+ * still free to ship. A lot without those figures says why instead.
+ */
+function LotRow({ lot, onSelect }: { lot: CostLotSummary; onSelect: () => void }) {
+  const priced = lot.state === "closed" && lot.cost_per_unit !== null;
+  return (
+    <tr
+      className={cn(
+        "cursor-pointer border-t hover:bg-muted/50",
+        lot.state === "archived" && "text-muted-foreground",
+      )}
+      onClick={onSelect}
+    >
+      <th scope="row" className="max-w-0 min-w-48 py-1.5 pr-3 pl-2 text-left font-normal">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-auto max-w-full justify-start px-2 py-1 font-medium"
+          onClick={(event) => {
+            event.stopPropagation();
+            onSelect();
+          }}
+        >
+          <span className="truncate">{lot.reference}</span>
+        </Button>
+      </th>
+      <td className="w-0 px-3 py-2.5">
+        <Chip tone={lot.state === "closed" ? "success" : "neutral"}>{lotText(lot.state)}</Chip>
+      </td>
+      {priced ? (
+        <>
+          <td className={figure}>{quantity(lot.accepted_units)}</td>
+          <td className={cn(figure, "font-semibold")}>
+            <Money value={lot.cost_per_unit} currency={lot.currency} />
+          </td>
+          <td className={figure}>
+            {lot.available_units === null ? lotText("unavailable") : quantity(lot.available_units)}
+          </td>
+        </>
+      ) : (
+        <td colSpan={3} className="px-3 py-2.5 text-right text-xs text-muted-foreground">
+          {pendingCost(lot)}
+        </td>
+      )}
+      <td className={figure}>
+        {lot.total !== null && <Money value={lot.total} currency={lot.currency} />}
+      </td>
+      <td className="w-0 px-3 py-2.5 pr-4 text-right whitespace-nowrap text-muted-foreground">
+        {date(lot.closed_at ?? lot.created_at)}
+      </td>
+    </tr>
+  );
+}
 
 function LotsList({
   access,
@@ -60,41 +126,40 @@ function LotsList({
         />
       )}
       {items.length > 0 && (
-        <ul className="divide-y divide-border border-t">
-          {items.map((lot) => (
-            <li key={lot.id}>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="grid h-auto w-full grid-cols-2 items-center gap-3 py-3 text-start whitespace-normal md:grid-cols-[2fr_1fr_1fr_1fr_1fr]"
-                onClick={() => onSelect(lot.id)}
-              >
-                <span className="min-w-0 break-words">{lot.reference}</span>
-                <span>
-                  <Chip tone={lot.state === "closed" ? "success" : "neutral"}>
-                    {lotText(lot.state)}
-                  </Chip>
-                </span>
-                <span className="font-normal text-muted-foreground">
-                  {date(lot.closed_at ?? lot.created_at)}
-                </span>
-                {lot.state === "closed" && (
-                  <>
-                    <span className="text-right tabular-nums">
-                      {lotText("acceptedCount", { count: quantity(lot.accepted_units) })}
-                    </span>
-                    <span
-                      className="text-right tabular-nums"
-                      title={exactMoneyTitle(lot.total, lot.currency)}
-                    >
-                      {formatMoney(lot.total, lot.currency)}
-                    </span>
-                  </>
-                )}
-              </Button>
-            </li>
-          ))}
-        </ul>
+        <div className="overflow-x-auto rounded-lg border">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/30 text-xs text-muted-foreground">
+              <tr>
+                <th scope="col" className={cn(head, "w-auto pl-4 text-left")}>
+                  {lotText("colLot")}
+                </th>
+                <th scope="col" className={cn(head, "text-left")}>
+                  {lotText("colStatus")}
+                </th>
+                <th scope="col" className={head}>
+                  {lotText("colAccepted")}
+                </th>
+                <th scope="col" className={head}>
+                  {lotText("colPerPiece")}
+                </th>
+                <th scope="col" className={head}>
+                  {lotText("colReady")}
+                </th>
+                <th scope="col" className={head}>
+                  {lotText("colTotal")}
+                </th>
+                <th scope="col" className={cn(head, "pr-4")}>
+                  {lotText("colDate")}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((lot) => (
+                <LotRow key={lot.id} lot={lot} onSelect={() => onSelect(lot.id)} />
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {query.hasNextPage && (
         <Button

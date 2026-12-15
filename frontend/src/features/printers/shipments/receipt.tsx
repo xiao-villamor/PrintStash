@@ -17,14 +17,12 @@ function postedMoney(minor: string, allocation: ShipmentAllocation) {
 export function Stock({ lot }: { lot: LotAvailability }) {
   return (
     <span className="text-sm text-muted-foreground">
-      {text("stock", {
-        accepted: lot.accepted,
-        committed: lot.committed,
-        reserved: lot.reserved,
-        shipped: lot.shipped,
-        unusable: lot.returned_unusable,
-        free: lot.free,
-      })}
+      {[
+        text("stockFree", { free: lot.free, accepted: lot.accepted }),
+        ...(lot.reserved ? [text("stockReserved", { count: lot.reserved })] : []),
+        ...(lot.shipped ? [text("stockShipped", { count: lot.shipped })] : []),
+        ...(lot.returned_unusable ? [text("stockUnusable", { count: lot.returned_unusable })] : []),
+      ].join(" · ")}
     </span>
   );
 }
@@ -47,6 +45,7 @@ function RangeList({
   );
 }
 
+/** Each lot's share of one cost line, summed in exact minor units. */
 function PostedShares({
   allocation,
   posted,
@@ -54,12 +53,24 @@ function PostedShares({
   allocation: ShipmentAllocation;
   posted: PostedAllocation;
 }) {
+  const lots = new Map<number, { pieces: number; minor: bigint }>();
+  for (const range of posted.positions) {
+    const share = lots.get(range.lot_id) ?? { pieces: 0, minor: 0n };
+    const pieces = range.end - range.start;
+    share.pieces += pieces;
+    share.minor += BigInt(range.minor_units_per_position) * BigInt(pieces);
+    lots.set(range.lot_id, share);
+  }
+  if (lots.size < 2) return null;
   return (
     <ul className="mt-1 grid gap-1 text-sm text-muted-foreground">
-      {posted.positions.map((range) => (
-        <li key={`${range.lot_id}:${range.start}`}>
-          {lotName(allocation, range.lot_id)} · {ordinalLabel(range)} ·{" "}
-          {text("perPiece", { amount: postedMoney(range.minor_units_per_position, allocation) })}
+      {[...lots].map(([lotId, share]) => (
+        <li key={lotId}>
+          {text("lotShare", {
+            lot: lotName(allocation, lotId),
+            count: share.pieces,
+            amount: postedMoney(share.minor.toString(), allocation),
+          })}
         </li>
       ))}
     </ul>
@@ -86,11 +97,10 @@ function Allocation({ value }: { value: ShipmentAllocation }) {
             <dt className="font-medium wrap-anywhere">{line.label}</dt>
             <dd className="tabular-nums">
               {postedMoney(allocation.minor_units, value)}
-              {!/^0(?:\.0+)?$/.test(rounding_adjustment) && (
+              {!/^-?0(?:\.0+)?$/.test(rounding_adjustment) && (
                 <p className="text-muted-foreground">
-                  {text("technical", { amount: formatMoney(amount, value.currency) })} ·{" "}
-                  {text("rounding", {
-                    amount: formatMoney(rounding_adjustment, value.currency),
+                  {text("roundedFrom", {
+                    amount: formatMoney(amount, value.currency, { rate: true }),
                   })}
                 </p>
               )}
@@ -183,9 +193,6 @@ export function Receipt({ shipment }: { shipment: ShipmentRead }) {
       <h4 className="font-semibold">
         {text(shipment.state === "dispatched" ? "issued" : "allocation")}
       </h4>
-      <p className="text-sm text-muted-foreground">
-        {text("issuedRevision", { version: issue.issued_version })}
-      </p>
       <Allocation value={issue.allocation} />
       {shipment.change.adjustment && (
         <Adjustment effect={shipment.change.adjustment} allocation={issue.allocation} />

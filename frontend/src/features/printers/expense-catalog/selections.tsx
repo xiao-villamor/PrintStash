@@ -99,10 +99,7 @@ export function ExpenseSelectionEditor({
                   <p className="font-medium">{line.label}</p>
                   <p className="text-muted-foreground">
                     {selection.source === "catalog"
-                      ? catalogText("templateSource", {
-                          id: selection.item_id,
-                          version: selection.version,
-                        })
+                      ? catalogText("templateSource")
                       : catalogText("manualSource")}
                   </p>
                 </div>

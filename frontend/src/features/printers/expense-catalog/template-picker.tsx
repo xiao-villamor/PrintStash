@@ -157,11 +157,7 @@ function RevisionOptions({
                 <option value="">{catalogText("pickTemplate")}</option>
                 {matches.map((revision) => (
                   <option key={revision.id} value={revision.id}>
-                    {revision.line.label} ·{" "}
-                    {catalogText("templateSource", {
-                      id: revision.item_id,
-                      version: revision.version,
-                    })}
+                    {revision.line.label}
                   </option>
                 ))}
               </select>

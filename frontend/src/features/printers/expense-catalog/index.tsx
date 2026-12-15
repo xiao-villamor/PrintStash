@@ -263,7 +263,6 @@ function TemplateHistory({ item, onClose }: { item: ExpenseItem; onClose: () => 
               <li key={revision.id} className="grid gap-1 py-3 text-sm">
                 <p className="font-medium">
                   {catalogText("historyEntry", {
-                    version: revision.version,
                     date: expenseDate(revision.effective_from),
                   })}
                 </p>
@@ -450,7 +449,7 @@ function PeriodReceipt({ receipt, onClose }: { receipt: ExpensePeriod; onClose: 
               <br />
               <span className="text-muted-foreground">
                 {expense.source === "catalog"
-                  ? catalogText("templateSource", { id: expense.item_id, version: expense.version })
+                  ? catalogText("templateSource")
                   : catalogText("manualSource")}
               </span>
             </dt>

@@ -11,10 +11,10 @@ import {
   type CostLotIntent,
 } from "@/lib/api/cost-lots";
 import { formatNumber } from "@/lib/format";
-import { uiText } from "@/lib/locale";
+import { currentLocale, uiText } from "@/lib/locale";
 import { vaultConfigOptions } from "@/lib/queries/settings-config";
 import { ExpenseLines, type ExpenseLine } from "../expense-lines";
-import { attemptFacts, finishedStates } from "./format";
+import { attemptFacts, finishedStates, printNames, type PrintNames } from "./format";
 import { Facts, Loading, ReadFailure, RefreshButton } from "./presentation";
 import { useLotBuild, useLotCandidates, type LotAccess } from "./queries";
 import { lotText } from "./text";
@@ -44,15 +44,15 @@ function changed(base: CostLotDraft, draft: CostLotDraft): Partial<CostLotDraft>
   };
 }
 
-function candidateTitle(item: CostLotCandidate) {
-  return item.remote_filename
-    ? `${item.remote_filename} · ${lotText("attempt", { id: item.id })}`
-    : lotText("attempt", { id: item.id });
+/** Saved labels name the selection before its candidates page loads. */
+function labelsOf(lot: CostLot | undefined): ReadonlyMap<number, PrintNames> {
+  return new Map(lot?.attempt_labels.map((label) => [label.attempt_id, printNames(label)]));
 }
 
 function AttemptPicker({
   access,
   lotId,
+  labels,
   ids,
   buildId,
   onSelection,
@@ -61,6 +61,7 @@ function AttemptPicker({
 }: {
   access: LotAccess;
   lotId: number | null;
+  labels: ReadonlyMap<number, PrintNames>;
   ids: number[];
   buildId: number | null;
   onSelection: (ids: number[]) => void;
@@ -109,10 +110,7 @@ function AttemptPicker({
       </p>
       {buildId !== null && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium">
-            {lotText("assemblyId", { id: buildId })}
-            {build.data && <> · {build.data.name}</>}
-          </span>
+          <span className="text-sm font-medium">{build.data?.name ?? lotText("assembly")}</span>
           <Button type="button" size="sm" variant="ghost" onClick={() => onBuild(null)}>
             {lotText("assemblyClear")}
           </Button>
@@ -128,17 +126,24 @@ function AttemptPicker({
         <ul className="divide-y divide-border">
           {ids.map((id) => {
             const item = knownRow(id);
+            const names = item ? printNames(item) : labels.get(id);
+            const title = names?.file ?? lotText("printUnavailable");
             return (
               <li key={id} className="flex items-start justify-between gap-2 py-1">
                 <div className="min-w-0 text-sm break-words">
-                  {item ? candidateTitle(item) : lotText("attempt", { id })}
-                  {item && <p className="text-muted-foreground">{attemptFacts(item)}</p>}
+                  {title}
+                  {item && <p className="text-muted-foreground">{attemptFacts(item, names)}</p>}
+                  {!item && names && (
+                    <p className="text-muted-foreground">
+                      {[names.model, names.printer].filter(Boolean).join(" · ")}
+                    </p>
+                  )}
                 </div>
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
-                  aria-label={lotText("removeAttempt", { id })}
+                  aria-label={lotText("removeAttempt", { name: title })}
                   onClick={() => onSelection(ids.filter((other) => other !== id))}
                 >
                   {uiText("Remove")}
@@ -191,7 +196,8 @@ function AttemptPicker({
           const assemblyMismatch = buildId !== null && item.build_id !== buildId;
           const unavailable =
             !finishedStates.has(item.state) || productMismatch || assemblyMismatch;
-          const title = candidateTitle(item);
+          const names = printNames(item);
+          const title = names.file;
           return (
             <li key={item.id} className="flex flex-wrap items-start gap-2 px-1 py-2">
               <label className="flex min-w-0 flex-1 items-start gap-2 text-sm">
@@ -208,7 +214,7 @@ function AttemptPicker({
                 <span className="min-w-0 break-words">
                   <span className="block font-medium">{title}</span>
                   <span className="block text-muted-foreground">
-                    {attemptFacts(item)}
+                    {attemptFacts(item, names)}
                     {assemblyMismatch && <> · {lotText("otherAssembly")}</>}
                     {productMismatch && <> · {lotText("otherProduct")}</>}
                   </span>
@@ -229,7 +235,7 @@ function AttemptPicker({
                       choose(item, true);
                   }}
                 >
-                  {lotText("assemblySelect", { id: item.build_id })}
+                  {lotText("assemblySelect")}
                 </Button>
               )}
             </li>
@@ -252,11 +258,10 @@ function AttemptPicker({
   );
 }
 
-export function DraftFacts({ lot }: { lot: CostLot }) {
+export function DraftFacts({ lot, buildName }: { lot: CostLot; buildName?: string }) {
   const assembly: [string, string][] =
-    lot.build_id === null
-      ? []
-      : [[lotText("assembly"), lotText("assemblyId", { id: lot.build_id })]];
+    lot.build_id === null ? [] : [[lotText("assembly"), buildName ?? lotText("assemblyLinked")]];
+  const models = [...new Set([...labelsOf(lot).values()].map((names) => names.model))];
   return (
     <Facts
       fields={[
@@ -265,7 +270,12 @@ export function DraftFacts({ lot }: { lot: CostLot }) {
         [
           lotText("attempts"),
           lot.attempt_ids.length > 0
-            ? lot.attempt_ids.map((id) => lotText("attempt", { id })).join(" · ")
+            ? lotText("printCount", {
+                count: lot.attempt_ids.length,
+                models: new Intl.ListFormat(currentLocale(), { type: "conjunction" }).format(
+                  models,
+                ),
+              })
             : lotText("noSelection"),
         ],
         ...assembly,
@@ -425,6 +435,7 @@ export function DraftEditor({
         <AttemptPicker
           access={access}
           lotId={base?.id ?? null}
+          labels={labelsOf(base)}
           ids={draft.attempt_ids}
           buildId={draft.build_id}
           disabled={busy || frozen}

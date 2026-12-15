@@ -2,20 +2,24 @@
 
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from decimal import Decimal
 from typing import cast
 
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
+from sqlalchemy import and_, func
 from sqlalchemy.orm import QueryableAttribute, load_only
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
+    SENTINEL_MODEL_HASH,
+    Model,
     MultipartBuild,
     MultipartBuildAttempt,
     MultipartBuildPart,
+    Printer,
     User,
 )
 from app.db.models.cost_lots import (
@@ -26,6 +30,7 @@ from app.db.models.cost_lots import (
     LotState,
 )
 from app.db.models.production_attempts import ProductionAttempt
+from app.db.models.shipments import ShipmentClaim
 from app.db.scopes import live
 from app.db.transactions import begin_write, read_snapshot, rollback_on_failure
 from app.modules.analytics.outbox import invalidate_costs
@@ -38,6 +43,7 @@ from app.modules.printing.expenses.calculation import (
     CalculatedExpense,
     LotCost,
     calculate_lot,
+    piece_cost,
 )
 from app.modules.printing.expenses.charges import AttemptCharge
 from app.modules.printing.expenses.currencies import currency_for
@@ -47,6 +53,7 @@ from app.modules.printing.production_attempts import TERMINAL
 from app.schemas.cost_lots import (
     CandidatePage,
     LotAttemptCharge,
+    LotAttemptLabel,
     LotCandidate,
     LotClose,
     LotConfirmedOutput,
@@ -104,8 +111,37 @@ def _assignments(session: Session, lot_id: int) -> list[CostLotAttempt]:
     )
 
 
-def _summary(lot: CostLot) -> LotSummary:
+# External prints point at a sentinel model that is not part of the library.
+_library_model = and_(
+    col(Model.id) == col(ProductionAttempt.model_id),
+    col(Model.hash) != SENTINEL_MODEL_HASH,
+)
+
+
+def _committed_units(session: Session, lot_ids: Collection[int]) -> dict[int, int]:
+    """Pieces each lot has reserved, shipped or lost to unusable returns."""
+    if not lot_ids:
+        return {}
+    rows = session.exec(
+        select(
+            col(ShipmentClaim.lot_id),
+            func.sum(col(ShipmentClaim.end) - col(ShipmentClaim.start)),
+        )
+        .where(col(ShipmentClaim.lot_id).in_(lot_ids))
+        .group_by(col(ShipmentClaim.lot_id))
+    ).all()
+    return {lot_id: int(units) for lot_id, units in rows}
+
+
+def _summary(lot: CostLot, committed: int) -> LotSummary:
     assert lot.id is not None
+    total = (
+        Money(lot.currency, lot.total_micros) if lot.total_micros is not None else None
+    )
+    closed = lot.state == LotState.CLOSED
+    per_piece = (
+        piece_cost(total, lot.accepted_units) if closed and total is not None else None
+    )
     return LotSummary(
         id=lot.id,
         reference=lot.reference,
@@ -113,28 +149,72 @@ def _summary(lot: CostLot) -> LotSummary:
         accepted_units=lot.accepted_units,
         state=lot.state,
         version=lot.version,
-        total=_money_text(Money(lot.currency, lot.total_micros))
-        if lot.total_micros is not None
-        else None,
+        total=_money_text(total) if total is not None else None,
+        cost_per_unit=_money_text(per_piece) if per_piece is not None else None,
+        # Same count as shipment availability: only free pieces can ship.
+        available_units=lot.accepted_units - committed if closed else None,
         build_id=lot.build_id,
         closed_at=ensure_utc(lot.closed_at) if lot.closed_at else None,
         created_at=ensure_utc(lot.created_at),
     )
 
 
-def _read(lot: CostLot, assignments: list[CostLotAttempt]) -> LotRead:
+def _labels(
+    session: Session, attempt_ids: Collection[int]
+) -> tuple[LotAttemptLabel, ...]:
+    """Current names for display. Receipts keep IDs so renames never change a hash."""
+    if not attempt_ids:
+        return ()
+    rows = session.exec(
+        select(
+            col(ProductionAttempt.id),
+            col(ProductionAttempt.remote_filename),
+            col(Model.name),
+            col(Printer.name),
+        )
+        .outerjoin(Model, _library_model)
+        .outerjoin(Printer, col(Printer.id) == col(ProductionAttempt.printer_id))
+        .where(col(ProductionAttempt.id).in_(attempt_ids))
+        .order_by(col(ProductionAttempt.id))
+    ).all()
+    labels = []
+    for attempt_id, file_name, model_name, printer_name in rows:
+        assert attempt_id is not None
+        labels.append(
+            LotAttemptLabel(
+                attempt_id=attempt_id,
+                model_name=model_name,
+                printer_name=printer_name,
+                file_name=file_name,
+            )
+        )
+    return tuple(labels)
+
+
+def _read(session: Session, lot: CostLot, assignments: list[CostLotAttempt]) -> LotRead:
+    assert lot.id is not None
     draft = _draft(lot, assignments)
+    receipt = (
+        LotReceipt.model_validate(lot.receipt) if lot.receipt is not None else None
+    )
+    confirmation = (
+        LotConfirmedOutput.model_validate(lot.confirmation)
+        if lot.confirmation is not None
+        else None
+    )
+    shown = set(draft.attempt_ids)
+    for output in (receipt, confirmation):
+        if output is not None:
+            shown.update(attempt.attempt_id for attempt in output.evidence.attempts)
+    committed = _committed_units(session, (lot.id,)).get(lot.id, 0)
     return LotRead(
-        **_summary(lot).model_dump(),
+        **_summary(lot, committed).model_dump(),
         attempt_ids=draft.attempt_ids,
         lot_lines=draft.lot_lines,
         piece_lines=draft.piece_lines,
-        confirmation=LotConfirmedOutput.model_validate(lot.confirmation)
-        if lot.confirmation is not None
-        else None,
-        receipt=LotReceipt.model_validate(lot.receipt)
-        if lot.receipt is not None
-        else None,
+        confirmation=confirmation,
+        receipt=receipt,
+        attempt_labels=_labels(session, shown),
     )
 
 
@@ -166,8 +246,12 @@ def page(session: Session, actor: User, cursor: int, limit: int) -> LotPage:
             .order_by(col(CostLot.id))
             .limit(limit + 1)
         ).all()
+        page_rows = rows[:limit]
+        committed = _committed_units(
+            session, [row.id for row in page_rows if row.id is not None]
+        )
         return LotPage(
-            items=[_summary(row) for row in rows[:limit]],
+            items=[_summary(row, committed.get(row.id or 0, 0)) for row in page_rows],
             next_cursor=rows[limit - 1].id if len(rows) > limit else None,
         )
 
@@ -175,7 +259,7 @@ def page(session: Session, actor: User, cursor: int, limit: int) -> LotPage:
 def get(session: Session, actor: User, lot_id: int) -> LotRead:
     with read_snapshot(session):
         _require_admin(session, actor)
-        return _read(_lot(session, lot_id), _assignments(session, lot_id))
+        return _read(session, _lot(session, lot_id), _assignments(session, lot_id))
 
 
 def _digest(payload: dict) -> str:
@@ -349,7 +433,7 @@ def _set_draft(
 def create(session: Session, actor: User, payload: LotDraft, key: str) -> LotRead:
     def apply(_: CostLot | None, _actor_id: int) -> LotRead:
         lot = CostLot(reference=payload.reference, currency=payload.currency)
-        return _read(lot, _set_draft(session, lot, [], payload))
+        return _read(session, lot, _set_draft(session, lot, [], payload))
 
     return _write(session, actor, LotAction.CREATE, None, payload, key, apply)
 
@@ -372,7 +456,7 @@ def patch(
                 "cost_lot_invalid_draft", kind=ErrorKind.UNPROCESSABLE
             ) from error
         lot.version += 1
-        return _read(lot, _set_draft(session, lot, links, revised))
+        return _read(session, lot, _set_draft(session, lot, links, revised))
 
     return _write(session, actor, LotAction.PATCH, lot_id, payload, key, apply)
 
@@ -591,7 +675,7 @@ def confirm_output(
         lot.accepted_units = payload.accepted_units
         lot.version += 1
         session.add(lot)
-        return _read(lot, links)
+        return _read(session, lot, links)
 
     return _write(session, actor, LotAction.CONFIRM_OUTPUT, lot_id, payload, key, apply)
 
@@ -634,7 +718,7 @@ def close(
             session.add(link)
         session.add(lot)
         invalidate_costs(session)
-        return _read(lot, links)
+        return _read(session, lot, links)
 
     return _write(session, actor, LotAction.CLOSE, lot_id, payload, key, apply)
 
@@ -660,7 +744,7 @@ def archive(
         lot.state = LotState.ARCHIVED
         lot.version += 1
         session.add(lot)
-        return _read(lot, links)
+        return _read(session, lot, links)
 
     return _write(session, actor, LotAction.ARCHIVE, lot_id, payload, key, apply)
 
@@ -695,8 +779,16 @@ def candidates(
             .limit(1)
             .scalar_subquery()
         )
-        query = select(ProductionAttempt, assembly.label("build_id")).where(
-            col(ProductionAttempt.state).in_(TERMINAL), ~occupied.exists()
+        query = (
+            select(
+                ProductionAttempt,
+                assembly.label("build_id"),
+                col(Model.name),
+                col(Printer.name),
+            )
+            .outerjoin(Model, _library_model)
+            .outerjoin(Printer, col(Printer.id) == col(ProductionAttempt.printer_id))
+            .where(col(ProductionAttempt.state).in_(TERMINAL), ~occupied.exists())
         )
         if q:
             query = query.where(
@@ -708,7 +800,7 @@ def candidates(
             query.order_by(col(ProductionAttempt.id).desc()).limit(limit + 1)
         ).all()
         items = []
-        for attempt, build_id in rows[:limit]:
+        for attempt, build_id, model_name, printer_name in rows[:limit]:
             assert attempt.id is not None
             items.append(
                 LotCandidate(
@@ -716,8 +808,10 @@ def candidates(
                     historical_job_id=attempt.historical_job_id,
                     ordinal=attempt.ordinal,
                     model_id=attempt.model_id,
+                    model_name=model_name,
                     remote_filename=attempt.remote_filename,
                     printer_id=attempt.printer_id,
+                    printer_name=printer_name,
                     state=attempt.state,
                     finished_at=ensure_utc(attempt.finished_at)
                     if attempt.finished_at

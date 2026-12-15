@@ -160,7 +160,6 @@ function TemplateForm({
         {editing && (
           <p className="text-sm text-muted-foreground">
             {catalogText("historyEntry", {
-              version: editing.revision.version,
               date: expenseDate(editing.revision.effective_from),
             })}
           </p>
@@ -230,7 +229,6 @@ function TemplateForm({
                 />{" "}
                 ·{" "}
                 {catalogText("historyEntry", {
-                  version: latest.data.revision.version,
                   date: expenseDate(latest.data.revision.effective_from),
                 })}
               </p>
