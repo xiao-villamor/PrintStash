@@ -12,14 +12,16 @@ import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { getSessionVersion } from "@/lib/session-transport";
 import type { CostLotSummary } from "@/lib/api/cost-lots";
 import { cn } from "@/lib/utils";
-import { date, quantity } from "./format";
+import { MeasureBar } from "@/components/statistics/measure-bar";
+import { reportText } from "../cost-reports/text";
+import { date } from "./format";
 import { Loading, ReadFailure, Money } from "./presentation";
 import { clearLotReads, useCostLots, type LotAccess } from "./queries";
 import { lotText } from "./text";
 import { LotWorkspace } from "./workspace";
 
-const head = "w-0 whitespace-nowrap px-3 py-2 text-right font-medium";
-const figure = "w-0 whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums";
+const head = " whitespace-nowrap px-3 py-2 text-right font-medium";
+const figure = " whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums";
 
 /** Why a lot has no cost per piece yet, in the words of what to do about it. */
 function pendingCost(lot: CostLotSummary) {
@@ -70,20 +72,31 @@ function LotRow({ lot, onSelect }: { lot: CostLotSummary; onSelect: () => void }
       </th>
       {priced ? (
         <>
-          <td className={figure}>{quantity(lot.accepted_units)}</td>
+          <td className={figure}>{reportText("piecesCount", { count: lot.accepted_units })}</td>
           <td className={cn(figure, "font-semibold")}>
             <Money value={lot.cost_per_unit} currency={lot.currency} />
           </td>
           <td className={figure}>
-            {lot.available_units === null ? lotText("unavailable") : quantity(lot.available_units)}
+            {lot.available_units === null ? (
+              lotText("unavailable")
+            ) : (
+              <span className="flex items-center justify-end gap-3">
+                <MeasureBar className="w-24" fraction={lot.available_units / lot.accepted_units} />
+                <span className="min-w-20">
+                  {reportText("piecesCount", { count: lot.available_units })}
+                </span>
+              </span>
+            )}
           </td>
         </>
       ) : (
         <>
-          {isLoss(lot) && <td className={figure}>{quantity(lot.accepted_units)}</td>}
+          {isLoss(lot) && (
+            <td className={figure}>{reportText("piecesCount", { count: lot.accepted_units })}</td>
+          )}
           <td
             colSpan={isLoss(lot) ? 2 : 3}
-            className="px-3 py-2.5 text-right text-xs text-muted-foreground"
+            className="px-3 py-2.5 text-left text-sm text-muted-foreground"
           >
             {pendingCost(lot)}
           </td>
@@ -168,7 +181,7 @@ function LotsList({
           <table className="w-full text-sm">
             <thead className="bg-muted/30 text-xs text-muted-foreground">
               <tr>
-                <th scope="col" className={cn(head, "w-auto pl-4 text-left")}>
+                <th scope="col" className={cn(head, "w-1/3 pl-4 text-left")}>
                   {lotText("colLot")}
                 </th>
                 <th scope="col" className={head}>

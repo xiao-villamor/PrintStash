@@ -7719,7 +7719,7 @@
   "costLots.colReady": "Listas para enviar",
   "costLots.colTotal": "Total",
   "costLots.colDate": "Fecha",
-  "costLots.draftRow": "Se calcula al cerrarlo",
+  "costLots.draftRow": "Revisa los costes y confirma las piezas",
   "costLots.noAccepted": "Ninguna pieza aceptada",
   "costLots.archivedRow": "Archivado. Sus impresiones quedan libres para otro lote.",
   "costLots.readyNote": "Piezas aceptadas que aún no están en un envío",
@@ -8594,5 +8594,7 @@
   "costDashboards.noShipments": "No se despachó ningún envío en este periodo.",
   "costDashboards.openShipments": "Abrir envíos",
   "costDashboards.noExpenses": "Ningún gasto tiene efecto en este periodo.",
-  "costDashboards.openExpenses": "Abrir gastos"
+  "costDashboards.openExpenses": "Abrir gastos",
+  "costLots.allAccepted": "Aceptar todas las piezas",
+  "costLots.notPriced": "Sin precio aún"
 }

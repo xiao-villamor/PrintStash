@@ -148,6 +148,7 @@ export function LotWorkspace({
     );
     void client.invalidateQueries({ queryKey: key });
     if (command.kind === "edit" || command.kind === "confirm-output") {
+      if (command.kind === "confirm-output") void loadPreview(value);
       setFeedback(command.kind === "edit" ? "saved" : "outputSaved");
     }
   }
@@ -399,6 +400,7 @@ export function LotWorkspace({
                         )}
                         <Button
                           size="sm"
+                          variant={alteredOutput ? "outline" : "default"}
                           disabled={!canClose || busy || detail.isFetching}
                           onClick={() =>
                             setConfirmation({

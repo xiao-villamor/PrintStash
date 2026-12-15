@@ -7719,7 +7719,7 @@
   "costLots.colReady": "Ready to ship",
   "costLots.colTotal": "Total",
   "costLots.colDate": "Date",
-  "costLots.draftRow": "Priced when it closes",
+  "costLots.draftRow": "Preview costs and confirm pieces",
   "costLots.noAccepted": "No accepted pieces",
   "costLots.archivedRow": "Archived. Its prints are free for another lot.",
   "costLots.readyNote": "Accepted pieces not in a shipment yet",
@@ -8594,5 +8594,7 @@
   "costDashboards.noShipments": "No shipments dispatched in this period.",
   "costDashboards.openShipments": "Open shipments",
   "costDashboards.noExpenses": "No expenses take effect in this period.",
-  "costDashboards.openExpenses": "Open expenses"
+  "costDashboards.openExpenses": "Open expenses",
+  "costLots.allAccepted": "Accept all pieces",
+  "costLots.notPriced": "Not priced yet"
 }

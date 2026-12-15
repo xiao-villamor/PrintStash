@@ -7719,7 +7719,7 @@
   "costLots.colReady": "Versandbereit",
   "costLots.colTotal": "Summe",
   "costLots.colDate": "Datum",
-  "costLots.draftRow": "Preis beim Abschluss",
+  "costLots.draftRow": "Kosten prüfen und Stückzahl bestätigen",
   "costLots.noAccepted": "Keine angenommenen Teile",
   "costLots.archivedRow": "Archiviert. Seine Drucke sind für ein anderes Los frei.",
   "costLots.readyNote": "Angenommene Stücke, die noch in keiner Sendung sind",
@@ -8594,5 +8594,7 @@
   "costDashboards.noShipments": "In diesem Zeitraum wurde keine Sendung versandt.",
   "costDashboards.openShipments": "Sendungen öffnen",
   "costDashboards.noExpenses": "In diesem Zeitraum werden keine Ausgaben wirksam.",
-  "costDashboards.openExpenses": "Ausgaben öffnen"
+  "costDashboards.openExpenses": "Ausgaben öffnen",
+  "costLots.allAccepted": "Alle Teile annehmen",
+  "costLots.notPriced": "Preis noch offen"
 }

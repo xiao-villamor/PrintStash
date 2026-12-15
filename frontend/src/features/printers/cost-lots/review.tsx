@@ -74,7 +74,7 @@ function PrintsTable({
   const shows = (pick: (charge: LotAttemptCharge) => string | null | undefined) =>
     attempts.some((charge) => {
       const value = pick(charge);
-      return value === null || value === undefined || Number(value) !== 0;
+      return value != null && Number(value) !== 0;
     });
   const material = shows((charge) => charge.breakdown.material);
   const machine = shows((charge) => charge.breakdown.machine);
@@ -545,7 +545,7 @@ export function LotReview({
       <Headline
         key="accepted"
         label={lotText("accepted")}
-        shown={quantity(review.accepted_units)}
+        shown={reportText("piecesCount", { count: review.accepted_units })}
         note={
           review.produced_units !== null &&
           review.rejected_units !== null &&
@@ -563,8 +563,8 @@ export function LotReview({
       <Headline
         key="ready"
         label={lotText("colReady")}
-        shown={available === null ? null : quantity(available)}
-        note={lotText("readyNote")}
+        shown={available === null ? null : reportText("piecesCount", { count: available })}
+        note={available === null ? reportText("lotAvailabilityMissing") : lotText("readyNote")}
       />,
     );
   }
@@ -628,10 +628,10 @@ export function OutputForm({
 }) {
   const produced = Number(values.produced);
   const accepted = Number(values.accepted);
+  const producedValid = /^\d+$/.test(values.produced) && Number.isSafeInteger(produced);
   const quantityValid =
-    /^\d+$/.test(values.produced) &&
+    producedValid &&
     /^\d+$/.test(values.accepted) &&
-    Number.isSafeInteger(produced) &&
     Number.isSafeInteger(accepted) &&
     accepted <= produced;
   const maximum = review.evidence.assembly?.max_complete_units;
@@ -660,17 +660,14 @@ export function OutputForm({
         });
       }}
     >
-      <fieldset
-        className="grid min-w-0 items-end gap-3 sm:grid-cols-[10rem_10rem_auto]"
-        disabled={disabled || blocked}
-      >
-        <legend className="mb-1 grid gap-0.5 sm:col-span-3">
+      <fieldset className="flex min-w-0 flex-wrap items-end gap-3" disabled={disabled || blocked}>
+        <legend className="mb-1 grid gap-0.5">
           <span className="text-sm font-medium">{lotText("outputTitle")}</span>
           {!review.output_confirmed && (
             <span className="text-sm text-muted-foreground">{lotText("outputHint")}</span>
           )}
         </legend>
-        <label className="grid gap-1 text-sm">
+        <label className="grid w-24 gap-1 text-sm">
           {lotText("produced")}
           <Input
             inputMode="numeric"
@@ -678,7 +675,7 @@ export function OutputForm({
             onChange={(event) => onChange({ ...values, produced: event.target.value })}
           />
         </label>
-        <label className="grid gap-1 text-sm">
+        <label className="grid w-24 gap-1 text-sm">
           {lotText("accepted")}
           <Input
             inputMode="numeric"
@@ -687,18 +684,39 @@ export function OutputForm({
           />
         </label>
         <Button
-          type="submit"
+          type="button"
           size="sm"
           variant="outline"
+          disabled={!producedValid || overMaximum || values.accepted === values.produced}
+          onClick={() => onChange({ ...values, accepted: values.produced })}
+        >
+          {lotText("allAccepted")}
+        </Button>
+        <Button
+          type="submit"
+          size="sm"
+          variant={review.output_confirmed && unchanged ? "outline" : "default"}
           className="justify-self-start"
           disabled={!quantityValid || overMaximum || unchanged}
         >
           {lotText("confirmOutput")}
         </Button>
       </fieldset>
-      {!blocked && !quantityValid && (values.produced !== "" || values.accepted !== "") && (
-        <p className="text-sm text-destructive">{lotText("quantityInvalid")}</p>
-      )}
+      <p role="status" className="text-sm text-muted-foreground">
+        {!unchanged &&
+          quantityValid &&
+          !overMaximum &&
+          !blocked &&
+          lotText("producedNote", {
+            produced: quantity(produced),
+            rejected: quantity(produced - accepted),
+          })}
+      </p>
+      {!blocked &&
+        !quantityValid &&
+        ((values.produced !== "" && !producedValid) || values.accepted !== "") && (
+          <p className="text-sm text-destructive">{lotText("quantityInvalid")}</p>
+        )}
       {!blocked && overMaximum && (
         <p className="text-sm text-destructive">{lotText("maxExceeded")}</p>
       )}

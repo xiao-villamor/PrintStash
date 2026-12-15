@@ -7651,7 +7651,7 @@
   "costLots.colReady": "可发货",
   "costLots.colTotal": "合计",
   "costLots.colDate": "日期",
-  "costLots.draftRow": "关闭时计算",
+  "costLots.draftRow": "预览成本并确认件数",
   "costLots.noAccepted": "没有合格件",
   "costLots.archivedRow": "已归档，其打印可用于其他批次。",
   "costLots.readyNote": "尚未加入发货的合格件",
@@ -8500,5 +8500,7 @@
   "costDashboards.noShipments": "此期间没有发出的运单。",
   "costDashboards.openShipments": "打开运单",
   "costDashboards.noExpenses": "此期间没有生效的费用。",
-  "costDashboards.openExpenses": "打开费用"
+  "costDashboards.openExpenses": "打开费用",
+  "costLots.allAccepted": "全部合格",
+  "costLots.notPriced": "尚未计价"
 }

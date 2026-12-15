@@ -7719,7 +7719,7 @@
   "costLots.colReady": "Prêtes à expédier",
   "costLots.colTotal": "Total",
   "costLots.colDate": "Date",
-  "costLots.draftRow": "Chiffré à la clôture",
+  "costLots.draftRow": "Vérifier les coûts et confirmer les quantités",
   "costLots.noAccepted": "Aucune pièce acceptée",
   "costLots.archivedRow": "Archivé. Ses impressions sont libres pour un autre lot.",
   "costLots.readyNote": "Pièces acceptées pas encore dans un envoi",
@@ -8594,5 +8594,7 @@
   "costDashboards.noShipments": "Aucune expédition envoyée sur cette période.",
   "costDashboards.openShipments": "Ouvrir les expéditions",
   "costDashboards.noExpenses": "Aucune dépense ne prend effet sur cette période.",
-  "costDashboards.openExpenses": "Ouvrir les dépenses"
+  "costDashboards.openExpenses": "Ouvrir les dépenses",
+  "costLots.allAccepted": "Accepter toutes les pièces",
+  "costLots.notPriced": "Coût en attente"
 }

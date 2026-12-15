@@ -7651,7 +7651,7 @@
   "costLots.colReady": "出荷可能",
   "costLots.colTotal": "合計",
   "costLots.colDate": "日付",
-  "costLots.draftRow": "締めたときに算出",
+  "costLots.draftRow": "費用を確認して個数を確定",
   "costLots.noAccepted": "合格品なし",
   "costLots.archivedRow": "アーカイブ済み。印刷は別のロットに使えます。",
   "costLots.readyNote": "まだ出荷に含まれていない合格品",
@@ -8500,5 +8500,7 @@
   "costDashboards.noShipments": "この期間に発送した出荷はありません。",
   "costDashboards.openShipments": "出荷を開く",
   "costDashboards.noExpenses": "この期間に有効な経費はありません。",
-  "costDashboards.openExpenses": "経費を開く"
+  "costDashboards.openExpenses": "経費を開く",
+  "costLots.allAccepted": "すべて良品にする",
+  "costLots.notPriced": "費用未確定"
 }

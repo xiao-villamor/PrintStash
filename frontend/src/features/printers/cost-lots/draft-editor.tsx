@@ -116,144 +116,157 @@ function AttemptPicker({
           </Button>
         </div>
       )}
-      <div className="grid gap-1">
-        <p className="text-sm font-medium" role="status">
-          {lotText("selected", { count: formatNumber(ids.length) })}
-        </p>
-        {ids.length === 0 && (
-          <p className="text-sm text-muted-foreground">{lotText("noSelection")}</p>
-        )}
-        <ul className="divide-y divide-border">
-          {ids.map((id) => {
-            const item = knownRow(id);
-            const names = item ? printNames(item) : labels.get(id);
-            const title = names?.file ?? lotText("printUnavailable");
-            return (
-              <li key={id} className="flex items-start justify-between gap-2 py-1">
-                <div className="min-w-0 text-sm break-words">
-                  {title}
-                  {item && <p className="text-muted-foreground">{attemptFacts(item, names)}</p>}
-                  {!item && names && (
-                    <p className="text-muted-foreground">
-                      {[names.model, names.printer].filter(Boolean).join(" · ")}
-                    </p>
-                  )}
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  aria-label={lotText("removeAttempt", { name: title })}
-                  onClick={() => onSelection(ids.filter((other) => other !== id))}
-                >
-                  {uiText("Remove")}
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-      <div className="flex flex-wrap items-end gap-2">
-        <label className="grid min-w-0 flex-1 gap-1 text-sm">
-          {lotText("search")}
-          <Input
-            type="search"
-            maxLength={128}
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              if (!event.target.value) applySearch("");
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                applySearch(search);
-              }
-            }}
-          />
-        </label>
-        <Button type="button" size="sm" variant="outline" onClick={() => applySearch(search)}>
-          {lotText("searchAction")}
-        </Button>
-      </div>
-      {query.isPending && <Loading />}
-      {query.error && (
-        <ReadFailure
-          message="candidatesFailed"
-          retry={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}
-          busy={query.isFetching}
-        />
-      )}
-      {query.isSuccess && rows.size === 0 && (
-        <p className="text-sm text-muted-foreground">{lotText("candidatesEmpty")}</p>
-      )}
-      {ids.length >= COST_LOT_ATTEMPT_LIMIT && <p className="text-sm">{lotText("attemptLimit")}</p>}
-      <ul className="max-h-72 overflow-y-auto divide-y divide-border">
-        {[...rows.values()].map((item) => {
-          const checked = selectedIds.has(item.id);
-          const productMismatch =
-            buildId === null && model !== undefined && model !== item.model_id;
-          const assemblyMismatch = buildId !== null && item.build_id !== buildId;
-          const unavailable =
-            !finishedStates.has(item.state) || productMismatch || assemblyMismatch;
-          const names = printNames(item);
-          const title = names.file;
-          return (
-            <li key={item.id} className="flex flex-wrap items-start gap-2 px-1 py-2">
-              <label className="flex min-w-0 flex-1 items-start gap-2 text-sm">
-                <input
-                  className="mt-1 size-4 shrink-0 accent-primary focus-visible:ring-ring"
-                  type="checkbox"
-                  checked={checked}
-                  disabled={
-                    disabled || (!checked && (unavailable || ids.length >= COST_LOT_ATTEMPT_LIMIT))
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="grid min-w-0 content-start gap-2">
+          {" "}
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="grid min-w-0 flex-1 gap-1 text-sm">
+              {lotText("search")}
+              <Input
+                type="search"
+                maxLength={128}
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  if (!event.target.value) applySearch("");
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    applySearch(search);
                   }
-                  onChange={(event) => choose(item, event.target.checked)}
-                  aria-label={title}
-                />
-                <span className="min-w-0 break-words">
-                  <span className="block font-medium">{title}</span>
-                  <span className="block text-muted-foreground">
-                    {attemptFacts(item, names)}
-                    {assemblyMismatch && <> · {lotText("otherAssembly")}</>}
-                    {productMismatch && <> · {lotText("otherProduct")}</>}
-                  </span>
-                </span>
-              </label>
-              {item.build_id !== null && item.build_id !== buildId && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    onBuild(item.build_id);
-                    if (
-                      finishedStates.has(item.state) &&
-                      !checked &&
-                      ids.length < COST_LOT_ATTEMPT_LIMIT
-                    )
-                      choose(item, true);
-                  }}
+                }}
+              />
+            </label>
+            <Button type="button" size="sm" variant="outline" onClick={() => applySearch(search)}>
+              {lotText("searchAction")}
+            </Button>
+          </div>
+          {query.isPending && <Loading />}
+          {query.error && (
+            <ReadFailure
+              message="candidatesFailed"
+              retry={() =>
+                void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())
+              }
+              busy={query.isFetching}
+            />
+          )}
+          {query.isSuccess && rows.size === 0 && (
+            <p className="text-sm text-muted-foreground">{lotText("candidatesEmpty")}</p>
+          )}
+          {ids.length >= COST_LOT_ATTEMPT_LIMIT && (
+            <p className="text-sm">{lotText("attemptLimit")}</p>
+          )}
+          <ul className="max-h-60 overflow-y-auto divide-y divide-border">
+            {[...rows.values()].map((item) => {
+              const checked = selectedIds.has(item.id);
+              const productMismatch =
+                buildId === null && model !== undefined && model !== item.model_id;
+              const assemblyMismatch = buildId !== null && item.build_id !== buildId;
+              const unavailable =
+                !finishedStates.has(item.state) || productMismatch || assemblyMismatch;
+              const names = printNames(item);
+              const title = names.file;
+              return (
+                <li
+                  key={item.id}
+                  className="flex flex-wrap items-start gap-2 rounded-md px-2 py-2 hover:bg-muted/50 has-checked:bg-accent has-checked:text-accent-foreground"
                 >
-                  {lotText("assemblySelect")}
-                </Button>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {query.hasNextPage && (
-        <Button
-          className="justify-self-start"
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={query.isFetching}
-          onClick={() => void query.fetchNextPage()}
-        >
-          {lotText("loadMoreAttempts")}
-        </Button>
-      )}
+                  <label className="flex min-w-0 flex-1 items-start gap-2 text-sm">
+                    <input
+                      className="mt-1 size-4 shrink-0 accent-primary focus-visible:ring-ring"
+                      type="checkbox"
+                      checked={checked}
+                      disabled={
+                        disabled ||
+                        (!checked && (unavailable || ids.length >= COST_LOT_ATTEMPT_LIMIT))
+                      }
+                      onChange={(event) => choose(item, event.target.checked)}
+                      aria-label={title}
+                    />
+                    <span className="min-w-0 break-words">
+                      <span className="block font-medium">{title}</span>
+                      <span className="block text-muted-foreground">
+                        {attemptFacts(item, names)}
+                        {assemblyMismatch && <> · {lotText("otherAssembly")}</>}
+                        {productMismatch && <> · {lotText("otherProduct")}</>}
+                      </span>
+                    </span>
+                  </label>
+                  {item.build_id !== null && item.build_id !== buildId && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        onBuild(item.build_id);
+                        if (
+                          finishedStates.has(item.state) &&
+                          !checked &&
+                          ids.length < COST_LOT_ATTEMPT_LIMIT
+                        )
+                          choose(item, true);
+                      }}
+                    >
+                      {lotText("assemblySelect")}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {query.hasNextPage && (
+            <Button
+              className="justify-self-start"
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={query.isFetching}
+              onClick={() => void query.fetchNextPage()}
+            >
+              {lotText("loadMoreAttempts")}
+            </Button>
+          )}
+        </div>{" "}
+        <div className="grid min-w-0 content-start gap-2 rounded-md border bg-muted/30 p-3">
+          <p className="text-sm font-medium" role="status">
+            {lotText("selected", { count: formatNumber(ids.length) })}
+          </p>
+          {ids.length === 0 && (
+            <p className="text-sm text-muted-foreground">{lotText("noSelection")}</p>
+          )}
+          <ul className="max-h-80 overflow-y-auto divide-y divide-border">
+            {ids.map((id) => {
+              const item = knownRow(id);
+              const names = item ? printNames(item) : labels.get(id);
+              const title = names?.file ?? lotText("printUnavailable");
+              return (
+                <li key={id} className="flex items-start justify-between gap-2 py-1">
+                  <div className="min-w-0 text-sm break-words">
+                    {title}
+                    {item && <p className="text-muted-foreground">{attemptFacts(item, names)}</p>}
+                    {!item && names && (
+                      <p className="text-muted-foreground">
+                        {[names.model, names.printer].filter(Boolean).join(" · ")}
+                      </p>
+                    )}
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    aria-label={lotText("removeAttempt", { name: title })}
+                    onClick={() => onSelection(ids.filter((other) => other !== id))}
+                  >
+                    {uiText("Remove")}
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>{" "}
     </fieldset>
   );
 }

@@ -20,6 +20,12 @@ export function Money({
   value: string | null | undefined;
   currency: string | null;
 }) {
+  if (value == null)
+    return (
+      <span className="font-sans text-xs font-normal text-muted-foreground">
+        {lotText("notPriced")}
+      </span>
+    );
   const { number, space, unit } = splitUnit(formatMoney(value, currency));
   return (
     <span title={exactMoneyTitle(value, currency)}>
