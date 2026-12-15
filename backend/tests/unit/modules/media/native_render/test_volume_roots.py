@@ -33,13 +33,16 @@ def _scene(vertices, faces):
     )
 
 
-@pytest.mark.parametrize("module", [None, ModuleType("printstash_native")])
-def test_an_older_extension_can_still_measure_components(monkeypatch, module):
-    monkeypatch.setattr(native_render, "kernels", lambda: module)
-    mesh = tetrahedron()
-    measured = measure_scene(_scene(np.asarray(mesh.vertices), np.asarray(mesh.faces)))
+class TestMeasureScene:
+    @pytest.mark.parametrize("module", [None, ModuleType("printstash_native")])
+    def test_an_older_extension_can_still_measure_components(self, monkeypatch, module):
+        monkeypatch.setattr(native_render, "kernels", lambda: module)
+        mesh = tetrahedron()
+        measured = measure_scene(
+            _scene(np.asarray(mesh.vertices), np.asarray(mesh.faces))
+        )
 
-    assert measured.geometry["volume_mm3"] == 1000.0
+        assert measured.geometry["volume_mm3"] == 1000.0
 
 
 @pytest.mark.usefixtures("with_native_extension")

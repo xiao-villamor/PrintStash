@@ -520,7 +520,7 @@ describe("useLibraryAuthority", () => {
     expect(screen.queryByText("Refresh required")).toBeNull();
   });
 
-  it("checks interleaved selections and a retry separately", async () => {
+  it("checks each interleaved selection once per attempt", async () => {
     const app = renderApp(<Probe />, { routes: { [revisionPath]: () => json(same) } });
     await settled();
     socket.onopen?.();

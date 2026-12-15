@@ -26,7 +26,7 @@ from app.core.config import (
 )
 from app.core.logging import get_logger
 from app.core.time import utcnow
-from app.db.models import File, LibraryRevision, SystemConfig, User
+from app.db.models import File, LibraryRevision, SystemConfig
 from app.modules.storage.storage_providers import (
     SFTPProviderConfig,
     StorageProviderConfig,
@@ -40,7 +40,7 @@ from app.runtime.maintenance import guarded_storage_configuration
 from app.schemas.editing import EditingBase
 from app.schemas.production_costing import PricingRates
 
-from .config_repository import get_or_create
+from .config_repository import get_or_create, is_configured
 
 logger = get_logger(__name__)
 
@@ -186,22 +186,6 @@ def enroll_legacy_local_roots(session: Session) -> dict[str, bool]:
         allow_size_only=thumb_is_co_located and data_enrolled,
     )
     return {"data": data_enrolled, "thumb": thumb_enrolled}
-
-
-def is_configured(session: Session) -> bool:
-    """True once the setup wizard has run *and* at least one user exists.
-
-    Both checks matter: if the DB is wiped but a stale ``system_config`` row
-    survives somehow, we still surface the wizard.
-    """
-    # This is a read-only predicate. In particular, first-run setup calls it
-    # before validating/provisioning a remote root; creating the singleton here
-    # would leave durable config behind when provisioning fails.
-    config = session.get(SystemConfig, 1)
-    if config is None or config.configured_at is None:
-        return False
-    has_user = session.exec(select(User.id).limit(1)).first() is not None
-    return has_user
 
 
 def _merge_config_overlay(config: SystemConfig) -> None:

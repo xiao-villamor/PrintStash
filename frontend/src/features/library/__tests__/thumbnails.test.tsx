@@ -107,7 +107,7 @@ describe("useLibraryThumbnails", () => {
     expect(app.client.getQueryData(libraryBrowseKeys.pages(params))).toBeUndefined();
   });
 
-  it("reads just the announced placeholders and drains notices that arrived during the read", async () => {
+  it("batches notices received during a thumbnail read by model", async () => {
     const pending = Promise.withResolvers<Response>();
     const models: LibraryBrowsePage = {
       ...page,

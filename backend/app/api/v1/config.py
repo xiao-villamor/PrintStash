@@ -20,7 +20,7 @@ from app.core.security import allow_mcp_administration, require_superuser, requi
 from app.db.models import SystemConfig, User
 from app.db.session import get_session
 from app.db.transactions import rollback_on_failure
-from app.modules.administration import config_edits, runtime_config
+from app.modules.administration import config_edits, config_repository, runtime_config
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_operations import (
     serialize_operations,
@@ -490,7 +490,7 @@ def update_config(
             # Runtime remapping would make row-derived keys point at a new root or
             # bucket. There is intentionally no in-place shortcut: a future storage
             # migration must copy, verify, and atomically switch every exact object.
-            if runtime_config.is_configured(
+            if config_repository.is_configured(
                 session
             ) or runtime_config.has_storage_state(session):
                 raise HTTPException(

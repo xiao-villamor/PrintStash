@@ -288,14 +288,12 @@ class TestSTLBudgets:
         assert sampled.sampled_triangles == 2
         assert reads == [source.stat().st_size]
 
-    @pytest.mark.parametrize("encoding", ["binary", "ascii"])
+    @pytest.mark.parametrize(
+        ("encoding", "rewound_bytes"), [("binary", 0), ("ascii", 84)]
+    )
     @pytest.mark.usefixtures("python_ascii_reader")
     def test_materializes_with_bounded_complete_read_passes(
-        self,
-        tmp_path: Path,
-        count_source_reads,
-        encode_stl_facets,
-        expected_materialization_reads,
+        self, tmp_path: Path, count_source_reads, encode_stl_facets, rewound_bytes
     ):
         import numpy as np
 
@@ -312,9 +310,9 @@ class TestSTLBudgets:
         assert materialized.triangles.dtype == np.float64
         assert materialized.measurements.scanned_bytes == len(body)
         assert materialized.measurements.triangle_count == 2
-        # Binary count admits exact allocation directly; ASCII retains blocks
-        # from one complete pass. Its parser probes 84 bytes before rewinding.
-        assert reads == expected_materialization_reads(len(body))
+        # One open handle. Only ASCII rewinds the format probe. The separate
+        # positional check at EOF bypasses this buffered stream.
+        assert reads == [len(body) + rewound_bytes]
 
     @pytest.mark.parametrize("encoding", ["binary", "ascii"])
     def test_keeps_sample_independent_of_chunk(self, tmp_path: Path, encode_stl_count):

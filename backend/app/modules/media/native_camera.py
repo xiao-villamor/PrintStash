@@ -222,9 +222,16 @@ class StudioRasteriser:
         params = native_render._shader_params(shade, base_color)
         if params is None:
             return None
+        # A recovered packet starts after a variable-length JSON header.
+        # Contiguous NumPy views can still be unaligned for Rust's typed buffers.
         try:
             camera = module.StudioView(
-                geometry.vertices, rotation.tolist(), handedness, width, height, params
+                np.require(geometry.vertices, requirements=["A"]),
+                rotation.tolist(),
+                handedness,
+                width,
+                height,
+                params,
             )
         except ValueError:
             # The compact native camera declines extreme coordinate ranges.
@@ -236,8 +243,8 @@ class StudioRasteriser:
             if faces.dtype != np.int64 or not 1 <= len(faces) <= chunk:
                 return None
             count, _, shaded = camera.draw(
-                np.ascontiguousarray(faces),
-                np.ascontiguousarray(geometry.corner_normals[start:end]),
+                np.require(faces, requirements=["C", "A"]),
+                np.require(geometry.corner_normals[start:end], requirements=["C", "A"]),
                 middle,
                 scale,
             )

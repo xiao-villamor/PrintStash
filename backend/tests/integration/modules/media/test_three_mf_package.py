@@ -39,19 +39,20 @@ def native_windows(with_native_extension, monkeypatch):
     monkeypatch.setattr(three_mf_bounds, "_SCAN_CHUNK_BYTES", 64)
 
 
-@pytest.mark.parametrize("old", [False, True])
-def test_preserves_raw_markup_without_a_compatible_module(monkeypatch, old):
-    module = ModuleType("printstash_native") if old else None
-    if module is not None:
-        monkeypatch.setattr(module, "MESH_WINDOW_ABI", 2, raising=False)
-    monkeypatch.setitem(sys.modules, "printstash_native", module)
-    entry = NativeEntry("MeshWindows", "MESH_WINDOW_ABI", 4)
-    monkeypatch.setattr(package, "_MESH_WINDOW", entry)
-    data = b'<vertex x="0"/><triangle v1="1"/><vertex x="1"/>'
-    with zipfile.ZipFile(io.BytesIO(zip_bytes({PART: data}))) as archive:
-        actual = b"".join(package.markup_windows(archive, archive.getinfo(PART)))
+class TestMarkupWindows:
+    @pytest.mark.parametrize("old", [False, True])
+    def test_preserves_raw_markup_without_a_compatible_module(self, monkeypatch, old):
+        module = ModuleType("printstash_native") if old else None
+        if module is not None:
+            monkeypatch.setattr(module, "MESH_WINDOW_ABI", 2, raising=False)
+        monkeypatch.setitem(sys.modules, "printstash_native", module)
+        entry = NativeEntry("MeshWindows", "MESH_WINDOW_ABI", 4)
+        monkeypatch.setattr(package, "_MESH_WINDOW", entry)
+        data = b'<vertex x="0"/><triangle v1="1"/><vertex x="1"/>'
+        with zipfile.ZipFile(io.BytesIO(zip_bytes({PART: data}))) as archive:
+            actual = b"".join(package.markup_windows(archive, archive.getinfo(PART)))
 
-    assert actual == data
+        assert actual == data
 
 
 @pytest.mark.usefixtures("native_windows")
@@ -238,9 +239,6 @@ class TestNativeWindows:
 
         assert placements == {1: [(200.0, 300.0), (0.0, 0.0)]}
 
-    @pytest.mark.skipif(
-        not hasattr(os, "pread"), reason="requires positional ZIP reads"
-    )
     def test_reads_a_file_backed_part_without_a_decoded_round_trip(
         self, tmp_path, monkeypatch
     ):
@@ -324,6 +322,17 @@ class TestNativeWindows:
             with pytest.raises(package.Ambiguous if overlong else TimeoutError):
                 next(windows)
             assert calls == (1 if overlong else 2)
+
+    def test_reads_compressed_parts_without_positional_io(self, tmp_path, monkeypatch):
+        data = b"<model><build/></model>"
+        path = tmp_path / "portable.3mf"
+        path.write_bytes(zip_bytes({PART: data}, compress=True))
+        monkeypatch.delattr(os, "pread", raising=False)
+
+        with zipfile.ZipFile(path) as archive:
+            markup = b"".join(package.markup_windows(archive, archive.getinfo(PART)))
+
+        assert markup == data
 
     @pytest.mark.parametrize("stored", [True, False])
     def test_keeps_the_archive_reader_for_unsupported_inputs(

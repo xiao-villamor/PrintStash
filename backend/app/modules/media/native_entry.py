@@ -1,11 +1,12 @@
 """Versioned entry points shared by admission and supervised media workers."""
 
+import logging
 from importlib import import_module
 from types import ModuleType
 
-from app.core.logging import get_logger
-
-logger = get_logger(__name__)
+# Standalone readers return data on stdout. Inherit the host's log handlers
+# without installing the application handler when probing an optional module.
+logger = logging.getLogger(__name__)
 _UNLOADED = object()
 
 

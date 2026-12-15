@@ -46,7 +46,7 @@ def spec():
 
 
 class TestFrozenEntries:
-    def test_bounds_snapshot_reads_across_repeated_keys_and_pages(
+    def test_bounds_snapshot_reads_for_repeated_keys_across_pages(
         self, execution, spec
     ):
         ctx, _ = execution

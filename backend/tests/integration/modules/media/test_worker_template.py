@@ -191,19 +191,19 @@ else:
     return None if out == "None" else int(out)
 
 
-@pytest.mark.parametrize("mask", [0, 13, 31])
-def test_transports_a_completed_probe_out_of_the_template(mask):
-    assert _verify_in_fresh_template(f"return {mask}", 5) == mask
+class TestIsolatedProbe:
+    @pytest.mark.parametrize("mask", [0, 13, 31])
+    def test_transports_a_completed_probe_out_of_the_template(self, mask):
+        assert _verify_in_fresh_template(f"return {mask}", 5) == mask
 
-
-@pytest.mark.parametrize(
-    "code",
-    [
-        "raise RuntimeError('unavailable')",
-        "os._exit(0)",
-        "os._exit(65)",
-        "time.sleep(10); return 1",
-    ],
-)
-def test_reaps_an_incomplete_template_probe(code):
-    assert _verify_in_fresh_template(code, 0.3) is None
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "raise RuntimeError('unavailable')",
+            "os._exit(0)",
+            "os._exit(65)",
+            "time.sleep(10); return 1",
+        ],
+    )
+    def test_reaps_an_incomplete_template_probe(self, code):
+        assert _verify_in_fresh_template(code, 0.3) is None

@@ -26,6 +26,7 @@ from app.db.models import (
     WorkPriority,
 )
 from app.db.session import get_session_factory
+from app.modules.administration.config_repository import is_configured
 
 from .contracts import JobContext, JobDefinition, SkipReason, Step, WorkItem
 
@@ -189,8 +190,6 @@ def when_configured(expression: str) -> CronFn:
     """A schedule that runs only once first-run setup has configured the vault."""
 
     def cron(session: Session) -> str | None:
-        from app.modules.administration.runtime_config import is_configured
-
         return expression if is_configured(session) else None
 
     return cron

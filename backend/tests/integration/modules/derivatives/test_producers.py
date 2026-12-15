@@ -236,7 +236,7 @@ def _rows(session: Session, file_id: int) -> dict[str, ArtifactDerivative]:
 
 
 class TestDeriveMesh:
-    def test_uses_the_appearance_and_embedded_policy_from_the_same_claim(
+    def test_uses_one_thumbnail_policy_snapshot_per_claim(
         self, db_session, stored, monkeypatch
     ):
         from printstash_core.mesh.preview_profile import (

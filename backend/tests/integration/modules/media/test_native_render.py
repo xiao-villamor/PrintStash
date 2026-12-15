@@ -153,6 +153,37 @@ def _packet_spec(directory: Path) -> tuple[dict, str]:
 
 
 class TestStagedCpuEntry:
+    @pytest.mark.parametrize("offset", [1, 4], ids=["vertices", "faces"])
+    def test_renders_unaligned_packet_arrays(self, offset, with_native_extension):
+        from app.modules.media import compute_geometry
+
+        prepared = mesh_render.prepare_mesh_render(trimesh.creation.box())
+        assert prepared is not None
+        payload = compute_geometry.encode(prepared, 128, 96, (None,), False)
+        _, _, body = compute_geometry.split(payload)
+        # A variable-length header can leave float32 vertices or only the
+        # int64 faces unaligned even though all arrays are contiguous.
+        packet = memoryview(bytes(offset) + body)[offset:]
+        recovered = compute_geometry.decode_arrays(
+            packet, compute_geometry.layout_for(prepared)
+        )
+        expected = mesh_render._core.render_prepared_thumbnail(
+            prepared,
+            "thumbnail",
+            width=128,
+            height=96,
+            rasterise_triangles=mesh_render._core._rasterise_triangles,
+            output_format="WEBP",
+            supersample=mesh_render.studio_supersample(),
+        )
+
+        actual = mesh_render.render_prepared_thumbnail(
+            recovered, "thumbnail", width=128, height=96, output_format="WEBP"
+        )
+
+        assert expected is not None
+        assert actual == expected
+
     def test_routes_the_recovered_packet(
         self, tmp_path: Path, capfd, backend: NativeRenderState
     ) -> None:
