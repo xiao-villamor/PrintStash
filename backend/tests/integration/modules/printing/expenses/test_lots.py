@@ -527,7 +527,7 @@ class TestLots:
 class TestLotReadLabels:
     """Reads name what the operator recognizes; receipts keep only identities."""
 
-    def test_page_reports_piece_cost_and_free_pieces(
+    def test_page_reports_each_lots_piece_cost_with_its_free_pieces(
         self, db_session: Session, admin: User, draft_with_charge: tuple[LotRead, int]
     ) -> None:
         draft, _ = draft_with_charge
@@ -567,7 +567,7 @@ class TestLotReadLabels:
         assert closed.cost_per_unit == closed.receipt.cost_per_unit == "1.000000"
         assert closed.available_units == 3
 
-    def test_detail_and_candidates_name_model_printer_and_file(
+    def test_detail_names_each_attempts_model_printer_file(
         self, db_session: Session, admin: User, draft_with_charge: tuple[LotRead, int]
     ) -> None:
         lot, attempt_id = draft_with_charge
@@ -590,13 +590,19 @@ class TestLotReadLabels:
                 file_name=attempt.remote_filename,
             ),
         )
+
+    def test_candidates_name_their_model_without_a_printer(
+        self, db_session: Session, admin: User, draft_with_charge: tuple[LotRead, int]
+    ) -> None:
         other = recorded_attempt(db_session)
         db_session.commit()
+
         candidate = next(
             row
             for row in lots.candidates(db_session, admin, 0, 50, None, None).items
             if row.id == other.id
         )
+
         other_model = db_session.get(Model, other.model_id)
         assert other_model is not None
         assert (candidate.model_name, candidate.printer_name) == (

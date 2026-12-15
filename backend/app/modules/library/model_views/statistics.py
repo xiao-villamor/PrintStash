@@ -13,7 +13,7 @@ from sqlalchemy.engine import RowMapping
 from sqlmodel import Session, col, select
 
 from app.core.config import settings
-from app.core.errors import OperationError
+from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     SENTINEL_FILE_HASH,
@@ -213,7 +213,7 @@ def stats_window(
     if start_at is not None:
         start = ensure_utc(start_at)
         if start >= end:
-            raise OperationError("stats_window_empty")
+            raise OperationError("stats_window_empty", kind=ErrorKind.UNPROCESSABLE)
         return StatsWindow("custom", start, end)
     if period not in _STATS_PERIODS:
         period = "30d"
