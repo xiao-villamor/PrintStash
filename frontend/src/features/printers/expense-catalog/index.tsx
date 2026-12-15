@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronRight, Plus } from "lucide-react";
+import { Money } from "../cost-lots/presentation";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ErrorState } from "@/components/ui/error-state";
@@ -46,6 +48,7 @@ function Catalog() {
   const config = useQuery(vaultConfigOptions());
   const defaultCurrency = config.data?.currency ?? "";
   const [action, setAction] = useState<TemplateAction | null>(null);
+  const [managing, setManaging] = useState(false);
   const [record, setRecord] = useState(false);
   const [receipt, setReceipt] = useState<ExpensePeriod | null>(null);
   const [catalogTime, setCatalogTime] = useState(() => new Date().toISOString());
@@ -55,9 +58,30 @@ function Catalog() {
   };
 
   return (
-    <div className="grid items-start gap-4 xl:grid-cols-2">
-      <Templates at={catalogTime} onAction={setAction} />
-      <Periods onRecord={() => setRecord(true)} onOpen={setReceipt} />
+    <div className="grid min-w-0 gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold">{catalogText(managing ? "templates" : "periods")}</h2>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={() => setManaging(!managing)}>
+            {catalogText(managing ? "periods" : "manage")}
+          </Button>
+          {managing ? (
+            <Button size="sm" onClick={() => setAction({ kind: "edit", id: null })}>
+              <Plus aria-hidden className="size-4" />
+              {catalogText("newTemplate")}
+            </Button>
+          ) : (
+            <Button size="sm" onClick={() => setRecord(true)}>
+              <Plus aria-hidden className="size-4" />
+              {catalogText("newPeriod")}
+            </Button>
+          )}
+        </div>
+      </header>
+      {managing && <Templates at={catalogTime} onAction={setAction} />}
+      <div hidden={managing}>
+        <Periods onOpen={setReceipt} />
+      </div>
       {action?.kind === "edit" && (
         <TemplateEditor
           key={action.id}
@@ -127,15 +151,11 @@ function Templates({ at, onAction }: { at: string; onAction: (action: TemplateAc
     <SettingsCard
       id="expense-templates"
       className="min-w-0 rounded-lg border bg-card p-5"
-      description={catalogText("templateHelp")}
       title={catalogText("templates")}
-      action={
-        <Button variant="outline" size="sm" onClick={() => onAction({ kind: "edit", id: null })}>
-          {catalogText("newTemplate")}
-        </Button>
-      }
+      hideHeader
     >
-      <div className="flex flex-wrap items-end gap-3 border-t py-4">
+      <p className="text-sm text-muted-foreground">{catalogText("templateHelp")}</p>
+      <div className="flex flex-wrap items-end gap-3 py-4">
         <label className="grid grow gap-1 text-sm">
           {catalogText("searchTemplates")}
           <Input
@@ -339,13 +359,14 @@ function ArchiveTemplate({
   );
 }
 
-function Periods({
-  onRecord,
-  onOpen,
-}: {
-  onRecord: () => void;
-  onOpen: (period: ExpensePeriod) => void;
-}) {
+function interval(period: ExpensePeriod) {
+  return catalogText("dates", {
+    start: expenseDate(period.starts_at),
+    end: expenseDate(period.ends_at),
+  });
+}
+
+function Periods({ onOpen }: { onOpen: (period: ExpensePeriod) => void }) {
   const [search, setSearch] = useState("");
   const [currency, setCurrency] = useState("");
   const filters = {
@@ -363,17 +384,15 @@ function Periods({
   return (
     <SettingsCard
       id="period-expenses"
-      className="min-w-0 rounded-lg border bg-card p-5"
-      description={catalogText("periodHelp")}
+      className="min-w-0 rounded-lg border bg-card"
       title={catalogText("periods")}
-      action={
-        <Button size="sm" onClick={onRecord}>
-          {catalogText("newPeriod")}
-        </Button>
-      }
+      hideHeader
     >
-      <div className="flex flex-wrap gap-3 border-t py-4">
-        <label className="grid grow gap-1 text-sm">
+      <div className="flex flex-wrap items-end gap-3 bg-muted/30 p-4">
+        <p className="me-auto self-center text-sm text-muted-foreground">
+          {catalogText("periodHelp")}
+        </p>
+        <label className="grid w-80 max-w-full gap-1 text-sm">
           {catalogText("searchPeriods")}
           <Input
             type="search"
@@ -403,22 +422,30 @@ function Periods({
           <SettingsEmptyRow>{catalogText("noPeriods")}</SettingsEmptyRow>
         )}
         {items.map((item) => (
-          <div
-            key={item.id}
-            className="settings-list-row flex flex-wrap items-center justify-between gap-3 border-t border-border p-3"
-          >
-            <div className="min-w-0 text-sm wrap-anywhere">
-              <p className="font-medium">{item.reference}</p>
-              <p className="text-muted-foreground">{expenseDate(item.effective_at)}</p>
-            </div>
-            <span
-              className="ms-auto font-medium tabular-nums"
-              title={exactMoneyTitle(item.total, item.currency)}
+          <div className="border-t p-1" key={item.id}>
+            <Button
+              variant="ghost"
+              type="button"
+              className="grid h-auto w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-4 gap-y-1 px-3 py-3 text-start font-normal whitespace-normal xl:grid-cols-[minmax(0,2fr)_minmax(0,2fr)_auto_auto]"
+              onClick={() => onOpen(item)}
             >
-              {formatMoney(item.total, item.currency)}
-            </span>
-            <Button type="button" size="sm" variant="outline" onClick={() => onOpen(item)}>
-              {catalogText("details")}
+              <span className="grid min-w-0 gap-1 wrap-anywhere">
+                <span className="font-semibold">{item.reference}</span>
+                <span className="text-muted-foreground">{interval(item)}</span>
+              </span>
+              <span className="order-last col-span-full grid min-w-0 gap-1 xl:order-none xl:col-span-1">
+                <span className="truncate">
+                  {item.lines.map(({ expense }) => expense.line.label).join(" · ")}
+                </span>
+                <span className="text-muted-foreground">
+                  {catalogText("recordedOn", { date: expenseDate(item.effective_at) })}
+                </span>
+              </span>
+              <span className="min-w-32 text-right font-mono text-base font-semibold tabular-nums">
+                <Money value={item.total} currency={item.currency} />
+              </span>
+              <span className="sr-only">{catalogText("details")}</span>
+              <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
             </Button>
           </div>
         ))}
@@ -429,15 +456,7 @@ function Periods({
 
 function PeriodReceipt({ receipt, onClose }: { receipt: ExpensePeriod; onClose: () => void }) {
   return (
-    <Modal
-      open
-      title={receipt.reference}
-      onClose={onClose}
-      description={catalogText("dates", {
-        start: expenseDate(receipt.starts_at),
-        end: expenseDate(receipt.ends_at),
-      })}
-    >
+    <Modal open title={receipt.reference} onClose={onClose} description={interval(receipt)}>
       <p className="mb-3 text-sm text-muted-foreground">
         {catalogText("recordedOn", { date: expenseDate(receipt.effective_at) })}
       </p>

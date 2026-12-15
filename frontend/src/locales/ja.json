@@ -7805,7 +7805,7 @@
   "costLots.invalidExpenses": "経費の明細名、金額、通貨を確認してください。",
   "costLots.attemptNotFound": "選択した印刷はもう存在しません。",
   "costLots.buildNotFound": "選択した組み立ては利用できなくなりました。",
-  "expenseCatalog.periodHelp": "家賃などの共通費を期間ごとに記録します。",
+  "expenseCatalog.periodHelp": "家賃、サブスクリプション、出店料を対象期間ごとに記録します。",
   "expenseCatalog.templateHelp": "注文ごとの梱包費など、よく使う価格を保存します。",
   "expenseCatalog.templates": "経費テンプレート",
   "expenseCatalog.periods": "期間経費",
@@ -7867,7 +7867,7 @@
   "expenseCatalog.amount": "金額",
   "expenseCatalog.expenseType": "経費の種類",
   "expenseCatalog.details": "経費の詳細",
-  "expenseCatalog.dates": "{start} から {end} まで",
+  "expenseCatalog.dates": "{start}から{end}の直前まで",
   "expenseCatalog.recordedOn": "経費の発生日時：{date}",
   "expenseCatalog.templateSource": "保存済みテンプレートから",
   "expenseCatalog.manualSource": "手入力の経費",
@@ -8508,5 +8508,7 @@
   "shipments.average": "送料込みで1個あたり{amount}",
   "shipments.byLot": "送料込みのロット別費用",
   "shipments.estimate": "概算 {amount}",
-  "shipments.breakdown": "費用内訳"
+  "shipments.breakdown": "費用内訳",
+  "expenseCatalog.manage": "テンプレートを管理",
+  "expenseCatalog.dateHelp": "期間内の経費日を選ぶと、その日に有効なテンプレート価格を使えます。"
 }

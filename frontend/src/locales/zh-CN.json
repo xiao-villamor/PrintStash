@@ -7805,7 +7805,7 @@
   "costLots.invalidExpenses": "请检查费用的说明、金额和货币。",
   "costLots.attemptNotFound": "所选打印已不存在。",
   "costLots.buildNotFound": "所选组装已不可用。",
-  "expenseCatalog.periodHelp": "按日期范围跟踪租金等公共开支。",
+  "expenseCatalog.periodHelp": "按费用涵盖的时段记录租金、订阅费或参展费。",
   "expenseCatalog.templateHelp": "保存常用价格，例如每单的包装费。",
   "expenseCatalog.templates": "支出模板",
   "expenseCatalog.periods": "期间支出",
@@ -7867,7 +7867,7 @@
   "expenseCatalog.amount": "金额",
   "expenseCatalog.expenseType": "支出类型",
   "expenseCatalog.details": "支出详情",
-  "expenseCatalog.dates": "{start} 至 {end}",
+  "expenseCatalog.dates": "{start} 至 {end}（不含结束时间）",
   "expenseCatalog.recordedOn": "支出日期：{date}",
   "expenseCatalog.templateSource": "来自已保存的模板",
   "expenseCatalog.manualSource": "手动支出",
@@ -8508,5 +8508,7 @@
   "shipments.average": "每件 {amount}（含运费）",
   "shipments.byLot": "各批次成本（含运费）",
   "shipments.estimate": "预计 {amount}",
-  "shipments.breakdown": "成本明细"
+  "shipments.breakdown": "成本明细",
+  "expenseCatalog.manage": "管理模板",
+  "expenseCatalog.dateHelp": "选择此期间内的费用日期，即可使用当天的模板价格。"
 }

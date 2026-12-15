@@ -7880,7 +7880,7 @@
   "costLots.invalidExpenses": "Vérifiez les libellés, les montants et la devise des frais.",
   "costLots.attemptNotFound": "Une impression sélectionnée n’existe plus.",
   "costLots.buildNotFound": "L’assemblage sélectionné n’est plus disponible.",
-  "expenseCatalog.periodHelp": "Suivez les frais communs comme le loyer sur une période.",
+  "expenseCatalog.periodHelp": "Enregistrez les loyers, abonnements ou frais de stand pour la période couverte.",
   "expenseCatalog.templateHelp": "Enregistrez les prix courants comme l’emballage par commande.",
   "expenseCatalog.templates": "Modèles de dépenses",
   "expenseCatalog.periods": "Dépenses de période",
@@ -7942,7 +7942,7 @@
   "expenseCatalog.amount": "Montant",
   "expenseCatalog.expenseType": "Type de dépense",
   "expenseCatalog.details": "Détails de la dépense",
-  "expenseCatalog.dates": "Du {start} au {end}",
+  "expenseCatalog.dates": "Du {start} au {end} (exclu)",
   "expenseCatalog.recordedOn": "Date de la dépense : {date}",
   "expenseCatalog.templateSource": "Depuis un modèle enregistré",
   "expenseCatalog.manualSource": "Dépense manuelle",
@@ -8603,5 +8603,7 @@
   "shipments.average": "{amount} par pièce, livraison comprise",
   "shipments.byLot": "Coût par lot, livraison comprise",
   "shipments.estimate": "Estimation : {amount}",
-  "shipments.breakdown": "Répartition des coûts"
+  "shipments.breakdown": "Répartition des coûts",
+  "expenseCatalog.manage": "Gérer les modèles",
+  "expenseCatalog.dateHelp": "Choisissez une date de dépense dans cette période pour appliquer les tarifs du jour."
 }

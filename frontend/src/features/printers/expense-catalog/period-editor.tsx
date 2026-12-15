@@ -8,6 +8,7 @@ import { CommandFeedback } from "./command-feedback";
 import { useExpenseCommand } from "./use-expense-command";
 import { ExpenseSelectionEditor } from "./selections";
 import { expenseDraft, periodScopes, selectionsFor, validExpenseDraft } from "./draft";
+import { reportText } from "../cost-reports/text";
 import { catalogText } from "./text";
 
 export function PeriodEditor({
@@ -33,6 +34,17 @@ export function PeriodEditor({
   const effective = Date.parse(date);
   const validDates = starts <= effective && effective < ends;
   const effectiveAt = validDates ? new Date(effective).toISOString() : undefined;
+
+  // The exclusive end is the next local midnight, including across clock changes.
+  function chooseMonth(offset: number) {
+    const today = new Date();
+    const boundary = (month: number) => {
+      const day = new Date(today.getFullYear(), month, 1);
+      return new Date(day.getTime() - day.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    };
+    setStart(boundary(today.getMonth() + offset));
+    setEnd(boundary(today.getMonth() + offset + 1));
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -86,6 +98,14 @@ export function PeriodEditor({
               />
             </label>
           </div>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={() => chooseMonth(0)}>
+              {reportText("presetThisMonth")}
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => chooseMonth(-1)}>
+              {reportText("presetLastMonth")}
+            </Button>
+          </div>
           <div className="grid gap-3 sm:grid-cols-2">
             {(
               [
@@ -105,6 +125,9 @@ export function PeriodEditor({
               </label>
             ))}
           </div>
+          {!validDates && (
+            <p className="text-sm text-muted-foreground">{catalogText("dateHelp")}</p>
+          )}
           <ExpenseSelectionEditor
             value={draft}
             onChange={setDraft}

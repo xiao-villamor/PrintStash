@@ -7880,7 +7880,7 @@
   "costLots.invalidExpenses": "Revisa las descripciones, los importes y la moneda de los gastos.",
   "costLots.attemptNotFound": "Una impresión seleccionada ya no existe.",
   "costLots.buildNotFound": "El montaje seleccionado ya no está disponible.",
-  "expenseCatalog.periodHelp": "Registra gastos compartidos como el alquiler para un periodo.",
+  "expenseCatalog.periodHelp": "Registra alquileres, suscripciones o cuotas de eventos por el periodo que cubren.",
   "expenseCatalog.templateHelp": "Guarda precios habituales como el embalaje por pedido.",
   "expenseCatalog.templates": "Plantillas de gasto",
   "expenseCatalog.periods": "Gastos de periodo",
@@ -7942,7 +7942,7 @@
   "expenseCatalog.amount": "Importe",
   "expenseCatalog.expenseType": "Tipo de gasto",
   "expenseCatalog.details": "Detalles del gasto",
-  "expenseCatalog.dates": "De {start} a {end}",
+  "expenseCatalog.dates": "Del {start} al {end} (sin incluir)",
   "expenseCatalog.recordedOn": "Fecha del gasto: {date}",
   "expenseCatalog.templateSource": "De una plantilla guardada",
   "expenseCatalog.manualSource": "Gasto manual",
@@ -8603,5 +8603,7 @@
   "shipments.average": "{amount} por pieza con envío",
   "shipments.byLot": "Coste por lote con envío",
   "shipments.estimate": "Estimación: {amount}",
-  "shipments.breakdown": "Desglose de costes"
+  "shipments.breakdown": "Desglose de costes",
+  "expenseCatalog.manage": "Gestionar plantillas",
+  "expenseCatalog.dateHelp": "Elige una fecha de gasto dentro del periodo para usar los precios vigentes ese día."
 }

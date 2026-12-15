@@ -7880,7 +7880,7 @@
   "costLots.invalidExpenses": "Prüfe Bezeichnungen, Beträge und Währung der Kostenpositionen.",
   "costLots.attemptNotFound": "Ein ausgewählter Druck existiert nicht mehr.",
   "costLots.buildNotFound": "Die ausgewählte Baugruppe ist nicht mehr verfügbar.",
-  "expenseCatalog.periodHelp": "Gemeinsame Kosten wie Miete für einen Zeitraum erfassen.",
+  "expenseCatalog.periodHelp": "Miete, Abos oder Standgebühren für den jeweiligen Zeitraum erfassen.",
   "expenseCatalog.templateHelp": "Häufige Preise wie Verpackung pro Auftrag speichern.",
   "expenseCatalog.templates": "Ausgabenvorlagen",
   "expenseCatalog.periods": "Periodenausgaben",
@@ -7942,7 +7942,7 @@
   "expenseCatalog.amount": "Betrag",
   "expenseCatalog.expenseType": "Ausgabenart",
   "expenseCatalog.details": "Ausgabendetails",
-  "expenseCatalog.dates": "{start} bis {end}",
+  "expenseCatalog.dates": "{start} bis {end} (exklusiv)",
   "expenseCatalog.recordedOn": "Ausgabenzeitpunkt: {date}",
   "expenseCatalog.templateSource": "Aus einer gespeicherten Vorlage",
   "expenseCatalog.manualSource": "Manuelle Ausgabe",
@@ -8603,5 +8603,7 @@
   "shipments.average": "{amount} je Stück inkl. Versand",
   "shipments.byLot": "Kosten je Los inkl. Versand",
   "shipments.estimate": "Geschätzt {amount}",
-  "shipments.breakdown": "Kostenaufschlüsselung"
+  "shipments.breakdown": "Kostenaufschlüsselung",
+  "expenseCatalog.manage": "Vorlagen verwalten",
+  "expenseCatalog.dateHelp": "Wähle ein Ausgabedatum im Zeitraum, um die dann gültigen Vorlagenpreise zu verwenden."
 }

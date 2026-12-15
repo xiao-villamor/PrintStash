@@ -7880,7 +7880,7 @@
   "costLots.invalidExpenses": "Review the expense labels, amounts and currency.",
   "costLots.attemptNotFound": "A selected print no longer exists.",
   "costLots.buildNotFound": "The selected assembly is no longer available.",
-  "expenseCatalog.periodHelp": "Track shared costs such as rent over a date range.",
+  "expenseCatalog.periodHelp": "Record rent, subscriptions or event fees for the time they cover.",
   "expenseCatalog.templateHelp": "Save prices you use often, such as packaging per order.",
   "expenseCatalog.templates": "Expense templates",
   "expenseCatalog.periods": "Period expenses",
@@ -7942,7 +7942,7 @@
   "expenseCatalog.amount": "Amount",
   "expenseCatalog.expenseType": "Expense type",
   "expenseCatalog.details": "Expense details",
-  "expenseCatalog.dates": "{start} to {end}",
+  "expenseCatalog.dates": "{start} until {end} (exclusive)",
   "expenseCatalog.recordedOn": "Expense date {date}",
   "expenseCatalog.templateSource": "From a saved template",
   "expenseCatalog.manualSource": "Manual expense",
@@ -8603,5 +8603,7 @@
   "shipments.average": "{amount} average per piece including shipping",
   "shipments.byLot": "Cost by lot including shipping",
   "shipments.estimate": "Estimated {amount}",
-  "shipments.breakdown": "Cost breakdown"
+  "shipments.breakdown": "Cost breakdown",
+  "expenseCatalog.manage": "Manage templates",
+  "expenseCatalog.dateHelp": "Choose an expense date within this period to use the template prices from that day."
 }
