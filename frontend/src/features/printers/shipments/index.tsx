@@ -1,12 +1,21 @@
+import { cn } from "@/lib/utils";
 import { Link } from "@/lib/link";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, RefreshCw, Truck } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  History as HistoryIcon,
+  Plus,
+  RefreshCw,
+  Search,
+  Truck,
+} from "lucide-react";
 import { useId, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { ErrorState } from "@/components/ui/error-state";
-import { Input } from "@/components/ui/input";
+import { Input, inputClasses } from "@/components/ui/input";
 import type { ShipmentRead, ShipmentSummary } from "@/lib/api/shipments";
 import { onAuthChange } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
@@ -28,6 +37,8 @@ import {
 } from "./queries";
 import { Receipt } from "./receipt";
 
+const states: ShipmentSummary["state"][] = ["draft", "reserved", "dispatched", "cancelled"];
+
 const operation = {
   create: "created",
   patch: "edited",
@@ -37,7 +48,7 @@ const operation = {
   replace: "replaced",
   return: "returned",
   credit: "credited",
-} as const satisfies Record<ShipmentRead["change"]["operation"], Parameters<typeof text>[0]>;
+} satisfies Record<ShipmentRead["change"]["operation"], Parameters<typeof text>[0]>;
 
 function shipmentName(shipment: ShipmentSummary) {
   return shipment.reference ?? text("noReference");
@@ -52,7 +63,10 @@ function timestamp(value: string) {
 
 function Status({ state }: { state: ShipmentSummary["state"] }) {
   return (
-    <Chip tone={state === "dispatched" ? "success" : state === "reserved" ? "warning" : "neutral"}>
+    <Chip
+      className="text-sm"
+      tone={state === "dispatched" ? "success" : state === "reserved" ? "warning" : "neutral"}
+    >
       {text(state)}
     </Chip>
   );
@@ -94,18 +108,24 @@ function draftAmount(line: ShipmentRead["lines"][number], currency: string) {
   return text("estimate", { amount: formatMoney(amount, currency) });
 }
 
-function ShipmentRevision({ value }: { value: ShipmentRead }) {
+function ShipmentRevision({ value, actions }: { value: ShipmentRead; actions?: React.ReactNode }) {
   // The chip already names the state, so a change that produced it only adds its date.
   const change = operation[value.change.operation];
   return (
-    <div className="grid gap-3">
-      <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-        <Status state={value.state} />
-        <span>
-          {change !== value.state && `${text(change)} · `}
-          {timestamp(value.change.created_at)}
-        </span>
-      </div>
+    <div className="grid min-w-0 gap-3">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="grid min-w-0 gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-lg font-semibold wrap-anywhere">{shipmentName(value)}</h3>
+            <Status state={value.state} />
+          </div>
+          <p className="text-sm text-muted-foreground">
+            {change !== value.state && `${text(change)} · `}
+            {timestamp(value.change.created_at)}
+          </p>
+        </div>
+        {actions}
+      </header>
       {value.change.reason && (
         <p className="text-sm wrap-anywhere">
           <span className="font-medium">{text("reason")}</span> · {value.change.reason}
@@ -149,31 +169,39 @@ function History({ id }: { id: number }) {
   const query = useShipmentHistory(id);
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
-  const selected = items.find((item) => item.version === selectedVersion);
+
   return (
     <ReadState
       pending={query.isPending}
       error={query.isFetchNextPageError ? null : query.error}
       retry={() => void query.refetch()}
     >
-      <div className="grid gap-2">
-        {items.map((item) => (
-          <Button
-            key={item.version}
-            variant={selectedVersion === item.version ? "secondary" : "outline"}
-            className="h-auto justify-start py-2 text-left whitespace-normal"
-            aria-pressed={selectedVersion === item.version}
-            onClick={() => setSelectedVersion(item.version)}
-          >
-            {text(operation[item.change.operation])} · {timestamp(item.change.created_at)}
-          </Button>
-        ))}
-        {selected && (
-          <div className="grid gap-2 rounded-md border p-4">
-            <h4 className="font-medium wrap-anywhere">{shipmentName(selected)}</h4>
-            <ShipmentRevision value={selected} />
-          </div>
-        )}
+      <div className="grid gap-1">
+        {items.map((item) => {
+          const expanded = item.version === selectedVersion;
+          const Icon = expanded ? ChevronDown : ChevronRight;
+          return (
+            <div key={item.version} className="grid min-w-0 gap-2">
+              <Button
+                variant="ghost"
+                className="justify-start"
+                aria-expanded={expanded}
+                onClick={() => setSelectedVersion(expanded ? null : item.version)}
+              >
+                <Icon size={16} aria-hidden />
+                {text(operation[item.change.operation])}
+                <span className="ml-auto text-sm font-normal text-muted-foreground">
+                  {timestamp(item.change.created_at)}
+                </span>
+              </Button>
+              {expanded && (
+                <div className="rounded-lg border p-4">
+                  <ShipmentRevision value={item} />
+                </div>
+              )}
+            </div>
+          );
+        })}
         <MorePages query={query} />
       </div>
     </ReadState>
@@ -244,23 +272,32 @@ function Detail({
   const query = useShipment(id);
   const [history, setHistory] = useState(false);
   return (
-    <div className="grid content-start gap-4">
+    <div className="grid min-w-0 content-start gap-4">
       <ReadState pending={query.isPending} error={query.error} retry={() => void query.refetch()}>
         {query.data && (
           <>
-            <h3 className="text-base font-semibold wrap-anywhere">{shipmentName(query.data)}</h3>
-            <ShipmentRevision value={query.data} />
-            <Actions value={query.data} onTask={onTask} disabled={query.isFetching} />
-            <Button
-              size="sm"
-              variant="ghost"
-              className="justify-self-start"
-              aria-expanded={history}
-              onClick={() => setHistory(!history)}
-            >
-              {text("history")}
-            </Button>
-            {history && <History id={id} />}
+            <ShipmentRevision
+              value={query.data}
+              actions={<Actions value={query.data} onTask={onTask} disabled={query.isFetching} />}
+            />
+            <div className="grid gap-2 border-t pt-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="justify-self-start"
+                aria-expanded={history}
+                onClick={() => setHistory(!history)}
+              >
+                <HistoryIcon size={16} aria-hidden />
+                {text("history")}
+                {history ? (
+                  <ChevronDown size={16} aria-hidden />
+                ) : (
+                  <ChevronRight size={16} aria-hidden />
+                )}
+              </Button>
+              {history && <History id={id} />}
+            </div>
           </>
         )}
       </ReadState>
@@ -282,17 +319,30 @@ function Workspace() {
   const client = useQueryClient();
   const query = useShipmentPage();
   const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
   const [choice, setSelected] = useState<number | null>(null);
   const [task, setTask] = useState<ShipmentTask | null>(null);
   const [saved, setSaved] = useState(false);
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
   const term = search.trim().toLocaleLowerCase(currentLocale());
-  const filtered = items.filter((item) =>
-    shipmentName(item).toLocaleLowerCase(currentLocale()).includes(term),
+  const filtered = items.filter(
+    (item) =>
+      (!status || item.state === status) &&
+      shipmentName(item).toLocaleLowerCase(currentLocale()).includes(term),
   );
   // Keep an open command bound to its order even when a refresh reorders the list.
   const selected =
-    task && task.kind !== "create" ? task.shipment.id : (choice ?? filtered[0]?.id ?? null);
+    task && task.kind !== "create"
+      ? task.shipment.id
+      : (filtered.find((item) => item.id === choice)?.id ??
+        (saved ? choice : filtered[0]?.id) ??
+        null);
+  function filter(reference: string, state: string) {
+    setSearch(reference);
+    setStatus(state);
+    setSelected(null);
+    setSaved(false);
+  }
   const open = (next: ShipmentTask) => {
     setSaved(false);
     setTask(next);
@@ -302,6 +352,7 @@ function Workspace() {
     // A replay can legitimately return an older revision. Re-read the active
     // projections without replacing their data with the command's snapshot.
     setSearch("");
+    setStatus("");
     setSelected(value.id);
     close();
     setSaved(true);
@@ -310,7 +361,12 @@ function Workspace() {
   return (
     <section className="grid min-w-0 gap-4">
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold">{text("title")}</h2>
+        <h2 className="flex items-center gap-2 text-base font-semibold">
+          <span className="grid size-8 place-items-center rounded-md bg-muted">
+            <Truck size={16} aria-hidden />
+          </span>
+          {text("title")}
+        </h2>
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
@@ -334,27 +390,46 @@ function Workspace() {
       )}
       <div
         className={
-          items.length ? "grid gap-4 lg:grid-cols-[minmax(14rem,1fr)_minmax(0,2fr)]" : "grid gap-4"
+          items.length ? "grid gap-5 lg:grid-cols-[minmax(22rem,27%)_minmax(0,1fr)]" : "grid gap-4"
         }
       >
-        <div className="grid content-start gap-3">
+        <div className="grid min-w-0 content-start gap-3 lg:border-r lg:pr-5">
           <ReadState
             pending={query.isPending}
             error={query.isFetchNextPageError ? null : query.error}
             retry={() => void query.refetch()}
           >
             {items.length > 0 && (
-              <Input
-                aria-label={text("search")}
-                placeholder={text("search")}
-                value={search}
-                type="search"
-                onChange={(event) => {
-                  setSelected(null);
-                  setSaved(false);
-                  setSearch(event.target.value);
-                }}
-              />
+              <div className="flex items-center gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Search
+                    className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
+                    size={16}
+                    aria-hidden
+                  />
+                  <Input
+                    className="pl-9"
+                    aria-label={text("search")}
+                    placeholder={text("search")}
+                    value={search}
+                    type="search"
+                    onChange={(event) => filter(event.target.value, status)}
+                  />
+                </div>
+                <select
+                  className={cn(inputClasses, "w-auto max-w-1/2")}
+                  aria-label={uiText("Status")}
+                  value={status}
+                  onChange={(event) => filter(search, event.target.value)}
+                >
+                  <option value="">{text("allStates")}</option>
+                  {states.map((state) => (
+                    <option key={state} value={state}>
+                      {text(state)}
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
             {!items.length && (
               <EmptyState
@@ -372,17 +447,26 @@ function Workspace() {
               />
             )}
             {items.length > 0 && !filtered.length && (
-              <p className="text-sm text-muted-foreground">{text("noMatch")}</p>
+              <div className="grid justify-items-start gap-3 py-3">
+                <p role="status" className="text-sm text-muted-foreground">
+                  {text("noMatch")}
+                </p>
+                <Button size="sm" variant="outline" onClick={() => filter("", "")}>
+                  {uiText("Clear filters")}
+                </Button>
+              </div>
             )}
             {filtered.length > 0 && (
-              <ul className="divide-y divide-border rounded-md border border-border">
+              <ul className="max-h-[55vh] divide-y divide-border overflow-y-auto">
                 {filtered.map((item) => (
                   <li key={item.id} className="p-1">
                     <Button
                       size="sm"
                       variant="ghost"
-                      className={`grid h-auto w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 py-2 text-start font-normal ${
-                        selected === item.id ? "bg-accent text-accent-foreground" : ""
+                      className={`grid h-auto w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 py-2.5 text-start font-normal ${
+                        selected === item.id
+                          ? "bg-accent text-accent-foreground hover:bg-accent"
+                          : ""
                       }`}
                       aria-pressed={selected === item.id}
                       onClick={() => {
@@ -394,7 +478,7 @@ function Workspace() {
                         {shipmentName(item)}
                       </span>
                       <Status state={item.state} />
-                      <span className="col-span-2 text-muted-foreground">
+                      <span className="col-span-2 text-xs text-muted-foreground">
                         {timestamp(item.dispatched_at ?? item.created_at)}
                       </span>
                     </Button>
@@ -424,7 +508,7 @@ function Workspace() {
 function AuthorizedPanel({ scope }: { scope: string }) {
   const client = useQueryClient();
   const [denied, setDenied] = useState(false);
-  const key = ["shipments", scope] as const;
+  const key: readonly ["shipments", string] = ["shipments", scope];
   if (denied) return <ErrorState message={text("denied")} />;
   return (
     <ShipmentAccessContext.Provider
