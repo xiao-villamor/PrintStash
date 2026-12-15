@@ -435,4 +435,75 @@ describe("AttemptHistoryAction", () => {
     await app.user.click(await dialog.findByRole("button", { name: /^Revision 1 ·/ }));
     expect(dialog.getByText("Original meter log")).toBeVisible();
   });
+
+  describe("receipt command failures", () => {
+    async function saveFailing(status: number, detail: string) {
+      const app = setup({
+        routes: { [`POST ${attemptPath}/reconcile`]: () => json({ detail }, status) },
+      });
+      const dialog = await app.open();
+      await app.selectAttempt();
+      await app.user.click(await dialog.findByRole("button", { name: "Reconcile attempt" }));
+      await app.user.click(dialog.getByRole("button", { name: "Save reconciliation" }));
+      return dialog.findByRole("alert");
+    }
+
+    it.each([
+      [409, "proposal_changed", "The receipt changed."],
+      [409, "energy_field_changed", "The receipt changed."],
+      [409, "closed_receipt_requires_correction", "The receipt changed."],
+      [409, "correction_requires_current_receipt", "The receipt changed."],
+      [409, "idempotency_key_conflict", "The receipt changed."],
+      [409, "attempt_cost_incomplete", "Resolve the missing items before closing the receipt."],
+      [409, "accept_estimates_required", "Accept estimated amounts before closing the receipt."],
+      [422, "currency_mismatch", "The currency must match the recorded costs or tariff."],
+      [
+        422,
+        "combined_machine_requires_replacement",
+        "Enter a machine cost excluding electricity before adding a separate electricity cost.",
+      ],
+      [403, "unknown", "Access to this print record was denied."],
+      [400, "unknown", "Check the entered amounts and expense lines."],
+      [422, "unknown", "Check the entered amounts and expense lines."],
+      [404, "unknown", "Could not save the receipt."],
+    ])("explains a %i %s refusal", async (status, detail, message) => {
+      expect(await saveFailing(status, detail)).toHaveTextContent(message);
+    });
+
+    it("keeps the draft when the latest receipt cannot be read", async () => {
+      const app = setup({
+        routes: {
+          [`POST ${attemptPath}/reconcile`]: () => json({ detail: "proposal_changed" }, 409),
+        },
+      });
+      const dialog = await app.open();
+      await app.selectAttempt();
+      await app.user.click(await dialog.findByRole("button", { name: "Reconcile attempt" }));
+      await app.user.click(dialog.getByRole("button", { name: "Save reconciliation" }));
+      expect(await dialog.findByRole("alert")).toHaveTextContent("The receipt changed.");
+      app.route({ [`GET ${attemptPath}/cost`]: () => json({ detail: "boom" }, 500) });
+      await app.user.click(dialog.getByRole("button", { name: "Review latest receipt" }));
+      expect(await dialog.findByText("Could not load this print record.")).toBeVisible();
+    });
+  });
+
+  it("asks for the currency of a receipt without one", async () => {
+    const app = setup({
+      routes: {
+        [`GET ${attemptPath}/cost`]: () => json({ ...receipt, currency: null }),
+        [`POST ${attemptPath}/reconcile`]: () => json({ ...receipt, version: 1 }),
+      },
+    });
+    const dialog = await app.open();
+    await app.selectAttempt();
+    await app.user.click(await dialog.findByRole("button", { name: "Reconcile attempt" }));
+    await app.user.type(dialog.getByRole("textbox", { name: "Currency" }), "usd");
+    expect(dialog.getByRole("textbox", { name: "Currency" })).toHaveValue("USD");
+    await app.user.type(dialog.getByRole("textbox", { name: "Reason (required)" }), "Invoice");
+    await app.user.click(dialog.getByRole("button", { name: "Save reconciliation" }));
+    expect(await dialog.findByText("Saved receipt revision 1.")).toBeVisible();
+    expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toMatchObject({
+      manual: { currency: "USD" },
+    });
+  });
 });
