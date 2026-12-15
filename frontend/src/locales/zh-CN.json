@@ -328,13 +328,17 @@
   "stats.failedCount": "{count} 次失败",
   "stats.noFailures": "此时段没有失败的打印。",
   "stats.noFinishedPrints": "此时段没有已结束的打印任务。",
-  "stats.fleetMark": "中线为整个设备群的成功率 {rate}。",
   "stats.vsFleet": "对比设备群（{rate}）",
+  "stats.fleetBasis": "成功率按已完成的打印计算：成功 {completed} 次，失败 {failed} 次。已取消的打印不计入。",
+  "stats.daysPerMark": {
+    "other": "每格代表 {count} 天"
+  },
   "stats.failureDays": "有失败的日子",
   "stats.dayNone": "{date}：没有完成的打印",
   "stats.dayFailed": "{date}：至少一次打印失败",
   "stats.dayClean": "{date}：全部打印成功",
   "stats.dayStripOf": "{name}：{printed} 个打印日中有 {failed} 天失败",
+  "stats.dayStripCount": "{printed} 天中 {failed} 天",
   "stats.dayKeyFailed": "有打印失败",
   "stats.dayKeyClean": "全部成功",
   "stats.dayKeyNone": "无打印",

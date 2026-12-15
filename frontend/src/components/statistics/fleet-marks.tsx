@@ -1,3 +1,4 @@
+import { dayCounts, daysPerMark } from "@/components/statistics/day-marks";
 import { currentLocale, uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 
@@ -31,9 +32,9 @@ type Day = "none" | "clean" | "failed";
 
 /** The days a cell stands for: nothing printed, only successes, or at least one failure. */
 function dayState(values: readonly (number | null)[]): Day {
-  const printed = values.filter((value): value is number => value !== null);
-  if (printed.length === 0) return "none";
-  return printed.some((value) => value < 1) ? "failed" : "clean";
+  const { printed, failed } = dayCounts(values);
+  if (printed === 0) return "none";
+  return failed > 0 ? "failed" : "clean";
 }
 
 const DAY_FILL = {
@@ -42,12 +43,11 @@ const DAY_FILL = {
   failed: "bg-chart-rose",
 } as const;
 
-const MAX_CELLS = 31;
-
 /**
  * The window as a strip of days, so a failure reads as a mark on the day it
  * happened rather than as a dip in a noisy daily rate. Long windows fold
- * consecutive days into one cell, which turns rose when any of them failed.
+ * consecutive days into one cell, which turns rose when any of them failed;
+ * the written count still counts real days, so folding never changes it.
  */
 export function DayStrip({
   values,
@@ -60,7 +60,7 @@ export function DayStrip({
   days: readonly string[];
   name: string;
 }) {
-  const size = Math.max(1, Math.ceil(values.length / MAX_CELLS));
+  const size = daysPerMark(values.length);
   const cells: { key: string; state: Day; title: string }[] = [];
   const format = (day: string | undefined) =>
     day
@@ -88,21 +88,25 @@ export function DayStrip({
       ),
     });
   }
-  const printed = cells.filter((cell) => cell.state !== "none").length;
-  const failed = cells.filter((cell) => cell.state === "failed").length;
+  const { printed, failed } = dayCounts(values);
   return (
-    <span
-      role="img"
-      aria-label={uiText("stats.dayStripOf", { name, failed, printed })}
-      className="flex h-4 items-stretch gap-px"
-    >
-      {cells.map((cell) => (
-        <span
-          key={cell.key}
-          title={cell.title}
-          className={cn("min-w-0.5 flex-1 rounded-xs", DAY_FILL[cell.state])}
-        />
-      ))}
+    <span className="flex items-center gap-3">
+      <span
+        role="img"
+        aria-label={uiText("stats.dayStripOf", { name, failed, printed })}
+        className="flex h-4 min-w-0 flex-1 items-stretch gap-px"
+      >
+        {cells.map((cell) => (
+          <span
+            key={cell.key}
+            title={cell.title}
+            className={cn("min-w-0.5 flex-1 rounded-xs", DAY_FILL[cell.state])}
+          />
+        ))}
+      </span>
+      <span aria-hidden className="shrink-0 text-xs text-muted-foreground tabular-nums">
+        {uiText("stats.dayStripCount", { failed, printed })}
+      </span>
     </span>
   );
 }

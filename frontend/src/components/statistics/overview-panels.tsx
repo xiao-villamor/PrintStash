@@ -10,6 +10,7 @@ import { PanelEmpty, PanelStatus } from "@/components/statistics/panel-status";
 import { SortableHeader } from "@/components/statistics/sortable-header";
 import { Reading } from "@/components/statistics/figure";
 import { DayStrip, FleetDeviation } from "@/components/statistics/fleet-marks";
+import { daysPerMark } from "@/components/statistics/day-marks";
 import { RankingList } from "@/components/statistics/ranking-list";
 import { SummaryStrip, type SummaryItem } from "@/components/statistics/summary-strip";
 import { ErrorState } from "@/components/ui/error-state";
@@ -204,7 +205,8 @@ function PrintersTable({
   days: readonly string[];
   money: (value: number | null) => string;
 }) {
-  const [sort, setSort] = useState<SortState<PrinterSort>>({ key: "finished", direction: "desc" });
+  // Opens on the weakest printer: the table is read to find which one needs attention.
+  const [sort, setSort] = useState<SortState<PrinterSort>>({ key: "rate", direction: "asc" });
   const ordered = sortRows(
     printers,
     (printer) => {
@@ -223,6 +225,9 @@ function PrintersTable({
     },
     sort.direction,
   );
+  const fleetCompleted = printers.reduce((sum, printer) => sum + printer.completed, 0);
+  const fleetFailed = printers.reduce((sum, printer) => sum + printer.failed, 0);
+  const perMark = daysPerMark(days.length);
   const deltaOf = (printer: PrinterSummary) =>
     printer.rate === null || fleetRate === null ? null : printer.rate - fleetRate;
   // The widest gap reaches the edge; at least five points, so a fleet of
@@ -235,7 +240,11 @@ function PrintersTable({
       direction={sort.direction}
       align={align}
       className={className}
-      onSort={() => setSort((current) => nextSort(current, key, key === "name" ? "asc" : "desc"))}
+      onSort={() =>
+        setSort((current) =>
+          nextSort(current, key, key === "name" || key === "rate" ? "asc" : "desc"),
+        )
+      }
     />
   );
   return (
@@ -256,7 +265,7 @@ function PrintersTable({
               "w-0 whitespace-nowrap px-3",
               "end",
             )}
-            <th scope="col" className="w-44 pl-3 pr-4 font-medium">
+            <th scope="col" className="w-60 pl-3 pr-4 font-medium">
               {uiText("stats.failureDays")}
             </th>
           </tr>
@@ -303,7 +312,13 @@ function PrintersTable({
       </table>
       {fleetRate !== null && (
         <p className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 pt-2 text-xs text-muted-foreground">
-          <span>{uiText("stats.fleetMark", { rate: percent(fleetRate) })}</span>
+          <span>
+            {uiText("stats.fleetBasis", {
+              completed: formatNumber(fleetCompleted),
+              failed: formatNumber(fleetFailed),
+            })}
+          </span>
+          {perMark > 1 && <span>{uiText("stats.daysPerMark", { count: perMark })}</span>}
           <span className="inline-flex items-center gap-1.5">
             <span aria-hidden className="size-2.5 rounded-xs bg-chart-rose" />
             {uiText("stats.dayKeyFailed")}

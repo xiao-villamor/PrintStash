@@ -328,13 +328,17 @@
   "stats.failedCount": "失敗{count}件",
   "stats.noFailures": "この期間に失敗したプリントはありません。",
   "stats.noFinishedPrints": "この期間に完了したプリントはありません。",
-  "stats.fleetMark": "中央線はフリート全体の成功率 {rate} です。",
   "stats.vsFleet": "フリート比（{rate}）",
+  "stats.fleetBasis": "成功率は完了した印刷で計算します：成功 {completed} 件、失敗 {failed} 件。キャンセルした印刷は含みません。",
+  "stats.daysPerMark": {
+    "other": "1 マス = {count} 日"
+  },
   "stats.failureDays": "失敗のあった日",
   "stats.dayNone": "{date}：完了した印刷なし",
   "stats.dayFailed": "{date}：失敗した印刷あり",
   "stats.dayClean": "{date}：すべて成功",
   "stats.dayStripOf": "{name}：印刷のあった {printed} 日中 {failed} 日で失敗",
+  "stats.dayStripCount": "{printed} 日中 {failed} 日",
   "stats.dayKeyFailed": "印刷失敗あり",
   "stats.dayKeyClean": "すべて成功",
   "stats.dayKeyNone": "印刷なし",
