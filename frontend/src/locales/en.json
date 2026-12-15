@@ -7978,7 +7978,6 @@
   "expenseCatalog.reviewCurrency": "The saved currency changed. Reopen the editor before using the draft amounts.",
   "expenseCatalog.discardDraft": "Discard draft and load saved estimate",
   "expenseCatalog.keepDraft": "Keep my draft with the latest template",
-  "shipments.pick": "Select a shipment to review its pieces, costs and history.",
   "shipments.start": "No shipments yet",
   "shipments.title": "Shipments",
   "shipments.create": "New shipment",
@@ -7999,7 +7998,7 @@
   "shipments.credited": "Credit recorded",
   "shipments.more": "Load more",
   "shipments.refresh": "Refresh shipments",
-  "shipments.review": "Review allocation",
+  "shipments.review": "Review costs",
   "shipments.reviewChanges": "Review changes",
   "shipments.reserve": "Reserve pieces",
   "shipments.dispatch": "Dispatch shipment",
@@ -8036,7 +8035,7 @@
     "one": "{lot}: {count} piece · {amount}",
     "other": "{lot}: {count} pieces · {amount}"
   },
-  "shipments.roundedFrom": "Rounded to whole cents from {amount}",
+  "shipments.roundedFrom": "Rounded from {amount}",
   "shipments.positions": "Pieces {start}–{end}",
   "shipments.position": "Piece {start}",
   "shipments.positionRange": "Choose issued pieces",
@@ -8052,7 +8051,7 @@
   "shipments.noReturnable": "No pieces remain eligible for return.",
   "shipments.loadReturns": "Load the remaining history to identify pieces still eligible for return.",
   "shipments.issued": "Dispatch receipt",
-  "shipments.allocation": "Reserved allocation",
+  "shipments.allocation": "Reserved pieces",
   "shipments.creditedTotal": "Credited to date: {amount}",
   "shipments.creditEffect": "Credit adjustment",
   "shipments.saved": "Shipment updated.",
@@ -8596,5 +8595,13 @@
   "costDashboards.noExpenses": "No expenses take effect in this period.",
   "costDashboards.openExpenses": "Open expenses",
   "costLots.allAccepted": "Accept all pieces",
-  "costLots.notPriced": "Not priced yet"
+  "costLots.notPriced": "Not priced yet",
+  "shipments.requested": {
+    "one": "{count} piece requested · Not reserved",
+    "other": "{count} pieces requested · Not reserved"
+  },
+  "shipments.average": "{amount} average per piece including shipping",
+  "shipments.byLot": "Cost by lot including shipping",
+  "shipments.estimate": "Estimated {amount}",
+  "shipments.breakdown": "Cost breakdown"
 }

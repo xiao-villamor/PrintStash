@@ -7903,7 +7903,6 @@
   "expenseCatalog.reviewCurrency": "已保存的币种已更改。使用草稿金额前请重新打开编辑器。",
   "expenseCatalog.discardDraft": "丢弃草稿并加载已保存的估算",
   "expenseCatalog.keepDraft": "保留我的草稿并使用最新模板",
-  "shipments.pick": "选择发货记录以查看零件、成本和历史。",
   "shipments.start": "暂无发货记录",
   "shipments.title": "发货",
   "shipments.create": "新建发货单",
@@ -7924,7 +7923,7 @@
   "shipments.credited": "已登记退款",
   "shipments.more": "加载更多",
   "shipments.refresh": "刷新发货单",
-  "shipments.review": "查看分摊",
+  "shipments.review": "核对成本",
   "shipments.reviewChanges": "查看变更",
   "shipments.reserve": "预留零件",
   "shipments.dispatch": "确认发货",
@@ -7959,7 +7958,7 @@
   "shipments.lotShare": {
     "other": "{lot}：{count} 件 · {amount}"
   },
-  "shipments.roundedFrom": "由 {amount} 四舍五入到最小货币单位",
+  "shipments.roundedFrom": "舍入前为 {amount}",
   "shipments.positions": "零件 {start}–{end}",
   "shipments.position": "零件 {start}",
   "shipments.positionRange": "选择凭证上的零件",
@@ -7975,7 +7974,7 @@
   "shipments.noReturnable": "没有可退货的零件。",
   "shipments.loadReturns": "加载剩余历史记录以确定仍可退货的零件。",
   "shipments.issued": "发货凭证",
-  "shipments.allocation": "预留分摊",
+  "shipments.allocation": "已预留件数",
   "shipments.creditedTotal": "累计退款：{amount}",
   "shipments.creditEffect": "退款调整",
   "shipments.saved": "发货单已更新。",
@@ -8502,5 +8501,12 @@
   "costDashboards.noExpenses": "此期间没有生效的费用。",
   "costDashboards.openExpenses": "打开费用",
   "costLots.allAccepted": "全部合格",
-  "costLots.notPriced": "尚未计价"
+  "costLots.notPriced": "尚未计价",
+  "shipments.requested": {
+    "other": "已申请 {count} 件 · 未预留"
+  },
+  "shipments.average": "每件 {amount}（含运费）",
+  "shipments.byLot": "各批次成本（含运费）",
+  "shipments.estimate": "预计 {amount}",
+  "shipments.breakdown": "成本明细"
 }

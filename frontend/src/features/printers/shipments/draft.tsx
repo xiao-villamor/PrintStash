@@ -13,11 +13,6 @@ import { MorePages, ReadState } from "./read-state";
 import { useClosedLots, useLotAvailability, useLotName } from "./queries";
 import { Stock } from "./receipt";
 
-export function LotName({ id, fallback, known }: { id: number; fallback: string; known?: string }) {
-  const query = useLotName(id, !known);
-  return known ?? query.data?.reference ?? fallback;
-}
-
 function SelectedLot({
   row,
   index,
@@ -169,7 +164,7 @@ export function DraftFields({
               options={availableLots.map((lot) => ({
                 value: lot.id,
                 label: lot.reference,
-                description: `${lot.currency} · ${new Intl.DateTimeFormat(currentLocale(), { dateStyle: "medium" }).format(new Date(lot.created_at))}`,
+                description: `${lot.available_units === null ? "" : text("stockFree", { free: lot.available_units, accepted: lot.accepted_units }) + " · "}${lot.currency} · ${new Intl.DateTimeFormat(currentLocale(), { dateStyle: "medium" }).format(new Date(lot.created_at))}`,
               }))}
               value={selected?.id ?? null}
               onChange={setCandidate}
@@ -194,6 +189,16 @@ export function DraftFields({
           )}
         </ReadState>
       </fieldset>
+      {draft.rows.length > 0 &&
+        draft.value.items.every(
+          (row) => Number.isSafeInteger(row.quantity) && row.quantity > 0,
+        ) && (
+          <p role="status" className="text-sm font-medium">
+            {text("pieceCount", {
+              count: draft.value.items.reduce((sum, row) => sum + row.quantity, 0),
+            })}
+          </p>
+        )}
       <p className="text-sm text-muted-foreground">{text("once")}</p>
       <ExpenseLines
         scope="shipment"

@@ -7903,7 +7903,6 @@
   "expenseCatalog.reviewCurrency": "保存済みの通貨が変更されました。下書きの金額を使う前にエディターを開き直してください。",
   "expenseCatalog.discardDraft": "下書きを破棄して保存済みの見積もりを読み込む",
   "expenseCatalog.keepDraft": "最新のテンプレートで下書きを保持",
-  "shipments.pick": "出荷を選択して部品、費用、履歴を確認します。",
   "shipments.start": "出荷はありません",
   "shipments.title": "出荷",
   "shipments.create": "新規出荷",
@@ -7924,7 +7923,7 @@
   "shipments.credited": "返金調整を記録",
   "shipments.more": "さらに読み込む",
   "shipments.refresh": "出荷を更新",
-  "shipments.review": "配賦を確認",
+  "shipments.review": "費用を確認",
   "shipments.reviewChanges": "変更を確認",
   "shipments.reserve": "部品を予約",
   "shipments.dispatch": "出荷を確定",
@@ -7959,7 +7958,7 @@
   "shipments.lotShare": {
     "other": "{lot}：{count} 個 · {amount}"
   },
-  "shipments.roundedFrom": "{amount} を最小通貨単位に丸めました",
+  "shipments.roundedFrom": "丸め前の金額：{amount}",
   "shipments.positions": "部品 {start}〜{end}",
   "shipments.position": "部品 {start}",
   "shipments.positionRange": "出荷明細から部品を選択",
@@ -7975,7 +7974,7 @@
   "shipments.noReturnable": "返品可能な部品は残っていません。",
   "shipments.loadReturns": "残りの履歴を読み込んで返品可能な部品を確認してください。",
   "shipments.issued": "出荷明細",
-  "shipments.allocation": "予約分の配賦",
+  "shipments.allocation": "確保した個数",
   "shipments.creditedTotal": "返金済み合計：{amount}",
   "shipments.creditEffect": "返金調整",
   "shipments.saved": "出荷を更新しました。",
@@ -8502,5 +8501,12 @@
   "costDashboards.noExpenses": "この期間に有効な経費はありません。",
   "costDashboards.openExpenses": "経費を開く",
   "costLots.allAccepted": "すべて良品にする",
-  "costLots.notPriced": "費用未確定"
+  "costLots.notPriced": "費用未確定",
+  "shipments.requested": {
+    "other": "{count}個をリクエスト済み・未確保"
+  },
+  "shipments.average": "送料込みで1個あたり{amount}",
+  "shipments.byLot": "送料込みのロット別費用",
+  "shipments.estimate": "概算 {amount}",
+  "shipments.breakdown": "費用内訳"
 }

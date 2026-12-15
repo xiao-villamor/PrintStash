@@ -7978,7 +7978,6 @@
   "expenseCatalog.reviewCurrency": "La moneda guardada cambió. Vuelve a abrir el editor antes de usar los importes del borrador.",
   "expenseCatalog.discardDraft": "Descartar borrador y cargar estimación guardada",
   "expenseCatalog.keepDraft": "Conservar mi borrador con la plantilla más reciente",
-  "shipments.pick": "Selecciona un envío para ver las piezas, los costes y el historial.",
   "shipments.start": "Aún no hay envíos",
   "shipments.title": "Envíos",
   "shipments.create": "Nuevo envío",
@@ -7999,7 +7998,7 @@
   "shipments.credited": "Abono registrado",
   "shipments.more": "Cargar más",
   "shipments.refresh": "Actualizar envíos",
-  "shipments.review": "Revisar reparto",
+  "shipments.review": "Revisar costes",
   "shipments.reviewChanges": "Revisar cambios",
   "shipments.reserve": "Reservar piezas",
   "shipments.dispatch": "Despachar envío",
@@ -8036,7 +8035,7 @@
     "one": "{lot}: {count} pieza · {amount}",
     "other": "{lot}: {count} piezas · {amount}"
   },
-  "shipments.roundedFrom": "Redondeado a céntimos enteros desde {amount}",
+  "shipments.roundedFrom": "Redondeado desde {amount}",
   "shipments.positions": "Piezas {start}–{end}",
   "shipments.position": "Pieza {start}",
   "shipments.positionRange": "Elegir piezas del recibo",
@@ -8052,7 +8051,7 @@
   "shipments.noReturnable": "No quedan piezas que se puedan devolver.",
   "shipments.loadReturns": "Carga el resto del historial para ver qué piezas se pueden devolver.",
   "shipments.issued": "Recibo de despacho",
-  "shipments.allocation": "Reparto de la reserva",
+  "shipments.allocation": "Piezas reservadas",
   "shipments.creditedTotal": "Abonado hasta la fecha: {amount}",
   "shipments.creditEffect": "Ajuste por abono",
   "shipments.saved": "Envío actualizado.",
@@ -8596,5 +8595,13 @@
   "costDashboards.noExpenses": "Ningún gasto tiene efecto en este periodo.",
   "costDashboards.openExpenses": "Abrir gastos",
   "costLots.allAccepted": "Aceptar todas las piezas",
-  "costLots.notPriced": "Sin precio aún"
+  "costLots.notPriced": "Sin precio aún",
+  "shipments.requested": {
+    "one": "{count} pieza solicitada · Sin reservar",
+    "other": "{count} piezas solicitadas · Sin reservar"
+  },
+  "shipments.average": "{amount} por pieza con envío",
+  "shipments.byLot": "Coste por lote con envío",
+  "shipments.estimate": "Estimación: {amount}",
+  "shipments.breakdown": "Desglose de costes"
 }

@@ -13,13 +13,14 @@ import { useAuth } from "@/lib/auth-context";
 import { useUiLocale } from "@/lib/i18n";
 import { currentLocale, uiText } from "@/lib/locale";
 import { getSessionVersion } from "@/lib/session-transport";
-import { LineValue } from "../expense-catalog/selections";
-import { LotName } from "./draft";
+import { formatMoney } from "@/lib/currency";
+
 import { ShipmentFlow, type ShipmentTask } from "./flow";
 import { shipmentText as text } from "./presentation";
 import { MorePages, ReadState } from "./read-state";
 import {
   ShipmentAccessContext,
+  useLotName,
   useShipment,
   useShipmentAccess,
   useShipmentHistory,
@@ -57,6 +58,42 @@ function Status({ state }: { state: ShipmentSummary["state"] }) {
   );
 }
 
+function RequestedLot({ row }: { row: ShipmentRead["items"][number] }) {
+  const query = useLotName(row.lot_id, true);
+  const lot = query.data;
+  return (
+    <li className="flex flex-wrap items-baseline gap-3 py-2">
+      <ReadState pending={query.isPending} error={query.error} retry={() => void query.refetch()}>
+        {lot && (
+          <>
+            <span className="min-w-0 flex-1 font-medium wrap-anywhere">{lot.reference}</span>
+            <span>{text("pieceCount", { count: row.quantity })}</span>
+            {lot.cost_per_unit !== null && (
+              <span className="text-muted-foreground tabular-nums">
+                {text("estimate", {
+                  amount: formatMoney(Number(lot.cost_per_unit) * row.quantity, lot.currency),
+                })}
+              </span>
+            )}
+          </>
+        )}
+      </ReadState>
+    </li>
+  );
+}
+
+// Drafts have rates and usage only. The reservation preview owns the final rounded amounts.
+function draftAmount(line: ShipmentRead["lines"][number], currency: string) {
+  if (line.kind === "fixed") return formatMoney(line.amount, currency);
+  const amount =
+    line.kind === "unit"
+      ? Number(line.quantity) * Number(line.unit_price)
+      : line.kind === "duration"
+        ? (Number(line.minutes) * Number(line.hourly_rate)) / 60
+        : Number(line.base_amount) * Number(line.rate);
+  return text("estimate", { amount: formatMoney(amount, currency) });
+}
+
 function ShipmentRevision({ value }: { value: ShipmentRead }) {
   // The chip already names the state, so a change that produced it only adds its date.
   const change = operation[value.change.operation];
@@ -77,24 +114,26 @@ function ShipmentRevision({ value }: { value: ShipmentRead }) {
       {value.receipt ? (
         <Receipt shipment={value} />
       ) : (
-        <div className="grid gap-2 text-sm">
-          <ul className="grid gap-1">
-            {value.items.map((row, index) => (
-              <li key={row.lot_id}>
-                <span className="font-medium">
-                  <LotName id={row.lot_id} fallback={text("lotFallback", { number: index + 1 })} />
-                </span>{" "}
-                · {text("pieceCount", { count: row.quantity })}
-              </li>
+        <div className="grid gap-2 rounded-lg border p-4 text-sm">
+          {value.state === "draft" && (
+            <h4 className="font-semibold">
+              {text("requested", {
+                count: value.items.reduce((sum, row) => sum + row.quantity, 0),
+              })}
+            </h4>
+          )}
+          <ul className="divide-y">
+            {value.items.map((row) => (
+              <RequestedLot key={row.lot_id} row={row} />
             ))}
           </ul>
           {value.lines.length > 0 && (
-            <ul className="grid gap-1">
+            <ul className="grid gap-2 border-t pt-3">
               {value.lines.map((line, index) => (
                 <li key={index} className="flex justify-between gap-4">
                   <span className="wrap-anywhere">{line.label}</span>
                   <span className="text-right tabular-nums">
-                    <LineValue line={line} currency={value.currency} />
+                    {draftAmount(line, value.currency)}
                   </span>
                 </li>
               ))}
@@ -243,7 +282,7 @@ function Workspace() {
   const client = useQueryClient();
   const query = useShipmentPage();
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<number | null>(null);
+  const [choice, setSelected] = useState<number | null>(null);
   const [task, setTask] = useState<ShipmentTask | null>(null);
   const [saved, setSaved] = useState(false);
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
@@ -251,6 +290,9 @@ function Workspace() {
   const filtered = items.filter((item) =>
     shipmentName(item).toLocaleLowerCase(currentLocale()).includes(term),
   );
+  // Keep an open command bound to its order even when a refresh reorders the list.
+  const selected =
+    task && task.kind !== "create" ? task.shipment.id : (choice ?? filtered[0]?.id ?? null);
   const open = (next: ShipmentTask) => {
     setSaved(false);
     setTask(next);
@@ -259,6 +301,7 @@ function Workspace() {
   function confirm(value: ShipmentRead) {
     // A replay can legitimately return an older revision. Re-read the active
     // projections without replacing their data with the command's snapshot.
+    setSearch("");
     setSelected(value.id);
     close();
     setSaved(true);
@@ -305,7 +348,12 @@ function Workspace() {
                 aria-label={text("search")}
                 placeholder={text("search")}
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                type="search"
+                onChange={(event) => {
+                  setSelected(null);
+                  setSaved(false);
+                  setSearch(event.target.value);
+                }}
               />
             )}
             {!items.length && (
@@ -357,9 +405,6 @@ function Workspace() {
             <MorePages query={query} />
           </ReadState>
         </div>
-        {selected === null && filtered.length > 0 && (
-          <p className="rounded-md border p-5 text-sm text-muted-foreground">{text("pick")}</p>
-        )}
         {selected !== null && (
           <Detail
             key={selected}

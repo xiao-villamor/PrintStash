@@ -7,6 +7,7 @@ import type {
   ShipmentRead,
 } from "@/lib/api/shipments";
 import { creditLineName, lotName, ordinalLabel, shipmentText as text } from "./presentation";
+import { Reading } from "@/components/statistics/figure";
 import { formatMinorMoney, formatMoney } from "@/lib/currency";
 
 /** Posted minor units at the exponent the receipt was issued with. */
@@ -45,14 +46,8 @@ function RangeList({
   );
 }
 
-/** Each lot's share of one cost line, summed in exact minor units. */
-function PostedShares({
-  allocation,
-  posted,
-}: {
-  allocation: ShipmentAllocation;
-  posted: PostedAllocation;
-}) {
+/** Rounding can split one lot into multiple ranges even on the same line. */
+function shares(posted: PostedAllocation) {
   const lots = new Map<number, { pieces: number; minor: bigint }>();
   for (const range of posted.positions) {
     const share = lots.get(range.lot_id) ?? { pieces: 0, minor: 0n };
@@ -61,6 +56,17 @@ function PostedShares({
     share.minor += BigInt(range.minor_units_per_position) * BigInt(pieces);
     lots.set(range.lot_id, share);
   }
+  return lots;
+}
+
+function PostedShares({
+  allocation,
+  posted,
+}: {
+  allocation: ShipmentAllocation;
+  posted: PostedAllocation;
+}) {
+  const lots = shares(posted);
   if (lots.size < 2) return null;
   return (
     <ul className="mt-1 grid gap-1 text-sm text-muted-foreground">
@@ -78,37 +84,75 @@ function PostedShares({
 }
 
 function Allocation({ value }: { value: ShipmentAllocation }) {
+  const lots = shares(value.manufacturing);
+  // Shipping lines reuse the same pieces. Add their cost without counting the pieces again.
+  for (const { allocation } of value.lines) {
+    for (const [id, share] of shares(allocation)) {
+      const lot = lots.get(id);
+      if (!lot) throw new Error("Shipment charge outside manufacturing allocation");
+      lot.minor += share.minor;
+    }
+  }
+  const pieces = value.positions.reduce((count, range) => count + range.end - range.start, 0);
+  const count = BigInt(pieces);
+  const total = BigInt(value.total_minor_units);
+  const average = (total + count / 2n) / count;
   return (
     <div className="grid gap-3 text-sm">
-      <p className="flex flex-wrap justify-between gap-2 font-semibold">
-        <span>{text("total")}</span>
-        <span className="tabular-nums">{postedMoney(value.total_minor_units, value)}</span>
-      </p>
-      <dl className="divide-y divide-border">
-        <div className="py-2">
-          <dt className="font-medium">{text("manufacturing")}</dt>
-          <dd className="tabular-nums">
-            {postedMoney(value.manufacturing.minor_units, value)}
-            <PostedShares allocation={value} posted={value.manufacturing} />
-          </dd>
-        </div>
-        {value.lines.map(({ line_id, line, amount, rounding_adjustment, allocation }) => (
-          <div className="py-2" key={line_id}>
-            <dt className="font-medium wrap-anywhere">{line.label}</dt>
-            <dd className="tabular-nums">
-              {postedMoney(allocation.minor_units, value)}
-              {!/^-?0(?:\.0+)?$/.test(rounding_adjustment) && (
-                <p className="text-muted-foreground">
-                  {text("roundedFrom", {
-                    amount: formatMoney(amount, value.currency, { rate: true }),
-                  })}
-                </p>
-              )}
-              <PostedShares allocation={value} posted={allocation} />
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        <span className="sr-only">{text("total")}</span>
+        <Reading size="md" shown={postedMoney(value.total_minor_units, value)} />
+        <span className="font-medium">{text("pieceCount", { count: pieces })}</span>
+        <span className="text-muted-foreground">
+          {text("average", { amount: postedMoney(average.toString(), value) })}
+        </span>
+      </div>
+      <div className="grid gap-x-6 gap-y-3 xl:grid-cols-2">
+        <section>
+          <h5 className="border-b pb-2 font-medium">{text("byLot")}</h5>
+          <ul className="divide-y">
+            {[...lots].map(([id, share]) => (
+              <li key={id} className="flex items-baseline gap-3 py-2">
+                <span className="min-w-0 flex-1 wrap-anywhere">{lotName(value, id)}</span>
+                <span className="text-muted-foreground">
+                  {text("pieceCount", { count: share.pieces })}
+                </span>
+                <span className="font-mono tabular-nums">
+                  {postedMoney(share.minor.toString(), value)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section>
+          <h5 className="border-b pb-2 font-medium">{text("breakdown")}</h5>
+          <dl className="divide-y">
+            <div className="flex justify-between gap-3 py-2">
+              <dt>{text("manufacturing")}</dt>
+              <dd className="font-mono tabular-nums">
+                {postedMoney(value.manufacturing.minor_units, value)}
+              </dd>
+            </div>
+            {value.lines.map(({ line_id, line, amount, rounding_adjustment, allocation }) => (
+              <div className="flex justify-between gap-3 py-2" key={line_id}>
+                <dt className="wrap-anywhere">
+                  {line.label}
+                  {Number(rounding_adjustment) !== 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      {text("roundedFrom", {
+                        amount: formatMoney(amount, value.currency, { rate: true }),
+                      })}
+                    </p>
+                  )}
+                </dt>
+                <dd className="font-mono tabular-nums">
+                  {postedMoney(allocation.minor_units, value)}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      </div>
     </div>
   );
 }

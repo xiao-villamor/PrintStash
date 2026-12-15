@@ -7978,7 +7978,6 @@
   "expenseCatalog.reviewCurrency": "Die gespeicherte Währung wurde geändert. Öffne den Editor erneut, bevor du die Entwurfsbeträge verwendest.",
   "expenseCatalog.discardDraft": "Entwurf verwerfen und gespeicherte Kalkulation laden",
   "expenseCatalog.keepDraft": "Meinen Entwurf mit der neuesten Vorlage behalten",
-  "shipments.pick": "Wähle eine Sendung für Teile, Kosten und Verlauf aus.",
   "shipments.start": "Noch keine Sendungen",
   "shipments.title": "Sendungen",
   "shipments.create": "Neue Sendung",
@@ -7999,7 +7998,7 @@
   "shipments.credited": "Gutschrift erfasst",
   "shipments.more": "Mehr laden",
   "shipments.refresh": "Sendungen aktualisieren",
-  "shipments.review": "Aufteilung prüfen",
+  "shipments.review": "Kosten prüfen",
   "shipments.reviewChanges": "Änderungen prüfen",
   "shipments.reserve": "Teile reservieren",
   "shipments.dispatch": "Sendung versenden",
@@ -8036,7 +8035,7 @@
     "one": "{lot}: {count} Stück · {amount}",
     "other": "{lot}: {count} Stück · {amount}"
   },
-  "shipments.roundedFrom": "Auf ganze Cent gerundet von {amount}",
+  "shipments.roundedFrom": "Gerundet von {amount}",
   "shipments.positions": "Teile {start}–{end}",
   "shipments.position": "Teil {start}",
   "shipments.positionRange": "Teile aus dem Beleg auswählen",
@@ -8052,7 +8051,7 @@
   "shipments.noReturnable": "Keine Teile mehr für eine Rückgabe verfügbar.",
   "shipments.loadReturns": "Den restlichen Verlauf laden, um die noch rückgabefähigen Teile zu ermitteln.",
   "shipments.issued": "Versandbeleg",
-  "shipments.allocation": "Aufteilung der Reservierung",
+  "shipments.allocation": "Reservierte Teile",
   "shipments.creditedTotal": "Bisher gutgeschrieben: {amount}",
   "shipments.creditEffect": "Gutschriftkorrektur",
   "shipments.saved": "Sendung aktualisiert.",
@@ -8596,5 +8595,13 @@
   "costDashboards.noExpenses": "In diesem Zeitraum werden keine Ausgaben wirksam.",
   "costDashboards.openExpenses": "Ausgaben öffnen",
   "costLots.allAccepted": "Alle Teile annehmen",
-  "costLots.notPriced": "Preis noch offen"
+  "costLots.notPriced": "Preis noch offen",
+  "shipments.requested": {
+    "one": "{count} Stück angefragt · Nicht reserviert",
+    "other": "{count} Stück angefragt · Nicht reserviert"
+  },
+  "shipments.average": "{amount} je Stück inkl. Versand",
+  "shipments.byLot": "Kosten je Los inkl. Versand",
+  "shipments.estimate": "Geschätzt {amount}",
+  "shipments.breakdown": "Kostenaufschlüsselung"
 }

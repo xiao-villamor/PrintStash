@@ -7978,7 +7978,6 @@
   "expenseCatalog.reviewCurrency": "La devise enregistrée a changé. Rouvrez l’éditeur avant d’utiliser les montants du brouillon.",
   "expenseCatalog.discardDraft": "Abandonner le brouillon et charger l’estimation enregistrée",
   "expenseCatalog.keepDraft": "Garder mon brouillon avec le modèle le plus récent",
-  "shipments.pick": "Sélectionnez un envoi pour consulter les pièces, les coûts et l’historique.",
   "shipments.start": "Aucune expédition",
   "shipments.title": "Expéditions",
   "shipments.create": "Nouvelle expédition",
@@ -7999,7 +7998,7 @@
   "shipments.credited": "Avoir enregistré",
   "shipments.more": "Charger plus",
   "shipments.refresh": "Actualiser les expéditions",
-  "shipments.review": "Vérifier la répartition",
+  "shipments.review": "Vérifier les coûts",
   "shipments.reviewChanges": "Vérifier les modifications",
   "shipments.reserve": "Réserver les pièces",
   "shipments.dispatch": "Expédier la commande",
@@ -8036,7 +8035,7 @@
     "one": "{lot} : {count} pièce · {amount}",
     "other": "{lot} : {count} pièces · {amount}"
   },
-  "shipments.roundedFrom": "Arrondi au centime à partir de {amount}",
+  "shipments.roundedFrom": "Arrondi à partir de {amount}",
   "shipments.positions": "Pièces {start}–{end}",
   "shipments.position": "Pièce {start}",
   "shipments.positionRange": "Choisir des pièces du reçu",
@@ -8052,7 +8051,7 @@
   "shipments.noReturnable": "Il ne reste aucune pièce pouvant être retournée.",
   "shipments.loadReturns": "Chargez le reste de l’historique pour identifier les pièces encore retournables.",
   "shipments.issued": "Reçu d’expédition",
-  "shipments.allocation": "Répartition de la réservation",
+  "shipments.allocation": "Pièces réservées",
   "shipments.creditedTotal": "Total crédité à ce jour : {amount}",
   "shipments.creditEffect": "Ajustement par avoir",
   "shipments.saved": "Expédition mise à jour.",
@@ -8596,5 +8595,13 @@
   "costDashboards.noExpenses": "Aucune dépense ne prend effet sur cette période.",
   "costDashboards.openExpenses": "Ouvrir les dépenses",
   "costLots.allAccepted": "Accepter toutes les pièces",
-  "costLots.notPriced": "Coût en attente"
+  "costLots.notPriced": "Coût en attente",
+  "shipments.requested": {
+    "one": "{count} pièce demandée · Non réservée",
+    "other": "{count} pièces demandées · Non réservées"
+  },
+  "shipments.average": "{amount} par pièce, livraison comprise",
+  "shipments.byLot": "Coût par lot, livraison comprise",
+  "shipments.estimate": "Estimation : {amount}",
+  "shipments.breakdown": "Répartition des coûts"
 }
