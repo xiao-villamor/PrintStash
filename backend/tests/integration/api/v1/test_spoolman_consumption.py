@@ -16,7 +16,7 @@ from sqlmodel import Session
 from app.api.edit_preconditions import edit_precondition
 from app.core.security import require_superuser
 from app.core.time import utcnow
-from app.db.models import LibraryRevision, Printer, User
+from app.db.models import LibraryRevision, Printer, PrinterProvider, User
 from app.db.models.spool_consumption import (
     SpoolConsumptionReason,
     SpoolConsumptionReceipt,
@@ -542,3 +542,48 @@ class TestInspectOwnership:
         assert response.json()["owner"] == "disabled"
         assert response.json()["reason"] == "integration_disabled"
         assert provider_wire.requests == []
+
+    def test_reports_a_provider_without_spoolman(
+        self, client, auth_headers, integration_enabled, make_printer, provider_wire
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.OCTOPRINT)
+
+        response = client.get(
+            f"/api/v1/spoolman/printers/{printer.id}/ownership", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["owner"] == "unknown"
+        assert response.json()["reason"] == "provider_unsupported"
+        assert provider_wire.requests == []
+
+    def test_reports_spoolman_without_an_address(
+        self, client, auth_headers, db_session, selected_printer, provider_wire
+    ) -> None:
+        runtime_config.set_spoolman_enabled(db_session, True)
+
+        response = client.get(
+            f"/api/v1/spoolman/printers/{selected_printer}/ownership",
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["owner"] == "unknown"
+        assert response.json()["reason"] == "not_configured"
+        assert provider_wire.requests == []
+
+    def test_leaves_consumption_to_spoolman_while_writes_are_off(
+        self, client, auth_headers, db_session, selected_printer, provider_wire
+    ) -> None:
+        runtime_config.set_spoolman_config(db_session, base_url=_SPOOLMAN)
+        runtime_config.set_spoolman_enabled(db_session, True)
+        provider_wire.allow_inspection = True
+
+        response = client.get(
+            f"/api/v1/spoolman/printers/{selected_printer}/ownership",
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["owner"] == "disabled"
+        assert response.json()["reason"] == "write_disabled"

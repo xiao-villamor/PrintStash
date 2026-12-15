@@ -439,3 +439,85 @@ class TestSlicerCorpus:
         source = FIXTURES_DIR / "project-conversion" / "orca-resaved-by-bambu.3mf"
         with pytest.raises(ProfileError, match="slicer_identity_ambiguous"):
             read_slicer(source)
+
+
+def tagged(application: str | None, *orca: str) -> str:
+    """A root part naming ``application`` with the given OrcaSlicer version tags."""
+    tags = "".join(
+        f'<metadata name="OrcaSlicer">{version}</metadata>' for version in orca
+    )
+    applications = () if application is None else (application,)
+    return model_naming(*applications).replace("<resources/>", tags + "<resources/>")
+
+
+class TestSlicerAmbiguity:
+    @pytest.mark.parametrize(
+        ("model", "settings"),
+        [
+            (tagged(None, "2.3.0"), None),
+            (tagged("PrusaSlicer-2.9.8", "2.3.0"), None),
+            (tagged("Cura", "2.3.0"), None),
+            (tagged("OrcaSlicer-abc"), None),
+            (tagged("OrcaSlicer-2.3.0", "2.4.0"), None),
+            (tagged("BambuStudio-02.06.00.51", "abc"), None),
+            (tagged("Unknown-1.0", "2.3.0"), None),
+            (tagged("BambuStudio-02.09.02.62"), {"version": "02.09.02.61"}),
+            (model_naming("é"), None),
+            (
+                '<model><metadata name="Application">OrcaSlicer<b/></metadata>'
+                "<resources/></model>",
+                None,
+            ),
+        ],
+        ids=[
+            "orca-tag-without-application",
+            "other-slicer-with-orca-tag",
+            "cura-with-orca-tag",
+            "invalid-orca-version",
+            "orca-tag-disagrees",
+            "invalid-orca-tag-on-bambu",
+            "unknown-application-with-orca-tag",
+            "bambu-settings-version-disagrees",
+            "non-ascii-application",
+            "nested-application",
+        ],
+    )
+    def test_refuses_contradicting_identity(self, tmp_path, model, settings):
+        with pytest.raises(ProfileError, match="slicer_identity_ambiguous"):
+            saved_by(tmp_path, model, settings=settings)
+
+    def test_identifies_cura_by_its_bare_name(self, tmp_path):
+        saved_by(tmp_path, model_naming("Cura"))
+
+        identity = read_slicer_identity(tmp_path / "project.3mf")
+
+        assert identity is not None
+        assert (identity.family, identity.version) == (OtherSlicer.CURA, None)
+
+    def test_names_no_slicer_for_another_root_element(self, tmp_path):
+        assert (
+            saved_by(
+                tmp_path,
+                '<package><metadata name="Application">OrcaSlicer</metadata></package>',
+            )
+            is None
+        )
+
+    def test_reads_a_root_part_without_resources(self, tmp_path):
+        model = (
+            '<model><metadata name="Application">OrcaSlicer-2.3.0</metadata></model>'
+        )
+
+        assert saved_by(tmp_path, model) is ProjectSlicer.ORCA_SLICER
+
+    def test_ignores_metadata_nested_below_the_root(self, tmp_path):
+        model = (
+            '<model><build><metadata name="Application">OrcaSlicer-2.3.0</metadata>'
+            "</build><resources/></model>"
+        )
+
+        assert saved_by(tmp_path, model) is None
+
+    def test_refuses_malformed_markup(self, tmp_path):
+        with pytest.raises(ProfileError, match="malformed"):
+            saved_by(tmp_path, "<model><a></b></model>")
