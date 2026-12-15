@@ -225,22 +225,63 @@ export function LotWorkspace({
           {lotText("back")}
         </Button>
       )}
-      <div className="grid gap-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-lg font-semibold break-words">
-            {lot?.reference ?? lotText(id === null ? "newLot" : "title")}
-          </h3>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="grid gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-lg font-semibold break-words">
+              {lot?.reference ?? lotText(id === null ? "newLot" : "title")}
+            </h3>
+            {lot && (
+              <Chip tone={lot.state === "closed" ? "success" : "neutral"}>
+                {lotText(lot.state)}
+              </Chip>
+            )}
+          </div>
           {lot && (
-            <Chip tone={lot.state === "closed" ? "success" : "neutral"}>{lotText(lot.state)}</Chip>
+            <p className="text-sm text-muted-foreground">
+              {lot.closed_at
+                ? lotText("receiptDate", { date: date(lot.closed_at) })
+                : lotText("createdDate", { date: date(lot.created_at) })}{" "}
+              · {lot.currency}
+            </p>
           )}
         </div>
-        {lot && (
-          <p className="text-sm text-muted-foreground">
-            {lot.closed_at
-              ? lotText("receiptDate", { date: date(lot.closed_at) })
-              : lotText("createdDate", { date: date(lot.created_at) })}{" "}
-            · {lot.currency}
-          </p>
+        {!editing && latest && lot.state === "draft" && (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant={review ? "outline" : "default"}
+              loading={pending === "preview"}
+              disabled={busy || detail.isFetching}
+              onClick={() => void loadPreview(lot)}
+            >
+              {lotText(review ? "refreshPreview" : "preview")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                clearReview();
+                setInputs(null);
+                setFailure(null);
+                setFeedback(null);
+                setEditing(true);
+              }}
+            >
+              {lotText("edit")}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy || detail.isFetching}
+              onClick={() =>
+                setConfirmation({ kind: "archive", id: lot.id, body: { version: lot.version } })
+              }
+            >
+              {lotText("archive")}
+            </Button>
+          </div>
         )}
       </div>
       {detail.isPending && id !== null && <Loading />}
@@ -327,41 +368,6 @@ export function LotWorkspace({
                   {lotText("confirmedDate", { date: date(lot.confirmation.confirmed_at) })}
                 </p>
               )}
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  variant={review ? "outline" : "default"}
-                  loading={pending === "preview"}
-                  disabled={busy || detail.isFetching}
-                  onClick={() => void loadPreview(lot)}
-                >
-                  {lotText(review ? "refreshPreview" : "preview")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => {
-                    clearReview();
-                    setInputs(null);
-                    setFailure(null);
-                    setFeedback(null);
-                    setEditing(true);
-                  }}
-                >
-                  {lotText("edit")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy || detail.isFetching}
-                  onClick={() =>
-                    setConfirmation({ kind: "archive", id: lot.id, body: { version: lot.version } })
-                  }
-                >
-                  {lotText("archive")}
-                </Button>
-              </div>
               {review && (
                 <>
                   <LotReview review={review} names={names}>
@@ -372,9 +378,7 @@ export function LotWorkspace({
                       onConfirm={submit}
                       disabled={busy || detail.isFetching}
                     />
-                    {review.total === null ? (
-                      <p className="text-sm text-muted-foreground">{lotText("closeBlocked")}</p>
-                    ) : (
+                    {review.total !== null && (
                       <div className="grid justify-items-start gap-2">
                         {alteredOutput && (
                           <p className="text-sm text-muted-foreground">

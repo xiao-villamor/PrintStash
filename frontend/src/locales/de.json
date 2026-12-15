@@ -7718,12 +7718,17 @@
   "costLots.archivedRow": "Archiviert. Seine Drucke sind für ein anderes Los frei.",
   "costLots.readyNote": "Angenommene Stücke, die noch in keiner Sendung sind",
   "costLots.producedNote": "{produced} produziert · {rejected} ausgesondert",
-  "costLots.perPieceMissing": "Bestätige, wie viele Stücke entstanden sind, um die Kosten pro Stück zu erhalten.",
-  "costLots.outputMissing": "Bestätige unten die Mengen.",
-  "costLots.knownSoFar": "Bisher {amount} bekannt. Ergänze das Fehlende, um das Los abzuschließen.",
+  "costLots.missingBelow": {
+    "one": "Bis zum Abschluss fehlt noch {count} Angabe.",
+    "other": "Bis zum Abschluss fehlen noch {count} Angaben."
+  },
   "costLots.printsLine": {
     "one": "{count} Druck",
     "other": "{count} Drucke"
+  },
+  "costLots.failedCount": {
+    "one": "{count} fehlgeschlagen",
+    "other": "{count} fehlgeschlagen"
   },
   "costLots.breakdown": "Kostenaufstellung",
   "costLots.colPrint": "Druck",
@@ -7793,6 +7798,8 @@
   "costLots.accepted": "Akzeptiert",
   "costLots.rejected": "Ausgesondert",
   "costLots.confirmOutput": "Mengen bestätigen",
+  "costLots.outputTitle": "Teile aus diesem Los",
+  "costLots.outputHint": "Gib an, wie viele vom Drucker kamen und wie viele die Prüfung bestanden haben. Daraus ergeben sich die Kosten pro Teil.",
   "costLots.outputSaved": "Ausbringung bestätigt. Prüfe vor dem Abschluss die aktualisierten Kosten.",
   "costLots.quantityInvalid": "Gib ganze Stückzahlen ein. Es können höchstens so viele Teile akzeptiert werden wie hergestellt wurden.",
   "costLots.requested": "Angeforderte Objekte",
@@ -7807,6 +7814,15 @@
   "costLots.total": "Gesamtkosten des Loses",
   "costLots.perPiece": "Kosten je akzeptiertem Teil",
   "costLots.missing": "Fehlende oder ungeklärte Angaben",
+  "costLots.closeNeeds": "Bevor das Los abgeschlossen werden kann",
+  "costLots.stepReview": {
+    "one": "Bei {count} Druck muss das Material geprüft werden. Seine Zeile unten sagt, was.",
+    "other": "Bei {count} Drucken muss das Material geprüft werden. Ihre Zeilen unten sagen, was."
+  },
+  "costLots.stepOther": {
+    "one": "Bei {count} Druck fehlt eine weitere Preisangabe. Seine Zeile unten sagt, welche.",
+    "other": "Bei {count} Drucken fehlt eine weitere Preisangabe. Ihre Zeilen unten sagen, welche."
+  },
   "costLots.material": "Material",
   "costLots.machine": "Maschine",
   "costLots.combinedMachine": "Maschine und Strom zusammen",
@@ -7818,11 +7834,11 @@
   "costLots.estimateConsent": "Ich akzeptiere die geschätzten Kosten in dieser Vorschau.",
   "costLots.estimateAccepted": "Schätzungen beim Abschluss akzeptiert.",
   "costLots.loss": "Kein Stück hat die Prüfung bestanden, es gibt also nichts zu verkaufen. Die gesamten Loskosten gelten als Verlust.",
+  "costLots.lossTag": "Verlust",
   "costLots.close": "Los abschließen",
   "costLots.closeLoss": "Als Verlust abschließen",
   "costLots.closeDescription": "Beim Abschluss wird diese Vorschau als Losbeleg festgeschrieben.",
   "costLots.closeLossDescription": "Erfasse die gesamten Herstellungskosten als Verlust. Aus diesem Los stehen keine Teile für den Versand zur Verfügung.",
-  "costLots.closeBlocked": "Kläre vor dem Abschluss die offenen Punkte.",
   "costLots.unavailable": "Nicht verfügbar",
   "costLots.pending": "Wird geladen…",
   "costLots.sending": "Wird übermittelt…",
@@ -7846,6 +7862,10 @@
   "costLots.estimatesRequired": "Akzeptiere zum Abschluss die Schätzungen in der aktuellen Vorschau.",
   "costLots.currencyMismatch": "Die Kosten eines Drucks verwenden eine andere Währung.",
   "costLots.attemptCostMissing": "Mindestens ein Druck hat unvollständige Kosten.",
+  "costLots.missCurrency": "Keine Preisquelle: Weder ein Druckertarif noch ein Beleg legt die Währung fest.",
+  "costLots.missMaterial": "Kein Filamentpreis.",
+  "costLots.missMachine": "Keine Betriebskosten für den Drucker.",
+  "costLots.missElectricity": "Keine Stromkosten.",
   "costLots.outputUnconfirmed": "Die Ausbringung des Loses muss bestätigt werden.",
   "costLots.energyReview": "Die Energienachweise müssen geprüft werden.",
   "costLots.outcome": "Das physische Ergebnis muss bestätigt werden.",

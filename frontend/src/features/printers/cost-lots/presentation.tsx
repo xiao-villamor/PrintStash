@@ -1,11 +1,12 @@
-import { RefreshCw } from "lucide-react";
+import { CircleAlert, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { exactMoneyTitle, formatMoney } from "@/lib/currency";
 import { uiText } from "@/lib/locale";
 import { splitUnit } from "@/lib/statistics-readings";
-import { reason } from "./format";
+import { cn } from "@/lib/utils";
+import { missingText } from "./format";
 import { lotText, type LotMessage } from "./text";
 
 /**
@@ -29,13 +30,23 @@ export function Money({
   );
 }
 
-export function MissingList({ codes }: { codes: string[] }) {
-  const labels = [...new Set(codes.map((code) => reason(code, "missing")))];
+/**
+ * What a lot or a print still lacks, drawn like the report's setup checklist:
+ * the warning icon carries the state and the words stay in body text.
+ */
+export function MissingList({ codes, compact }: { codes: string[]; compact?: boolean }) {
+  const labels = [...new Set(codes.map(missingText))];
   if (labels.length === 0) return null;
   return (
-    <ul className="list-disc space-y-1 ps-5 text-sm text-warning">
+    <ul className={cn("grid gap-1.5", compact ? "text-xs text-muted-foreground" : "text-sm")}>
       {labels.map((label) => (
-        <li key={label}>{label}</li>
+        <li key={label} className="flex items-start gap-2">
+          <CircleAlert
+            aria-hidden
+            className={cn("shrink-0 text-warning", compact ? "mt-px size-3.5" : "mt-0.5 size-4")}
+          />
+          <span className="min-w-0">{label}</span>
+        </li>
       ))}
     </ul>
   );

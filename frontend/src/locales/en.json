@@ -7718,12 +7718,17 @@
   "costLots.archivedRow": "Archived. Its prints are free for another lot.",
   "costLots.readyNote": "Accepted pieces not in a shipment yet",
   "costLots.producedNote": "{produced} produced · {rejected} rejected",
-  "costLots.perPieceMissing": "Confirm how many pieces came out to get the cost per piece.",
-  "costLots.outputMissing": "Confirm the quantities below.",
-  "costLots.knownSoFar": "{amount} known so far. Fill in what is missing to close the lot.",
+  "costLots.missingBelow": {
+    "one": "{count} thing is still needed before the lot can close.",
+    "other": "{count} things are still needed before the lot can close."
+  },
   "costLots.printsLine": {
     "one": "{count} print",
     "other": "{count} prints"
+  },
+  "costLots.failedCount": {
+    "one": "{count} failed",
+    "other": "{count} failed"
   },
   "costLots.breakdown": "Cost breakdown",
   "costLots.colPrint": "Print",
@@ -7793,6 +7798,8 @@
   "costLots.accepted": "Accepted",
   "costLots.rejected": "Rejected",
   "costLots.confirmOutput": "Confirm quantities",
+  "costLots.outputTitle": "Pieces from this lot",
+  "costLots.outputHint": "Enter how many came off the printer and how many passed inspection. The cost per piece follows from them.",
   "costLots.outputSaved": "Output confirmed. Review the updated costs before closing.",
   "costLots.quantityInvalid": "Enter whole quantities with accepted units no greater than produced units.",
   "costLots.requested": "Objects requested",
@@ -7807,6 +7814,15 @@
   "costLots.total": "Lot total",
   "costLots.perPiece": "Cost per accepted piece",
   "costLots.missing": "Missing or unresolved",
+  "costLots.closeNeeds": "Before the lot can close",
+  "costLots.stepReview": {
+    "one": "{count} print needs its material reviewed. Its row below says what.",
+    "other": "{count} prints need their material reviewed. Their rows below say what."
+  },
+  "costLots.stepOther": {
+    "one": "{count} print is missing another price input. Its row below says which.",
+    "other": "{count} prints are missing another price input. Their rows below say which."
+  },
   "costLots.material": "Material",
   "costLots.machine": "Machine",
   "costLots.combinedMachine": "Machine and electricity combined",
@@ -7818,11 +7834,11 @@
   "costLots.estimateConsent": "I accept the estimated costs in this preview.",
   "costLots.estimateAccepted": "Estimates accepted at closing.",
   "costLots.loss": "No piece passed inspection, so there is nothing to sell. The whole lot cost counts as a loss.",
+  "costLots.lossTag": "Loss",
   "costLots.close": "Close lot",
   "costLots.closeLoss": "Close as loss",
   "costLots.closeDescription": "Closing freezes this preview as the lot receipt.",
   "costLots.closeLossDescription": "Record the full manufacturing cost as a loss. This lot will have no pieces available to ship.",
-  "costLots.closeBlocked": "Resolve the missing items before closing.",
   "costLots.unavailable": "Unavailable",
   "costLots.pending": "Loading…",
   "costLots.sending": "Submitting…",
@@ -7846,6 +7862,10 @@
   "costLots.estimatesRequired": "Accept the estimates in the current preview to close.",
   "costLots.currencyMismatch": "A print cost uses a different currency.",
   "costLots.attemptCostMissing": "At least one print has incomplete costs.",
+  "costLots.missCurrency": "No price source: no printer rate or receipt sets its currency.",
+  "costLots.missMaterial": "No filament price.",
+  "costLots.missMachine": "No printer running cost.",
+  "costLots.missElectricity": "No electricity cost.",
   "costLots.outputUnconfirmed": "Lot output needs confirmation.",
   "costLots.energyReview": "Energy evidence needs review.",
   "costLots.outcome": "The physical outcome needs confirmation.",

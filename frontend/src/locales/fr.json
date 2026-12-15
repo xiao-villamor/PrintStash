@@ -7718,12 +7718,17 @@
   "costLots.archivedRow": "Archivé. Ses impressions sont libres pour un autre lot.",
   "costLots.readyNote": "Pièces acceptées pas encore dans un envoi",
   "costLots.producedNote": "{produced} produites · {rejected} rejetées",
-  "costLots.perPieceMissing": "Confirmez combien de pièces sont sorties pour obtenir le coût par pièce.",
-  "costLots.outputMissing": "Confirmez les quantités ci-dessous.",
-  "costLots.knownSoFar": "{amount} connus pour l’instant. Complétez ce qui manque pour clôturer le lot.",
+  "costLots.missingBelow": {
+    "one": "Il manque encore {count} élément avant de clôturer le lot.",
+    "other": "Il manque encore {count} éléments avant de clôturer le lot."
+  },
   "costLots.printsLine": {
     "one": "{count} impression",
     "other": "{count} impressions"
+  },
+  "costLots.failedCount": {
+    "one": "{count} échouée",
+    "other": "{count} échouées"
   },
   "costLots.breakdown": "Détail du coût",
   "costLots.colPrint": "Impression",
@@ -7793,6 +7798,8 @@
   "costLots.accepted": "Acceptées",
   "costLots.rejected": "Rejetées",
   "costLots.confirmOutput": "Confirmer les quantités",
+  "costLots.outputTitle": "Pièces de ce lot",
+  "costLots.outputHint": "Indiquez combien sont sorties de l'imprimante et combien ont passé le contrôle. Le coût par pièce en découle.",
   "costLots.outputSaved": "Production confirmée. Vérifiez les coûts actualisés avant la clôture.",
   "costLots.quantityInvalid": "Saisissez des quantités entières. Le nombre de pièces acceptées ne peut dépasser le nombre de pièces produites.",
   "costLots.requested": "Objets demandés",
@@ -7807,6 +7814,15 @@
   "costLots.total": "Coût total du lot",
   "costLots.perPiece": "Coût par pièce acceptée",
   "costLots.missing": "Données manquantes ou à vérifier",
+  "costLots.closeNeeds": "Avant de pouvoir clôturer le lot",
+  "costLots.stepReview": {
+    "one": "{count} impression doit faire vérifier sa matière. Sa ligne ci-dessous indique quoi.",
+    "other": "{count} impressions doivent faire vérifier leur matière. Leurs lignes ci-dessous indiquent quoi."
+  },
+  "costLots.stepOther": {
+    "one": "Il manque une autre donnée de prix à {count} impression. Sa ligne ci-dessous indique laquelle.",
+    "other": "Il manque une autre donnée de prix à {count} impressions. Leurs lignes ci-dessous indiquent laquelle."
+  },
   "costLots.material": "Matière",
   "costLots.machine": "Machine",
   "costLots.combinedMachine": "Machine et électricité combinées",
@@ -7818,11 +7834,11 @@
   "costLots.estimateConsent": "J’accepte les coûts estimés dans cet aperçu.",
   "costLots.estimateAccepted": "Estimations acceptées à la clôture.",
   "costLots.loss": "Aucune pièce n’a passé le contrôle : il n’y a rien à vendre. Tout le coût du lot compte comme une perte.",
+  "costLots.lossTag": "Perte",
   "costLots.close": "Clôturer le lot",
   "costLots.closeLoss": "Clôturer en perte",
   "costLots.closeDescription": "La clôture fige cet aperçu dans le reçu du lot.",
   "costLots.closeLossDescription": "Enregistrez le coût total de fabrication en perte. Aucune pièce de ce lot ne pourra être expédiée.",
-  "costLots.closeBlocked": "Résolvez les éléments manquants avant la clôture.",
   "costLots.unavailable": "Indisponible",
   "costLots.pending": "Chargement…",
   "costLots.sending": "Envoi en cours…",
@@ -7846,6 +7862,10 @@
   "costLots.estimatesRequired": "Acceptez les estimations de l’aperçu actuel pour clôturer.",
   "costLots.currencyMismatch": "Le coût d’une impression utilise une autre devise.",
   "costLots.attemptCostMissing": "Au moins une impression a des coûts incomplets.",
+  "costLots.missCurrency": "Aucune source de prix : ni tarif d'imprimante ni reçu ne fixe sa devise.",
+  "costLots.missMaterial": "Aucun prix de filament.",
+  "costLots.missMachine": "Aucun coût d'utilisation de l'imprimante.",
+  "costLots.missElectricity": "Aucun coût d'électricité.",
   "costLots.outputUnconfirmed": "La production du lot doit être confirmée.",
   "costLots.energyReview": "Les données d’énergie doivent être vérifiées.",
   "costLots.outcome": "Le résultat physique doit être confirmé.",

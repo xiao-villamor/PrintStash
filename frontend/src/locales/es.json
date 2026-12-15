@@ -7718,12 +7718,17 @@
   "costLots.archivedRow": "Archivado. Sus impresiones quedan libres para otro lote.",
   "costLots.readyNote": "Piezas aceptadas que aún no están en un envío",
   "costLots.producedNote": "{produced} producidas · {rejected} rechazadas",
-  "costLots.perPieceMissing": "Confirma cuántas piezas salieron para obtener el coste por pieza.",
-  "costLots.outputMissing": "Confirma las cantidades más abajo.",
-  "costLots.knownSoFar": "{amount} conocidos hasta ahora. Completa lo que falta para cerrar el lote.",
+  "costLots.missingBelow": {
+    "one": "Falta {count} dato para poder cerrar el lote.",
+    "other": "Faltan {count} datos para poder cerrar el lote."
+  },
   "costLots.printsLine": {
     "one": "{count} impresión",
     "other": "{count} impresiones"
+  },
+  "costLots.failedCount": {
+    "one": "{count} fallida",
+    "other": "{count} fallidas"
   },
   "costLots.breakdown": "Desglose del coste",
   "costLots.colPrint": "Impresión",
@@ -7793,6 +7798,8 @@
   "costLots.accepted": "Aceptadas",
   "costLots.rejected": "Rechazadas",
   "costLots.confirmOutput": "Confirmar cantidades",
+  "costLots.outputTitle": "Piezas de este lote",
+  "costLots.outputHint": "Indica cuántas salieron de la impresora y cuántas pasaron la revisión. El coste por pieza sale de ahí.",
   "costLots.outputSaved": "Producción confirmada. Revisa los costes actualizados antes de cerrar.",
   "costLots.quantityInvalid": "Introduce cantidades enteras. Las piezas aceptadas no pueden superar a las producidas.",
   "costLots.requested": "Objetos solicitados",
@@ -7807,6 +7814,15 @@
   "costLots.total": "Coste total del lote",
   "costLots.perPiece": "Coste por pieza aceptada",
   "costLots.missing": "Datos faltantes o pendientes",
+  "costLots.closeNeeds": "Antes de poder cerrar el lote",
+  "costLots.stepReview": {
+    "one": "{count} impresión necesita revisar su material. Su fila, abajo, indica qué.",
+    "other": "{count} impresiones necesitan revisar su material. Sus filas, abajo, indican qué."
+  },
+  "costLots.stepOther": {
+    "one": "A {count} impresión le falta otro dato de precio. Su fila, abajo, indica cuál.",
+    "other": "A {count} impresiones les falta otro dato de precio. Sus filas, abajo, indican cuál."
+  },
   "costLots.material": "Material",
   "costLots.machine": "Máquina",
   "costLots.combinedMachine": "Máquina y electricidad combinadas",
@@ -7818,11 +7834,11 @@
   "costLots.estimateConsent": "Acepto los costes estimados de esta previsualización.",
   "costLots.estimateAccepted": "Estimaciones aceptadas en el cierre.",
   "costLots.loss": "Ninguna pieza pasó la revisión, así que no hay nada que vender. Todo el coste del lote cuenta como pérdida.",
+  "costLots.lossTag": "Pérdida",
   "costLots.close": "Cerrar lote",
   "costLots.closeLoss": "Cerrar como pérdida",
   "costLots.closeDescription": "El cierre conserva esta previsualización como recibo del lote.",
   "costLots.closeLossDescription": "Registra el coste de fabricación completo como pérdida. Este lote no tendrá piezas disponibles para enviar.",
-  "costLots.closeBlocked": "Resuelve los datos pendientes antes de cerrar.",
   "costLots.unavailable": "No disponible",
   "costLots.pending": "Cargando…",
   "costLots.sending": "Enviando…",
@@ -7846,6 +7862,10 @@
   "costLots.estimatesRequired": "Acepta las estimaciones de la previsualización actual para cerrar.",
   "costLots.currencyMismatch": "El coste de una impresión usa otra moneda.",
   "costLots.attemptCostMissing": "Al menos una impresión tiene costes incompletos.",
+  "costLots.missCurrency": "Sin origen de precio: ninguna tarifa de impresora ni recibo fija su moneda.",
+  "costLots.missMaterial": "Sin precio de filamento.",
+  "costLots.missMachine": "Sin coste de uso de la impresora.",
+  "costLots.missElectricity": "Sin coste de electricidad.",
   "costLots.outputUnconfirmed": "Falta confirmar la producción del lote.",
   "costLots.energyReview": "Hay que revisar los datos de energía.",
   "costLots.outcome": "Falta confirmar el resultado físico.",

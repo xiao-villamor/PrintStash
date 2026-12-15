@@ -7651,11 +7651,14 @@
   "costLots.archivedRow": "已归档，其打印可用于其他批次。",
   "costLots.readyNote": "尚未加入发货的合格件",
   "costLots.producedNote": "生产 {produced} · 不合格 {rejected}",
-  "costLots.perPieceMissing": "确认产出件数后即可得到每件成本。",
-  "costLots.outputMissing": "请在下方确认数量。",
-  "costLots.knownSoFar": "目前已知 {amount}。补全缺失项后即可结算。",
+  "costLots.missingBelow": {
+    "other": "关闭批次前还缺少 {count} 项。"
+  },
   "costLots.printsLine": {
     "other": "{count} 次打印"
+  },
+  "costLots.failedCount": {
+    "other": "{count} 次失败"
   },
   "costLots.breakdown": "成本明细",
   "costLots.colPrint": "打印",
@@ -7723,6 +7726,8 @@
   "costLots.accepted": "合格数量",
   "costLots.rejected": "不合格数量",
   "costLots.confirmOutput": "确认数量",
+  "costLots.outputTitle": "本批次的件数",
+  "costLots.outputHint": "填写打印出来的件数和通过检查的件数，单件成本由此得出。",
   "costLots.outputSaved": "产量已确认。结算前请检查更新后的成本。",
   "costLots.quantityInvalid": "请输入整数，合格数量不得超过生产数量。",
   "costLots.requested": "所需成品数量",
@@ -7737,6 +7742,13 @@
   "costLots.total": "批次总成本",
   "costLots.perPiece": "每件合格品的成本",
   "costLots.missing": "缺失或待处理项",
+  "costLots.closeNeeds": "关闭批次之前",
+  "costLots.stepReview": {
+    "other": "{count} 次打印需要核对材料，具体见下方各行。"
+  },
+  "costLots.stepOther": {
+    "other": "{count} 次打印缺少其他价格信息，具体见下方各行。"
+  },
   "costLots.material": "材料",
   "costLots.machine": "机器",
   "costLots.combinedMachine": "机器和电费合计",
@@ -7748,11 +7760,11 @@
   "costLots.estimateConsent": "我接受此预览中的估算成本。",
   "costLots.estimateAccepted": "结算时已接受估算成本。",
   "costLots.loss": "没有任何部件通过检验，因此没有可售商品。整个批次的成本计为损失。",
+  "costLots.lossTag": "亏损",
   "costLots.close": "结算批次",
   "costLots.closeLoss": "按损失结算",
   "costLots.closeDescription": "结算后，此预览将固化为批次凭证。",
   "costLots.closeLossDescription": "将全部制造成本计为损失。此批次没有可发货的零件。",
-  "costLots.closeBlocked": "请先处理缺失项，再结算。",
   "costLots.unavailable": "不可用",
   "costLots.pending": "正在加载…",
   "costLots.sending": "正在提交…",
@@ -7776,6 +7788,10 @@
   "costLots.estimatesRequired": "请接受当前预览中的估算成本后结算。",
   "costLots.currencyMismatch": "有打印成本使用了不同的货币。",
   "costLots.attemptCostMissing": "至少有一次打印的成本不完整。",
+  "costLots.missCurrency": "没有价格来源：没有打印机费率或收据设定其货币。",
+  "costLots.missMaterial": "没有耗材价格。",
+  "costLots.missMachine": "没有打印机运行成本。",
+  "costLots.missElectricity": "没有电费。",
   "costLots.outputUnconfirmed": "需要确认批次产量。",
   "costLots.energyReview": "需要检查能耗依据。",
   "costLots.outcome": "需要确认实际生产结果。",

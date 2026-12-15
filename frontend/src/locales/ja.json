@@ -7651,11 +7651,14 @@
   "costLots.archivedRow": "アーカイブ済み。印刷は別のロットに使えます。",
   "costLots.readyNote": "まだ出荷に含まれていない合格品",
   "costLots.producedNote": "製造 {produced} · 不合格 {rejected}",
-  "costLots.perPieceMissing": "できた個数を確定すると 1 個あたりのコストが出ます。",
-  "costLots.outputMissing": "下で数量を確定してください。",
-  "costLots.knownSoFar": "現時点で判明しているのは {amount}。不足分を入力するとロットを締められます。",
+  "costLots.missingBelow": {
+    "other": "ロットを締めるには、あと {count} 件必要です。"
+  },
   "costLots.printsLine": {
     "other": "印刷 {count} 件"
+  },
+  "costLots.failedCount": {
+    "other": "失敗 {count} 件"
   },
   "costLots.breakdown": "コスト内訳",
   "costLots.colPrint": "印刷",
@@ -7723,6 +7726,8 @@
   "costLots.accepted": "合格数",
   "costLots.rejected": "不合格数",
   "costLots.confirmOutput": "数量を確認",
+  "costLots.outputTitle": "このロットの個数",
+  "costLots.outputHint": "プリンターから出た個数と検品に合格した個数を入力してください。1 個あたりのコストはそこから決まります。",
   "costLots.outputSaved": "生産数を確認しました。確定前に更新後の原価を確認してください。",
   "costLots.quantityInvalid": "生産数と合格数を整数で入力してください。合格数は生産数以下にしてください。",
   "costLots.requested": "要求された完成品数",
@@ -7737,6 +7742,13 @@
   "costLots.total": "ロット原価合計",
   "costLots.perPiece": "合格品1個あたりの原価",
   "costLots.missing": "不足または未解決の項目",
+  "costLots.closeNeeds": "ロットを締める前に",
+  "costLots.stepReview": {
+    "other": "{count} 件のプリントで材料の確認が必要です。内容は下の行にあります。"
+  },
+  "costLots.stepOther": {
+    "other": "{count} 件のプリントで別の価格情報が不足しています。どれかは下の行にあります。"
+  },
   "costLots.material": "材料",
   "costLots.machine": "機械",
   "costLots.combinedMachine": "機械と電気の合計",
@@ -7748,11 +7760,11 @@
   "costLots.estimateConsent": "このプレビューの推定原価を承認します。",
   "costLots.estimateAccepted": "確定時に推定原価が承認されました。",
   "costLots.loss": "検品に合格した個体がないため販売できるものはありません。ロットのコスト全体が損失になります。",
+  "costLots.lossTag": "損失",
   "costLots.close": "ロットを確定",
   "costLots.closeLoss": "損失として確定",
   "costLots.closeDescription": "確定すると、このプレビューがロットの原価明細として保存されます。",
   "costLots.closeLossDescription": "製造原価の全額を損失として記録します。このロットには出荷可能な部品がありません。",
-  "costLots.closeBlocked": "確定前に不足項目を解決してください。",
   "costLots.unavailable": "利用不可",
   "costLots.pending": "読み込み中…",
   "costLots.sending": "送信中…",
@@ -7776,6 +7788,10 @@
   "costLots.estimatesRequired": "確定するには現在のプレビューの推定原価を承認してください。",
   "costLots.currencyMismatch": "印刷コストの一部が別の通貨です。",
   "costLots.attemptCostMissing": "少なくとも1件の印刷のコストが不完全です。",
+  "costLots.missCurrency": "価格の基準がありません。プリンター料金もレシートも通貨を決めていません。",
+  "costLots.missMaterial": "フィラメント価格がありません。",
+  "costLots.missMachine": "プリンターの稼働コストがありません。",
+  "costLots.missElectricity": "電気代がありません。",
   "costLots.outputUnconfirmed": "ロットの生産数の確認が必要です。",
   "costLots.energyReview": "エネルギーの根拠データを確認してください。",
   "costLots.outcome": "実際の印刷結果の確認が必要です。",

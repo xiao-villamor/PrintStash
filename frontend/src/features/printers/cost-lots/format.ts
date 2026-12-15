@@ -1,3 +1,4 @@
+import { materialReviewNotice } from "../attempts/material-review";
 import type { CostLotCandidate, LotAttemptEvidence } from "@/lib/api/cost-lots";
 import { formatNumber, parseApiInstant } from "@/lib/format";
 import { currentLocale, uiText, type MessageKey } from "@/lib/locale";
@@ -24,9 +25,10 @@ const reasons: ReadonlyMap<string, LotMessage> = new Map([
   ["cost_lot_invalid_expenses", "invalidExpenses"],
   ["cost_lot_attempt_not_found", "attemptNotFound"],
   ["cost_lot_build_not_found", "buildNotFound"],
-  ["material", "material"],
-  ["machine", "machine"],
-  ["electricity", "electricity"],
+  ["currency", "missCurrency"],
+  ["material", "missMaterial"],
+  ["machine", "missMachine"],
+  ["electricity", "missElectricity"],
   ["energy_review", "energyReview"],
   ["outcome", "outcome"],
   ["archived", "archivedCharge"],
@@ -99,4 +101,9 @@ export function attemptFacts(item: CostLotCandidate | LotAttemptEvidence, names?
 
 export function reason(code: string, fallback: LotMessage = "writeFailed") {
   return lotText(reasons.get(code) ?? fallback);
+}
+
+/** What a lot or a print still lacks, as a sentence; material review reads as on the print. */
+export function missingText(code: string) {
+  return materialReviewNotice([code])?.message ?? reason(code, "missing");
 }
