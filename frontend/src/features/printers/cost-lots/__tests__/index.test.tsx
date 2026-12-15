@@ -743,4 +743,102 @@ describe("CostLotsPanel", () => {
       await waitFor(() => expect(candidateReads()).toBeGreaterThan(before));
     });
   });
+
+  describe("attempt picker", () => {
+    async function newLot(app: ReturnType<typeof setup>) {
+      await app.user.click(screen.getByRole("button", { name: "New lot" }));
+    }
+
+    it("marks attempts of another model unavailable", async () => {
+      const unnamed: CostLotCandidate = {
+        ...failure,
+        id: 43,
+        ordinal: 3,
+        model_id: 99,
+        remote_filename: "",
+      };
+      const app = setup({
+        routes: {
+          [`GET ${candidatesPath}`]: () => json({ items: [retry, unnamed], next_cursor: null }),
+        },
+      });
+      await newLot(app);
+      await app.user.click(await screen.findByRole("checkbox", { name: /Attempt #42/ }));
+      const other = screen.getByRole("checkbox", { name: lotText("attempt", { id: 43 }) });
+      expect(other).toBeDisabled();
+      expect(screen.getByText(new RegExp(lotText("otherProduct")))).toBeVisible();
+      await app.user.click(screen.getByRole("checkbox", { name: /Attempt #42/ }));
+      expect(other).toBeEnabled();
+    });
+
+    it("retries candidates that could not be read", async () => {
+      const app = setup({ routes: { [`GET ${candidatesPath}`]: () => json({}, 500) } });
+      await newLot(app);
+      expect(await screen.findByText(lotText("candidatesFailed"))).toBeVisible();
+      app.route({
+        [`GET ${candidatesPath}`]: () => json({ items: [retry], next_cursor: null }),
+      });
+      await app.user.click(screen.getByRole("button", { name: "Retry" }));
+      expect(await screen.findByRole("checkbox", { name: /Attempt #42/ })).toBeVisible();
+    });
+
+    it("shows every candidate again when the search is cleared", async () => {
+      const app = setup({
+        routes: { [`GET ${candidatesPath}&q=none`]: () => json({ items: [], next_cursor: null }) },
+      });
+      await newLot(app);
+      const search = await screen.findByRole("searchbox", { name: "Search prints" });
+      await app.user.type(search, "none{Enter}");
+      expect(await screen.findByText("No available attempts match this search.")).toBeVisible();
+      await app.user.clear(search);
+      expect(await screen.findByRole("checkbox", { name: /Attempt #42/ })).toBeVisible();
+    });
+  });
+
+  describe("draft facts", () => {
+    const linked: CostLot = {
+      ...draft,
+      build_id: 9,
+      attempt_ids: [],
+      lot_lines: [{ kind: "fixed", label: "Setup", category: "labor", amount: "1.00" }],
+      piece_lines: [{ kind: "fixed", label: "Bag", category: "packaging", amount: "0.10" }],
+    };
+
+    it("lists the assembly, lines and missing attempts of a draft", async () => {
+      const app = setup({
+        routes: {
+          [`GET ${lotPath}`]: () => json(linked),
+          "GET /api/v1/multipart-builds/9": () => json({ id: 9, name: "Bracket assembly" }),
+        },
+      });
+      await app.user.click(await screen.findByRole("button", { name: /^Workshop run/ }));
+      expect(await screen.findByText(lotText("assemblyId", { id: 9 }))).toBeVisible();
+      expect(screen.getByText(lotText("noSelection"))).toBeVisible();
+      expect(screen.getByText("Setup")).toBeVisible();
+      expect(screen.getByText("Bag")).toBeVisible();
+    });
+
+    it("shows the saved lines of a draft that changed during an edit", async () => {
+      let saved = draft;
+      const app = setup({
+        routes: {
+          [`GET ${lotPath}`]: () => json(saved),
+          [`PATCH ${lotPath}`]: () => {
+            saved = { ...linked, version: 2 };
+            return json({ detail: "cost_lot_version_conflict" }, 409);
+          },
+          "GET /api/v1/multipart-builds/9": () => json({ id: 9, name: "Bracket assembly" }),
+        },
+      });
+      await app.open();
+      await app.user.click(screen.getByRole("button", { name: "Edit draft" }));
+      await app.user.type(screen.getByRole("textbox", { name: "Lot reference" }), " B");
+      await app.user.click(screen.getByRole("button", { name: "Save draft" }));
+      expect(
+        await screen.findByRole("heading", { name: lotText("currentDraft", { version: 2 }) }),
+      ).toBeVisible();
+      expect(screen.getAllByDisplayValue("Setup")[0]).toBeDisabled();
+      expect(screen.getAllByDisplayValue("Bag")[0]).toBeDisabled();
+    });
+  });
 });
