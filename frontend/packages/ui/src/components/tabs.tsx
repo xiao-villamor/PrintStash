@@ -13,18 +13,27 @@ export type TabItem<K extends string = string> = { key: K; label: ReactNode };
 const canObserveResize = "ResizeObserver" in globalThis;
 
 /**
- * The one tab look: a bordered inset frame with a neutral `accent` fill on the
- * active tab (DESIGN.md "Framed work surfaces"). Pass `variant="framed"` and
- * add only layout classes (`w-full`, `self-start`, `overflow-x-auto`).
+ * Two navigation levels, two looks (DESIGN.md "Choose the level before the
+ * control"). `framed` switches peer views of a page: a bordered inset frame
+ * with a neutral `accent` fill on the active tab. `section` switches a region
+ * inside that page: plain labels on the region's top rule with an underline
+ * under the active one, so it never reads as a second row of page tabs.
+ * Callers pass only layout classes (`w-full`, `self-start`, `overflow-x-auto`).
  */
 const TAB_FRAME_CLASS =
   "relative inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg border border-border bg-card p-0.75";
 const TAB_CLASS =
   "inline-flex h-7.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium text-muted-foreground transition-[color,background-color] duration-press hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const TAB_ACTIVE_CLASS = "bg-accent text-accent-foreground hover:text-accent-foreground";
+const SECTION_LIST_CLASS = "relative -mx-1 flex max-w-full gap-3 overflow-x-auto";
+const SECTION_TAB_CLASS =
+  "inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm px-1 text-sm font-medium text-muted-foreground transition-[color] duration-press hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+const SECTION_ACTIVE_CLASS = "text-foreground";
 
 export interface TabBarProps<K extends string> {
-  variant?: "framed";
+  variant?: "framed" | "section";
+  /** Names the tab list, so two lists on one page can be told apart. */
+  label?: string;
   tabs: TabItem<K>[];
   active: K | null;
   onChange: (key: K) => void;
@@ -39,6 +48,7 @@ export interface TabBarProps<K extends string> {
 /** ARIA tablist with roving tabindex and a measured active underline. */
 export function TabBar<K extends string>({
   variant,
+  label,
   tabs,
   active,
   onChange,
@@ -49,6 +59,7 @@ export function TabBar<K extends string>({
   showIndicator = true,
 }: TabBarProps<K>) {
   const framed = variant === "framed";
+  const section = variant === "section";
   const listRef = useRef<HTMLDivElement>(null);
   const [moreAfter, setMoreAfter] = useState(false);
   const [moreBefore, setMoreBefore] = useState(false);
@@ -112,11 +123,12 @@ export function TabBar<K extends string>({
     <div
       ref={listRef}
       role="tablist"
+      aria-label={label}
       onKeyDown={onKeyDown}
       data-more-after={moreAfter ? "true" : undefined}
       data-more-before={moreBefore ? "true" : undefined}
       className={cn(
-        framed ? TAB_FRAME_CLASS : "relative flex",
+        framed ? TAB_FRAME_CLASS : section ? SECTION_LIST_CLASS : "relative flex",
         moreAfter &&
           !moreBefore &&
           "[mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)]",
@@ -140,8 +152,9 @@ export function TabBar<K extends string>({
             onClick={() => onChange(tab.key)}
             className={cn(
               framed && TAB_CLASS,
+              section && SECTION_TAB_CLASS,
               tabClassName,
-              isActive && (framed ? TAB_ACTIVE_CLASS : null),
+              isActive && (framed ? TAB_ACTIVE_CLASS : section ? SECTION_ACTIVE_CLASS : null),
               isActive && activeTabClassName,
             )}
           >

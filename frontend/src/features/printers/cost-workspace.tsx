@@ -28,16 +28,18 @@ export function CostWorkspace({ currency }: { currency: string | null }) {
   if (!user?.is_superuser) return null;
   const active = views.find((view) => params.get("view") === view) ?? "reports";
   return (
-    // One framed work surface: the Costs sections are the frame's own toolbar,
-    // so the section below reads as inside them rather than as another row of
-    // tabs under the Statistics tabs.
+    // One framed work surface. Its sections are the second navigation level,
+    // so they sit on the frame's top rule as a section switcher, never as a
+    // second row of framed page tabs under the Statistics tabs.
     <section
       className="overflow-hidden rounded-lg border border-border bg-card text-card-foreground"
       aria-label={t("costs.tab")}
     >
-      <div className="border-b bg-muted/30 px-4 py-3">
+      <div className="border-b px-4">
         <TabBar
-          variant="framed"
+          variant="section"
+          label={t("costs.tab")}
+          className="-mb-px"
           active={active}
           tabs={views.map((key) => ({ key, label: t(`costs.${key}`) }))}
           onChange={(view) => {

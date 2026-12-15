@@ -285,10 +285,13 @@ export function StatisticsDashboards({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Dashboards switch the region below the Statistics tabs: a section
+          switcher on its own rule, with the dashboard actions on that rule. */}
+      <div className="flex flex-wrap items-center gap-x-2 border-b">
         <TabBar
-          variant="framed"
-          className="min-w-0"
+          variant="section"
+          label={uiText("dashboards.tab")}
+          className="-mb-px min-w-0"
           active={String(dashboard.id)}
           tabs={list.map((entry) => ({
             key: String(entry.id),
