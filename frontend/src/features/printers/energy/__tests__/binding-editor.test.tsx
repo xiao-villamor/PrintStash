@@ -248,7 +248,7 @@ describe("binding form", () => {
     expect(app.requestsWithMethod("POST")).toEqual([]);
   });
 
-  it("refuses one sensor named as both energy and power", async () => {
+  it("refuses one sensor named for both quantities", async () => {
     const { app, user } = editor();
     await choose(user);
     fireEvent.change(screen.getByLabelText("Energy sensor"), { target: { value: "sensor.plug" } });

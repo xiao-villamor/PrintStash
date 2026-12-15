@@ -804,7 +804,7 @@ describe("CostLotsPanel", () => {
       piece_lines: [{ kind: "fixed", label: "Bag", category: "packaging", amount: "0.10" }],
     };
 
-    it("lists the assembly, lines and missing attempts of a draft", async () => {
+    it("lists the assembly, lines, or missing attempts of a draft", async () => {
       const app = setup({
         routes: {
           [`GET ${lotPath}`]: () => json(linked),
