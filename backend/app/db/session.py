@@ -18,6 +18,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.admission import require as require_database_connection_admission
+from app.db.sqlite_writers import coordinate_sqlite_writers
 from app.db.url import normalize_async_database_url, normalize_database_url
 
 logger = get_logger(__name__)
@@ -76,6 +77,7 @@ _engine: Engine = create_engine(
 
 if _normalized_db_url.startswith("sqlite"):
     event.listen(_engine, "connect", _set_sqlite_pragmas)
+    coordinate_sqlite_writers(_engine, settings.sqlite_busy_timeout_ms)
 
 
 class AsyncDatabaseCapabilityError(RuntimeError):
