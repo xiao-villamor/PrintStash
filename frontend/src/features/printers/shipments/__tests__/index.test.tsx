@@ -193,6 +193,13 @@ function setup(start: ShipmentRead | null, options: RenderAppOptions = {}) {
       await user.click(await dialog.findByRole("button", { name: "Choose a closed lot" }));
       await user.click(await screen.findByRole("option", { name: new RegExp(name) }));
     },
+    /** Adds the issued pieces at `index` of the shipment's ranges as one more range. */
+    async addRange(dialog: ReturnType<typeof within>, index: number) {
+      const picker = await dialog.findByRole("combobox", {
+        name: /^(Choose pieces by lot|Add another range)$/,
+      });
+      await user.selectOptions(picker, String(index));
+    },
   };
 }
 
@@ -201,7 +208,10 @@ describe("ShipmentsPanel", () => {
     const app = setup(null);
     app.route({ [`POST ${base}`]: () => app.publish(initial) });
     const dialog = await app.action("New shipment");
-    await app.user.type(dialog.getByRole("textbox", { name: "Order reference" }), "Order 42");
+    await app.user.type(
+      dialog.getByRole("textbox", { name: "Order reference (optional)" }),
+      "Order 42",
+    );
     await app.chooseLot(dialog, firstLot.reference);
     await app.user.click(await dialog.findByRole("button", { name: "Add lot" }));
     const quantity = dialog.getByRole("spinbutton", { name: "Pieces from Workshop A" });
@@ -219,7 +229,7 @@ describe("ShipmentsPanel", () => {
       await app.user.type(row.getByRole("textbox", { name: "Label" }), label);
       await app.user.type(row.getByRole("textbox", { name: "Amount" }), amount);
     }
-    await app.user.click(dialog.getByRole("button", { name: "Save" }));
+    await app.user.click(dialog.getByRole("button", { name: "Save draft" }));
     expect(await screen.findByRole("heading", { name: "Order 42" })).toBeVisible();
     expect(JSON.parse(app.requestsWithMethod("POST").at(-1)?.body ?? "")).toEqual(draft);
   });
@@ -244,13 +254,14 @@ describe("ShipmentsPanel", () => {
     });
     await app.open();
     const reserving = await app.action("Reserve pieces");
-    await app.user.click(reserving.getByRole("button", { name: "Review allocation" }));
-    expect(await reserving.findByText("EUR 12.01")).toBeVisible();
-    expect(reserving.getByText(/Workshop A · 1 free after reservation/)).toBeVisible();
-    expect(reserving.getByText(/Piece 1 · EUR 0\.34 per piece/)).toBeVisible();
+    await app.user.click(reserving.getByRole("button", { name: "Review costs" }));
+    expect(await reserving.findByText(/Workshop A · 1 free after reservation/)).toBeVisible();
+    // Each lot carries its share of the shipping into its own total.
+    expect(reserving.getByRole("row", { name: /^Workshop A/ })).toHaveTextContent(/7\.35$/);
+    expect(reserving.getByRole("row", { name: /^Shipment total/ })).toHaveTextContent(/12\.01$/);
     await app.user.click(reserving.getByRole("button", { name: "Reserve pieces" }));
     const dispatching = await app.action("Dispatch shipment");
-    await app.user.click(dispatching.getByRole("button", { name: "Review allocation" }));
+    await app.user.click(dispatching.getByRole("button", { name: "Review costs" }));
     await app.user.click(await dispatching.findByRole("button", { name: "Dispatch shipment" }));
     expect(await screen.findByRole("heading", { name: "Dispatch receipt" })).toBeVisible();
     expect(
@@ -278,7 +289,7 @@ describe("ShipmentsPanel", () => {
     const dialog = await app.action("New shipment");
     await app.chooseLot(dialog, depletedLot.reference);
     expect(await dialog.findByRole("button", { name: "Add lot" })).toBeDisabled();
-    expect(dialog.getByText(/0 free/)).toBeVisible();
+    expect(dialog.getByText(/^0 of \d+ available/)).toBeVisible();
   });
 
   it("replays the exact command after an uncertain result", async () => {
@@ -301,7 +312,7 @@ describe("ShipmentsPanel", () => {
     await app.user.click(dialog.getByRole("button", { name: "Cancel shipment" }));
     expect(await dialog.findByRole("alert")).toHaveTextContent("may have applied");
     await app.user.click(dialog.getByRole("button", { name: "Retry submission" }));
-    expect(await screen.findByRole("button", { name: "Order 42 · Cancelled" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: /^Order 42Cancelled/ })).toBeVisible();
     expect(keys[0]).toBeTruthy();
     expect(keys).toEqual([keys[0], keys[0]]);
     expect(app.requestsWithMethod("POST").map(({ body }) => body)).toEqual([
@@ -324,16 +335,16 @@ describe("ShipmentsPanel", () => {
     });
     await app.open();
     const dialog = await app.action("Edit draft");
-    const reference = dialog.getByRole("textbox", { name: "Order reference" });
+    const reference = dialog.getByRole("textbox", { name: "Order reference (optional)" });
     await app.user.clear(reference);
     await app.user.type(reference, "Edited locally");
-    await app.user.click(dialog.getByRole("button", { name: "Save" }));
+    await app.user.click(dialog.getByRole("button", { name: "Save draft" }));
     expect(await dialog.findByRole("alert")).toHaveTextContent("shipment changed");
-    const useLatest = await dialog.findByRole("button", { name: "Use revision 2 with my edits" });
+    const useLatest = await dialog.findByRole("button", { name: shipmentText("useLatest") });
     expect(reference).toHaveValue("Edited locally");
-    expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(dialog.getByRole("button", { name: "Save draft" })).toBeDisabled();
     await app.user.click(useLatest);
-    await app.user.click(dialog.getByRole("button", { name: "Save" }));
+    await app.user.click(dialog.getByRole("button", { name: "Save draft" }));
     expect(await screen.findByRole("heading", { name: "Edited locally" })).toBeVisible();
   });
 
@@ -346,7 +357,7 @@ describe("ShipmentsPanel", () => {
     });
     await app.open();
     const dialog = await app.action("Reserve pieces");
-    await app.user.click(dialog.getByRole("button", { name: "Review allocation" }));
+    await app.user.click(dialog.getByRole("button", { name: "Review costs" }));
     expect(await dialog.findByRole("alert")).toHaveTextContent(
       "Requested 2 pieces. Available now: 1.",
     );
@@ -368,7 +379,7 @@ describe("ShipmentsPanel", () => {
     const dialog = await app.action("Cancel shipment");
     expect(dialog.getByText(/reserved pieces will become available again/)).toBeVisible();
     await app.user.click(dialog.getByRole("button", { name: "Cancel shipment" }));
-    expect(await screen.findByRole("button", { name: "Order 42 · Cancelled" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: /^Order 42Cancelled/ })).toBeVisible();
     expect(app.requestsWithMethod("POST").map(({ body }) => JSON.parse(body))).toEqual([
       { version: 2 },
     ]);
@@ -424,8 +435,8 @@ describe("ShipmentsPanel", () => {
     await app.open();
     const dialog = await app.action("Record return");
     await app.user.type(dialog.getByRole("textbox", { name: "Reason" }), "One damaged");
-    await app.user.click(await dialog.findByRole("button", { name: "Add pieces" }));
-    await app.user.click(dialog.getByRole("button", { name: "Add pieces" }));
+    await app.addRange(dialog, 0);
+    await app.addRange(dialog, 0);
     const [firstStart, secondStart] = dialog.getAllByRole("spinbutton", { name: "First piece" });
     const [firstEnd] = dialog.getAllByRole("spinbutton", { name: "Last piece" });
     expect(firstStart).toHaveValue(1);
@@ -444,7 +455,7 @@ describe("ShipmentsPanel", () => {
       version: 3,
       preview_hash: preview.preview_hash,
     });
-    expect(screen.getByText("Postage")).toBeVisible();
+    expect(screen.getAllByText("Postage")[0]).toBeVisible();
   });
 
   it("posts a selected line credit with exact decimal text", async () => {
@@ -475,18 +486,14 @@ describe("ShipmentsPanel", () => {
     await app.open();
     const dialog = await app.action("Issue credit");
     await app.user.type(dialog.getByRole("textbox", { name: "Reason" }), "Refund");
-    await app.user.click(dialog.getByRole("button", { name: "Add credit line" }));
+    // The credit opens on one line; it names the expense and the pieces it covers.
     await app.user.selectOptions(dialog.getByRole("combobox", { name: "Expense to credit" }), "2");
     await app.user.type(dialog.getByRole("textbox", { name: "Credit amount (optional)" }), "0,10");
-    await app.user.click(dialog.getByRole("button", { name: "Add pieces" }));
-    await app.user.selectOptions(
-      dialog.getByRole("combobox", { name: "Choose issued pieces" }),
-      "1",
-    );
+    await app.addRange(dialog, 1);
     await app.user.click(dialog.getByRole("button", { name: "Review changes" }));
-    expect(await dialog.findByText(/Postage · -EUR/)).toBeVisible();
+    expect(await dialog.findByText(/Postage · -0\.10 EUR/)).toBeVisible();
     await app.user.click(dialog.getByRole("button", { name: "Issue credit" }));
-    expect(await screen.findByText(/Credited to date: EUR/)).toBeVisible();
+    expect(await screen.findByText(/Credited to date: 0\.10 EUR/)).toBeVisible();
     expect(JSON.parse(app.requestsWithMethod("POST").at(-1)?.body ?? "")).toMatchObject({
       kind: "credit",
       credits: [{ line_id: 2, positions: [b], amount: "0.10" }],
@@ -505,10 +512,10 @@ describe("ShipmentsPanel", () => {
     await app.open();
     await app.user.click(await screen.findByRole("button", { name: "Shipment history" }));
     await app.user.click(await screen.findByRole("button", { name: "Load more" }));
-    const revision = await screen.findByRole("button", { name: /Revision 2 · Reserved/ });
+    const revision = await screen.findByRole("button", { name: /^Reserved/ });
     await app.user.click(revision);
     expect(revision).toHaveAttribute("aria-pressed", "true");
-    expect(await screen.findByRole("heading", { name: "Reserved allocation" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Reserved pieces" })).toBeVisible();
   });
 
   it("clears every panel cache entry after a server denies an open panel", async () => {
@@ -556,9 +563,9 @@ describe("ShipmentsPanel", () => {
       const app = withHistory(returned(4, [{ lot_id: 11, start: 2, end: 3 }]));
       await app.open();
       const dialog = await app.action("Record return");
-      await app.user.click(await dialog.findByRole("button", { name: "Add pieces" }));
-      const range = dialog.getByRole("combobox", { name: "Choose issued pieces" });
+      const range = await dialog.findByRole("combobox", { name: "Choose pieces by lot" });
       expect(within(range).getAllByRole("option")).toHaveLength(3);
+      await app.addRange(dialog, 0);
       expect(dialog.getByRole("spinbutton", { name: "First piece" })).toHaveValue(1);
       expect(dialog.getByRole("spinbutton", { name: "Last piece" })).toHaveValue(1);
     });
@@ -589,7 +596,7 @@ describe("ShipmentsPanel", () => {
           json({ items: [initial, reserved, issued], next_cursor: null }),
       });
       await app.user.click(retry);
-      expect(await dialog.findByRole("button", { name: "Add pieces" })).toBeVisible();
+      expect(await dialog.findByRole("combobox", { name: "Choose pieces by lot" })).toBeVisible();
     });
 
     it("refuses a return whose last piece precedes its first", async () => {
@@ -597,7 +604,7 @@ describe("ShipmentsPanel", () => {
       await app.open();
       const dialog = await app.action("Record return");
       await app.user.type(dialog.getByRole("textbox", { name: "Reason" }), "Damaged");
-      await app.user.click(await dialog.findByRole("button", { name: "Add pieces" }));
+      await app.addRange(dialog, 0);
       const first = dialog.getByRole("spinbutton", { name: "First piece" });
       await app.user.clear(first);
       await app.user.type(first, "2");
@@ -614,30 +621,39 @@ describe("ShipmentsPanel", () => {
       await app.open();
       const dialog = await app.action("Record return");
       await app.user.type(dialog.getByRole("textbox", { name: "Reason" }), "Damaged");
-      await app.user.click(await dialog.findByRole("button", { name: "Add pieces" }));
-      await app.user.click(dialog.getByRole("button", { name: "Add pieces" }));
+      await app.addRange(dialog, 0);
+      await app.addRange(dialog, 0);
       await app.user.click(dialog.getByRole("button", { name: "Review changes" }));
       expect(dialog.getByRole("alert")).toHaveTextContent(shipmentText("invalid"));
       expect(app.requestsWithMethod("POST")).toHaveLength(0);
     });
 
-    it("withholds credit review until a line is added", async () => {
+    it("withholds credit review until every line covers pieces", async () => {
       const app = setup(issued);
       await app.open();
       const dialog = await app.action("Issue credit");
-      expect(dialog.getByRole("button", { name: "Review changes" })).toBeDisabled();
+      const review = dialog.getByRole("button", { name: "Review changes" });
+      expect(review).toBeDisabled();
+      await app.addRange(dialog, 0);
+      expect(review).toBeEnabled();
       await app.user.click(dialog.getByRole("button", { name: "Add credit line" }));
-      expect(dialog.getByRole("button", { name: "Review changes" })).toBeEnabled();
-      await app.user.click(dialog.getByRole("button", { name: /^Remove/ }));
-      expect(dialog.getByRole("button", { name: "Review changes" })).toBeDisabled();
+      expect(review).toBeDisabled();
+      await app.user.click(dialog.getAllByRole("button", { name: /^Remove · / }).at(-1) ?? review);
+      expect(review).toBeEnabled();
     });
 
-    it("refuses a credit line without pieces", async () => {
+    it("refuses a credit line whose last piece precedes its first", async () => {
       const app = setup(issued);
       await app.open();
       const dialog = await app.action("Issue credit");
       await app.user.type(dialog.getByRole("textbox", { name: "Reason" }), "Refund");
-      await app.user.click(dialog.getByRole("button", { name: "Add credit line" }));
+      await app.addRange(dialog, 0);
+      const first = dialog.getByRole("spinbutton", { name: "First piece" });
+      await app.user.clear(first);
+      await app.user.type(first, "2");
+      const last = dialog.getByRole("spinbutton", { name: "Last piece" });
+      await app.user.clear(last);
+      await app.user.type(last, "1");
       await app.user.click(dialog.getByRole("button", { name: "Review changes" }));
       expect(dialog.getByRole("alert")).toHaveTextContent(shipmentText("invalid"));
       expect(app.requestsWithMethod("POST")).toHaveLength(0);

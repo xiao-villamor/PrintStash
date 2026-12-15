@@ -140,9 +140,23 @@ function Results({
     if (next !== "summary") origin.current = next;
     onView(next);
   };
-  if (query.isPending) return <Loading />;
+  // The period stays reachable while a read is pending or failed: a capacity
+  // error asks for a shorter range, and a slow read can be superseded.
+  const bar = <div className="flex flex-wrap items-center gap-3">{period}</div>;
+  if (query.isPending)
+    return (
+      <>
+        {bar}
+        <Loading />
+      </>
+    );
   if (query.isError)
-    return <ReportError error={query.error} fallback="reportFailed" retry={refresh} />;
+    return (
+      <>
+        {bar}
+        <ReportError error={query.error} fallback="reportFailed" retry={refresh} />
+      </>
+    );
   const { cut, days, totals } = query.data;
   return (
     <>

@@ -2,15 +2,7 @@ import { cn } from "@/lib/utils";
 import { Link } from "@/lib/link";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  ChevronDown,
-  ChevronRight,
-  History as HistoryIcon,
-  Plus,
-  RefreshCw,
-  Search,
-  Truck,
-} from "lucide-react";
+import { History as HistoryIcon, Plus, RefreshCw, Search, Truck } from "lucide-react";
 import { useId, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -169,7 +161,7 @@ function History({ id }: { id: number }) {
   const query = useShipmentHistory(id);
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
-
+  const selected = items.find((item) => item.version === selectedVersion);
   return (
     <ReadState
       pending={query.isPending}
@@ -177,31 +169,32 @@ function History({ id }: { id: number }) {
       retry={() => void query.refetch()}
     >
       <div className="grid gap-1">
-        {items.map((item) => {
-          const expanded = item.version === selectedVersion;
-          const Icon = expanded ? ChevronDown : ChevronRight;
-          return (
-            <div key={item.version} className="grid min-w-0 gap-2">
-              <Button
-                variant="ghost"
-                className="justify-start"
-                aria-expanded={expanded}
-                onClick={() => setSelectedVersion(expanded ? null : item.version)}
-              >
-                <Icon size={16} aria-hidden />
-                {text(operation[item.change.operation])}
-                <span className="ml-auto text-sm font-normal text-muted-foreground">
-                  {timestamp(item.change.created_at)}
-                </span>
-              </Button>
-              {expanded && (
-                <div className="rounded-lg border p-4">
-                  <ShipmentRevision value={item} />
-                </div>
-              )}
-            </div>
-          );
-        })}
+        {/* A revision opens below the list, never as an expanding row: the
+            list stays one stable column of choices. */}
+        {items.map((item) => (
+          <Button
+            key={item.version}
+            variant="ghost"
+            className={cn(
+              "justify-start",
+              item.version === selectedVersion && "bg-accent text-accent-foreground",
+            )}
+            aria-pressed={item.version === selectedVersion}
+            onClick={() =>
+              setSelectedVersion(item.version === selectedVersion ? null : item.version)
+            }
+          >
+            {text(operation[item.change.operation])}
+            <span className="ml-auto text-sm font-normal text-muted-foreground">
+              {timestamp(item.change.created_at)}
+            </span>
+          </Button>
+        ))}
+        {selected && (
+          <div className="mt-2 rounded-lg border p-4">
+            <ShipmentRevision value={selected} />
+          </div>
+        )}
         <MorePages query={query} />
       </div>
     </ReadState>
@@ -290,11 +283,6 @@ function Detail({
               >
                 <HistoryIcon size={16} aria-hidden />
                 {text("history")}
-                {history ? (
-                  <ChevronDown size={16} aria-hidden />
-                ) : (
-                  <ChevronRight size={16} aria-hidden />
-                )}
               </Button>
               {history && <History id={id} />}
             </div>

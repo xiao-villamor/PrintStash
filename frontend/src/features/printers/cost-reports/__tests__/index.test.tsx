@@ -1,5 +1,5 @@
-/** Drives the administrative report through its form, receipt dialogs and authenticated ZIP read. */
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+/** Drives the administrative report through its period picker, drill-ins, receipt dialogs and authenticated ZIP read. */
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +12,7 @@ import type {
   ReportTotals,
 } from "@/lib/api/cost-reports";
 import { retirePrivateSessionScope } from "@/lib/auth-store";
+import { reading } from "@/test-support/readings";
 import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
 import { CostReportsPanel } from "..";
 import { reportText } from "../text";
@@ -211,14 +212,26 @@ function payload(url: string): CostReport {
   };
 }
 
-function renderCostReportsPanel(options: RenderAppOptions = {}, currency: string | null = "EUR") {
+type ReportView = "summary" | "prints" | "trends" | "records";
+
+/** The Costs tab on one report view, over the payload's days. */
+function reportAt(view: ReportView, search = "from=2026-03-07&through=2026-03-15") {
+  return `/statistics?tab=costs&report=${view}&${search}`;
+}
+
+function renderCostReportsPanel(
+  options: RenderAppOptions & { view?: ReportView } = {},
+  currency: string | null = "EUR",
+) {
+  const { view = "summary", ...rest } = options;
   const app = renderApp(
     <StrictMode>
       <CostReportsPanel currency={currency} />
     </StrictMode>,
     {
-      ...options,
-      routes: { [`GET ${path}?`]: (url) => json(payload(url)), ...options.routes },
+      at: reportAt(view),
+      ...rest,
+      routes: { [`GET ${path}?`]: (url) => json(payload(url)), ...rest.routes },
     },
   );
   const user = userEvent.setup();
@@ -228,15 +241,18 @@ function renderCostReportsPanel(options: RenderAppOptions = {}, currency: string
     async ready() {
       return screen.findByRole("button", { name: "Download CSV ZIP" });
     },
-    async filter(start: string, through: string, code: string) {
-      fireEvent.change(screen.getByLabelText("From"), { target: { value: start } });
-      fireEvent.change(screen.getByLabelText("Through (inclusive)"), {
-        target: { value: through },
-      });
-      const field = screen.getByLabelText("Currency code");
+    /** Reads of the report itself, leaving out the lookups its rows make. */
+    reads() {
+      return app.requests().filter(({ url }) => url.startsWith(`${path}?`));
+    },
+    /** Sets the currency in the period picker and applies it, keeping the days. */
+    async currency(code: string) {
+      await user.click(screen.getByRole("button", { expanded: false, name: /–/ }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Report period" }));
+      const field = dialog.getByLabelText("Currency");
       await user.clear(field);
       await user.type(field, code);
-      await user.click(screen.getByRole("button", { name: "Apply filters" }));
+      await user.click(dialog.getByRole("button", { name: "Apply" }));
     },
   };
 }
@@ -265,33 +281,23 @@ describe("CostReportsPanel", () => {
   });
 
   it("keeps local report days on their original calendar dates across DST", async () => {
-    const app = renderCostReportsPanel();
+    const app = renderCostReportsPanel({ view: "trends" });
     await app.ready();
     const table = within(screen.getByRole("table", { name: /^Recorded print energy/ }));
     expect(table.getByRole("rowheader", { name: "Mar 8" })).toBeVisible();
     expect(table.getByRole("rowheader", { name: "Mar 10" })).toBeVisible();
   });
 
-  it("rounds summaries while preserving exact daily values", async () => {
-    const app = renderCostReportsPanel();
+  it("rounds the summary while the trends keep exact daily values", async () => {
+    const summary = renderCostReportsPanel();
+    await summary.ready();
+    const lots = within(screen.getByRole("region", { name: "Closed lots" }));
+    expect(lots.getAllByText(reading("8.12 EUR"))[0]).toBeVisible();
+    expect(lots.getByText(/Includes 2\.12 EUR from 1 lot/)).toBeVisible();
+    summary.unmount();
+
+    const app = renderCostReportsPanel({ view: "trends" });
     await app.ready();
-    expect(
-      within(screen.getByRole("region", { name: "Manufacturing cost" })).getAllByText(
-        "8.12 EUR",
-      )[0],
-    ).toBeVisible();
-    expect(
-      within(screen.getByRole("region", { name: "Manufacturing cost" })).getAllByText("2.12 EUR"),
-    ).toHaveLength(2);
-    expect(
-      within(screen.getByRole("region", { name: "Deliveries" })).getByText("12.01 EUR"),
-    ).toBeVisible();
-    expect(
-      within(screen.getByRole("region", { name: "Adjustments" })).getByText("-1.01 EUR"),
-    ).toBeVisible();
-    expect(
-      within(screen.getByRole("region", { name: "Period expenses" })).getByText("4.12 EUR"),
-    ).toBeVisible();
     expect(
       within(screen.getByRole("table", { name: /^Recorded print energy/ })).getAllByTitle(
         "0.000000000137 kWh",
@@ -306,7 +312,7 @@ describe("CostReportsPanel", () => {
   });
 
   it("withholds the average when a receipt has only a subtotal", async () => {
-    const app = renderCostReportsPanel();
+    const app = renderCostReportsPanel({ view: "prints" });
     await app.ready();
     expect(screen.getByText("1 of 2 fully priced")).toBeVisible();
     expect(screen.getByText("Available when all prints are priced")).toBeVisible();
@@ -318,6 +324,7 @@ describe("CostReportsPanel", () => {
 
   it("shows a readable energy estimate for the selected outcome", async () => {
     const app = renderCostReportsPanel({
+      view: "prints",
       routes: {
         [`GET ${path}?`]: (url) =>
           json({
@@ -354,9 +361,13 @@ describe("CostReportsPanel", () => {
   });
 
   it("applies the local filter scope", async () => {
-    const app = renderCostReportsPanel({}, null);
+    const app = renderCostReportsPanel(
+      { at: reportAt("summary", "from=2026-03-07&through=2026-03-08") },
+      null,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("currency");
     expect(app.requests()).toEqual([]);
-    await app.filter("2026-03-07", "2026-03-08", "jpy");
+    await app.currency("jpy");
     await app.ready();
     const params = new URL(app.requests()[0].url, "http://localhost").searchParams;
     expect(Object.fromEntries(params)).toEqual({
@@ -371,8 +382,9 @@ describe("CostReportsPanel", () => {
     ["2026-03-09", "2026-03-08", /Choose valid dates/],
     ["2026-01-01", "2026-04-04", /93 elapsed days/],
   ])("validates elapsed range from %s to %s", async (start, end, error) => {
-    const app = renderCostReportsPanel({}, null);
-    await app.filter(start, end, "EUR");
+    const app = renderCostReportsPanel({
+      at: reportAt("summary", `from=${start}&through=${end}&currency=EUR`),
+    });
     expect(screen.getByRole("alert")).toHaveTextContent(error);
     expect(app.requests()).toEqual([]);
   });
@@ -387,7 +399,10 @@ describe("CostReportsPanel", () => {
     });
     await app.user.click(await app.ready());
     await waitFor(() => expect(names).toEqual(["cost-report.zip"]));
-    const [read, exported] = app.requests().map(({ url }) => new URL(url, "http://localhost"));
+    const [read, exported] = app
+      .requests()
+      .map(({ url }) => new URL(url, "http://localhost"))
+      .filter(({ pathname }) => pathname.startsWith(path));
     expect(exported.pathname).toBe(`${path}/export`);
     expect(Object.fromEntries(exported.searchParams)).toEqual({
       ...Object.fromEntries(read.searchParams),
@@ -408,7 +423,7 @@ describe("CostReportsPanel", () => {
       },
     });
     await app.user.click(await app.ready());
-    await app.filter("2026-03-07", "2026-03-08", "JPY");
+    await app.currency("JPY");
     await app.ready();
     await act(async () => delayed.resolve(new Response("zip")));
     expect(signal?.aborted).toBe(true);
@@ -430,12 +445,12 @@ describe("CostReportsPanel", () => {
       },
     });
     expect(screen.getByRole("status")).toHaveTextContent("Loading");
-    await app.filter("2026-03-07", "2026-03-08", "JPY");
+    await app.currency("JPY");
     await app.ready();
     await act(async () => delayed.resolve(json(payload(`${path}?currency=EUR`))));
     expect(signal?.aborted).toBe(true);
     expect(
-      within(screen.getByRole("region", { name: "Deliveries" })).getByText("12 JPY"),
+      within(screen.getByRole("region", { name: "Closed lots" })).getAllByText(reading("8 JPY"))[0],
     ).toBeVisible();
   });
 
@@ -454,13 +469,16 @@ describe("CostReportsPanel", () => {
     if (exportLimit) await app.user.click(await app.ready());
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
     expect(screen.getByRole("alert")).toHaveTextContent("Shorten the date range");
-    expect(screen.queryAllByRole("region", { name: "Deliveries" })).toHaveLength(
+    // The period stays at hand to shorten it.
+    expect(screen.getByRole("button", { expanded: false, name: /–/ })).toBeVisible();
+    expect(screen.queryAllByRole("region", { name: "Closed lots" })).toHaveLength(
       Number(exportLimit),
     );
   });
 
   it("withholds the report from members", () => {
     const app = renderCostReportsPanel({
+      view: "records",
       auth: memberSession(),
       routes: {
         [`GET ${path}?`]: (url) =>
@@ -478,7 +496,7 @@ describe("CostReportsPanel", () => {
     app.route({ [`GET ${path}?`]: () => json({ detail: "access_revoked" }, status) });
     await app.user.click(screen.getByRole("button", { name: "Refresh report" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Administrator access is required");
-    expect(screen.queryByRole("region", { name: "Deliveries" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Closed lots" })).not.toBeInTheDocument();
     expect(app.client.getQueriesData({ queryKey: ["cost-reports"] })).toEqual([]);
   });
 
@@ -529,6 +547,7 @@ describe("CostReportsPanel", () => {
     },
   ])("explains material review for $label", async ({ fields, message }) => {
     const app = renderCostReportsPanel({
+      view: "records",
       routes: {
         [`GET ${path}?`]: (url) => json({ ...payload(url), attempts: [{ ...attempt, ...fields }] }),
       },
@@ -539,11 +558,13 @@ describe("CostReportsPanel", () => {
     expect(screen.getByText(message)).toBeVisible();
     expect(screen.queryByText("The receipt has missing cost inputs.")).not.toBeInTheDocument();
     expect(screen.queryByText(fields.missing[0], { exact: false })).not.toBeInTheDocument();
+    expect(app.reads()).toHaveLength(1);
     expect(app.requests()).toHaveLength(1);
   });
 
   it("preserves material review when the linked receipt is unavailable", async () => {
     const app = renderCostReportsPanel({
+      view: "records",
       routes: {
         [`GET ${path}?`]: (url) =>
           json({
@@ -556,11 +577,9 @@ describe("CostReportsPanel", () => {
     });
     await app.ready();
     await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
-    await app.user.click(screen.getByText("Receipt #91 at cutoff · Revision 2"));
+    await app.user.click(screen.getByText(reportText("receiptAtCut")));
 
-    expect(
-      await screen.findByText("The referenced record or revision is unavailable."),
-    ).toBeVisible();
+    expect(await screen.findByText(reportText("missingRevision"))).toBeVisible();
     expect(
       screen.getByText("The G-code revision is unavailable. Review the material cost."),
     ).toBeVisible();
@@ -568,6 +587,7 @@ describe("CostReportsPanel", () => {
 
   it("preserves existing report warnings beside material review", async () => {
     const app = renderCostReportsPanel({
+      view: "records",
       routes: {
         [`GET ${path}?`]: (url) =>
           json({
@@ -598,6 +618,7 @@ describe("CostReportsPanel", () => {
     { label: "an existing missing input", missing: ["electricity"] },
   ])("omits material review with $label", async ({ missing }) => {
     const app = renderCostReportsPanel({
+      view: "records",
       routes: {
         [`GET ${path}?`]: (url) => json({ ...payload(url), attempts: [{ ...attempt, missing }] }),
       },
@@ -613,6 +634,7 @@ describe("CostReportsPanel", () => {
   it("opens the referenced historical revision", async () => {
     const historyPath = "/api/v1/cost-receipts/91/history?cursor=92";
     const app = renderCostReportsPanel({
+      view: "records",
       routes: {
         [`GET ${historyPath}`]: () =>
           json({
@@ -626,8 +648,8 @@ describe("CostReportsPanel", () => {
     });
     await app.ready();
     await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
-    await app.user.click(await screen.findByText("Receipt #91 at cutoff · Revision 2"));
-    expect(await screen.findByText("9.000001 EUR")).toBeVisible();
+    await app.user.click(await screen.findByText(reportText("receiptAtCut")));
+    expect(await screen.findByTitle("9.000001 EUR")).toHaveTextContent("9.00 EUR");
     expect(
       screen.getByText("The G-code revision or plate changed. Review the material cost."),
     ).toBeVisible();
@@ -637,6 +659,7 @@ describe("CostReportsPanel", () => {
 
   it("shows material review from the current lot attempt receipt", async () => {
     const app = renderCostReportsPanel({
+      view: "records",
       routes: {
         [`GET ${path}?`]: (url) => {
           const report = payload(url);
@@ -657,7 +680,7 @@ describe("CostReportsPanel", () => {
     });
     await app.ready();
     await app.user.selectOptions(screen.getByLabelText("Record type"), "lots");
-    await app.user.click(screen.getByText(/^Lot #20 · Revision 3/));
+    await app.user.click(screen.getByText(/^Lot #20 · /));
     await app.user.click(screen.getByText("Frozen attempt references"));
     await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
     await app.user.click(screen.getByText("Current attempt receipt"));
@@ -671,6 +694,7 @@ describe("CostReportsPanel", () => {
 
   it("opens the original shipment revision from an adjustment", async () => {
     const app = renderCostReportsPanel({
+      view: "records",
       routes: {
         "GET /api/v1/shipments/4/history?cursor=4": () =>
           json({
@@ -693,13 +717,14 @@ describe("CostReportsPanel", () => {
       "href",
       "/statistics?tab=costs&view=shipments",
     );
-    await app.user.click(screen.getByText(/^Credit · Shipment #4 · Revision 5/));
-    await app.user.click(await screen.findByText("Original adjustment revision"));
+    await app.user.click(screen.getByText(/^Credit · Shipment #4 · /));
+    await app.user.click(await screen.findByText(reportText("adjustmentReceipt")));
     expect(await screen.findByText("Reimbursement")).toBeVisible();
   });
 
   it("opens a frozen lot receipt", async () => {
     const app = renderCostReportsPanel({
+      view: "records",
       routes: {
         "GET /api/v1/cost-lots/20": () =>
           json({
@@ -718,18 +743,19 @@ describe("CostReportsPanel", () => {
     });
     await app.ready();
     await app.user.selectOptions(screen.getByLabelText("Record type"), "lots");
-    expect(screen.getByRole("link", { name: "Open lots workspace" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: reportText("openLots") })).toHaveAttribute(
       "href",
       "/statistics?tab=costs&view=lots",
     );
-    await app.user.click(screen.getByText(/^Lot #20 · Revision 3/));
+    await app.user.click(screen.getByText(/^Lot #20 · /));
     await app.user.click(await screen.findByText("Frozen lot receipt"));
     expect(await screen.findByText("Workshop lot")).toBeVisible();
-    expect(screen.getByText("4.061728 EUR")).toBeVisible();
+    expect(screen.getByTitle("4.061728 EUR")).toHaveTextContent("4.06 EUR");
   });
 
   it("opens an expense period without folding it into deliveries", async () => {
     const app = renderCostReportsPanel({
+      view: "records",
       routes: {
         "GET /api/v1/expense-periods/8": () =>
           json({
@@ -746,9 +772,10 @@ describe("CostReportsPanel", () => {
     await app.user.selectOptions(screen.getByLabelText("Record type"), "periods");
     await app.user.click(screen.getByText(/^Expense period #8/));
     expect(await screen.findByText("Rent for March")).toBeVisible();
-    expect(
-      within(screen.getByRole("region", { name: "Deliveries" })).getByText("12.01 EUR"),
-    ).toBeVisible();
+    // The period stays its own reconciliation row instead of joining a delivery.
+    const reconcile = within(screen.getByRole("region", { name: "Reconcile costs" }));
+    expect(reconcile.getByRole("rowheader", { name: "Period" })).toBeVisible();
+    expect(reconcile.queryByRole("rowheader", { name: /Deliver|Shipment/ })).toBeNull();
   });
 
   it("recovers from an unavailable read to a confirmed empty report", async () => {
@@ -784,6 +811,7 @@ describe("CostReportsPanel", () => {
         job_id: null,
       }));
       const app = renderCostReportsPanel({
+        view: "records",
         routes: { [`GET ${path}?`]: (url) => json({ ...payload(url), attempts: many }) },
       });
       await app.ready();
@@ -811,6 +839,7 @@ describe("CostReportsPanel", () => {
         missing: ["outcome"],
       };
       const app = renderCostReportsPanel({
+        view: "records",
         routes: { [`GET ${path}?`]: (url) => json({ ...payload(url), attempts: [open] }) },
       });
       await app.ready();
@@ -829,6 +858,7 @@ describe("CostReportsPanel", () => {
 
     it("shows a current receipt whose machine cost includes electricity", async () => {
       const app = renderCostReportsPanel({
+        view: "records",
         routes: {
           [current]: json({
             ...receipt,
@@ -858,18 +888,20 @@ describe("CostReportsPanel", () => {
 
     it("reports a historical revision the history no longer holds", async () => {
       const app = renderCostReportsPanel({
+        view: "records",
         routes: {
           "GET /api/v1/cost-receipts/91/history?cursor=92": json({ items: [], next_cursor: null }),
         },
       });
       await app.ready();
       await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
-      await app.user.click(await screen.findByText("Receipt #91 at cutoff · Revision 2"));
+      await app.user.click(await screen.findByText(reportText("receiptAtCut")));
       expect(await screen.findByText(reportText("missingRevision"))).toBeVisible();
     });
 
     it("offers a retry when a receipt cannot be read", async () => {
       const app = renderCostReportsPanel({
+        view: "records",
         routes: { [current]: json({ detail: "unavailable" }, 503) },
       });
       await app.ready();
@@ -912,7 +944,7 @@ describe("CostReportsPanel", () => {
       });
       await app.ready();
       expect(screen.getByText(reportText("noLotsClosed", { currency: "EUR" }))).toBeVisible();
-      expect(screen.getAllByRole("link", { name: reportText("allLots") })[0]).toBeVisible();
+      expect(screen.getAllByRole("link", { name: reportText("openLots") })[0]).toBeVisible();
       expect(screen.queryByText(reportText("closedCost"))).toBeNull();
     });
 
@@ -930,7 +962,7 @@ describe("CostReportsPanel", () => {
     });
 
     it("describes one outcome with its own coverage", async () => {
-      const app = renderCostReportsPanel();
+      const app = renderCostReportsPanel({ view: "prints" });
       await app.ready();
       await app.user.selectOptions(
         screen.getByRole("combobox", { name: reportText("outcome") }),
@@ -943,7 +975,7 @@ describe("CostReportsPanel", () => {
 
   describe("daily series", () => {
     async function indicator(metric: Parameters<typeof reportText>[0]) {
-      const app = renderCostReportsPanel();
+      const app = renderCostReportsPanel({ view: "trends" });
       await app.ready();
       await app.user.selectOptions(
         screen.getByRole("combobox", { name: reportText("indicator") }),
