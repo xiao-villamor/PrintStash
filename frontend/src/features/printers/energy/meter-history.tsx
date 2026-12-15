@@ -17,6 +17,7 @@ import {
   activeDot,
   CHART_GRID,
   CHART_LINE_CURSOR,
+  CHART_MARGIN,
   CHART_STROKE_WIDTH,
   CHART_TICK,
   chartId,
@@ -168,11 +169,7 @@ function MeterChart({
   return (
     <div aria-hidden>
       <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
-        <ComposedChart
-          data={samples}
-          accessibilityLayer={false}
-          margin={{ top: 4, right: 12, bottom: 0, left: 0 }}
-        >
+        <ComposedChart data={samples} accessibilityLayer={false} margin={CHART_MARGIN}>
           <ChartFill id={fillId} color={stroke} />
           <CartesianGrid {...CHART_GRID} />
           <XAxis

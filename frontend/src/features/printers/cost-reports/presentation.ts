@@ -9,27 +9,13 @@ export function energyText(value: string | number | null) {
   return value === null ? "—" : formatEnergy(value);
 }
 
-export function valueText(value: string | number | null, unit?: string) {
+/** A count, or a duration in seconds. Money goes through `formatMoney`. */
+export function valueText(value: string | number | null, unit?: "s") {
   if (value === null) return "—";
   const amount = Number(value);
   if (unit === "s")
     return amount > 0 && amount < 1 ? "< " + formatDuration(1) : formatDuration(Math.round(amount));
-  if (!unit) return formatNumber(amount);
-  // Keep the original decimal in receipts. Summary figures use displayMoney.
-  return `${value} ${unit}`;
-}
-
-export function displayMoney(value: string | number | null, currency: string) {
-  if (value === null) return "—";
-  const amount = Number(value);
-  const digits =
-    new Intl.NumberFormat(currentLocale(), { style: "currency", currency }).resolvedOptions()
-      .maximumFractionDigits ?? 2;
-  const options =
-    amount !== 0 && Math.abs(amount) < 10 ** -digits
-      ? { maximumSignificantDigits: 2 }
-      : { minimumFractionDigits: digits, maximumFractionDigits: digits };
-  return `${formatNumber(amount, options)} ${currency}`;
+  return formatNumber(amount);
 }
 
 export function coverageText(

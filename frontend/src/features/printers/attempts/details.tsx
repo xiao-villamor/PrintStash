@@ -1,9 +1,10 @@
 import { Disclosure } from "../disclosure";
 import type { ReactNode } from "react";
 import type { AttemptEnergy, AttemptReceipt, EnergySource } from "@/lib/api/attempt-receipts";
+import { exactMoneyTitle, formatMoney } from "@/lib/currency";
 import { formatEnergy, kwhFromMilliwattHours } from "@/lib/electricity";
 import { formatNumber } from "@/lib/format";
-import { currentLocale, uiText } from "@/lib/locale";
+import { uiText } from "@/lib/locale";
 import { expenseText as text } from "../expense-lines/text";
 import { materialReviewNotice } from "./material-review";
 import { receiptState } from "./presentation";
@@ -135,27 +136,8 @@ export function EnergyDetails({
 }
 
 function money(value: string | null | undefined, currency: string | null) {
-  if (!value || !/^[0-9]+(?:\.[0-9]{1,6})?$/.test(value) || !currency) {
-    return uiText("Not recorded");
-  }
-  const [whole, fraction = ""] = value.split(".");
-  // Formatting the whole and fractional parts separately preserves micro-unit
-  // precision even for amounts beyond the exact decimal range of a JS number.
-  const formatter = new Intl.NumberFormat(currentLocale(), {
-    style: "currency",
-    currency,
-    currencyDisplay: "code",
-    minimumFractionDigits: Math.max(2, fraction.length),
-  });
-  const digits = fraction
-    ? formatNumber(Number(fraction), { minimumIntegerDigits: fraction.length, useGrouping: false })
-    : "";
-  return formatter
-    .formatToParts(BigInt(whole))
-    .map((part) =>
-      part.type === "fraction" ? digits.padEnd(part.value.length, formatNumber(0)) : part.value,
-    )
-    .join("");
+  if (!value || !currency) return uiText("Not recorded");
+  return <span title={exactMoneyTitle(value, currency)}>{formatMoney(value, currency)}</span>;
 }
 
 export function ReceiptDetails({ receipt }: { receipt: AttemptReceipt }) {
@@ -163,7 +145,13 @@ export function ReceiptDetails({ receipt }: { receipt: AttemptReceipt }) {
   const materialReview = materialReviewNotice(receipt.missing);
   const otherMissing = receipt.missing.filter((code) => code !== materialReview?.code);
   const amount = (value: string | null | undefined, override?: string | null) =>
-    override == null ? money(value, currency) : `${money(value, currency)} · ${text("Manual")}`;
+    override == null ? (
+      money(value, currency)
+    ) : (
+      <>
+        {money(value, currency)} · {text("Manual")}
+      </>
+    );
   const fields: [string, ReactNode][] = [
     [text("Receipt status"), receiptState(receipt.state)],
     [

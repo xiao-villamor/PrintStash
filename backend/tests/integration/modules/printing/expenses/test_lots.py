@@ -12,6 +12,7 @@ from sqlmodel import Session, SQLModel
 
 from app.core.errors import OperationError
 from app.db.models import (
+    Model,
     MultipartBuild,
     MultipartBuildAttempt,
     MultipartBuildPart,
@@ -21,10 +22,13 @@ from app.db.models import (
 )
 from app.db.models.cost_lots import CostLot, CostLotAttempt
 from app.db.models.production_attempts import ProductionAttempt
+from app.db.models.shipments import ShipmentAction
 from app.modules.printing.expenses import attempt_receipts, lots
 from app.modules.printing.expenses.charges import AttemptCharge
 from app.modules.printing.production_attempts import record
+from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.schemas.cost_lots import (
+    LotAttemptLabel,
     LotClose,
     LotDraft,
     LotOutputConfirm,
@@ -33,7 +37,14 @@ from app.schemas.cost_lots import (
 )
 from tests.factories import build_user
 from tests.factories.cost_attempts import recorded_attempt
+from tests.factories.printers import build_printer
 from tests.factories.printing_races import race_engine as race_engine
+from tests.factories.shipment_lots import (
+    advance,
+    create_shipment,
+    draft_for,
+    persist_closed_lot,
+)
 
 
 def install_charge_boundary(
@@ -511,3 +522,123 @@ class TestLots:
         with pytest.raises(OperationError, match="cost_lot_attempt_assigned"):
             lots.create(db_session, admin, draft, "duplicate")
         assert lots.get(db_session, admin, lot.id) == closed
+
+
+class TestLotReadLabels:
+    """Reads name what the operator recognizes; receipts keep only identities."""
+
+    def test_page_reports_each_lots_piece_cost_with_its_free_pieces(
+        self, db_session: Session, admin: User, draft_with_charge: tuple[LotRead, int]
+    ) -> None:
+        draft, _ = draft_with_charge
+        closed = persist_closed_lot(db_session, "EUR", 8, 64_910_000)
+        loss = persist_closed_lot(db_session, "EUR", 0, 5_000_000)
+        db_session.commit()
+        shipment = create_shipment(db_session, admin, draft_for(closed, 2))
+        advance(db_session, admin, ShipmentAction.RESERVE, shipment.id)
+
+        items = {row.id: row for row in lots.page(db_session, admin, 0, 50).items}
+
+        # The same half-up average the lot receipt freezes at closing.
+        assert (items[closed].cost_per_unit, items[closed].available_units) == (
+            "8.113750",
+            6,
+        )
+        assert (items[loss].cost_per_unit, items[loss].available_units) == (None, 0)
+        assert (items[draft.id].cost_per_unit, items[draft.id].available_units) == (
+            None,
+            None,
+        )
+
+    def test_piece_cost_matches_the_closed_receipt(
+        self, db_session: Session, admin: User, draft_with_charge: tuple[LotRead, int]
+    ) -> None:
+        lot, _ = draft_with_charge
+        lot = confirm(db_session, admin, lot.id, produced=3, accepted=3)
+        review = lots.preview(db_session, admin, lot.id)
+        closed = lots.close(
+            db_session,
+            admin,
+            lot.id,
+            LotClose(version=review.version, preview_hash=review.preview_hash),
+            "close",
+        )
+        assert closed.receipt is not None
+        assert closed.cost_per_unit == closed.receipt.cost_per_unit == "1.000000"
+        assert closed.available_units == 3
+
+    def test_detail_names_each_attempts_model_printer_file(
+        self, db_session: Session, admin: User, draft_with_charge: tuple[LotRead, int]
+    ) -> None:
+        lot, attempt_id = draft_with_charge
+        printer = build_printer(db_session, "Workshop SV08")
+        attempt = db_session.get(ProductionAttempt, attempt_id)
+        assert attempt is not None
+        attempt.printer_id = printer.id
+        db_session.add(attempt)
+        db_session.commit()
+        model = db_session.get(Model, attempt.model_id)
+        assert model is not None
+
+        labels = lots.get(db_session, admin, lot.id).attempt_labels
+
+        assert labels == (
+            LotAttemptLabel(
+                attempt_id=attempt_id,
+                model_name=model.name,
+                printer_name=printer.name,
+                file_name=attempt.remote_filename,
+            ),
+        )
+
+    def test_candidates_name_their_model_without_a_printer(
+        self, db_session: Session, admin: User, draft_with_charge: tuple[LotRead, int]
+    ) -> None:
+        other = recorded_attempt(db_session)
+        db_session.commit()
+
+        candidate = next(
+            row
+            for row in lots.candidates(db_session, admin, 0, 50, None, None).items
+            if row.id == other.id
+        )
+
+        other_model = db_session.get(Model, other.model_id)
+        assert other_model is not None
+        assert (candidate.model_name, candidate.printer_name) == (
+            other_model.name,
+            None,
+        )
+
+    def test_external_print_has_no_library_model_name(
+        self, db_session: Session, admin: User, draft_with_charge: tuple[LotRead, int]
+    ) -> None:
+        lot, attempt_id = draft_with_charge
+        _, sentinel_model = ensure_unattributed_artifact(db_session)
+        attempt = db_session.get(ProductionAttempt, attempt_id)
+        assert attempt is not None
+        attempt.model_id = sentinel_model
+        db_session.add(attempt)
+        db_session.commit()
+
+        (label,) = lots.get(db_session, admin, lot.id).attempt_labels
+
+        assert label.model_name is None
+        assert label.file_name == attempt.remote_filename
+
+    def test_renaming_a_model_keeps_the_preview_valid(
+        self, db_session: Session, admin: User, draft_with_charge: tuple[LotRead, int]
+    ) -> None:
+        lot, attempt_id = draft_with_charge
+        before = lots.preview(db_session, admin, lot.id).preview_hash
+        attempt = db_session.get(ProductionAttempt, attempt_id)
+        assert attempt is not None
+        model = db_session.get(Model, attempt.model_id)
+        assert model is not None
+        model.name = "Renamed for the shop"
+        db_session.add(model)
+        db_session.commit()
+
+        assert lots.preview(db_session, admin, lot.id).preview_hash == before
+        (label,) = lots.get(db_session, admin, lot.id).attempt_labels
+        assert label.model_name == "Renamed for the shop"

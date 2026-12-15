@@ -48,9 +48,9 @@ import {
   lookupCollection,
   lookupCollectionById,
   searchCollections,
-  type StatsPeriod,
 } from "@/lib/api";
 import { queryKeys } from "@/lib/query-client";
+import type { StatsRange } from "@/lib/stats-range";
 import { ApiError, parseApiError } from "@/lib/errors";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import type { EditingBase } from "@/types/editing";
@@ -436,9 +436,9 @@ export function useMultipartModelCandidates(
   });
 }
 
-export function usePrintStatistics(period: StatsPeriod) {
+export function usePrintStatistics(range: StatsRange) {
   const api = useQueryApi();
-  return useQuery(printStatisticsOptions(period, api.getPrintStatistics));
+  return useQuery(printStatisticsOptions(range, api.getPrintStatistics));
 }
 
 export function useVaultConfig(options?: { enabled?: boolean; retry?: false }) {

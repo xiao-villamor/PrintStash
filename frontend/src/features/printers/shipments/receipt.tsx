@@ -1,3 +1,4 @@
+import { Equal, Plus } from "lucide-react";
 import type {
   LotAvailability,
   PostedAllocation,
@@ -6,25 +7,26 @@ import type {
   ShipmentRange,
   ShipmentRead,
 } from "@/lib/api/shipments";
-import {
-  creditLineName,
-  lotName,
-  ordinalLabel,
-  postedMoney,
-  shipmentText as text,
-} from "./presentation";
+import { creditLineName, lotName, ordinalLabel, shipmentText as text } from "./presentation";
+import { splitUnit } from "@/lib/statistics-readings";
+import { formatNumber } from "@/lib/format";
+import { Reading } from "@/components/statistics/figure";
+import { formatMinorMoney, formatMoney } from "@/lib/currency";
+
+/** Posted minor units at the exponent the receipt was issued with. */
+function postedMoney(minor: string, allocation: ShipmentAllocation) {
+  return formatMinorMoney(minor, allocation.currency, allocation.currency_exponent);
+}
 
 export function Stock({ lot }: { lot: LotAvailability }) {
   return (
     <span className="text-sm text-muted-foreground">
-      {text("stock", {
-        accepted: lot.accepted,
-        committed: lot.committed,
-        reserved: lot.reserved,
-        shipped: lot.shipped,
-        unusable: lot.returned_unusable,
-        free: lot.free,
-      })}
+      {[
+        text("stockFree", { free: lot.free, accepted: lot.accepted }),
+        ...(lot.reserved ? [text("stockReserved", { count: lot.reserved })] : []),
+        ...(lot.shipped ? [text("stockShipped", { count: lot.shipped })] : []),
+        ...(lot.returned_unusable ? [text("stockUnusable", { count: lot.returned_unusable })] : []),
+      ].join(" · ")}
     </span>
   );
 }
@@ -47,6 +49,19 @@ function RangeList({
   );
 }
 
+/** Rounding can split one lot into multiple ranges even on the same line. */
+function shares(posted: PostedAllocation) {
+  const lots = new Map<number, { pieces: number; minor: bigint }>();
+  for (const range of posted.positions) {
+    const share = lots.get(range.lot_id) ?? { pieces: 0, minor: 0n };
+    const pieces = range.end - range.start;
+    share.pieces += pieces;
+    share.minor += BigInt(range.minor_units_per_position) * BigInt(pieces);
+    lots.set(range.lot_id, share);
+  }
+  return lots;
+}
+
 function PostedShares({
   allocation,
   posted,
@@ -54,12 +69,17 @@ function PostedShares({
   allocation: ShipmentAllocation;
   posted: PostedAllocation;
 }) {
+  const lots = shares(posted);
+  if (lots.size === 1) return <RangeList positions={posted.positions} allocation={allocation} />;
   return (
     <ul className="mt-1 grid gap-1 text-sm text-muted-foreground">
-      {posted.positions.map((range) => (
-        <li key={`${range.lot_id}:${range.start}`}>
-          {lotName(allocation, range.lot_id)} · {ordinalLabel(range)} ·{" "}
-          {text("perPiece", { amount: postedMoney(range.minor_units_per_position, allocation) })}
+      {[...lots].map(([lotId, share]) => (
+        <li key={lotId}>
+          {text("lotShare", {
+            lot: lotName(allocation, lotId),
+            count: share.pieces,
+            amount: postedMoney(share.minor.toString(), allocation),
+          })}
         </li>
       ))}
     </ul>
@@ -67,36 +87,133 @@ function PostedShares({
 }
 
 function Allocation({ value }: { value: ShipmentAllocation }) {
+  const lots = shares(value.manufacturing);
+  // Every charge is already distributed by the server. Keep its posted
+  // shares intact, including penny differences within a single lot.
+  const costs = value.lines.map((line) => ({ ...line, lots: shares(line.allocation) }));
+  for (const cost of costs) {
+    for (const id of cost.lots.keys()) {
+      if (!lots.has(id)) throw new Error("Shipment charge outside manufacturing allocation");
+    }
+  }
+  const pieces = value.positions.reduce((count, range) => count + range.end - range.start, 0);
+  const total = BigInt(value.total_minor_units);
+  const manufacturing = BigInt(value.manufacturing.minor_units);
+  function money(minor: bigint) {
+    return postedMoney(minor.toString(), value);
+  }
+  function average(minor: bigint, quantity: number) {
+    const count = BigInt(quantity);
+    return (minor + count / 2n) / count;
+  }
+  // The column heading carries the currency once for the whole ledger.
+  function figure(minor: bigint) {
+    return splitUnit(money(minor)).number;
+  }
+  const cell = "px-3 py-3 text-right whitespace-nowrap tabular-nums";
   return (
-    <div className="grid gap-3 text-sm">
-      <p className="flex flex-wrap justify-between gap-2 font-semibold">
-        <span>{text("total")}</span>
-        <span className="tabular-nums">{postedMoney(value.total_minor_units, value)}</span>
-      </p>
-      <dl className="divide-y divide-border">
-        <div className="py-2">
-          <dt className="font-medium">{text("manufacturing")}</dt>
-          <dd className="tabular-nums">
-            {postedMoney(value.manufacturing.minor_units, value)}
-            <PostedShares allocation={value} posted={value.manufacturing} />
-          </dd>
+    <div className="grid min-w-0 gap-4 text-sm">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-lg bg-muted/50 px-5 py-4">
+        {costs.length > 0 && (
+          <>
+            <div className="grid gap-1">
+              <span className="text-muted-foreground">{text("manufacturing")}</span>
+              <Reading size="md" shown={money(manufacturing)} />
+            </div>
+            <Plus aria-hidden size={18} className="mt-6 text-muted-foreground" />
+            <div className="grid gap-1">
+              <span className="text-muted-foreground">{text("expenses")}</span>
+              <Reading size="md" shown={money(total - manufacturing)} />
+            </div>
+            <Equal aria-hidden size={18} className="mt-6 text-muted-foreground" />
+          </>
+        )}
+        <div className="grid gap-1">
+          <span className="font-medium">{text("total")}</span>
+          <Reading size="lg" shown={money(total)} />
         </div>
-        {value.lines.map(({ line_id, line, amount, rounding_adjustment, allocation }) => (
-          <div className="py-2" key={line_id}>
-            <dt className="font-medium wrap-anywhere">{line.label}</dt>
-            <dd className="tabular-nums">
-              {postedMoney(allocation.minor_units, value)}
-              {!/^0(?:\.0+)?$/.test(rounding_adjustment) && (
-                <p className="text-muted-foreground">
-                  {text("technical", { amount: `${amount} ${value.currency}` })} ·{" "}
-                  {text("rounding", { amount: `${rounding_adjustment} ${value.currency}` })}
-                </p>
-              )}
-              <PostedShares allocation={value} posted={allocation} />
-            </dd>
-          </div>
-        ))}
-      </dl>
+        <div className="ml-auto grid gap-1 text-right">
+          <span className="font-medium">{text("pieceCount", { count: pieces })}</span>
+          <span className="text-muted-foreground">
+            {text("average", { amount: money(average(total, pieces)) })}
+          </span>
+        </div>
+      </div>
+      <div className="min-w-0 overflow-x-auto">
+        <table className="w-full text-right">
+          <caption className="sr-only">
+            {text("byLot")} · {value.currency}
+          </caption>
+          <thead className="border-b text-muted-foreground">
+            <tr className="[&>th]:px-3 [&>th]:py-2 [&>th]:font-medium">
+              <th scope="col" className="min-w-40 text-left">
+                {text("lot")}
+              </th>
+              <th scope="col">{text("pieces")}</th>
+              <th scope="col">{text("manufacturing")}</th>
+              {costs.map(({ line_id, line, amount, rounding_adjustment }) => (
+                <th scope="col" key={line_id} className="min-w-28 max-w-56 wrap-anywhere">
+                  {line.label}
+                  {Number(rounding_adjustment) !== 0 && (
+                    <p className="font-normal">
+                      {text("roundedFrom", {
+                        amount: formatMoney(amount, value.currency, { rate: true }),
+                      })}
+                    </p>
+                  )}
+                </th>
+              ))}
+              <th scope="col">{text("perPiece")}</th>
+              <th scope="col">
+                {text("lotTotal")} ({value.currency})
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {[...lots].map(([id, share]) => {
+              const charges = costs.map((cost) => cost.lots.get(id)?.minor ?? 0n);
+              const sum = charges.reduce((subtotal, amount) => subtotal + amount, share.minor);
+              return (
+                <tr key={id} className="hover:bg-muted/40">
+                  <th
+                    scope="row"
+                    className="max-w-72 px-3 py-4 text-left font-medium wrap-anywhere"
+                  >
+                    {lotName(value, id)}
+                  </th>
+                  <td className={cell}>{formatNumber(share.pieces)}</td>
+                  <td className={cell}>{figure(share.minor)}</td>
+                  {charges.map((charge, i) => (
+                    <td key={costs[i].line_id} className={cell}>
+                      {figure(charge)}
+                    </td>
+                  ))}
+                  <td className={cell}>{figure(average(sum, share.pieces))}</td>
+                  <td className={`${cell} font-semibold`}>{figure(sum)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+          {lots.size > 1 && (
+            <tfoot className="border-t bg-muted/30 font-semibold">
+              <tr>
+                <th scope="row" className="px-3 py-3 text-left">
+                  {text("total")}
+                </th>
+                <td className={cell}>{formatNumber(pieces)}</td>
+                <td className={cell}>{figure(manufacturing)}</td>
+                {costs.map((cost) => (
+                  <td key={cost.line_id} className={cell}>
+                    {figure(BigInt(cost.allocation.minor_units))}
+                  </td>
+                ))}
+                <td className={cell}>{figure(average(total, pieces))}</td>
+                <td className={cell}>{figure(total)}</td>
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
     </div>
   );
 }
@@ -110,7 +227,7 @@ function Adjustment({
 }) {
   if (effect.kind === "return")
     return (
-      <div className="grid gap-1 text-sm">
+      <div className="grid gap-1 rounded-lg bg-muted/40 p-4 text-sm wrap-anywhere">
         <h4 className="font-medium">{text("returnedPieces")}</h4>
         <RangeList positions={effect.returned} allocation={allocation} />
         <h4 className="mt-2 font-medium">{text("restockedPieces")}</h4>
@@ -122,7 +239,7 @@ function Adjustment({
       </div>
     );
   return (
-    <div className="grid gap-2 text-sm">
+    <div className="grid gap-2 rounded-lg bg-muted/40 p-4 text-sm wrap-anywhere">
       <h4 className="font-medium">{text("creditEffect")}</h4>
       <ul className="grid gap-2">
         {effect.credits.map(({ line_id, allocation: posted }, index) => (
@@ -146,7 +263,7 @@ export function Review({
   items: ShipmentRead["items"];
 }) {
   return (
-    <div className="grid gap-3" aria-live="polite">
+    <div className="grid min-w-0 gap-3" aria-live="polite">
       {value.effect.kind === "allocation" ? (
         <Allocation value={value.effect} />
       ) : (
@@ -177,13 +294,10 @@ export function Receipt({ shipment }: { shipment: ShipmentRead }) {
   const issue = shipment.receipt;
   if (!issue) return null;
   return (
-    <div className="grid gap-3 rounded-lg border border-border p-3">
-      <h4 className="font-semibold">
+    <div className="grid min-w-0 gap-3 border-t pt-4">
+      <h4 className="text-base font-semibold">
         {text(shipment.state === "dispatched" ? "issued" : "allocation")}
       </h4>
-      <p className="text-sm text-muted-foreground">
-        {text("issuedRevision", { version: issue.issued_version })}
-      </p>
       <Allocation value={issue.allocation} />
       {shipment.change.adjustment && (
         <Adjustment effect={shipment.change.adjustment} allocation={issue.allocation} />

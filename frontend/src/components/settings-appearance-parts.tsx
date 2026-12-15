@@ -14,7 +14,11 @@ type ThemeChoice = "light" | "dark" | "system";
 
 function ThemeLayer({ theme, half = false }: { theme: "light" | "dark"; half?: boolean }) {
   return (
-    <span className="settings-theme-layer" data-theme={theme} data-clip={half ? "half" : undefined}>
+    <span
+      className="settings-theme-layer"
+      data-preview-theme={theme}
+      data-clip={half ? "half" : undefined}
+    >
       <span className="settings-theme-titlebar">
         <i />
         <i />

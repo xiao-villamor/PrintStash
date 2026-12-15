@@ -1,11 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Files, Plus, Search } from "lucide-react";
+import { PeriodLedger } from "./period-ledger";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ErrorState } from "@/components/ui/error-state";
 import { Input, inputClasses } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
-import { SettingsCard, SettingsEmptyRow, SettingsRowMenu } from "@/components/settings-card";
+import { SettingsEmptyRow, SettingsRowMenu } from "@/components/settings-card";
 import type { ExpenseCategory } from "@/lib/api/attempt-receipts";
 import {
   listExpenseItems,
@@ -16,9 +18,10 @@ import {
   type ExpensePeriod,
 } from "@/lib/api/expense-catalog";
 import { useAuth } from "@/lib/auth-context";
+import { exactMoneyTitle, formatMoney } from "@/lib/currency";
 import { parseApiError, userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
-import { currentLocale, uiText } from "@/lib/locale";
+import { uiText } from "@/lib/locale";
 import { vaultConfigOptions } from "@/lib/queries/settings-config";
 import { getSessionVersion } from "@/lib/session-transport";
 import { CommandFeedback } from "./command-feedback";
@@ -27,7 +30,7 @@ import { PeriodEditor } from "./period-editor";
 import { LineValue } from "./selections";
 import { TemplateEditor } from "./template-editor";
 import { expenseCatalogKey } from "./queries";
-import { catalogText, expenseCategories, expenseDate } from "./text";
+import { catalogText, expenseCategories, expenseDate, periodSpan } from "./text";
 
 type TemplateAction =
   | { kind: "edit"; id: number | null }
@@ -45,6 +48,7 @@ function Catalog() {
   const config = useQuery(vaultConfigOptions());
   const defaultCurrency = config.data?.currency ?? "";
   const [action, setAction] = useState<TemplateAction | null>(null);
+  const [managing, setManaging] = useState(false);
   const [record, setRecord] = useState(false);
   const [receipt, setReceipt] = useState<ExpensePeriod | null>(null);
   const [catalogTime, setCatalogTime] = useState(() => new Date().toISOString());
@@ -54,9 +58,42 @@ function Catalog() {
   };
 
   return (
-    <div className="grid items-start gap-4 xl:grid-cols-2">
-      <Templates at={catalogTime} onAction={setAction} />
-      <Periods onRecord={() => setRecord(true)} onOpen={setReceipt} />
+    <div className="grid min-w-0 gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-lg font-semibold">
+            {catalogText(managing ? "templates" : "periods")}
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {catalogText(managing ? "templateHelp" : "periodHelp")}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={() => setManaging(!managing)}>
+            {managing ? (
+              <ArrowLeft aria-hidden className="size-4" />
+            ) : (
+              <Files aria-hidden className="size-4" />
+            )}
+            {catalogText(managing ? "periods" : "manage")}
+          </Button>
+          {managing ? (
+            <Button size="sm" onClick={() => setAction({ kind: "edit", id: null })}>
+              <Plus aria-hidden className="size-4" />
+              {catalogText("newTemplate")}
+            </Button>
+          ) : (
+            <Button size="sm" onClick={() => setRecord(true)}>
+              <Plus aria-hidden className="size-4" />
+              {catalogText("newPeriod")}
+            </Button>
+          )}
+        </div>
+      </header>
+      {managing && <Templates at={catalogTime} onAction={setAction} />}
+      <div hidden={managing}>
+        <Periods onOpen={setReceipt} />
+      </div>
       {action?.kind === "edit" && (
         <TemplateEditor
           key={action.id}
@@ -103,14 +140,46 @@ function Catalog() {
   );
 }
 
+const templateColumns =
+  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 text-sm xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_minmax(0,3fr)_minmax(0,3fr)_minmax(0,2fr)_2rem]";
+
+function SearchBox({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="grid w-80 max-w-full gap-1 text-sm">
+      {label}
+      <span className="relative">
+        <Search
+          className="pointer-events-none absolute start-3 top-2.5 size-4 text-muted-foreground"
+          aria-hidden
+        />
+        <Input
+          type="search"
+          className="ps-9"
+          maxLength={200}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </span>
+    </label>
+  );
+}
+
 function Templates({ at, onAction }: { at: string; onAction: (action: TemplateAction) => void }) {
   const [search, setSearch] = useState("");
   const [archived, setArchived] = useState(false);
   const [category, setCategory] = useState<ExpenseCategory>();
   const [date, setDate] = useState("");
-  const filters = {
+  const filters: Parameters<typeof listExpenseItems>[1] = {
     q: search.trim(),
-    include_archived: archived ? ("true" as const) : undefined,
+    include_archived: archived ? "true" : undefined,
     category,
     at: date ? new Date(date).toISOString() : at,
   };
@@ -123,27 +192,13 @@ function Templates({ at, onAction }: { at: string; onAction: (action: TemplateAc
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
 
   return (
-    <SettingsCard
+    <section
       id="expense-templates"
-      className="min-w-0 rounded-lg border bg-card p-5"
-      description={catalogText("templateHelp")}
-      title={catalogText("templates")}
-      action={
-        <Button variant="outline" size="sm" onClick={() => onAction({ kind: "edit", id: null })}>
-          {catalogText("newTemplate")}
-        </Button>
-      }
+      aria-label={catalogText("templates")}
+      className="grid min-w-0 gap-4"
     >
-      <div className="flex flex-wrap items-end gap-3 border-t py-4">
-        <label className="grid grow gap-1 text-sm">
-          {catalogText("searchTemplates")}
-          <Input
-            type="search"
-            maxLength={200}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </label>
+      <div className="flex flex-wrap items-end gap-3">
+        <SearchBox label={catalogText("searchTemplates")} value={search} onChange={setSearch} />
         <label className="grid gap-1 text-sm">
           {uiText("Category")}
           <select
@@ -169,10 +224,23 @@ function Templates({ at, onAction }: { at: string; onAction: (action: TemplateAc
             onChange={(event) => setDate(event.target.value)}
           />
         </label>
-        <label className="flex items-center gap-2 pb-1 text-sm">
+        <label className="flex h-9 items-center gap-2 text-sm">
           <Checkbox checked={archived} onChange={setArchived} />
           {catalogText("showArchived")}
         </label>
+        {(search || archived || category || date) && (
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setSearch("");
+              setArchived(false);
+              setCategory(undefined);
+              setDate("");
+            }}
+          >
+            {uiText("Clear filters")}
+          </Button>
+        )}
       </div>
       <PageContent
         pending={query.isPending}
@@ -185,46 +253,68 @@ function Templates({ at, onAction }: { at: string; onAction: (action: TemplateAc
         {!query.error && !items.length && (
           <SettingsEmptyRow>{catalogText("noTemplates")}</SettingsEmptyRow>
         )}
-        {items.map((item) => (
-          <div
-            key={item.id}
-            className="settings-list-row flex flex-wrap items-center justify-between gap-3 border-t border-border p-3"
-          >
-            <div className="min-w-0 text-sm wrap-anywhere">
-              <p className="font-medium">{item.revision.line.label}</p>
-              <p className="text-muted-foreground">
-                <LineValue line={item.revision.line} currency={item.revision.currency} />
-                {" · "}
-                {catalogText(item.revision.line.category)}
-                {item.archived_at && ` · ${catalogText("archived")}`}
-              </p>
+        {items.length > 0 && (
+          <div className="min-w-0 divide-y rounded-lg border border-border">
+            <div
+              className={
+                templateColumns + " hidden rounded-t-lg bg-muted/40 py-2 font-medium xl:grid"
+              }
+              aria-hidden
+            >
+              <span>{catalogText("templateChoice")}</span>
+              <span>{uiText("Category")}</span>
+              <span>{catalogText("allowedScopes")}</span>
+              <span>{catalogText("effectiveFrom")}</span>
+              <span className="text-end">{catalogText("price")}</span>
             </div>
-            <SettingsRowMenu
-              label={item.revision.line.label}
-              items={[
-                {
-                  label: catalogText("viewHistory"),
-                  onSelect: () => onAction({ kind: "history", item }),
-                },
-                ...(!item.archived_at
-                  ? [
+            {items.map((item) => (
+              <div key={item.id} className={templateColumns + " py-3 wrap-anywhere"}>
+                <div className="font-semibold">
+                  {item.revision.line.label}
+                  {item.archived_at && (
+                    <span className="ms-2 font-normal text-muted-foreground">
+                      {catalogText("archived")}
+                    </span>
+                  )}
+                </div>
+                <span>{catalogText(item.revision.line.category)}</span>
+                <span>{item.revision.scopes.map((scope) => catalogText(scope)).join(" · ")}</span>
+                <span className="text-muted-foreground">
+                  {expenseDate(item.revision.effective_from)}
+                </span>
+                <span className="font-mono font-semibold tabular-nums xl:text-end">
+                  <LineValue line={item.revision.line} currency={item.revision.currency} />
+                </span>
+                <div className="col-start-2 row-start-1 xl:col-auto xl:row-auto">
+                  <SettingsRowMenu
+                    label={item.revision.line.label}
+                    items={[
                       {
-                        label: catalogText("editTemplate"),
-                        onSelect: () => onAction({ kind: "edit", id: item.id }),
+                        label: catalogText("viewHistory"),
+                        onSelect: () => onAction({ kind: "history", item }),
                       },
-                      {
-                        label: catalogText("archive"),
-                        danger: true,
-                        onSelect: () => onAction({ kind: "archive", item }),
-                      },
-                    ]
-                  : []),
-              ]}
-            />
+                      ...(!item.archived_at
+                        ? [
+                            {
+                              label: catalogText("editTemplate"),
+                              onSelect: () => onAction({ kind: "edit", id: item.id }),
+                            },
+                            {
+                              label: catalogText("archive"),
+                              danger: true,
+                              onSelect: () => onAction({ kind: "archive", item }),
+                            },
+                          ]
+                        : []),
+                    ]}
+                  />
+                </div>
+              </div>
+            ))}
           </div>
-        ))}
+        )}
       </PageContent>
-    </SettingsCard>
+    </section>
   );
 }
 
@@ -262,7 +352,6 @@ function TemplateHistory({ item, onClose }: { item: ExpenseItem; onClose: () => 
               <li key={revision.id} className="grid gap-1 py-3 text-sm">
                 <p className="font-medium">
                   {catalogText("historyEntry", {
-                    version: revision.version,
                     date: expenseDate(revision.effective_from),
                   })}
                 </p>
@@ -298,7 +387,12 @@ function ArchiveTemplate({
       open
       variant="confirmation"
       title={catalogText("archivePrompt")}
-      description={catalogText("archiveHelp")}
+      description={
+        <>
+          <strong className="block wrap-anywhere">{item.revision.line.label}</strong>
+          {catalogText("archiveHelp")}
+        </>
+      }
       onClose={onClose}
       dismissible={!command.locked}
       footer={
@@ -339,13 +433,7 @@ function ArchiveTemplate({
   );
 }
 
-function Periods({
-  onRecord,
-  onOpen,
-}: {
-  onRecord: () => void;
-  onOpen: (period: ExpensePeriod) => void;
-}) {
+function Periods({ onOpen }: { onOpen: (period: ExpensePeriod) => void }) {
   const [search, setSearch] = useState("");
   const [currency, setCurrency] = useState("");
   const filters = {
@@ -361,35 +449,40 @@ function Periods({
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
 
   return (
-    <SettingsCard
+    <section
       id="period-expenses"
-      className="min-w-0 rounded-lg border bg-card p-5"
-      description={catalogText("periodHelp")}
-      title={catalogText("periods")}
-      action={
-        <Button size="sm" onClick={onRecord}>
-          {catalogText("newPeriod")}
-        </Button>
-      }
+      aria-label={catalogText("periods")}
+      className="grid min-w-0 gap-4"
     >
-      <div className="flex flex-wrap gap-3 border-t py-4">
-        <label className="grid grow gap-1 text-sm">
-          {catalogText("searchPeriods")}
-          <Input
-            type="search"
-            maxLength={200}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </label>
-        <label className="grid w-24 gap-1 text-sm">
+      <div className="flex flex-wrap items-end gap-3">
+        <SearchBox label={catalogText("searchPeriods")} value={search} onChange={setSearch} />
+        <label className="grid min-w-24 gap-1 text-sm">
           {uiText("Currency")}
           <Input
+            className="w-28"
             maxLength={3}
+            placeholder={uiText("All")}
             value={currency}
-            onChange={(event) => setCurrency(event.target.value.toUpperCase())}
+            aria-invalid={!!currency && !filters.currency}
+            onChange={(event) =>
+              setCurrency(event.target.value.toUpperCase().replace(/[^A-Z]/g, ""))
+            }
           />
         </label>
+        {(search || currency) && (
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setSearch("");
+              setCurrency("");
+            }}
+          >
+            {uiText("Clear filters")}
+          </Button>
+        )}
+        {currency && !filters.currency && (
+          <p className="py-2 text-sm text-destructive">{catalogText("currencyHelp")}</p>
+        )}
       </div>
       <PageContent
         pending={query.isPending}
@@ -402,33 +495,17 @@ function Periods({
         {!query.error && !items.length && (
           <SettingsEmptyRow>{catalogText("noPeriods")}</SettingsEmptyRow>
         )}
-        {items.map((item) => (
-          <div
-            key={item.id}
-            className="settings-list-row flex flex-wrap items-center justify-between gap-3 border-t border-border p-3"
-          >
-            <div className="min-w-0 text-sm wrap-anywhere">
-              <p className="font-medium">{item.reference}</p>
-              <p className="text-muted-foreground">{expenseDate(item.effective_at)}</p>
-            </div>
-            <span
-              className="ms-auto font-medium tabular-nums"
-              title={item.total + " " + item.currency}
-            >
-              {new Intl.NumberFormat(currentLocale(), {
-                style: "currency",
-                currency: item.currency,
-                currencyDisplay: "code",
-                maximumFractionDigits: 6,
-              }).format(Number(item.total))}
-            </span>
-            <Button type="button" size="sm" variant="outline" onClick={() => onOpen(item)}>
-              {catalogText("details")}
-            </Button>
-          </div>
-        ))}
+        {items.length > 0 && (
+          <PeriodLedger
+            key={JSON.stringify(filters)}
+            items={items}
+            onOpen={onOpen}
+            partial={query.hasNextPage || !!query.error}
+            filtered={!!(filters.q || filters.currency)}
+          />
+        )}
       </PageContent>
-    </SettingsCard>
+    </section>
   );
 }
 
@@ -438,10 +515,7 @@ function PeriodReceipt({ receipt, onClose }: { receipt: ExpensePeriod; onClose: 
       open
       title={receipt.reference}
       onClose={onClose}
-      description={catalogText("dates", {
-        start: expenseDate(receipt.starts_at),
-        end: expenseDate(receipt.ends_at),
-      })}
+      description={periodSpan(receipt.starts_at, receipt.ends_at)}
     >
       <p className="mb-3 text-sm text-muted-foreground">
         {catalogText("recordedOn", { date: expenseDate(receipt.effective_at) })}
@@ -449,24 +523,31 @@ function PeriodReceipt({ receipt, onClose }: { receipt: ExpensePeriod; onClose: 
       <dl className="divide-y divide-border text-sm">
         {receipt.lines.map(({ expense, amount, position }) => (
           <div key={position} className="flex items-baseline justify-between gap-3 py-2">
-            <dt>
+            <dt className="min-w-0 wrap-anywhere">
               {expense.line.label}
               <br />
               <span className="text-muted-foreground">
+                {catalogText(expense.line.category)} ·{" "}
                 {expense.source === "catalog"
-                  ? catalogText("templateSource", { id: expense.item_id, version: expense.version })
+                  ? catalogText("templateSource")
                   : catalogText("manualSource")}
               </span>
             </dt>
-            <dd className="tabular-nums">
-              {amount} {receipt.currency}
+            <dd
+              className="shrink-0 font-mono tabular-nums"
+              title={exactMoneyTitle(amount, receipt.currency)}
+            >
+              {formatMoney(amount, receipt.currency)}
             </dd>
           </div>
         ))}
-        <div className="flex justify-between gap-3 py-2 font-semibold">
+        <div className="flex justify-between gap-3 pt-4 text-base font-semibold">
           <dt>{uiText("Total")}</dt>
-          <dd className="tabular-nums">
-            {receipt.total} {receipt.currency}
+          <dd
+            className="shrink-0 font-mono tabular-nums"
+            title={exactMoneyTitle(receipt.total, receipt.currency)}
+          >
+            {formatMoney(receipt.total, receipt.currency)}
           </dd>
         </div>
       </dl>

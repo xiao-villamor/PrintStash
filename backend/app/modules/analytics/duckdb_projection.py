@@ -422,10 +422,13 @@ def _upsert_statistics(
     _upsert(analytics, name, rows, table.columns)
 
 
-def dashboard_print_rows(path: Path, start_at: datetime | None) -> list[DashboardPrint]:
+def dashboard_print_rows(
+    path: Path, start_at: datetime | None, end_at: datetime
+) -> list[DashboardPrint]:
     lower_bound = (
         ensure_utc(start_at).replace(tzinfo=None) if start_at is not None else None
     )
+    upper_bound = ensure_utc(end_at).replace(tzinfo=None)
     with connect(path) as engine:
         rows = engine.execute(
             """
@@ -440,8 +443,9 @@ def dashboard_print_rows(path: Path, start_at: datetime | None) -> list[Dashboar
             LEFT JOIN analytics_collection AS collection
                 ON collection.id = model.collection_id AND collection.present
             WHERE job.state IS NOT NULL AND (?::TIMESTAMP IS NULL OR job.occurred_at >= ?)
+                AND job.occurred_at < ?
             ORDER BY job.id
             """,
-            [lower_bound, lower_bound],
+            [lower_bound, lower_bound, upper_bound],
         ).fetchall()
     return [DashboardPrint(PrintJobState(state), *values) for state, *values in rows]

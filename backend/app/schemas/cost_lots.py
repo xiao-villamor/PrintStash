@@ -206,9 +206,27 @@ class LotSummary(BaseModel):
     state: LotState
     version: int
     total: str | None
+    cost_per_unit: str | None = Field(
+        default=None, description="Closed lot total per accepted piece."
+    )
+    available_units: int | None = Field(
+        default=None,
+        description="Accepted pieces of a closed lot not reserved, shipped or "
+        "returned unusable.",
+    )
     build_id: int | None
     closed_at: AwareDatetime | None
     created_at: AwareDatetime
+
+
+class LotAttemptLabel(BaseModel):
+    """Current display names for a lot attempt, outside the frozen receipt."""
+
+    attempt_id: int
+    # None for a print started outside PrintStash, or a removed printer.
+    model_name: str | None
+    printer_name: str | None
+    file_name: str
 
 
 class LotRead(LotSummary):
@@ -217,6 +235,8 @@ class LotRead(LotSummary):
     piece_lines: tuple[ExpenseLine, ...]
     confirmation: LotConfirmedOutput | None
     receipt: LotReceipt | None
+    # Idempotent replays return stored reads from before labels existed.
+    attempt_labels: tuple[LotAttemptLabel, ...] = ()
 
 
 class LotPage(BaseModel):
@@ -229,8 +249,10 @@ class LotCandidate(BaseModel):
     historical_job_id: int
     ordinal: int
     model_id: int
+    model_name: str | None
     remote_filename: str
     printer_id: int | None
+    printer_name: str | None
     state: PrintJobState
     finished_at: AwareDatetime | None
     build_id: int | None

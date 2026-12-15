@@ -65,7 +65,13 @@ export function CatalogRevisionPicker({
       onClose={() => setOpen(false)}
     />
   ) : (
-    <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className={scope === "period" ? "justify-self-start" : undefined}
+      onClick={() => setOpen(true)}
+    >
       {catalogText("pickTemplate")}
     </Button>
   );
@@ -124,7 +130,7 @@ function RevisionOptions({
   );
   const selected = matches.find(({ id }) => String(id) === choice);
   return (
-    <div className="grid gap-2 rounded-md border border-border p-3">
+    <div className="grid min-w-0 basis-full gap-2 rounded-md border border-border p-3">
       <label className="grid gap-1 text-sm">
         {catalogText("findTemplate")}
         <Input
@@ -157,11 +163,7 @@ function RevisionOptions({
                 <option value="">{catalogText("pickTemplate")}</option>
                 {matches.map((revision) => (
                   <option key={revision.id} value={revision.id}>
-                    {revision.line.label} ·{" "}
-                    {catalogText("templateSource", {
-                      id: revision.item_id,
-                      version: revision.version,
-                    })}
+                    {revision.line.label}
                   </option>
                 ))}
               </select>

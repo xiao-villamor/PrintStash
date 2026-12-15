@@ -1,3 +1,4 @@
+import { materialReviewNotice } from "../attempts/material-review";
 import type { CostLotCandidate, LotAttemptEvidence } from "@/lib/api/cost-lots";
 import { formatNumber, parseApiInstant } from "@/lib/format";
 import { currentLocale, uiText, type MessageKey } from "@/lib/locale";
@@ -24,9 +25,10 @@ const reasons: ReadonlyMap<string, LotMessage> = new Map([
   ["cost_lot_invalid_expenses", "invalidExpenses"],
   ["cost_lot_attempt_not_found", "attemptNotFound"],
   ["cost_lot_build_not_found", "buildNotFound"],
-  ["material", "material"],
-  ["machine", "machine"],
-  ["electricity", "electricity"],
+  ["currency", "missCurrency"],
+  ["material", "missMaterial"],
+  ["machine", "missMachine"],
+  ["electricity", "missElectricity"],
   ["energy_review", "energyReview"],
   ["outcome", "outcome"],
   ["archived", "archivedCharge"],
@@ -49,21 +51,6 @@ export function quantity(value: number | null) {
   return value === null ? lotText("unavailable") : formatNumber(value);
 }
 
-export function money(value: string | null | undefined, currency: string | null) {
-  if (value == null) return lotText("unavailable");
-  if (currency === null) return value;
-  // Intl accepts decimal strings directly, preserving the six server digits.
-  const formatter = new Intl.NumberFormat(currentLocale(), {
-    style: "currency",
-    currency,
-    currencyDisplay: "code",
-    maximumFractionDigits: 6,
-  });
-  // SAFETY: ECMA-402 accepts numeric strings; the TS declaration omits this overload.
-  const formatDecimal = formatter.format as (value: string | number | bigint) => string;
-  return formatDecimal(value);
-}
-
 export function date(value: string | null) {
   const instant = parseApiInstant(value);
   return instant
@@ -73,15 +60,39 @@ export function date(value: string | null) {
     : lotText("unavailable");
 }
 
-export function attemptFacts(item: CostLotCandidate | LotAttemptEvidence) {
-  const state = states.get(item.state);
+/** The names an operator recognizes for one print, read live outside the receipt. */
+export interface PrintNames {
+  file: string;
+  model: string;
+  printer: string | null;
+}
+
+type Named = { model_name: string | null; printer_name: string | null } & (
+  | { file_name: string }
+  | { remote_filename: string }
+);
+
+export function printNames(item: Named): PrintNames {
+  const path = "file_name" in item ? item.file_name : item.remote_filename;
+  return {
+    file: path.split("/").pop() || lotText("untitledPrint"),
+    model: item.model_name ?? lotText("externalModel"),
+    printer: item.printer_name,
+  };
+}
+
+export function stateText(state: string) {
+  const key = states.get(state);
+  return key ? uiText(key) : state;
+}
+
+/** Model, printer, outcome, end time and plate, without internal identifiers. */
+export function attemptFacts(item: CostLotCandidate | LotAttemptEvidence, names?: PrintNames) {
   return [
-    lotText("run", { job: item.historical_job_id, ordinal: item.ordinal }),
-    lotText("model", { id: item.model_id }),
-    state ? uiText(state) : item.state,
-    ...(item.printer_id === null ? [] : [lotText("printer", { id: item.printer_id })]),
+    names?.model ?? lotText("modelUnavailable"),
+    ...(names?.printer ? [names.printer] : []),
+    stateText(item.state),
     ...(item.finished_at === null ? [] : [date(item.finished_at)]),
-    ...("file_id" in item ? [lotText("file", { id: item.file_id })] : []),
     ...("plate_index" in item && item.plate_index !== null
       ? [lotText("plate", { plate: item.plate_index })]
       : []),
@@ -90,4 +101,22 @@ export function attemptFacts(item: CostLotCandidate | LotAttemptEvidence) {
 
 export function reason(code: string, fallback: LotMessage = "writeFailed") {
   return lotText(reasons.get(code) ?? fallback);
+}
+
+/** What a lot or a print still lacks, as a sentence; material review reads as on the print. */
+export function missingText(code: string) {
+  return materialReviewNotice([code])?.message ?? reason(code, "missing");
+}
+
+const STATE_TONE = { completed: "success", failed: "destructive", cancelled: "warning" } as const;
+
+export function stateTone(state: string) {
+  switch (state) {
+    case "completed":
+    case "failed":
+    case "cancelled":
+      return STATE_TONE[state];
+    default:
+      return "neutral";
+  }
 }

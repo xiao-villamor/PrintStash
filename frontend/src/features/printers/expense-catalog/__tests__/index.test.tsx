@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ExpenseCatalogPanel } from "@/features/printers/expense-catalog";
-import type { ExpenseItem } from "@/lib/api/expense-catalog";
+import type { ExpenseItem, ExpensePeriod } from "@/lib/api/expense-catalog";
 import { catalogText } from "../text";
 import { json, memberSession, renderApp, type RouteTable } from "@/test-support/render";
 
@@ -27,6 +27,35 @@ const item: ExpenseItem = {
   },
 };
 
+const period: ExpensePeriod = {
+  id: 7,
+  version: 1,
+  reference: "Utilities",
+  currency: "USD",
+  currency_exponent: 2,
+  starts_at: "2026-03-01T00:00:00Z",
+  ends_at: "2026-04-01T00:00:00Z",
+  effective_at: "2026-03-05T00:00:00Z",
+  created_at: "2026-03-05T00:00:00Z",
+  actor_id: 1,
+  calculation_version: 1,
+  lines: [
+    {
+      position: 1,
+      amount: "1234.560000",
+      expense: {
+        scope: "period",
+        source: "manual",
+        currency: "USD",
+        effective_at: "2026-03-05T00:00:00Z",
+        actor_id: 1,
+        line: { kind: "fixed", label: "Power", category: "overhead", amount: "1234.56" },
+      },
+    },
+  ],
+  total: "1234.560000",
+};
+
 function renderCatalog(routes: RouteTable = {}) {
   return renderApp(<ExpenseCatalogPanel />, {
     routes: {
@@ -38,30 +67,35 @@ function renderCatalog(routes: RouteTable = {}) {
   });
 }
 
+/** The catalog opens on period spending; templates sit one step away. */
+async function openTemplates(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Manage templates" }));
+  await screen.findByRole("button", { name: "New template" });
+}
+
 describe("ExpenseCatalogPanel", () => {
   it("distinguishes templates from period expenses", async () => {
     renderCatalog();
-    expect(await screen.findByText("Workshop rent")).toBeVisible();
+    const user = userEvent.setup();
+    expect(await screen.findByText(/Record rent, subscriptions or event fees/)).toBeVisible();
+    expect(screen.queryByText("Workshop rent")).toBeNull();
+    await openTemplates(user);
+    expect(await screen.findByRole("button", { name: "Workshop rent" })).toBeVisible();
     expect(screen.getByText(/Save prices you use often/)).toBeVisible();
-    expect(screen.getByText(/Track shared costs/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Period expenses" }));
+    expect(await screen.findByText(/Record rent, subscriptions or event fees/)).toBeVisible();
   });
 
   it("shows a period total in its own currency", async () => {
     renderCatalog({
       "GET /api/v1/expense-periods": json({
-        items: [
-          {
-            id: 7,
-            reference: "Utilities",
-            effective_at: "2026-03-05T00:00:00Z",
-            total: "1234.560000",
-            currency: "USD",
-          },
-        ],
+        items: [{ ...period, currency: "JPY", currency_exponent: 0, total: "1234.560000" }],
         next_cursor: null,
       }),
     });
-    expect(await screen.findByTitle("1234.560000 USD")).toHaveTextContent("USD 1,234.56");
+    const row = await screen.findByRole("button", { name: /^Utilities/ });
+    expect(row).toHaveTextContent(/Power/);
+    expect(within(row).getByTitle("1,234.56 JPY")).toHaveTextContent("1,235 JPY");
   });
 
   it("hides the catalog for a member", () => {
@@ -84,6 +118,7 @@ describe("ExpenseCatalogPanel", () => {
       },
     });
     const user = userEvent.setup();
+    await openTemplates(user);
     await user.click(screen.getByRole("button", { name: "New template" }));
     const dialog = within(screen.getByRole("dialog"));
     fireEvent.change(dialog.getByLabelText("Expense label"), { target: { value: "Masking tape" } });
@@ -106,11 +141,14 @@ describe("ExpenseCatalogPanel", () => {
       "GET /api/v1/expense-items/8/versions": json({ items: [item.revision], next_cursor: null }),
     });
     const user = userEvent.setup();
+    await openTemplates(user);
     await user.click(await screen.findByRole("button", { name: "Workshop rent" }));
     await user.click(await screen.findByRole("menuitem", { name: "Template history" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Template history" }));
-    expect(await dialog.findByText(/Version 2/)).toBeVisible();
-    expect(dialog.getByText("12.123456 KWD")).toBeVisible();
+    expect(
+      await dialog.findByText(/^Price from Feb 28, 2026|^Price from Mar 1, 2026/),
+    ).toBeVisible();
+    expect(dialog.getAllByText(/12\.123 KWD/)[0]).toBeVisible();
   });
 
   it("loads the latest template before starting a revision", async () => {
@@ -126,6 +164,7 @@ describe("ExpenseCatalogPanel", () => {
       "PATCH /api/v1/expense-items/8": json(latest),
     });
     const user = userEvent.setup();
+    await openTemplates(user);
     await user.click(await screen.findByRole("button", { name: "Workshop rent" }));
     await user.click(await screen.findByRole("menuitem", { name: "Revise template" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Revise template" }));
@@ -143,6 +182,7 @@ describe("ExpenseCatalogPanel", () => {
       "PATCH /api/v1/expense-items/8": json({ ...item, archived_at: "2026-03-01T00:00:00Z" }),
     });
     const user = userEvent.setup();
+    await openTemplates(user);
     await user.click(await screen.findByRole("button", { name: "Workshop rent" }));
     await user.click(await screen.findByRole("menuitem", { name: "Archive template" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Archive this template?" }));
@@ -211,7 +251,7 @@ describe("ExpenseCatalogPanel", () => {
     await user.click(form.getByRole("button", { name: "Save" }));
 
     const receipt = within(await screen.findByRole("dialog", { name: "March rent" }));
-    expect(receipt.getByText("Template #8 · version 2")).toBeVisible();
+    expect(receipt.getByText(/From a saved template/)).toBeVisible();
     expect(JSON.parse(view.requestsWithMethod("POST")[0].body)).toEqual({
       reference: "March rent",
       currency: "KWD",
@@ -237,6 +277,7 @@ describe("ExpenseCatalogPanel", () => {
     async function revise(routes: RouteTable) {
       const view = renderCatalog(routes);
       const user = userEvent.setup();
+      await openTemplates(user);
       await user.click(await screen.findByRole("button", { name: "Workshop rent" }));
       await user.click(await screen.findByRole("menuitem", { name: "Revise template" }));
       return { view, user, dialog: within(await screen.findByRole("dialog")) };
@@ -284,11 +325,13 @@ describe("ExpenseCatalogPanel", () => {
     it("refuses a template without an allowed scope", async () => {
       const view = renderCatalog();
       const user = userEvent.setup();
+      await openTemplates(user);
       await user.click(screen.getByRole("button", { name: "New template" }));
       const dialog = within(screen.getByRole("dialog"));
       fireEvent.change(dialog.getByLabelText("Expense label"), { target: { value: "Tape" } });
       fireEvent.change(dialog.getByLabelText("Amount"), { target: { value: "4" } });
-      await user.click(dialog.getByRole("checkbox", { name: catalogText("attempt") }));
+      // A template starts as a period expense; clearing that leaves it nowhere to apply.
+      await user.click(dialog.getByRole("checkbox", { name: catalogText("period") }));
       await user.click(dialog.getByRole("button", { name: "Save" }));
       expect(dialog.getByRole("alert")).toHaveTextContent(catalogText("validate"));
       expect(view.requestsWithMethod("POST")).toHaveLength(0);
@@ -297,6 +340,7 @@ describe("ExpenseCatalogPanel", () => {
     it("refuses a commission outside lot or shipment scopes", async () => {
       const view = renderCatalog();
       const user = userEvent.setup();
+      await openTemplates(user);
       await user.click(screen.getByRole("button", { name: "New template" }));
       const dialog = within(screen.getByRole("dialog"));
       fireEvent.change(dialog.getByLabelText("Expense label"), { target: { value: "Fee" } });
@@ -310,6 +354,7 @@ describe("ExpenseCatalogPanel", () => {
     it("schedules a template from its effective date", async () => {
       const view = renderCatalog({ "POST /api/v1/expense-items": json(item, 201) });
       const user = userEvent.setup();
+      await openTemplates(user);
       await user.click(screen.getByRole("button", { name: "New template" }));
       const dialog = within(screen.getByRole("dialog"));
       fireEvent.change(dialog.getByLabelText("Expense label"), { target: { value: "Tape" } });
@@ -321,7 +366,7 @@ describe("ExpenseCatalogPanel", () => {
       await user.click(dialog.getByRole("button", { name: "Save" }));
       await waitFor(() => expect(view.requestsWithMethod("POST")).toHaveLength(1));
       expect(JSON.parse(view.requestsWithMethod("POST")[0].body)).toMatchObject({
-        scopes: ["attempt", "lot"],
+        scopes: ["period", "lot"],
         effective_from: new Date("2026-05-01T08:00").toISOString(),
       });
     });

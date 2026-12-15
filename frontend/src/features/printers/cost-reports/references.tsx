@@ -13,12 +13,23 @@ import {
 } from "@/lib/api/cost-reports";
 import { listShipmentHistory } from "@/lib/api/shipments";
 import { materialReviewNotice } from "../attempts/material-review";
+import { creditLineName } from "../shipments/presentation";
 import { kwhFromMilliwattHours } from "@/lib/electricity";
+import { exactMoneyTitle, formatMinorMoney, formatMoney } from "@/lib/currency";
 import { timestamp, energyText, valueText } from "./presentation";
 import { useReportRead } from "./access";
 import { Loading, ReportError } from "./status";
 import { Categories, Delivered, Manufacturing, Metrics } from "./summary";
 import { reportText as t } from "./text";
+
+/** A ledger amount at its currency's precision, with the stored decimal as a title. */
+function money(value: string | null | undefined, currency: string | null | undefined) {
+  return (
+    <span title={exactMoneyTitle(value, currency ?? null)}>
+      {formatMoney(value, currency ?? null)}
+    </span>
+  );
+}
 
 const lotWorkspace = "/statistics?tab=costs&view=lots";
 const shipmentWorkspace = "/statistics?tab=costs&view=shipments";
@@ -161,24 +172,20 @@ function AttemptDetail({
         <>
           <Metrics
             entries={[
-              [t("revision"), valueText(value.version)],
               [t("state"), t(value.state)],
-              [t("receiptCost"), valueText(value.total, value.currency ?? undefined)],
-              [
-                t("material"),
-                valueText(value.breakdown.material ?? null, value.currency ?? undefined),
-              ],
+              [t("receiptCost"), money(value.total, value.currency)],
+              [t("material"), money(value.breakdown.material ?? null, value.currency)],
               [
                 t(value.breakdown.combined_machine ? "combined_machine" : "machine"),
-                valueText(value.breakdown.machine ?? null, value.currency ?? undefined),
+                money(value.breakdown.machine ?? null, value.currency),
               ],
               ...(value.breakdown.combined_machine
                 ? []
                 : [
                     [
                       t("electricity"),
-                      valueText(value.breakdown.electricity ?? null, value.currency ?? undefined),
-                    ] satisfies [string, string],
+                      money(value.breakdown.electricity ?? null, value.currency),
+                    ] satisfies [string, ReactNode],
                   ]),
               [
                 t("energySource"),
@@ -199,9 +206,7 @@ function AttemptDetail({
               {value.breakdown.lines?.map((line, index) => (
                 <li className="flex flex-wrap justify-between gap-2 py-1" key={index}>
                   <span className="wrap-anywhere">{line.label}</span>
-                  <span className="tabular-nums">
-                    {valueText(line.total, value.currency ?? undefined)}
-                  </span>
+                  <span className="tabular-nums">{money(line.total, value.currency)}</span>
                 </li>
               ))}
             </ul>
@@ -225,11 +230,10 @@ function AttemptAtCut({ value }: { value: AttemptReport }) {
       <Metrics
         entries={[
           [t("state"), t(value.state)],
-          [t("attemptCost"), valueText(value.known_cost, currency)],
-          [t("completeCost"), valueText(value.complete_cost, currency)],
+          [t("attemptCost"), money(value.known_cost, currency)],
+          [t("completeCost"), money(value.complete_cost, currency)],
           [t("receiptEnergy"), energyText(value.energy_kwh)],
           [t("energySource"), value.energy_source ? t(value.energy_source) : t("noEnergy")],
-          [t("tariffRevision"), valueText(value.tariff_version)],
           [t("counterCoverage"), valueText(value.counter_seconds, "s")],
           [t("powerCoverage"), valueText(value.power_seconds, "s")],
           [t("possibleSeconds"), valueText(value.possible_seconds, "s")],
@@ -271,12 +275,7 @@ function Attempts({ items, zone }: { items: (AttemptReference | AttemptReport)[]
           {attempt.receipt_id === null || attempt.receipt_version === null ? (
             <p className="text-sm text-muted-foreground">{t("noReceiptAtCut")}</p>
           ) : (
-            <RecordDetail
-              title={t("receiptAtCut", {
-                id: attempt.receipt_id,
-                version: attempt.receipt_version,
-              })}
-            >
+            <RecordDetail title={t("receiptAtCut")}>
               <AttemptDetail attempt={attempt} historical />
             </RecordDetail>
           )}
@@ -304,9 +303,18 @@ function LotDetail({ id, version }: { id: number; version: number }) {
           <p className="font-medium wrap-anywhere">{receipt.reference}</p>
           <Metrics
             entries={[
-              [t("technicalCost"), valueText(receipt.total, receipt.currency)],
-              [t("postedMinor"), valueText(receipt.posted_minor_units, receipt.currency)],
-              [t("costPerUnit"), valueText(receipt.cost_per_unit, receipt.currency)],
+              [t("technicalCost"), money(receipt.total, receipt.currency)],
+              [
+                t("postedMinor"),
+                receipt.posted_minor_units === null
+                  ? "—"
+                  : formatMinorMoney(
+                      receipt.posted_minor_units,
+                      receipt.currency,
+                      receipt.currency_exponent,
+                    ),
+              ],
+              [t("costPerUnit"), money(receipt.cost_per_unit, receipt.currency)],
             ]}
           />
           {(
@@ -323,7 +331,7 @@ function LotDetail({ id, version }: { id: number; version: number }) {
                     {lines.map(({ line, amount }, index) => (
                       <li key={index} className="flex flex-wrap justify-between gap-2 py-1">
                         <span className="wrap-anywhere">{line.label}</span>
-                        <span className="tabular-nums">{valueText(amount, receipt.currency)}</span>
+                        <span className="tabular-nums">{money(amount, receipt.currency)}</span>
                       </li>
                     ))}
                   </ul>
@@ -346,7 +354,9 @@ function PositionRanges({
       items={positions}
       id={({ lot_id, start, end }) => `${lot_id}:${start}:${end}`}
       render={({ lot_id, start, end }) => (
-        <p className="p-2 text-sm tabular-nums">{t("positionRange", { id: lot_id, start, end })}</p>
+        <p className="p-2 text-sm tabular-nums">
+          {t("positionRange", { id: lot_id, start, last: end - 1 })}
+        </p>
       )}
     />
   );
@@ -381,8 +391,12 @@ function ShipmentDetail({
           {value.change.adjustment?.kind === "credit" && (
             <Metrics
               entries={value.change.adjustment.credits.map(({ line_id, allocation }) => [
-                t("creditLine", { id: line_id }),
-                valueText(allocation.minor_units, value.currency),
+                value.receipt ? creditLineName(value.receipt.allocation, line_id) : t("creditLine"),
+                formatMinorMoney(
+                  allocation.minor_units,
+                  value.currency,
+                  value.receipt?.allocation.currency_exponent,
+                ),
               ])}
             />
           )}
@@ -403,11 +417,19 @@ function ShipmentDetail({
               entries={[
                 [
                   t("postedMinor"),
-                  valueText(value.receipt.allocation.total_minor_units, value.currency),
+                  formatMinorMoney(
+                    value.receipt.allocation.total_minor_units,
+                    value.currency,
+                    value.receipt.allocation.currency_exponent,
+                  ),
                 ],
                 [
                   t("manufacturingMinor"),
-                  valueText(value.receipt.allocation.manufacturing.minor_units, value.currency),
+                  formatMinorMoney(
+                    value.receipt.allocation.manufacturing.minor_units,
+                    value.currency,
+                    value.receipt.allocation.currency_exponent,
+                  ),
                 ],
               ]}
             />
@@ -417,7 +439,7 @@ function ShipmentDetail({
               {value.receipt.allocation.lines.map(({ line_id, line, amount }) => (
                 <li className="flex flex-wrap justify-between gap-2 py-1" key={line_id}>
                   <span className="wrap-anywhere">{line.label}</span>
-                  <span className="tabular-nums">{valueText(amount, value.currency)}</span>
+                  <span className="tabular-nums">{money(amount, value.currency)}</span>
                 </li>
               ))}
             </ul>
@@ -438,14 +460,14 @@ function PeriodDetail({ id, zone }: { id: number; zone: string }) {
             entries={[
               [t("start"), <DateStamp key="start" value={value.starts_at} zone={zone} />],
               [t("endsAt"), <DateStamp key="end" value={value.ends_at} zone={zone} />],
-              [t("technicalCost"), valueText(value.total, value.currency)],
+              [t("technicalCost"), money(value.total, value.currency)],
             ]}
           />
           <ul className="divide-y divide-border text-sm">
             {value.lines.map(({ position, expense, amount }) => (
               <li className="flex flex-wrap justify-between gap-2 py-1" key={position}>
                 <span className="wrap-anywhere">{expense.line.label}</span>
-                <span className="tabular-nums">{valueText(amount, value.currency)}</span>
+                <span className="tabular-nums">{money(amount, value.currency)}</span>
               </li>
             ))}
           </ul>
@@ -470,11 +492,7 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
           id={(item) => item.lot_id}
           render={(item) => (
             <RecordDetail
-              title={
-                t("lotRef", { id: item.lot_id, version: item.receipt_version }) +
-                " · " +
-                timestamp(item.closed_at, zone)
-              }
+              title={t("lotRef", { id: item.lot_id }) + " · " + timestamp(item.closed_at, zone)}
             >
               <Manufacturing data={item.totals} currency={currency} />
               <RecordDetail title={t("lotReceipt")}>
@@ -495,18 +513,12 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
           render={(item) => (
             <RecordDetail
               title={
-                t("shipmentRef", { id: item.shipment_id, version: item.dispatch_version }) +
+                t("shipmentRef", { id: item.shipment_id }) +
                 " · " +
                 timestamp(item.dispatched_at, zone)
               }
             >
               <Delivered data={item.totals} currency={currency} />
-              <Metrics
-                entries={[
-                  [t("issuedVersion"), valueText(item.issued_version)],
-                  [t("allocationVersion"), valueText(item.allocation_version)],
-                ]}
-              />
               <RecordDetail title={t("dispatchReceipt")}>
                 <ShipmentDetail
                   id={item.shipment_id}
@@ -519,13 +531,11 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
                   items={item.lots}
                   id={(lot) => lot.lot_id}
                   render={(lot) => (
-                    <RecordDetail
-                      title={t("lotRef", { id: lot.lot_id, version: lot.receipt_version })}
-                    >
+                    <RecordDetail title={t("lotRef", { id: lot.lot_id })}>
                       <Metrics
                         entries={[
                           [t("deliveredUnits"), valueText(lot.units)],
-                          [t("postedCost"), valueText(lot.posted_cost, currency)],
+                          [t("postedCost"), money(lot.posted_cost, currency)],
                         ]}
                       />
                       <Categories values={lot.by_category} currency={currency} />
@@ -552,14 +562,14 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
             <RecordDetail
               title={[
                 t(item.kind),
-                t("shipmentRef", { id: item.shipment_id, version: item.revision }),
+                t("shipmentRef", { id: item.shipment_id }),
                 timestamp(item.effective_at, zone),
               ].join(" · ")}
             >
               <Metrics
                 entries={
                   item.kind === "credit"
-                    ? [[t("postedCost"), valueText(item.posted_amount, currency)]]
+                    ? [[t("postedCost"), money(item.posted_amount, currency)]]
                     : [
                         [t("returnedUnits"), valueText(item.returned_units)],
                         [t("restockedUnits"), valueText(item.restocked_units)],
@@ -583,7 +593,7 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
               title={[
                 t("periodRef", { id: item.period_id }),
                 timestamp(item.effective_at, zone),
-                valueText(item.technical_amount, currency),
+                formatMoney(item.technical_amount, currency),
               ].join(" · ")}
             >
               <PeriodDetail id={item.period_id} zone={zone} />

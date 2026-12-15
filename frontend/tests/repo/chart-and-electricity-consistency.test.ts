@@ -79,6 +79,14 @@ describe("every chart uses the shared chart grammar", () => {
     expect(offenders(/\b(activeDot|cursor|tick)=\{\{/, inChart)).toEqual([]);
     expect(offenders(/\bfontSize=\{\d+\}/, inChart)).toEqual([]);
     expect(offenders(/strokeWidth=\{2\}/, inChart)).toEqual([]);
+    // One margin leaves room for the last tick label on every chart.
+    expect(offenders(/\bmargin=\{\{/, inChart)).toEqual([]);
+  });
+
+  it("colours print outcomes only through the shared outcome style", () => {
+    const outcomeColour =
+      /(completed|failed|cancelled)\b[^\n]*\b(bg-chart-\w+|var\(--chart-\d\)|var\(--destructive\))/i;
+    expect(offenders(outcomeColour, (name) => name !== "lib/chart-style.ts")).toEqual([]);
   });
 
   it("draws chart decorations only with the shared chart parts", () => {

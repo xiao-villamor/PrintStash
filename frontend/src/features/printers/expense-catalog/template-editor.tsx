@@ -90,7 +90,7 @@ function TemplateForm({
 }) {
   const [editing, setEditing] = useState(base);
   const [currency, setCurrency] = useState(defaultCurrency);
-  const [scopes, setScopes] = useState<ExpenseScope[]>(base?.revision.scopes ?? ["attempt"]);
+  const [scopes, setScopes] = useState<ExpenseScope[]>(base?.revision.scopes ?? ["period"]);
   const [line, setLine] = useState<ExpenseLine>(
     base?.revision.line ?? { kind: "fixed", label: "", category: "custom", amount: "" },
   );
@@ -160,26 +160,30 @@ function TemplateForm({
         {editing && (
           <p className="text-sm text-muted-foreground">
             {catalogText("historyEntry", {
-              version: editing.revision.version,
               date: expenseDate(editing.revision.effective_from),
             })}
           </p>
         )}
         {editing?.archived_at && <p className="text-sm">{catalogText("archived")}</p>}
         <fieldset disabled={command.locked || !!editing?.archived_at} className="grid gap-3">
-          <label className="grid gap-1 text-sm">
-            {uiText("Currency")}
-            <Input
-              required
-              pattern="[A-Z]{3}"
-              maxLength={3}
-              value={currency}
-              onChange={(event) => setCurrency(event.target.value.toUpperCase())}
-            />
-          </label>
-          <ExpenseFields line={line} onChange={setLine} />
-          <fieldset className="flex flex-wrap gap-3">
-            <legend className="mb-1 text-sm font-medium">{catalogText("allowedScopes")}</legend>
+          <ExpenseFields
+            line={line}
+            onChange={setLine}
+            currencyField={
+              <label className="grid gap-1 text-sm">
+                {uiText("Currency")}
+                <Input
+                  required
+                  pattern="[A-Z]{3}"
+                  maxLength={3}
+                  value={currency}
+                  onChange={(event) => setCurrency(event.target.value.toUpperCase())}
+                />
+              </label>
+            }
+          />
+          <fieldset className="flex flex-wrap gap-3 border-t py-2">
+            <legend className="pe-2 text-sm font-medium">{catalogText("allowedScopes")}</legend>
             {expenseScopes.map((scope) => (
               <label key={scope} className="flex items-center gap-2 text-sm">
                 <Checkbox
@@ -230,7 +234,6 @@ function TemplateForm({
                 />{" "}
                 ·{" "}
                 {catalogText("historyEntry", {
-                  version: latest.data.revision.version,
                   date: expenseDate(latest.data.revision.effective_from),
                 })}
               </p>

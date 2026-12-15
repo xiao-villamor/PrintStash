@@ -7,10 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OverviewDashboard } from "@/components/statistics/overview-dashboard";
 import type { DashboardPanel } from "@/lib/api/dashboards";
 import { overviewWindows } from "@/lib/statistics-overview";
+import { reading } from "@/test-support/readings";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
 
 const NOW = new Date(2026, 11, 6, 12);
-const windows = overviewWindows("7d", NOW);
+const windows = overviewWindows({ kind: "preset", preset: "7d" }, NOW);
 const today = windows?.current.days.at(-1) ?? "";
 const before = windows?.previous.days.at(-1) ?? "";
 const SERIES = "GET /api/v1/analytics/metrics/";
@@ -111,7 +112,11 @@ const ROUTES: RouteTable = {
 
 function renderOverview(routes: RouteTable = ROUTES, period: "7d" | "all" = "7d") {
   return renderApp(
-    <OverviewDashboard period={period} currency="EUR" fallback={<p>Legacy overview</p>} />,
+    <OverviewDashboard
+      range={{ kind: "preset", preset: period }}
+      currency="EUR"
+      fallback={<p>Legacy overview</p>}
+    />,
     { routes },
   );
 }
@@ -134,16 +139,22 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** The change chip on its own line under a figure's reading. */
+function changeOf(summary: HTMLElement, shown: string) {
+  const line = within(summary).getByText(reading(shown)).closest("div")?.nextElementSibling;
+  return line?.firstElementChild ?? null;
+}
+
 describe("OverviewDashboard", () => {
   it("compares the period with the one before it", async () => {
     renderOverview();
 
     const summary = await summaryStrip();
     // 18 completed against 20; 90% success against 80%.
-    expect(within(summary).getByText("18").nextSibling).toHaveTextContent("−10%");
-    expect(within(summary).getByText("90%").nextSibling).toHaveTextContent("+10 pp");
-    expect(within(summary).getByText("€9.00")).toBeVisible();
-    expect(within(summary).getByText("€0.50")).toBeVisible();
+    expect(changeOf(summary, "18")).toHaveTextContent("−10%");
+    expect(changeOf(summary, "90%")).toHaveTextContent("+10 pp");
+    expect(within(summary).getByText(reading("9.00 EUR"))).toBeVisible();
+    expect(within(summary).getByText(reading("0.50 EUR"))).toBeVisible();
   });
 
   it("compares averages weighted by prints with known cost in each period", async () => {
@@ -158,7 +169,7 @@ describe("OverviewDashboard", () => {
     });
 
     const summary = await summaryStrip();
-    expect(within(summary).getByText("€2.00").nextSibling).toHaveTextContent("+100%");
+    expect(changeOf(summary, "2.00 EUR")).toHaveTextContent("+100%");
   });
 
   it("leaves the average unknown when no print has a cost", async () => {
@@ -175,9 +186,12 @@ describe("OverviewDashboard", () => {
     renderOverview();
 
     const printers = await screen.findByRole("region", { name: "Printers against the fleet" });
-    const [, voron, ender] = await within(printers).findAllByRole("row");
-    expect(voron).toHaveTextContent("€7.50");
-    expect(ender).toHaveTextContent("€1.50");
+    expect(await within(printers).findByRole("row", { name: /^Voron 2\.4/ })).toHaveTextContent(
+      "7.50 EUR",
+    );
+    expect(within(printers).getByRole("row", { name: /^Ender 3 V3/ })).toHaveTextContent(
+      "1.50 EUR",
+    );
   });
 
   it("distinguishes a recorded zero from a missing cost in the printer panel", async () => {
@@ -213,8 +227,8 @@ describe("OverviewDashboard", () => {
     const summary = await summaryStrip();
     expect(within(summary).getByText("+10 pp")).toHaveClass("text-success");
     // The same fall is bad news for prints and good news for cost.
-    expect(within(summary).getByText("18").nextSibling).toHaveClass("text-destructive");
-    expect(within(summary).getByText("€9.00").nextSibling).toHaveClass("text-success");
+    expect(changeOf(summary, "18")).toHaveClass("text-destructive");
+    expect(changeOf(summary, "9.00 EUR")).toHaveClass("text-success");
     expect(within(summary).getByText("+25%")).toHaveClass("text-muted-foreground");
   });
 
@@ -222,15 +236,15 @@ describe("OverviewDashboard", () => {
     renderOverview();
 
     const printers = await screen.findByRole("region", { name: "Printers against the fleet" });
-    const [, voron, ender] = await within(printers).findAllByRole("row");
+    const voron = await within(printers).findByRole("row", { name: /^Voron 2\.4/ });
+    const ender = within(printers).getByRole("row", { name: /^Ender 3 V3/ });
     expect(within(voron).getByRole("link", { name: "Voron 2.4" })).toHaveAttribute(
       "href",
       "/printers/1",
     );
     expect(ender).toHaveTextContent("60%");
-    expect(
-      within(printers).getByText("The mark on each bar is the fleet success rate, 90%."),
-    ).toBeVisible();
+    expect(within(printers).getByText("Against the fleet (90%)")).toBeVisible();
+    expect(within(printers).getByText(/^Success rate counts finished prints:/)).toBeVisible();
   });
 
   it("sorts the printers by the column chosen", async () => {
@@ -259,7 +273,7 @@ describe("OverviewDashboard", () => {
     const onFallbackChange = vi.fn<(showing: boolean) => void>();
     renderApp(
       <OverviewDashboard
-        period="7d"
+        range={{ kind: "preset", preset: "7d" }}
         currency="EUR"
         fallback={<p>Legacy overview</p>}
         onFallbackChange={onFallbackChange}
@@ -271,10 +285,13 @@ describe("OverviewDashboard", () => {
     await waitFor(() => expect(onFallbackChange).toHaveBeenLastCalledWith(true));
   });
 
-  it("keeps the legacy overview for all history", () => {
+  it("reads all history from the catalog, with nothing to compare against", async () => {
     renderOverview(ROUTES, "all");
 
-    expect(screen.getByText("Legacy overview")).toBeVisible();
+    const summary = await summaryStrip();
+    expect(await within(summary).findByText("Completed prints")).toBeVisible();
+    expect(within(summary).queryByText(/vs the period before/)).toBeNull();
+    expect(screen.queryByText("Legacy overview")).toBeNull();
   });
 
   it("offers a retry when a panel cannot be read", async () => {
@@ -287,7 +304,7 @@ describe("OverviewDashboard", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-    expect(await within(await summaryStrip()).findByText("€9.00")).toBeVisible();
+    expect(await within(await summaryStrip()).findByText(reading("9.00 EUR"))).toBeVisible();
   });
 
   it("adds a panel to the user's own overview", async () => {

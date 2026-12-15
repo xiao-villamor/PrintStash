@@ -4,7 +4,7 @@ import {
   type ShipmentRange,
 } from "@/lib/api/shipments";
 import { parseApiError } from "@/lib/errors";
-import { currentLocale, type MessageKey, uiText, type MessageValues } from "@/lib/locale";
+import { type MessageKey, uiText, type MessageValues } from "@/lib/locale";
 
 export type ShipmentMessage = {
   [K in MessageKey]: K extends `shipments.${infer Name}` ? Name : never;
@@ -55,30 +55,6 @@ export function ordinalLabel({ start, end }: ShipmentRange) {
 export function lotName(allocation: ShipmentAllocation, id: number) {
   const index = allocation.lots.findIndex((lot) => lot.lot_id === id);
   return allocation.lots[index]?.reference ?? shipmentText("lotFallback", { number: index + 1 });
-}
-
-/** Represent posted integer strings in currency units without a float conversion. */
-export function postedMoney(value: string, allocation: ShipmentAllocation) {
-  const { currency, currency_exponent: exponent } = allocation;
-  const negative = value.startsWith("-");
-  const digits = value.replace(/^-/, "").padStart(exponent + 1, "0");
-  const point = digits.length - exponent;
-  const whole = BigInt(digits.slice(0, point));
-  const formatter = new Intl.NumberFormat(currentLocale(), {
-    style: "currency",
-    currency,
-    currencyDisplay: "code",
-    minimumFractionDigits: exponent,
-    maximumFractionDigits: exponent,
-  });
-  const decimal = new Intl.NumberFormat(currentLocale(), { useGrouping: false });
-  const fraction = Array.from(digits.slice(point), (digit) => decimal.format(Number(digit))).join(
-    "",
-  );
-  return formatter
-    .formatToParts(negative ? (whole === 0n ? -0 : -whole) : whole)
-    .map((part) => (part.type === "fraction" ? fraction : part.value))
-    .join("");
 }
 
 export function creditLineName(allocation: ShipmentAllocation, lineId: number) {

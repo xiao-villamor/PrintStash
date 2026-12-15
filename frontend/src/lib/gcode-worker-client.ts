@@ -1,5 +1,6 @@
 /** Canceling a preview terminates its parser, including an in-progress long arc. */
-import type { ToolpathData } from "./gcode";
+import type { HeightRamp, ToolpathData } from "./gcode";
+import { readHeightRamp } from "./theme-tokens";
 import type { ToolpathWorkerReply } from "./gcode-worker-protocol";
 
 export type { ToolpathWorkerReply } from "./gcode-worker-protocol";
@@ -11,7 +12,7 @@ export class ToolpathParseError extends Error {
 export interface ToolpathWorker {
   onmessage: ((event: MessageEvent<ToolpathWorkerReply>) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
-  postMessage(message: { text: string }): void;
+  postMessage(message: { text: string; heightRamp: HeightRamp }): void;
   terminate(): void;
 }
 export function createToolpathWorker(): ToolpathWorker {
@@ -48,7 +49,7 @@ export function parseGcodeInWorker(
     };
     signal.addEventListener("abort", abort, { once: true });
     try {
-      worker.postMessage({ text });
+      worker.postMessage({ text, heightRamp: readHeightRamp() });
     } catch (error) {
       clean();
       reject(error);

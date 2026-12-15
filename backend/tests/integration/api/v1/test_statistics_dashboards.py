@@ -15,7 +15,11 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app.db.models import StatisticsDashboard
-from app.modules.analytics.dashboards import DashboardCreate, create_dashboard
+from app.modules.analytics.dashboards import (
+    MAX_DASHBOARD_PANELS,
+    DashboardCreate,
+    create_dashboard,
+)
 from tests.factories.protocols import MakeUser
 from tests.integration.conftest import UserHeaders
 
@@ -226,7 +230,9 @@ class TestCreateDashboard:
     def test_rejects_more_panels_than_a_dashboard_holds(
         self, client: TestClient, user_headers: UserHeaders
     ) -> None:
-        panels = [{**CAUSES, "id": f"p{index}"} for index in range(25)]
+        panels = [
+            {**CAUSES, "id": f"p{index}"} for index in range(MAX_DASHBOARD_PANELS + 1)
+        ]
 
         response = _create(client, user_headers(), panels=panels)
 
@@ -506,7 +512,10 @@ class TestCostReportPanel:
 
         assert response.status_code == 422, response.text
 
-    @pytest.mark.parametrize(("size", "status"), [(24, 201), (25, 422)])
+    @pytest.mark.parametrize(
+        ("size", "status"),
+        [(MAX_DASHBOARD_PANELS, 201), (MAX_DASHBOARD_PANELS + 1, 422)],
+    )
     def test_obeys_the_dashboard_panel_limit(
         self, client: TestClient, user_headers: UserHeaders, size: int, status: int
     ) -> None:

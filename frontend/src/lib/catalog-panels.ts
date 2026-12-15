@@ -4,7 +4,7 @@
  * monthly bars. The filters each metric accepts mirror the server's catalog,
  * so a panel only offers a scope the server can apply.
  */
-import type { MetricLabels, MetricReportRow } from "@/lib/api/analytics";
+import type { BusinessMetric, MetricLabels, MetricReportRow } from "@/lib/api/analytics";
 import type { CatalogMetric } from "@/lib/api/dashboards";
 import { formatCurrency } from "@/lib/currency";
 import { failureCategoryLabel } from "@/lib/failure-categories";
@@ -277,8 +277,28 @@ function named(table: Record<string, string>, id: KeyValue, missing: MessageKey)
   return (id !== null && id !== undefined && table[String(id)]) || uiText(missing);
 }
 
+/**
+ * A group's name, and whether it has one: no group at all (a print outside
+ * any collection) reads `none`, a group that no longer exists reads `missing`.
+ */
+export function groupName(
+  table: Record<string, string>,
+  id: KeyValue,
+  none: MessageKey,
+  missing: MessageKey,
+) {
+  if (id === null || id === undefined) return { label: uiText(none), unknown: true };
+  const label = table[String(id)];
+  return label ? { label, unknown: false } : { label: uiText(missing), unknown: true };
+}
+
 function printer(row: MetricReportRow, ctx: ReadContext) {
-  return named(ctx.labels.printers, row.keys.printer_id, "dashboards.unknownPrinter");
+  return groupName(
+    ctx.labels.printers,
+    row.keys.printer_id,
+    "dashboards.noPrinter",
+    "dashboards.unknownPrinter",
+  ).label;
 }
 
 function sensorLabel(sensor: string) {
@@ -294,20 +314,23 @@ function sensorLabel(sensor: string) {
   }
 }
 
-function thermalLabel(row: MetricReportRow, ctx: ReadContext) {
-  const sensor = String(row.keys.sensor ?? "");
-  return [
-    printer(row, ctx),
-    row.keys.material_type ?? uiText("dashboards.unknownMaterial"),
-    sensorLabel(sensor),
-  ].join(" · ");
+/** The printer and heater, with the material as the detail when it was recorded. */
+function thermalName(row: MetricReportRow, ctx: ReadContext) {
+  return {
+    label: `${printer(row, ctx)} · ${sensorLabel(String(row.keys.sensor ?? ""))}`,
+    detail: row.keys.material_type ? String(row.keys.material_type) : null,
+  };
 }
 
-function materialLabel(row: MetricReportRow) {
-  const type = row.keys.material_type
-    ? String(row.keys.material_type)
-    : uiText("dashboards.unknownMaterial");
-  return row.keys.material_brand ? `${type} · ${String(row.keys.material_brand)}` : type;
+/** A material's type with its brand as the quieter detail; unrecorded reads as such. */
+export function materialName(row: { keys: Record<string, KeyValue> }) {
+  const type = row.keys.material_type;
+  const brand = row.keys.material_brand;
+  return {
+    label: type ? String(type) : uiText("dashboards.unknownMaterial"),
+    detail: brand ? String(brand) : null,
+    unknown: !type,
+  };
 }
 
 /* --------------------------------------------------------------- figures -- */
@@ -346,13 +369,14 @@ export function catalogFigure(
         const recorded = measurement(row, "recorded_cost");
         const guessed = measurement(row, "estimated_cost");
         if (recorded === null && guessed === null) return [];
-        const currency = row.keys.waste_currency ? String(row.keys.waste_currency) : null;
+        // A cost recorded without its own currency is in the workspace currency.
+        const currency = row.keys.waste_currency ? String(row.keys.waste_currency) : ctx.currency;
         return [money((recorded ?? 0) + (guessed ?? 0), currency)];
       });
       return {
         value: grams,
         shown: grams === null ? "—" : `${count(grams)} g`,
-        detail: costs.length ? costs.join(" · ") : null,
+        detail: costs.length ? uiText("dashboards.wasteCost", { cost: costs.join(" · ") }) : null,
       };
     }
     default:
@@ -360,11 +384,93 @@ export function catalogFigure(
   }
 }
 
+/** The calendar series a figure's daily shape reads from, or null where the catalog keeps none. */
+export function catalogDailyMetric(metric: CatalogMetric): BusinessMetric | null {
+  switch (metric) {
+    // Completed prints with a recorded cost: its total over its count is the
+    // same ratio as cost per completed print.
+    case "cost_per_completed_print":
+      return "print_cost";
+    case "filament_accuracy":
+    case "failed_waste":
+      return metric;
+    default:
+      return null;
+  }
+}
+
+/** How a figure writes one of its values, on its axis and in its tooltip. */
+export function catalogFormat(metric: CatalogMetric, ctx: ReadContext): (value: number) => string {
+  switch (metric) {
+    case "cost_per_completed_print":
+      return (value) => money(value, ctx.currency);
+    case "failed_waste":
+      return (value) => `${count(value)} g`;
+    default:
+      return percent;
+  }
+}
+
+/**
+ * The figure for each day of `days`, from the rows of its calendar series
+ * (`catalogDailyMetric`). A day without failures wasted nothing; a day
+ * without prints has no cost or accuracy to read, so it stays empty.
+ */
+export function catalogDaily(
+  metric: CatalogMetric,
+  rows: readonly MetricReportRow[],
+  days: readonly string[],
+  ctx: ReadContext,
+): { day: string; current: number | null }[] {
+  const byDay = new Map<string, MetricReportRow[]>();
+  for (const row of rows) {
+    const day = String(row.keys.bucket);
+    byDay.set(day, [...(byDay.get(day) ?? []), row]);
+  }
+  return days.map((day) => {
+    const found = byDay.get(day) ?? [];
+    if (metric === "cost_per_completed_print") {
+      let total = 0;
+      let priced = 0;
+      for (const row of found) {
+        const cost = row.values.total_cost;
+        if (cost && "value" in cost && cost.value !== null) {
+          total += cost.value;
+          priced += cost.n;
+        }
+      }
+      return { day, current: priced > 0 ? total / priced : null };
+    }
+    const value = catalogFigure(metric, found, ctx).value;
+    return { day, current: metric === "failed_waste" ? (value ?? 0) : value };
+  });
+}
+
+/** The two counts behind the reprint rate: Models printed again, of those printed. */
+export function reprintCounts(rows: readonly MetricReportRow[]) {
+  let again = 0;
+  let printed = 0;
+  for (const row of rows) {
+    const value = row.values.reprint_rate;
+    if (value && "numerator" in value) {
+      again += value.numerator;
+      printed += value.denominator;
+    }
+  }
+  return printed > 0 ? { again, printed } : null;
+}
+
 /* ----------------------------------------------------------------- lists -- */
 
 export interface CatalogListRow {
   key: string;
   label: string;
+  /** A quieter second part of the name, such as a brand. */
+  detail?: string | null;
+  /** The group has no name to show; it reads quieter and sorts last. */
+  unknown?: boolean;
+  /** A second reading under the bar, such as the slow wait beside the typical one. */
+  note?: string | null;
   /** What the bar measures; larger draws longer. */
   value: number;
   shown: string;
@@ -390,17 +496,16 @@ export function catalogList(
         const value = pooled([row], "cost_per_kg");
         if (value === null) return null;
         const shown = uiText("dashboards.perKg", { amount: money(value, ctx.currency) });
-        return { key, label: materialLabel(row), value, shown, href: null };
+        return { key, ...materialName(row), value, shown, href: null };
       }
       case "queue_wait": {
         const p50 = measurement(row, "p50_seconds");
         const p95 = measurement(row, "p95_seconds");
         if (p50 === null) return null;
-        const shown = uiText("dashboards.waitShown", {
-          typical: formatDuration(p50),
-          slow: formatDuration(p95 ?? p50),
-        });
-        return { key, label: printer(row, ctx), value: p50, shown, href: toPrinter };
+        // The typical wait ranks the row; the slow one reads under its bar.
+        const shown = formatDuration(p50);
+        const note = uiText("dashboards.waitSlow", { slow: formatDuration(p95 ?? p50) });
+        return { key, label: printer(row, ctx), value: p50, shown, note, href: toPrinter };
       }
       case "dispatch_retries": {
         const value = measurement(row, "retries");
@@ -411,11 +516,13 @@ export function catalogList(
         const prints = measurement(row, "mean_prints");
         const hours = measurement(row, "mean_hours");
         if (prints === null) return null;
-        const shown = uiText("dashboards.betweenShown", {
+        const shown = uiText("dashboards.betweenPrints", {
           prints: formatNumber(prints, { maximumFractionDigits: 1 }),
+        });
+        const note = uiText("dashboards.betweenHours", {
           hours: formatNumber(hours ?? 0, { maximumFractionDigits: 1 }),
         });
-        return { key, label: printer(row, ctx), value: prints, shown, href: toPrinter };
+        return { key, label: printer(row, ctx), value: prints, shown, note, href: toPrinter };
       }
       case "printer_utilization": {
         const value = pooled([row], "utilization");
@@ -426,29 +533,41 @@ export function catalogList(
         const hours = measurement(row, "print_hours");
         const elapsed = measurement(row, "elapsed_hours");
         if (hours === null) return null;
-        const shown = uiText("dashboards.sinceShown", {
-          hours: formatNumber(hours, { maximumFractionDigits: 0 }),
+        const shown = `${formatNumber(hours, { maximumFractionDigits: 0 })} h`;
+        const note = uiText("dashboards.sinceDays", {
           days: formatNumber((elapsed ?? 0) / 24, { maximumFractionDigits: 0 }),
         });
         const label = `${printer(row, ctx)} · ${String(row.keys.category ?? "")}`;
-        return { key, label, value: hours, shown, href: toPrinter };
+        return { key, label, value: hours, shown, note, href: toPrinter };
       }
       case "top_models":
       case "printed_revisions": {
         const value = measurement(row, metric === "top_models" ? "completed" : "revisions");
         if (value === null) return null;
-        const label = named(ctx.labels.models, row.keys.model_id, "dashboards.unknownModel");
-        return { key, label, value, shown: count(value), href: link("/models", row.keys.model_id) };
+        const name = groupName(
+          ctx.labels.models,
+          row.keys.model_id,
+          "dashboards.unknownModel",
+          "dashboards.unknownModel",
+        );
+        return {
+          key,
+          ...name,
+          value,
+          shown: count(value),
+          href: link("/models", row.keys.model_id),
+        };
       }
       case "collection_totals": {
         const value = measurement(row, "completed");
         if (value === null) return null;
-        const label = named(
+        const name = groupName(
           ctx.labels.collections,
           row.keys.collection_id,
+          "dashboards.noCollection",
           "dashboards.unknownCollection",
         );
-        return { key, label, value, shown: count(value), href: null };
+        return { key, ...name, value, shown: count(value), href: null };
       }
       case "spool_consumption": {
         const value = measurement(row, "filament_kg");
@@ -462,7 +581,7 @@ export function catalogList(
         if (value === null) return null;
         return {
           key,
-          label: thermalLabel(row, ctx),
+          ...thermalName(row, ctx),
           value,
           shown: `±${celsius(value)}`,
           href: null,
@@ -473,7 +592,7 @@ export function catalogList(
         if (value === null) return null;
         return {
           key,
-          label: thermalLabel(row, ctx),
+          ...thermalName(row, ctx),
           value: Math.abs(value),
           shown: celsius(value, true),
           href: null,
@@ -484,7 +603,7 @@ export function catalogList(
         if (value === null) return null;
         return {
           key,
-          label: thermalLabel(row, ctx),
+          ...thermalName(row, ctx),
           value,
           shown: formatDuration(value),
           href: null,

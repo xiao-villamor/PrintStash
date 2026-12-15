@@ -20,9 +20,21 @@ export interface CostLotSummary {
   state: "draft" | "closed" | "archived";
   version: number;
   total: string | null;
+  /** Closed lot total per accepted piece; null for drafts and loss lots. */
+  cost_per_unit: string | null;
+  /** Accepted pieces of a closed lot still free to ship; null for drafts. */
+  available_units: number | null;
   build_id: number | null;
   closed_at: string | null;
   created_at: string;
+}
+
+/** Current names of a lot attempt. A null model is a print from outside the library. */
+export interface LotAttemptLabel {
+  attempt_id: number;
+  model_name: string | null;
+  printer_name: string | null;
+  file_name: string;
 }
 
 export interface CostLotCandidate {
@@ -30,8 +42,10 @@ export interface CostLotCandidate {
   historical_job_id: number;
   ordinal: number;
   model_id: number;
+  model_name: string | null;
   remote_filename: string;
   printer_id: number | null;
+  printer_name: string | null;
   state: string;
   finished_at: string | null;
   build_id: number | null;
@@ -151,6 +165,7 @@ export interface CostLotReceipt extends CostLotPreview {
 export interface CostLot extends CostLotSummary, CostLotDraft {
   confirmation: LotConfirmation | null;
   receipt: CostLotReceipt | null;
+  attempt_labels: LotAttemptLabel[];
 }
 
 type Page<T> = { items: T[]; next_cursor: number | null };

@@ -73,6 +73,27 @@ class TestRead:
         assert coverage.possible_seconds == Decimal(10800)
         assert coverage.attempts.model_dump() == {"n": 2, "eligible": 2}
 
+    def test_coverage_counts_only_prints_a_meter_actually_saw(
+        self,
+        db_session: Session,
+        admin: User,
+        make_attempt: MakeAttempt,
+        save_receipt: SaveReceipt,
+    ) -> None:
+        # A meter that recorded zero seconds saw nothing: the print has no reading.
+        seen = make_attempt(START + timedelta(hours=1), length=3600)
+        unseen = make_attempt(START + timedelta(hours=3), length=3600)
+        save_receipt(seen, mwh=1_000_000, observed=1800)
+        save_receipt(unseen, mwh=0, observed=0)
+        result = read(
+            db_session,
+            admin,
+            CostReportQuery(currency="EUR", start=START, end=END, as_of=CUT),
+        ).report
+        coverage = result.totals.attempts.counter_coverage
+        assert coverage.observed_seconds == Decimal(1800)
+        assert coverage.attempts.model_dump() == {"n": 1, "eligible": 2}
+
     def test_statement_count_is_independent_of_attempts(
         self,
         db_session: Session,

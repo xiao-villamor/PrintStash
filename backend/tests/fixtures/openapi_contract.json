@@ -9196,7 +9196,7 @@
                 }
               ]
             },
-            "maxItems": 24,
+            "maxItems": 60,
             "title": "Panels",
             "type": "array"
           }
@@ -9364,7 +9364,7 @@
                     }
                   ]
                 },
-                "maxItems": 24,
+                "maxItems": 60,
                 "type": "array"
               },
               {
@@ -17273,6 +17273,49 @@
         "title": "LotAttemptEvidence",
         "type": "object"
       },
+      "LotAttemptLabel": {
+        "description": "Current display names for a lot attempt, outside the frozen receipt.",
+        "properties": {
+          "attempt_id": {
+            "title": "Attempt Id",
+            "type": "integer"
+          },
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "printer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Name"
+          }
+        },
+        "required": [
+          "attempt_id",
+          "model_name",
+          "printer_name",
+          "file_name"
+        ],
+        "title": "LotAttemptLabel",
+        "type": "object"
+      },
       "LotAvailability": {
         "properties": {
           "accepted": {
@@ -17353,6 +17396,17 @@
             "title": "Model Id",
             "type": "integer"
           },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
           "ordinal": {
             "title": "Ordinal",
             "type": "integer"
@@ -17368,6 +17422,17 @@
             ],
             "title": "Printer Id"
           },
+          "printer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Name"
+          },
           "remote_filename": {
             "title": "Remote Filename",
             "type": "string"
@@ -17381,8 +17446,10 @@
           "historical_job_id",
           "ordinal",
           "model_id",
+          "model_name",
           "remote_filename",
           "printer_id",
+          "printer_name",
           "state",
           "finished_at",
           "build_id"
@@ -18205,6 +18272,26 @@
             "title": "Attempt Ids",
             "type": "array"
           },
+          "attempt_labels": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/LotAttemptLabel"
+            },
+            "title": "Attempt Labels",
+            "type": "array"
+          },
+          "available_units": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Accepted pieces of a closed lot not reserved, shipped or returned unusable.",
+            "title": "Available Units"
+          },
           "build_id": {
             "anyOf": [
               {
@@ -18237,6 +18324,18 @@
                 "type": "null"
               }
             ]
+          },
+          "cost_per_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Closed lot total per accepted piece.",
+            "title": "Cost Per Unit"
           },
           "created_at": {
             "format": "date-time",
@@ -18637,6 +18736,18 @@
             "title": "Accepted Units",
             "type": "integer"
           },
+          "available_units": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Accepted pieces of a closed lot not reserved, shipped or returned unusable.",
+            "title": "Available Units"
+          },
           "build_id": {
             "anyOf": [
               {
@@ -18659,6 +18770,18 @@
               }
             ],
             "title": "Closed At"
+          },
+          "cost_per_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Closed lot total per accepted piece.",
+            "title": "Cost Per Unit"
           },
           "created_at": {
             "format": "date-time",
@@ -61942,7 +62065,7 @@
     },
     "/api/v1/models/stats/prints": {
       "get": {
-        "description": "Aggregates completed print jobs over a preset window (7d/30d/90d/1y/all): total cost and filament, average filament per print, total print time, and the collections and filaments with the most prints.",
+        "description": "Aggregates completed print jobs over a preset window (7d/30d/90d/1y/all), or over explicit `from`/`to` bounds when `from` is given: total cost and filament, average filament per print, total print time, and the collections and filaments with the most prints.",
         "operationId": "print_stats_api_v1_models_stats_prints_get",
         "parameters": [
           {
@@ -61955,6 +62078,44 @@
               "description": "Preset window: 7d, 30d, 90d, 1y, or all",
               "title": "Period",
               "type": "string"
+            }
+          },
+          {
+            "description": "Window start, inclusive; overrides period",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Window start, inclusive; overrides period",
+              "title": "From"
+            }
+          },
+          {
+            "description": "Window end, exclusive; defaults to now",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Window end, exclusive; defaults to now",
+              "title": "To"
             }
           }
         ],
@@ -62019,6 +62180,25 @@
               ],
               "title": "Period",
               "type": "string"
+            }
+          },
+          {
+            "description": "Window start, inclusive; overrides period",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Window start, inclusive; overrides period",
+              "title": "From"
             }
           },
           {
@@ -62133,6 +62313,25 @@
               ],
               "title": "Period",
               "type": "string"
+            }
+          },
+          {
+            "description": "Window start, inclusive; overrides period",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Window start, inclusive; overrides period",
+              "title": "From"
             }
           },
           {

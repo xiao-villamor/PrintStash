@@ -177,7 +177,7 @@ def catalog_metric(
 
 
 def projected_dashboard_prints(
-    session: Session, start_at: datetime | None
+    session: Session, start_at: datetime | None, end_at: datetime
 ) -> list[DashboardPrint] | None:
     """Read the dashboard projection when it can replace the source safely."""
     config = configured_analytics()
@@ -199,7 +199,7 @@ def projected_dashboard_prints(
     from app.modules.analytics.duckdb_projection import dashboard_print_rows
 
     try:
-        rows = dashboard_print_rows(config.path, start_at)
+        rows = dashboard_print_rows(config.path, start_at, end_at)
     except EngineError:
         return None
 

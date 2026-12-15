@@ -28,7 +28,11 @@ from app.modules.analytics.metric_catalog import (
 from app.schemas.cost_reports import MAX_DAYS
 from app.schemas.expenses import CurrencyCode
 
+# The Overview renders every panel at once, so it stays small. A dashboard
+# pages its panels on screen, so only one page reads at a time and it can
+# hold the whole catalog.
 MAX_PANELS = 24
+MAX_DASHBOARD_PANELS = 60
 
 
 class DashboardMeasure(StrEnum):
@@ -235,7 +239,7 @@ class DashboardCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: DashboardName
-    panels: list[DashboardPanel] = Field(default_factory=list, max_length=MAX_PANELS)
+    panels: list[DashboardPanel] = Field(default_factory=list, max_length=MAX_DASHBOARD_PANELS)
 
     @model_validator(mode="after")
     def _panels_distinct(self) -> DashboardCreate:
@@ -247,7 +251,7 @@ class DashboardUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: DashboardName | None = None
-    panels: list[DashboardPanel] | None = Field(default=None, max_length=MAX_PANELS)
+    panels: list[DashboardPanel] | None = Field(default=None, max_length=MAX_DASHBOARD_PANELS)
 
     @model_validator(mode="after")
     def _panels_distinct(self) -> DashboardUpdate:

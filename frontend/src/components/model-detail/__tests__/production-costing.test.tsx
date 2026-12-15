@@ -140,9 +140,9 @@ describe("ProductionCosting", () => {
     );
 
     const summary = within(await screen.findByLabelText("Cost per piece"));
-    expect(summary.getByText("$2.75")).toBeVisible();
+    expect(summary.getByText("2.75 USD")).toBeVisible();
     expect(summary.getByText("Tax (10%)")).toBeVisible();
-    expect(summary.getByText("$2.00 to make · $0.50 profit per piece")).toBeVisible();
+    expect(summary.getByText("2.00 USD to make · 0.50 USD profit per piece")).toBeVisible();
   });
 
   it("lets an editor apply an updated printer failure rate to a saved estimate", async () => {
@@ -212,10 +212,10 @@ describe("ProductionCosting", () => {
     await user.click(apply);
 
     expect(summary.getByText("Expected reprints")).toBeVisible();
-    expect(summary.getByText("$6.25 to make · $1.56 profit per piece")).toBeVisible();
-    expect(summary.getByText("$0.78")).toBeVisible();
+    expect(summary.getByText("6.25 USD to make · 1.56 USD profit per piece")).toBeVisible();
+    expect(summary.getByText("0.78 USD")).toBeVisible();
     expect(summary.getByText("Tax (10%)")).toBeVisible();
-    expect(summary.getByText("$8.59")).toBeVisible();
+    expect(summary.getByText("8.59 USD")).toBeVisible();
     expect(apply).not.toBeInTheDocument();
     expect(view.requestsWithMethod("PUT")).toHaveLength(0);
   });
@@ -226,7 +226,7 @@ describe("ProductionCosting", () => {
       profiles: [{ id: 1, name: "Generic PLA", cost_per_kg: 20 }],
       embedded: 1,
       rate: 20,
-      total: "$3.00",
+      total: "3.00 USD",
     },
     {
       name: "falls back to the embedded rate when presets are ambiguous",
@@ -236,7 +236,7 @@ describe("ProductionCosting", () => {
       ],
       embedded: 1,
       rate: 10,
-      total: "$2.00",
+      total: "2.00 USD",
     },
     {
       name: "requires a price when no rate is available",
@@ -251,7 +251,7 @@ describe("ProductionCosting", () => {
       embedded: 1,
       multipleFilaments: true,
       rate: 10,
-      total: "$2.00",
+      total: "2.00 USD",
     },
   ])("$name", async ({ profiles, embedded, multipleFilaments, rate, total }) => {
     renderApp(
@@ -320,9 +320,9 @@ describe("ProductionCosting", () => {
     await user.clear(price);
     expect(save).toBeDisabled();
     await user.type(price, "40");
-    expect(finalPrice().getByText("$5.00")).toBeVisible();
+    expect(finalPrice().getByText("5.00 USD")).toBeVisible();
     await user.selectOptions(form.getByLabelText("Printer or cost profile"), "");
-    expect(finalPrice().getByText("$4.00")).toBeVisible();
+    expect(finalPrice().getByText("4.00 USD")).toBeVisible();
   });
 
   describe("printer assignment", () => {
@@ -710,8 +710,9 @@ describe("ProductionCosting", () => {
       const save = screen.getByRole("button", { name: "Save estimate" });
       expect(save).toBeDisabled();
       await user.click(screen.getByRole("button", { name: "Preview budget" }));
-      expect(await screen.findByText("8.987648 KWD")).toBeVisible();
-      expect(screen.getAllByText("14.984560 KWD")).toHaveLength(2);
+      // The line shows the currency's precision and keeps the stored decimal in its title.
+      expect(await screen.findByTitle("8.987648 KWD")).toHaveTextContent("8.988 KWD");
+      expect(screen.getAllByTitle("14.98456 KWD")).toHaveLength(2);
       expect(screen.getAllByText("Failure provision")).toHaveLength(1);
       const request = JSON.parse(app.requestsWithMethod("POST")[0].body);
       expect(request.budget).toEqual({

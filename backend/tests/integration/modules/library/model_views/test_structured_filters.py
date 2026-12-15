@@ -647,7 +647,9 @@ class TestPrintStatistics:
     def test_print_statistics_invalid_period_defaults_to_30d(
         self, db_session: Session
     ) -> None:
-        result = models_statistics.print_statistics(db_session, "not-a-real-period")
+        result = models_statistics.print_statistics(
+            db_session, models_statistics.stats_window("not-a-real-period")
+        )
         assert result.period == "30d"
 
 

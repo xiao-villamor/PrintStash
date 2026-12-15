@@ -12,7 +12,7 @@ import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { StatsPeriod } from "@/lib/api";
+import type { StatsRange } from "@/lib/stats-range";
 import {
   getOverview,
   resetOverview,
@@ -31,32 +31,33 @@ const OVERVIEW = ["statistics-overview-layout"] as const;
 /**
  * The Statistics overview as the user's own dashboard: the default panels
  * until they add, move, resize or remove one, and back to them on reset.
- * Without the analytics projection, and for all history, it renders `fallback`.
+ * Without the analytics projection it renders `fallback`.
  */
 export function OverviewDashboard({
-  period,
+  range,
   currency,
   fallback,
   onFallbackChange,
 }: {
-  period: StatsPeriod;
+  range: StatsRange;
   currency: string | null;
   fallback: ReactNode;
   /** Told whether the legacy overview is showing, for controls that only apply to it. */
   onFallbackChange?: (showing: boolean) => void;
 }) {
   const client = useQueryClient();
-  const windows = overviewWindows(period, new Date());
+  const windows = overviewWindows(range, new Date());
   const choices = useScopeChoices(windows);
   const [adding, setAdding] = useState(false);
   const [resetting, setResetting] = useState(false);
   // The default overview's first chart reads this series, so the probe costs nothing extra.
-  const probe = useSeries("print_outcomes", windows?.current, "day", UNSCOPED, windows !== null);
+  const probe = useSeries("print_outcomes", windows?.current, windows ? "day" : "month", UNSCOPED);
   const overview = useQuery({
     queryKey: OVERVIEW,
     queryFn: ({ signal }) => getOverview({ signal }),
   });
-  const showingFallback = windows === null || (probe.data !== undefined && "status" in probe.data);
+  // All history reads the same catalog panels, without a period to compare with.
+  const showingFallback = probe.data !== undefined && "status" in probe.data;
   useEffect(() => onFallbackChange?.(showingFallback), [onFallbackChange, showingFallback]);
 
   const save = useMutation({

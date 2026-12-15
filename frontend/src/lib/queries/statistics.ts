@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
-import { getPrintStatistics, type StatsPeriod } from "@/lib/api/statistics";
+import { getPrintStatistics } from "@/lib/api/statistics";
+import { statsRangeKey, statsWindow, type StatsRange } from "@/lib/stats-range";
 import { queryKeys } from "@/lib/query-client";
 
 export const statisticsKeys = {
@@ -8,11 +9,11 @@ export const statisticsKeys = {
 };
 
 export function printStatisticsOptions(
-  period: StatsPeriod,
+  range: StatsRange,
   read: typeof getPrintStatistics = getPrintStatistics,
 ) {
   return queryOptions({
-    queryKey: statisticsKeys.period(period),
-    queryFn: ({ signal }) => read(period, { signal }),
+    queryKey: statisticsKeys.period(statsRangeKey(range)),
+    queryFn: ({ signal }) => read(statsWindow(range, new Date()), { signal }),
   });
 }

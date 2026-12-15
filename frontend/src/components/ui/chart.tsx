@@ -13,21 +13,57 @@ export function ChartFill({ id, color }: { id: string; color: string }) {
 }
 
 /**
+ * Diagonal stripes in a series colour, for a bucket that is still running:
+ * the column reads as a total so far rather than a finished one. Paint it
+ * with `fill="url(#id)"`; `id` comes from `chartId`.
+ */
+export function ChartHatch({ id, color }: { id: string; color: string }) {
+  return (
+    <defs>
+      <pattern
+        id={id}
+        width="6"
+        height="6"
+        patternUnits="userSpaceOnUse"
+        patternTransform="rotate(45)"
+      >
+        <rect width="6" height="6" fill={color} fillOpacity={0.22} />
+        <rect width="2.5" height="6" fill={color} fillOpacity={0.85} />
+      </pattern>
+    </defs>
+  );
+}
+
+/** The striped swatch a running bucket's key shows, matching `ChartHatch`. */
+function hatchSwatch(color: string) {
+  return {
+    backgroundColor: `color-mix(in srgb, ${color} 22%, transparent)`,
+    backgroundImage: `repeating-linear-gradient(45deg, ${color} 0 1.5px, transparent 1.5px 4px)`,
+  };
+}
+
+/**
  * A series' colour key: a short rule for a line (dashed for a target or a
- * comparison), a small square for a bar.
+ * comparison), a small square for a bar, striped for a running bucket.
  */
 export function SeriesKey({
   color,
   dashed = false,
   bar = false,
+  hatched = false,
 }: {
   color: string;
   dashed?: boolean;
   bar?: boolean;
+  hatched?: boolean;
 }) {
-  if (bar)
+  if (bar || hatched)
     return (
-      <span aria-hidden className="size-2 shrink-0 rounded-sm" style={{ backgroundColor: color }} />
+      <span
+        aria-hidden
+        className="size-2.5 shrink-0 rounded-sm"
+        style={hatched ? hatchSwatch(color) : { backgroundColor: color }}
+      />
     );
   return (
     <svg width="12" height="8" aria-hidden className="shrink-0">
@@ -83,5 +119,34 @@ export function ChartTooltipRow({
         {value}
       </span>
     </div>
+  );
+}
+
+export interface LegendEntry {
+  color: string;
+  label: ReactNode;
+  dashed?: boolean;
+  bar?: boolean;
+  hatched?: boolean;
+  /** A reference series, such as the previous period, reads quieter. */
+  muted?: boolean;
+}
+
+/** The chart's key, above the plot: one colour key and name per series. */
+export function ChartLegend({ entries }: { entries: readonly LegendEntry[] }) {
+  return (
+    <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      {entries.map((entry, index) => (
+        <li key={index} className="flex items-center gap-1.5">
+          <SeriesKey
+            color={entry.color}
+            dashed={entry.dashed}
+            bar={entry.bar}
+            hatched={entry.hatched}
+          />
+          <span className={entry.muted ? undefined : "text-foreground"}>{entry.label}</span>
+        </li>
+      ))}
+    </ul>
   );
 }

@@ -1,3 +1,5 @@
+import { formatMoney } from "@/lib/currency";
+import { formatNumber } from "@/lib/format";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { inputClasses } from "@/components/ui/input";
@@ -97,10 +99,7 @@ export function ExpenseSelectionEditor({
                   <p className="font-medium">{line.label}</p>
                   <p className="text-muted-foreground">
                     {selection.source === "catalog"
-                      ? catalogText("templateSource", {
-                          id: selection.item_id,
-                          version: selection.version,
-                        })
+                      ? catalogText("templateSource")
                       : catalogText("manualSource")}
                   </p>
                 </div>
@@ -157,30 +156,38 @@ export function ExpenseSelectionEditor({
             </div>
           );
         })}
-      <ExpenseLines
-        allowTemplates={false}
-        key={scope}
-        value={value.manual[scope] ?? []}
-        onChange={(lines) => {
-          if (count - (value.manual[scope]?.length ?? 0) + lines.length > 64) {
-            setIssue(catalogText("limit"));
-            return;
-          }
-          setIssue(null);
-          onChange({ ...value, manual: { ...value.manual, [scope]: lines } });
-        }}
-        currency={currency}
-        scope={scope}
-      />
-      {allowCatalog && count < 64 && (
-        <CatalogRevisionPicker
+      <div
+        className={
+          scope === "period" && !value.manual[scope]?.length
+            ? "flex flex-wrap items-end gap-3"
+            : "grid gap-3"
+        }
+      >
+        <ExpenseLines
+          allowTemplates={false}
+          key={scope}
+          value={value.manual[scope] ?? []}
+          onChange={(lines) => {
+            if (count - (value.manual[scope]?.length ?? 0) + lines.length > 64) {
+              setIssue(catalogText("limit"));
+              return;
+            }
+            setIssue(null);
+            onChange({ ...value, manual: { ...value.manual, [scope]: lines } });
+          }}
           currency={currency}
           scope={scope}
-          effectiveAt={effectiveAt}
-          budget={budget}
-          onSelect={add}
         />
-      )}
+        {allowCatalog && count < 64 && (
+          <CatalogRevisionPicker
+            currency={currency}
+            scope={scope}
+            effectiveAt={effectiveAt}
+            budget={budget}
+            onSelect={add}
+          />
+        )}
+      </div>
       {issue && (
         <p role="alert" className="text-sm text-destructive">
           {issue}
@@ -230,27 +237,23 @@ function UsageInput({
 export function LineValue({ line, currency }: { line: ExpenseLine; currency: string }) {
   switch (line.kind) {
     case "fixed":
-      return (
-        <span>
-          {line.amount} {currency}
-        </span>
-      );
+      return <span>{formatMoney(line.amount, currency)}</span>;
     case "unit":
       return (
         <span>
-          {line.unit_price} {currency} / {line.unit}
+          {formatMoney(line.unit_price, currency, { rate: true })} / {line.unit}
         </span>
       );
     case "duration":
       return (
         <span>
-          {line.hourly_rate} {currency} / {uiText("costs.hourUnit")}
+          {formatMoney(line.hourly_rate, currency, { rate: true })} / {uiText("costs.hourUnit")}
         </span>
       );
     case "percentage":
       return (
         <span>
-          {catalogText("percentageRate")} {line.rate}
+          {formatNumber(Number(line.rate), { style: "percent", maximumFractionDigits: 4 })}
         </span>
       );
   }

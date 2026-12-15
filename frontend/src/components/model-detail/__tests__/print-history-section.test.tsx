@@ -193,8 +193,8 @@ describe("PrintHistorySection", () => {
       ],
     });
 
-    expect(await screen.findByText("Estimated partial cost · €0.25")).toBeVisible();
-    expect(screen.getByText("Machine · €0.25")).toBeVisible();
+    expect(await screen.findByText("Estimated partial cost · 0.25 EUR")).toBeVisible();
+    expect(screen.getByText("Machine · 0.25 EUR")).toBeVisible();
   });
 
   describe("listing prints", () => {

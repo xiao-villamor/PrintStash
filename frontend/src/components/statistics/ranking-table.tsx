@@ -1,10 +1,14 @@
 import { useState, type ReactNode } from "react";
 
+import { Reading } from "@/components/statistics/figure";
+import { RankBand } from "@/components/statistics/ranking-list";
+import { namedFirst } from "@/lib/statistics-readings";
 import { SortableHeader } from "@/components/statistics/sortable-header";
 import { StatsPanel } from "@/components/statistics/stats-panel";
 import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import { nextSort, sortRows, type SortState } from "@/lib/table-sort";
+import { cn } from "@/lib/utils";
 
 /** A supporting figure: how it reads, and what it sorts by. */
 export interface RankingCell {
@@ -19,6 +23,8 @@ export interface RankingRow {
   label: string;
   /** A muted second line, such as a brand or a collection path. */
   detail?: string | null;
+  /** The group has no name to show; it reads quieter and ranks after named groups. */
+  unknown?: boolean;
   /** The figure the table is ranked by; the bar shows its share of the leader. */
   measure: number;
   /** Further figures, one per extra column. */
@@ -30,8 +36,9 @@ type SortKey = "measure" | "name" | `column-${number}`;
 const SHOWN = 8;
 
 /**
- * One ranked list as a compact table: rank, name, the ranked figure with a
- * thin bar against the leader, then the supporting figures.
+ * One ranked list as a compact table: rank, the name on a band measured
+ * against the leader, the ranked figure, its share of the whole, then the
+ * supporting figures. Groups without a name rank after the named ones.
  */
 export function RankingTable({
   title,
@@ -59,7 +66,7 @@ export function RankingTable({
     },
     sort.direction,
   );
-  const shown = ranked.slice(0, SHOWN);
+  const shown = namedFirst(ranked).slice(0, SHOWN);
   const leader = Math.max(0, ...counted.map((row) => row.measure));
   const total = counted.reduce((sum, row) => sum + row.measure, 0);
   const sortLabel =
@@ -93,63 +100,77 @@ export function RankingTable({
           {uiText("No data for this period")}
         </p>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto pb-3">
           <table className="w-full text-sm">
             <thead>
-              <tr className="text-left text-xs text-muted-foreground">
-                <th scope="col" className="w-10 py-2.5 pl-4 pr-1 font-medium">
+              <tr className="text-left text-xs text-muted-foreground [&>th]:pt-4 [&>th]:pb-1.5">
+                <th scope="col" className="w-10 pl-4 pr-1 font-medium">
                   <span className="sr-only">{uiText("stats.rank")}</span>
                 </th>
-                {header("name", nameLabel, "start", "px-2")}
-                {header("measure", measureLabel, "start", "w-2/5 px-2")}
+                {header("name", nameLabel, "start", "pl-2.5 pr-2")}
+                {header("measure", measureLabel, "end", "w-0 whitespace-nowrap px-2")}
+                <th scope="col" className="w-0 whitespace-nowrap px-2 text-right font-medium">
+                  {uiText("stats.share")}
+                </th>
                 {columns.map((column, index) =>
                   header(
                     `column-${index}`,
                     column,
                     "end",
-                    index === columns.length - 1 ? "pl-2 pr-4" : "px-2",
+                    index === columns.length - 1
+                      ? "w-0 whitespace-nowrap pl-4 pr-4"
+                      : "w-0 whitespace-nowrap px-4",
                   ),
                 )}
               </tr>
             </thead>
             <tbody>
               {shown.map((row, index) => (
-                <tr key={row.key} className="border-t hover:bg-muted/50">
-                  <td className="py-2.5 pl-4 pr-1 font-mono text-xs text-muted-foreground tabular-nums">
+                <tr key={row.key} className="hover:bg-muted/50">
+                  <td
+                    className={cn(
+                      "py-1 pl-4 pr-1 font-mono text-xs tabular-nums",
+                      index === 0 && !row.unknown
+                        ? "font-semibold text-foreground"
+                        : "text-muted-foreground",
+                    )}
+                  >
                     {index + 1}
                   </td>
-                  <th scope="row" className="max-w-0 px-2 text-left font-normal">
-                    <div className="truncate font-medium">{row.name}</div>
-                    {row.detail && (
-                      <div className="truncate text-xs text-muted-foreground">{row.detail}</div>
-                    )}
-                  </th>
-                  <td className="px-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="h-1.5 flex-1 rounded-full bg-muted">
+                  <th scope="row" className="max-w-0 py-1 pl-0 pr-2 text-left font-normal">
+                    <RankBand fraction={row.measure / leader} muted={row.unknown}>
+                      <div className="px-2.5 py-1.5">
                         <div
-                          className="h-1.5 rounded-full bg-chart-blue"
-                          style={{ width: `${(row.measure / leader) * 100}%` }}
-                        />
+                          className={cn(
+                            "truncate font-medium",
+                            row.unknown && "font-normal text-muted-foreground",
+                          )}
+                          title={row.label}
+                        >
+                          {row.name}
+                        </div>
+                        {row.detail && (
+                          <div className="truncate text-xs text-muted-foreground">{row.detail}</div>
+                        )}
                       </div>
-                      <span className="w-20 text-right font-mono font-semibold tabular-nums">
-                        {formatMeasure(row.measure)}
-                      </span>
-                      <span className="w-10 text-right font-mono text-xs text-muted-foreground tabular-nums">
-                        {formatNumber(row.measure / total, {
-                          style: "percent",
-                          maximumFractionDigits: 0,
-                        })}
-                      </span>
-                    </div>
+                    </RankBand>
+                  </th>
+                  <td className="whitespace-nowrap px-2 text-right">
+                    <Reading shown={formatMeasure(row.measure)} size="sm" />
+                  </td>
+                  <td className="whitespace-nowrap px-2 text-right font-mono text-xs text-muted-foreground tabular-nums">
+                    {formatNumber(row.measure / total, {
+                      style: "percent",
+                      maximumFractionDigits: 0,
+                    })}
                   </td>
                   {row.cells.map((cell, cellIndex) => (
                     <td
                       key={columns[cellIndex] ?? cellIndex}
                       className={
                         cellIndex === row.cells.length - 1
-                          ? "pl-2 pr-4 text-right font-mono tabular-nums"
-                          : "px-2 text-right font-mono tabular-nums"
+                          ? "whitespace-nowrap pl-4 pr-4 text-right font-mono tabular-nums"
+                          : "whitespace-nowrap px-4 text-right font-mono tabular-nums"
                       }
                     >
                       {cell.shown}

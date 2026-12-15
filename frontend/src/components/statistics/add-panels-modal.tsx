@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from "react";
 
 import { DashboardPanelBody } from "@/components/statistics/dashboard-panel-body";
+import { Figure } from "@/components/statistics/figure";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -42,7 +43,8 @@ function TemplateCard({
   return (
     <label
       className={cn(
-        "flex cursor-action flex-col overflow-hidden rounded-lg border bg-card",
+        // Clipping, not scrolling, keeps the card's content height when the list scrolls.
+        "flex cursor-action flex-col overflow-clip rounded-lg border bg-card",
         checked && "border-primary ring-2 ring-ring/20",
       )}
     >
@@ -56,27 +58,29 @@ function TemplateCard({
         />
         <span className="text-sm font-semibold">{title(template)}</span>
       </span>
-      {template.panel.kind !== "cost_report" && (
-        <span className="block px-3 pt-2.5" aria-hidden>
+      {/* A preview is a picture of the panel: nothing inside it can take focus or a click. */}
+      <span className="relative block h-32 shrink-0 overflow-hidden px-3 pt-2.5" aria-hidden inert>
+        {template.panel.kind === "cost_report" ? (
+          <Figure
+            label={costMetricClock(template.panel.metric)}
+            shown={null}
+            note={costDashboardText("costDashboards.range", {
+              days: template.panel.days,
+              currency: template.panel.currency,
+            })}
+          />
+        ) : (
           <DashboardPanelBody
             panel={{ ...template.panel, id: template.key }}
             windows={windows}
             currency={currency}
             preview
           />
-        </span>
-      )}
-      <span id={noteId} className="px-3 pt-2 pb-3 text-sm text-muted-foreground">
-        {template.panel.kind === "cost_report" && (
-          <span className="block">
-            {costDashboardText("costDashboards.range", {
-              days: template.panel.days,
-              currency: template.panel.currency,
-              timezone: template.panel.timezone,
-            })}
-          </span>
         )}
-        {"note" in template ? uiText(template.note) : costMetricClock(template.panel.metric)}
+        <span className="absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-card to-transparent" />
+      </span>
+      <span id={noteId} className="mt-auto px-3 pt-2 pb-3 text-sm text-muted-foreground">
+        {"note" in template ? uiText(template.note) : uiText("dashboards.costPreviewNote")}
       </span>
     </label>
   );
@@ -165,7 +169,7 @@ export function AddPanelsModal({
         </div>
       }
     >
-      <div className="grid min-h-[28rem] md:grid-cols-[13rem_minmax(0,1fr)]">
+      <div className="grid h-[34rem] max-h-[70vh] md:grid-cols-[13rem_minmax(0,1fr)]">
         <div className="flex flex-col gap-0.5 border-b bg-muted/30 p-3 md:border-r md:border-b-0">
           <Input
             type="search"
@@ -196,7 +200,7 @@ export function AddPanelsModal({
             </button>
           ))}
         </div>
-        <div className="grid content-start gap-3 bg-background p-4 sm:grid-cols-2">
+        <div className="grid min-h-0 content-start gap-3 overflow-y-auto bg-background p-4 sm:grid-cols-2">
           {shown.length ? (
             shown.map((template) => (
               <TemplateCard

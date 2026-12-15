@@ -28,23 +28,37 @@ export function CostWorkspace({ currency }: { currency: string | null }) {
   if (!user?.is_superuser) return null;
   const active = views.find((view) => params.get("view") === view) ?? "reports";
   return (
-    <section className="space-y-4" aria-label={t("costs.tab")}>
-      <TabBar
-        variant="framed"
-        active={active}
-        tabs={views.map((key) => ({ key, label: t(`costs.${key}`) }))}
-        onChange={(view) => {
-          const next = new URLSearchParams(params);
-          next.set("view", view);
-          router.replace(`${path}?${next}`, { resetScroll: false });
-        }}
-      />
-      <Suspense fallback={<p role="status">{t("Loading...")}</p>}>
-        {active === "reports" && <Reports currency={currency} />}
-        {active === "lots" && <Lots />}
-        {active === "shipments" && <Shipments />}
-        {active === "expenses" && <Expenses />}
-      </Suspense>
+    // One framed work surface. Its sections are the second navigation level,
+    // so they sit on the frame's top rule as a section switcher, never as a
+    // second row of framed page tabs under the Statistics tabs.
+    <section
+      className="overflow-hidden rounded-lg border border-border bg-card text-card-foreground"
+      aria-label={t("costs.tab")}
+    >
+      <div className="border-b px-4">
+        <TabBar
+          variant="section"
+          label={t("costs.tab")}
+          className="-mb-px"
+          active={active}
+          tabs={views.map((key) => ({ key, label: t(`costs.${key}`) }))}
+          onChange={(view) => {
+            const next = new URLSearchParams(params);
+            next.set("view", view);
+            // A tab opens its list; an open lot belongs to the link that opened it.
+            next.delete("lot");
+            router.replace(`${path}?${next}`, { resetScroll: false });
+          }}
+        />
+      </div>
+      <div className="grid min-w-0 gap-4 p-4">
+        <Suspense fallback={<p role="status">{t("Loading...")}</p>}>
+          {active === "reports" && <Reports currency={currency} />}
+          {active === "lots" && <Lots />}
+          {active === "shipments" && <Shipments />}
+          {active === "expenses" && <Expenses />}
+        </Suspense>
+      </div>
     </section>
   );
 }

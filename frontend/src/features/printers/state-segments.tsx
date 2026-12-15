@@ -3,8 +3,8 @@ import { currentLocale, uiText } from "@/lib/locale";
 import { STATES, stateTimeline, type PrinterState, type StateInterval } from "./state-timeline";
 
 const styles = {
-  printing: "bg-chart-blue",
-  paused: "bg-chart-amber",
+  printing: "bg-chart-1",
+  paused: "bg-chart-2",
   idle: "bg-state-idle",
   offline: "bg-state-offline",
 } as const;

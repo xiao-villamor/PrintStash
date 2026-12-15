@@ -16,7 +16,7 @@ import { type ApiError, parseApiError } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { CreditFields, ReturnFields } from "./adjustments";
 import { DraftFields } from "./draft";
-import { changedFields, useDraft } from "./draft-state";
+import { changedFields, shipmentKey, useDraft } from "./draft-state";
 import { shipmentError, shipmentText as text } from "./presentation";
 import { isDenied, useShipmentAccess } from "./queries";
 import { Review } from "./receipt";
@@ -126,7 +126,7 @@ export function ShipmentFlow({
   }
 
   function write(intent: ShipmentIntent) {
-    void submit({ ...intent, key: crypto.randomUUID() });
+    void submit({ ...intent, key: shipmentKey() });
   }
 
   async function preview(correction: ShipmentCorrection | null) {
@@ -184,10 +184,19 @@ export function ShipmentFlow({
       onClose={onClose}
       dismissible={!locked}
       title={text(task.kind)}
+      description={
+        base ? `${base.reference ?? text("noReference")} · ${base.currency}` : text("draftHint")
+      }
       variant={task.kind === "cancel" ? "confirmation" : "default"}
-      className={task.kind === "cancel" ? undefined : "max-w-3xl"}
+      className={
+        task.kind === "cancel"
+          ? undefined
+          : review?.value.effect.kind === "allocation"
+            ? "max-w-5xl"
+            : "max-w-3xl"
+      }
     >
-      <div className="grid gap-4">
+      <div className="grid min-w-0 gap-4">
         {(failure || changed || retry) && (
           <p role="alert" className="text-sm text-destructive">
             {retry
@@ -220,7 +229,7 @@ export function ShipmentFlow({
         >
           {(task.kind === "create" || task.kind === "edit" || task.kind === "replace") && (
             <form
-              className="grid gap-4"
+              className="grid min-w-0 gap-4"
               noValidate
               onSubmit={(event) => {
                 if (!validate(event, draft.rows.length > 0)) return;
@@ -241,8 +250,8 @@ export function ShipmentFlow({
                 disabled={locked || changed}
               />
               {task.kind === "replace" && reasonField}
-              <Button className="justify-self-start" type="submit">
-                {task.kind === "replace" ? text("reviewChanges") : uiText("Save")}
+              <Button disabled={!draft.rows.length} className="justify-self-end" type="submit">
+                {task.kind === "replace" ? text("reviewChanges") : text("saveDraft")}
               </Button>
             </form>
           )}

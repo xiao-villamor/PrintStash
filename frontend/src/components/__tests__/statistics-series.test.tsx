@@ -1,13 +1,18 @@
 /** Shared statistics ranges keep all measures on the same calendar and filters. */
 
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { StatisticsSeries } from "@/components/statistics-series";
+import type { StatsRange } from "@/lib/stats-range";
 import type { PrintStatisticsRead } from "@/types";
+import { aCollectionNode, aPrinter } from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
+import { reading } from "@/test-support/readings";
+
+const LAST_30: StatsRange = { kind: "preset", preset: "30d" };
 
 const prefix = "/api/v1/analytics/metrics/";
 
@@ -75,10 +80,13 @@ function statistics(): PrintStatisticsRead {
 
 describe("StatisticsSeries", () => {
   it("applies the shared calendar filters to every business metric", async () => {
-    const { requests } = renderApp(<StatisticsSeries stats={undefined} />, {
-      at: "/statistics?tab=series&range=7d&step=week&printer=2&collection=3&material=PLA",
-      routes: { [`GET ${prefix}`]: json({ rows: [] }) },
-    });
+    const { requests } = renderApp(
+      <StatisticsSeries range={{ kind: "preset", preset: "7d" }} stats={undefined} />,
+      {
+        at: "/statistics?tab=series&range=7d&step=week&printer=2&collection=3&material=PLA",
+        routes: { [`GET ${prefix}`]: json({ rows: [] }) },
+      },
+    );
 
     await waitFor(() => {
       const queries = metricQueries(requests);
@@ -93,7 +101,7 @@ describe("StatisticsSeries", () => {
   });
 
   it("sums each measure over the whole range", async () => {
-    renderApp(<StatisticsSeries stats={undefined} currency="EUR" />, {
+    renderApp(<StatisticsSeries range={LAST_30} stats={undefined} currency="EUR" />, {
       at: "/statistics?tab=series",
       routes: {
         [`GET ${prefix}print_outcomes/`]: json({
@@ -138,13 +146,14 @@ describe("StatisticsSeries", () => {
     expect(outcomes.getByText("Failed").closest("li")).toHaveTextContent("1");
     expect(outcomes.getByText("Cancelled").closest("li")).toHaveTextContent("1");
     // Six of the seven decided prints finished.
-    expect((await panel("Success rate")).getByText("86%")).toBeVisible();
+    expect((await panel("Success rate")).getByText(reading("86%"))).toBeVisible();
     expect((await panel("Cost")).getByText("€13.50")).toBeVisible();
-    expect((await panel("Filament")).getByText("0 kg")).toBeVisible();
+    // No bucket recorded any filament, so the total is unknown rather than zero.
+    expect((await panel("Filament")).getByText("—")).toBeVisible();
   });
 
   it("says when the series are unavailable", async () => {
-    renderApp(<StatisticsSeries stats={undefined} />, {
+    renderApp(<StatisticsSeries range={LAST_30} stats={undefined} />, {
       at: "/statistics?tab=series",
       routes: { [`GET ${prefix}`]: json({ status: "unavailable", reason: "rebuilding" }) },
     });
@@ -152,33 +161,87 @@ describe("StatisticsSeries", () => {
     expect(await screen.findByText("Analytics series are unavailable.")).toBeVisible();
   });
 
-  it("offers the filter choices recorded in the period", async () => {
-    const { requests } = renderApp(<StatisticsSeries stats={statistics()} />, {
+  it("offers the filter choices recorded in the range, each searchable by name", async () => {
+    const user = userEvent.setup();
+    const { requests } = renderApp(<StatisticsSeries range={LAST_30} stats={statistics()} />, {
       at: "/statistics?tab=series&collection=1",
       routes: { [`GET ${prefix}`]: json({ rows: [] }) },
     });
-    const options = (name: string) =>
-      within(screen.getByRole("combobox", { name }))
-        .getAllByRole("option")
-        .map((item) => item.textContent);
+    async function options(name: string) {
+      await user.click(screen.getByRole("button", { name }));
+      const dialog = await screen.findByRole("dialog", { name });
+      return within(dialog);
+    }
 
-    expect(options("Printer")).toEqual(["All", "Voron"]);
-    expect(options("Material")).toEqual(["All", "PLA"]);
-    expect(options("Collection")).toEqual(["All", "Parts"]);
-
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Printer" }), "4");
+    expect(screen.getByRole("button", { name: "Collection" })).toHaveTextContent("Parts");
+    const printers = await options("Printer");
+    expect(printers.getAllByRole("option").map((item) => item.textContent)).toEqual([
+      "All printers",
+      "Voron",
+    ]);
+    await user.type(printers.getByRole("combobox", { name: "Search" }), "vor");
+    await user.click(printers.getByRole("option", { name: "Voron" }));
     await waitFor(() => expect(metricQueries(requests).at(-1)?.get("printer_id")).toBe("4"));
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Collection" }), "");
+    expect(screen.getByRole("button", { name: "Printer" })).toHaveTextContent("Voron");
+
+    const materials = await options("Material");
+    expect(materials.getAllByRole("option").map((item) => item.textContent)).toEqual([
+      "All materials",
+      "PLA",
+    ]);
+    await user.keyboard("{Escape}");
+    const collections = await options("Collection");
+    await user.click(collections.getByRole("option", { name: "All collections" }));
 
     await waitFor(() => expect(metricQueries(requests).at(-1)?.has("collection_id")).toBe(false));
     expect(metricQueries(requests).at(-1)?.get("printer_id")).toBe("4");
   });
 
-  it("reads all history by month", async () => {
-    const { requests } = renderApp(<StatisticsSeries stats={undefined} />, {
-      at: "/statistics?tab=series&range=all",
+  it("names a chosen filter that printed nothing in the range", async () => {
+    renderApp(<StatisticsSeries range={LAST_30} stats={statistics()} />, {
+      at: "/statistics?tab=series&printer=9&collection=7&material=PETG",
+      routes: {
+        [`GET ${prefix}`]: json({ rows: [] }),
+        "GET /api/v1/printers": json([aPrinter({ id: 9, name: "Prusa MK4" })]),
+        "GET /api/v1/collections/lookup?id=7": json({
+          collection: aCollectionNode({ id: 7, name: "Spares" }),
+          ancestors: [],
+        }),
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Printer" })).toHaveTextContent("Prusa MK4"),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Collection" })).toHaveTextContent("Spares"),
+    );
+    expect(screen.getByRole("button", { name: "Material" })).toHaveTextContent("PETG");
+  });
+
+  it("changes the step from its segments", async () => {
+    const user = userEvent.setup();
+    const { requests } = renderApp(<StatisticsSeries range={LAST_30} stats={undefined} />, {
+      at: "/statistics?tab=series",
       routes: { [`GET ${prefix}`]: json({ rows: [] }) },
     });
+    const step = screen.getByRole("radiogroup", { name: "Step" });
+    expect(within(step).getByRole("radio", { name: "Day" })).toBeChecked();
+
+    await user.click(within(step).getByRole("radio", { name: "Week" }));
+
+    await waitFor(() => expect(metricQueries(requests).at(-1)?.get("step")).toBe("week"));
+    expect(within(step).getByRole("radio", { name: "Week" })).toBeChecked();
+  });
+
+  it("reads all history by month", async () => {
+    const { requests } = renderApp(
+      <StatisticsSeries range={{ kind: "preset", preset: "all" }} stats={undefined} />,
+      {
+        at: "/statistics?tab=series&range=all",
+        routes: { [`GET ${prefix}`]: json({ rows: [] }) },
+      },
+    );
 
     await waitFor(() => expect(metricQueries(requests)).toHaveLength(4));
     for (const query of metricQueries(requests)) {
@@ -187,19 +250,38 @@ describe("StatisticsSeries", () => {
     }
   });
 
-  it("waits for a custom range that ends after it starts", async () => {
-    const { requests } = renderApp(<StatisticsSeries stats={undefined} />, {
-      at: "/statistics?tab=series&range=custom&from=2026-03-05&to=2026-03-01",
-      routes: { [`GET ${prefix}`]: json({ rows: [] }) },
-    });
-    expect(screen.getByLabelText("Start date")).toHaveValue("2026-03-05");
-    expect(metricQueries(requests)).toEqual([]);
-
-    fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2026-03-07" } });
+  it("reads a custom range over its whole local days", async () => {
+    const { requests } = renderApp(
+      <StatisticsSeries
+        range={{ kind: "custom", start: "2026-03-05", through: "2026-03-07" }}
+        stats={undefined}
+      />,
+      {
+        at: "/statistics?tab=series&range=custom&from=2026-03-05&to=2026-03-07",
+        routes: { [`GET ${prefix}`]: json({ rows: [] }) },
+      },
+    );
 
     await waitFor(() => expect(metricQueries(requests)).toHaveLength(4));
     const [query] = metricQueries(requests);
+    expect(query.get("step")).toBe("day");
     expect(query.get("from")).toBe(new Date("2026-03-05T00:00:00").toISOString());
     expect(query.get("to")).toBe(new Date("2026-03-08T00:00:00").toISOString());
+  });
+
+  it("reads a long custom range by month unless a step is chosen", async () => {
+    const { requests } = renderApp(
+      <StatisticsSeries
+        range={{ kind: "custom", start: "2026-01-01", through: "2026-06-30" }}
+        stats={undefined}
+      />,
+      {
+        at: "/statistics?tab=series&range=custom&from=2026-01-01&to=2026-06-30",
+        routes: { [`GET ${prefix}`]: json({ rows: [] }) },
+      },
+    );
+
+    await waitFor(() => expect(metricQueries(requests)).toHaveLength(4));
+    for (const query of metricQueries(requests)) expect(query.get("step")).toBe("month");
   });
 });

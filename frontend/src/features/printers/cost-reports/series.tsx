@@ -1,3 +1,4 @@
+import { formatMoney } from "@/lib/currency";
 import { useId, useState } from "react";
 import {
   Area,
@@ -17,13 +18,14 @@ import {
   activeDot,
   CHART_GRID,
   CHART_LINE_CURSOR,
+  CHART_MARGIN,
   CHART_STROKE_WIDTH,
   CHART_TICK,
   chartId,
 } from "@/lib/chart-style";
 import { ENERGY_UNIT } from "@/lib/electricity";
 import { formatNumber } from "@/lib/format";
-import { coverageText, displayMoney, energyText, valueText } from "./presentation";
+import { coverageText, energyText, valueText } from "./presentation";
 import { reportText as t, type ReportMessage } from "./text";
 
 const SERIES = "var(--chart-1)";
@@ -132,7 +134,7 @@ export function Series({ days, currency }: { days: ReportDay[]; currency: string
   }));
   const shown = (exact: string | null) =>
     selected.unit === "currency"
-      ? displayMoney(exact, currency)
+      ? formatMoney(exact, currency)
       : selected.unit === "energy"
         ? energyText(exact)
         : valueText(exact);
@@ -180,7 +182,7 @@ export function Series({ days, currency }: { days: ReportDay[]; currency: string
               height={200}
               initialDimension={{ width: 640, height: 200 }}
             >
-              <AreaChart data={chart} accessibilityLayer={false}>
+              <AreaChart data={chart} margin={CHART_MARGIN} accessibilityLayer={false}>
                 <ChartFill id={fillId} color={SERIES} />
                 <CartesianGrid {...CHART_GRID} />
                 <XAxis

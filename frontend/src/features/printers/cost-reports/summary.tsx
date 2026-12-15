@@ -1,25 +1,28 @@
+import { formatMoney } from "@/lib/currency";
 import { useState, type ReactNode } from "react";
+import { Figure } from "@/components/statistics/figure";
+import { MeasureBar } from "@/components/statistics/measure-bar";
 import { StatsPanel } from "@/components/statistics/stats-panel";
+import { OUTCOME_STYLE } from "@/lib/chart-style";
 import { inputClasses } from "@/components/ui/input";
 import type {
   DeliveredTotals,
   EnergyTotal,
-  LedgerTotal,
   ManufacturingTotals,
   ReportTotals,
   TimeCoverage,
 } from "@/lib/api/cost-reports";
 import { formatNumber } from "@/lib/format";
 import { Link } from "@/lib/link";
-import { coverageText, displayMoney, energyText, valueText } from "./presentation";
+import { coverageText, energyText, valueText } from "./presentation";
 import { label, reportText as t, type ReportMessage } from "./text";
 
 const linkClass = "text-sm font-medium underline underline-offset-4 focus-visible:outline-ring";
 const outcomes = ["completed", "failed", "cancelled"] as const;
 const colors = {
-  completed: "bg-chart-blue",
-  failed: "bg-chart-rose",
-  cancelled: "bg-chart-violet",
+  completed: OUTCOME_STYLE.completed.swatch,
+  failed: OUTCOME_STYLE.failed.swatch,
+  cancelled: OUTCOME_STYLE.cancelled.swatch,
 };
 
 export function Metrics({ entries }: { entries: [string, ReactNode][] }) {
@@ -49,7 +52,7 @@ export function Categories({
       <Metrics
         entries={Object.entries(values).map(([key, amount]) => [
           label(key),
-          displayMoney(amount, currency),
+          formatMoney(amount, currency),
         ])}
       />
     </div>
@@ -96,14 +99,7 @@ function Meter({ name, value }: { name: ReportMessage; value: TimeCoverage }) {
             " · " + formatNumber(ratio, { style: "percent", maximumFractionDigits: 1 })}
         </span>
       </div>
-      {ratio !== null && (
-        <div aria-hidden className="h-2 overflow-hidden rounded-full bg-muted">
-          <div
-            className="h-full rounded-full bg-chart-cyan"
-            style={{ width: Math.min(100, ratio * 100) + "%" }}
-          />
-        </div>
-      )}
+      {ratio !== null && <MeasureBar fraction={ratio} />}
       <span className="text-muted-foreground">
         {t("attemptCoverage")} · {coverageText(value.attempts)}
       </span>
@@ -111,17 +107,24 @@ function Meter({ name, value }: { name: ReportMessage; value: TimeCoverage }) {
   );
 }
 
-function Headline({ title, value, note }: { title: string; value: string; note: ReactNode }) {
+/** One headline figure of the report, drawn like every other Statistics figure. */
+function Headline({
+  title,
+  value,
+  note,
+}: {
+  title: string;
+  value: string | null;
+  note: ReactNode;
+}) {
   return (
-    <div className="grid min-w-0 content-start gap-1 p-5 wrap-anywhere">
-      <dt className="text-sm text-muted-foreground">{title}</dt>
-      <dd className="text-2xl font-semibold tabular-nums">{value}</dd>
-      <dd className="text-sm text-muted-foreground">{note}</dd>
+    <div className="min-w-0 p-4 wrap-anywhere">
+      <Figure label={title} shown={value === "—" ? null : value} note={note} />
     </div>
   );
 }
 
-function PrintSummary({ totals, currency }: { totals: ReportTotals; currency: string }) {
+export function PrintSummary({ totals, currency }: { totals: ReportTotals; currency: string }) {
   const { attempts, by_outcome, manufacturing } = totals;
   const [selected, setSelected] = useState<"allPrints" | (typeof outcomes)[number]>("allPrints");
   const scope = selected === "allPrints" ? attempts : by_outcome[selected];
@@ -135,19 +138,15 @@ function PrintSummary({ totals, currency }: { totals: ReportTotals; currency: st
   const hasEnergy = energy.known_kwh !== null;
   return (
     <>
-      <dl className="grid divide-border rounded-lg border bg-card sm:grid-cols-2 xl:grid-flow-col xl:auto-cols-fr xl:grid-cols-none xl:divide-x">
+      <div className="grid divide-border rounded-lg border bg-card sm:grid-cols-2 xl:grid-flow-col xl:auto-cols-fr xl:grid-cols-none xl:divide-x">
         <Headline
           title={t("attemptCost")}
-          value={
-            attempts.known_cost === null
-              ? t("notPriced")
-              : displayMoney(attempts.known_cost, currency)
-          }
+          value={attempts.known_cost === null ? null : formatMoney(attempts.known_cost, currency)}
           note={coverageText(cost, "priced")}
         />
         <Headline
           title={t("perPrint")}
-          value={complete ? displayMoney(Number(attempts.known_cost) / count, currency) : "—"}
+          value={complete ? formatMoney(Number(attempts.known_cost) / count, currency) : "—"}
           note={complete ? t("allPrints") : t("fullOnly")}
         />
         <Headline
@@ -159,14 +158,14 @@ function PrintSummary({ totals, currency }: { totals: ReportTotals; currency: st
         {material !== undefined && (
           <Headline
             title={t("materialCost")}
-            value={displayMoney(material, currency)}
+            value={formatMoney(material, currency)}
             note={t("closedClock")}
           />
         )}
-      </dl>
+      </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <StatsPanel title={t("outcomes")} status={t("finishedClock")}>
-          <div className="grid gap-4 p-5">
+          <div className="grid gap-4 p-4">
             <div className="flex h-4 overflow-hidden rounded-full bg-muted" aria-hidden>
               {outcomes.map((key) => (
                 <div
@@ -215,7 +214,7 @@ function PrintSummary({ totals, currency }: { totals: ReportTotals; currency: st
                           ({formatNumber(n / count, { style: "percent" })})
                         </span>
                       </td>
-                      {hasCosts && <td>{displayMoney(row.known_cost, currency)}</td>}
+                      {hasCosts && <td>{formatMoney(row.known_cost, currency)}</td>}
                       {hasEnergy && <td>{energyText(row.energy.known_kwh)}</td>}
                     </tr>
                   );
@@ -249,7 +248,7 @@ function PrintSummary({ totals, currency }: { totals: ReportTotals; currency: st
             </select>
           }
         >
-          <div className="grid gap-4 p-5">
+          <div className="grid gap-4 p-4">
             {selected !== "allPrints" && (
               <p className="text-sm">
                 {coverageText(scope.cost_coverage, "priced")} ·{" "}
@@ -281,7 +280,7 @@ export function Manufacturing({ data, currency }: { data: ManufacturingTotals; c
     <div className="grid gap-3">
       <Metrics
         entries={[
-          [t("technicalCost"), displayMoney(data.technical_cost, currency)],
+          [t("technicalCost"), formatMoney(data.technical_cost, currency)],
           [t("lots"), valueText(data.lot_count)],
           [t("produced"), valueText(data.produced_units)],
           [t("accepted"), valueText(data.accepted_units)],
@@ -289,7 +288,7 @@ export function Manufacturing({ data, currency }: { data: ManufacturingTotals; c
           [
             t("costPerUnit"),
             Number(data.accepted_units) > 0 && data.technical_cost !== null
-              ? displayMoney(Number(data.technical_cost) / Number(data.accepted_units), currency)
+              ? formatMoney(Number(data.technical_cost) / Number(data.accepted_units), currency)
               : "—",
           ],
           [t("energyPerUnit"), energyText(data.kwh_per_accepted_unit)],
@@ -304,11 +303,11 @@ export function Manufacturing({ data, currency }: { data: ManufacturingTotals; c
             entries={[
               [
                 t("lossLots") + " · " + valueText(data.loss_lot_count),
-                displayMoney(data.loss_lot_cost, currency),
+                formatMoney(data.loss_lot_cost, currency),
               ],
               [
                 t("lossAttempts") + " · " + valueText(data.failed_attempt_count),
-                displayMoney(data.failed_attempt_cost, currency),
+                formatMoney(data.failed_attempt_cost, currency),
               ],
             ]}
           />
@@ -328,7 +327,7 @@ export function Delivered({ data, currency }: { data: DeliveredTotals; currency:
     <>
       <Metrics
         entries={[
-          [t("postedCost"), displayMoney(data.posted_cost, currency)],
+          [t("postedCost"), formatMoney(data.posted_cost, currency)],
           [t("shipments"), valueText(data.shipments)],
           [t("deliveredUnits"), valueText(data.units)],
         ]}
@@ -338,94 +337,68 @@ export function Delivered({ data, currency }: { data: DeliveredTotals; currency:
   );
 }
 
-function Ledger({ data, currency }: { data: LedgerTotal; currency: string }) {
+/**
+ * The original ledger, for reconciling against the CSV export: one row per
+ * source with how many entries it holds, what was calculated and what was
+ * recorded. Each source keeps its own effective date.
+ */
+export function Reconcile({
+  ledger,
+  currency,
+}: {
+  ledger: ReportTotals["ledger"];
+  currency: string;
+}) {
+  const rows = Object.entries(ledger);
+  if (rows.length === 0) return null;
+  const missing = rows.some(([, data]) => data.unknown_entries > 0);
+  const head = "w-0 whitespace-nowrap px-3 pt-3 pb-1.5 text-right font-medium";
+  const cell = "w-0 whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums";
   return (
-    <Metrics
-      entries={[
-        [t("entries"), valueText(data.entry_count)],
-        [t("technicalCost"), displayMoney(data.technical_amount, currency)],
-        [t("postedCost"), displayMoney(data.posted_amount, currency)],
-        [t("unknownEntries"), valueText(data.unknown_entries)],
-      ]}
-    />
-  );
-}
-
-export function ReportSummary({ totals, currency }: { totals: ReportTotals; currency: string }) {
-  const { manufacturing, delivered, adjustments, period_expenses: expenses } = totals;
-  return (
-    <>
-      <PrintSummary totals={totals} currency={currency} />
-      <div className="grid items-start gap-4 lg:grid-cols-3">
-        <StatsPanel title={t("manufacturing")} status={t("closedClock")}>
-          <div className="p-4">
-            {manufacturing.lot_count ? (
-              <Manufacturing data={manufacturing} currency={currency} />
-            ) : (
-              <Link className={linkClass} href="/statistics?tab=costs&view=lots">
-                {t("noLots")}
-              </Link>
-            )}
-          </div>
-        </StatsPanel>
-        <div className="grid gap-4">
-          <StatsPanel title={t("deliveries")} status={t("dispatchClock")}>
-            <div className="p-4">
-              {delivered.shipments ? (
-                <>
-                  <p className="text-sm text-muted-foreground">{t("grossNote")}</p>
-                  <Delivered data={delivered} currency={currency} />
-                </>
-              ) : (
-                <Link className={linkClass} href="/statistics?tab=costs&view=shipments">
-                  {t("noDelivery")}
-                </Link>
+    <StatsPanel title={t("reconcile")}>
+      <p className="px-4 pt-3 text-sm text-muted-foreground">{t("ledgerNote")}</p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-xs text-muted-foreground">
+              <th scope="col" className={`${head} w-auto pl-4 text-left`}>
+                {t("ledgerSource")}
+              </th>
+              <th scope="col" className={head}>
+                {t("entries")}
+              </th>
+              <th scope="col" className={head}>
+                {t("technicalCost")}
+              </th>
+              <th scope="col" className={`${head} ${missing ? "" : "pr-4"}`}>
+                {t("postedCost")}
+              </th>
+              {missing && (
+                <th scope="col" className={`${head} pr-4`}>
+                  {t("missingAmounts")}
+                </th>
               )}
-            </div>
-          </StatsPanel>
-          {(adjustments.entry_count > 0 ||
-            Number(totals.returned_units) > 0 ||
-            Number(totals.restocked_units) > 0) && (
-            <StatsPanel title={t("adjustments")} status={t("effectiveClock")}>
-              <div className="p-4">
-                <Ledger data={adjustments} currency={currency} />
-                <Metrics
-                  entries={[
-                    [t("returnedUnits"), valueText(totals.returned_units)],
-                    [t("restockedUnits"), valueText(totals.restocked_units)],
-                  ]}
-                />
-              </div>
-            </StatsPanel>
-          )}
-        </div>
-        <StatsPanel title={t("periodExpenses")} status={t("effectiveClock")}>
-          <div className="p-4">
-            {expenses.entry_count ? (
-              <Ledger data={expenses} currency={currency} />
-            ) : (
-              <Link className={linkClass} href="/statistics?tab=costs&view=expenses">
-                {t("noExpenses")}
-              </Link>
-            )}
-          </div>
-        </StatsPanel>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([kind, data]) => (
+              <tr key={kind} className="border-t">
+                <th scope="row" className="py-2 pl-4 text-left font-medium">
+                  {label(kind)}
+                </th>
+                <td className={cell}>{valueText(data.entry_count)}</td>
+                <td className={cell}>{formatMoney(data.technical_amount, currency)}</td>
+                <td className={`${cell} ${missing ? "" : "pr-4"} text-muted-foreground`}>
+                  {data.posted_amount === null
+                    ? t("notRecorded")
+                    : formatMoney(data.posted_amount, currency)}
+                </td>
+                {missing && <td className={`${cell} pr-4`}>{valueText(data.unknown_entries)}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
-      {Object.keys(totals.ledger).length > 0 && (
-        <StatsPanel title={t("ledger")}>
-          <div className="p-4">
-            <p className="mb-2 text-sm text-muted-foreground">{t("ledgerNote")}</p>
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {Object.entries(totals.ledger).map(([kind, data]) => (
-                <section key={kind} className="rounded-md border p-3">
-                  <h3 className="text-sm font-semibold">{label(kind)}</h3>
-                  <Ledger data={data} currency={currency} />
-                </section>
-              ))}
-            </div>
-          </div>
-        </StatsPanel>
-      )}
-    </>
+    </StatsPanel>
   );
 }

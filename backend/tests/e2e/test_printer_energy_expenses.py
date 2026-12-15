@@ -519,7 +519,11 @@ class TestPrinterEnergyExpenses:
                 _body(fresh.get(f"{PREFIX}/production-attempts/{attempt_id}/cost"))
                 == receipt
             )
-            assert _body(fresh.get(f"{PREFIX}/cost-lots/{lot_a['id']}")) == lot_a
+            # The dispatched shipment took both accepted pieces.
+            assert _body(fresh.get(f"{PREFIX}/cost-lots/{lot_a['id']}")) == {
+                **lot_a,
+                "available_units": 0,
+            }
             assert _body(fresh.get(f"{PREFIX}/shipments/{shipment['id']}")) == shipment
             assert _body(fresh.get(report_url, params=scope)) == before
             with _bundle(fresh, scope) as archive:

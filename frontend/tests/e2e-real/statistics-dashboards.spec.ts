@@ -66,7 +66,7 @@ test.describe("Personal cost dashboards", () => {
       expect(Date.parse(params.get("end")!) - Date.parse(params.get("start")!)).toBe(
         12 * 86_400_000,
       );
-      await expect(panel.getByRole("link", { name: "Open cost reports" })).toHaveAttribute(
+      await expect(panel.getByRole("link", { name: "Open report" })).toHaveAttribute(
         "href",
         "/statistics?tab=costs&view=reports",
       );
@@ -119,7 +119,7 @@ test.describe("Personal cost dashboards", () => {
         new URL(`/statistics?tab=dashboards&dashboard=${dashboard}`, baseURL).toString(),
       );
       await collapseNavigationSidebar(viewer);
-      const detail = viewer.getByRole("link", { name: "Open cost reports" });
+      const detail = viewer.getByRole("link", { name: "Open report" });
       await expect(detail).toBeVisible();
 
       expect((await page.request.patch(account, { data: { is_superuser: false } })).ok()).toBe(
