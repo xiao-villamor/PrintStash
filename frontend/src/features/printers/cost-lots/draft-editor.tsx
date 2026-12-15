@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +12,7 @@ import {
 } from "@/lib/api/cost-lots";
 import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
+import { vaultConfigOptions } from "@/lib/queries/settings-config";
 import { ExpenseLines, type ExpenseLine } from "../expense-lines";
 import { attemptFacts, finishedStates } from "./format";
 import { Facts, Loading, ReadFailure, RefreshButton } from "./presentation";
@@ -303,7 +305,15 @@ export function DraftEditor({
   reloading: boolean;
 }) {
   const [base, setBase] = useState(lot);
-  const [draft, setDraft] = useState(() => fields(lot));
+  const [stored, setDraft] = useState(() => fields(lot));
+  const [currencyEdited, setCurrencyEdited] = useState(false);
+  const config = useQuery(vaultConfigOptions());
+  // A new lot starts in the workspace currency until the operator types one;
+  // the config can arrive after the editor opens.
+  const draft =
+    base || currencyEdited || stored.currency
+      ? stored
+      : { ...stored, currency: config.data?.currency ?? "" };
   const edits = changed(fields(base), draft);
   const dirty = Object.keys(edits).length > 0;
   const outdated = base !== undefined && lot !== undefined && base.version !== lot.version;
@@ -312,7 +322,8 @@ export function DraftEditor({
     draft.lot_lines.length > COST_LOT_LINE_LIMIT || draft.piece_lines.length > COST_LOT_LINE_LIMIT;
 
   function update<K extends keyof CostLotDraft>(key: K, value: CostLotDraft[K]) {
-    setDraft((current) => ({ ...current, [key]: value }));
+    if (key === "currency") setCurrencyEdited(true);
+    setDraft((current) => ({ ...current, currency: draft.currency, [key]: value }));
   }
 
   return (

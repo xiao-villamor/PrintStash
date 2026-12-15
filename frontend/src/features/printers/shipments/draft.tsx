@@ -1,9 +1,11 @@
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { OptionPicker } from "@/components/ui/option-picker";
 import type { ShipmentDraft } from "@/lib/api/shipments";
 import { currentLocale, uiText } from "@/lib/locale";
+import { vaultConfigOptions } from "@/lib/queries/settings-config";
 import { ExpenseLines } from "../expense-lines";
 import type { useDraft } from "./draft-state";
 import { shipmentText as text } from "./presentation";
@@ -101,6 +103,10 @@ export function DraftFields({
   disabled: boolean;
 }) {
   const query = useClosedLots();
+  const config = useQuery(vaultConfigOptions());
+  // The first lot sets the shipment currency. Before that, show the workspace
+  // currency so packaging and postage read in the expected unit.
+  const currency = draft.currency || config.data?.currency || "";
   const [candidate, setCandidate] = useState<number | null>(null);
   const availableLots =
     query.data?.pages
@@ -126,7 +132,7 @@ export function DraftFields({
         </label>
         <label className="grid gap-1 text-sm">
           {text("currency")}
-          <Input value={draft.currency} readOnly placeholder="—" />
+          <Input value={currency} readOnly />
         </label>
       </div>
       <fieldset className="grid min-w-0 gap-2">
@@ -191,7 +197,7 @@ export function DraftFields({
       <p className="text-sm text-muted-foreground">{text("once")}</p>
       <ExpenseLines
         scope="shipment"
-        currency={draft.currency}
+        currency={currency}
         value={draft.lines}
         onChange={draft.setLines}
       />
