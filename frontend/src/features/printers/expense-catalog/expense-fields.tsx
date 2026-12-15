@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input, inputClasses } from "@/components/ui/input";
 import { uiText } from "@/lib/locale";
@@ -5,6 +6,7 @@ import type { ExpenseLine } from "../expense-lines";
 import { DecimalField } from "../expense-lines/decimal-field";
 import { catalogText, expenseCategories } from "./text";
 
+// SAFETY: Preserve the literal expense kinds for the checked select lookup.
 const kinds = ["fixed", "unit", "duration", "percentage"] as const;
 
 function lineOfKind(line: ExpenseLine, kind: ExpenseLine["kind"]): ExpenseLine {
@@ -24,69 +26,75 @@ function lineOfKind(line: ExpenseLine, kind: ExpenseLine["kind"]): ExpenseLine {
 export function ExpenseFields({
   line,
   onChange,
+  currencyField,
   budget = false,
   allowCommission = false,
 }: {
   line: ExpenseLine;
   onChange: (line: ExpenseLine) => void;
+  currencyField?: ReactNode;
   budget?: boolean;
   allowCommission?: boolean;
 }) {
   return (
     <div className="grid gap-3">
-      <label className="grid gap-1 text-sm">
-        {catalogText("expenseLabel")}
-        <Input
-          required
-          maxLength={200}
-          value={line.label}
-          onChange={(event) => onChange({ ...line, label: event.target.value })}
-        />
-      </label>
-
-      <label className="grid gap-1 text-sm">
-        {uiText("Category")}
-        <select
-          className={inputClasses}
-          value={line.category}
-          onChange={(event) => {
-            const category = expenseCategories.find((item) => item === event.target.value);
-            if (category) onChange({ ...line, category });
-          }}
-        >
-          {expenseCategories
-            .filter(
-              (category) =>
-                category === line.category ||
-                !budget ||
-                (category !== "shipping" && (category !== "commission" || allowCommission)),
-            )
-            .map((category) => (
-              <option key={category} value={category}>
-                {catalogText(category)}
-              </option>
-            ))}
-        </select>
-      </label>
-      <label className="grid gap-1 text-sm">
-        {catalogText("expenseType")}
-        <select
-          className={inputClasses}
-          value={line.kind}
-          onChange={(event) => {
-            const kind = kinds.find((item) => item === event.target.value);
-            if (kind) onChange(lineOfKind(line, kind));
-          }}
-        >
-          {kinds
-            .filter((kind) => !budget || kind !== "percentage" || kind === line.kind)
-            .map((kind) => (
-              <option key={kind} value={kind}>
-                {catalogText(kind)}
-              </option>
-            ))}
-        </select>
-      </label>
+      <div className={currencyField ? "grid grid-cols-[minmax(0,1fr)_7rem] gap-3" : undefined}>
+        <label className="grid gap-1 text-sm">
+          {catalogText("expenseLabel")}
+          <Input
+            required
+            maxLength={200}
+            value={line.label}
+            onChange={(event) => onChange({ ...line, label: event.target.value })}
+          />
+        </label>
+        {currencyField}
+      </div>
+      <div className={currencyField ? "grid grid-cols-2 gap-3" : "grid gap-3"}>
+        <label className="grid gap-1 text-sm">
+          {uiText("Category")}
+          <select
+            className={inputClasses}
+            value={line.category}
+            onChange={(event) => {
+              const category = expenseCategories.find((item) => item === event.target.value);
+              if (category) onChange({ ...line, category });
+            }}
+          >
+            {expenseCategories
+              .filter(
+                (category) =>
+                  category === line.category ||
+                  !budget ||
+                  (category !== "shipping" && (category !== "commission" || allowCommission)),
+              )
+              .map((category) => (
+                <option key={category} value={category}>
+                  {catalogText(category)}
+                </option>
+              ))}
+          </select>
+        </label>
+        <label className="grid gap-1 text-sm">
+          {catalogText("expenseType")}
+          <select
+            className={inputClasses}
+            value={line.kind}
+            onChange={(event) => {
+              const kind = kinds.find((item) => item === event.target.value);
+              if (kind) onChange(lineOfKind(line, kind));
+            }}
+          >
+            {kinds
+              .filter((kind) => !budget || kind !== "percentage" || kind === line.kind)
+              .map((kind) => (
+                <option key={kind} value={kind}>
+                  {catalogText(kind)}
+                </option>
+              ))}
+          </select>
+        </label>
+      </div>
       <TemplateValues line={line} onChange={onChange} />
     </div>
   );

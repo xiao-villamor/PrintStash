@@ -156,30 +156,38 @@ export function ExpenseSelectionEditor({
             </div>
           );
         })}
-      <ExpenseLines
-        allowTemplates={false}
-        key={scope}
-        value={value.manual[scope] ?? []}
-        onChange={(lines) => {
-          if (count - (value.manual[scope]?.length ?? 0) + lines.length > 64) {
-            setIssue(catalogText("limit"));
-            return;
-          }
-          setIssue(null);
-          onChange({ ...value, manual: { ...value.manual, [scope]: lines } });
-        }}
-        currency={currency}
-        scope={scope}
-      />
-      {allowCatalog && count < 64 && (
-        <CatalogRevisionPicker
+      <div
+        className={
+          scope === "period" && !value.manual[scope]?.length
+            ? "flex flex-wrap items-end gap-3"
+            : "grid gap-3"
+        }
+      >
+        <ExpenseLines
+          allowTemplates={false}
+          key={scope}
+          value={value.manual[scope] ?? []}
+          onChange={(lines) => {
+            if (count - (value.manual[scope]?.length ?? 0) + lines.length > 64) {
+              setIssue(catalogText("limit"));
+              return;
+            }
+            setIssue(null);
+            onChange({ ...value, manual: { ...value.manual, [scope]: lines } });
+          }}
           currency={currency}
           scope={scope}
-          effectiveAt={effectiveAt}
-          budget={budget}
-          onSelect={add}
         />
-      )}
+        {allowCatalog && count < 64 && (
+          <CatalogRevisionPicker
+            currency={currency}
+            scope={scope}
+            effectiveAt={effectiveAt}
+            budget={budget}
+            onSelect={add}
+          />
+        )}
+      </div>
       {issue && (
         <p role="alert" className="text-sm text-destructive">
           {issue}
