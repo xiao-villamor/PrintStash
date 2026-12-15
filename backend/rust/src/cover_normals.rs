@@ -108,17 +108,22 @@ impl Shader {
 
     #[inline(always)]
     fn paint_inner(&self, image: &mut [[u8; 3]], normals: impl Iterator<Item = (usize, [f64; 3])>) {
-        // Consecutive pixels on flat faces can have exactly the same normal.
-        // Match all bits after normalization (including signed zero) and keep
-        // just the last colour, local to this batch and lighting configuration.
-        let mut previous = None;
+        // Flat areas repeat across many adjacent triangles. Keep a bounded
+        // table on the stack, scoped to this batch and light. Compare all
+        // bits, including signed zeros. Collisions just recompute the shade.
+        let mut recent = [None; 64];
         for (pixel, unit) in normals {
             let key = unit.map(f64::to_bits);
-            image[pixel] = match previous {
+            // Spread all three components across the word. The high bits
+            // of the wrapping product select a slot in this power-of-two table.
+            let mixed = (key[0] ^ key[1].rotate_left(21) ^ key[2].rotate_left(42))
+                .wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            let index = (mixed >> (u64::BITS - recent.len().ilog2())) as usize;
+            image[pixel] = match recent[index] {
                 Some((old, colour)) if old == key => colour,
                 _ => {
                     let colour = self.shade(unit);
-                    previous = Some((key, colour));
+                    recent[index] = Some((key, colour));
                     colour
                 }
             };
@@ -244,6 +249,29 @@ mod tests {
         pixels.fill([9; 3]);
         shader.paint(&mut pixels, normals.into_iter().enumerate());
         assert_eq!(pixels, expected);
+    }
+
+    #[test]
+    fn shades_repeated_and_distinct_normals_throughout_a_large_batch() {
+        let shader = lighting();
+        let normals: Vec<_> = (0..4096)
+            .flat_map(|i| {
+                let z = f64::from(i) / 2048.0 - 1.0;
+                let unit = [(1.0 - z * z).sqrt(), 0.0, z];
+                [shader.fill, unit, shader.half, unit]
+            })
+            .collect();
+        let check = |pixels: &[[u8; 3]]| {
+            for (i, &normal) in normals.iter().enumerate() {
+                assert_eq!(pixels[i], shader.shade(normal), "pixel {i}");
+            }
+        };
+        let mut pixels = vec![[0; 3]; normals.len()];
+        shader.paint_inner(&mut pixels, normals.iter().copied().enumerate());
+        check(&pixels);
+        pixels.fill([0; 3]);
+        shader.paint(&mut pixels, normals.iter().copied().enumerate());
+        check(&pixels);
     }
 
     #[test]
