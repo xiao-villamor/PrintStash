@@ -50,7 +50,7 @@ describe("readColorToken", () => {
 
 describe("useSceneColors", () => {
   it("rereads the scene roles when the theme flips", async () => {
-    const { result } = renderHook(() => useSceneColors());
+    const { result, unmount } = renderHook(() => useSceneColors());
     expect(result.current).toMatchObject({ dark: false, grid: "#a1a1a1", overlay: "#2d7eac" });
 
     root.style.setProperty("--scene-grid", "#404040");
@@ -59,5 +59,8 @@ describe("useSceneColors", () => {
     });
 
     expect(result.current).toMatchObject({ dark: true, grid: "#404040" });
+    // Unmount before teardown strips the roles: a flip seen afterwards would
+    // reread roles that no longer exist and throw outside the test.
+    unmount();
   });
 });
