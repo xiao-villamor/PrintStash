@@ -1,10 +1,11 @@
 /** Administrative templates and immutable period receipts use different server write paths. */
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ExpenseCatalogPanel } from "@/features/printers/expense-catalog";
 import type { ExpenseItem } from "@/lib/api/expense-catalog";
+import { catalogText } from "../text";
 import { json, memberSession, renderApp, type RouteTable } from "@/test-support/render";
 
 const item: ExpenseItem = {
@@ -220,5 +221,109 @@ describe("ExpenseCatalogPanel", () => {
       lines: [{ source: "catalog", scope: "period", item_id: 8, version: 2 }],
     });
     expect(view.requestsWithMethod("PATCH")).toHaveLength(0);
+  });
+
+  describe("template editor", () => {
+    const latest: ExpenseItem = {
+      ...item,
+      version: 4,
+      revision: {
+        ...item.revision,
+        version: 3,
+        line: { ...item.revision.line, label: "Raised workshop rent" },
+      },
+    };
+
+    async function revise(routes: RouteTable) {
+      const view = renderCatalog(routes);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Workshop rent" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Revise template" }));
+      return { view, user, dialog: within(await screen.findByRole("dialog")) };
+    }
+
+    it("retries a template that could not be read", async () => {
+      const { view, user, dialog } = await revise({
+        "GET /api/v1/expense-items/8": json({}, 500),
+      });
+      const retry = await dialog.findByRole("button", { name: "Retry" });
+      view.route({ "GET /api/v1/expense-items/8": json(item) });
+      await user.click(retry);
+      expect(await screen.findByDisplayValue("Workshop rent")).toBeVisible();
+    });
+
+    it("revises from the latest revision after a precondition conflict", async () => {
+      let reads = 0;
+      const { view, user, dialog } = await revise({
+        "GET /api/v1/expense-items/8": () => json(++reads === 1 ? item : latest),
+        "PATCH /api/v1/expense-items/8": () =>
+          view.requestsWithMethod("PATCH").length === 1 ? json({}, 412) : json(latest),
+      });
+      await dialog.findByDisplayValue("Workshop rent");
+      await user.click(dialog.getByRole("button", { name: "Save" }));
+      await user.click(await dialog.findByRole("button", { name: catalogText("reviewRevision") }));
+      expect(await dialog.findByText(/Raised workshop rent/)).toBeVisible();
+      expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+      await user.click(dialog.getByRole("button", { name: catalogText("useRevision") }));
+      await user.click(dialog.getByRole("button", { name: "Save" }));
+      expect(JSON.parse(view.requestsWithMethod("PATCH")[1].body)).toMatchObject({ version: 4 });
+    });
+
+    it("offers a retry when the latest revision cannot be read", async () => {
+      let reads = 0;
+      const { user, dialog } = await revise({
+        "GET /api/v1/expense-items/8": () => (++reads === 1 ? json(item) : json({}, 500)),
+        "PATCH /api/v1/expense-items/8": () => json({}, 412),
+      });
+      await dialog.findByDisplayValue("Workshop rent");
+      await user.click(dialog.getByRole("button", { name: "Save" }));
+      await user.click(await dialog.findByRole("button", { name: catalogText("reviewRevision") }));
+      expect(await dialog.findByRole("button", { name: "Retry" })).toBeVisible();
+    });
+
+    it("refuses a template without an allowed scope", async () => {
+      const view = renderCatalog();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "New template" }));
+      const dialog = within(screen.getByRole("dialog"));
+      fireEvent.change(dialog.getByLabelText("Expense label"), { target: { value: "Tape" } });
+      fireEvent.change(dialog.getByLabelText("Amount"), { target: { value: "4" } });
+      await user.click(dialog.getByRole("checkbox", { name: catalogText("attempt") }));
+      await user.click(dialog.getByRole("button", { name: "Save" }));
+      expect(dialog.getByRole("alert")).toHaveTextContent(catalogText("validate"));
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    });
+
+    it("refuses a commission outside lots and shipments", async () => {
+      const view = renderCatalog();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "New template" }));
+      const dialog = within(screen.getByRole("dialog"));
+      fireEvent.change(dialog.getByLabelText("Expense label"), { target: { value: "Fee" } });
+      fireEvent.change(dialog.getByLabelText("Amount"), { target: { value: "4" } });
+      await user.selectOptions(dialog.getByRole("combobox", { name: "Category" }), "commission");
+      await user.click(dialog.getByRole("button", { name: "Save" }));
+      expect(dialog.getByRole("alert")).toHaveTextContent(catalogText("validate"));
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    });
+
+    it("schedules a template from its effective date", async () => {
+      const view = renderCatalog({ "POST /api/v1/expense-items": json(item, 201) });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "New template" }));
+      const dialog = within(screen.getByRole("dialog"));
+      fireEvent.change(dialog.getByLabelText("Expense label"), { target: { value: "Tape" } });
+      fireEvent.change(dialog.getByLabelText("Amount"), { target: { value: "4" } });
+      await user.click(dialog.getByRole("checkbox", { name: catalogText("lot") }));
+      fireEvent.change(dialog.getByLabelText(catalogText("effectiveFrom")), {
+        target: { value: "2026-05-01T08:00" },
+      });
+      await user.click(dialog.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(view.requestsWithMethod("POST")).toHaveLength(1));
+      expect(JSON.parse(view.requestsWithMethod("POST")[0].body)).toMatchObject({
+        scopes: ["attempt", "lot"],
+        effective_from: new Date("2026-05-01T08:00").toISOString(),
+      });
+    });
   });
 });
