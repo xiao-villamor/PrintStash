@@ -15,6 +15,7 @@ prototypes separate from the application.
 | `MeshWindows` | Keep a split 3MF tag across physical reads. Return a triangle count for mesh-only windows or the original bytes for structural parsing. |
 | `AsciiStlReader` | ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
 | `measure_arrays` | Measure referenced STL and OBJ positions, check original closure, weld only open seams and return extents with a signed integral or a topology verdict |
+| `translated_scene` | Measure an admitted translation-only build in one call using referenced source extrema and signed resource volumes |
 | `indexed_volume` | Check the original indexed surface and integrate closed components without exporting edge or component arrays |
 | `canonical_geometry` | Physical and normalized geometry keys, the exact indexed sample and the D2 seed for a normalized fingerprint mesh |
 | `matte_depth` | Front-face count and nearest pixel fragments for the six orthographic fingerprint views |
@@ -75,7 +76,13 @@ check. Only consumers of scan evidence compute the coordinate digest. The
 measurement kernel computes dimensions on all original corners before the
 weld. An indexed array with unused slots keeps referenced-only dimensions.
 
-Both volume kernels keep the first face of each shell as the local origin.
+For a translation-only 3MF build, source extrema and raw signed volume
+are computed once per referenced mesh. Every placement contributes in
+build order. A nonidentity linear transform, even by one bit, keeps the
+general affine path. Zero or overflowing source integrals retain the
+existing power-of-two range recovery.
+
+The volume kernels keep the first face of each shell as the local origin.
 For compatibility with the source recipe, Rust reduces contiguous groups of
 4096 terms in NumPy's float64 pairwise order, divides each subtotal by six,
 then uses `fsum` for the final rounded result. An open 3MF resource still

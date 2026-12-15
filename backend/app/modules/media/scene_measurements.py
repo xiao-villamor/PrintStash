@@ -23,9 +23,13 @@ from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_FACES
 from printstash_core.mesh.similarity.components import ExpandedScene, MeshResource
 
 from app.core.logging import get_logger
+from app.modules.media import native_render
 from app.modules.media.mesh_contracts import Geometry, MeshMeasurements
 from app.modules.media.mesh_measurements import (
     indexed_volume,
+    native_measurement_layout,
+    native_signed_integral,
+    positive_volume,
     signed_mesh_integral,
 )
 from app.modules.media.mesh_resources import PreparedScene
@@ -234,19 +238,68 @@ def _scene_volume(scene: ExpandedScene) -> SceneVolume:
         return VolumeUnavailable(VolumeUnavailableCause.MEASUREMENT_FAILED)
 
 
+def _translated_scene(scene: ExpandedScene) -> SceneMeasurements | None:
+    """One native call over a build that can reuse exact source extrema."""
+    import numpy as np
+
+    kernel = getattr(native_render.kernels(), "translated_scene", None)
+    if kernel is None or not all(
+        native_measurement_layout(mesh.vertices, mesh.faces) for mesh in scene.resources
+    ):
+        return None
+    if not all(
+        part.transform.dtype == np.float64
+        and part.transform.flags.c_contiguous
+        and part.transform.flags.aligned
+        for part in scene.instances
+    ):
+        return None
+    ids = {mesh.resource_id: i for i, mesh in enumerate(scene.resources)}
+    result = kernel(
+        [(mesh.vertices, mesh.faces) for mesh in scene.resources],
+        [(ids[part.resource_id], part.transform) for part in scene.instances],
+    )
+    if result is None:
+        return None
+    low, high, count, value = result
+    signed = native_signed_integral(value)
+    volume = (
+        VolumeTopologyRequired()
+        if isinstance(signed, VolumeUnavailable)
+        and signed.cause is VolumeUnavailableCause.NOT_WATERTIGHT
+        else positive_volume(signed)
+    )
+    return SceneMeasurements(
+        (low[0], low[1], low[2]), (high[0], high[1], high[2]), count, volume
+    )
+
+
 def measure_scene(scene: ExpandedScene | PreparedScene) -> SceneMeasurements:
     """Measure source precision without allocating whole placed geometry.
 
     Retained indices cost O(unique referenced vertices). Placed scratch is
     bounded to one 64k-point chunk; topology/integrals run once per resource.
     """
-    import numpy as np
-
     # The thumbnail worker just admitted this private source. Raw callers
     # still pass through the same admission before any indexed access.
     scene = (
         scene.scene if isinstance(scene, PreparedScene) else PreparedScene(scene).scene
     )
+    try:
+        measured = _translated_scene(scene)
+    except MemoryError, RuntimeError:
+        # As for the general volume kernel, retain useful dimensions even
+        # when volume work cannot complete. Do not retry a failing integral.
+        logger.warning("translated scene measurement failed", exc_info=True)
+        return _affine_scene(scene, volume_failed=True)
+    return measured if measured is not None else _affine_scene(scene)
+
+
+def _affine_scene(
+    scene: ExpandedScene, *, volume_failed: bool = False
+) -> SceneMeasurements:
+    import numpy as np
+
     by_id = {resource.resource_id: resource for resource in scene.resources}
     referenced: dict[str, NDArray[np.int64]] = {}
     for resource in scene.resources:
@@ -282,5 +335,7 @@ def measure_scene(scene: ExpandedScene | PreparedScene) -> SceneMeasurements:
         (float(minimum[0]), float(minimum[1]), float(minimum[2])),
         (float(maximum[0]), float(maximum[1]), float(maximum[2])),
         count,
-        _scene_volume(scene),
+        VolumeUnavailable(VolumeUnavailableCause.MEASUREMENT_FAILED)
+        if volume_failed
+        else _scene_volume(scene),
     )

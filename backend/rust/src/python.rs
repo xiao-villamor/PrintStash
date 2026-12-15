@@ -880,6 +880,7 @@ fn indexed_faces(
     Ok(indices)
 }
 
+mod translated;
 mod volume;
 
 /// Measure indexed topology without retaining a Python buffer across detach.
@@ -990,6 +991,7 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(face_frame, module)?)?;
     module.add_function(wrap_pyfunction!(weld_ids, module)?)?;
     module.add_function(wrap_pyfunction!(volume::measure_arrays, module)?)?;
+    module.add_function(wrap_pyfunction!(translated::translated_scene, module)?)?;
     module.add_function(wrap_pyfunction!(indexed_edges, module)?)?;
     module.add_function(wrap_pyfunction!(volume::indexed_volume, module)?)?;
     module.add_class::<cloud::CloudIndex>()?;

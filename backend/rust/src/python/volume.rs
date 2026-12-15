@@ -44,7 +44,7 @@ fn invalid() -> PyErr {
     PyValueError::new_err("invalid_volume_input")
 }
 
-fn positions(vertices: &PyBuffer<f64>) -> PyResult<impl Fn(usize) -> [f64; 3] + '_> {
+pub(super) fn positions(vertices: &PyBuffer<f64>) -> PyResult<impl Fn(usize) -> [f64; 3] + '_> {
     if !matches!(vertices.shape(), [1..=MAX_ANALYSIS_VERTICES, 3]) {
         return Err(invalid());
     }
@@ -75,15 +75,26 @@ pub(super) fn indexed_volume(
         _ => return Err(invalid()),
     };
     let indices = indexed_faces(py, faces, count)?;
-    let mut roots = vec![0; indices.len()];
-    let state = detached(py, || topology::components(&indices, count, &mut roots))?
-        .map_err(PyValueError::new_err)?;
-    match state {
-        Topology::NotWatertight => "not_watertight".into_py_any(py),
-        Topology::InconsistentWinding => "inconsistent_winding".into_py_any(py),
-        Topology::Closed => {
-            let point = positions(&vertices)?;
-            volume::from_roots(&indices, &roots, point).into_py_any(py)
-        }
+    let point = positions(&vertices)?;
+    match indexed_integral(py, &indices, count, point)? {
+        FacetVolume::NotWatertight => "not_watertight".into_py_any(py),
+        FacetVolume::InconsistentWinding => "inconsistent_winding".into_py_any(py),
+        FacetVolume::Signed(value) => value.into_py_any(py),
     }
+}
+
+pub(super) fn indexed_integral(
+    py: Python<'_>,
+    indices: &[[i64; 3]],
+    count: usize,
+    point: impl Fn(usize) -> [f64; 3],
+) -> PyResult<FacetVolume> {
+    let mut roots = vec![0; indices.len()];
+    let state = detached(py, || topology::components(indices, count, &mut roots))?
+        .map_err(PyValueError::new_err)?;
+    Ok(match state {
+        Topology::NotWatertight => FacetVolume::NotWatertight,
+        Topology::InconsistentWinding => FacetVolume::InconsistentWinding,
+        Topology::Closed => FacetVolume::Signed(volume::from_roots(indices, &roots, point)),
+    })
 }

@@ -579,7 +579,7 @@ class TestPortableFacetPath:
 class TestBinaryDestination:
     def test_writes_each_record_to_its_final_position(self, tmp_path, monkeypatch):
         source = tmp_path / "mesh.stl"
-        coordinates = [
+        coordinates: list[tuple[tuple[float, float, float], ...]] = [
             ((-0.0, i, 0.125), (i + 1, -3.2, 0.0), (0.25, 1, i / 3)) for i in range(5)
         ]
         data = bytearray(binary_stl_facets(coordinates))
@@ -651,7 +651,9 @@ class TestBinaryDestination:
         self, tmp_path, monkeypatch, native, ascii_source
     ):
         source = tmp_path / "mesh.stl"
-        coordinates = [((0, 0, 0), (1, 0, 0), (0, 1, 0))] * 3
+        coordinates: list[tuple[tuple[float, float, float], ...]] = [
+            ((0, 0, 0), (1, 0, 0), (0, 1, 0))
+        ] * 3
         source.write_bytes(
             _solid(3).encode("ascii")
             if ascii_source

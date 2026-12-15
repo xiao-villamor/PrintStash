@@ -63,7 +63,9 @@ def signed_batch_volume(
     return float(np.sum(cross_x * (a[:, 0] + b[:, 0] + c[:, 0])) / 6.0)
 
 
-def _native_layout(vertices: NDArray[np.float64], faces: NDArray[np.int64]) -> bool:
+def native_measurement_layout(
+    vertices: NDArray[np.float64], faces: NDArray[np.int64]
+) -> bool:
     import numpy as np
     from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_FACES
 
@@ -82,7 +84,7 @@ def _finite_integral(value: float) -> float | VolumeUnavailable:
     return value
 
 
-def _signed_result(raw: float | str) -> float | VolumeUnavailable:
+def native_signed_integral(raw: float | str) -> float | VolumeUnavailable:
     if isinstance(raw, str):
         return VolumeUnavailable(VolumeUnavailableCause(raw))
     return _finite_integral(raw)
@@ -93,14 +95,14 @@ def measure_arrays(
 ) -> tuple[tuple[float, float, float], float | VolumeUnavailable] | None:
     """Resolve position-only source geometry before building any Python index."""
     kernel = getattr(native_render.kernels(), "measure_arrays", None)
-    if kernel is None or not _native_layout(vertices, faces):
+    if kernel is None or not native_measurement_layout(vertices, faces):
         return None
     result = kernel(vertices, faces)
     if result is None:
         # The portable bounds owner classifies out-of-range extents.
         return None
     size, integral = result
-    return (size[0], size[1], size[2]), _signed_result(integral)
+    return (size[0], size[1], size[2]), native_signed_integral(integral)
 
 
 def indexed_volume(
@@ -108,9 +110,9 @@ def indexed_volume(
 ) -> float | VolumeUnavailable | None:
     """Report closure, winding or the signed integral without welding."""
     kernel = getattr(native_render.kernels(), "indexed_volume", None)
-    if kernel is None or not _native_layout(vertices, faces):
+    if kernel is None or not native_measurement_layout(vertices, faces):
         return None
-    return _signed_result(kernel(vertices, faces))
+    return native_signed_integral(kernel(vertices, faces))
 
 
 def signed_mesh_integral(mesh: Trimesh) -> float | VolumeUnavailable:

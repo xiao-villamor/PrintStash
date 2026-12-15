@@ -1,6 +1,8 @@
 //! Topology of welded facets and already indexed analysis surfaces.
 pub mod indexed;
 pub mod measurement;
+#[cfg(feature = "python")]
+pub(crate) mod translated;
 pub(crate) use indexed::components;
 
 #[cfg(feature = "prototypes")]

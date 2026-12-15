@@ -7,13 +7,15 @@ from types import ModuleType
 import numpy as np
 import pytest
 import trimesh
+from printstash_core.mesh.measurements import VolumeUnavailable, VolumeUnavailableCause
+from printstash_core.mesh.similarity import GeometryError
 from printstash_core.mesh.similarity.components import (
     ExpandedScene,
     Instance,
     MeshResource,
 )
 
-from app.modules.media import mesh_measurements, native_render
+from app.modules.media import mesh_measurements, native_render, scene_measurements
 from app.modules.media.mesh_resources import PreparedScene
 from app.modules.media.scene_measurements import measure_scene
 from tests.factories.geometry import tetrahedron
@@ -115,16 +117,18 @@ class TestNativeVolumeRoots:
         source = PreparedScene(ExpandedScene(scene.resources, scene.instances * 32))
         module = native_render.kernels()
         assert module is not None
-        original = module.indexed_volume
+        original = module.translated_scene
 
         def unexpected(*args):
             pytest.fail("a repeated placement must not recompute the source integral")
 
         def once(*args):
-            monkeypatch.setattr(module, "indexed_volume", unexpected)
+            monkeypatch.setattr(module, "translated_scene", unexpected)
             return original(*args)
 
-        monkeypatch.setattr(module, "indexed_volume", once)
+        monkeypatch.setattr(module, "translated_scene", once)
+        monkeypatch.setattr(module, "indexed_volume", unexpected)
+        monkeypatch.setattr(scene_measurements, "_affine_scene", unexpected)
         monkeypatch.setattr(mesh_measurements, "signed_batch_volume", unexpected)
         monkeypatch.setitem(sys.modules, "trimesh", None)
 
@@ -224,3 +228,185 @@ class TestNativeVolumeRoots:
 
         with pytest.raises(ValueError, match="invalid_indexed"):
             module.indexed_volume(np.asarray(mesh.vertices), faces)
+
+
+@pytest.mark.usefixtures("with_native_extension")
+class TestTranslatedScene:
+    def test_measures_repeated_translated_resources_in_one_native_call(
+        self, monkeypatch
+    ):
+        mesh = tetrahedron()
+        points = np.vstack((mesh.vertices, np.full((87, 3), 1e15)))
+        faces = np.array(mesh.faces)
+        faces[faces == 3] = 90
+        points[[3, 90]] = points[[90, 3]]
+        before = points.tobytes(), faces.tobytes()
+        transforms = np.tile(np.eye(4), (64, 1, 1))
+        transforms[:, :3, 3] = np.arange(64)[:, None] * [25.0, -50.0, 3.125]
+        scene = PreparedScene(
+            ExpandedScene(
+                (MeshResource("part", points, faces),),
+                tuple(Instance("part", t) for t in transforms),
+            )
+        )
+        with monkeypatch.context() as portable:
+            portable.setattr(native_render, "kernels", lambda: None)
+            expected = measure_scene(scene)
+        module = native_render.kernels()
+        assert module is not None
+        original = module.translated_scene
+        calls = []
+
+        def observe(resources, build):
+            calls.append((len(resources), len(build)))
+            return original(resources, build)
+
+        def unexpected(*args, **kwargs):
+            pytest.fail("the complete scene must reduce in a single native call")
+
+        monkeypatch.setattr(module, "translated_scene", observe)
+        monkeypatch.setattr(module, "indexed_volume", unexpected)
+        monkeypatch.setattr(scene_measurements, "_affine_scene", unexpected)
+        monkeypatch.setattr(np.linalg, "det", unexpected)
+        actual = measure_scene(scene)
+
+        assert calls == [(1, 64)]
+        assert actual == expected
+        assert actual.bounds_min == (0.0, -3150.0, 0.0)
+        assert actual.bounds_max == (1585.0, 20.0, 226.875)
+        assert actual.geometry["volume_mm3"] == 64000.0
+        assert before == (points.tobytes(), faces.tobytes())
+
+    @pytest.mark.parametrize(
+        "kind", ["coincident", "cavity", "open", "winding", "both"]
+    )
+    def test_retains_the_source_topology_of_translated_pieces(self, kind, monkeypatch):
+        mesh = tetrahedron()
+        points, faces = np.array(mesh.vertices), np.array(mesh.faces)
+        other = faces.copy()
+        if kind == "cavity":
+            other = other[:, ::-1].copy()
+        if kind in ("both", "winding"):
+            other[0] = other[0, ::-1]
+        if kind in ("both", "open"):
+            faces = faces[:-1]
+        scene = ExpandedScene(
+            (
+                MeshResource("outer", points, faces),
+                MeshResource(
+                    "inner", points * (0.5 if kind == "cavity" else 1.0), other
+                ),
+            ),
+            (Instance("outer", np.eye(4)), Instance("inner", np.eye(4))),
+        )
+        with monkeypatch.context() as portable:
+            portable.setattr(native_render, "kernels", lambda: None)
+            expected = measure_scene(scene)
+
+        def unexpected(*args, **kwargs):
+            pytest.fail(
+                "open input must retain whole-scene topology without a local weld"
+            )
+
+        monkeypatch.setattr(scene_measurements, "_affine_scene", unexpected)
+        actual = measure_scene(scene)
+        assert actual == expected
+        if kind == "cavity":
+            assert actual.geometry["volume_mm3"] == 875.0
+        elif kind == "coincident":
+            assert actual.geometry["volume_mm3"] == 2000.0
+        elif kind in ("open", "both"):
+            assert isinstance(actual.volume, scene_measurements.VolumeTopologyRequired)
+
+    @pytest.mark.parametrize("linear", [-1.0, 1.5, np.nextafter(1.0, 2.0)])
+    def test_declines_nontranslating_transforms_before_reading_geometry(
+        self, linear, monkeypatch
+    ):
+        module = native_render.kernels()
+        assert module is not None
+        transform = np.eye(4)
+        transform[0, 0] = linear
+        mesh = tetrahedron()
+        vertices, faces = np.array(mesh.vertices), np.array(mesh.faces)
+        assert (
+            module.translated_scene(
+                [(vertices, faces - 1)], [(0, np.eye(4)), (0, transform)]
+            )
+            is None
+        )
+        scene = ExpandedScene(
+            (MeshResource("part", vertices, faces),), (Instance("part", transform),)
+        )
+        with monkeypatch.context() as portable:
+            portable.setattr(native_render, "kernels", lambda: None)
+            expected = measure_scene(scene)
+        assert measure_scene(scene) == expected
+
+    @pytest.mark.parametrize("scale", [0.0, 1e-110, 4e101, 1e105])
+    def test_preserves_numeric_range_rules_for_translated_scenes(
+        self, scale, monkeypatch
+    ):
+        mesh = tetrahedron()
+        points, faces = np.array(mesh.vertices), np.array(mesh.faces)
+        scene = ExpandedScene(
+            (MeshResource("part", points * scale, faces),),
+            (Instance("part", np.eye(4)),) * 5,
+        )
+        with np.errstate(over="ignore", invalid="ignore"):
+            with monkeypatch.context() as portable:
+                portable.setattr(native_render, "kernels", lambda: None)
+                expected = measure_scene(scene)
+            assert measure_scene(scene) == expected
+
+        left, right = np.eye(4), np.eye(4)
+        left[0, 3], right[0, 3] = -1e308, 1e308
+        with pytest.raises(GeometryError, match="numeric_range"):
+            measure_scene(
+                ExpandedScene(
+                    scene.resources, (Instance("part", left), Instance("part", right))
+                )
+            )
+
+    def test_rejects_malformed_translation_batches(self):
+        module = native_render.kernels()
+        assert module is not None
+        mesh = tetrahedron()
+        points, faces = np.array(mesh.vertices), np.array(mesh.faces)
+        source = [(points, faces)]
+        build = [(0, np.eye(4))]
+        for resources, placements in (
+            ([], []),
+            (source, []),
+            (source, build * 2049),
+            (source, [(1, np.eye(4))]),
+            (source * 2, build * 2),
+            (source, [(0, np.eye(3))]),
+            ([(points, faces - 1)], build),
+            ([(points, faces.ravel())], build),
+            ([(points, np.empty((1_000_001, 3), dtype=np.int64))], build * 2),
+        ):
+            with pytest.raises(ValueError, match="invalid_"):
+                module.translated_scene(resources, placements)
+
+    def test_keeps_translated_dimensions_when_the_optional_kernel_fails(
+        self, monkeypatch
+    ):
+        mesh = tetrahedron()
+        scene = _scene(np.array(mesh.vertices), np.array(mesh.faces))
+        module = native_render.kernels()
+        assert module is not None
+
+        def fail(*args):
+            raise MemoryError("no room for topology")
+
+        def repeated(*args):
+            pytest.fail("a failed allocation must not start a second volume pass")
+
+        monkeypatch.setattr(module, "translated_scene", fail)
+        monkeypatch.setattr(module, "indexed_volume", repeated)
+        actual = measure_scene(scene)
+        assert actual.bounds_max == (10.0, 20.0, 30.0)
+        assert actual.triangle_count == 4
+        assert actual.volume == VolumeUnavailable(
+            VolumeUnavailableCause.MEASUREMENT_FAILED
+        )
