@@ -8233,8 +8233,14 @@
   "costReports.costBreakdown": "Desglose del coste",
   "costReports.otherCosts": "Otros costes",
   "costReports.reportDetails": "Detalles del informe",
-  "costReports.trendsNote": "Costes y energía por día",
-  "costReports.recordsNote": "Registros de origen y totales",
+  "costReports.trendsNote": {
+    "one": "Costes y energía de {count} día",
+    "other": "Costes y energía diarios de {count} días"
+  },
+  "costReports.recordsNote": {
+    "one": "{count} registro de origen",
+    "other": "{count} registros de origen"
+  },
   "costReports.printsSomePriced": {
     "one": "{n} de {count} impresión con precio completo",
     "other": "{n} de {count} impresiones con precio completo"

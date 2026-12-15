@@ -8233,8 +8233,14 @@
   "costReports.costBreakdown": "Kostenaufschlüsselung",
   "costReports.otherCosts": "Sonstige Kosten",
   "costReports.reportDetails": "Berichtsdetails",
-  "costReports.trendsNote": "Tägliche Kosten und Energie",
-  "costReports.recordsNote": "Quelleinträge und Summen",
+  "costReports.trendsNote": {
+    "one": "Kosten und Energie für {count} Tag",
+    "other": "Tageskosten und Energie für {count} Tage"
+  },
+  "costReports.recordsNote": {
+    "one": "{count} Quelldatensatz",
+    "other": "{count} Quelldatensätze"
+  },
   "costReports.printsSomePriced": {
     "one": "{n} von {count} Druck vollständig bepreist",
     "other": "{n} von {count} Drucken vollständig bepreist"

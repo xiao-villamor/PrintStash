@@ -8233,8 +8233,14 @@
   "costReports.costBreakdown": "Cost breakdown",
   "costReports.otherCosts": "Other costs",
   "costReports.reportDetails": "Report details",
-  "costReports.trendsNote": "Daily costs and energy",
-  "costReports.recordsNote": "Source records and totals",
+  "costReports.trendsNote": {
+    "one": "Costs and energy for {count} day",
+    "other": "Daily costs and energy over {count} days"
+  },
+  "costReports.recordsNote": {
+    "one": "{count} source record",
+    "other": "{count} source records"
+  },
   "costReports.printsSomePriced": {
     "one": "{n} of {count} print fully priced",
     "other": "{n} of {count} prints fully priced"

@@ -8146,8 +8146,12 @@
   "costReports.costBreakdown": "成本明细",
   "costReports.otherCosts": "其他成本",
   "costReports.reportDetails": "报告详情",
-  "costReports.trendsNote": "每日成本与电量",
-  "costReports.recordsNote": "源记录与合计",
+  "costReports.trendsNote": {
+    "other": "{count} 天的每日成本和能耗"
+  },
+  "costReports.recordsNote": {
+    "other": "{count} 条原始记录"
+  },
   "costReports.printsSomePriced": {
     "other": "{count} 次打印中 {n} 次已完整计价"
   },

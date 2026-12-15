@@ -8233,8 +8233,14 @@
   "costReports.costBreakdown": "Répartition du coût",
   "costReports.otherCosts": "Autres coûts",
   "costReports.reportDetails": "Détails du rapport",
-  "costReports.trendsNote": "Coûts et énergie par jour",
-  "costReports.recordsNote": "Enregistrements sources et totaux",
+  "costReports.trendsNote": {
+    "one": "Coûts et énergie sur {count} jour",
+    "other": "Coûts et énergie par jour sur {count} jours"
+  },
+  "costReports.recordsNote": {
+    "one": "{count} enregistrement source",
+    "other": "{count} enregistrements sources"
+  },
   "costReports.printsSomePriced": {
     "one": "{n} impression sur {count} entièrement chiffrée",
     "other": "{n} impressions sur {count} entièrement chiffrées"

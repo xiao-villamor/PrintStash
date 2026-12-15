@@ -8146,8 +8146,12 @@
   "costReports.costBreakdown": "コストの内訳",
   "costReports.otherCosts": "その他のコスト",
   "costReports.reportDetails": "レポートの詳細",
-  "costReports.trendsNote": "日ごとのコストと電力",
-  "costReports.recordsNote": "元の記録と合計",
+  "costReports.trendsNote": {
+    "other": "{count}日間の毎日の費用と電力使用量"
+  },
+  "costReports.recordsNote": {
+    "other": "元の記録 {count} 件"
+  },
   "costReports.printsSomePriced": {
     "other": "{count} 件中 {n} 件のプリントに価格がすべてあります"
   },
