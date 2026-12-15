@@ -7701,6 +7701,12 @@
   "costLots.start": "No production lots yet",
   "costLots.title": "Production lots",
   "costLots.newLot": "New lot",
+  "costLots.showArchived": {
+    "one": "Show archived ({count})",
+    "other": "Show archived ({count})"
+  },
+  "costLots.hideArchived": "Hide archived",
+  "costLots.allArchived": "Every lot here is archived. Show archived to see them, or start a new lot.",
   "costLots.empty": "Group prints of one model or assembly to calculate the cost per accepted piece. Include failed prints and retries.",
   "costLots.listFailed": "Could not load cost lots.",
   "costLots.lotFailed": "Could not load this lot.",
@@ -7713,8 +7719,8 @@
   "costLots.colReady": "Ready to ship",
   "costLots.colTotal": "Total",
   "costLots.colDate": "Date",
-  "costLots.draftRow": "Cost per piece appears once the lot is closed.",
-  "costLots.lossRow": "No accepted pieces. The whole lot counts as a loss.",
+  "costLots.draftRow": "Priced when it closes",
+  "costLots.noAccepted": "No accepted pieces",
   "costLots.archivedRow": "Archived. Its prints are free for another lot.",
   "costLots.readyNote": "Accepted pieces not in a shipment yet",
   "costLots.producedNote": "{produced} produced · {rejected} rejected",

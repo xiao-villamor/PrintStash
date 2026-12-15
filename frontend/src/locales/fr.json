@@ -7701,6 +7701,12 @@
   "costLots.start": "Aucun lot de production",
   "costLots.title": "Lots de production",
   "costLots.newLot": "Nouveau lot",
+  "costLots.showArchived": {
+    "one": "Afficher les archivés ({count})",
+    "other": "Afficher les archivés ({count})"
+  },
+  "costLots.hideArchived": "Masquer les archivés",
+  "costLots.allArchived": "Tous les lots ici sont archivés. Affichez les archivés pour les voir, ou créez un nouveau lot.",
   "costLots.empty": "Regroupez les impressions d’un modèle ou d’un assemblage pour calculer le coût par pièce acceptée. Incluez les échecs et les nouvelles tentatives.",
   "costLots.listFailed": "Impossible de charger les lots de coûts.",
   "costLots.lotFailed": "Impossible de charger ce lot.",
@@ -7713,8 +7719,8 @@
   "costLots.colReady": "Prêtes à expédier",
   "costLots.colTotal": "Total",
   "costLots.colDate": "Date",
-  "costLots.draftRow": "Le coût par pièce apparaît une fois le lot clôturé.",
-  "costLots.lossRow": "Aucune pièce acceptée. Tout le lot compte comme une perte.",
+  "costLots.draftRow": "Chiffré à la clôture",
+  "costLots.noAccepted": "Aucune pièce acceptée",
   "costLots.archivedRow": "Archivé. Ses impressions sont libres pour un autre lot.",
   "costLots.readyNote": "Pièces acceptées pas encore dans un envoi",
   "costLots.producedNote": "{produced} produites · {rejected} rejetées",

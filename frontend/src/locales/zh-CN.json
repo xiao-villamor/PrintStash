@@ -7634,6 +7634,11 @@
   "costLots.start": "暂无生产批次",
   "costLots.title": "生产批次",
   "costLots.newLot": "新建批次",
+  "costLots.showArchived": {
+    "other": "显示已归档 ({count})"
+  },
+  "costLots.hideArchived": "隐藏已归档",
+  "costLots.allArchived": "这里的批次都已归档。显示已归档即可查看，或新建批次。",
   "costLots.empty": "将同一模型或装配体的打印归为一批，以计算每件合格品的成本。请包括失败和重试的打印。",
   "costLots.listFailed": "无法加载成本批次。",
   "costLots.lotFailed": "无法加载此批次。",
@@ -7646,8 +7651,8 @@
   "costLots.colReady": "可发货",
   "costLots.colTotal": "合计",
   "costLots.colDate": "日期",
-  "costLots.draftRow": "批次结算后显示每件成本。",
-  "costLots.lossRow": "没有合格件，整批计为损失。",
+  "costLots.draftRow": "关闭时计算",
+  "costLots.noAccepted": "没有合格件",
   "costLots.archivedRow": "已归档，其打印可用于其他批次。",
   "costLots.readyNote": "尚未加入发货的合格件",
   "costLots.producedNote": "生产 {produced} · 不合格 {rejected}",

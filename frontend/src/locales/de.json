@@ -7701,6 +7701,12 @@
   "costLots.start": "Noch keine Produktionslose",
   "costLots.title": "Produktionslose",
   "costLots.newLot": "Neues Los",
+  "costLots.showArchived": {
+    "one": "Archivierte zeigen ({count})",
+    "other": "Archivierte zeigen ({count})"
+  },
+  "costLots.hideArchived": "Archivierte ausblenden",
+  "costLots.allArchived": "Alle Lose hier sind archiviert. Zeige die archivierten an oder starte ein neues Los.",
   "costLots.empty": "Fasse Drucke eines Modells oder einer Baugruppe zusammen, um die Kosten pro akzeptiertem Teil zu berechnen. Zähle Fehldrucke und Wiederholungen mit.",
   "costLots.listFailed": "Die Lose konnten nicht geladen werden.",
   "costLots.lotFailed": "Das Los konnte nicht geladen werden.",
@@ -7713,8 +7719,8 @@
   "costLots.colReady": "Versandbereit",
   "costLots.colTotal": "Summe",
   "costLots.colDate": "Datum",
-  "costLots.draftRow": "Die Kosten pro Stück erscheinen, sobald das Los abgeschlossen ist.",
-  "costLots.lossRow": "Keine angenommenen Stücke. Das ganze Los zählt als Verlust.",
+  "costLots.draftRow": "Preis beim Abschluss",
+  "costLots.noAccepted": "Keine angenommenen Teile",
   "costLots.archivedRow": "Archiviert. Seine Drucke sind für ein anderes Los frei.",
   "costLots.readyNote": "Angenommene Stücke, die noch in keiner Sendung sind",
   "costLots.producedNote": "{produced} produziert · {rejected} ausgesondert",

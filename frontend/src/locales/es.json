@@ -7701,6 +7701,12 @@
   "costLots.start": "Aún no hay lotes de producción",
   "costLots.title": "Lotes de producción",
   "costLots.newLot": "Nuevo lote",
+  "costLots.showArchived": {
+    "one": "Mostrar archivados ({count})",
+    "other": "Mostrar archivados ({count})"
+  },
+  "costLots.hideArchived": "Ocultar archivados",
+  "costLots.allArchived": "Todos los lotes están archivados. Muestra los archivados para verlos o crea un lote nuevo.",
   "costLots.empty": "Agrupa las impresiones de un modelo o conjunto para calcular el coste por pieza aceptada. Incluye los fallos y reintentos.",
   "costLots.listFailed": "No se pudieron cargar los lotes de coste.",
   "costLots.lotFailed": "No se pudo cargar el lote.",
@@ -7713,8 +7719,8 @@
   "costLots.colReady": "Listas para enviar",
   "costLots.colTotal": "Total",
   "costLots.colDate": "Fecha",
-  "costLots.draftRow": "El coste por pieza aparece al cerrar el lote.",
-  "costLots.lossRow": "Ninguna pieza aceptada. Todo el lote cuenta como pérdida.",
+  "costLots.draftRow": "Se calcula al cerrarlo",
+  "costLots.noAccepted": "Ninguna pieza aceptada",
   "costLots.archivedRow": "Archivado. Sus impresiones quedan libres para otro lote.",
   "costLots.readyNote": "Piezas aceptadas que aún no están en un envío",
   "costLots.producedNote": "{produced} producidas · {rejected} rechazadas",

@@ -7634,6 +7634,11 @@
   "costLots.start": "生産ロットがありません",
   "costLots.title": "生産ロット",
   "costLots.newLot": "新規ロット",
+  "costLots.showArchived": {
+    "other": "アーカイブを表示 ({count})"
+  },
+  "costLots.hideArchived": "アーカイブを隠す",
+  "costLots.allArchived": "ここにあるロットはすべてアーカイブ済みです。アーカイブを表示するか、新しいロットを作成してください。",
   "costLots.empty": "同じモデルやアセンブリの印刷をまとめると、合格品1個あたりのコストを計算できます。失敗や再印刷も含めてください。",
   "costLots.listFailed": "原価ロットを読み込めませんでした。",
   "costLots.lotFailed": "このロットを読み込めませんでした。",
@@ -7646,8 +7651,8 @@
   "costLots.colReady": "出荷可能",
   "costLots.colTotal": "合計",
   "costLots.colDate": "日付",
-  "costLots.draftRow": "1 個あたりのコストはロットを締めると表示されます。",
-  "costLots.lossRow": "合格品がありません。ロット全体が損失になります。",
+  "costLots.draftRow": "締めたときに算出",
+  "costLots.noAccepted": "合格品なし",
   "costLots.archivedRow": "アーカイブ済み。印刷は別のロットに使えます。",
   "costLots.readyNote": "まだ出荷に含まれていない合格品",
   "costLots.producedNote": "製造 {produced} · 不合格 {rejected}",
