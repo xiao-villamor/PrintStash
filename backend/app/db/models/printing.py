@@ -241,6 +241,7 @@ class PrinterTool(SQLModel, table=True):
         UniqueConstraint(
             "printer_id", "source", "tool_key", name="uq_printer_tools_source_key"
         ),
+        enum_check("source", MaterialSource),
     )
 
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -251,7 +252,7 @@ class PrinterTool(SQLModel, table=True):
     source: MaterialSource = Field(
         default=MaterialSource.MANUAL,
         sa_column=Column(
-            SAEnum(MaterialSource), nullable=False, server_default="MANUAL"
+            EnumText(MaterialSource), nullable=False, server_default="manual"
         ),
     )
     observed_at: Optional[NaiveDatetime] = None
@@ -270,6 +271,7 @@ class PrinterMaterialSlot(SQLModel, table=True):
             "slot_key",
             name="uq_printer_material_slot_source_key",
         ),
+        enum_check("source", MaterialSource),
     )
 
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -289,7 +291,7 @@ class PrinterMaterialSlot(SQLModel, table=True):
     source: MaterialSource = Field(
         default=MaterialSource.MANUAL,
         sa_column=Column(
-            SAEnum(MaterialSource), nullable=False, server_default="MANUAL"
+            EnumText(MaterialSource), nullable=False, server_default="manual"
         ),
     )
     # Reported by the printer or Spoolman as free text; display only.

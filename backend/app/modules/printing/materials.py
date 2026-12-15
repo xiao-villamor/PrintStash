@@ -61,12 +61,20 @@ class MaterialStateError(Exception):
         self.code = code
 
 
+# These sources report no material. A Moonraker spool number is tracking
+# evidence only. A QIDI Box sensor proves that a slot holds a spool, but not
+# what it holds, so neither can decide compatibility.
+_UNDESCRIBED_SOURCES = frozenset(
+    {MaterialSource.MOONRAKER_SPOOLMAN, MaterialSource.QIDI_BOX}
+)
+
+
 def _provider_stale(provider_current: bool, observed_at: datetime | None) -> bool:
     return observed_at is None or not provider_current
 
 
 def _confidence(source: MaterialSource) -> str:
-    if source == MaterialSource.BAMBU_AMS:
+    if source in (MaterialSource.BAMBU_AMS, MaterialSource.QIDI_BOX):
         return "provider_reported"
     if source == MaterialSource.MOONRAKER_SPOOLMAN:
         return "externally_tracked"
@@ -191,14 +199,21 @@ def read_material_state(session: Session, printer_id: int) -> PrinterMaterialSta
     for row in visible:
         # Legacy Moonraker rows may still contain fields joined by an unverified
         # number. The number remains a reference in the reporting printer's feed.
-        external = row.source == MaterialSource.MOONRAKER_SPOOLMAN
+        # A QIDI Box sensor proves occupancy, but its FilaMan number is likewise
+        # only a reference into an inventory PrintStash cannot identify.
+        external = row.source in (
+            MaterialSource.MOONRAKER_SPOOLMAN,
+            MaterialSource.QIDI_BOX,
+        )
         number = row.spool_id
         slots.append(
             MaterialSlotRead(
                 slot_key=row.slot_key,
                 label=row.label,
                 tool_key=row.tool_key,
-                state=MaterialSlotState.UNKNOWN if external else row.state,
+                state=MaterialSlotState.UNKNOWN
+                if row.source == MaterialSource.MOONRAKER_SPOOLMAN
+                else row.state,
                 source=row.source,
                 confidence=_confidence(row.source),  # type: ignore[arg-type]
                 material_type=None if external else row.material_type,
@@ -608,7 +623,7 @@ def compatibility_for_printer(
         )
         for slot in state.slots
         if not slot.stale
-        and slot.source != MaterialSource.MOONRAKER_SPOOLMAN
+        and slot.source not in _UNDESCRIBED_SOURCES
         and "material_type_mismatch" in result.reasons
     ]
     tools = [
@@ -694,7 +709,7 @@ def compatibility_for_material_state(
     physical_slots = [
         row
         for row in state.slots
-        if not row.stale and row.source != MaterialSource.MOONRAKER_SPOOLMAN
+        if not row.stale and row.source not in _UNDESCRIBED_SOURCES
     ]
     loaded = [row for row in physical_slots if row.state == MaterialSlotState.LOADED]
     explicit_slots = [

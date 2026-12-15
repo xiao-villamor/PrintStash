@@ -305,7 +305,8 @@ def effective_physical_slots(
     printer: Printer, rows: Iterable[PrinterMaterialSlot]
 ) -> list[PrinterMaterialSlot]:
     # A Moonraker spool number describes external tracking. Even when a legacy
-    # row carries catalog fields, it cannot establish a physical feed.
+    # row carries catalog fields, it cannot establish a physical feed. A QIDI
+    # Box slot proves occupancy only, and its spool_id holds FilaMan's number.
     provider_current = (
         printer.provider_material_sync_enabled
         and printer.status not in {PrinterStatus.UNKNOWN, PrinterStatus.OFFLINE}

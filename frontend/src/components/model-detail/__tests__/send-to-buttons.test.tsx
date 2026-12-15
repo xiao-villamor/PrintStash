@@ -1735,6 +1735,50 @@ describe("Prepare print destination", () => {
 });
 
 describe("SendToButtons sliced archives", () => {
+  it("shows the QIDI Box slots a Moonraker printer reports", async () => {
+    const box = (position: number, state: "loaded" | "empty", number: number | null) => ({
+      label: `Box 1 slot ${position}`,
+      slot_key: `qidi_box:0:${position}`,
+      source: "qidi_box" as const,
+      confidence: "provider_reported" as const,
+      observed_at: "2026-01-01T04:30:00Z",
+      stale: false,
+      state,
+      material_type: null,
+      material_brand: null,
+      color_hex: null,
+      spool_id: null,
+      spool_name: null,
+      spool_filament_id: null,
+      tool_key: null,
+      external_spool_id: number,
+    });
+    renderPanel({
+      open: true,
+      initialDeliveryMode: "queue",
+      onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+      printers: [aPrinter({ id: 7, name: "QIDI Plus4", provider: "moonraker" })],
+      materialStates: [
+        {
+          printer_id: 7,
+          updated_at: "2026-01-01T04:30:00Z",
+          provider_sync_enabled: true,
+          slots: [box(1, "loaded", 7), box(2, "empty", null)],
+          tools: [],
+        } satisfies PrinterMaterialStateRead,
+      ],
+    });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Recorded printer slots" }));
+
+    expect(screen.getByText("Box 1 slot 1").parentElement).toHaveTextContent(
+      "Provider state · Loaded · FilaMan #7 (unverified)",
+    );
+    expect(screen.getByText("Box 1 slot 2").parentElement).toHaveTextContent(
+      "Provider state · Empty",
+    );
+  });
+
   it("shows recorded Moonraker slots when inventory is off", async () => {
     renderPanel({
       open: true,
