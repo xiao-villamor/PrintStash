@@ -16,6 +16,7 @@ import {
   type RenderAppOptions,
 } from "@/test-support/render";
 import { AuthContext } from "@/lib/auth-context";
+import { lotText } from "../text";
 import { CostLotsPanel } from "..";
 
 const path = "/api/v1/cost-lots";
@@ -646,5 +647,100 @@ describe("CostLotsPanel", () => {
     expect(screen.queryByText("Workshop run")).not.toBeInTheDocument();
     expect(app.client.getQueriesData({ queryKey: ["cost-lots"] })).toEqual([]);
     expect(app.client.getMutationCache().getAll()).toHaveLength(0);
+  });
+
+  describe("review failures", () => {
+    async function requestPreview(app: ReturnType<typeof setup>) {
+      await app.open();
+      const button = screen.getByRole("button", { name: "Preview lot" });
+      await waitFor(() => expect(button).toBeEnabled());
+      await app.user.click(button);
+    }
+
+    it("asks for a new preview when the draft moved during review", async () => {
+      const app = setup({
+        routes: { [`POST ${lotPath}/preview`]: () => json({ ...pending, version: 9 }) },
+      });
+      await requestPreview(app);
+      expect(await screen.findByRole("alert")).toBeVisible();
+      expect(screen.queryByRole("heading", { name: "Lot preview" })).toBeNull();
+    });
+
+    it("reports a preview the server could not build", async () => {
+      const app = setup({
+        routes: { [`POST ${lotPath}/preview`]: () => json({ detail: "boom" }, 500) },
+      });
+      await requestPreview(app);
+      expect(await screen.findByRole("alert")).toBeVisible();
+    });
+
+    it("rereads a draft whose preview conflicts", async () => {
+      const app = setup({
+        routes: {
+          [`POST ${lotPath}/preview`]: () => json({ detail: "cost_lot_version_conflict" }, 409),
+        },
+      });
+      await requestPreview(app);
+      expect(await screen.findByRole("alert")).toBeVisible();
+      await waitFor(() =>
+        expect(app.requests().filter(({ url }) => url === lotPath).length).toBeGreaterThan(1),
+      );
+    });
+
+    it("withholds closure while confirmed output is being changed", async () => {
+      const app = setup({
+        routes: {
+          [`GET ${lotPath}`]: () => json(confirmed),
+          [`POST ${lotPath}/preview`]: () => json(reviewed),
+        },
+      });
+      await app.open();
+      await app.preview();
+      const produced = screen.getByRole("textbox", { name: "Produced" });
+      await app.user.clear(produced);
+      await app.user.type(produced, "x");
+      expect(screen.getByText(lotText("outputUnconfirmed"))).toBeVisible();
+      expect(
+        screen.getByRole("checkbox", { name: "I accept the estimated costs in this preview." }),
+      ).toBeDisabled();
+    });
+  });
+
+  describe("draft editing", () => {
+    it("discards changed edits only after confirmation", async () => {
+      const app = setup();
+      await app.open();
+      await app.user.click(screen.getByRole("button", { name: "Edit draft" }));
+      await app.user.type(screen.getByRole("textbox", { name: "Lot reference" }), " B");
+      await app.user.click(screen.getByRole("button", { name: "Cancel" }));
+      const dialog = screen.getByRole("dialog", { name: lotText("discard") });
+      await app.user.click(within(dialog).getByRole("button", { name: lotText("discard") }));
+      expect(screen.queryByRole("textbox", { name: "Lot reference" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Edit draft" })).toBeVisible();
+    });
+
+    it("leaves an unchanged edit at once", async () => {
+      const app = setup();
+      await app.open();
+      await app.user.click(screen.getByRole("button", { name: "Edit draft" }));
+      await app.user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("textbox", { name: "Lot reference" })).toBeNull();
+    });
+
+    it("rereads candidates when an attempt was assigned elsewhere", async () => {
+      const app = setup({
+        routes: { [`PATCH ${lotPath}`]: () => json({ detail: "cost_lot_attempt_assigned" }, 409) },
+      });
+      await app.open();
+      await app.user.click(screen.getByRole("button", { name: "Edit draft" }));
+      await app.user.type(screen.getByRole("textbox", { name: "Lot reference" }), " B");
+      const candidateReads = () =>
+        app.requests().filter(({ url }) => url.startsWith(`${path}/candidates`)).length;
+      const before = candidateReads();
+      await app.user.click(screen.getByRole("button", { name: "Save draft" }));
+      expect(await screen.findByRole("alert")).toBeVisible();
+      await waitFor(() => expect(candidateReads()).toBeGreaterThan(before));
+    });
   });
 });
