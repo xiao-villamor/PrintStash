@@ -78,8 +78,9 @@ triangulation. It reads a private duplicate of the caller's descriptor with
 positioned reads, so a declined read leaves the source at offset zero for the
 Python reader, which then reads the whole source against the same deadline.
 It declines line continuations and number tokens outside the plain decimal
-alphabet, which covers underscores, `inf` and `nan`. It checks the deadline
-on the first line and every 256th line after it. Arrays grow in fixed blocks
+alphabet, which covers underscores, `inf` and `nan`. Indices longer than 19
+digits go to Python so its configured integer limit also covers leading
+zeros. Both readers check the deadline on every line. Arrays grow in fixed blocks
 and move into exactly sized NumPy arrays one block at a time. The caller
 keeps the source snapshot, forward-reference and empty-array checks. The
 adapter checks `OBJ_PREVIEW_ABI`; an older module keeps the Python reader.

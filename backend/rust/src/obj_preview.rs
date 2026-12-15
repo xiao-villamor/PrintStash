@@ -8,12 +8,9 @@
 //! the same.
 //!
 //! Every outcome is either the Python reader's or [`Failure::Declined`]. A line
-//! continuation, or a number token with a byte outside the plain decimal
-//! alphabet, declines: the caller then reads the whole source again with
-//! the Python reader. That keeps underscores, `inf`, `nan` and other
-//! Python-specific spellings in one parser. Inside the plain alphabet, Rust's
-//! `f64` grammar and rounding match Python's `float` and the integer grammar
-//! matches `int`.
+//! continuation, a long index or a number outside the plain decimal alphabet
+//! sends the source back to Python. Python owns the configurable digit limit
+//! for integers and spellings such as underscores, `inf` and `nan`.
 //!
 //! Positions and indices are kept in fixed-size blocks, so the arrays grow
 //! without reallocating. They are copied into exactly sized caller buffers
@@ -50,8 +47,6 @@ pub struct Limits {
 pub const MAX_LINE_LIMIT: usize = 1 << 24;
 const READ_BYTES: usize = 1 << 20;
 const BLOCK: usize = 3 * (1 << 14);
-/// Lines between deadline checks; the first line is always checked.
-const DEADLINE_STRIDE: usize = 256;
 
 /// Values appended in fixed-capacity blocks, then moved out once.
 struct Blocks<T> {
@@ -156,32 +151,35 @@ fn coordinate(token: &[u8]) -> Result<f64, Failure> {
     }
 }
 
-/// A signed decimal `int(token)`, saturated far beyond any vertex index.
+/// A signed decimal index before resolving relative references.
 enum Index {
-    Positive(u128),
-    Negative(u128),
+    Positive(u64),
+    Negative(u64),
 }
 
 fn index(token: &[u8]) -> Result<Index, Failure> {
-    if !token
-        .iter()
-        .all(|&byte| matches!(byte, b'0'..=b'9' | b'+' | b'-'))
-    {
-        return Err(Failure::Declined);
-    }
     let (negative, digits) = match token.split_first() {
         Some((b'-', rest)) => (true, rest),
         Some((b'+', rest)) => (false, rest),
         _ => (false, token),
     };
-    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+    if digits.is_empty() {
         return Err(Failure::InvalidSource);
     }
-    let magnitude = digits.iter().fold(0u128, |value, &digit| {
-        value
-            .saturating_mul(10)
-            .saturating_add(u128::from(digit - b'0'))
-    });
+    // Every int64 index fits in 19 decimal digits, and every 19-digit
+    // magnitude fits in u64. Let int() enforce Python's configured digit
+    // limit on longer spellings, including arbitrarily many leading zeros.
+    if digits.len() > 19 {
+        return Err(Failure::Declined);
+    }
+    let mut magnitude = 0u64;
+    for &digit in digits {
+        match digit {
+            b'0'..=b'9' => magnitude = magnitude * 10 + u64::from(digit - b'0'),
+            b'+' | b'-' => return Err(Failure::InvalidSource),
+            _ => return Err(Failure::Declined),
+        }
+    }
     Ok(if negative {
         Index::Negative(magnitude)
     } else {
@@ -198,13 +196,26 @@ struct Parser {
 }
 
 impl Parser {
+    fn new(limits: Limits) -> Self {
+        Self {
+            limits,
+            lines: 0,
+            consumed: 0,
+            preview: Preview {
+                positions: Blocks::new(),
+                indices: Blocks::new(),
+            },
+            polygon: Vec::new(),
+        }
+    }
+
     fn line(&mut self, raw: &[u8]) -> Result<(), Failure> {
         self.lines += 1;
         self.consumed += raw.len();
         if raw.len() > self.limits.max_line_bytes
             || self.consumed > self.limits.max_source_bytes
             || self.lines > self.limits.max_lines
-            || (self.lines % DEADLINE_STRIDE == 1 && Instant::now() > self.limits.deadline)
+            || Instant::now() > self.limits.deadline
         {
             return Err(Failure::ResourceLimit);
         }
@@ -248,7 +259,7 @@ impl Parser {
         if self.preview.triangle_count() + corners - 2 > self.limits.max_triangles {
             return Err(Failure::ResourceLimit);
         }
-        let count = self.preview.vertex_count() as u128;
+        let count = self.preview.vertex_count() as u64;
         self.polygon.clear();
         for token in tokens {
             let vertex = token.split(|&byte| byte == b'/').next().unwrap_or(token);
@@ -294,16 +305,7 @@ fn fill(source: &mut impl Read, buffer: &mut [u8]) -> Result<usize, Failure> {
 
 /// Read `source` from its current position to the end.
 pub fn read(source: &mut impl Read, limits: Limits) -> Result<Preview, Failure> {
-    let mut parser = Parser {
-        limits,
-        lines: 0,
-        consumed: 0,
-        preview: Preview {
-            positions: Blocks::new(),
-            indices: Blocks::new(),
-        },
-        polygon: Vec::new(),
-    };
+    let mut parser = Parser::new(limits);
     // A pending line that exceeds the limit is refused before the buffer
     // fills; callers bound `max_line_bytes` by `MAX_LINE_LIMIT`.
     let capacity = READ_BYTES.max(2 * (limits.max_line_bytes + 1));
@@ -433,6 +435,15 @@ mod tests {
         ] {
             assert_eq!(arrays(source, limits).err(), Some(Failure::ResourceLimit));
         }
+    }
+
+    #[test]
+    fn refuses_the_first_line_after_the_deadline() {
+        let mut parser = Parser::new(limits());
+        parser.line(b"v 0 0 0\n").unwrap();
+        parser.limits.deadline = Instant::now() - Duration::from_secs(1);
+
+        assert_eq!(parser.line(b"f 1 1 1\n"), Err(Failure::ResourceLimit));
     }
 
     #[test]

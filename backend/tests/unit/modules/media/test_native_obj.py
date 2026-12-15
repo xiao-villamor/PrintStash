@@ -219,6 +219,10 @@ class TestReadPreview:
     @pytest.mark.parametrize(
         "payload",
         [
+            pytest.param(
+                b"v 0 0 0\nf " + b"0" * 5000 + b"1 1 1\n",
+                id="zero-padded-index-beyond-python-digit-limit",
+            ),
             pytest.param(b"v 1_0 0 0\nv 0 0 0\nv 0 1 0\nf 1 2 3\n", id="underscore"),
             pytest.param(b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 \\\n2 3\n", id="continued"),
             pytest.param(b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 \\", id="open-continued"),
