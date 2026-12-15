@@ -235,9 +235,8 @@ describe("OverviewDashboard", () => {
       "/printers/1",
     );
     expect(ender).toHaveTextContent("60%");
-    expect(
-      within(printers).getByText("The mark on each bar is the fleet success rate, 90%."),
-    ).toBeVisible();
+    expect(within(printers).getByText("Against the fleet (90%)")).toBeVisible();
+    expect(within(printers).getByText(/^Success rate counts finished prints:/)).toBeVisible();
   });
 
   it("sorts the printers by the column chosen", async () => {
