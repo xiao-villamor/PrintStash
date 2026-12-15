@@ -3,7 +3,7 @@
 Fresh application processes use real SQLite, storage, DBOS and public archive
 routes. The process observer exposes a committed boundary; cancellation and
 SIGKILL originate outside the worker. Expanded staging is observed throughout
-an input larger than its one-member window, rather than only at first publish.
+an input larger than the staging budget, including the first publication.
 """
 
 from __future__ import annotations
@@ -77,6 +77,28 @@ class BatchProcess:
     processes: list[subprocess.Popen]
     log: TextIO
 
+    def write_archive(self) -> None:
+        self.archive.write_bytes(
+            zip_bytes(
+                {f"part-{i}.gcode": body for i, body in enumerate(self.payloads)},
+                compress=False,
+            )
+        )
+
+    def allow_two_members(self) -> None:
+        self.environment.update(
+            VAULT_INGESTION_BATCH_MAX_FILES="2",
+            VAULT_INGESTION_BATCH_MAX_MB="2",
+        )
+
+    def assert_prepared(self, held: dict, slots: int) -> None:
+        assert held["scratch_claims"] == slots
+        assert len(held["scratch_rows"]) == slots
+        if slots == 2:
+            assert held["prepared"] == hashlib.sha256(self.payloads[1]).hexdigest()
+        else:
+            assert held["prepared"] is None
+
     def start(self, role: str, argument: str) -> subprocess.Popen:
         environment = dict(self.environment)
         if role.startswith("start"):
@@ -111,15 +133,10 @@ def batch_process(tmp_path: Path):
         for index in range(4)
     )
     archive = tmp_path / "batch.zip"
-    archive.write_bytes(
-        zip_bytes(
-            {f"part-{index}.gcode": payload for index, payload in enumerate(payloads)},
-            compress=False,
-        )
-    )
     processes = []
     with tempfile.TemporaryFile(mode="w+") as log:
         batch = BatchProcess(environment, archive, payloads, processes, log)
+        batch.write_archive()
         try:
             yield batch
         finally:
@@ -133,9 +150,15 @@ def batch_process(tmp_path: Path):
 
 class TestBatchInterruption:
     @pytest.mark.critical
-    def test_cancels_before_consuming_the_next_entry(self, batch_process) -> None:
+    @pytest.mark.parametrize("slots", [1, 2])
+    def test_cancels_before_consuming_the_next_entry(
+        self, batch_process, slots
+    ) -> None:
+        if slots == 2:
+            batch_process.allow_two_members()
         process = batch_process.start("start", str(batch_process.archive))
         held = _ready(process, batch_process.log)
+        batch_process.assert_prepared(held, slots)
         assert (
             held["first"]["sha256"]
             == hashlib.sha256(batch_process.payloads[0]).hexdigest()
@@ -155,14 +178,35 @@ class TestBatchInterruption:
         assert all(entry["file_id"] is None for entry in outcome["entries"][1:]), (
             outcome
         )
-        assert len(outcome["expanded_paths"]) == 1, outcome
+        assert len(outcome["expanded_paths"]) == slots, outcome
+        assert outcome["scratch"]["scratch_rows"] == []
+        assert outcome["scratch"]["scratch_children"] == []
+        assert outcome["scratch"]["scratch_claims"] == 0
         assert outcome["entries"][0]["file_id"] == held["first"]["file_id"]
         assert outcome["entries"][0]["state"] == "imported"
 
     @pytest.mark.critical
-    def test_recovers_a_batch_after_process_death(self, batch_process) -> None:
-        interrupted = batch_process.start("start", str(batch_process.archive))
+    @pytest.mark.parametrize(
+        ("slots", "role"), [(1, "start"), (2, "start"), (2, "start-partial")]
+    )
+    def test_recovers_a_batch_after_process_death(
+        self, batch_process, slots, role
+    ) -> None:
+        if slots == 2:
+            batch_process.allow_two_members()
+        if role == "start-partial":
+            # Make the next member take multiple reads, within the two-slot budget.
+            first, _, *rest = batch_process.payloads
+            batch_process.payloads = first, oversized_gcode(1_350_000), *rest
+            batch_process.write_archive()
+        interrupted = batch_process.start(role, str(batch_process.archive))
         held = _ready(interrupted, batch_process.log)
+        if role == "start-partial":
+            assert held["scratch_claims"] == slots
+            assert held["prepared"] is None
+            assert 0 < held["partial_bytes"] < len(batch_process.payloads[1])
+        else:
+            batch_process.assert_prepared(held, slots)
         assert (
             held["first"]["sha256"]
             == hashlib.sha256(batch_process.payloads[0]).hexdigest()
@@ -184,12 +228,22 @@ class TestBatchInterruption:
             batch_process.payloads
         ), outcome
         assert outcome["attempts"] > 1 or outcome["resubmits"] > 0, outcome
+        assert all(outcome["reaped"]["released"])
+        assert outcome["reaped"]["scratch_rows"] == []
+        assert outcome["reaped"]["scratch_children"] == []
+        assert outcome["reaped"]["scratch_claims"] == 0
 
     @pytest.mark.critical
-    def test_bounds_peak_staging_throughout_the_batch(self, batch_process) -> None:
+    @pytest.mark.parametrize("slots", [1, 2])
+    def test_bounds_peak_staging_throughout_the_batch(
+        self, batch_process, slots
+    ) -> None:
+        if slots == 2:
+            batch_process.allow_two_members()
         assert sum(map(len, batch_process.payloads)) > 2 * _WINDOW_BYTES
         process = batch_process.start("start", str(batch_process.archive))
         held = _ready(process, batch_process.log)
+        batch_process.assert_prepared(held, slots)
 
         outcome = _outcome(process, batch_process.log, "continue\n")
 
@@ -225,7 +279,7 @@ class TestBatchInterruption:
             map(len, batch_process.payloads)
         ), outcome
         assert outcome["peak_staging_bytes"] <= (
-            held["staging_baseline"] + _WINDOW_BYTES
+            held["staging_baseline"] + slots * _WINDOW_BYTES
         ), outcome
         assert {item["sha256"] for item in outcome["originals"]} == {
             hashlib.sha256(payload).hexdigest() for payload in batch_process.payloads

@@ -12,8 +12,12 @@ prototypes separate from the application.
 
 | Python entry point | Operation |
 | --- | --- |
+| `MeshWindows` | Keep a split 3MF tag across reads. Admission receives counts for mesh-only windows and original bytes otherwise. Scene and plate readers request only markup, including declarations and unknown tags. |
+| `DeflatedMeshWindows` | Inflate bounded blocks from a ZIP member opened by Python. Check size, CRC and end of stream before yielding the final window. |
 | `AsciiStlReader` | ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
-| `facet_topology` | Weld independent corners for measurement, check edge pairing and winding, and find the first face per component |
+| `measure_arrays` | Measure referenced STL and OBJ positions, check original closure, weld only open seams and return extents with a signed integral or a topology verdict |
+| `translated_scene` | Measure an admitted translation-only build in one call using referenced source extrema and signed resource volumes |
+| `indexed_volume` | Check the original indexed surface and integrate closed components without exporting edge or component arrays |
 | `canonical_geometry` | Physical and normalized geometry keys, the exact indexed sample and the D2 seed for a normalized fingerprint mesh |
 | `matte_depth` | Front-face count and nearest pixel fragments for the six orthographic fingerprint views |
 | `face_frame` | Studio unit normals and angle cosines for a bounded batch of float32 triangles, with float64 intermediate arithmetic |
@@ -21,23 +25,72 @@ prototypes separate from the application.
 | `weld_ids` | Sorted studio position IDs with float32 ties-to-even rounding on the render grid |
 | `SurfaceIndex` | Stable median splits and bounded closest-point queries over a snapshot of the cleaned triangles |
 | `floor_grid_candidates` | Per-pixel studio floor-grid pass; `hypot`/`pow` stay in NumPy on the compact candidates |
+| `rotate_points`, `rotate_vertices` | Translate and rotate float64 STL positions, and check the float32 studio product against the host BLAS |
+| `decode_binary_into` | Decode a bounded chunk directly into the final float64 facet buffer after validating the output layout |
+| `BinaryStlScan` | Validate complete binary STL chunks and retain the ordered float64 coordinate hash, count and bounds before rotation |
+| `StreamingDepth` | Project streamed STL chunks into one bounded depth buffer and charge each chunk to the shared candidate budget |
+| `StudioView` | Rotate the prepared vertices once and keep the depth and colour buffers across face chunks. Equal depths keep the first fragment. |
+| `finish_studio_2x` | Reduce a 2× RGBA frame with premultiplied Lanczos filtering, restore straight alpha and apply the shared vignette |
 | `cover_spans` | Candidate spans of a face block inside its clipped bounds |
 | `cover_depth_normals` | One cover depth call, then hits ordered by pixel with interpolated unit normals |
 | `cover_depth_shade`, `preview_shade` | The same, shaded with the studio preview shader into the frame |
 
-`app/modules/media/native_render.py`, `native_stl.py` and `native_proximity.py` adapt the kernels to
+`app/modules/media/native_render.py`, `native_camera.py`, `native_stl.py` and
+`native_proximity.py` adapt the kernels to
 the `printstash_core` callbacks and load them only when the module's `ABI`
 matches. Covers stay byte-identical: the floor grid evaluates its per-axis
 vectors with the reference NumPy expressions, and native shading is used only
 after a load-time comparison with NumPy on the running CPU (OpenBLAS `@` and
 `pow` vary by CPU); otherwise NumPy shades.
 
-STL measurement can use the native facet kernel on admitted float64 corners
-and int64 faces. Quantization groups positions, while each group keeps its
-first source coordinate. The NumPy integral still uses the first face of each
-connected component as its origin. Rendering keeps the original corners.
-Indexed meshes, noncontiguous inputs and earlier extensions keep the NumPy
-topology path. The prototype C entry points stay behind `prototypes`.
+Build for the baseline target. The x86-64 filter checks AVX2, then SSE4.1
+at runtime and otherwise runs the same integer filter on the baseline CPU.
+Rotation checks FMA independently. On x86-64 without FMA the product rounds
+before the addition, as it does in older BLAS kernels. A worker compares
+both precisions with its installed BLAS before enabling the studio camera.
+If either check fails, the block renderer uses NumPy for rotation. The
+streamed camera only needs the float64 check.
+
+The STL reader keeps grammar selection, record counts, deadlines, EOF and
+source identity checks. A full binary read preallocates from the same
+descriptor's validated header and writes only to private, disjoint slices
+until EOF. On binary streaming reads the camera borrows the
+immutable records, updates scan evidence and projects the same decoded
+chunk in place. If a partial tile is required the depth field is handed off
+before the portable renderer processes the declined chunk. The source
+digest is compared across complete passes before any result is published.
+
+The filter is qualified independently against Pillow. A declined camera
+can still use it. Other sampling ratios, frames taller than twice their
+width, unsupported layouts and older extensions keep the portable image
+path. The worker frames streamed and sampled STL thumbnails before WebP
+encoding. Explicit PNG requests keep their original raster.
+
+The 3MF window check has its own ABI. The package reader still owns ZIP
+limits, CRC checks, chunk boundaries, cancellation and XML interpretation.
+The native scan joins a split tag, inspects every opening delimiter and counts every occurrence
+of `triangle`, including those in text, for the existing admission limit.
+
+Independent STL corners keep the first source coordinate in each weld.
+The visual loader validates the complete read and retains the source snapshot
+check. Only consumers of scan evidence compute the coordinate digest. The
+measurement kernel computes dimensions on all original corners before the
+weld. An indexed array with unused slots keeps referenced-only dimensions.
+
+For a translation-only 3MF build, source extrema and raw signed volume
+are computed once per referenced mesh. Every placement contributes in
+build order. A nonidentity linear transform, even by one bit, keeps the
+general affine path. Zero or overflowing source integrals retain the
+existing power-of-two range recovery.
+
+The volume kernels keep the first face of each shell as the local origin.
+For compatibility with the source recipe, Rust reduces contiguous groups of
+4096 terms in NumPy's float64 pairwise order, divides each subtotal by six,
+then uses `fsum` for the final rounded result. An open 3MF resource still
+requires whole-scene evaluation. Neither source buffers nor winding are
+repaired in place. Older extensions and unsupported layouts keep the
+portable implementation. The prototype C entry points stay behind
+`prototypes`.
 
 The fingerprint adapter supplies the recipe version and formatted physical
 scale. Rust sorts the quantized cells with original indices as tie breakers

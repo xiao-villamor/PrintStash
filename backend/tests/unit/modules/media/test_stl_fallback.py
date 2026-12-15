@@ -104,6 +104,26 @@ def _write_hostile_ascii(path: Path) -> Path:
 
 
 class TestRenderStlThumbnail:
+    def test_sampled_webp_matches_normalization_of_the_lossless_preview(self, tmp_path):
+        from app.modules.media import thumbnail
+
+        path = tmp_path / "sample.stl"
+        _write_renderable_binary_stl(path, 64)
+        png = stl_fallback.render_stl_thumbnail(
+            path, width=320, height=240, max_triangles=32
+        )
+        direct = stl_fallback.render_stl_thumbnail(
+            path, width=320, height=240, max_triangles=32, output_format="WEBP"
+        )
+        assert png is not None and direct is not None
+        assert direct.complete == png.complete
+        assert direct.raster_candidates == png.raster_candidates
+        assert direct.image == thumbnail.to_webp(png.image, width=320)
+        assert (
+            thumbnail.to_webp(direct.image, width=320, renderer_encoded=True)
+            == direct.image
+        )
+
     def test_uses_the_selected_material_colour(self, tmp_path: Path) -> None:
         path = tmp_path / "canonical-material.stl"
         _write_renderable_binary_stl(path, 12)
@@ -112,7 +132,7 @@ class TestRenderStlThumbnail:
             result = stl_fallback.render_stl_thumbnail(path, width=64, height=48)
 
         assert result is not None
-        pixels = np.asarray(Image.open(io.BytesIO(result.png)).convert("RGBA"))
+        pixels = np.asarray(Image.open(io.BytesIO(result.image)).convert("RGBA"))
         shaded = pixels[:, :, :3][pixels[:, :, 3] > 20]
         assert shaded.size > 0
         assert float(shaded[:, 0].mean()) > float(shaded[:, 1].mean()) + 5.0
@@ -158,7 +178,7 @@ class TestRenderStlThumbnail:
         assert result.triangle_count == len(mesh.faces)
         assert result.sampled_triangles == stl_fallback._MAX_SAMPLED_TRIANGLES
 
-        pixels = np.asarray(Image.open(io.BytesIO(result.png)).convert("RGBA"))
+        pixels = np.asarray(Image.open(io.BytesIO(result.image)).convert("RGBA"))
         visible = pixels[:, :, 3] > 20
         ys, xs = np.where(visible)
         assert visible.mean() > 0.10  # visible silhouette, not a sparse point cloud
@@ -188,7 +208,7 @@ class TestRenderStlThumbnail:
         assert result is not None
         assert result.triangle_count == triangle_count
         assert result.sampled_triangles == stl_fallback._MAX_SAMPLED_TRIANGLES
-        pixels = np.asarray(Image.open(io.BytesIO(result.png)).convert("RGBA"))
+        pixels = np.asarray(Image.open(io.BytesIO(result.image)).convert("RGBA"))
         visible = pixels[:, :, 3] > 20
         ys, xs = np.where(visible)
         assert visible.mean() >= 0.08
@@ -269,7 +289,7 @@ class TestRenderStlThumbnail:
             result = stl_fallback.render_stl_thumbnail(path, width=160, height=120)
 
         assert result is not None
-        pixels = np.asarray(Image.open(io.BytesIO(result.png)).convert("RGBA"))
+        pixels = np.asarray(Image.open(io.BytesIO(result.image)).convert("RGBA"))
         alpha = pixels[:, :, 3]
         center = alpha[alpha.shape[0] // 2, alpha.shape[1] // 2]
         assert center < 32
@@ -542,7 +562,7 @@ class TestRenderStlThumbnail:
 
         assert result is not None
         assert result.complete is False
-        pixels = np.asarray(Image.open(io.BytesIO(result.png)).convert("RGBA"))
+        pixels = np.asarray(Image.open(io.BytesIO(result.image)).convert("RGBA"))
         assert pixels[pixels.shape[0] // 2, pixels.shape[1] // 2, 3] < 32
 
     def test_renders_a_dense_microfaceted_annulus_as_one_connected_ring(
@@ -561,7 +581,7 @@ class TestRenderStlThumbnail:
         assert result.triangle_count == triangle_count
         assert result.sampled_triangles == 768
         assert result.raster_candidates <= stl_fallback._MAX_COVERAGE_CANDIDATES
-        pixels = np.asarray(Image.open(io.BytesIO(result.png)).convert("RGBA"))
+        pixels = np.asarray(Image.open(io.BytesIO(result.image)).convert("RGBA"))
         alpha = pixels[:, :, 3]
         assert alpha[alpha.shape[0] // 2, alpha.shape[1] // 2] < 32
         visible = alpha > 20

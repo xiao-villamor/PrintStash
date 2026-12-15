@@ -161,7 +161,8 @@ def _begin(
     *,
     execution: JobExecution | None = None,
     claimed: Callable[
-        [Session, File, dict[DerivativeKind, records.DerivativeAttempt]], None
+        [Session, File, dict[DerivativeKind, records.DerivativeAttempt], SystemConfig],
+        None,
     ]
     | None = None,
 ) -> tuple[File, dict[DerivativeKind, records.DerivativeAttempt]] | None:
@@ -177,7 +178,7 @@ def _begin(
     with get_session_factory().scoped_session() as session:
         if execution is not None:
             records.require_execution(session, execution)
-        policy.lock_enabled(session, definition)
+        config = policy.lock_enabled(session, definition)
         try:
             file_row = _live_file(session, file_id)
         except ArtifactGone:
@@ -186,7 +187,7 @@ def _begin(
             session, file_row, definition, now=now, execution=execution
         )
         if claimed is not None:
-            claimed(session, file_row, attempts)
+            claimed(session, file_row, attempts, config)
         # Load what the caller reads while this transaction is still open: a
         # refresh after the commit is a second transaction.
         session.flush()
@@ -462,15 +463,7 @@ def _derive_mesh(
     from .mesh_continuation_values import FingerprintPlan
     from .preview_publication import PassClaim
 
-    with phases.phase("options"):
-        options = extraction_options(get_session_factory())
-    plan = (
-        FingerprintPlan(
-            ALGORITHM_VERSION, options.get("triangle_cap", MAX_ANALYSIS_FACES)
-        )
-        if options.get("include_fingerprint", False)
-        else None
-    )
+    plan: FingerprintPlan | None = None
     pending: mesh_continuations.MeshContinuation | None = None
     views: PassClaim | None = None
     recreate_embedded = False
@@ -479,16 +472,26 @@ def _derive_mesh(
         session: Session,
         claimed_file: File,
         claimed_kinds: dict[DerivativeKind, records.DerivativeAttempt],
+        config: SystemConfig,
     ) -> None:
         # The claim already holds the Job, the generation and this Artifact:
         # durable fingerprint intent is resumed under those same locks.
-        nonlocal pending, views, recreate_embedded
+        nonlocal pending, views, recreate_embedded, plan
+        # The producer lock pins this configuration in the session. Use the
+        # same snapshot for extraction, embedded covers and rendering, even
+        # if a settings edit commits while the worker is starting.
+        options = extraction_options(session)
+        if options.get("include_fingerprint", False):
+            plan = FingerprintPlan(
+                ALGORITHM_VERSION, options.get("triangle_cap", MAX_ANALYSIS_FACES)
+            )
+        render_scope.enter_context(appearance_scope(policy.render_appearance(config)))
         if (
             claimed_file.file_type is FileType.THREE_MF
             and DerivativeKind.THUMBNAIL in claimed_kinds
         ):
             recreate_embedded = policy.effective_setting(
-                session.get(SystemConfig, 1),
+                config,
                 policy.SettingName.RECREATE_EMBEDDED_COVERS,
             )
         pending = mesh_continuations.resume(
@@ -511,10 +514,6 @@ def _derive_mesh(
     if begun is None:
         return Outcome({})
     file_row, attempts = begun
-    with get_session_factory().scoped_session() as session:
-        render_scope.enter_context(
-            appearance_scope(policy.render_appearance(session.get(SystemConfig, 1)))
-        )
     outcome: dict[DerivativeKind, DerivativeState] = {}
     if not attempts and pending is None and views is None:
         return Outcome(outcome)
@@ -636,7 +635,12 @@ def _derive_mesh(
                         normalize=True,
                         preserve_frame=frame.strategy is ThumbnailStrategy.FULL,
                         strategy=frame.strategy.value,
-                        renderer_encoded=frame.strategy is ThumbnailStrategy.FULL,
+                        renderer_encoded=frame.strategy
+                        in (
+                            ThumbnailStrategy.FULL,
+                            ThumbnailStrategy.STREAMING,
+                            ThumbnailStrategy.FALLBACK,
+                        ),
                         complete=frame.coverage.preview
                         in (
                             PreviewCoverage.COMPLETE,
@@ -1294,6 +1298,9 @@ def derive_mesh(file_id: int, *, execution: JobExecution | None = None) -> Outco
 def _derive_plates(file_id: int, *, execution: JobExecution | None = None) -> Outcome:
     """The plates a slicer project 3MF lays out, or ``skipped`` without any."""
     from app.modules.media import three_mf_plates
+    from app.modules.media.three_mf_package import NoProjectMetadata
+
+    from . import project_metadata
 
     begun = _begin(file_id, JobKind.DERIVATIVES_PLATES, execution=execution)
     if begun is None:
@@ -1305,7 +1312,7 @@ def _derive_plates(file_id: int, *, execution: JobExecution | None = None) -> Ou
     started = time.monotonic()
     try:
         with resolve(file_row).materialize() as source:
-            layout = three_mf_plates.read_layout(source)
+            layout = three_mf_plates.inspect_layout(source)
     except ArtifactContentError:
         _fail(attempt, "invalid_source", deterministic=False)
         return Outcome({DerivativeKind.PLATES: DerivativeState.FAILED})
@@ -1313,9 +1320,17 @@ def _derive_plates(file_id: int, *, execution: JobExecution | None = None) -> Ou
         _fail(attempt, exc.failure.value, deterministic=True)
         return Outcome({DerivativeKind.PLATES: DerivativeState.FAILED})
     with get_session_factory().scoped_session() as session:
-        if layout is None:
-            records.mark_skipped(session, attempt, "no_plate_layout", now=utcnow())
-            state = DerivativeState.SKIPPED
+        if isinstance(layout, NoProjectMetadata):
+            states = project_metadata.mark_absent(session, attempt)
+            layout = None
+        elif layout is None:
+            records.mark_skipped(
+                session,
+                attempt,
+                project_metadata.SKIP_REASONS[DerivativeKind.PLATES],
+                now=utcnow(),
+            )
+            states = {DerivativeKind.PLATES: DerivativeState.SKIPPED}
         else:
             records.mark_ready(
                 session,
@@ -1324,7 +1339,7 @@ def _derive_plates(file_id: int, *, execution: JobExecution | None = None) -> Ou
                 output={"plates": len(layout.plates)},
                 duration_ms=int((time.monotonic() - started) * 1000),
             )
-            state = DerivativeState.READY
+            states = {DerivativeKind.PLATES: DerivativeState.READY}
         # Rows from an earlier recipe or bytes never outlive the current outcome.
         session.exec(delete(FilePlate).where(col(FilePlate.file_id) == file_id))
         for plate in layout.plates if layout is not None else ():
@@ -1342,13 +1357,16 @@ def _derive_plates(file_id: int, *, execution: JobExecution | None = None) -> Ou
                 )
             )
         session.commit()
-    return Outcome({DerivativeKind.PLATES: state})
+    return Outcome(states)
 
 
 def _derive_project_profile(
     file_id: int, *, execution: JobExecution | None = None
 ) -> Outcome:
-    from app.modules.media.three_mf_profile import ProfileError, read_profile
+    from app.modules.media.three_mf_package import NoProjectMetadata
+    from app.modules.media.three_mf_profile import ProfileError, inspect_profile
+
+    from . import project_metadata
 
     begun = _begin(file_id, JobKind.DERIVATIVES_PROJECT_PROFILE, execution=execution)
     if begun is None or DerivativeKind.PROJECT_PROFILE not in begun[1]:
@@ -1358,7 +1376,7 @@ def _derive_project_profile(
     started = time.monotonic()
     try:
         with resolve(file_row).materialize() as source:
-            profile = read_profile(source)
+            profile = inspect_profile(source)
     except ArtifactContentError:
         _fail(attempt, "invalid_source", deterministic=False)
         return Outcome({DerivativeKind.PROJECT_PROFILE: DerivativeState.FAILED})
@@ -1366,9 +1384,16 @@ def _derive_project_profile(
         _fail(attempt, exc.failure.value, deterministic=True)
         return Outcome({DerivativeKind.PROJECT_PROFILE: DerivativeState.FAILED})
     with get_session_factory().scoped_session() as session:
-        if profile is None:
-            records.mark_skipped(session, attempt, "no_project_settings", now=utcnow())
-            state = DerivativeState.SKIPPED
+        if isinstance(profile, NoProjectMetadata):
+            states = project_metadata.mark_absent(session, attempt)
+        elif profile is None:
+            records.mark_skipped(
+                session,
+                attempt,
+                project_metadata.SKIP_REASONS[DerivativeKind.PROJECT_PROFILE],
+                now=utcnow(),
+            )
+            states = {DerivativeKind.PROJECT_PROFILE: DerivativeState.SKIPPED}
         else:
             records.mark_ready(
                 session,
@@ -1377,9 +1402,9 @@ def _derive_project_profile(
                 output=asdict(profile),
                 duration_ms=int((time.monotonic() - started) * 1000),
             )
-            state = DerivativeState.READY
+            states = {DerivativeKind.PROJECT_PROFILE: DerivativeState.READY}
         session.commit()
-    return Outcome({DerivativeKind.PROJECT_PROFILE: state})
+    return Outcome(states)
 
 
 derive_project_profile = _announced(_derive_project_profile)

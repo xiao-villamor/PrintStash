@@ -25,11 +25,12 @@ from types import ModuleType
 from app.modules.media import native_packages
 from app.modules.media.mesh_contracts import ThumbnailFailureReason
 from app.modules.media.mesh_isolation import MeshWorkerError
+from app.modules.media.native_entry import NativeEntry
 from app.modules.media.stl_isolation import PreparedSTL
 
 # The contract of ``canonical_3mf`` this adapter speaks (``CANONICAL_3MF_ABI``
 # in ``backend/rust/src/python.rs``).
-WRITER = native_packages.NativeEntry("canonical_3mf", "CANONICAL_3MF_ABI", 1)
+WRITER = NativeEntry("canonical_3mf", "CANONICAL_3MF_ABI", 1)
 OUTPUT_NAME = "canonical.3mf"
 # The most a canonical package may occupy. A package stores each unique mesh
 # once and deflates it, so it is rarely larger than its source; the bound

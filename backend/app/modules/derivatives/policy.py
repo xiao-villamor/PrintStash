@@ -184,10 +184,12 @@ def require_enabled(session: Session, definition: JobKind) -> None:
     _require_enabled(resolve(session)[definition])
 
 
-def lock_enabled(session: Session, definition: JobKind) -> None:
+def lock_enabled(session: Session, definition: JobKind) -> SystemConfig:
     """Check admission from the row already locked for the producer's claim."""
     name = SETTINGS[definition]
-    _require_enabled(_group_policy(name, getattr(lock(session), name)))
+    config = lock(session)
+    _require_enabled(_group_policy(name, getattr(config, name)))
+    return config
 
 
 def _invalidate_embedded_covers(session: Session) -> None:

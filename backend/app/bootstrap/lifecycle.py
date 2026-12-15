@@ -29,11 +29,11 @@ from app.db.session import get_session_factory, init_db
 from app.modules.administration.audit import (
     install_audit_listeners,
 )
+from app.modules.administration.config_repository import is_configured
 from app.modules.administration.runtime_config import (
     apply_environment_storage_provider,
     apply_overlay,
     ensure_jwt_secret,
-    is_configured,
 )
 from app.modules.backups.backup.recovery import inspect_restore_recovery
 from app.modules.printing.printer_hub import PrinterHub

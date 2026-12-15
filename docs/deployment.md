@@ -257,9 +257,9 @@ An empty value means the default. **Move `VAULT_DATA_DIR` and
 Every upload, URL import, library-transfer archive and printer capture is first
 written to the staging directory. When the filesystem supports it, publication
 into the local library uses a **hard link**: the staged file *becomes* the
-library file. Publishing takes the same fraction of a millisecond at any size (a 2 GiB file that took about 7 s to copy
-publishes in under 1 ms), and the file never occupies disk twice, not even
-briefly.
+library file. The link avoids a second copy, regardless of file size.
+Saving a local original still waits for the file and its destination directory
+to sync. Slow storage can delay the import even when hard links work.
 
 A hard link works only **within one mount**. Linux refuses one between two
 mounts even when both sit on the same disk. PrintStash then copies the file
@@ -439,6 +439,29 @@ within the user's role and collection permissions. See
 Storage paths all default under the `/data` volume; see
 [Data and host folders](#data-and-host-folders) before moving one. A database
 path outside a persistent mount loses state on container replacement.
+
+### ZIP import progress and temporary space
+
+When you select files from a ZIP, PrintStash can unpack one file ahead
+while it saves the current original. It reserves space for both files and
+publishes them in order. If the second reservation would exceed the available
+space, the import continues one file at a time. If a single file cannot fit,
+the import still reports the error. A retry checks which originals were
+already saved before unpacking any remaining files.
+
+| Setting | Default | Effect on selected ZIP files |
+| --- | --- | --- |
+| `VAULT_INGESTION_BATCH_MAX_FILES` | `4` | Set to `1` to unpack one file at a time. Values of `2` or more allow at most one extra file. |
+| `VAULT_INGESTION_BATCH_MAX_MB` | `512` | Maximum combined size in MiB of the unpacked files held at once. A larger pair runs in sequence. A single file over this limit is refused. |
+
+The uploaded ZIP also uses staging space. See [Storage capacity](storage-capacity.md#admission-policy)
+for the free space that PrintStash keeps in reserve.
+
+To diagnose a slow import, check when the archive selection Job finishes
+and when the last thumbnails and search results appear. These can be minutes
+apart. If the originals are already saved, compare CPU and memory use during
+thumbnail generation before changing the worker count. More mesh workers
+cannot shorten a wait for a file to sync.
 
 ### Background work
 

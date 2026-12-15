@@ -190,6 +190,8 @@ services:
       VAULT_STAGING_MAX_ACTIVE_PER_USER: ${VAULT_STAGING_MAX_ACTIVE_PER_USER:-4}
       VAULT_STAGING_MAX_GB: ${VAULT_STAGING_MAX_GB:-4}
       VAULT_STAGING_MIN_FREE_GB: ${VAULT_STAGING_MIN_FREE_GB:-1}
+      VAULT_INGESTION_BATCH_MAX_FILES: ${VAULT_INGESTION_BATCH_MAX_FILES:-4}
+      VAULT_INGESTION_BATCH_MAX_MB: ${VAULT_INGESTION_BATCH_MAX_MB:-512}
       # Archive imports open archives inside the upload up to this many layers
       # (the upload is layer 1). Entry and size limits cover every layer.
       VAULT_MAX_ARCHIVE_ENTRIES: ${VAULT_MAX_ARCHIVE_ENTRIES:-500}

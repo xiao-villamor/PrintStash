@@ -104,7 +104,7 @@ class TestThumbnailEngine:
 
         monkeypatch.setattr(mesh_loading, "load_mesh", no_load)
         streamed = stl_streaming.STLStreamingResult(
-            png=b"streamed",
+            image=b"streamed",
             bounds_min=(0.0, 0.0, 0.0),
             bounds_max=(1.0, 2.0, 3.0),
             triangle_count=999,
@@ -193,7 +193,7 @@ class TestPreviewCoverage:
         source = tmp_path / "bounded.stl"
         source.write_bytes(b"source")
         fallback = stl_fallback.STLThumbnailResult(
-            png=b"preview",
+            image=b"preview",
             bounds_min=(0.0, 0.0, 0.0),
             bounds_max=(10.0, 20.0, 30.0),
             triangle_count=12,

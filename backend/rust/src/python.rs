@@ -1,5 +1,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use bytemuck::cast_slice as bytes_of;
 use pyo3::{
     buffer::PyBuffer,
     exceptions::{PyRuntimeError, PyValueError},
@@ -87,11 +88,6 @@ mod prototypes {
             })
         })?
     }
-}
-
-fn bytes_of<T: Copy>(values: &[T]) -> &[u8] {
-    // SAFETY: plain numeric slices are viewed as their native-endian bytes.
-    unsafe { std::slice::from_raw_parts(values.as_ptr().cast(), std::mem::size_of_val(values)) }
 }
 
 /// Candidate pixels of the studio floor grid; see `floor_grid::candidates`.
@@ -318,15 +314,13 @@ impl DepthCall {
 }
 
 type Vec3 = (f64, f64, f64);
+type ShaderParams = (
+    (Vec3, Vec3, Vec3, Vec3, Vec3, Vec3, Vec3),
+    (f64, f64, f64, f64, f64, f64, f64),
+    Vec3,
+);
 
-#[allow(clippy::type_complexity)]
-fn shader(
-    params: (
-        (Vec3, Vec3, Vec3, Vec3, Vec3, Vec3, Vec3),
-        (f64, f64, f64, f64, f64, f64, f64),
-        Vec3,
-    ),
-) -> cover_normals::Shader {
+fn shader(params: ShaderParams) -> cover_normals::Shader {
     let ((key, fill, half, key_colour, fill_colour, rim_colour, body), scalars, base) = params;
     let (
         ambient,
@@ -362,11 +356,7 @@ fn shader(
 fn preview_shade<'py>(
     py: Python<'py>,
     normals: PyBuffer<f64>,
-    params: (
-        (Vec3, Vec3, Vec3, Vec3, Vec3, Vec3, Vec3),
-        (f64, f64, f64, f64, f64, f64, f64),
-        Vec3,
-    ),
+    params: ShaderParams,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let count = normals.item_count() / 3;
     let address = contiguous(&normals, count * 3, false)?;
@@ -374,7 +364,9 @@ fn preview_shade<'py>(
     let rgb: Vec<[u8; 3]> = detached(py, move || {
         // SAFETY: `normals` was checked to hold `count` contiguous triples.
         let normals = unsafe { std::slice::from_raw_parts(address as *const [f64; 3], count) };
-        normals.iter().map(|&n| shader.pixel(n)).collect()
+        let mut rgb = vec![[0; 3]; count];
+        shader.paint(&mut rgb, normals.iter().copied().enumerate());
+        rgb
     })?;
     drop(normals);
     Ok(PyBytes::new(py, bytes_of(&rgb)))
@@ -383,7 +375,7 @@ fn preview_shade<'py>(
 /// `cover_depth_normals` followed by preview shading written into `image`
 /// (row-major RGB uint8 of the same pixel count). Returns the hit count.
 #[pyfunction]
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 fn cover_depth_shade(
     py: Python<'_>,
     triangles: PyBuffer<f32>,
@@ -395,11 +387,7 @@ fn cover_depth_shade(
     normals: PyBuffer<f64>,
     capacity: usize,
     image: PyBuffer<u8>,
-    params: (
-        (Vec3, Vec3, Vec3, Vec3, Vec3, Vec3, Vec3),
-        (f64, f64, f64, f64, f64, f64, f64),
-        Vec3,
-    ),
+    params: ShaderParams,
 ) -> PyResult<usize> {
     let faces = denominators.item_count();
     let rows = spans.item_count() / 4;
@@ -445,15 +433,23 @@ fn cover_depth_shade(
         };
         // Depth has already resolved ties and reduced each pixel to one
         // winner. Only the NumPy callback needs hits sorted by pixel.
-        for (&[pixel, face], &weight) in winners.iter().zip(&weights) {
-            let n = cover_normals::interpolate(weight, &normals[face as usize]);
-            image[pixel as usize] = shader.pixel(n);
-        }
+        shader.paint(
+            image,
+            winners
+                .iter()
+                .zip(&weights)
+                .map(|(&[pixel, face], &weight)| {
+                    let unit = cover_normals::interpolate(weight, &normals[face as usize]);
+                    (pixel as usize, unit)
+                }),
+        );
         Ok(winners.len())
     })?;
     drop((triangles, denominators, spans, depth, slots, normals, image));
     hits.map_err(invalid)
 }
+
+mod mesh_windows;
 
 /// Python adapters refuse a module whose canonical 3MF contract differs.
 const CANONICAL_3MF_ABI: u32 = 1;
@@ -746,6 +742,8 @@ mod canonical;
 mod cloud;
 mod creases;
 mod matte;
+mod streaming;
+mod studio;
 
 mod proximity {
     use std::time::{Duration, Instant};
@@ -874,13 +872,11 @@ fn face_frame<'py>(
     ])
 }
 
-/// Measure indexed topology without retaining a Python buffer across detach.
-#[pyfunction]
-fn indexed_edges(
+fn indexed_faces(
     py: Python<'_>,
     faces: PyBuffer<i64>,
     vertex_count: usize,
-) -> PyResult<(usize, bool, bool)> {
+) -> PyResult<Vec<[i64; 3]>> {
     if !matches!(faces.shape(), [1..=crate::MAX_ANALYSIS_FACES, 3])
         || !faces.is_c_contiguous()
         || !(1..=crate::MAX_ANALYSIS_VERTICES).contains(&vertex_count)
@@ -889,48 +885,23 @@ fn indexed_edges(
     }
     let mut indices = vec![[0_i64; 3]; faces.shape()[0]];
     faces.copy_to_slice(py, indices.as_flattened_mut())?;
+    Ok(indices)
+}
+
+mod translated;
+mod volume;
+
+/// Measure indexed topology without retaining a Python buffer across detach.
+#[pyfunction]
+fn indexed_edges(
+    py: Python<'_>,
+    faces: PyBuffer<i64>,
+    vertex_count: usize,
+) -> PyResult<(usize, bool, bool)> {
+    let indices = indexed_faces(py, faces, vertex_count)?;
     let edges = detached(py, move || topology::indexed::count(&indices, vertex_count))?
         .map_err(PyValueError::new_err)?;
     Ok((edges.distinct, edges.watertight, edges.winding_consistent))
-}
-
-/// The signed volume integral stays in NumPy. Return either an unavailable
-/// cause or the original vertex indices and first face per component it needs.
-#[pyfunction]
-fn facet_topology(
-    py: Python<'_>,
-    vertices: PyBuffer<f64>,
-    faces: PyBuffer<i64>,
-) -> PyResult<Py<PyAny>> {
-    use pyo3::IntoPyObjectExt;
-    use topology::Topology;
-
-    if !faces.is_c_contiguous() || !matches!(faces.shape(), [1..=2_000_000, 3]) {
-        return Err(PyValueError::new_err("invalid_facet_faces"));
-    }
-    let count = faces.shape()[0];
-    if !vertices.is_c_contiguous() || vertices.shape() != [count * 3, 3] {
-        return Err(PyValueError::new_err("invalid_facet_vertices"));
-    }
-    // Never access a Python-owned buffer while running without the GIL.
-    let mut points = vec![[0.0; 3]; count * 3];
-    let mut mapped = vec![[0; 3]; count];
-    vertices.copy_to_slice(py, points.as_flattened_mut())?;
-    faces.copy_to_slice(py, mapped.as_flattened_mut())?;
-    let mut roots = vec![0; count];
-    match detached(py, || {
-        topology::facet_topology(points, &mut mapped, &mut roots)
-    })?
-    .map_err(PyValueError::new_err)?
-    {
-        Topology::NotWatertight => "not_watertight".into_py_any(py),
-        Topology::InconsistentWinding => "inconsistent_winding".into_py_any(py),
-        Topology::Closed => (
-            PyBytes::new(py, bytes_of(&mapped)),
-            PyBytes::new(py, bytes_of(&roots)),
-        )
-            .into_py_any(py),
-    }
 }
 
 /// The bounded ASCII STL reader (`ascii::Reader`) over a descriptor it owns.
@@ -999,6 +970,9 @@ impl AsciiStlReader {
 fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(floor_grid_candidates, module)?)?;
     module.add("ABI", ABI)?;
+    module.add("MESH_WINDOW_ABI", 4)?;
+    module.add_class::<mesh_windows::DeflatedMeshWindows>()?;
+    module.add_class::<mesh_windows::MeshWindows>()?;
     module.add("CANONICAL_3MF_ABI", CANONICAL_3MF_ABI)?;
     module.add_function(wrap_pyfunction!(canonical_3mf, module)?)?;
     module.add(
@@ -1012,14 +986,23 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.py().get_type::<ProjectConversionError>(),
     )?;
     module.add_class::<AsciiStlReader>()?;
+    module.add_function(wrap_pyfunction!(streaming::decode_binary_into, module)?)?;
+    module.add_class::<streaming::BinaryStlScan>()?;
+    module.add_class::<streaming::StreamingDepth>()?;
+    module.add_class::<studio::StudioView>()?;
+    module.add_function(wrap_pyfunction!(studio::finish_studio_2x, module)?)?;
+    module.add_function(wrap_pyfunction!(studio::rotate_vertices, module)?)?;
+    module.add_function(wrap_pyfunction!(streaming::rotate_points, module)?)?;
     module.add_function(wrap_pyfunction!(canonical::canonical_geometry, module)?)?;
     module.add("MAX_CREASE_DEGREE", crate::creases::MAX_DEGREE)?;
     module.add_function(wrap_pyfunction!(creases::crease_normals, module)?)?;
     module.add_function(wrap_pyfunction!(matte::matte_depth, module)?)?;
     module.add_function(wrap_pyfunction!(face_frame, module)?)?;
     module.add_function(wrap_pyfunction!(weld_ids, module)?)?;
-    module.add_function(wrap_pyfunction!(facet_topology, module)?)?;
+    module.add_function(wrap_pyfunction!(volume::measure_arrays, module)?)?;
+    module.add_function(wrap_pyfunction!(translated::translated_scene, module)?)?;
     module.add_function(wrap_pyfunction!(indexed_edges, module)?)?;
+    module.add_function(wrap_pyfunction!(volume::indexed_volume, module)?)?;
     module.add_class::<cloud::CloudIndex>()?;
     module.add_class::<proximity::SurfaceIndex>()?;
     module.add_function(wrap_pyfunction!(cover_block_spans, module)?)?;

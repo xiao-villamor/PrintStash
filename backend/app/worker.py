@@ -50,7 +50,7 @@ def wait_for_schema(*, timeout: float = _SCHEMA_WAIT_MAX_S) -> None:
 def _vault_set_up() -> bool:
     from app.db.models import SystemConfig
     from app.db.session import get_session_factory
-    from app.modules.administration.runtime_config import is_configured
+    from app.modules.administration.config_repository import is_configured
 
     with get_session_factory().scoped_session() as session:
         if not is_configured(session):

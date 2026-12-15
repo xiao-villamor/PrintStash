@@ -49,6 +49,7 @@ from .contracts import (
     SubmitOutcome,
 )
 from .jobs import TERMINAL_STATES, jobs
+from .sources import ScheduleSource
 
 logger = get_logger(__name__)
 
@@ -336,6 +337,7 @@ def queue_pass(
     *,
     priority: WorkPriority = WorkPriority.INTERACTIVE,
     delay: float | None = None,
+    routing: Deduplicated | None = None,
 ) -> None:
     """Queue one reconcile pass over ``source`` in the engine."""
     catalog_module.get_engine().submit(
@@ -344,6 +346,7 @@ def queue_pass(
             source=source,
             priority=priority,
             delay_seconds=delay,
+            routing=routing,
         )
     )
 
@@ -374,7 +377,8 @@ def nudge(
     now = now or utcnow()
     try:
         catalog = catalog_module.get_catalog()
-        catalog.definition(source)
+        definition = catalog.definition(source)
+        routing = None
         if delay is None:
             with get_session_factory().scoped_session() as session:
                 if _held_for_additions(session, source) or (
@@ -386,7 +390,15 @@ def nudge(
                 session.commit()
             if not needed:
                 return
-        queue_pass(source, priority=priority, delay=delay)
+        elif delay > 0 and isinstance(definition.source, ScheduleSource):
+            # Discovery and the Job's settlement can schedule the same alarm.
+            # Only the live timer for this exact instant can cover a second one.
+            # Immediate nudges still mark the cursor and get an independent pass.
+            due = ensure_utc(now) + timedelta(seconds=delay)
+            routing = Deduplicated(
+                f"reconcile:{source.value}:{priority.value}:{due.isoformat()}"
+            )
+        queue_pass(source, priority=priority, delay=delay, routing=routing)
     except Exception:  # noqa: BLE001 - the tick recovers a lost nudge
         logger.exception("reconciler nudge failed", extra={"source": source.value})
 

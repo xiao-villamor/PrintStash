@@ -24,7 +24,7 @@ from app.modules.media.stl_reader import (
     InvalidSTL,
     STLReadLimits,
     STLSourceSnapshot,
-    materialize_stl,
+    read_stl_triangles,
 )
 
 if TYPE_CHECKING:
@@ -59,16 +59,14 @@ def load_visual_mesh(path: Path, suffix: str) -> VisualMesh:
     try:
         if suffix == ".obj":
             return _load_obj(path, limits)
-        loaded = materialize_stl(path, limits=limits)
+        facets = read_stl_triangles(path, limits=limits)
     except InvalidSTL as exc:
         raise GeometryError(exc.reason.value) from exc
     except OSError as exc:
         raise GeometryError("source_unavailable") from exc
     return VisualMesh(
-        loaded.triangles.reshape(-1, 3),
-        np.arange(loaded.measurements.triangle_count * 3, dtype=np.int64).reshape(
-            -1, 3
-        ),
+        facets.reshape(-1, 3),
+        np.arange(len(facets) * 3, dtype=np.int64).reshape(-1, 3),
     )
 
 

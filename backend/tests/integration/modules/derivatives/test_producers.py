@@ -19,6 +19,7 @@ import time
 import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
@@ -193,7 +194,7 @@ class FingerprintSink:
         self.broken = broken
         self.received: list[int] = []
 
-    def extraction_options(self, _sessions):
+    def extraction_options(self, _session):
         return {"include_fingerprint": True}
 
     def publish_mesh_fingerprint_continuation(self, _session, file, result):
@@ -235,6 +236,81 @@ def _rows(session: Session, file_id: int) -> dict[str, ArtifactDerivative]:
 
 
 class TestDeriveMesh:
+    def test_uses_one_thumbnail_policy_snapshot_per_claim(
+        self, db_session, stored, monkeypatch
+    ):
+        from printstash_core.mesh.preview_profile import (
+            PreviewAppearance,
+            PreviewLook,
+            preview_appearance,
+        )
+
+        from tests._statements import StatementLog
+
+        expected = PreviewAppearance(PreviewLook.CLAY, False)
+        policy.update(
+            db_session,
+            {policy.SettingName.RECREATE_EMBEDDED_COVERS: True},
+            appearance=expected,
+        )
+        artifact = stored(
+            "custom.3mf", three_mf(extras={"Metadata/thumbnail.png": content.png()})
+        )
+        original = preview_appearance()
+        generate = mesh_isolation.generate
+        monkeypatch.setattr(extensions, "_derivatives", similarity_ingestion)
+        observed = []
+        with StatementLog().recording() as recorded:
+
+            def observe(request, **kwargs):
+                reads = [
+                    s
+                    for s in recorded.statements
+                    if "FROM system_config" in s.sql
+                    and "system_config.preview_look" in s.sql
+                ]
+                observed.append(
+                    (len(reads), preview_appearance(), request.include_thumbnail)
+                )
+                return generate(request, **kwargs)
+
+            monkeypatch.setattr(mesh_isolation, "generate", observe)
+            outcome = producers.derive_mesh(artifact.id)
+
+        assert outcome.kinds[DerivativeKind.THUMBNAIL] is DerivativeState.READY
+        assert observed == [(1, expected, True)]
+        assert preview_appearance() == original
+        row = _rows(db_session, artifact.id)[DerivativeKind.THUMBNAIL]
+        assert json.loads(row.output_json)["strategy"] == "full"
+
+    def test_refreshes_appearance_on_the_next_mesh_claim(
+        self, db_session, stored, monkeypatch
+    ):
+        from printstash_core.mesh.preview_profile import (
+            PreviewAppearance,
+            PreviewLook,
+            preview_appearance,
+        )
+
+        seen = []
+        generate = mesh_isolation.generate
+
+        def observe(request, **kwargs):
+            seen.append(preview_appearance())
+            return generate(request, **kwargs)
+
+        monkeypatch.setattr(mesh_isolation, "generate", observe)
+        expected = [
+            PreviewAppearance(PreviewLook.SLATE, False),
+            PreviewAppearance(PreviewLook.SAND, True),
+        ]
+        for index, appearance in enumerate(expected):
+            policy.update(db_session, {}, appearance=appearance)
+            artifact = stored(f"part-{index}.stl", content.binary_stl())
+            outcome = producers.derive_mesh(artifact.id)
+            assert outcome.kinds[DerivativeKind.THUMBNAIL] is DerivativeState.READY
+        assert seen == expected
+
     def test_renders_thumbnail_with_full_system_temporary_storage(
         self, db_session, stored, tmp_path, monkeypatch
     ):
@@ -532,6 +608,41 @@ class TestDeriveMesh:
         assert read_volume(metadata) == (
             replacement if superseded_by == "replacement" else prior
         )
+
+    @pytest.mark.parametrize(
+        "strategy", [ThumbnailStrategy.STREAMING, ThumbnailStrategy.FALLBACK]
+    )
+    def test_publishes_the_stl_workers_webp_bytes(
+        self, db_session, stored, monkeypatch, strategy
+    ):
+        from app.modules.media import stl_streaming
+        from app.modules.media.thumbnail_engine import ThumbnailEngine
+
+        source = trimesh.creation.box(extents=[1, 2, 3]).export(file_type="stl")
+        artifact = stored("bounded.stl", source)
+        monkeypatch.setitem(_overlay, "mesh_max_render_triangles", 1)
+        if strategy is ThumbnailStrategy.FALLBACK:
+            monkeypatch.setattr(
+                stl_streaming, "render_stl_preview_isolated", lambda *a, **kw: None
+            )
+
+        produced = []
+
+        def generate(request, *, on_output):
+            def capture(frame):
+                if isinstance(frame, ThumbnailOutput):
+                    produced.append((frame.strategy, frame.image))
+                return on_output(frame)
+
+            return ThumbnailEngine().generate(request, on_output=capture)
+
+        monkeypatch.setattr(mesh_isolation, "generate", generate)
+        result = producers.derive_mesh(artifact.id)
+        assert result.kinds[DerivativeKind.THUMBNAIL] is DerivativeState.READY
+        db_session.refresh(artifact)
+        published = get_backend().read_bytes(artifact.thumbnail_path)
+        assert published[8:12] == b"WEBP"
+        assert produced == [(strategy, published)]
 
     @pytest.mark.parametrize(
         "preview, expected_complete",
@@ -1797,7 +1908,10 @@ class TestDerivePlates:
 
         outcome = producers.derive_plates(artifact.id)
 
-        assert outcome.kinds == {DerivativeKind.PLATES: "skipped"}
+        assert outcome.kinds == {
+            DerivativeKind.PLATES: DerivativeState.SKIPPED,
+            DerivativeKind.PROJECT_PROFILE: DerivativeState.SKIPPED,
+        }
         assert _plates(db_session, artifact.id) == []
 
     def test_replaces_the_plates_of_an_earlier_derivation(
@@ -1869,6 +1983,202 @@ class TestDerivePlates:
         assert [(notice["kind"], notice["state"]) for notice in announced] == [
             ("plates", "ready")
         ]
+
+
+class TestMissingProjectMetadata:
+    @pytest.fixture
+    def plain(self, stored):
+        return stored(
+            "part.3mf",
+            build_3d_builder_component_project(),
+            file_type=FileType.THREE_MF,
+        )
+
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [
+            (producers.derive_plates, producers.derive_project_profile),
+            (producers.derive_project_profile, producers.derive_plates),
+        ],
+    )
+    def test_skips_absent_project_metadata_in_either_order(
+        self, plain, db_session, first, second
+    ):
+        first(plain.id)
+        assert second(plain.id).kinds == {}
+        rows = _rows(db_session, plain.id)
+        for kind, reason in (
+            (DerivativeKind.PLATES, "no_plate_layout"),
+            (DerivativeKind.PROJECT_PROFILE, "no_project_settings"),
+        ):
+            row = rows[kind]
+            assert row.recipe_version == kinds.recipes_for(plain)[kind]
+            assert (row.state, row.attempts, row.failure_reason) == (
+                DerivativeState.SKIPPED,
+                1,
+                reason,
+            )
+            assert row.attempt_token is None
+
+    def test_announces_both_missing_project_outputs(self, plain, announced):
+        producers.derive_project_profile(plain.id)
+        assert sorted((event["kind"], event["state"]) for event in announced) == [
+            ("plates", "skipped"),
+            ("project_profile", "skipped"),
+        ]
+
+    def test_leaves_a_claimed_sibling_alone(self, plain, db_session, make_job):
+        make_job(kind=JobKind.DERIVATIVES_PLATES, subject=kinds.subject_key(plain.id))
+
+        producers.derive_project_profile(plain.id)
+
+        assert set(_rows(db_session, plain.id)) == {DerivativeKind.PROJECT_PROFILE}
+
+    @pytest.mark.parametrize("state", list(DerivativeState))
+    def test_respects_prior_derivative_state(
+        self, plain, db_session, make_derivative, state
+    ):
+        row = make_derivative(plain, DerivativeKind.PROJECT_PROFILE, state=state)
+        before = (
+            row.id,
+            row.state,
+            row.attempt_token,
+            row.attempts,
+            row.failure_reason,
+        )
+
+        producers.derive_plates(plain.id)
+
+        after = _rows(db_session, plain.id)[DerivativeKind.PROJECT_PROFILE]
+        assert (
+            after.id,
+            after.state,
+            after.attempt_token,
+            after.attempts,
+            after.failure_reason,
+        ) == before
+
+    @pytest.mark.parametrize(
+        ("member", "producer", "other"),
+        [
+            (
+                "model_settings.config",
+                producers.derive_project_profile,
+                DerivativeKind.PLATES,
+            ),
+            (
+                "project_settings.config",
+                producers.derive_plates,
+                DerivativeKind.PROJECT_PROFILE,
+            ),
+        ],
+    )
+    def test_examines_partial_projects_independently(
+        self, stored, db_session, member, producer, other
+    ):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr(f"Metadata/{member}", "invalid")
+        artifact = stored("partial.3mf", data.getvalue(), file_type=FileType.THREE_MF)
+
+        producer(artifact.id)
+
+        assert other not in _rows(db_session, artifact.id)
+
+    def test_preserves_profile_errors_for_ambiguous_names(self, stored, db_session):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("3D/Part.model", "a")
+            archive.writestr("3D/part.model", "b")
+        artifact = stored("ambiguous.3mf", data.getvalue(), file_type=FileType.THREE_MF)
+
+        producers.derive_plates(artifact.id)
+        producers.derive_project_profile(artifact.id)
+
+        row = _rows(db_session, artifact.id)[DerivativeKind.PROJECT_PROFILE]
+        assert row.state == DerivativeState.FAILED
+        assert row.failure_reason == "project_profile_malformed"
+
+    @pytest.mark.parametrize("clock_skew", [0, -30])
+    def test_respects_concurrent_regeneration(
+        self,
+        plain,
+        db_session,
+        make_derivative_group_regeneration,
+        monkeypatch,
+        clock_skew,
+    ):
+        from app.modules.media import three_mf_profile
+
+        inspect_profile = three_mf_profile.inspect_profile
+
+        def regenerate(path):
+            result = inspect_profile(path)
+            make_derivative_group_regeneration(
+                JobKind.DERIVATIVES_PLATES,
+                DerivativeKind.PLATES,
+                requested_at=utcnow() + timedelta(seconds=clock_skew),
+            )
+            return result
+
+        monkeypatch.setattr(three_mf_profile, "inspect_profile", regenerate)
+
+        producers.derive_project_profile(plain.id)
+
+        assert set(_rows(db_session, plain.id)) == {DerivativeKind.PROJECT_PROFILE}
+
+    def test_lets_the_plate_producer_retire_stale_layout_facts(self, plain, db_session):
+        db_session.add(FilePlate(file_id=plain.id, number=1, object_count=1))
+        db_session.commit()
+
+        producers.derive_project_profile(plain.id)
+
+        assert DerivativeKind.PLATES not in _rows(db_session, plain.id)
+        assert len(_plates(db_session, plain.id)) == 1
+        producers.derive_plates(plain.id)
+        assert _plates(db_session, plain.id) == []
+
+    def test_respects_a_disabled_peer_at_publication(
+        self, plain, db_session, monkeypatch
+    ):
+        from app.modules.media import three_mf_profile
+
+        inspect_profile = three_mf_profile.inspect_profile
+
+        def disable(path):
+            result = inspect_profile(path)
+            policy.update(db_session, {policy.SettingName.MESH: False})
+            return result
+
+        monkeypatch.setattr(three_mf_profile, "inspect_profile", disable)
+
+        producers.derive_project_profile(plain.id)
+
+        assert set(_rows(db_session, plain.id)) == {DerivativeKind.PROJECT_PROFILE}
+        policy.update(db_session, {policy.SettingName.MESH: True})
+        assert producers.derive_plates(plain.id).kinds == {
+            DerivativeKind.PLATES: DerivativeState.SKIPPED
+        }
+
+    def test_rolls_back_both_negative_results(
+        self, plain, db_session, monkeypatch, announced
+    ):
+        from app.modules.derivatives import project_metadata
+
+        publish = project_metadata.mark_absent
+
+        def abort(*args, **kwargs):
+            publish(*args, **kwargs)
+            raise RuntimeError("abort_publication")
+
+        monkeypatch.setattr(project_metadata, "mark_absent", abort)
+        with pytest.raises(RuntimeError, match="abort_publication"):
+            producers.derive_project_profile(plain.id)
+
+        rows = _rows(db_session, plain.id)
+        assert set(rows) == {DerivativeKind.PROJECT_PROFILE}
+        assert rows[DerivativeKind.PROJECT_PROFILE].state == DerivativeState.RUNNING
+        assert announced == []
 
 
 class TestOutcome:
@@ -2109,7 +2419,7 @@ class TestBegin:
     def test_commits_what_the_caller_adds_with_the_claims(self, db_session, stored):
         artifact = stored("claimed.gcode", content.gcode())
 
-        def rename(session, file, _attempts):
+        def rename(session, file, _attempts, _config):
             file.revision_notes = "claimed"
             session.add(file)
 
@@ -2123,7 +2433,7 @@ class TestBegin:
 
         artifact = stored("refused.gcode", content.gcode())
 
-        def refuse(_session, _file, _attempts):
+        def refuse(_session, _file, _attempts, _config):
             raise RuntimeError("continuation unavailable")
 
         with pytest.raises(RuntimeError, match="continuation unavailable"):
@@ -2134,16 +2444,16 @@ class TestBegin:
     def test_a_claim_with_its_artifact_is_one_transaction(self, stored, transactions):
         artifact = stored("once.gcode", content.gcode())
 
-        def rename(session, file, _attempts):
+        def rename(session, file, _attempts, _config):
             file.revision_notes = "claimed"
             session.add(file)
 
         transactions.clear()
 
-        file, _attempts = producers._begin(
-            artifact.id, JobKind.DERIVATIVES_GCODE, claimed=rename
-        )
+        begun = producers._begin(artifact.id, JobKind.DERIVATIVES_GCODE, claimed=rename)
 
+        assert begun is not None
+        file, _attempts = begun
         assert (file.revision_notes, file.original_filename, len(transactions)) == (
             "claimed",
             "once.gcode",
@@ -2151,12 +2461,12 @@ class TestBegin:
         )
 
     def test_an_artifact_that_is_gone_claims_nothing(self, db_session):
-        called: list[int] = []
+        called: list[int | None] = []
 
         begun = producers._begin(
             404,
             JobKind.DERIVATIVES_GCODE,
-            claimed=lambda _session, file, _attempts: called.append(file.id),
+            claimed=lambda _session, file, _attempts, _config: called.append(file.id),
         )
 
         assert (begun, called) == (None, [])

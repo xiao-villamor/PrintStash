@@ -7,9 +7,9 @@ these source buffers are never centred, rounded or mutated in place.
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING
 
+from printstash_core.mesh.bounds import coordinate_bounds
 from printstash_core.mesh.measurements import (
     VolumeMeasured,
     VolumeUnavailable,
@@ -20,18 +20,18 @@ from printstash_core.mesh.measurements import (
 
 from app.modules.media.mesh_contracts import MeshMeasurements
 from app.modules.media.mesh_measurements import (
-    signed_batch_volume,
+    measure_arrays,
+    positive_volume,
+    signed_component_integral,
     triangle_count_permits_closure,
 )
-from app.modules.media.native_stl import facet_topology
 
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
+    from app.modules.media.mesh_contracts import Geometry
     from app.modules.media.visual_loading import VisualMesh
-
-_BATCH_FACES = 4096
 
 
 def _edge_pairs(faces: NDArray[np.int64]) -> tuple[NDArray[np.int64] | None, bool]:
@@ -92,19 +92,6 @@ def _component_roots(pairs, size):
     return first[labels]
 
 
-def _integral(
-    vertices: NDArray[np.float64], faces: NDArray[np.int64], roots: NDArray[np.int64]
-) -> float:
-    integrals = []
-    for offset in range(0, len(faces), _BATCH_FACES):
-        end = min(offset + _BATCH_FACES, len(faces))
-        triangles = vertices[faces[offset:end]]
-        origins = faces[roots[offset:end], 0]
-        triangles -= vertices[origins][:, None, :]
-        integrals.append(signed_batch_volume(triangles))
-    return math.fsum(integrals)
-
-
 def geometry_from_arrays(source: VisualMesh) -> MeshMeasurements:
     """Measure admitted, nonempty source arrays with position-only topology.
 
@@ -116,6 +103,15 @@ def geometry_from_arrays(source: VisualMesh) -> MeshMeasurements:
     import numpy as np
 
     vertices, faces = source.vertices, source.faces
+    if triangle_count_permits_closure(len(faces)):
+        result = measure_arrays(vertices, faces)
+        if result is not None:
+            size, signed = result
+            geometry = _geometry(size, len(faces))
+            volume = positive_volume(signed)
+            geometry["volume_mm3"] = volume_value(volume)
+            return MeshMeasurements(geometry, volume)
+
     if len(vertices) <= faces.nbytes and np.min(faces, initial=0) >= 0:
         # A membership bitmap is bounded by the existing index buffer. It
         # produces the same sorted vertex IDs without hashing every corner.
@@ -127,18 +123,26 @@ def geometry_from_arrays(source: VisualMesh) -> MeshMeasurements:
     else:
         used = np.unique(faces)
         points = vertices[used]
-    bounds = points.max(axis=0) - points.min(axis=0)
-    geometry = MeshMeasurements.unavailable().geometry.copy()
-    geometry.update(
-        bbox_x_mm=float(bounds[0]),
-        bbox_y_mm=float(bounds[1]),
-        bbox_z_mm=float(bounds[2]),
-        triangle_count=len(faces),
+    lower, upper = coordinate_bounds(points)
+    bounds = upper - lower
+    geometry = _geometry(
+        (float(bounds[0]), float(bounds[1]), float(bounds[2])), len(faces)
     )
-    validate_geometry_extents(geometry)
     volume = _volume(source, points, used)
     geometry["volume_mm3"] = volume_value(volume)
     return MeshMeasurements(geometry, volume)
+
+
+def _geometry(bounds: tuple[float, float, float], count: int) -> Geometry:
+    geometry = MeshMeasurements.unavailable().geometry.copy()
+    geometry.update(
+        bbox_x_mm=bounds[0],
+        bbox_y_mm=bounds[1],
+        bbox_z_mm=bounds[2],
+        triangle_count=count,
+    )
+    validate_geometry_extents(geometry)
+    return geometry
 
 
 def _weld(
@@ -170,36 +174,31 @@ def _volume(
     vertices, faces = source.vertices, source.faces
     if not triangle_count_permits_closure(len(faces)):
         return VolumeUnavailable(VolumeUnavailableCause.NOT_WATERTIGHT)
-    independent = len(points) == faces.size
-    if independent and used is None:
-        native = facet_topology(vertices, faces)
-        if isinstance(native, VolumeUnavailable):
-            return native
-        if native is not None:
-            mapped, roots = native
-            return _closed_volume(vertices, mapped, roots)
-
-    # Independent corners cannot share an indexed edge before the weld.
-    pairs, winding = (None, False) if independent else _edge_pairs(faces)
-    if pairs is None:
-        vertices, faces = _weld(source, points, used)
+    # This entire path is portable. A compatible native reader has already
+    # completed either raw topology or a position-only weld and reduction.
+    if len(points) != faces.size:
         pairs, winding = _edge_pairs(faces)
+        if pairs is not None:
+            return _paired_volume(vertices, faces, pairs, winding)
+
+    vertices, faces = _weld(source, points, used)
+    pairs, winding = _edge_pairs(faces)
+
     if pairs is None:
         return VolumeUnavailable(VolumeUnavailableCause.NOT_WATERTIGHT)
+    return _paired_volume(vertices, faces, pairs, winding)
+
+
+def _paired_volume(
+    vertices: NDArray[np.float64],
+    faces: NDArray[np.int64],
+    pairs: NDArray[np.int64],
+    winding: bool,
+) -> VolumeMeasured | VolumeUnavailable:
     if not winding:
         return VolumeUnavailable(VolumeUnavailableCause.INCONSISTENT_WINDING)
-    return _closed_volume(vertices, faces, _component_roots(pairs, len(faces)))
 
-
-def _closed_volume(
-    vertices: NDArray[np.float64], faces: NDArray[np.int64], roots: NDArray[np.int64]
-) -> VolumeMeasured | VolumeUnavailable:
-    try:
-        integral = _integral(vertices, faces, roots)
-    except OverflowError:
-        integral = math.inf
-    if not math.isfinite(integral):
-        return VolumeUnavailable(VolumeUnavailableCause.NONFINITE_INTEGRAL)
-    if integral <= 0:
-        return VolumeUnavailable(VolumeUnavailableCause.NON_POSITIVE_INTEGRAL)
-    return VolumeMeasured(integral)
+    roots = _component_roots(pairs, len(faces))
+    return positive_volume(
+        signed_component_integral(vertices, faces, roots, faces[:, 0])
+    )

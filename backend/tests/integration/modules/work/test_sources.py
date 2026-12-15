@@ -108,6 +108,11 @@ class TestWhenConfigured:
     def test_is_off_until_first_run_setup(self, db_session: Session) -> None:
         assert when_configured(DAILY)(db_session) is None
 
+    def test_stays_off_without_a_user(self, db_session: Session, make_system_config):
+        make_system_config(configured_at=utcnow())
+
+        assert when_configured(DAILY)(db_session) is None
+
     def test_is_on_once_the_vault_is_configured(
         self, db_session: Session, make_system_config, make_user
     ) -> None:

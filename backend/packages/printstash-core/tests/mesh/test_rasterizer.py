@@ -1360,6 +1360,46 @@ class TestRenderPreparedPixels:
         assert expected is not None
         assert actual == expected
 
+    def test_declined_camera_keeps_the_original_raster_callback(self, prepared_box):
+        requests = []
+        batches = []
+
+        class Declined:
+            def draw_studio(
+                self, geometry, rotation, handedness, w, h, margin, chunk, shade, base
+            ):
+                requests.append((geometry.face_count, w, h, chunk))
+                return None
+
+            def __call__(
+                self, img, zbuf, tri, vert_nrm, shade, base_color, width, height
+            ):
+                batches.append(len(tri))
+                return rasterizer._rasterise_triangles(
+                    img, zbuf, tri, vert_nrm, shade, base_color, width, height
+                )
+
+        expected = render_prepared_pixels(
+            prepared_box, "reference", 80, 60, face_chunk_size=5
+        )
+        actual = render_prepared_pixels(
+            prepared_box,
+            "fallback",
+            80,
+            60,
+            face_chunk_size=5,
+            rasterise_triangles=Declined(),
+        )
+        assert actual is not None and actual == expected
+        assert requests == [
+            (
+                prepared_box.face_count,
+                *rasterizer.PREVIEW_PROFILE.supersampled_size(80, 60, None)[:2],
+                5,
+            )
+        ]
+        assert batches and max(batches) <= 5
+
     def test_preserves_cached_geometry_across_views(self, prepared_box):
         original = (
             prepared_box.vertices.tobytes(),
@@ -1813,6 +1853,34 @@ class TestFrozenPreparedRender:
         assert hashlib.sha256(actual).hexdigest() == view["png_sha256"]
 
 
+class TestRasterCoverage:
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    def test_preserves_depth_coverage_in_packed_pixels(self, dtype):
+        rgb = np.arange(30, dtype=np.uint8).reshape(2, 5, 3)
+        rgb[0, 0] = 0
+        z = np.array(
+            [[0, np.inf, -np.inf, np.nan, 2], [np.nan, 4, 3, -1, np.inf]], dtype=dtype
+        )
+        rgb.flags.writeable = z.flags.writeable = False
+        expected = np.dstack((rgb, np.where(z < np.inf, 255, 0).astype(np.uint8)))
+
+        pixels, painted = rasterizer._pack_rgba(rgb, z)
+
+        assert painted
+        assert pixels.flags.c_contiguous
+        assert pixels.dtype == np.uint8
+        assert pixels.tobytes() == expected.tobytes()
+
+    @pytest.mark.parametrize("shape", [(1, 1), (17, 13)])
+    def test_leaves_a_blank_render_transparent(self, shape):
+        rgb = np.zeros((*shape, 3), dtype=np.uint8)
+
+        pixels, painted = rasterizer._pack_rgba(rgb, np.full(shape, np.inf))
+
+        assert not painted
+        assert not pixels.any()
+
+
 class TestPostprocessRgba:
     @pytest.mark.parametrize(
         ("width", "height", "sampling"),
@@ -1824,8 +1892,9 @@ class TestPostprocessRgba:
             (641, 3, None),
         ],
     )
+    @pytest.mark.parametrize("as_view", [False, True])
     def test_preserves_vignette_rounding_for_partial_alpha(
-        self, width, height, sampling
+        self, width, height, sampling, as_view
     ):
         from printstash_core.mesh.preview_profile import PREVIEW_PROFILE
 
@@ -1846,7 +1915,11 @@ class TestPostprocessRgba:
         expected = np.array(image, dtype=np.float32)
         expected[..., :3] *= (1.0 - 0.18 * np.clip(x**2 + y**2, 0, 1))[..., None]
 
-        result = rasterizer.postprocess_rgba(rgba, width, height, supersample=sampling)
+        source.flags.writeable = False
+        buffer = source if as_view else rgba
+        result = rasterizer.postprocess_rgba(
+            buffer, width, height, supersample=sampling
+        )
 
         assert result.rgba == expected.astype(np.uint8).tobytes()
 
@@ -1933,6 +2006,24 @@ class TestSupersample:
             is None
         )
         assert any("render_thumbnail failed" in warning for warning in logger.warnings)
+
+    @pytest.mark.parametrize(
+        "factor", [ThumbnailSupersample.X1, ThumbnailSupersample.X1_5]
+    )
+    def test_keeps_other_factors_on_the_standard_filter(
+        self, factor: ThumbnailSupersample
+    ) -> None:
+        w, h = round(20 * factor.factor), round(16 * factor.factor)
+        rgba = np.full((h, w, 4), 193, np.uint8)
+
+        def unexpected(*_args: object) -> bytes:
+            pytest.fail("2x filter called for a different sampling factor")
+
+        result = rasterizer.postprocess_rgba(
+            rgba, 20, 16, supersample=factor, finish_2x=unexpected
+        )
+
+        assert result == rasterizer.postprocess_rgba(rgba, 20, 16, supersample=factor)
 
     def test_postprocess_downsamples_a_fractional_factor(self) -> None:
         from printstash_core.mesh.rasterizer import postprocess_rgba

@@ -2,7 +2,7 @@
 
 It is the one process every mesh worker is forked from, so anything it holds
 is inherited by all of them. It will not serve with a second thread alive, it
-forks only for a well-formed request, and it does not outlive its owner.
+only starts jobs for well-formed requests and it does not outlive its owner.
 """
 
 from __future__ import annotations
@@ -164,3 +164,46 @@ worker_template._become_worker(request, [1, 2] if fault == 'descriptors' else [1
             RESOURCE_EXIT if fault in {"memory", "early_memory"} else expected
         )
         assert result.stdout == b""
+
+
+def _verify_in_fresh_template(code: str, seconds: float) -> int | None:
+    # pytest itself may run background threads. Match the launcher's
+    # single-threaded interpreter and prove the verifier was reaped.
+    script = f"""
+import os, time
+from app.modules.media import worker_template as template
+def probe():
+    {code}
+result = template._isolated_probe(probe, {seconds!r})
+try:
+    os.waitpid(-1, os.WNOHANG)
+except ChildProcessError:
+    print(result)
+else:
+    raise AssertionError("unreaped verifier")
+"""
+    out = subprocess.check_output(
+        [sys.executable, "-c", script],
+        cwd=BACKEND_DIR,
+        text=True,
+        timeout=15,
+    ).strip()
+    return None if out == "None" else int(out)
+
+
+class TestIsolatedProbe:
+    @pytest.mark.parametrize("mask", [0, 13, 31])
+    def test_transports_a_completed_probe_out_of_the_template(self, mask):
+        assert _verify_in_fresh_template(f"return {mask}", 5) == mask
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "raise RuntimeError('unavailable')",
+            "os._exit(0)",
+            "os._exit(65)",
+            "time.sleep(10); return 1",
+        ],
+    )
+    def test_reaps_an_incomplete_template_probe(self, code):
+        assert _verify_in_fresh_template(code, 0.3) is None

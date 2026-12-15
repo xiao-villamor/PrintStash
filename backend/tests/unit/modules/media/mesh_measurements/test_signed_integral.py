@@ -94,9 +94,10 @@ class TestSignedMeshIntegral:
         original = mesh_measurements.signed_batch_volume
         lengths = []
 
-        def bounded_integral(triangles, **kwargs):
-            lengths.append(len(triangles))
-            return original(triangles, **kwargs)
+        def bounded_integral(vertices, faces, origins):
+            assert len(origins) == len(faces)
+            lengths.append(len(faces))
+            return original(vertices, faces, origins)
 
         monkeypatch.setattr(mesh_measurements, "signed_batch_volume", bounded_integral)
         assert signed_mesh_integral(source) == 6150.0

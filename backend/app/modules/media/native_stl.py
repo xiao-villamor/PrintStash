@@ -1,4 +1,4 @@
-"""Optional native STL decoding and measurement topology.
+"""Optional native STL decoding and scan evidence.
 
 The native reader applies the Python reader's grammar and limits (line length,
 line count, source bytes, triangles and the deadline) and yields the same
@@ -14,9 +14,6 @@ import time
 from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, BinaryIO, Protocol
 
-from printstash_core.mesh.measurements import VolumeUnavailable, VolumeUnavailableCause
-from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_FACES
-
 from app.modules.media import native_render
 
 if TYPE_CHECKING:
@@ -24,15 +21,44 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 
+class BinaryScan(Protocol):
+    """Owned coordinates, bounds and digest for a single complete pass."""
+
+    def update(self, block: bytes) -> None: ...
+
+    def evidence(self) -> tuple[int, bytes, list[float], list[float]]: ...
+
+
+def binary_decoder() -> Callable[[bytes, NDArray[np.float64]], None] | None:
+    """Resolve the bounded, in-place decoder once for a complete read."""
+    return getattr(native_render.kernels(), "decode_binary_into", None)
+
+
+def binary_scan() -> BinaryScan | None:
+    create = getattr(native_render.kernels(), "BinaryStlScan", None)
+    return create() if create is not None else None
+
+
 class AsciiLimits(Protocol):
     """The reader limits ``stl_reader.STLReadLimits`` carries."""
 
-    max_triangles: int
-    max_source_bytes: int
-    chunk_triangles: int
-    max_lines: int
-    max_line_bytes: int
-    deadline: float
+    @property
+    def max_triangles(self) -> int: ...
+
+    @property
+    def max_source_bytes(self) -> int: ...
+
+    @property
+    def chunk_triangles(self) -> int: ...
+
+    @property
+    def max_lines(self) -> int: ...
+
+    @property
+    def max_line_bytes(self) -> int: ...
+
+    @property
+    def deadline(self) -> float: ...
 
 
 # Native failure codes (``backend/rust/src/ascii.rs``); the caller maps them to
@@ -92,33 +118,3 @@ def _blocks(
             yield block if count == len(block) else block[:count].copy()
     finally:
         reader.close()
-
-
-def facet_topology(
-    vertices: NDArray[np.float64], faces: NDArray[np.int64]
-) -> tuple[NDArray[np.int64], NDArray[np.int64]] | VolumeUnavailable | None:
-    """Weld independent facet corners for measurement when supported.
-
-    Return indices into the original float64 positions and the first face of
-    each component. An older extension may support only the STL reader.
-    """
-    import numpy as np
-
-    if (
-        len(faces) > MAX_ANALYSIS_FACES
-        or vertices.dtype != np.float64
-        or faces.dtype != np.int64
-        or not vertices.flags.c_contiguous
-        or not faces.flags.c_contiguous
-    ):
-        return None
-    kernel = getattr(native_render.kernels(), "facet_topology", None)
-    if kernel is None:
-        return None
-    result = kernel(vertices, faces)
-    if isinstance(result, str):
-        return VolumeUnavailable(VolumeUnavailableCause(result))
-    mapped, roots = result
-    return np.frombuffer(mapped, np.int64).reshape(-1, 3), np.frombuffer(
-        roots, np.int64
-    )

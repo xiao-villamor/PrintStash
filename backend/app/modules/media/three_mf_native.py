@@ -97,7 +97,7 @@ def _scan_part(
     """
     model: package.ModelElement | None = None
     printable: list[bool] = []
-    for window in package.windows(archive, info):
+    for window in package.markup_windows(archive, info, whole=whole):
         if package.declares_dtd(window):
             raise NativeUnavailable(NativeFallback.DOCUMENT_TYPE)
         for match in _TAG.finditer(window):
@@ -115,8 +115,6 @@ def _scan_part(
                 printable.append(
                     attrs.get((None, b"printable"), b"1") in (b"1", b"true")
                 )
-        if not whole:
-            break
     if model is None:
         raise NativeUnavailable(NativeFallback.MODEL_BEYOND_WINDOW)
     return _Part(model.unit, tuple(printable))

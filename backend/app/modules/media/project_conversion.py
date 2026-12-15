@@ -26,6 +26,7 @@ from typing import BinaryIO
 from app.modules.media import native_packages, project_report
 from app.modules.media.mesh_contracts import ThumbnailFailureReason
 from app.modules.media.mesh_isolation import MeshWorkerError
+from app.modules.media.native_entry import NativeEntry
 from app.modules.media.stl_isolation import (
     FAILURE_MAGIC,
     PreparedSTL,
@@ -36,9 +37,7 @@ from app.modules.media.three_mf_profile import ProjectSlicer
 
 # The contract of ``convert_project`` this adapter speaks
 # (``PROJECT_CONVERSION_ABI`` in ``backend/rust/src/python.rs``).
-CONVERTER = native_packages.NativeEntry(
-    "project_conversion", "PROJECT_CONVERSION_ABI", 2
-)
+CONVERTER = NativeEntry("project_conversion", "PROJECT_CONVERSION_ABI", 2)
 OUTPUT_NAME = "converted.3mf"
 # The converter bounds rewritten settings and the embedded report at 2 MiB
 # each. The remaining overhead covers ZIP records.

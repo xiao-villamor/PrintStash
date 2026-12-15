@@ -5,7 +5,11 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from app.core.telemetry_sampling import LONGEST_SAMPLE_SECONDS
-from app.modules.analytics.duckdb_telemetry import duckdb_ledger_months, sample_seconds
+from app.modules.analytics.duckdb_telemetry import (
+    duckdb_ledger_months,
+    rollup_batches,
+    sample_seconds,
+)
 
 if TYPE_CHECKING:
     from duckdb import DuckDBPyConnection
@@ -122,33 +126,36 @@ def refresh_state_rollups(
         if at + _LOOKBACK > following:
             keys.add((printer_id, following))
 
+    retained_through = None
     if cutoff is not None:
         boundary = cutoff.replace(minute=0, second=0, microsecond=0)
+        # A reading removed in the boundary hour can have covered the next.
+        retained_through = boundary + _HOUR
         engine.execute(f"DELETE FROM {STATE_ROLLUP_TABLE} WHERE bucket < ?", [boundary])
         keys.update(
             engine.execute(
                 f"SELECT DISTINCT printer_id, bucket FROM {STATE_ROLLUP_TABLE} "
                 "WHERE bucket IN (?, ?)",
-                [boundary, boundary + _HOUR],
+                [boundary, retained_through],
             ).fetchall()
         )
 
     if not keys:
         return
-    printers, buckets = zip(*sorted(keys), strict=True)
-    bindings = {"printers": printers, "buckets": buckets}
-    engine.execute(
-        f"DELETE FROM {STATE_ROLLUP_TABLE} WHERE (printer_id, bucket) IN ({_KEYS})",
-        bindings,
-    )
-    engine.execute(
-        _INSERT_SPANS.format(
-            readings=_HOURLY_READINGS.format(seconds=sample_seconds(engine, "source."))
-        ),
-        {
-            **bindings,
-            "first": min(buckets),
-            "last": max(buckets),
-            "lookback": _LOOKBACK,
-        },
-    )
+    seconds = sample_seconds(engine, "source.")
+    for batch in rollup_batches(keys, retained_through=retained_through):
+        printers, buckets = zip(*batch, strict=True)
+        bindings = {"printers": printers, "buckets": buckets}
+        engine.execute(
+            f"DELETE FROM {STATE_ROLLUP_TABLE} WHERE (printer_id, bucket) IN ({_KEYS})",
+            bindings,
+        )
+        engine.execute(
+            _INSERT_SPANS.format(readings=_HOURLY_READINGS.format(seconds=seconds)),
+            {
+                **bindings,
+                "first": min(buckets),
+                "last": max(buckets),
+                "lookback": _LOOKBACK,
+            },
+        )

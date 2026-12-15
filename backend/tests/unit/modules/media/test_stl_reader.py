@@ -402,6 +402,29 @@ class TestScanSTL:
         with pytest.raises(STLSourceChanged):
             list(blocks)
 
+    @pytest.mark.parametrize("encoding", ["ascii", "binary"])
+    def test_rejects_changed_header_with_indistinguishable_timestamps(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str
+    ) -> None:
+        source = tmp_path / "overwrite.stl"
+        encode = content.ascii_stl if encoding == "ascii" else content.binary_stl
+        source.write_bytes(encode(triangles=2))
+        snapshot = reader.snapshot_stl(source)
+        # Some filesystems give a fast in-place overwrite the original
+        # timestamps. Hold that observation constant on every platform.
+        monkeypatch.setattr(reader, "_identity", lambda _: snapshot)
+        blocks = iter_stl_blocks(source, STLReadLimits(chunk_triangles=1))
+        next(blocks)
+        with source.open("r+b") as stream:
+            if encoding == "binary":
+                stream.seek(80)
+                stream.write(struct.pack("<I", 3))
+            else:
+                stream.write(b"other")
+        assert source.stat().st_size == snapshot.size
+        with pytest.raises(STLSourceChanged):
+            list(blocks)
+
     @pytest.mark.parametrize("encoding", ["ascii", "binary"], ids=str)
     def test_scan_is_independent_of_chunk_size(
         self, tmp_path: Path, encoding: str
@@ -480,6 +503,64 @@ class TestCompletionBudget:
             next(blocks)
 
 
+class TestVisualFacets:
+    @pytest.mark.parametrize(
+        "encode", [_ascii_stl, _binary_stl], ids=["ascii", "binary"]
+    )
+    def test_returns_complete_facets_for_the_visual_reader(
+        self, stl, limits, encode, monkeypatch
+    ):
+        from types import SimpleNamespace
+
+        import numpy as np
+
+        triangles = [TRIANGLE, SECOND] * 5
+        source = stl(encode(triangles))
+
+        def redundant(*args, **kwargs):
+            pytest.fail("visual loading must leave bounds to the measurement owner")
+
+        monkeypatch.setattr(reader, "coordinate_bounds", redundant)
+        monkeypatch.setattr(reader, "hashlib", SimpleNamespace(sha256=redundant))
+        result = reader.read_stl_triangles(source, limits=limits(chunk_triangles=4))
+
+        np.testing.assert_array_equal(result, triangles)
+        assert result.dtype == np.float64
+
+    def test_refuses_replacement_before_the_visual_reader_returns(
+        self, stl, limits, monkeypatch
+    ):
+        source = stl(_binary_stl([TRIANGLE]))
+        original = reader._source_chunks
+
+        def replace_at_eof(*args, **kwargs):
+            yield from original(*args, **kwargs)
+            replacement = source.with_suffix(".replacement")
+            replacement.write_bytes(source.read_bytes())
+            replacement.replace(source)
+
+        monkeypatch.setattr(reader, "_source_chunks", replace_at_eof)
+        with pytest.raises(STLSourceChanged, match="completing materialization"):
+            reader.read_stl_triangles(source, limits=limits())
+
+    def test_enforces_the_final_visual_read_deadline(self, stl, limits, monkeypatch):
+        from types import SimpleNamespace
+
+        source = stl(_binary_stl([TRIANGLE]))
+        original = reader._source_chunks
+        budget = limits(deadline=100.0)
+        now = [0.0]
+
+        def expire_at_eof(*args, **kwargs):
+            yield from original(*args, **kwargs)
+            now[0] = 101.0
+
+        monkeypatch.setattr(reader, "time", SimpleNamespace(monotonic=lambda: now[0]))
+        monkeypatch.setattr(reader, "_source_chunks", expire_at_eof)
+        with pytest.raises(STLBudgetExceeded, match="deadline"):
+            reader.read_stl_triangles(source, limits=budget)
+
+
 class TestMaterializeStl:
     @pytest.mark.parametrize(
         "encode", [_ascii_stl, _binary_stl], ids=["ascii", "binary"]
@@ -487,14 +568,16 @@ class TestMaterializeStl:
     def test_decodes_source_facets_once(self, stl, limits, monkeypatch, encode):
         source = stl(encode([TRIANGLE, SECOND] * 5))
         decoded = []
-        original = reader.iter_stl_blocks
+        original = reader._source_chunks
 
         def observe(*args, **kwargs):
             for block in original(*args, **kwargs):
-                decoded.append(len(block))
+                decoded.append(
+                    len(block) // 50 if isinstance(block, bytes) else len(block)
+                )
                 yield block
 
-        monkeypatch.setattr(reader, "iter_stl_blocks", observe)
+        monkeypatch.setattr(reader, "_source_chunks", observe)
 
         result = reader.materialize_stl(source, limits=limits(chunk_triangles=4))
 
@@ -531,7 +614,7 @@ class TestMaterializeStl:
         self, stl, limits, monkeypatch
     ):
         source = stl(_ascii_stl([TRIANGLE] * 10))
-        original = reader.iter_stl_blocks
+        original = reader._source_chunks
 
         def replace_after_block(*args, **kwargs):
             blocks = original(*args, **kwargs)
@@ -541,7 +624,7 @@ class TestMaterializeStl:
             replacement.replace(source)
             yield from blocks
 
-        monkeypatch.setattr(reader, "iter_stl_blocks", replace_after_block)
+        monkeypatch.setattr(reader, "_source_chunks", replace_after_block)
 
         with pytest.raises(reader.STLSourceChanged):
             reader.materialize_stl(source, limits=limits(chunk_triangles=4))

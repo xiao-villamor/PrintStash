@@ -620,12 +620,11 @@ class DbosJobEngine(JobEngine):
             else PRIORITY_RANK[submission.priority]
         )
         options: dict[str, Any] = {"priority": rank}
-        if isinstance(submission, JobSubmission):
-            if isinstance(submission.routing, Deduplicated):
-                options["deduplication_id"] = submission.routing.key
-                options["duplication_policy"] = "return-existing"
-            else:
-                options["queue_partition_key"] = submission.routing.key
+        if isinstance(submission.routing, Deduplicated):
+            options["deduplication_id"] = submission.routing.key
+            options["duplication_policy"] = "return-existing"
+        elif submission.routing is not None:
+            options["queue_partition_key"] = submission.routing.key
         if submission.delay_seconds:
             options["delay_seconds"] = submission.delay_seconds
         try:

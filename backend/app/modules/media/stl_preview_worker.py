@@ -18,7 +18,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, Literal
 
 from printstash_core.mesh.preview_profile import (
     DEFAULT_APPEARANCE,
@@ -37,7 +37,8 @@ from app.modules.media.stl_reader import (
     STLReadLimits,
     STLSourceChanged,
     STLSourceSnapshot,
-    iter_stl_blocks,
+    binary_vertices,
+    scan_stl,
     snapshot_stl,
 )
 
@@ -45,10 +46,11 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
+    from app.modules.media.native_stl import BinaryScan
+
 
 _WORKER_VERSION = 1
 _MAX_RENDER_DIMENSION = 2048
-_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _MAX_TRIANGLES = 20_000_000
 _MAX_SOURCE_BYTES = 1 << 30
 _MAX_CANDIDATES = 20_000_000
@@ -107,15 +109,6 @@ class _Limits:
     deadline: float
 
 
-@dataclass(frozen=True)
-class _PassStats:
-    snapshot: STLSourceSnapshot
-    triangle_count: int
-    scanned_bytes: int
-    bounds_min: tuple[float, float, float]
-    bounds_max: tuple[float, float, float]
-
-
 def _check_deadline(limits: _Limits) -> None:
     if time.monotonic() >= limits.deadline:
         raise _BudgetExceeded("deadline")
@@ -135,34 +128,23 @@ def _reader_limits(limits: _Limits) -> STLReadLimits:
 def _read_pass(
     path: Path,
     limits: _Limits,
-    callback: Callable[[object], None],
+    callback: Callable[[object], None] | None,
     *,
     snapshot: STLSourceSnapshot | None = None,
-) -> _PassStats:
-    import numpy as np
-
-    lower = np.full(3, np.inf, dtype=np.float64)
-    upper = np.full(3, -np.inf, dtype=np.float64)
-    parsed = 0
-    source = snapshot if snapshot is not None else snapshot_stl(path)
-    for vertices in iter_stl_blocks(path, _reader_limits(limits), snapshot=source):
-        # Preserve source precision until the relative visual projection.
-        callback(vertices)
-        lower = np.minimum(lower, vertices.min(axis=(0, 1)))
-        upper = np.maximum(upper, vertices.max(axis=(0, 1)))
-        parsed += len(vertices)
-    return _PassStats(
-        source,
-        parsed,
-        source.size,
-        (float(lower[0]), float(lower[1]), float(lower[2])),
-        (float(upper[0]), float(upper[1]), float(upper[2])),
+    on_binary: Callable[[BinaryScan, bytes], None] | None = None,
+) -> STLMeasurements:
+    return scan_stl(
+        path,
+        limits=_reader_limits(limits),
+        snapshot=snapshot,
+        on_block=callback,
+        on_binary=on_binary,
     )
 
 
 def _reuse_measurements(
     measured: STLMeasurements, source: STLSourceSnapshot, limits: _Limits
-) -> _PassStats:
+) -> STLMeasurements:
     """Reuse only a complete scan of the current source within preview budgets."""
     _check_deadline(limits)
     if not isinstance(measured, STLMeasurements):
@@ -196,13 +178,7 @@ def _reuse_measurements(
             or lower > upper
         ):
             raise _InvalidSTL("invalid measured source bounds")
-    return _PassStats(
-        source,
-        measured.triangle_count,
-        measured.scanned_bytes,
-        measured.bounds_min,
-        measured.bounds_max,
-    )
+    return measured
 
 
 def _frame(
@@ -215,6 +191,7 @@ def _frame(
 
     import numpy as np
 
+    from app.modules.media import native_camera
     from app.modules.media.mesh_render import _select_view_rotation
 
     exact_min = np.asarray(bounds_min, dtype=np.float64)
@@ -224,7 +201,7 @@ def _frame(
         list(product(*zip(exact_min, exact_max, strict=True))), dtype=np.float64
     )
     rotation = _select_view_rotation(corners - center, np, reference=reference)
-    view_corners = (corners - center) @ rotation.T
+    view_corners = native_camera.rotate_points(corners, center, rotation)
     extent_x = max(float(np.ptp(view_corners[:, 0])), 1e-6)
     extent_y = max(float(np.ptp(view_corners[:, 1])), 1e-6)
     projected_mid = (view_corners.max(axis=0) + view_corners.min(axis=0)) * 0.5
@@ -248,17 +225,18 @@ def _render(
     width: int,
     height: int,
     limits: _Limits,
-    first: _PassStats,
+    first: STLMeasurements,
     appearance: PreviewAppearance = DEFAULT_APPEARANCE,
     *,
     reference_camera: bool = False,
+    output_format: Literal["PNG", "WEBP"] = "PNG",
 ) -> int:
-    import io
-
     import numpy as np
     from PIL import Image
 
+    from app.modules.media import native_camera
     from app.modules.media.mesh_render import RasterBudget, _rasterise_triangles
+    from app.modules.media.thumbnail_frame import encode_stl_frame
 
     # Keep the raster canvas at the requested output size.  The old half-size
     # canvas made the stored preview a two-times enlargement of a coarse,
@@ -287,12 +265,12 @@ def _render(
     image = np.zeros((coverage_height, coverage_width, 3), dtype=np.uint8)
     zbuffer = np.full((coverage_height, coverage_width), np.inf, dtype=np.float32)
     raster_budget = RasterBudget(limit=limits.max_candidates)
-    # The rasteriser still receives a valid normal callback while it fills the
-    # depth buffer, but face normals are deliberately not used for colour.  A
-    # dense STL often contains millions of tiny, differently-oriented facets;
-    # lighting those normals directly is the source of the visible salt-and-
-    # pepper pattern.  Colour is reconstructed from the final screen-space
-    # depth field below, which is bounded by the thumbnail dimensions.
+    # Only the depth field survives into screen-space lighting. Keep a single
+    # native field for all chunks, or use the budgeted portable renderer.
+    native = native_camera.streaming_depth(
+        coverage_width, coverage_height, center, rotation
+    )
+    middle = (float(projected_mid[0]), float(projected_mid[1]))
     base_color = np.asarray([255, 255, 255], dtype=np.float32)
 
     def shade(normals):
@@ -300,49 +278,78 @@ def _render(
 
     rendered = 0
 
-    def draw(vertices) -> None:
-        nonlocal rendered
+    def draw_binary(scan: BinaryScan, block: bytes) -> None:
         _check_deadline(limits)
-        import numpy as np
+        if native is None:
+            # An earlier partial tile moved the rest of the pass to the
+            # portable rasteriser. The source digest still owns every block.
+            scan.update(block)
+            result = None
+        else:
+            result = native.draw_binary(
+                scan, block, middle, scale, limits.max_candidates - raster_budget.used
+            )
+        # A declined draw leaves depth untouched. Only that path needs a
+        # materialized copy of the source coordinates for this block.
+        consume(result, binary_vertices(block) if result is None else None)
 
+    def draw(vertices) -> None:
+        _check_deadline(limits)
         tri = np.asarray(vertices, dtype=np.float64)
-        # Source coordinates remain float64 until translation is removed.
-        view = (tri - center) @ rotation.T
-        # Apply the bounded image scale before converting projected coordinates.
-        # Finite source values near float32 max can overflow after rotation.
-        screen = np.empty(view.shape, dtype=np.float32)
-        screen[:, :, 0] = (
-            view[:, :, 0] - float(projected_mid[0])
-        ) * scale + coverage_width * 0.5
-        screen[:, :, 1] = (
-            coverage_height * 0.5 - (view[:, :, 1] - float(projected_mid[1])) * scale
+        result = (
+            native.draw(tri, middle, scale, limits.max_candidates - raster_budget.used)
+            if native is not None and tri.flags.c_contiguous
+            else None
         )
-        screen[:, :, 2] = view[:, :, 2] * scale
-        valid = np.isfinite(screen).all(axis=(1, 2))
-        if not valid.all():
-            raise _InvalidSTL("non-finite projection")
-        valid_normal = _nondegenerate_triangles(view[valid])
-        if not valid_normal.any():
-            return
-        screen = screen[valid_normal]
-        # Keep the degeneracy check (it prevents malformed facets from
-        # consuming raster candidates), but use a neutral normal here.  The
-        # depth pass is shaded in screen space after all chunks have resolved
-        # into the z-buffer, so no microfacet normal can leak into the image.
-        corner_normals = np.zeros((int(valid_normal.sum()), 3, 3), dtype=np.float32)
-        corner_normals[:, :, 2] = 1.0
+        consume(result, tri)
+
+    def consume(result, tri) -> None:
+        nonlocal rendered, native
         before = raster_budget.used
-        _rasterise_triangles(
-            image,
-            zbuffer,
-            screen,
-            corner_normals,
-            shade,
-            base_color,
-            coverage_width,
-            coverage_height,
-            budget=raster_budget,
-        )
+        if result is not None:
+            charge, has_faces = result
+            if not has_faces:
+                return
+            raster_budget.used += charge
+        else:
+            if native is not None:
+                # The declined chunk did not mutate depth. Preserve all earlier
+                # winners before the portable path chooses a partial tile.
+                native.write(zbuffer)
+                native = None
+
+            view = native_camera.rotate_points(tri, center, rotation)
+            # Apply the bounded image scale before converting projected coordinates.
+            # Finite source values near float32 max can overflow after rotation.
+            screen = np.empty(view.shape, dtype=np.float32)
+            screen[:, :, 0] = (
+                view[:, :, 0] - float(projected_mid[0])
+            ) * scale + coverage_width * 0.5
+            screen[:, :, 1] = (
+                coverage_height * 0.5
+                - (view[:, :, 1] - float(projected_mid[1])) * scale
+            )
+            screen[:, :, 2] = view[:, :, 2] * scale
+            if not np.isfinite(screen).all():
+                raise _InvalidSTL("non-finite projection")
+            valid_normal = _nondegenerate_triangles(view)
+            if not valid_normal.any():
+                return
+            if not valid_normal.all():
+                screen = screen[valid_normal]
+            corner_normals = np.zeros_like(screen)
+            corner_normals[:, :, 2] = 1.0
+            _rasterise_triangles(
+                image,
+                zbuffer,
+                screen,
+                corner_normals,
+                shade,
+                base_color,
+                coverage_width,
+                coverage_height,
+                budget=raster_budget,
+            )
         rendered += 1
         if raster_budget.used > limits.max_candidates or (
             raster_budget.used == limits.max_candidates
@@ -350,13 +357,24 @@ def _render(
         ):
             raise _BudgetExceeded("candidate budget")
 
-    second = _read_pass(path, limits, draw, snapshot=first.snapshot)
+    second = _read_pass(
+        path,
+        limits,
+        draw,
+        snapshot=first.snapshot,
+        on_binary=draw_binary if hasattr(native, "draw_binary") else None,
+    )
+    if second.coordinates_sha256 != first.coordinates_sha256:
+        raise STLSourceChanged("source changed between passes")
     if second.triangle_count != first.triangle_count:
         raise _InvalidSTL("source changed between passes")
     if not np.allclose(first.bounds_min, second.bounds_min, rtol=0, atol=0):
         raise _InvalidSTL("source changed between passes")
     if not np.allclose(first.bounds_max, second.bounds_max, rtol=0, atol=0):
         raise _InvalidSTL("source changed between passes")
+    if native is not None:
+        native.write(zbuffer)
+        native = None
     finite = np.isfinite(zbuffer)
     if not finite.any() or rendered == 0:
         # Very small disconnected facets can fall entirely between samples at
@@ -373,6 +391,7 @@ def _render(
                 first,
                 appearance,
                 reference_camera=True,
+                output_format=output_format,
             )
         raise _InvalidSTL("no visible triangles")
 
@@ -489,9 +508,7 @@ def _render(
             scale,
         )
     rgba = Image.fromarray(pixels, mode="RGBA")
-    buffer = io.BytesIO()
-    rgba.save(buffer, format="PNG", optimize=True)
-    data = buffer.getvalue()
+    data = encode_stl_frame(rgba, output_format)
     if len(data) > 8 * 1024 * 1024:
         raise _BudgetExceeded("output budget")
     temporary = output.with_suffix(output.suffix + ".tmp")
@@ -522,6 +539,7 @@ def main(
     parser.add_argument("manifest", type=Path)
     parser.add_argument("width", type=int)
     parser.add_argument("height", type=int)
+    parser.add_argument("--output-format", choices=("PNG", "WEBP"), default="PNG")
     parser.add_argument("--max-triangles", type=int, required=True)
     parser.add_argument("--max-source-bytes", type=int, required=True)
     parser.add_argument("--max-candidates", type=int, required=True)
@@ -594,9 +612,7 @@ def main(
         first = (
             _reuse_measurements(measurements, source, limits)
             if measurements is not None
-            else _read_pass(
-                args.source, limits, lambda _vertices: None, snapshot=source
-            )
+            else _read_pass(args.source, limits, None, snapshot=source)
         )
         if first.triangle_count > limits.max_triangles:
             raise _BudgetExceeded("triangle budget")
@@ -608,6 +624,7 @@ def main(
             limits,
             first,
             PreviewAppearance(args.preview_look, args.floor_grid),
+            output_format=args.output_format,
         )
         if snapshot_stl(args.source) != source:
             raise STLSourceChanged("source changed before publication")

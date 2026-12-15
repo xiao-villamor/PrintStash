@@ -64,7 +64,7 @@ class TestPreviewCoverage:
         assert result is not None
         assert result.triangle_count == 5132
         assert result.bounds_max[0] == pytest.approx(101.0)
-        with Image.open(io.BytesIO(result.png)) as image:
+        with Image.open(io.BytesIO(result.image)) as image:
             alpha = np.asarray(image.getchannel("A"))
         model = alpha == 255  # The floor is translucent, even over empty space.
         assert np.any(model[:, :128])
@@ -94,7 +94,7 @@ class TestPreviewCoverage:
         assert result.triangle_count == 5132
         assert result.bounds_min == pytest.approx((-5.0, -5.0, -5.0))
         assert result.bounds_max == pytest.approx((100.0, 5.0, 5.0))
-        with Image.open(io.BytesIO(result.png)) as image:
+        with Image.open(io.BytesIO(result.image)) as image:
             alpha = np.asarray(image.getchannel("A"))
         assert np.any(alpha[:, :128])
         assert np.any(alpha[:, 192:320])
@@ -120,7 +120,7 @@ class TestPreviewCoverage:
         assert first is not None
         assert second is not None
         assert second.bounds_max[0] - second.bounds_min[0] == 10.0
-        assert second.png == first.png
+        assert second.image == first.image
 
     def test_renders_finite_ascii_near_float32_max(self, tmp_path: Path) -> None:
         import io
@@ -142,7 +142,7 @@ class TestPreviewCoverage:
         assert result.raster_candidates > 0
         assert result.bounds_min == (-3e38, -3e38, -3e38)
         assert result.bounds_max == (3e38, 3e38, 3e38)
-        with Image.open(io.BytesIO(result.png)) as image:
+        with Image.open(io.BytesIO(result.image)) as image:
             assert np.any(np.asarray(image.getchannel("A")))
 
     @pytest.mark.parametrize("encoding", ["binary", "ascii"], ids=str)
@@ -171,7 +171,7 @@ class TestPreviewCoverage:
 
         assert small is not None
         assert large is not None
-        assert small.png == large.png
+        assert small.image == large.image
         assert small.bounds_min == large.bounds_min
         assert small.bounds_max == large.bounds_max
 
@@ -204,7 +204,7 @@ endsolid oblique
         assert result is not None
         assert result.parsed_triangles == 1
         assert result.raster_candidates > 0
-        with Image.open(io.BytesIO(result.png)) as image:
+        with Image.open(io.BytesIO(result.image)) as image:
             assert image.getchannel("A").getbbox() is not None
 
 

@@ -113,7 +113,8 @@ def to_webp(
     """
     try:
         from PIL import Image
-        from printstash_core.mesh.preview_profile import PREVIEW_PROFILE
+
+        from .thumbnail_frame import normalize_frame
 
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -147,50 +148,18 @@ def to_webp(
                     if source_is_webp:
                         return data
                 elif normalize:
-                    canonical_with_safe_border = (
-                        source_had_alpha
-                        and rgba.size == (width, height)
-                        and alpha_bounds[0] > 0
-                        and alpha_bounds[1] > 0
-                        and alpha_bounds[2] < width
-                        and alpha_bounds[3] < height
-                        and 0.76
-                        <= max(
-                            (alpha_bounds[2] - alpha_bounds[0]) / width,
-                            (alpha_bounds[3] - alpha_bounds[1]) / height,
-                        )
-                        <= 0.84
+                    framed = normalize_frame(
+                        rgba,
+                        alpha_bounds,
+                        width,
+                        height,
+                        source_had_alpha=source_had_alpha,
                     )
-                    if not canonical_with_safe_border:
-                        rgba = rgba.crop(alpha_bounds)
-                        margin = PREVIEW_PROFILE.margin_fraction
-                        content_size = (
-                            max(round(width * (1 - 2 * margin)), 1),
-                            max(round(height * (1 - 2 * margin)), 1),
-                        )
-                        scale = min(
-                            content_size[0] / rgba.width,
-                            content_size[1] / rgba.height,
-                        )
-                        normalized_size = (
-                            max(round(rgba.width * scale), 1),
-                            max(round(rgba.height * scale), 1),
-                        )
-                        if rgba.size != normalized_size:
-                            rgba = rgba.resize(
-                                normalized_size, Image.Resampling.LANCZOS
-                            )
-                        canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-                        offset = (
-                            (width - rgba.width) // 2,
-                            (height - rgba.height) // 2,
-                        )
-                        canvas.alpha_composite(rgba, dest=offset)
-                        rgba = canvas
-                    elif source_is_webp and renderer_encoded:
+                    if framed is rgba and source_is_webp and renderer_encoded:
                         # Preserve the current renderer's encoded color once;
                         # validation still precedes this trusted fast path.
                         return data
+                    rgba = framed
                 else:
                     rgba.thumbnail((width, height), Image.Resampling.LANCZOS)
 

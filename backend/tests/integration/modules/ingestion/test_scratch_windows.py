@@ -1,5 +1,6 @@
 """Disposable ingest bytes remain owned and charged until proven cleanup."""
 
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -93,6 +94,129 @@ class TestScratchWindows:
 
 
 class TestPreparationRecovery:
+    @pytest.mark.parametrize("cut", ["no-inodes", "no-space", "short-write"])
+    def test_retires_failed_marker_creation(self, local_storage, monkeypatch, cut):
+        from app.core.config import settings
+
+        open_file, write = os.open, os.write
+
+        def fail_create(path, flags, *args, **kwargs):
+            if path == ".ownership.json" and flags & os.O_CREAT:
+                raise OSError(errno.ENOSPC, "no free inode for the marker")
+            return open_file(path, flags, *args, **kwargs)
+
+        def fail_write(fd, content):
+            if content.startswith(b'{"id":'):
+                if cut == "no-space":
+                    raise OSError(errno.ENOSPC, "marker disk full")
+                return write(fd, content[:8])
+            return write(fd, content)
+
+        if cut == "no-inodes":
+            monkeypatch.setattr(os, "open", fail_create)
+        else:
+            monkeypatch.setattr(os, "write", fail_write)
+        expected = (
+            scratch_windows.WindowCleanupError if cut == "short-write" else OSError
+        )
+        with pytest.raises(expected) as caught:
+            scratch_windows.create_window(
+                kind=scratch_windows.WindowKind.LOCAL_COPY, max_bytes=16
+            )
+        if isinstance(caught.value, OSError):
+            assert caught.value.errno == errno.ENOSPC
+        with get_session_factory().scoped_session() as session:
+            assert session.exec(select(IngestionScratchWindow)).all() == []
+            assert session.exec(select(CapacityReservation)).all() == []
+        assert list((settings.incoming_dir / "scratch-windows").iterdir()) == []
+
+    @pytest.mark.parametrize("cut", ["marker-unlink", "lock-fsync"])
+    def test_replays_failed_marker_cleanup(self, local_storage, monkeypatch, cut):
+        from app.core.config import settings
+
+        parent = settings.incoming_dir / "scratch-windows"
+        write, unlink, sync = os.write, os.unlink, os.fsync
+
+        def fail_write(fd, content):
+            if content.startswith(b'{"id":'):
+                return write(fd, content[:8])
+            return write(fd, content)
+
+        def fail_unlink(path, *args, **kwargs):
+            if Path(path).name == ".ownership.json":
+                raise OSError(errno.EIO, "marker unlink interrupted")
+            return unlink(path, *args, **kwargs)
+
+        def fail_sync(fd):
+            if os.path.samestat(os.fstat(fd), parent.stat()) and not any(
+                parent.iterdir()
+            ):
+                raise OSError(errno.EIO, "lock retirement interrupted")
+            sync(fd)
+
+        with monkeypatch.context() as fault:
+            fault.setattr(os, "write", fail_write)
+            if cut == "marker-unlink":
+                fault.setattr(os, "unlink", fail_unlink)
+            else:
+                fault.setattr(os, "fsync", fail_sync)
+            with pytest.raises(scratch_windows.WindowCleanupError) as caught:
+                scratch_windows.create_window(
+                    kind=scratch_windows.WindowKind.LOCAL_COPY, max_bytes=16
+                )
+
+        assert any(
+            "scratch cleanup failed" in note
+            for note in getattr(caught.value, "__notes__", ())
+        )
+        with get_session_factory().scoped_session() as session:
+            row = session.exec(select(IngestionScratchWindow)).one()
+            assert session.exec(select(CapacityReservation)).all() == []
+        if cut == "lock-fsync":
+            # Absence after an unsuccessful parent barrier is not durable.
+            with monkeypatch.context() as fault:
+                fault.setattr(os, "fsync", fail_sync)
+                assert not scratch_windows.cleanup_window(row.id)
+        assert scratch_windows.cleanup_window(row.id)
+        assert list(parent.iterdir()) == []
+        with get_session_factory().scoped_session() as session:
+            assert session.get(IngestionScratchWindow, row.id) is None
+
+    @pytest.mark.parametrize("replacement", ["directory", "marker", "child"])
+    def test_preserves_foreign_preparation_bytes(
+        self, local_storage, monkeypatch, replacement
+    ):
+        from app.core.config import settings
+
+        parent = settings.incoming_dir / "scratch-windows"
+        write = os.write
+
+        def fail_write(fd, content):
+            if not content.startswith(b'{"id":'):
+                return write(fd, content)
+            directory = next(path for path in parent.iterdir() if path.is_dir())
+            marker = directory / ".ownership.json"
+            if replacement == "directory":
+                directory.rename(directory.with_suffix(".displaced"))
+                directory.mkdir()
+            elif replacement == "marker":
+                marker.rename(directory.with_suffix(".old-marker"))
+            foreign = marker if replacement == "marker" else directory / "foreign"
+            foreign.write_bytes(b"foreign bytes")
+            return write(fd, content[:8])
+
+        with monkeypatch.context() as fault:
+            fault.setattr(os, "write", fail_write)
+            with pytest.raises(scratch_windows.WindowCleanupError):
+                scratch_windows.create_window(
+                    kind=scratch_windows.WindowKind.LOCAL_COPY, max_bytes=16
+                )
+        with get_session_factory().scoped_session() as session:
+            row = session.exec(select(IngestionScratchWindow)).one()
+        assert not scratch_windows.cleanup_window(row.id)
+        foreign = ".ownership.json" if replacement == "marker" else "foreign"
+        assert (Path(row.path) / foreign).read_bytes() == b"foreign bytes"
+
     def test_unproven_lock_never_holds_capacity(self, local_storage):
         def refuse_lock_identity(session, *_):
             for row in session.dirty:
@@ -834,7 +958,8 @@ class TestParentAdmission:
         parent = settings.incoming_dir / "scratch-windows"
         parent.parent.mkdir(parents=True, exist_ok=True)
         if kind == "public-directory":
-            parent.mkdir(mode=0o755)
+            parent.mkdir()
+            parent.chmod(0o755)  # A restrictive umask can turn mkdir(0755) into 0700.
         else:
             target = tmp_path / "foreign-parent"
             target.mkdir(mode=0o700)
@@ -867,6 +992,61 @@ def _row(window: scratch_windows.ScratchWindow) -> IngestionScratchWindow:
 
 
 class TestOutputRelease:
+    @pytest.mark.parametrize(
+        "boundary", ["directory-sync", "before-commit", "after-commit"]
+    )
+    def test_returning_spare_capacity_survives_an_uncertain_commit(
+        self, local_storage, monkeypatch, boundary
+    ):
+        with scratch_windows.open_window(
+            kind=scratch_windows.WindowKind.ARCHIVE_ENTRY, max_bytes=16
+        ) as window:
+            output = window.directory / "result.gcode"
+            output.write_bytes(b"owned")
+            sealed = window.seal(output)
+            commit = Session.commit
+            sync = os.fsync
+
+            def interrupt_commit(session):
+                if boundary == "after-commit":
+                    commit(session)
+                raise OperationalError("release", {}, RuntimeError("interrupted"))
+
+            def interrupt_sync(fd):
+                if os.path.samestat(os.fstat(fd), window.directory.stat()):
+                    raise OSError("interrupted")
+                sync(fd)
+
+            with monkeypatch.context() as fault:
+                if boundary == "directory-sync":
+                    fault.setattr(os, "fsync", interrupt_sync)
+                else:
+                    fault.setattr(Session, "commit", interrupt_commit)
+                with pytest.raises((OSError, OperationalError), match="interrupted"):
+                    window.release_output(
+                        output,
+                        expected_identity=(sealed.st_dev, sealed.st_ino),
+                        return_space=True,
+                    )
+
+            assert not output.exists()
+            if boundary == "after-commit":
+                assert _row(window).output_name is None
+                assert _claim(window) == 0
+                # A lost acknowledgement must invalidate the in-memory charge
+                # even if the next member asks for exactly the previous size.
+                with pytest.raises(scratch_windows.WindowCleanupError):
+                    window.seal(output)
+                window.admit(16)
+                assert _claim(window) == 16
+            else:
+                assert _row(window).output_name == output.name
+                assert _claim(window) == 16
+        assert not window.directory.exists()
+        with get_session_factory().scoped_session() as session:
+            assert session.get(IngestionScratchWindow, window.id) is None
+            assert session.get(CapacityReservation, window.operation_id) is None
+
     def test_released_output_leaves_the_window_open_for_the_next(self, local_storage):
         with scratch_windows.open_window(
             kind=scratch_windows.WindowKind.ARCHIVE_ENTRY, max_bytes=16

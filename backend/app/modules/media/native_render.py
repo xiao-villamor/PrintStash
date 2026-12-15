@@ -12,10 +12,10 @@ normals, floor grid and cover rasterisation. The NumPy reference lives in
 * the floor grid evaluates its per-column and per-row vectors with the
   reference expressions (NumPy promotion included) and keeps ``hypot``/``pow``
   in NumPy on the compact candidates;
-* the rasteriser keeps the reference's face and pixel batches, depth-tie order
-  and float64 normal arithmetic. Native shading replaces NumPy's only after a
-  per-process self-check on the running CPU (OpenBLAS ``@`` and ``pow`` vary
-  by CPU); a failed check keeps NumPy shading.
+* the rasteriser keeps face order, depth ties and float64 normal arithmetic.
+  The fused path batches winning pixels within a face chunk. It runs only
+  after a per-process shader check (OpenBLAS ``@`` and ``pow`` vary by CPU).
+  A failed check keeps the original pixel batches and NumPy shading.
 
 Nothing here decides *whether* a render happens on the CPU: GPU eligibility,
 supersampling, limits and cancellation stay with their owners. Importing this
@@ -28,8 +28,11 @@ import math
 import os
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
+from enum import STRICT, IntFlag, auto
 from functools import cache
+from importlib import import_module
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
@@ -65,8 +68,8 @@ _REQUIRED = (
 )
 # The rasteriser's frame is bounded by the largest studio raster (640 × 480 at
 # 2x, or 1280 × 960 at 1x); anything larger keeps the reference.
-_MAX_WIDTH, _MAX_HEIGHT = 1280, 960
-# A template waits this long for its shader verification subprocess.
+MAX_WIDTH, MAX_HEIGHT = 1280, 960
+# Upper bound for an isolated render compatibility check.
 _VERIFY_SECONDS = 60
 # Normals compared by the shader self-check, and how many per comparison.
 _SELF_CHECK_NORMALS = 200_000
@@ -99,6 +102,27 @@ class NativeStats:
     ascii_reference_reads: int = 0
     # Hits on a verdict another process (the worker template) computed.
     inherited_shader_hits: int = 0
+
+
+class StudioCheck(IntFlag, boundary=STRICT):
+    """Independent host comparisons. Zero means that every check declined."""
+
+    SHADER = auto()
+    ROTATION = auto()
+    VERTICES = auto()
+    PILLOW = auto()
+    CREASE_SUMS = auto()
+
+
+# A template only certifies its own module. A missing verdict leaves the
+# existing per-process checks in force, including in freshly spawned workers.
+_template_checks: tuple[ModuleType, StudioCheck] | None = None
+
+
+def template_checks(module: ModuleType) -> StudioCheck | None:
+    if _template_checks is None or _template_checks[0] is not module:
+        return None
+    return _template_checks[1]
 
 
 _stats = NativeStats()
@@ -162,7 +186,7 @@ def kernels() -> ModuleType | None:
         return _module
     started = time.perf_counter_ns()
     try:
-        import printstash_native as module
+        module = import_module("printstash_native")
     except ImportError as exc:
         _settle(NativeRenderState.MISSING, None, started, type(exc).__name__)
         return None
@@ -207,24 +231,10 @@ def _default_shader() -> tuple[Any, Any]:
     )
 
 
-def warm() -> None:
-    """Load the kernels and adopt a verdict for the default studio shader.
-
-    The worker template calls this once, so every job forked from it inherits
-    the verdict instead of repeating the self-check. The check itself runs in
-    a short-lived subprocess of the same interpreter, environment and CPU: it
-    calls NumPy's BLAS, whose first call reserves buffers that would enlarge
-    the template's address space (which bounds which jobs it may fork). If the
-    subprocess gives no verdict, none is recorded and each job checks itself.
-    """
+def _verify_in_interpreter() -> bool | None:
+    """Standalone image check, outside a single-threaded worker template."""
     import subprocess
 
-    if kernels() is None:
-        return
-    params = _shader_key(*_default_shader())
-    if params is None or params in _verified:
-        return
-    started = time.perf_counter_ns()
     try:
         reply = subprocess.run(  # nosec B603 - fixed argv; no shell
             [sys.executable, "-m", __name__, "--verify-default"],
@@ -237,7 +247,7 @@ def warm() -> None:
         )
     except OSError, subprocess.TimeoutExpired:
         logger.exception("native_render_shader_verification_failed")
-        return
+        return None
     verdict = reply.stdout.strip().splitlines()[-1:] if reply.returncode == 0 else []
     if verdict not in ([b"verified=true"], [b"verified=false"]):
         logger.warning(
@@ -245,8 +255,39 @@ def warm() -> None:
             reply.returncode,
             reply.stderr.strip().splitlines()[-1:],
         )
+        return None
+    return verdict == [b"verified=true"]
+
+
+def warm(
+    verify: Callable[[ModuleType], StudioCheck | None] | None = None,
+) -> None:
+    """Adopt a default shader verdict without initializing BLAS here.
+
+    Its scratch buffers enlarge the template and can exclude smaller jobs
+    from forking. The template supplies its isolated full check. Standalone
+    callers only need the shader and cannot assume it is safe to fork.
+    """
+    global _template_checks
+    module = kernels()
+    if module is None:
         return
-    ok = verdict == [b"verified=true"]
+    params = _shader_key(*_default_shader())
+    if params is None or params in _verified:
+        return
+    started = time.perf_counter_ns()
+    if verify is None:
+        ok = _verify_in_interpreter()
+        if ok is None:
+            return
+    else:
+        checks = verify(module)
+        if checks is None:
+            logger.warning("native_render_template_verification_unavailable")
+            return
+        _template_checks = (module, checks)
+        ok = StudioCheck.SHADER in checks
+
     elapsed = time.perf_counter_ns() - started
     # The subprocess, not this process, ran the check: forks count it inherited.
     _verified[params] = (ok, -1)
@@ -262,7 +303,7 @@ def warm() -> None:
 
 
 def _verify_default() -> bool:
-    """Run the default shader's self-check here (the ``--verify-default`` child)."""
+    """Run the shader comparison inside the isolated verifier."""
     module = kernels()
     if module is None:
         raise RuntimeError("native_render_kernels_unavailable")
@@ -351,6 +392,13 @@ def _ordered_crease_sums(max_degree: int) -> bool:
     return True
 
 
+def _can_stream_creases(module: ModuleType) -> bool:
+    checks = template_checks(module)
+    if checks is not None:
+        return StudioCheck.CREASE_SUMS in checks
+    return _ordered_crease_sums(module.MAX_CREASE_DEGREE)
+
+
 def crease_normals(
     face_normals: NDArray[np.float32],
     angles: NDArray[np.float32],
@@ -372,7 +420,7 @@ def crease_normals(
         or not all(
             a.flags.c_contiguous for a in (face_normals, angles, corner_positions)
         )
-        or not _ordered_crease_sums(module.MAX_CREASE_DEGREE)
+        or not _can_stream_creases(module)
     ):
         return None
     output, pending = compute(
@@ -612,6 +660,11 @@ def _self_check(
 # ---------------------------------------------------------------------------
 
 
+def record_studio(chunks: int, batches: int) -> None:
+    _stats.raster_native += chunks
+    _stats.shade_native_blocks += batches
+
+
 def rasterise(
     img: Any,
     zbuf: Any,
@@ -636,8 +689,8 @@ def rasterise(
         or normals.dtype != np.float64
         or not zbuf.flags.c_contiguous
         or not img.flags.c_contiguous
-        or not 1 <= width <= _MAX_WIDTH
-        or not 1 <= height <= _MAX_HEIGHT
+        or not 1 <= width <= MAX_WIDTH
+        or not 1 <= height <= MAX_HEIGHT
     ):
         _stats.raster_reference += 1
         return core._rasterise_triangles(

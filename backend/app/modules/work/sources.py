@@ -26,6 +26,7 @@ from app.db.models import (
     WorkPriority,
 )
 from app.db.session import get_session_factory
+from app.modules.administration.config_repository import is_configured
 
 from .contracts import JobContext, JobDefinition, SkipReason, Step, WorkItem
 
@@ -34,7 +35,9 @@ CronFn = Callable[[Session], str | None]
 
 def latest_occurrence(expression: str, *, now: datetime) -> datetime:
     """The newest instant at or before ``now`` that ``expression`` fires on."""
-    now = ensure_utc(now)
+    # Cron fires on whole seconds. Keeping the fraction when advancing the
+    # exclusive upper bound would offer the next alarm up to a second early.
+    now = ensure_utc(now).replace(microsecond=0)
     probe = croniter(expression, now + timedelta(seconds=1))
     return ensure_utc(probe.get_prev(datetime))
 
@@ -71,6 +74,12 @@ class ScheduleSource:
     definition: JobKind
     cron: CronFn
     priority: WorkPriority = WorkPriority.BACKFILL
+    # Only frequent schedules with a vault-only cadence can check it while
+    # holding the settlement writer. Discovery may depend on external state.
+    settlement_cron: CronFn | None = None
+    # A job can snapshot cadence-dependent intent from the expression that
+    # actually selected its occurrence.
+    occurrence_subject: Callable[[str, datetime], str] | None = None
 
     def pending(
         self, session: Session, *, now: datetime, limit: int
@@ -91,15 +100,33 @@ class ScheduleSource:
                 Job.kind == self.definition, col(Job.state).in_(ACTIVE_JOB_STATES)
             )
         ).first()
-        at = occurrence.astimezone(timezone.utc).isoformat()
+        if self.occurrence_subject is None:
+            at = occurrence.astimezone(timezone.utc).isoformat()
+            subject = f"{self.definition.value}@{at}"
+        else:
+            subject = self.occurrence_subject(expression, occurrence)
         return [
             WorkItem(
-                subject_key=f"{self.definition.value}@{at}",
+                subject_key=subject,
                 priority=self.priority,
                 occurrence_at=occurrence,
                 skip=SkipReason.PREVIOUS_STILL_RUNNING if running else None,
             )
         ]
+
+    def covered_until(self, session: Session, *, now: datetime) -> datetime | None:
+        """Next alarm only if this cursor has consumed every occurrence due now."""
+        cursor = session.get(ReconcileCursor, self.definition)
+        if cursor is None or cursor.last_occurrence_at is None:
+            return None
+        last = ensure_utc(cursor.last_occurrence_at)
+        if last > now or self.settlement_cron is None:
+            return None
+        expression = self.settlement_cron(session)
+        if expression is None:
+            return None
+        due = next_occurrence(expression, now=last)
+        return due if due > now else None
 
     def next_due(self, session: Session, *, now: datetime) -> datetime | None:
         expression = self.cron(session)
@@ -163,8 +190,6 @@ def when_configured(expression: str) -> CronFn:
     """A schedule that runs only once first-run setup has configured the vault."""
 
     def cron(session: Session) -> str | None:
-        from app.modules.administration.runtime_config import is_configured
-
         return expression if is_configured(session) else None
 
     return cron

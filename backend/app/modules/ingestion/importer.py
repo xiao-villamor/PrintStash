@@ -25,7 +25,7 @@ import tempfile
 import uuid
 import zipfile
 from collections.abc import Callable, Generator, Iterable, Iterator, Sequence, Set
-from contextlib import contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Optional
@@ -54,6 +54,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.cancellation import checkpoint
 from app.core.config import settings
+from app.core.errors import OperationError
 from app.core.logging import get_logger
 from app.core.url_safety import (
     PinnedTarget,
@@ -532,6 +533,7 @@ def iter_archive_entries(
     names: Sequence[str],
     *,
     skip_entry: Callable[[ArchiveEntry], bool] | None = None,
+    prepare_next: bool = False,
     auxiliary: bool = False,
     owner: scratch_windows.WindowOwner | None = None,
     session_factory: SessionFactory | None = None,
@@ -539,10 +541,9 @@ def iter_archive_entries(
     """Yield one expanded output with capacity retained until consumption/cleanup.
 
     Callers close the iterator on unwind. A durable source archive is never
-    transferred to disposable cleanup. One private window serves the whole
-    selection, holding one member at a time: its claim is resized to each
-    member before extraction, and the previous output and its receipt are
-    durably released before the next member is admitted.
+    transferred to disposable cleanup. Each private window holds one member.
+    A fresh reviewed selection may fill a second window during publication;
+    recovery and auxiliary reads use a single window.
     """
     checkpoint(force=True)
     try:
@@ -556,66 +557,115 @@ def iter_archive_entries(
             if auxiliary
             else _IMPORTABLE_SUFFIXES
         )
-        workspace: scratch_windows.ScratchWindow | None = None
-        try:
-            for entry in entries:
-                checkpoint(force=True)
-                if skip_entry is not None and skip_entry(entry):
-                    continue
-                if workspace is None:
-                    workspace = scratch_windows.create_window(
-                        kind=scratch_windows.WindowKind.ARCHIVE_ENTRY,
-                        max_bytes=max(entry.size_bytes, 1),
-                        owner=owner,
-                        session_factory=session_factory,
-                    )
-                else:
-                    workspace.admit(max(entry.size_bytes, 1))
-                yield from _stage_archive_entry(
-                    archive, entry, workspace, allowed, auxiliary=auxiliary
+        with ExitStack() as stack:
+
+            def create(size: int) -> scratch_windows.ScratchWindow:
+                workspace = scratch_windows.create_window(
+                    kind=scratch_windows.WindowKind.ARCHIVE_ENTRY,
+                    max_bytes=size,
+                    owner=owner,
+                    session_factory=session_factory,
                 )
-        except scratch_windows.WindowCleanupError as exc:
-            raise WindowReleaseError() from exc
-        except ArchivePolicyError as exc:
-            raise ImportError_(exc.code) from exc
-        finally:
-            if workspace is not None:
-                _close_window(workspace)
+                stack.callback(_close_window, workspace)
+                return workspace
+
+            def expand(entry: ArchiveEntry, directory: Path) -> StagedArchiveEntry:
+                return _expand_archive_entry(
+                    archive, entry, directory, allowed, auxiliary=auxiliary
+                )
+
+            try:
+                if (
+                    prepare_next
+                    and skip_entry is None
+                    and not auxiliary
+                    and len(entries) > 1
+                    and settings.ingestion_batch_max_files >= 2
+                ):
+                    from .archive_reader import read_ahead
+
+                    with closing(
+                        read_ahead(
+                            entries,
+                            create=create,
+                            expand=expand,
+                            byte_limit=settings.ingestion_batch_max_mb * 1024 * 1024,
+                        )
+                    ) as prepared:
+                        for entry, workspace, output in prepared:
+                            yield from _stage_archive_entry(
+                                entry, workspace, output, return_space=True
+                            )
+                    return
+
+                workspace = None
+                for entry in entries:
+                    checkpoint(force=True)
+                    if skip_entry is not None and skip_entry(entry):
+                        continue
+                    size = max(entry.size_bytes, 1)
+                    if workspace is None:
+                        workspace = create(size)
+                    else:
+                        workspace.admit(size)
+                    output = expand(entry, workspace.directory)
+                    yield from _stage_archive_entry(entry, workspace, output)
+            except scratch_windows.WindowCleanupError as exc:
+                raise WindowReleaseError() from exc
+            except ArchivePolicyError as exc:
+                raise ImportError_(exc.code) from exc
 
 
-def _stage_archive_entry(
+def _expand_archive_entry(
     archive: zipfile.ZipFile,
     entry: ArchiveEntry,
-    workspace: scratch_windows.ScratchWindow,
+    directory: Path,
     allowed: Set[str],
     *,
     auxiliary: bool,
+) -> StagedArchiveEntry:
+    """Only read the pinned archive and write this private directory."""
+    digest = None if auxiliary else hashlib.sha256()
+    linked: list[os.stat_result] = []
+    files = extract_selected_archive_entries(
+        archive,
+        [entry.name],
+        staging_dir=directory,
+        max_entry_bytes=entry.size_bytes,
+        importable_suffixes=allowed,
+        digest=digest,
+        on_linked=linked.append if digest is not None else None,
+        on_chunk=checkpoint,
+        on_entry=lambda: checkpoint(force=True),
+    )
+    if len(files) != 1:
+        raise ImportError_("archive_entry_missing")
+    staged, name = files[0]
+    certificate = (
+        ArchiveDigest.seal(digest.hexdigest(), linked[0])
+        if digest is not None and linked
+        else None
+    )
+    absence = None
+    if certificate is not None and name.lower().endswith(".3mf"):
+        from app.modules.media.three_mf_preview import inspect_project_directory
+
+        # The Job will revalidate this same inode and digest before admission.
+        absence = inspect_project_directory(staged, sha256=certificate.sha256)
+    return StagedArchiveEntry(staged, name, certificate, project_absence=absence)
+
+
+def _stage_archive_entry(
+    entry: ArchiveEntry,
+    workspace: scratch_windows.ScratchWindow,
+    output: StagedArchiveEntry,
+    *,
+    return_space: bool = False,
 ) -> Generator[tuple[ArchiveEntry, StagedArchiveEntry], None, None]:
-    """Expand, certify and seal one member; release it once it is consumed."""
-    files: list[tuple[Path, str]] = []
+    """Seal the prepared member on the Job thread and release after consumption."""
+    staged, certificate = output.path, output.digest
     output_identity: tuple[int, int] | None = None
     try:
-        digest = None if auxiliary else hashlib.sha256()
-        linked: list[os.stat_result] = []
-        files = extract_selected_archive_entries(
-            archive,
-            [entry.name],
-            staging_dir=workspace.directory,
-            max_entry_bytes=entry.size_bytes,
-            importable_suffixes=allowed,
-            digest=digest,
-            on_linked=linked.append if digest is not None else None,
-            on_chunk=checkpoint,
-            on_entry=lambda: checkpoint(force=True),
-        )
-        if len(files) != 1:
-            raise ImportError_("archive_entry_missing")
-        staged, name = files[0]
-        certificate = (
-            ArchiveDigest.seal(digest.hexdigest(), linked[0])
-            if digest is not None and linked
-            else None
-        )
         sealed = workspace.seal(staged)
         output_identity = (sealed.st_dev, sealed.st_ino)
         if certificate is not None and certificate != ArchiveDigest.seal(
@@ -623,20 +673,22 @@ def _stage_archive_entry(
         ):
             raise ImportError_("batch_snapshot_mismatch")
         checkpoint(force=True)
-        yield entry, StagedArchiveEntry(staged, name, certificate)
+        yield entry, output
     finally:
-        if files:
-            primary = sys.exception()
-            try:
-                workspace.release_output(files[0][0], expected_identity=output_identity)
-            except (
-                OSError,
-                SQLAlchemyError,
-                scratch_windows.WindowCleanupError,
-            ) as exc:
-                if primary is None:
-                    raise WindowReleaseError() from exc
-                primary.add_note(f"batch_window_release_failed: {exc}")
+        primary = sys.exception()
+        try:
+            workspace.release_output(
+                staged, expected_identity=output_identity, return_space=return_space
+            )
+        except (
+            OSError,
+            OperationError,
+            SQLAlchemyError,
+            scratch_windows.WindowCleanupError,
+        ) as exc:
+            if primary is None:
+                raise WindowReleaseError() from exc
+            primary.add_note(f"batch_window_release_failed: {exc}")
 
 
 def _close_window(workspace: scratch_windows.ScratchWindow) -> None:
@@ -792,6 +844,7 @@ def _ingest_one_file(
                 tags=tags,
                 source_url=source_url,
                 received_sha256=received_sha256,
+                on_reserved=received.on_reserved if received is not None else None,
             ),
             ingestion_key=ingestion_key,
             actor_user_id=actor_user_id,
@@ -942,6 +995,9 @@ def begin_batch(
             JobExecution(
                 job_context.job_id, job_context.attempt, job_context.execution_epoch
             ),
+            project_absence=staged.project_absence
+            if isinstance(staged, StagedArchiveEntry)
+            else None,
         )
         return _ingest_one_file(
             path,

@@ -123,14 +123,14 @@ describe("useThumbnailArrivals", () => {
     expect(onArrival).not.toHaveBeenCalled();
   });
 
-  it("refreshes after a reconnect", async () => {
-    const onArrival = vi.fn<() => void>();
-    renderHook(() => useThumbnailArrivals([card(1)], onArrival));
+  it("refreshes all followed Models after a reconnect", async () => {
+    const onArrival = vi.fn<(ids: readonly number[]) => void>();
+    renderHook(() => useThumbnailArrivals([card(1), card(2)], onArrival));
     await opened();
 
     deliver({ type: "resync" });
 
-    await waitFor(() => expect(onArrival).toHaveBeenCalled());
+    await waitFor(() => expect(onArrival).toHaveBeenCalledExactlyOnceWith([1, 2]));
   });
 
   it("refreshes once the server confirms it follows the Model", async () => {
@@ -160,6 +160,21 @@ describe("useThumbnailArrivals", () => {
     expect(onArrival).toHaveBeenCalledTimes(1);
   });
 
+  it("checks the followed window on the first staggered confirmation", async () => {
+    const models = Array.from({ length: MAX_FOLLOWED + 1 }, (_, index) => card(index + 1));
+    const refresh = vi.fn<(ids: readonly number[]) => void>();
+    renderHook(() => useThumbnailArrivals(models, refresh));
+    await opened();
+
+    socket.onmessage?.({ data: JSON.stringify({ type: "subscribed", channel: "model:1" }) });
+
+    await waitFor(() =>
+      expect(refresh).toHaveBeenCalledExactlyOnceWith(
+        models.slice(0, MAX_FOLLOWED).map(({ id }) => id),
+      ),
+    );
+  });
+
   it("ignores the confirmation for a Model it does not show", async () => {
     const onArrival = vi.fn<() => void>();
     renderHook(() => useThumbnailArrivals([card(1)], onArrival));
@@ -169,6 +184,32 @@ describe("useThumbnailArrivals", () => {
 
     await settled();
     expect(onArrival).not.toHaveBeenCalled();
+  });
+
+  it("groups only the Models behind a burst of notices", async () => {
+    const refresh = vi.fn<(ids: readonly number[]) => void>();
+    renderHook(() => useThumbnailArrivals([card(1), card(2), card(3)], refresh));
+    await opened();
+    deliver({ type: "derivative", kind: "thumbnail", model_id: 2, state: "ready" });
+    deliver({ type: "derivative", kind: "previews", model_id: 2, state: "ready" });
+    await settled();
+    expect(refresh.mock.calls).toEqual([[[2]]]);
+    deliver({ type: "resync" });
+    await settled();
+    expect(refresh).toHaveBeenLastCalledWith([1, 2, 3]);
+  });
+
+  it("drops a departed Model while keeping arrivals for Models still followed", async () => {
+    const refresh = vi.fn<(ids: readonly number[]) => void>();
+    const { rerender } = renderHook(({ models }) => useThumbnailArrivals(models, refresh), {
+      initialProps: { models: [card(1), card(2)] },
+    });
+    await opened();
+    deliver({ type: "derivative", kind: "thumbnail", model_id: 2, state: "ready" });
+    deliver({ type: "derivative", kind: "thumbnail", model_id: 1, state: "ready" });
+    rerender({ models: [card(1), card(3)] });
+    await settled();
+    expect(refresh.mock.calls).toEqual([[[1]]]);
   });
 
   it("does not resubscribe when the same page re-renders", async () => {

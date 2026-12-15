@@ -61,7 +61,7 @@ def _cpu_kernels(*, studio: bool) -> Iterator[_core.Rasteriser]:
 
     Matte and reference renders keep the NumPy reference unchanged.
     """
-    from . import native_render
+    from . import native_camera, native_render
 
     if not studio or native_render.kernels() is None:
         yield _rasterise_triangles
@@ -70,7 +70,7 @@ def _cpu_kernels(*, studio: bool) -> Iterator[_core.Rasteriser]:
         floor_grid_painter(native_render.paint_floor_grid),
         normal_kernels(native_render),
     ):
-        yield native_render.rasterise
+        yield native_camera.StudioRasteriser()
 
 
 def _select_view_rotation(verts: Any, _np: Any, *, reference: bool = False) -> Any:

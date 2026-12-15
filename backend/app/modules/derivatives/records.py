@@ -272,15 +272,13 @@ class ArtifactSource:
 def require_execution(session: Session, execution: JobExecution) -> None:
     from app.modules.work.jobs import jobs
 
-    if (
-        jobs.lock_execution(
-            session,
-            execution.job_id,
-            epoch=execution.execution_epoch,
-            attempt=execution.attempt,
-            states=(JobState.RUNNING,),
-        )
-        is None
+    if not jobs.owns_execution(
+        session,
+        execution.job_id,
+        epoch=execution.execution_epoch,
+        attempt=execution.attempt,
+        state=JobState.RUNNING,
+        for_update=True,
     ):
         raise AttemptSuperseded()
 
@@ -294,6 +292,9 @@ class DerivativeAttempt:
     source: ArtifactSource
     regenerated_at: datetime | None
     execution: JobExecution | None
+    # Another producer may use the same inspection to prove its input absent.
+    # Retain the generations already read under admission, never wall time.
+    other_generations: tuple[tuple[DerivativeKind, datetime], ...] = ()
 
 
 class AttemptSuperseded(Exception):
@@ -309,13 +310,13 @@ def attempt(
 ) -> DerivativeAttempt:
     """Capture immutable publication authority immediately after ``begin``."""
     regen = regenerations(session, definitions=[g.definition for g in groups_for(file)])
-    return _capture(file, row, regen.get(row.kind), execution)
+    return _capture(file, row, regen, execution)
 
 
 def _capture(
     file: File,
     row: ArtifactDerivative,
-    regenerated_at: datetime | None,
+    generations: dict[DerivativeKind, datetime],
     execution: JobExecution | None,
 ) -> DerivativeAttempt:
     if (
@@ -330,8 +331,9 @@ def _capture(
         row.recipe_version,
         row.attempt_token,
         ArtifactSource.of(file),
-        regenerated_at,
+        generations.get(row.kind),
         execution,
+        tuple((kind, value) for kind, value in generations.items() if kind != row.kind),
     )
 
 
@@ -368,7 +370,7 @@ def begin_group(
         if row is None:
             row = ArtifactDerivative(file_id=file.id, kind=kind, recipe_version=recipe)
         _start(session, row, now=now)
-        attempts[kind] = _capture(file, row, regen.get(kind), execution)
+        attempts[kind] = _capture(file, row, regen, execution)
     session.flush()
     return attempts
 

@@ -10,18 +10,24 @@ are derived from vertices; ASCII normal tokens retain the finite syntax rule.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import struct
 import time
 from dataclasses import dataclass, field
 from enum import Enum
+from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Callable, Iterator
+
+from printstash_core.mesh.bounds import coordinate_bounds
 
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
+
+    from app.modules.media.native_stl import BinaryScan
 
 _BINARY_HEADER_BYTES = 84
 _BINARY_RECORD_BYTES = 50
@@ -107,6 +113,9 @@ def snapshot_stl(path: Path) -> STLSourceSnapshot:
 @dataclass(frozen=True)
 class STLMeasurements:
     snapshot: STLSourceSnapshot
+    # Size, timestamps and extrema can survive a same-tick rewrite. Compare
+    # the ordered float64 coordinates across passes, regardless of chunk size.
+    coordinates_sha256: bytes
     triangle_count: int
     scanned_bytes: int
     bounds_min: tuple[float, float, float]
@@ -270,7 +279,48 @@ def iter_stl_blocks(
     snapshot: STLSourceSnapshot | None = None,
 ) -> Iterator[NDArray[np.float64]]:
     """Yield bounded float64 source facets; certify the snapshot only at EOF."""
+    for block in _source_chunks(
+        path, limits, source_format=source_format, snapshot=snapshot
+    ):
+        yield binary_vertices(block) if isinstance(block, bytes) else block
+
+
+def binary_vertices(block: bytes) -> NDArray[np.float64]:
+    """Decode complete little-endian records for consumers of array blocks."""
     import numpy as np
+
+    vertices = np.empty((len(block) // _BINARY_RECORD_BYTES, 3, 3), dtype=np.float64)
+    _portable_binary_into(block, vertices)
+    return vertices
+
+
+def _portable_binary_into(block: bytes, out: NDArray[np.float64]) -> None:
+    import numpy as np
+
+    # Skip a 12-byte normal and two attribute bytes. Cast the unaligned
+    # little-endian view directly into the destination, without a temporary.
+    if not len(out) or len(block) != len(out) * _BINARY_RECORD_BYTES:
+        raise InvalidSTL("truncated record")
+    vertices = np.ndarray(
+        out.shape,
+        dtype="<f4",
+        buffer=block,
+        offset=12,
+        strides=(_BINARY_RECORD_BYTES, 12, 4),
+    )
+    np.copyto(out, vertices)
+    if not np.isfinite(out).all():
+        raise InvalidSTL("non-finite coordinate")
+
+
+def _source_chunks(
+    path: Path,
+    limits: STLReadLimits,
+    *,
+    source_format: STLFormat | None,
+    snapshot: STLSourceSnapshot | None,
+) -> Iterator[bytes | NDArray[np.float64]]:
+    """One owner for grammar selection, budgets and source identity at EOF."""
 
     with path.open("rb") as stream:
         before = _identity(os.fstat(stream.fileno()))
@@ -297,13 +347,7 @@ def iter_stl_blocks(
         if binary:
             if count > limits.max_triangles:
                 raise STLBudgetExceeded("triangle budget")
-            dtype = np.dtype(
-                [
-                    ("normal", "<f4", (3,)),
-                    ("vertices", "<f4", (3, 3)),
-                    ("attribute", "<u2"),
-                ]
-            )
+
             parsed = 0
             while parsed < count:
                 check_deadline(limits)
@@ -311,13 +355,9 @@ def iter_stl_blocks(
                 raw = stream.read(chunk_count * _BINARY_RECORD_BYTES)
                 if len(raw) != chunk_count * _BINARY_RECORD_BYTES:
                     raise InvalidSTL("truncated record")
-                vertices = np.frombuffer(raw, dtype=dtype)["vertices"].astype(
-                    np.float64
-                )
-                if not np.isfinite(vertices).all():
-                    raise InvalidSTL("non-finite coordinate")
                 parsed += chunk_count
-                yield vertices
+                yield raw
+
             if stream.read(1):
                 raise InvalidSTL("content after binary records")
         else:
@@ -329,8 +369,13 @@ def iter_stl_blocks(
             else:
                 yield from _python_ascii_blocks(stream, limits)
         check_deadline(limits)
-        if before != _identity(os.fstat(stream.fileno())) or before != _identity(
-            path.stat()
+        # An in-place overwrite can share both timestamps with the open.
+        # Recheck the bytes that selected the grammar and record count
+        # directly on the descriptor, bypassing the reader's buffered data.
+        if (
+            os.pread(stream.fileno(), len(header), 0) != header
+            or before != _identity(os.fstat(stream.fileno()))
+            or before != _identity(path.stat())
         ):
             raise STLSourceChanged("source changed while reading")
 
@@ -388,27 +433,97 @@ def scan_stl(
     limits: STLReadLimits | None = None,
     source_format: STLFormat | None = None,
     snapshot: STLSourceSnapshot | None = None,
+    on_block: Callable[[NDArray[np.float64]], None] | None = None,
+    on_binary: Callable[[BinaryScan, bytes], None] | None = None,
 ) -> STLMeasurements:
-    """Return exact source bounds/count after a complete, stable bounded read."""
-    import numpy as np
+    """Choose one scan for the complete, stable source.
 
+    An array callback always receives decoded float64 blocks unless it also
+    supplies a raw binary consumer. The latter must advance the scan exactly
+    once per block before it returns.
+    """
     source = snapshot if snapshot is not None else snapshot_stl(path)
-    lower = np.full(3, np.inf, dtype=np.float64)
-    upper = np.full(3, -np.inf, dtype=np.float64)
-    parsed = 0
-    for vertices in iter_stl_blocks(
+    chunks = _source_chunks(
         path,
         limits if limits is not None else STLReadLimits(),
         source_format=source_format,
         snapshot=source,
-    ):
-        lower = np.minimum(lower, vertices.min(axis=(0, 1)))
-        upper = np.maximum(upper, vertices.max(axis=(0, 1)))
-        parsed += len(vertices)
+    )
+    first = next(chunks, None)
+    if first is None:
+        raise InvalidSTL("empty source")
+    scan = None
+    if isinstance(first, bytes) and (on_block is None or on_binary is not None):
+        from app.modules.media.native_stl import binary_scan
+
+        scan = binary_scan()
+    blocks = chain((first,), chunks)
+    del first
+    if scan is not None:
+        measured = _scan_binary(source, blocks, scan, on_binary)
+    else:
+        measured = _scan_arrays(source, blocks, on_block)
     if source != _identity(path.stat()):
         raise STLSourceChanged("source changed before completing scan")
+    return measured
+
+
+def _scan_binary(
+    source: STLSourceSnapshot,
+    blocks: Iterator[bytes | NDArray[np.float64]],
+    scan: BinaryScan,
+    on_binary: Callable[[BinaryScan, bytes], None] | None,
+) -> STLMeasurements:
+    records = 0
+    for block in blocks:
+        if not isinstance(block, bytes):
+            raise InvalidSTL("binary scan changed format")
+        try:
+            if on_binary is None:
+                scan.update(block)
+            else:
+                on_binary(scan, block)
+        except ValueError as exc:
+            if exc.args == ("non-finite coordinate",):
+                raise InvalidSTL("non-finite coordinate") from exc
+            raise
+        records += len(block) // _BINARY_RECORD_BYTES
+    count, digest, low, high = scan.evidence()
+    if count != records:
+        raise InvalidSTL("incomplete binary scan")
     return STLMeasurements(
         snapshot=source,
+        coordinates_sha256=digest,
+        triangle_count=count,
+        scanned_bytes=source.size,
+        bounds_min=(low[0], low[1], low[2]),
+        bounds_max=(high[0], high[1], high[2]),
+    )
+
+
+def _scan_arrays(
+    source: STLSourceSnapshot,
+    blocks: Iterator[bytes | NDArray[np.float64]],
+    on_block: Callable[[NDArray[np.float64]], None] | None,
+) -> STLMeasurements:
+    import numpy as np
+
+    lower = np.full(3, np.inf, dtype=np.float64)
+    upper = np.full(3, -np.inf, dtype=np.float64)
+    coordinates = hashlib.sha256()
+    parsed = 0
+    for block in blocks:
+        vertices = binary_vertices(block) if isinstance(block, bytes) else block
+        coordinates.update(memoryview(vertices))
+        if on_block is not None:
+            on_block(vertices)
+        block_lower, block_upper = coordinate_bounds(vertices)
+        lower = np.minimum(lower, block_lower)
+        upper = np.maximum(upper, block_upper)
+        parsed += len(vertices)
+    return STLMeasurements(
+        snapshot=source,
+        coordinates_sha256=coordinates.digest(),
         triangle_count=parsed,
         scanned_bytes=source.size,
         bounds_min=(float(lower[0]), float(lower[1]), float(lower[2])),
@@ -422,48 +537,89 @@ class STLMaterialized:
     measurements: STLMeasurements
 
 
-def materialize_stl(path: Path, *, limits: STLReadLimits) -> STLMaterialized:
-    """Materialize admitted source facets, preserving typed refusal and snapshot."""
+def _materialized_facets(
+    path: Path, limits: STLReadLimits, source: STLSourceSnapshot
+) -> NDArray[np.float64]:
     import numpy as np
 
-    source = snapshot_stl(path)
-    if source.size > limits.max_source_bytes:
-        raise STLBudgetExceeded("source budget")
-    info = binary_stl_info(path)
-    if info is None:
-        # ASCII has no count header. Retain bounded blocks from its one complete
-        # validated pass instead of decoding every coordinate again after a scan.
-        # Concatenation briefly owns both blocks and output (144 bytes/facet);
-        # the guarded worker's existing whole-pipeline face budget includes this
-        # workspace. No partial result escapes before EOF/snapshot validation.
-        blocks = list(iter_stl_blocks(path, limits, snapshot=source))
-        facets = blocks[0] if len(blocks) == 1 else np.concatenate(blocks, axis=0)
-        del blocks
-        count = len(facets)
-    else:
-        count = info[0]
-        if count > limits.max_triangles:
-            raise STLBudgetExceeded("triangle budget")
-        check_deadline(limits)
-        facets = np.empty((count, 3, 3), dtype=np.float64)
-        parsed = 0
-        for block in iter_stl_blocks(path, limits, snapshot=source):
-            stop = parsed + len(block)
-            if stop > count:
-                raise STLSourceChanged("source facet count changed")
-            facets[parsed:stop] = block
-            parsed = stop
-        if parsed != count:
+    from app.modules.media.native_stl import binary_decoder
+
+    chunks = _source_chunks(path, limits, source_format=None, snapshot=source)
+    first = next(chunks, None)
+    if first is None:
+        raise InvalidSTL("empty source")
+    if not isinstance(first, bytes):
+        # ASCII has no count header. Retain the blocks of this one complete
+        # validated pass. Concatenation briefly owns 144 bytes/facet, within
+        # the guarded worker's whole-pipeline face budget.
+        arrays = [first]
+        for block in chunks:
+            if isinstance(block, bytes):
+                raise InvalidSTL("ASCII read changed format")
+            arrays.append(block)
+        return first if len(arrays) == 1 else np.concatenate(arrays, axis=0)
+
+    # The first binary block proves the descriptor has an exact, admitted
+    # count. Derive it from that same snapshot without reopening the file.
+    count = (source.size - _BINARY_HEADER_BYTES) // _BINARY_RECORD_BYTES
+    check_deadline(limits)
+    facets = np.empty((count, 3, 3), dtype=np.float64)
+    decode = binary_decoder() or _portable_binary_into
+    parsed = 0
+    blocks = chain((first,), chunks)
+    del first
+    for block in blocks:
+        if not isinstance(block, bytes):
+            raise InvalidSTL("binary read changed format")
+        stop = parsed + len(block) // _BINARY_RECORD_BYTES
+        if stop > count:
             raise STLSourceChanged("source facet count changed")
-    lower, upper = facets.min(axis=(0, 1)), facets.max(axis=(0, 1))
+        try:
+            decode(block, facets[parsed:stop])
+        except ValueError as exc:
+            if exc.args == ("non-finite coordinate",):
+                raise InvalidSTL("non-finite coordinate") from exc
+            raise
+        parsed = stop
+    if parsed != count:
+        raise STLSourceChanged("source facet count changed")
+    return facets
+
+
+def _check_materialization(
+    path: Path, limits: STLReadLimits, source: STLSourceSnapshot
+) -> None:
     check_deadline(limits)
     if snapshot_stl(path) != source:
         raise STLSourceChanged("source changed before completing materialization")
+
+
+def read_stl_triangles(path: Path, *, limits: STLReadLimits) -> NDArray[np.float64]:
+    """One validated read for the visual worker.
+
+    Its render and measurements consume the same array. There is no second
+    pass to authenticate and no need to measure unreferenced geometry here.
+    """
+    source = snapshot_stl(path)
+    facets = _materialized_facets(path, limits, source)
+    _check_materialization(path, limits, source)
+    return facets
+
+
+def materialize_stl(path: Path, *, limits: STLReadLimits) -> STLMaterialized:
+    """Materialize admitted source facets with the complete scan evidence."""
+    source = snapshot_stl(path)
+    facets = _materialized_facets(path, limits, source)
+    lower, upper = coordinate_bounds(facets)
+    coordinates = hashlib.sha256(memoryview(facets)).digest()
+    _check_materialization(path, limits, source)
+
     return STLMaterialized(
         triangles=facets,
         measurements=STLMeasurements(
             snapshot=source,
-            triangle_count=count,
+            coordinates_sha256=coordinates,
+            triangle_count=len(facets),
             scanned_bytes=source.size,
             bounds_min=(float(lower[0]), float(lower[1]), float(lower[2])),
             bounds_max=(float(upper[0]), float(upper[1]), float(upper[2])),

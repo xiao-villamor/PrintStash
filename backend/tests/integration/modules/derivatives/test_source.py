@@ -54,6 +54,63 @@ def mesh(make_model, make_file):
     return build
 
 
+class TestBacklogEmpty:
+    def test_proves_no_gaps_without_moving_the_scan_cursor(
+        self, db_session, mesh, make_derivative
+    ):
+        assert MESH.backlog_empty(db_session, now=utcnow())
+        artifact = mesh()
+        assert not MESH.backlog_empty(db_session, now=utcnow())
+        make_derivative(artifact, DerivativeKind.METADATA)
+        assert not MESH.backlog_empty(db_session, now=utcnow())
+        make_derivative(artifact, DerivativeKind.THUMBNAIL)
+        assert MESH.backlog_empty(db_session, now=utcnow())
+        assert db_session.get(ReconcileCursor, JobKind.DERIVATIVES_MESH) is None
+
+    def test_protects_the_oldest_backfill_even_without_interactive_work(
+        self, db_session, mesh
+    ):
+        mesh(uploaded_at=utcnow() - timedelta(days=30))
+        assert not MESH.owes_interactive(db_session, now=utcnow())
+        assert not MESH.backlog_empty(db_session, now=utcnow())
+
+    @pytest.mark.parametrize("reason", ["continuation", "retry"])
+    def test_a_future_deadline_still_needs_a_discovery_pass(
+        self, db_session, mesh, make_derivative, make_mesh_continuation, reason
+    ):
+        now = utcnow()
+        due = now + timedelta(minutes=3)
+        file = mesh()
+        make_derivative(file, DerivativeKind.METADATA)
+        if reason == "continuation":
+            make_derivative(file, DerivativeKind.THUMBNAIL)
+            make_mesh_continuation(file, available_at=due)
+        else:
+            make_derivative(
+                file,
+                DerivativeKind.THUMBNAIL,
+                state=DerivativeState.FAILED,
+                next_attempt_at=due,
+            )
+        assert not MESH.backlog_empty(db_session, now=now)
+        assert MESH.next_due(db_session, now=now) == due
+
+    def test_defers_a_larger_library_to_normal_discovery(
+        self, db_session, mesh, make_derivative, monkeypatch
+    ):
+        monkeypatch.setitem(_overlay, "jobs_reconcile_batch", 1)
+        for _ in range(2):
+            artifact = mesh()
+            make_derivative(artifact, DerivativeKind.METADATA)
+            make_derivative(artifact, DerivativeKind.THUMBNAIL)
+
+        def unexpected(*args, **kwargs):
+            raise AssertionError("bounded proof must not scan the full library")
+
+        monkeypatch.setattr(source_module, "pending_predicate", unexpected)
+        assert not MESH.backlog_empty(db_session, now=utcnow())
+
+
 class TestOwesInteractive:
     """A read-only answer for definitions that yield to mesh work."""
 
@@ -1034,6 +1091,75 @@ class TestPriorityDiscovery:
 
 
 class TestMeshDiscoveryOrder:
+    @pytest.mark.parametrize("backfill", [0, 1])
+    def test_serves_recent_covers_from_a_fixed_upload_window(
+        self, db_session, mesh, monkeypatch, backfill
+    ):
+        monkeypatch.setattr(source_module, "_cover_gpu_ready", lambda: False)
+        at = utcnow()
+        files = [mesh(uploaded_at=at) for _ in range(18)]
+
+        items = TestPriorityDiscovery.pending(
+            db_session, total=4, interactive=4, backfill=backfill
+        )
+
+        assert [item.subject_key for item in items] == [
+            subject_key(files[i].id) for i in (0, 17, 1, 16)
+        ]
+
+    def test_keeps_scanning_after_the_first_row_is_claimed(
+        self, db_session, mesh, make_job, monkeypatch
+    ):
+        monkeypatch.setattr(source_module, "_cover_gpu_ready", lambda: False)
+        files = [mesh() for _ in range(20)]
+        for file in files[-6:]:
+            make_job(kind=JobKind.DERIVATIVES_MESH, subject=subject_key(file.id))
+
+        assert _subjects(db_session, limit=4) == [
+            subject_key(file.id) for file in files[:4]
+        ]
+
+    @pytest.mark.parametrize("backfill", [0, 1])
+    def test_resumes_at_the_displaced_cover(
+        self, db_session, mesh, make_job, monkeypatch, backfill
+    ):
+        monkeypatch.setattr(source_module, "_cover_gpu_ready", lambda: False)
+        at = utcnow()
+        files = [mesh(uploaded_at=at) for _ in range(18)]
+        first = TestPriorityDiscovery.pending(
+            db_session, total=4, interactive=4, backfill=backfill
+        )
+        for item in first:
+            make_job(kind=JobKind.DERIVATIVES_MESH, subject=item.subject_key)
+        expected = [subject_key(files[i].id) for i in (2, 15, 3, 14)]
+
+        with Session(db_session.get_bind()) as restarted:
+            following = TestPriorityDiscovery.pending(
+                restarted, total=4, interactive=4, backfill=backfill
+            )
+            assert [item.subject_key for item in following] == expected
+
+    def test_retains_backfill_priority_during_a_burst(
+        self, db_session, mesh, monkeypatch
+    ):
+        monkeypatch.setattr(source_module, "_cover_gpu_ready", lambda: False)
+        old = mesh(uploaded_at=utcnow() - timedelta(days=1))
+        files = [mesh() for _ in range(16)]
+        db_session.add(
+            ReconcileCursor(
+                source=JobKind.DERIVATIVES_MESH,
+                discovery_next_priority=WorkPriority.BACKFILL,
+            )
+        )
+        db_session.commit()
+
+        items = TestPriorityDiscovery.pending(
+            db_session, total=3, interactive=3, backfill=1
+        )
+        assert [item.subject_key for item in items] == [
+            subject_key(row.id) for row in (old, files[0], files[-1])
+        ]
+
     def test_gpu_compares_sizes_across_both_recent_windows(
         self, db_session, mesh, monkeypatch
     ):

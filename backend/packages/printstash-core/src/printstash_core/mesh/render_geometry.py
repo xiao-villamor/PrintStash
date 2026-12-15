@@ -15,6 +15,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
+from .bounds import coordinate_bounds
 from .similarity.components import ExpandedScene, expand_scene
 from .similarity.fingerprint import GeometryError
 
@@ -84,7 +85,8 @@ def prepare_mesh(mesh: RenderableMesh | None) -> PreparedRenderGeometry | None:
     if not referenced.all():
         remap = np.cumsum(referenced, dtype=np.int64) - 1
         vertices = vertices[referenced]
-    center = (vertices.max(axis=0) + vertices.min(axis=0)) * 0.5
+    lower, upper = coordinate_bounds(vertices)
+    center = (upper + lower) * 0.5
     relative = (vertices - center).astype(np.float32)
 
     def chunks(size: int) -> Iterator[IntArray]:
@@ -134,8 +136,9 @@ def prepare_scene(scene: ExpandedScene) -> PreparedRenderGeometry:
                         @ instance.transform[:3, :3].T
                         + instance.transform[:3, 3]
                     )
-                    minimum = np.minimum(minimum, placed.min(axis=0))
-                    maximum = np.maximum(maximum, placed.max(axis=0))
+                    lower, upper = coordinate_bounds(placed)
+                    minimum = np.minimum(minimum, lower)
+                    maximum = np.maximum(maximum, upper)
             center = (minimum + maximum) * 0.5
             vertices = np.empty((vertex_count, 3), dtype=np.float32)
             layout: list[tuple[IntArray, IntArray, int]] = []
@@ -382,7 +385,8 @@ def weld_positions(geometry: PreparedRenderGeometry) -> IntArray:
     import numpy as np
 
     verts = geometry.vertices
-    extent = float(np.linalg.norm(verts.max(axis=0) - verts.min(axis=0))) or 1.0
+    lower, upper = coordinate_bounds(verts)
+    extent = float(np.linalg.norm(upper - lower)) or 1.0
     step = extent * 1e-5
     kernels = _normal_kernels.get()
     pos_id = kernels.weld_ids(verts, step) if kernels is not None else None

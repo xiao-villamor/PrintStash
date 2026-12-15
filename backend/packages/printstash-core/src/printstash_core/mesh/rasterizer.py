@@ -15,8 +15,8 @@ Lighting model (view-space, camera at -Z looking toward +Z):
   - Rim light:  grazing angle (edge on)        → silhouette separation
   - Ambient:    constant floor                 → no pure-black faces
 
-This is intentionally Python-only so source installs and Docker builds do not
-need a Rust toolchain. Rasterisation is fully vectorised: candidate
+The portable renderer has no native extension dependency. The backend can
+supply an accelerated camera. In the portable rasterizer, candidate
 pixels for all triangles are expanded into flat arrays and resolved against
 the z-buffer with a single lexsort per chunk, so cost scales with covered
 pixel area rather than with Python-level triangle count.
@@ -27,7 +27,7 @@ Memory shape: per-face projection and shading temporaries are built and freed on
 
 The backend invokes ``render_mesh_thumbnail`` in a disposable mesh worker through
 its bounded isolation seam. This function takes an already-loaded mesh and
-returns PNG bytes; process admission, deadlines, memory limits and embedded
+returns PNG or WebP bytes. Process admission, deadlines, memory limits and embedded
 preview selection belong to backend owners. An OOM therefore terminates the
 worker rather than the API process.
 """
@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeAlias, runtime_checkable
 
+from .bounds import coordinate_bounds
 from .floor_grid import paint_floor_grid
 from .preview_profile import (
     MATTE_LIGHTING,
@@ -73,6 +74,7 @@ if TYPE_CHECKING:
     FloatArray: TypeAlias = NDArray[np.floating[Any]]
     UInt8Array: TypeAlias = NDArray[np.uint8]
     IntArray: TypeAlias = NDArray[np.int64]
+    Finish2x: TypeAlias = Callable[[UInt8Array, NDArray[np.float32]], bytes | None]
     Shade: TypeAlias = Callable[[FloatArray], FloatArray]
     MatteDepth: TypeAlias = Callable[
         [NDArray[np.float32], NDArray[np.float32], float, int, int], "MatteHits"
@@ -138,6 +140,60 @@ class Rasteriser(Protocol):
         width: int,
         height: int,
     ) -> int | None: ...
+
+
+@dataclass(frozen=True, eq=False)
+class CameraFrame:
+    """A completed camera raster before the floor grid and postprocessing."""
+
+    rgba: UInt8Array
+    painted: bool
+    middle: tuple[float, float]
+    scale: float
+
+
+@runtime_checkable
+class StudioFinisher(Protocol):
+    """The image filter can be available even when camera math differs."""
+
+    def finish_2x(
+        self, frame: UInt8Array, brightness: NDArray[np.float32]
+    ) -> bytes | None: ...
+
+
+@runtime_checkable
+class StudioRasteriser(Rasteriser, Protocol):
+    """Optional CPU camera owning its frame and consuming bounded face chunks."""
+
+    def draw_studio(
+        self,
+        geometry: PreparedRender,
+        rotation: FloatArray,
+        handedness: float,
+        width: int,
+        height: int,
+        margin: float,
+        chunk: int,
+        shade: Shade,
+        base_color: FloatArray,
+    ) -> CameraFrame | None:
+        """Return a complete frame or defer without publishing partial pixels."""
+        ...
+
+
+def camera_framing(
+    bounds: tuple[float, float, float, float],
+    width: int,
+    height: int,
+    margin: float,
+) -> tuple[tuple[float, float], float]:
+    """Apply the same orthographic center and safe margin to either camera."""
+    x_min, x_max, y_min, y_max = bounds
+    scale = min(
+        width * (1 - 2 * margin) / max(x_max - x_min, 1e-6),
+        height * (1 - 2 * margin) / max(y_max - y_min, 1e-6),
+    )
+    return ((x_min + x_max) * 0.5, (y_min + y_max) * 0.5), scale
 
 
 @runtime_checkable
@@ -541,6 +597,61 @@ def render_prepared_pixels(
         ):
             raise ValueError("invalid orthographic view rotation")
         view_handedness = float(np.linalg.det(rotation))
+        chunk = max(int(face_chunk_size), 1)
+        rasterise = rasterise_triangles or _rasterise_triangles
+
+        # Shade interpolated normals with an albedo and lights in view-space.
+        appearance = preview_appearance()
+        look = STUDIO_LOOKS[appearance.look]
+        lighting = (
+            look.lighting if studio else MATTE_LIGHTING if matte else REFERENCE_LIGHTING
+        )
+        albedo = look.albedo if studio else REFERENCE_THUMBNAIL_PROFILE.material_albedo
+        shade = make_preview_shade(albedo, lighting)
+
+        base_color = np.array([255, 255, 255], dtype=np.float32)
+
+        def finish(frame: CameraFrame) -> RenderedPixels:
+            if studio and appearance.floor_grid and frame.painted:
+                paint_floor_grid(
+                    frame.rgba,
+                    rotation,
+                    *coordinate_bounds(verts),
+                    frame.middle,
+                    frame.scale,
+                    samples=factor,
+                )
+            frame.rgba.flags.writeable = False
+            return postprocess_rgba(
+                frame.rgba,
+                width,
+                height,
+                profile=profile,
+                supersample=supersample,
+                finish_2x=(
+                    rasterise.finish_2x
+                    if studio and isinstance(rasterise, StudioFinisher)
+                    else None
+                ),
+            )
+
+        if isinstance(geometry, PreparedRender) and isinstance(
+            rasterise, StudioRasteriser
+        ):
+            frame = rasterise.draw_studio(
+                geometry,
+                rotation,
+                view_handedness,
+                ss_width,
+                ss_height,
+                profile.margin_fraction,
+                chunk,
+                shade,
+                base_color,
+            )
+            if frame is not None:
+                return finish(frame)
+
         # Keep the matmul in float32 (rotation is built in float64 for accuracy)
         # so `view` and everything derived from it stays half-width.
         view = verts @ rotation.T.astype(np.float32)  # (N, 3) camera at -Z → +Z
@@ -551,15 +662,14 @@ def render_prepared_pixels(
         xs, ys = view[:, 0], view[:, 1]
         x_min, x_max = float(xs.min()), float(xs.max())
         y_min, y_max = float(ys.min()), float(ys.max())
-        extent_x = max(x_max - x_min, 1e-6)
-        extent_y = max(y_max - y_min, 1e-6)
-        margin = profile.margin_fraction
-        scale = min(
-            (ss_width * (1 - 2 * margin)) / extent_x,
-            (ss_height * (1 - 2 * margin)) / extent_y,
+        middle, scale = camera_framing(
+            (x_min, x_max, y_min, y_max),
+            ss_width,
+            ss_height,
+            profile.margin_fraction,
         )
-        px = (xs - (x_min + x_max) * 0.5) * scale + ss_width * 0.5
-        py = ss_height * 0.5 - (ys - (y_min + y_max) * 0.5) * scale  # flip Y
+        px = (xs - middle[0]) * scale + ss_width * 0.5
+        py = ss_height * 0.5 - (ys - middle[1]) * scale
         pz = view[:, 2]
         screen = np.stack([px, py, pz], axis=1)  # (N, 3)
 
@@ -567,28 +677,14 @@ def render_prepared_pixels(
         # 4. Reuse crease-aware object-space corner normals across cameras.
         # ------------------------------------------------------------------
         rot_T = rotation.T
-        chunk = max(int(face_chunk_size), 1)
-        rasterise = rasterise_triangles or _rasterise_triangles
-
-        # 5. Shade interpolated normals with an albedo and lights in view-space.
-        appearance = preview_appearance()
-        look = STUDIO_LOOKS[appearance.look]
-        lighting = (
-            look.lighting if studio else MATTE_LIGHTING if matte else REFERENCE_LIGHTING
-        )
-        albedo = look.albedo if studio else REFERENCE_THUMBNAIL_PROFILE.material_albedo
-        shade = make_preview_shade(albedo, lighting)
-
         # ------------------------------------------------------------------
-        # 6. Rasterise (z-buffered — no painter's sort needed), one face chunk at
+        # 5. Rasterise (z-buffered — no painter's sort needed), one face chunk at
         #    a time into the shared image/z-buffer. The z-buffer makes chunk order
         #    irrelevant, so the result is identical to a single-pass render.
         # ------------------------------------------------------------------
         # The shader applies the albedo before adding the rim and specular terms,
         # so the rasteriser multiply is pure white — it just scales the absolute
         # [0, 1] colour up to 8-bit.
-        base_color = np.array([255, 255, 255], dtype=np.float32)
-
         # Transparent background — floats cleanly on any card colour.
         img = np.zeros((ss_height, ss_width, 3), dtype=np.uint8)
         zbuf = np.full((ss_height, ss_width), np.inf, dtype=np.float64)
@@ -689,26 +785,12 @@ def render_prepared_pixels(
         if isinstance(rasterise, DeferredRasteriser):
             rasterise.finish(img, zbuf)
 
-        # Alpha = 255 wherever a triangle was painted, 0 elsewhere.
-        alpha = np.where(zbuf < np.inf, np.uint8(255), np.uint8(0)).astype(np.uint8)
-        rgba = np.dstack([img, alpha])
-        if studio and appearance.floor_grid and alpha.any():
-            paint_floor_grid(
-                rgba,
-                rotation,
-                verts.min(axis=0),
-                verts.max(axis=0),
-                ((x_min + x_max) * 0.5, (y_min + y_max) * 0.5),
-                scale,
-                samples=factor,
-            )
-
-        # ------------------------------------------------------------------
-        # 7. Post-process: Lanczos downsample (anti-aliasing) + subtle vignette.
-        # ------------------------------------------------------------------
-        return postprocess_rgba(
-            rgba.tobytes(), width, height, profile=profile, supersample=supersample
-        )
+        # Release projection planes and the depth buffer before Pillow
+        # allocates supersampling scratch. Deferred kernels have finished.
+        del view, xs, ys, px, py, pz, screen
+        rgba, painted = _pack_rgba(img, zbuf)
+        del img, zbuf
+        return finish(CameraFrame(rgba, painted, middle, scale))
 
     except Exception:
         if logger is not None:
@@ -716,6 +798,21 @@ def render_prepared_pixels(
                 "mesh_render: render_thumbnail failed for %s", name, exc_info=True
             )
         return None
+
+
+def _pack_rgba(img: UInt8Array, zbuf: FloatArray) -> tuple[UInt8Array, bool]:
+    """Pack RGB and coverage directly into the final, contiguous raster."""
+    import numpy as np
+
+    rgba = np.empty((*zbuf.shape, 4), dtype=np.uint8)
+    for channel in range(3):
+        rgba[..., channel] = img[..., channel]
+    # Preserve the strict depth test (including NaN and negative infinity)
+    # without keeping a separate mask or an eight-bit copy of that mask.
+    alpha = rgba[..., 3]
+    np.less(zbuf, np.inf, out=alpha)
+    alpha *= np.uint8(255)
+    return rgba, bool(alpha.any())
 
 
 def vignette_weights(width: int, height: int) -> NDArray[np.float32]:
@@ -734,26 +831,42 @@ def vignette_weights(width: int, height: int) -> NDArray[np.float32]:
 
 
 def postprocess_rgba(
-    rgba: bytes,
+    rgba: bytes | UInt8Array,
     width: int,
     height: int,
     *,
     profile: PreviewProfile = PREVIEW_PROFILE,
     supersample: ThumbnailSupersample | None = None,
+    finish_2x: Finish2x | None = None,
 ) -> RenderedPixels:
     """Apply the same canonical downsample/vignette to CPU or GPU raster pixels."""
     import numpy as np
     from PIL import Image  # pyright: ignore[reportMissingTypeStubs]
 
     ss_width, ss_height, factor = profile.supersampled_size(width, height, supersample)
-    # Map the immutable input. Only the output needs a writable copy.
+    weights = None
+    if (
+        factor == 2
+        and finish_2x is not None
+        and isinstance(rgba, np.ndarray)
+        and rgba.shape == (ss_height, ss_width, 4)
+        and rgba.flags.c_contiguous
+    ):
+        weights = vignette_weights(width, height)
+        result = finish_2x(rgba, weights)
+        if result is not None:
+            return RenderedPixels(width, height, result)
+
+    # The CPU renderer owns the contiguous array through this call. GPU
+    # readback supplies immutable bytes. Neither needs a second input copy.
     pil = Image.frombuffer("RGBA", (ss_width, ss_height), rgba, "raw", "RGBA", 0, 1)
     # ``Resampling`` is present in both supported Pillow lines (10 and 12),
     # while Pillow 12's typing no longer exposes the legacy Image.LANCZOS.
     if factor > 1:
         pil = pil.resize((width, height), Image.Resampling.LANCZOS)
 
-    weights = vignette_weights(width, height)
+    if weights is None:
+        weights = vignette_weights(width, height)
     pixels = np.array(pil)
     # Weights are positive and at most one. Truncating the float32 product
     # into the byte channel cannot overflow. Alpha stays as Pillow produced it.
@@ -772,7 +885,8 @@ def _select_view_rotation(verts: FloatArray, *, reference: bool = False) -> Floa
     """Return an original-space -> view-space matrix for thumbnail rendering."""
     import numpy as np
 
-    extents = verts.max(axis=0) - verts.min(axis=0)
+    lower, upper = coordinate_bounds(verts)
+    extents = upper - lower
     thin_axis = int(np.argmin(extents))
     thin_extent = float(extents[thin_axis])
     other_extents = np.delete(extents, thin_axis)

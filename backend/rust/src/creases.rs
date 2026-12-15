@@ -4,7 +4,10 @@
 
 pub const MAX_FACES: usize = 2_000_000;
 pub const MAX_POSITIONS: usize = 3 * MAX_FACES;
-pub const MAX_DEGREE: usize = 32;
+// Some BLAS implementations reorder float32 sums at 32 terms. The adapter
+// checks every supported degree and disables the kernel if any one differs.
+// Keep smaller fans eligible and let NumPy resolve the entire larger fan.
+pub const MAX_DEGREE: usize = 31;
 type Normal = [f32; 3];
 
 #[derive(Debug)]
@@ -150,6 +153,17 @@ mod tests {
         let length = (1.96f32 * 1.96 + 0.28 * 0.28).sqrt();
         assert_eq!(out.normals[0], [1.96 / length, 0.28 / length, 0.0]);
         assert_eq!(out.normals[0], out.normals[3]);
+    }
+
+    #[test]
+    fn resolves_31_neighbours_and_defers_the_complete_32_corner_fan() {
+        let positions = (0..63).map(|i| i % 2).collect();
+        let normal = [1.0, 0.0, 0.0];
+        let out = calculate(&[normal; 21], &[1.0; 63], positions, 2, CREASE, FLAT).unwrap();
+        assert_eq!(out.pending, (0..63).step_by(2).collect::<Vec<_>>());
+        for i in (1..63).step_by(2) {
+            assert_eq!(out.normals[i], normal);
+        }
     }
 
     #[test]

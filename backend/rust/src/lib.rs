@@ -12,23 +12,30 @@ pub const MAX_ANALYSIS_VERTICES: usize = 3 * MAX_ANALYSIS_FACES;
 
 #[cfg(unix)]
 pub mod ascii;
+pub mod binary_stl;
 pub mod canonical;
+pub mod cover;
 pub mod cover_normals;
+pub mod cover_resize;
 pub mod cover_spans;
 pub mod creases;
+pub mod deflated_mesh;
 pub mod faces;
 pub mod floor_grid;
 pub mod matte;
+pub mod mesh_window;
 pub mod proximity;
+pub mod rotation;
+pub mod streaming_depth;
+pub mod studio;
 pub mod topology;
+mod volume;
 pub mod weld;
 
 #[cfg(feature = "prototypes")]
 pub mod cover_visibility;
 #[cfg(feature = "prototypes")]
 pub mod indexed_stl;
-#[cfg(feature = "prototypes")]
-pub mod streaming_depth;
 #[cfg(feature = "prototypes")]
 pub mod zip_fixture;
 #[cfg(feature = "prototypes")]

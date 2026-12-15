@@ -1,5 +1,6 @@
 """Freeze thermal summaries in the transactional vault after prints finish."""
 
+from collections.abc import Sequence
 from datetime import datetime
 
 from sqlmodel import Session, col, select
@@ -22,9 +23,38 @@ from app.modules.analytics.duckdb_telemetry import sample_seconds
 from app.modules.analytics.jobs import nudge_projection
 from app.modules.analytics.telemetry_sampling import current_sampling
 from app.modules.analytics.thermal import summarize
+from app.modules.work import jobs
 from app.modules.work.contracts import JobContext, JobDefinition, Step, WorkItem
 
 _TERMINAL = (PrintJobState.COMPLETED, PrintJobState.FAILED, PrintJobState.CANCELLED)
+
+
+def _pending_ids(
+    session: Session, since: datetime, *, limit: int
+) -> Sequence[int | None]:
+    return session.exec(
+        select(col(PrintJob.id))
+        .outerjoin(
+            PrintTelemetrySummary,
+            col(PrintTelemetrySummary.print_job_id) == PrintJob.id,
+        )
+        .where(
+            live(PrintJob),
+            col(PrintJob.state).in_(_TERMINAL),
+            col(PrintJob.started_at).is_not(None),
+            col(PrintJob.finished_at) >= since,
+            col(PrintTelemetrySummary.print_job_id).is_(None),
+        )
+        .order_by(col(PrintJob.finished_at), col(PrintJob.id))
+        .limit(limit)
+    ).all()
+
+
+def summary_needs_pass(session: Session, since: datetime) -> bool:
+    # A Job may still need repair even after its summary was committed.
+    return bool(_pending_ids(session, since, limit=1)) or jobs.any_active(
+        session, (JobKind.ANALYTICS_TELEMETRY_SUMMARY,)
+    )
 
 
 class ThermalSummarySource:
@@ -38,22 +68,7 @@ class ThermalSummarySource:
         started = session.get(AnalyticsTelemetryStart, 1)
         if started is None:
             return []
-        ids = session.exec(
-            select(col(PrintJob.id))
-            .outerjoin(
-                PrintTelemetrySummary,
-                col(PrintTelemetrySummary.print_job_id) == PrintJob.id,
-            )
-            .where(
-                live(PrintJob),
-                col(PrintJob.state).in_(_TERMINAL),
-                col(PrintJob.started_at).is_not(None),
-                col(PrintJob.finished_at) >= started.sampled_at,
-                col(PrintTelemetrySummary.print_job_id).is_(None),
-            )
-            .order_by(col(PrintJob.finished_at), col(PrintJob.id))
-            .limit(limit)
-        )
+        ids = _pending_ids(session, started.sampled_at, limit=limit)
         return [
             WorkItem(subject_key=str(job_id), priority=WorkPriority.BACKFILL)
             for job_id in ids

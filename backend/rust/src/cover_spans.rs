@@ -61,6 +61,36 @@ pub fn spans(
     Ok(next)
 }
 
+/// Compare the exact projected words, including signed zeros. Hash a flat
+/// row and retain only a reference to the immutable batch in the set.
+pub(crate) fn triangle_key(triangle: &[[f32; 3]; 3]) -> &[u32; 9] {
+    bytemuck::cast_ref(triangle)
+}
+
+fn bounds([a, b, c]: [f32; 3], side: usize) -> (i32, i32) {
+    let last = side as i32 - 1;
+    (
+        (a.min(b).min(c).floor() as i32).clamp(0, last),
+        (a.max(b).max(c).ceil() as i32).clamp(0, last),
+    )
+}
+
+/// Shared float32 degeneracy threshold and inclusive screen bounds.
+pub(crate) fn clipped(
+    triangle: [[f32; 3]; 3],
+    width: usize,
+    height: usize,
+) -> Option<(f32, [i32; 4])> {
+    let [a, b, c] = triangle;
+    let denominator = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+    if denominator.abs() <= 1e-9 {
+        return None;
+    }
+    let (x0, x1) = bounds([a[0], b[0], c[0]], width);
+    let (y0, y1) = bounds([a[1], b[1], c[1]], height);
+    Some((denominator, [x0, x1, y0, y1]))
+}
+
 /// Use the same half-pixel guard for materialized cover spans and streamed
 /// descriptor rows. The barycentric test below decides actual coverage.
 #[inline]
@@ -210,6 +240,8 @@ fn resolve(
 
 /// Subtract in float32 before promoting the pixel math to float64, exactly
 /// as in the portable rasterizer. Both cameras resolve equal depths in order.
+/// Prefer `for_each` for full rows. This fuses the consumer with the range
+/// loop so the compiler need not search ahead for each successive hit.
 #[inline]
 pub(crate) fn fragments(
     triangle: [[f32; 3]; 3],
@@ -240,6 +272,15 @@ pub(crate) fn fragments(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_signed_zero_distinct_in_triangle_keys() {
+        let duplicate = TRIANGLE;
+        let mut signed = TRIANGLE;
+        signed[0][0] = -0.0;
+        assert_eq!(triangle_key(&TRIANGLE), triangle_key(&duplicate));
+        assert_ne!(triangle_key(&TRIANGLE), triangle_key(&signed));
+    }
 
     const TRIANGLE: [[f32; 3]; 3] = [[0.0, 0.0, 1.0], [2.0, 0.0, 1.0], [0.0, 2.0, 1.0]];
 

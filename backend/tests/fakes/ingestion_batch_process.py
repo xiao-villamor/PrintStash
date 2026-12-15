@@ -233,7 +233,7 @@ def _originals(client: TestClient, job_id: str) -> list[dict]:
     return result
 
 
-def start(archive: Path) -> None:
+def start(archive: Path, *, partial: bool = False) -> None:
     from app.main import app
 
     ensure_dirs()
@@ -254,6 +254,40 @@ def start(archive: Path) -> None:
 
         with zipfile.ZipFile(archive) as source:
             names = source.namelist()
+        # For a two-member window, prove the second output actually exists
+        # while the first commit is held. A scheduled future alone is not proof.
+        from app.modules.ingestion import importer
+
+        ready = threading.Event()
+        prepared: str | None = None
+        extract = importer.extract_selected_archive_entries
+
+        partial_bytes: int | None = None
+
+        def observe_extract(archive, selected, **kwargs):
+            nonlocal prepared
+            if partial and selected == [names[1]]:
+                checkpoint = kwargs["on_chunk"]
+
+                def hold_partial():
+                    nonlocal partial_bytes
+                    checkpoint()
+                    for path in kwargs["staging_dir"].glob(".printstash-stage-*"):
+                        size = path.stat().st_size
+                        if size:
+                            partial_bytes = size
+                            ready.set()
+                            assert observation.release.wait(_DEADLINE_S)
+
+                kwargs["on_chunk"] = hold_partial
+            result = extract(archive, selected, **kwargs)
+            for path, name in result:
+                if name == names[1]:
+                    prepared = hashlib.sha256(path.read_bytes()).hexdigest()
+                    ready.set()
+            return result
+
+        importer.extract_selected_archive_entries = observe_extract
         observation.begin()
         # The observer discovers the receipt itself if the worker outruns
         # the HTTP acknowledgement; no sleep orders this boundary.
@@ -268,9 +302,14 @@ def start(archive: Path) -> None:
             assert observation.first.wait(_DEADLINE_S), _diagnostics()
             originals = _originals(client, job_id)
             assert len(originals) == 1, originals
+            if settings.ingestion_batch_max_files == 2:
+                assert ready.wait(_DEADLINE_S), _diagnostics()
             _emit(
                 job_id=job_id,
                 first=originals[0],
+                prepared=prepared,
+                partial_bytes=partial_bytes,
+                **_scratch_state(),
                 staging_baseline=baseline["bytes"],
                 staging_baseline_snapshot=baseline,
             )
@@ -288,17 +327,18 @@ def start(archive: Path) -> None:
                 "originals": _originals(client, job_id),
             }
         finally:
-            stats = observation.finish()
-    # Lifespan has stopped its real executor before the final snapshot. A late
-    # second entry cannot be hidden behind an immediately cancelled Job status.
+            observation.release.set()
+    # A cancelled Job can still be releasing both windows. Removing the
+    # SQLAlchemy listener during an after_commit callback would interrupt
+    # that very cleanup. Let lifespan join the executor before detaching.
+    stats = observation.finish()
     result["entries"] = _entries(job_id)
-    stats["expanded_paths"] = sorted(observation.expanded_paths)
     # Retain identities even on a green run: the parent consumes stdout,
     # while this generated-fixture report remains beside the source archive.
     archive.with_suffix(".observation.json").write_text(
         json.dumps({"baseline": baseline, **stats}, indent=2)
     )
-    _emit(**result, **stats)
+    _emit(**result, **stats, scratch=_scratch_state())
 
 
 def _scratch_state() -> dict:
@@ -434,6 +474,8 @@ if __name__ == "__main__":
     faulthandler.dump_traceback_later(100, exit=True)
     if sys.argv[1] == "start":
         start(Path(sys.argv[2]))
+    elif sys.argv[1] == "start-partial":
+        start(Path(sys.argv[2]), partial=True)
     elif sys.argv[1] == "start-sealed":
         start_sealed(Path(sys.argv[2]))
     elif sys.argv[1] == "recover":

@@ -12,7 +12,10 @@ from sqlmodel import select
 
 from app.db.models import PassageVector
 from app.db.models.search import SearchDependency, SearchPassage
+from app.db.projections import ContentSource
+from app.modules.search import configuration, jobs
 from app.modules.search.passages import PassageChanges, sync_subject
+from app.schemas.inference import SearchSettings
 
 
 def _index_passes(engine) -> int:
@@ -59,6 +62,36 @@ def indexed_model(
         input_hash=passage.content_hash,
     )
     return model, subject, vector.id
+
+
+class TestProjectionIndexing:
+    def test_disabled_projection_waits_until_search_is_enabled(
+        self, db_session, make_model, make_search_projection_request, work_engine
+    ):
+        configuration.update(db_session, SearchSettings(enabled=False))
+        model = make_model("Dragon", description="No supports")
+        make_search_projection_request(ContentSource("model", model.id))
+        _forget_queued(work_engine)
+
+        assert jobs._project_unit()
+        db_session.expire_all()
+        assert db_session.exec(select(SearchPassage.text)).all() == [
+            "Title: Dragon\nDescription: No supports"
+        ]
+        assert _index_passes(work_engine) == 0
+
+        configuration.update(db_session, SearchSettings(enabled=True))
+        assert _index_passes(work_engine) == 1
+
+    def test_enabled_projection_wakes_indexing_on_commit(
+        self, db_session, make_model, make_search_projection_request, work_engine
+    ):
+        configuration.update(db_session, SearchSettings(enabled=True))
+        make_search_projection_request(ContentSource("model", make_model().id))
+        _forget_queued(work_engine)
+
+        assert jobs._project_unit()
+        assert _index_passes(work_engine) == 1
 
 
 class TestSyncSubject:

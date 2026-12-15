@@ -480,3 +480,405 @@ class TestSelectionWindow:
         assert not getattr(cancelled, "__notes__", None)
         assert not staged.path.parent.exists()
         assert _windows() == [] and _claims() == {}
+
+
+class TestReadAhead:
+    def test_a_replay_never_expands_a_skipped_member(
+        self, tmp_path, local_storage, monkeypatch
+    ):
+        members = _sized_members({"new.gcode": 2_000, "committed.gcode": 3_000})
+        source = tmp_path / "replay.zip"
+        source.write_bytes(zip_bytes(members, compress=False))
+        read = []
+        extract = importer.extract_selected_archive_entries
+
+        def observe(archive, names, **kwargs):
+            read.extend(names)
+            return extract(archive, names, **kwargs)
+
+        monkeypatch.setattr(importer, "extract_selected_archive_entries", observe)
+        with closing(
+            importer.iter_archive_entries(
+                source,
+                list(members),
+                prepare_next=True,
+                skip_entry=lambda entry: entry.name == "committed.gcode",
+            )
+        ) as entries:
+            _, first = next(entries)
+            if first.on_reserved is not None:
+                first.on_reserved()
+            assert list(entries) == []
+
+        assert read == ["new.gcode"]
+        assert _windows() == [] and _claims() == {}
+
+    @pytest.mark.parametrize(
+        ("first_size", "second_size"),
+        [(600_000, 600_000), (1024**2, 0), (0, 1024**2)],
+        ids=["both-large", "empty-next", "empty-first"],
+    )
+    def test_combined_budget_keeps_large_neighbours_serial(
+        self, tmp_path, local_storage, monkeypatch, first_size, second_size
+    ):
+        from app.core.config import _overlay
+
+        monkeypatch.setitem(_overlay, "ingestion_batch_max_files", 2)
+        monkeypatch.setitem(_overlay, "ingestion_batch_max_mb", 1)
+        members = {"a.gcode": b";" * first_size, "b.gcode": b";" * second_size}
+        source = tmp_path / "large.zip"
+        source.write_bytes(zip_bytes(members, compress=False))
+
+        with closing(
+            importer.iter_archive_entries(source, list(members), prepare_next=True)
+        ) as entries:
+            _, first = next(entries)
+            assert first.on_reserved is None
+            assert list(_claims().values()) == [max(1, first_size)]
+            _, second = next(entries)
+            assert second.path.parent == first.path.parent
+            assert not first.path.exists()
+            assert second.path.read_bytes() == members[second.name]
+
+        assert _windows() == [] and _claims() == {}
+
+    def test_a_stale_reservation_cannot_supply_another_member(
+        self, tmp_path, local_storage
+    ):
+        members = _sized_members({"a.gcode": 2_000, "b.gcode": 3_000, "c.gcode": 4_000})
+        source = tmp_path / "order.zip"
+        source.write_bytes(zip_bytes(members, compress=False))
+        with closing(
+            importer.iter_archive_entries(source, list(members), prepare_next=True)
+        ) as entries:
+            _, first = next(entries)
+            assert first.on_reserved is not None
+            # The first member was consumed without publishing. Its stale
+            # callback must never fill the third slot with a second copy of b.
+            _, second = next(entries)
+            with pytest.raises(RuntimeError, match="archive_entry_expired"):
+                first.on_reserved()
+            assert list(_claims().values()) == [3_000]
+            assert second.on_reserved is not None
+            second.on_reserved()
+            entry, third = next(entries)
+            assert entry.name == third.name == "c.gcode"
+            assert third.path.read_bytes() == members[entry.name]
+
+        with pytest.raises(RuntimeError, match="archive_entry_expired"):
+            second.on_reserved()
+        assert _windows() == [] and _claims() == {}
+
+    def test_refused_lookahead_reuses_the_current_window(
+        self, tmp_path, local_storage, monkeypatch
+    ):
+        from app.core.config import _overlay
+
+        members = _sized_members({"a.gcode": 2_000, "b.gcode": 3_000})
+        source = tmp_path / "tight.zip"
+        source.write_bytes(zip_bytes(members, compress=False))
+        with closing(
+            importer.iter_archive_entries(source, list(members), prepare_next=True)
+        ) as entries:
+            _, first = next(entries)
+            with monkeypatch.context() as reservation:
+                reservation.setitem(_overlay, "storage_min_free_bytes", 10**18)
+                assert first.on_reserved is not None
+                first.on_reserved()
+            assert first.path.read_bytes() == members[first.name]
+            assert list(_claims().values()) == [2_000]
+            _, second = next(entries)
+            assert second.path.parent == first.path.parent
+            assert second.path.read_bytes() == members[second.name]
+            assert list(_claims().values()) == [3_000]
+
+        assert _windows() == [] and _claims() == {}
+
+    def test_an_empty_spare_needs_fresh_admission_before_reuse(
+        self, tmp_path, local_storage, monkeypatch
+    ):
+        from app.core.config import _overlay
+
+        members = _sized_members({"a.gcode": 2_000, "b.gcode": 3_000, "c.gcode": 2_000})
+        source = tmp_path / "credit.zip"
+        source.write_bytes(zip_bytes(members, compress=False))
+        with closing(
+            importer.iter_archive_entries(source, list(members), prepare_next=True)
+        ) as entries:
+            _, first = next(entries)
+            assert first.on_reserved is not None
+            first.on_reserved()
+            assert sorted(_claims().values()) == [2_000, 3_000]
+            _, second = next(entries)
+            assert not first.path.exists()
+            assert sorted(_claims().values()) == [0, 3_000]
+
+            # Same size as the first entry. The old admission cannot cover
+            # this new allocation once the first output has been released.
+            with monkeypatch.context() as reservation:
+                reservation.setitem(_overlay, "storage_min_free_bytes", 10**18)
+                assert second.on_reserved is not None
+                second.on_reserved()
+                assert sorted(_claims().values()) == [0, 3_000]
+            _, third = next(entries)
+            assert third.path.parent == second.path.parent
+            assert third.path.read_bytes() == members[third.name]
+            assert sorted(_claims().values()) == [0, 2_000]
+        assert _windows() == [] and _claims() == {}
+
+    def test_partial_write_is_never_delivered_or_reused(
+        self, tmp_path, local_storage, monkeypatch
+    ):
+        import errno
+        from contextlib import contextmanager
+
+        members = _sized_members({"a.gcode": 2_000, "b.gcode": 3_000})
+        source = tmp_path / "short.zip"
+        source.write_bytes(zip_bytes(members, compress=False))
+        fdopen = os.fdopen
+        partial = []
+
+        @contextmanager
+        def fail_write(fd, mode, *args, **kwargs):
+            with fdopen(fd, mode, *args, **kwargs) as stream:
+                if mode == "wb":
+
+                    def write(chunk):
+                        assert chunk == members["b.gcode"]
+                        partial.append(os.write(stream.fileno(), chunk[:8]))
+                        raise OSError(errno.EIO, "failed after partial write")
+
+                    stream.write = write
+                yield stream
+
+        with closing(
+            importer.iter_archive_entries(source, list(members), prepare_next=True)
+        ) as entries:
+            _, first = next(entries)
+            assert first.on_reserved is not None
+            with monkeypatch.context() as fault:
+                fault.setattr(os, "fdopen", fail_write)
+                first.on_reserved()
+                assert first.path.read_bytes() == members[first.name]
+                with pytest.raises(OSError) as exc:
+                    next(entries)
+            assert exc.value.errno == errno.EIO
+        assert partial == [8]
+        assert _windows() == [] and _claims() == {}
+        with closing(importer.iter_archive_entries(source, ["b.gcode"])) as retry:
+            _, output = next(retry)
+            assert output.path.read_bytes() == members[output.name]
+        assert _windows() == [] and _claims() == {}
+
+    @pytest.mark.parametrize("cut", ["recovered", "cleanup-fails"])
+    def test_retries_overlapping_enospc_in_series(
+        self, tmp_path, local_storage, monkeypatch, cut
+    ):
+        import errno
+        import stat
+        import threading
+
+        from app.modules.ingestion import scratch_windows
+
+        members = _sized_members({"a.gcode": 2_000, "b.gcode": 3_000, "c.gcode": 4_000})
+        source = tmp_path / "overlap.zip"
+        original = zip_bytes(members, compress=False)
+        source.write_bytes(original)
+        attempts = []
+        partials = []
+        failed = threading.Event()
+        expand = importer.extract_selected_archive_entries
+        sync, unlink = os.fsync, Path.unlink
+
+        def expand_with_probe(archive, names, *, staging_dir, **kwargs):
+            (name,) = names
+            attempts.append(name)
+            if name == "b.gcode" and failed.is_set():
+                assert not first.path.exists()
+                assert all(not path.parent.exists() for path in partials)
+            try:
+                return expand(archive, names, staging_dir=staging_dir, **kwargs)
+            except OSError as exc:
+                if exc.errno == errno.ENOSPC:
+                    partials.extend(staging_dir.glob(".printstash-stage-*"))
+                    failed.set()
+                raise
+
+        def sync_with_pressure(fd):
+            info = os.fstat(fd)
+            if (
+                stat.S_ISREG(info.st_mode)
+                and info.st_size == len(members["b.gcode"])
+                and first.path.exists()
+            ):
+                raise OSError(errno.ENOSPC, "coexisting windows filled the disk")
+            if (
+                cut == "cleanup-fails"
+                and partials
+                and stat.S_ISDIR(info.st_mode)
+                and (retired := partials[0].parent.with_suffix(".retired")).exists()
+                and os.path.samestat(info, retired.stat())
+            ):
+                raise OSError(errno.EIO, "cannot sync retirement")
+            sync(fd)
+
+        def refuse_best_effort_unlink(path, *args, **kwargs):
+            if path.name.startswith(".printstash-stage-") and first.path.exists():
+                raise OSError(errno.EIO, "controlled temp unlink refusal")
+            return unlink(path, *args, **kwargs)
+
+        with closing(
+            importer.iter_archive_entries(source, list(members), prepare_next=True)
+        ) as entries:
+            entry, first = next(entries)
+            assert first.on_reserved is not None
+            assert first.path.read_bytes() == members[entry.name]
+            with monkeypatch.context() as fault:
+                fault.setattr(
+                    importer, "extract_selected_archive_entries", expand_with_probe
+                )
+                fault.setattr(os, "fsync", sync_with_pressure)
+                fault.setattr(Path, "unlink", refuse_best_effort_unlink)
+                first.on_reserved()
+                assert failed.wait(timeout=3)
+                assert len(partials) == 1
+                assert partials[0].read_bytes() == members["b.gcode"]
+
+                if cut == "cleanup-fails":
+                    with pytest.raises(importer.WindowReleaseError) as caught:
+                        next(entries)
+                    assert isinstance(
+                        caught.value.__cause__, scratch_windows.WindowCleanupError
+                    )
+                    assert attempts == ["b.gcode"]
+                    assert len(_windows()) == 1
+                    assert list(_claims().values()) == [3_000]
+                else:
+                    for name in ("b.gcode", "c.gcode"):
+                        entry, output = next(entries)
+                        assert entry.name == name
+                        assert output.path.read_bytes() == members[name]
+                        digest = hashlib.sha256(members[name]).hexdigest()
+                        assert output.received_sha256() == digest
+                        assert list(_claims().values()) == [len(members[name])]
+                        assert output.on_reserved is None
+                    assert attempts == ["b.gcode", "b.gcode", "c.gcode"]
+
+        for identifier in _windows():
+            assert scratch_windows.cleanup_window(identifier)
+        assert source.read_bytes() == original
+        assert _windows() == [] and _claims() == {}
+
+    @pytest.mark.parametrize("cut", ["sync", "no_space", "crc"])
+    def test_a_failed_preparation_cannot_yield_an_entry(
+        self, tmp_path, local_storage, monkeypatch, cut
+    ):
+        import errno
+        import stat
+
+        members = _sized_members({"a.gcode": 2_000, "b.gcode": 3_000})
+        source = tmp_path / "interrupted.zip"
+        contents = zip_bytes(members, compress=False)
+        if cut == "crc":
+            contents = contents.replace(members["b.gcode"], b"!" * 3_000)
+        source.write_bytes(contents)
+        sync = os.fsync
+        failed_syncs = []
+
+        def fail_second_sync(fd):
+            info = os.fstat(fd)
+            if stat.S_ISREG(info.st_mode) and info.st_size == 3_000:
+                failed_syncs.append(info.st_size)
+                raise OSError(errno.ENOSPC if cut == "no_space" else errno.EIO, cut)
+            return sync(fd)
+
+        if cut != "crc":
+            monkeypatch.setattr(os, "fsync", fail_second_sync)
+        with closing(
+            importer.iter_archive_entries(source, list(members), prepare_next=True)
+        ) as entries:
+            _, first = next(entries)
+            assert first.on_reserved is not None
+            first.on_reserved()
+            assert first.path.read_bytes() == members[first.name]
+            with pytest.raises(BadZipFile if cut == "crc" else OSError) as exc:
+                next(entries)
+            if isinstance(exc.value, OSError):
+                assert exc.value.errno == (
+                    errno.ENOSPC if cut == "no_space" else errno.EIO
+                )
+
+        assert len(failed_syncs) == {"no_space": 2, "sync": 1, "crc": 0}[cut]
+        assert source.read_bytes() == contents
+        assert _windows() == [] and _claims() == {}
+
+    @pytest.mark.parametrize("withdraw", [False, True])
+    def test_a_lost_scratch_claim_never_masks_withdrawal(
+        self, tmp_path, local_storage, withdraw
+    ):
+        from app.db.session import get_session_factory
+        from app.modules.storage.capacity import CapacityManager
+
+        members = _sized_members({"a.gcode": 2_000, "b.gcode": 3_000})
+        source = tmp_path / "lost.zip"
+        source.write_bytes(zip_bytes(members, compress=False))
+        with pytest.raises(
+            OperationCancelled if withdraw else importer.WindowReleaseError
+        ):
+            with closing(
+                importer.iter_archive_entries(source, list(members), prepare_next=True)
+            ) as entries:
+                _, first = next(entries)
+                [operation] = _claims()
+                assert first.on_reserved is not None
+                first.on_reserved()
+                assert len(_claims()) == 2
+                CapacityManager(get_session_factory()).release(operation)
+                if withdraw:
+                    raise OperationCancelled()
+                next(entries)
+        assert _windows() == [] and _claims() == {}
+
+    def test_early_close_joins_the_reader_before_retiring_its_space(
+        self, tmp_path, local_storage, monkeypatch
+    ):
+        import threading
+        import time
+
+        from app.core.cancellation import checkpoint
+
+        members = _sized_members({"a.gcode": 2_000, "b.gcode": 3_000})
+        source = tmp_path / "cancel.zip"
+        source.write_bytes(zip_bytes(members, compress=False))
+        entered = threading.Event()
+        stopped = threading.Event()
+        expand = importer.extract_selected_archive_entries
+
+        def wait_for_cancellation(archive, names, **kwargs):
+            if names == ["b.gcode"]:
+                entered.set()
+                deadline = time.monotonic() + 5
+                try:
+                    while time.monotonic() < deadline:
+                        checkpoint(force=True)
+                        stopped.wait(timeout=0.01)
+                except OperationCancelled:
+                    if kwargs["staging_dir"].is_dir():
+                        stopped.set()
+                    raise
+            return expand(archive, names, **kwargs)
+
+        monkeypatch.setattr(
+            importer, "extract_selected_archive_entries", wait_for_cancellation
+        )
+        with closing(
+            importer.iter_archive_entries(source, list(members), prepare_next=True)
+        ) as entries:
+            _, first = next(entries)
+            assert first.on_reserved is not None
+            first.on_reserved()
+            assert entered.wait(timeout=3)
+            assert sorted(_claims().values()) == [2_000, 3_000]
+
+        assert stopped.is_set()
+        assert _windows() == [] and _claims() == {}

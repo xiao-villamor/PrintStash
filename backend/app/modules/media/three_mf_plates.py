@@ -30,8 +30,8 @@ from app.modules.media import three_mf_package as package
 if TYPE_CHECKING:
     from lxml.etree import _Element
 
-MODEL_SETTINGS = "Metadata/model_settings.config"
-PROJECT_SETTINGS = "Metadata/project_settings.config"
+MODEL_SETTINGS = package.MODEL_SETTINGS
+PROJECT_SETTINGS = package.PROJECT_SETTINGS
 # The slicers' logical gap between plates, as a share of the bed.
 PLATE_GAP = 0.2
 MAX_PLATES = 64
@@ -106,6 +106,12 @@ class _DeclaredPlate:
 
 def read_layout(path: Path) -> PlateLayout | None:
     """The package's plates, or ``None`` when it is not a slicer project."""
+    result = inspect_layout(path)
+    return None if isinstance(result, package.NoProjectMetadata) else result
+
+
+def inspect_layout(path: Path) -> PlateLayout | package.NoProjectMetadata | None:
+    """Keep conclusive directory evidence for the derivative producer."""
     try:
         with zipfile.ZipFile(path) as archive:
             names = {info.filename: info for info in archive.infolist()}
@@ -113,7 +119,7 @@ def read_layout(path: Path) -> PlateLayout | None:
                 raise PlateLayoutError(PlateLayoutFailure.LIMITS)
             settings = names.get(MODEL_SETTINGS)
             if settings is None:
-                return None
+                return package.missing_project_metadata(names, len(archive.infolist()))
             declared = _declared_plates(_read(archive, settings), names)
             if not declared:
                 return None
@@ -316,7 +322,7 @@ def _build_placements(
     unit: float | None = None
     placements: dict[int, list[tuple[float, float]]] = {}
     count = 0
-    for window in package.windows(archive, entries[root]):
+    for window in package.markup_windows(archive, entries[root]):
         if package.declares_dtd(window):
             raise PlateLayoutError(PlateLayoutFailure.MALFORMED)
         if unit is None and (model := _MODEL.search(window)):

@@ -95,6 +95,7 @@ def prepare_subjects(
 
 @dataclass(frozen=True)
 class PassagePolicy:
+    indexing_enabled: bool
     captions_enabled: bool
     versions: frozenset[int]
 
@@ -116,7 +117,12 @@ def passage_policy(session: Session) -> PassagePolicy:
             versions.add(TextRecipe(**json.loads(recipe)).passage_version)
         except TypeError, ValueError:
             continue
-    return PassagePolicy(settings(session).captions_enabled, frozenset(versions))
+    search = settings(session)
+    return PassagePolicy(
+        indexing_enabled=search.enabled,
+        captions_enabled=search.captions_enabled,
+        versions=frozenset(versions),
+    )
 
 
 def sync_subject(
@@ -209,7 +215,7 @@ def sync_subject(
             session.flush()
     # Periodic reconciliation and direct writes can still repair a missing
     # lexical entry. A routine projection page only indexes lexical changes.
-    refresh_lexical = policy is None
+    projecting = policy is not None
     if policy is None:
         policy = passage_policy(session)
     versions = set(policy.versions)
@@ -278,7 +284,7 @@ def sync_subject(
                 session.add(row)
                 deleted = version != latest_version
                 if (
-                    refresh_lexical
+                    not projecting
                     or old_lexical is None
                     or old_lexical != lexical_index.snapshot(row)
                     or deleted != (version != previous_latest)
@@ -289,10 +295,11 @@ def sync_subject(
         lexical_index.replace(session, row, lexical_index.snapshot(row), deleted=True)
         session.delete(row)
     session.flush()
-    if inserted or updated:
-        # New or changed text owes embeddings. The passage rows are the intent
-        # the index source finds; this only makes it prompt, whether the
-        # caller is a request (a caption edit) or the projection Job.
+    if (inserted or updated) and (not projecting or policy.indexing_enabled):
+        # A disabled IndexSource cannot claim work. Keep the passages durable
+        # and skip the wake-up on each projection page. Enabling search and
+        # finishing the projection both nudge the index. Direct edits keep
+        # their own notification after commit.
         from app.db.models import JobKind
         from app.modules.work.submission import nudge_after_commit
 

@@ -3,8 +3,9 @@
 Every mesh worker used to start a fresh interpreter and import the application
 and its geometry libraries before reading a byte of its source: most of a
 second of CPU per Artifact. This process pays that once. It imports what a mesh
-worker imports, then waits; each request forks it, and the fork becomes that
-job's worker.
+worker imports. A short-lived child checks the studio kernels against the
+host libraries before the template accepts requests. Only the verdicts are
+shared. Each accepted request then forks a fresh worker for that job.
 
 The fork is the same worker a spawn would have produced. It starts its own
 session, takes the job's environment, output pipe and resource permits, and
@@ -47,6 +48,7 @@ import socket
 import struct
 import sys
 import threading
+from collections.abc import Callable
 
 # ``READY`` is followed by the template's virtual size in bytes and a newline:
 # a fork starts at that size, so a job whose ceiling is not well above it is
@@ -186,16 +188,84 @@ def _request(connection: socket.socket) -> dict:
     return request
 
 
-def serve(control_descriptor: int) -> int:
-    """Fork one worker per request until the owner goes away."""
+def _bind_to_parent() -> None:
     if sys.platform == "linux":
         import ctypes
 
         libc = ctypes.CDLL(None, use_errno=True)
         if libc.prctl(1, signal.SIGKILL, 0, 0, 0) != 0:  # PR_SET_PDEATHSIG
             raise OSError(ctypes.get_errno(), "PR_SET_PDEATHSIG")
-        if os.getppid() == 1:
-            return 0
+
+
+def _single_threaded() -> bool:
+    # Native threads may not be registered with Python. No job descriptors
+    # or untrusted inputs have been received at this point.
+    try:
+        return threading.active_count() == 1 and len(os.listdir("/proc/self/task")) == 1
+    except OSError:
+        return False
+
+
+def _probe_succeeded(pid: int, timeout: float) -> bool:
+    """Always reap the verifier, even when its exit cannot be observed."""
+    finished = False
+    try:
+        descriptor = os.pidfd_open(pid)
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(descriptor, selectors.EVENT_READ)
+                finished = bool(selector.select(timeout))
+        finally:
+            os.close(descriptor)
+    finally:
+        if not finished:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        _, status = os.waitpid(pid, 0)
+    return finished and os.waitstatus_to_exitcode(status) == 0
+
+
+def _isolated_probe(probe: Callable[[], int], timeout: float = 5.0) -> int | None:
+    """Check preloaded kernels without keeping BLAS scratch in the template.
+
+    The launcher waits 30 s for all imports and setup. Leave time to announce
+    readiness and defer verification to the jobs after a timeout.
+    """
+    if not _single_threaded():
+        return None
+    owner = os.getpid()
+    try:
+        receiver, sender = socket.socketpair()
+        with receiver, sender:
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    _bind_to_parent()
+                    if os.getppid() == owner:
+                        sender.sendall(bytes([probe()]))
+                        os._exit(0)
+                except BaseException:  # noqa: BLE001 - never return into the template
+                    pass
+                os._exit(1)
+            if not _probe_succeeded(pid, timeout):
+                return None
+            # A normal exit without a verdict cannot qualify any kernel.
+            # The child has exited, so a valid reply must already be here.
+            receiver.setblocking(False)
+            reply = receiver.recv(2)
+            return reply[0] if len(reply) == 1 else None
+    except OSError:
+        return None
+
+
+def serve(control_descriptor: int) -> int:
+    """Fork one worker per request until the owner goes away."""
+    _bind_to_parent()
+    if sys.platform == "linux" and os.getppid() == 1:
+        return 0
+
     # Importing logs, and the application logs to standard output. The owner
     # reads one line from there, so keep that pipe aside and let everything
     # else the template ever prints go nowhere.
@@ -205,15 +275,14 @@ def serve(control_descriptor: int) -> int:
     os.close(null)
     for name in PRELOAD:
         importlib.import_module(name)
-    # Load the optional native render kernels and verify the default studio
-    # shader once, so each forked job inherits the verdict (single-threaded).
-    importlib.import_module("app.modules.media.native_render").warm()
+    camera = importlib.import_module("app.modules.media.native_camera")
+    camera.warm_template(_isolated_probe)
     # Every worker collects garbage after its mesh; freezing the preloaded
     # modules keeps those collections to the job's own objects and leaves the
     # shared pages unwritten.
     gc.collect()
     gc.freeze()
-    if threading.active_count() != 1:
+    if not _single_threaded():
         os.close(announce)
         return REFUSED_THREADS
     control = socket.socket(fileno=control_descriptor)

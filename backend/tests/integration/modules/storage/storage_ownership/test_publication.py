@@ -10,14 +10,15 @@ import hashlib
 from io import BytesIO
 
 import pytest
-from sqlalchemy import event
-from sqlmodel import Session, SQLModel, create_engine, select
+from sqlalchemy import event, update
+from sqlmodel import Session, SQLModel, col, create_engine, select
 
 from app.db.models import (
     FileType,
     OwnedStorageObject,
     StorageDeleteIntent,
     StorageObjectState,
+    StoragePublicationLocator,
     User,
 )
 from app.db.session import _set_sqlite_pragmas, get_session_factory
@@ -29,14 +30,24 @@ from app.modules.storage.storage_backend.contracts import (
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import (
+    adopt_publication,
     complete_publication,
+    finish_publication_batch,
+    prepare_bytes,
     publish_bytes,
     publish_file,
     publish_stream,
     record_creation,
     reserve_creation,
 )
+from app.modules.storage.storage_publication import lock_publication_locator
+from tests._statements import StatementLog
 from tests.factories import build_file, build_model, build_user
+from tests.factories.storage import (
+    build_owned_storage_object,
+    build_storage_history_at_scale,
+)
+from tests.fakes.sqlite_work import sqlite_work
 
 
 class _FailingLocalStorageBackend(LocalStorageBackend):
@@ -46,6 +57,38 @@ class _FailingLocalStorageBackend(LocalStorageBackend):
 
 
 class TestPublishBytes:
+    @pytest.mark.parametrize(
+        ("receipts", "revocations"),
+        [(2048, 0), (0, 2048)],
+        ids=["ownership", "deletion"],
+    )
+    def test_publication_work_is_bounded_by_the_locator(
+        self, db_session: Session, receipts: int, revocations: int
+    ):
+        backend = get_backend()
+
+        def publish(file_id: int):
+            key = backend.thumbnail_key(file_id)
+            with StatementLog().recording() as sql, sqlite_work(db_session) as work:
+                publication = prepare_bytes(
+                    db_session, backend, key, b"thumb", object_kind="thumbnail"
+                )
+                owned = adopt_publication(db_session, publication)
+                db_session.commit()
+            assert owned.state is StorageObjectState.COMMITTED
+            assert (owned.key, owned.token) == (key, publication.receipt.token)
+            assert backend.read_bytes(key) == b"thumb"
+            return work.instructions, sql.count, sql.max_bound_parameters
+
+        empty, count, bound = publish(3000)
+        build_storage_history_at_scale(
+            db_session, backend, receipts=receipts, revocations=revocations
+        )
+        populated, after_count, after_bound = publish(3001)
+
+        assert (after_count, after_bound) == (count, bound)
+        assert populated <= empty + 1000
+
     def test_fresh_session_resolves_a_committed_artifact_after_ack_failure(
         self, db_session: Session
     ) -> None:
@@ -416,6 +459,160 @@ class TestReserveCreation:
             assert row.state is StorageObjectState.PENDING
             assert row.size_bytes == 4
         assert len(locks) == 1
+        lookups = [
+            statement
+            for statement in sql_statements.statements
+            if "FROM owned_storage_objects" in statement.sql
+        ]
+        assert len(lookups) == 1
+
+    def test_rejects_a_replacement_observed_during_the_absence_check(
+        self,
+        db_session: Session,
+        make_owned_storage_object,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        backend = get_backend()
+        key = backend.thumbnail_key(911)
+        namespace = backend.namespace_for(key)
+        old = make_owned_storage_object(key=key, namespace=namespace)
+        old_id = old.id
+        assert old_id is not None
+        old_generation = old.publication_generation
+        db_session.commit()
+
+        def replace_before_returning_absent(probed_key: str) -> bool:
+            assert probed_key == key
+            # The storage call must run after releasing the SQL writer.
+            with Session(db_session.get_bind()) as concurrent:
+                previous = concurrent.get(OwnedStorageObject, old_id)
+                assert previous is not None
+                previous.state = StorageObjectState.RETIRING
+                concurrent.flush()
+                build_owned_storage_object(
+                    concurrent, key=key, namespace=namespace, token="replacement"
+                )
+                concurrent.commit()
+            return False
+
+        monkeypatch.setattr(backend, "exists", replace_before_returning_absent)
+        with pytest.raises(StorageCollisionError):
+            reserve_creation(db_session, backend, key, object_kind="thumbnail")
+        with Session(db_session.get_bind()) as reader:
+            active = reader.exec(
+                select(OwnedStorageObject).where(
+                    OwnedStorageObject.key == key,
+                    OwnedStorageObject.state != StorageObjectState.RETIRING,
+                )
+            ).one()
+            assert active.id != old_id
+            assert active.publication_generation != old_generation
+            assert active.token == "replacement"
+            assert active.state is StorageObjectState.COMMITTED
+
+    def test_refuses_namespace_drift_during_an_absence_probe(
+        self,
+        db_session: Session,
+        make_owned_storage_object,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        backend = get_backend()
+        key = backend.thumbnail_key(914)
+        namespace = backend.namespace_for(key)
+        old = make_owned_storage_object(key=key, namespace=namespace)
+        generation = old.publication_generation
+        db_session.commit()
+
+        def move_root(probed_key: str) -> bool:
+            assert probed_key == key
+            monkeypatch.setattr(backend, "namespace_for", lambda _key: "different-root")
+            return False
+
+        monkeypatch.setattr(backend, "exists", move_root)
+        with pytest.raises(StorageCollisionError):
+            reserve_creation(db_session, backend, key, object_kind="thumbnail")
+        with Session(db_session.get_bind()) as reader:
+            proof = reader.exec(
+                select(OwnedStorageObject).where(OwnedStorageObject.key == key)
+            ).one()
+            assert proof.state is StorageObjectState.COMMITTED
+            assert proof.publication_generation == generation
+            assert proof.namespace == namespace
+
+    def test_adopts_a_single_original_with_one_locator_lock(
+        self, db_session, sql_statements
+    ):
+        backend = get_backend()
+        key = backend.blob_key("publication", 1, "single.stl")
+        candidate = prepare_bytes(
+            db_session, backend, key, b"source", object_kind="artifact"
+        )
+        with sql_statements.recording():
+            finish_publication_batch(
+                db_session, publications=(candidate,), retirements=()
+            )
+            db_session.commit()
+
+        locks = [
+            record
+            for record in sql_statements.statements
+            if record.sql.startswith("INSERT INTO storage_publication_locators")
+        ]
+        assert len(locks) == 1
+        with Session(db_session.get_bind()) as reader:
+            proof = reader.get(OwnedStorageObject, candidate.reservation.id)
+            assert proof is not None
+            assert proof.state is StorageObjectState.COMMITTED
+            assert proof.token == candidate.receipt.token
+        assert backend.read_bytes(key) == b"source"
+
+    def test_rejects_a_corrupt_publication_anchor_on_a_repeated_lock(self, db_session):
+        backend = get_backend()
+        key = backend.thumbnail_key(912)
+        locator = {
+            "backend": backend.backend_name,
+            "namespace": backend.namespace_for(key),
+            "key": key,
+        }
+        lock_publication_locator(db_session, **locator)
+        anchor = db_session.exec(
+            select(StoragePublicationLocator).where(
+                StoragePublicationLocator.key == key
+            )
+        ).one()
+        db_session.connection().execute(
+            update(StoragePublicationLocator)
+            .where(col(StoragePublicationLocator.id) == anchor.id)
+            .values(namespace="other-root")
+        )
+        assert anchor.namespace == locator["namespace"]
+        with pytest.raises(
+            RuntimeError, match="storage_publication_locator_identity_corrupt"
+        ):
+            lock_publication_locator(db_session, **locator)
+        db_session.rollback()
+
+    def test_keeps_the_legacy_provider_check_on_an_explicit_destination(
+        self, db_session
+    ):
+        backend = get_backend()
+        key = backend.thumbnail_key(913)
+        receipt = publish_bytes(
+            db_session, backend, key, b"existing", object_kind="thumbnail"
+        )
+        db_session.commit()
+        with pytest.raises(StorageCollisionError):
+            reserve_creation(
+                db_session, backend, key, object_kind="thumbnail", provider_ref="other"
+            )
+        proof = db_session.exec(
+            select(OwnedStorageObject)
+            .where(OwnedStorageObject.key == key)
+            .execution_options(populate_existing=True)
+        ).one()
+        assert proof.state is StorageObjectState.COMMITTED
+        assert proof.token == receipt.token
+        assert backend.read_bytes(key) == b"existing"
 
     def test_reuses_a_stale_committed_locator_when_bytes_are_absent(
         self, db_session: Session, make_owned_storage_object

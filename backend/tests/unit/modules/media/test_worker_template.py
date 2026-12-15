@@ -62,3 +62,32 @@ class TestTemplateInput:
                 template.serve(99)
         else:
             assert template.serve(99) == 0
+
+
+class TestVerifier:
+    def test_refuses_verification_when_a_native_thread_is_present(self, monkeypatch):
+        monkeypatch.setattr(template.threading, "active_count", lambda: 1)
+        monkeypatch.setattr(template.os, "listdir", lambda _: ["12", "13"])
+
+        blocked = Mock(side_effect=AssertionError("unexpected fork"))
+        monkeypatch.setattr(template.os, "fork", blocked)
+        assert template._isolated_probe(lambda: 0) is None
+        blocked.assert_not_called()
+
+    def test_cleans_up_a_verifier_when_its_watcher_fails(self, monkeypatch):
+        monkeypatch.setattr(template, "_single_threaded", lambda: True)
+        monkeypatch.setattr(template.os, "fork", lambda: 81)
+        monkeypatch.setattr(template.os, "pidfd_open", Mock(side_effect=OSError))
+        kill = Mock()
+        wait = Mock(return_value=(81, -1))
+        monkeypatch.setattr(template.os, "kill", kill)
+        monkeypatch.setattr(template.os, "waitpid", wait)
+
+        assert template._isolated_probe(lambda: 0, 1) is None
+        kill.assert_called_once_with(81, template.signal.SIGKILL)
+        wait.assert_called_once_with(81, 0)
+
+    def test_does_not_qualify_when_a_verifier_cannot_fork(self, monkeypatch):
+        monkeypatch.setattr(template, "_single_threaded", lambda: True)
+        monkeypatch.setattr(template.os, "fork", Mock(side_effect=OSError))
+        assert template._isolated_probe(lambda: 1, 1) is None

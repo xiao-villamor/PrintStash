@@ -23,18 +23,18 @@ from app.modules.work.contracts import JobExecution
 from app.modules.work.jobs import jobs
 
 
-def extraction_options(sessions: SessionFactory) -> MeshExtractionOptions:
-    with sessions.scoped_session() as session:
-        try:
-            config = read_settings(session)
-        except OperationError:
-            # A broken derivative setting cannot prevent committing source bytes.
-            return {}
-        return (
-            {"include_fingerprint": True, "triangle_cap": config.triangle_cap}
-            if config.enabled and config.fingerprint_on_ingest
-            else {}
-        )
+def extraction_options(session: Session) -> MeshExtractionOptions:
+    """Read the claim's locked settings without opening another transaction."""
+    try:
+        config = read_settings(session)
+    except OperationError:
+        # A broken derivative setting cannot prevent committing source bytes.
+        return {}
+    return (
+        {"include_fingerprint": True, "triangle_cap": config.triangle_cap}
+        if config.enabled and config.fingerprint_on_ingest
+        else {}
+    )
 
 
 def after_commit(

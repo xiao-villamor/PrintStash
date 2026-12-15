@@ -30,6 +30,7 @@ from tests.factories.migration_rows import (
     RELEASED_V0121_REVISION,
     create_released_v0121_postgres_schema,
     create_released_v0121_sqlite_schema,
+    orm_writable,
     seed_released_job_history,
 )
 from tests.factories.print_history import print_history_rows
@@ -118,7 +119,7 @@ def measure(url, dbfile, engine, size):
     config = _alembic_config(url)
     run_migrations(url)
     command.downgrade(config, "1abdc2e1a5b7")
-    with Session(engine) as session:
+    with orm_writable(engine), Session(engine) as session:
         models = [build_model(session, f"Part {i}") for i in range(10)]
         files = [build_file(session, m) for m in models]
         printers = [build_printer(session, name=f"Printer {i}").id for i in range(10)]
@@ -145,6 +146,10 @@ def measure(url, dbfile, engine, size):
                 ],
             )
         session.commit()
+    if engine.name == "sqlite":
+        # A connection reused from seeding can return SQLITE_LOCKED at the
+        # checkpoint even after commit. Start the measurement on a fresh one.
+        engine.dispose()
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as monitor:
         if engine.name == "postgresql":
             before = monitor.exec_driver_sql(
@@ -154,7 +159,10 @@ def measure(url, dbfile, engine, size):
             assert (
                 monitor.exec_driver_sql("PRAGMA journal_mode=WAL").scalar_one() == "wal"
             )
-            monitor.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)").all()
+            checkpoint = monitor.exec_driver_sql(
+                "PRAGMA wal_checkpoint(TRUNCATE)"
+            ).one()
+            assert tuple(checkpoint) == (0, 0, 0), checkpoint
         with disk_samples(dbfile) as samples:
             started = perf_counter()
             run_migrations(url)

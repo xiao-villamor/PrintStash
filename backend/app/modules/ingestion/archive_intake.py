@@ -43,15 +43,13 @@ from .batch_session import BatchSession, import_failure_code
 
 
 def _fence(session: Session, ctx: JobContext) -> None:
-    if (
-        jobs.lock_execution(
-            session,
-            ctx.job_id,
-            epoch=ctx.execution_epoch,
-            attempt=ctx.attempt,
-            states=(JobState.RUNNING,),
-        )
-        is None
+    if not jobs.owns_execution(
+        session,
+        ctx.job_id,
+        epoch=ctx.execution_epoch,
+        attempt=ctx.attempt,
+        state=JobState.RUNNING,
+        for_update=True,
     ):
         raise OperationCancelled()
 

@@ -31,8 +31,7 @@ export function waitingForThumbnails(models: readonly ThumbnailCard[]): Set<numb
   return waiting;
 }
 
-function isArrival(notice: EventNotice): boolean {
-  if (notice.type === "resync" || notice.type === "subscribed") return true;
+function isDerivativeArrival(notice: EventNotice): boolean {
   return (
     notice.type === "derivative" &&
     (notice.kind === "thumbnail" || notice.kind === "previews") &&
@@ -53,16 +52,19 @@ function isArrival(notice: EventNotice): boolean {
  */
 export function useThumbnailArrivals(
   models: readonly ThumbnailCard[],
-  onArrival: () => void,
+  onArrival: (ids: readonly number[]) => void,
 ): void {
   const waiting = useMemo(() => waitingForThumbnails(models), [models]);
   const subscriptions = useRef(new Map<number, () => void>());
   const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const arrivals = useRef(new Set<number>());
   const refresh = useEffectEvent(onArrival);
 
   useEffect(() => {
     const stops = subscriptions.current;
+    const ids = arrivals.current;
     return () => {
+      ids.clear();
       for (const stop of stops.values()) stop();
       stops.clear();
       if (pending.current !== null) clearTimeout(pending.current);
@@ -78,21 +80,40 @@ export function useThumbnailArrivals(
       if (waiting.has(id)) continue;
       stop();
       stops.delete(id);
+      arrivals.current.delete(id);
     }
     if (stops.size === 0 && pending.current !== null) {
       clearTimeout(pending.current);
       pending.current = null;
     }
 
-    const receive = (notice: EventNotice) => {
-      if (pending.current !== null || !isArrival(notice)) return;
+    const receive = (id: number, notice: EventNotice) => {
+      const ids = arrivals.current;
+      if (notice.type === "subscribed" || notice.type === "resync") {
+        // Any acknowledgement can catch up the followed window. Work on
+        // another Model may already be ready before its own acknowledgement.
+        if (ids.size < stops.size) {
+          for (const followed of stops.keys()) ids.add(followed);
+        }
+      } else if (isDerivativeArrival(notice)) {
+        ids.add(id);
+      } else {
+        return;
+      }
+      if (pending.current !== null) return;
       pending.current = setTimeout(() => {
         pending.current = null;
-        refresh();
+        const batch = [...ids];
+        ids.clear();
+        if (batch.length > 0) refresh(batch);
       }, ARRIVAL_COALESCE_MS);
     };
     for (const id of waiting) {
-      if (!stops.has(id)) stops.set(id, followModel(id, receive));
+      if (!stops.has(id))
+        stops.set(
+          id,
+          followModel(id, (notice) => receive(id, notice)),
+        );
     }
   }, [waiting]);
 }

@@ -28,6 +28,7 @@ from app.modules.ingestion.batch_contracts import (
 )
 from app.modules.work import service
 from app.modules.work.contracts import JobExecution
+from tests._statements import StatementLog
 from tests.factories import detached_file
 from tests.factories.ops import build_job_context
 
@@ -45,6 +46,49 @@ def spec():
 
 
 class TestFrozenEntries:
+    def test_bounds_snapshot_reads_for_repeated_keys_across_pages(
+        self, execution, spec
+    ):
+        ctx, _ = execution
+        owner = JobBatch(ctx.job_id)
+        (previous,) = batch_store.freeze_entries(ctx, owner, (spec,))
+        fresh = tuple(
+            EntrySpec(f"entry-{i}", f"part-{i}.stl", spec.descriptor, i)
+            for i in range(260)
+        )
+        request = (fresh[0], spec, *fresh, spec, fresh[0])
+        with StatementLog().recording() as recorded:
+            rows = batch_store.freeze_entries(ctx, owner, request)
+
+        reads = [
+            statement
+            for statement in recorded.statements
+            if "from ingestion_entries" in statement.sql.lower()
+            and statement.sql.lstrip().lower().startswith("select")
+        ]
+        # The last ordinal and two pages of keys, including one owner per page.
+        assert len(reads) <= 3
+        assert max(read.bound_parameters for read in reads) <= 257
+        assert [row.spec for row in rows] == list(request)
+        assert rows[0] == rows[2] == rows[-1]
+        assert rows[1] == rows[-2] == previous
+        assert [row.ordinal for row in rows[2:-2]] == list(range(1, 261))
+        assert batch_store.counts(owner).total == 261
+
+    def test_rolls_back_earlier_pages_on_a_conflicting_snapshot(self, execution, spec):
+        ctx, _ = execution
+        owner = JobBatch(ctx.job_id)
+        previous = batch_store.freeze_entries(ctx, owner, (spec,))
+        page = tuple(
+            EntrySpec(f"entry-{i}", f"part-{i}.stl", spec.descriptor, i)
+            for i in range(256)
+        )
+        changed = EntrySpec(page[0].identity, "different.stl", spec.descriptor, 0)
+        with pytest.raises(ValueError, match="batch_snapshot_mismatch"):
+            batch_store.freeze_entries(ctx, owner, (*page, changed))
+
+        assert batch_store.results(owner, limit=1000) == previous
+
     def test_preserves_frozen_order_across_reordered_registration(
         self, execution, spec
     ):

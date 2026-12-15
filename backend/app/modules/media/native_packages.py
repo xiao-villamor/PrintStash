@@ -2,9 +2,8 @@
 
 The image's native module carries several versioned entry points built on the
 ``printstash-3mf`` crate (``backend/packages/printstash-3mf``). Each adapter
-names its entry point as a :class:`NativeEntry`; an entry is unavailable when
-the module is missing or speaks another contract, and that output then has no
-Python fallback.
+uses :class:`~app.modules.media.native_entry.NativeEntry` to check its contract.
+These writers have no Python fallback for missing or incompatible modules.
 
 :func:`prepare_output` runs one conversion in a disposable worker under the
 same admission, memory and deadline as viewer STL conversion, and holds the
@@ -18,10 +17,8 @@ import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
-from app.core.logging import get_logger
 from app.modules.media import mesh_isolation
 from app.modules.media.mesh_contracts import ThumbnailFailureReason
 from app.modules.media.mesh_isolation import MeshWorkerError
@@ -35,47 +32,9 @@ from app.modules.media.stl_isolation import (
     open_worker_output,
 )
 
-logger = get_logger(__name__)
-
 _ZIP_MAGIC = b"PK\x03\x04"
 # The success frame: magic, size and SHA-256 (``stl_isolation``).
 _REPLY_LIMIT = 44
-_UNLOADED = object()
-
-
-class NativeEntry:
-    """One versioned entry point of ``printstash_native``.
-
-    ``abi_attribute`` names the module constant that states the contract this
-    adapter speaks (``*_ABI`` in ``backend/rust/src/python.rs``).
-    """
-
-    def __init__(self, name: str, abi_attribute: str, abi: int) -> None:
-        self.name = name
-        self.abi_attribute = abi_attribute
-        self.abi = abi
-        self._module: ModuleType | None | object = _UNLOADED
-
-    def module(self) -> ModuleType | None:
-        """The native module when it speaks this entry's contract, else ``None``."""
-        if self._module is _UNLOADED:
-            self._module = self._load()
-        return self._module  # type: ignore[return-value]
-
-    def available(self) -> bool:
-        return self.module() is not None
-
-    def _load(self) -> ModuleType | None:
-        try:
-            import printstash_native as module
-        except ImportError:
-            logger.info("%s state=unavailable reason=missing", self.name)
-            return None
-        abi = getattr(module, self.abi_attribute, None)
-        if abi != self.abi:
-            logger.warning("%s state=unavailable reason=abi=%r", self.name, abi)
-            return None
-        return module
 
 
 @contextmanager

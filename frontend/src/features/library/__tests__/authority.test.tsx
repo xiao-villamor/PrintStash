@@ -22,10 +22,12 @@ import { acquireAssetUrl, peekCachedAssetUrl } from "@/lib/asset-cache";
 import { getJson } from "@/lib/api/request";
 import { clearLogin, getUser, isLoggedIn } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
-import { setEventSocketFactory, type EventSocket } from "@/lib/events";
-import { aModelListItem } from "@/test-support/factories";
+import { setEventSocketFactory, type EventNotice, type EventSocket } from "@/lib/events";
+import { aJob, aModelListItem } from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
 import type { LibraryBrowsePage } from "@/types/library-browse";
+
+type JobNotice = Extract<EventNotice, { type: "job" }>;
 
 class Socket implements EventSocket {
   onopen: (() => void) | null = null;
@@ -33,6 +35,23 @@ class Socket implements EventSocket {
   onmessage: ((event: { data: string }) => void) | null = null;
   send() {}
   close() {}
+  progress(
+    fields: Partial<Omit<JobNotice, "progress">> & {
+      progress?: JobNotice["progress"] | string;
+    } = {},
+  ) {
+    this.onmessage?.({
+      data: JSON.stringify({
+        type: "job",
+        job_id: "zip",
+        kind: "ingestion.archive_selection",
+        state: "running",
+        progress: 10,
+        task_visible: true,
+        ...fields,
+      }),
+    });
+  }
   resync() {
     this.onmessage?.({ data: '{"type":"resync"}' });
   }
@@ -389,6 +408,153 @@ describe("useLibraryAuthority", () => {
     expect(app.requests()).toHaveLength(1);
     await act(async () => pending.resolve(json(same)));
     await settled();
+  });
+
+  it("probes once at the first positive ZIP progress instead of waiting for a poll", async () => {
+    let current = same;
+    const app = renderApp(<Probe />, { routes: { [revisionPath]: () => json(current) } });
+    await settled();
+    socket.onopen?.();
+    current = { ...same, browse_revision: "r2" };
+    act(() => {
+      socket.progress();
+      socket.progress();
+    });
+    await screen.findByText("Refresh required");
+    act(() => socket.progress({ progress: 32 }));
+    await settled();
+    expect(app.requests()).toHaveLength(2);
+  });
+
+  it("checks ZIP progress after an older revision read already in flight", async () => {
+    const pending = Promise.withResolvers<Response>();
+    let reads = 0;
+    const app = renderApp(<Probe />, {
+      routes: {
+        [revisionPath]: () => {
+          reads += 1;
+          if (reads === 2) return pending.promise;
+          return json(reads === 1 ? same : { ...same, browse_revision: "r2" });
+        },
+      },
+    });
+    await settled();
+    socket.onopen?.();
+    act(() => socket.resync());
+    await waitFor(() => expect(app.requests()).toHaveLength(2));
+    act(() => {
+      socket.progress();
+      socket.progress({ progress: 20 });
+    });
+    await act(async () => pending.resolve(json(same)));
+    expect(await screen.findByText("Refresh required")).toBeVisible();
+    expect(app.requests()).toHaveLength(3);
+  });
+
+  it("keeps the selection probe budget through resync with no confirmed additions", async () => {
+    const app = renderApp(<Probe />, { routes: { [revisionPath]: json(same) } });
+    await settled();
+    socket.onopen?.();
+    // A failed or duplicate entry advances processed progress with no new Model.
+    act(() => socket.progress());
+    await waitFor(() => expect(app.requests()).toHaveLength(2));
+    await settled();
+    expect(screen.queryByText("Refresh required")).toBeNull();
+
+    act(() => socket.resync());
+    await waitFor(() => expect(app.requests()).toHaveLength(3));
+    await settled();
+    act(() => socket.progress({ progress: 20 }));
+    await settled();
+    expect(app.requests()).toHaveLength(3);
+  });
+
+  it("checks a sole ZIP member while the selection is still running", async () => {
+    const app = renderApp(<Probe />, { routes: { [revisionPath]: json(same) } });
+    await settled();
+    socket.onopen?.();
+    act(() => {
+      socket.progress({ progress: 100 });
+      socket.progress({ progress: 100 });
+    });
+    await settled();
+    expect(app.requests()).toHaveLength(2);
+  });
+
+  it("recognizes a ZIP retry when the task snapshot supplied the missing terminal notice", async () => {
+    const app = renderApp(<Probe />, { routes: { [revisionPath]: json(same) } });
+    await settled();
+    socket.onopen?.();
+    act(() => socket.progress());
+    await waitFor(() => expect(app.requests()).toHaveLength(2));
+    await settled();
+    act(() => socket.resync());
+    await waitFor(() => expect(app.requests()).toHaveLength(3));
+    await settled();
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("printstash:import-job-terminal", {
+          detail: aJob({ job_id: "zip", kind: "ingestion.archive_selection", state: "failed" }),
+        }),
+      );
+      socket.progress();
+    });
+    await settled();
+    expect(app.requests()).toHaveLength(4);
+  });
+
+  it("does not probe for inspection, hidden tasks or unconfirmed progress", async () => {
+    const app = renderApp(<Probe />, { routes: { [revisionPath]: json(same) } });
+    await settled();
+    socket.onopen?.();
+    act(() => {
+      socket.progress({ kind: "ingestion.archive_inspect" });
+      socket.progress({ state: "queued" });
+      socket.progress({ task_visible: false });
+      for (const progress of [null, 0, -1, 101, "2"]) socket.progress({ progress });
+      focusManager.setFocused(false);
+      socket.progress();
+    });
+    await settled();
+    expect(app.requests()).toHaveLength(1);
+    expect(screen.queryByText("Refresh required")).toBeNull();
+  });
+
+  it("checks each interleaved selection once per attempt", async () => {
+    const app = renderApp(<Probe />, { routes: { [revisionPath]: () => json(same) } });
+    await settled();
+    socket.onopen?.();
+    for (const [i, job_id] of ["zip", "other"].entries()) {
+      act(() => socket.progress({ job_id }));
+      await waitFor(() => expect(app.requests()).toHaveLength(i + 2));
+      await settled();
+    }
+    act(() => {
+      socket.progress({ progress: 75 });
+      socket.progress({ job_id: "other", progress: 50 });
+    });
+    await settled();
+    expect(app.requests()).toHaveLength(3);
+    act(() => {
+      socket.progress({ state: "failed" });
+      socket.progress({ progress: 3 });
+    });
+    await waitFor(() => expect(app.requests()).toHaveLength(4));
+    await settled();
+    expect(screen.queryByText("Refresh required")).toBeNull();
+  });
+
+  it("retires private output if the first ZIP progress uncovers an access change", async () => {
+    let current = same;
+    const retired = vi.fn<() => void>();
+    renderApp(<Probe retired={retired} />, { routes: { [revisionPath]: () => json(current) } });
+    await settled();
+    socket.onopen?.();
+    current = { ...same, authorization_revision: "changed" };
+    act(() => socket.progress());
+    await waitFor(() => expect(retired).toHaveBeenCalledOnce());
+    expect(screen.queryByText("Retained private model")).toBeNull();
+    expect(screen.queryByText("Refresh required")).toBeNull();
   });
 
   it("checks authority after focus returns", async () => {

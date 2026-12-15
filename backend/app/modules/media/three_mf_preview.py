@@ -18,9 +18,12 @@ import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from app.core.native_settings import settings
+from app.core.time import utcnow
+from app.modules.media import three_mf_package
 from app.modules.storage.storage_backend.contracts import StorageBackend
 
 _PLATE_PATH = re.compile(r"^Metadata/plate_[0-9]+\.gcode$")
@@ -230,6 +233,40 @@ def _open_archive(
         zipfile.BadZipFile,
     ) as exc:
         raise EmbeddedGcodeError("embedded_gcode_malformed") from exc
+
+
+@dataclass(frozen=True)
+class ProjectAbsence:
+    """A directory verdict tied to the bytes from the archive reader."""
+
+    sha256: str
+    observed_at: datetime
+    evidence: three_mf_package.NoProjectMetadata
+
+
+def inspect_project_directory(path: Path, *, sha256: str) -> ProjectAbsence | None:
+    """Recognize plain packages without expanding any inner member.
+
+    This optional check is limited to small directories. Leave larger, ambiguous
+    or unreadable packages to the independent layout and profile readers.
+    """
+    observed_at = utcnow()
+    try:
+        with _open_archive(
+            path,
+            archive_cap=three_mf_package.MAX_ARCHIVE_BYTES,
+            entry_cap=three_mf_package.MAX_ENTRIES,
+            central_cap=64 * 1024,
+        ) as archive:
+            entries = archive.infolist()
+            evidence = three_mf_package.missing_project_metadata(
+                {entry.filename: entry for entry in entries}, len(entries)
+            )
+    except EmbeddedGcodeError, FileNotFoundError, struct.error:
+        return None
+    if evidence is None:
+        return None
+    return ProjectAbsence(sha256, observed_at, evidence)
 
 
 def list_embedded_gcode_plates(archive_path: Path) -> tuple[int, ...]:

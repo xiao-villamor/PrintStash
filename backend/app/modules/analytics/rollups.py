@@ -8,7 +8,11 @@ from app.modules.analytics.duckdb_state_rollups import (
     rebuild_state_rollups,
     refresh_state_rollups,
 )
-from app.modules.analytics.duckdb_telemetry import has_telemetry_target, sample_seconds
+from app.modules.analytics.duckdb_telemetry import (
+    has_telemetry_target,
+    rollup_batches,
+    sample_seconds,
+)
 from app.modules.analytics.layout import SAMPLE_SECONDS, TELEMETRY_TARGET_COLUMNS
 
 _COLUMNS = (
@@ -103,11 +107,13 @@ def refresh_duck_rollups(
     ):
         rebuild_duck_rollups(engine)
         return
+    aggregates = _duck_aggregates(engine)
     for level in Resolution:
         if level not in existing:
             _rebuild_duck_rollup(engine, level)
             continue
         keys = {(printer_id, level.floor(at)) for printer_id, at in sampled}
+        boundary = None
         if cutoff is not None:
             boundary = level.floor(cutoff)
             engine.execute(f"DELETE FROM {level.name_sql} WHERE bucket < ?", [boundary])
@@ -115,28 +121,26 @@ def refresh_duck_rollups(
                 f"SELECT printer_id FROM {level.name_sql} WHERE bucket = ?", [boundary]
             ).fetchall()
             keys.update((printer_id, boundary) for (printer_id,) in affected)
-        if not keys:
-            continue
-        selected = sorted(keys)
-        bindings = [value for pair in selected for value in pair]
-        placeholders = ", ".join("(?, ?::TIMESTAMP)" for _ in selected)
-        engine.execute(
-            f"DELETE FROM {level.name_sql} WHERE (printer_id, bucket) IN "
-            f"(SELECT * FROM (VALUES {placeholders}))",
-            bindings,
-        )
-        engine.execute(
-            f"""
-            INSERT INTO {level.name_sql}
-            SELECT source.printer_id, buckets.bucket, {_duck_aggregates(engine)}
-            FROM printer_telemetry AS source
-            JOIN (VALUES {placeholders}) AS buckets(printer_id, bucket)
-              ON source.printer_id = buckets.printer_id
-             AND source.sampled_at >= buckets.bucket
-             AND source.sampled_at < buckets.bucket + INTERVAL {int(level)} SECOND
-            WHERE state != 'offline'
-            GROUP BY source.printer_id, buckets.bucket
-            """,
-            bindings,
-        )
+        for selected in rollup_batches(keys, retained_through=boundary):
+            bindings = [value for pair in selected for value in pair]
+            placeholders = ", ".join("(?, ?::TIMESTAMP)" for _ in selected)
+            engine.execute(
+                f"DELETE FROM {level.name_sql} WHERE (printer_id, bucket) IN "
+                f"(SELECT * FROM (VALUES {placeholders}))",
+                bindings,
+            )
+            engine.execute(
+                f"""
+                INSERT INTO {level.name_sql}
+                SELECT source.printer_id, buckets.bucket, {aggregates}
+                FROM printer_telemetry AS source
+                JOIN (VALUES {placeholders}) AS buckets(printer_id, bucket)
+                  ON source.printer_id = buckets.printer_id
+                 AND source.sampled_at >= buckets.bucket
+                 AND source.sampled_at < buckets.bucket + INTERVAL {int(level)} SECOND
+                WHERE state != 'offline'
+                GROUP BY source.printer_id, buckets.bucket
+                """,
+                bindings,
+            )
     refresh_state_rollups(engine, sampled, cutoff)
