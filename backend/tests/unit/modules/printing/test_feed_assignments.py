@@ -20,7 +20,7 @@ SELECTION = FeedSelection(
 )
 
 
-def _slot(**fields: object) -> SimpleNamespace:
+def _observed_slot(**fields: object) -> SimpleNamespace:
     values = {
         "state": MaterialSlotState.LOADED,
         "material_type": "pla",
@@ -34,16 +34,25 @@ class TestSelectionReason:
         ("slots", "reason"),
         [
             ({}, FeedHoldReason.UNIT_MISSING),
-            ({"ams:0:2": _slot()}, FeedHoldReason.STATE_UNKNOWN),
+            ({"ams:0:2": _observed_slot()}, FeedHoldReason.STATE_UNKNOWN),
             (
-                {"ams:0:1": _slot(state=MaterialSlotState.EMPTY)},
+                {"ams:0:1": _observed_slot(state=MaterialSlotState.EMPTY)},
                 FeedHoldReason.SLOT_EMPTY,
             ),
-            ({"ams:0:1": _slot(material_type=None)}, FeedHoldReason.STATE_UNKNOWN),
-            ({"ams:0:1": _slot(material_type="PETG")}, FeedHoldReason.MATERIAL_CHANGED),
-            ({"ams:0:1": _slot(color_hex=None)}, FeedHoldReason.STATE_UNKNOWN),
-            ({"ams:0:1": _slot(color_hex="#00FF00")}, FeedHoldReason.COLOR_CHANGED),
-            ({"ams:0:1": _slot()}, None),
+            (
+                {"ams:0:1": _observed_slot(material_type=None)},
+                FeedHoldReason.STATE_UNKNOWN,
+            ),
+            (
+                {"ams:0:1": _observed_slot(material_type="PETG")},
+                FeedHoldReason.MATERIAL_CHANGED,
+            ),
+            ({"ams:0:1": _observed_slot(color_hex=None)}, FeedHoldReason.STATE_UNKNOWN),
+            (
+                {"ams:0:1": _observed_slot(color_hex="#00FF00")},
+                FeedHoldReason.COLOR_CHANGED,
+            ),
+            ({"ams:0:1": _observed_slot()}, None),
         ],
         ids=[
             "unit-missing",
