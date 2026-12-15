@@ -12,6 +12,7 @@ import type {
 } from "@/lib/api/shipments";
 import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
 import { ShipmentsPanel } from "..";
+import { shipmentText } from "../presentation";
 
 const base = "/api/v1/shipments";
 const detail = `${base}/1`;
@@ -523,5 +524,146 @@ describe("ShipmentsPanel", () => {
     const app = setup(issued, { auth: memberSession() });
     expect(screen.queryByRole("heading", { name: "Shipments" })).toBeNull();
     expect(app.requests()).toEqual([]);
+  });
+
+  describe("adjustments", () => {
+    function returned(version: number, ranges: (typeof a)[]): ShipmentRead {
+      return {
+        ...issued,
+        version,
+        change: {
+          ...issued.change,
+          operation: "return",
+          previous_version: version - 1,
+          adjustment: { kind: "return", returned: ranges, restocked: [] },
+        },
+      };
+    }
+
+    function withHistory(...revisions: ShipmentRead[]) {
+      const current = revisions.at(-1) ?? issued;
+      return setup(current, {
+        routes: {
+          [`GET ${detail}/history`]: () =>
+            json({ items: [initial, reserved, issued, ...revisions], next_cursor: null }),
+        },
+      });
+    }
+
+    it("offers only pieces that were not returned before", async () => {
+      const app = withHistory(returned(4, [{ lot_id: 11, start: 2, end: 3 }]));
+      await app.open();
+      const dialog = await app.action("Record return");
+      await app.user.click(await dialog.findByRole("button", { name: "Add pieces" }));
+      const range = dialog.getByRole("combobox", { name: "Choose issued pieces" });
+      expect(within(range).getAllByRole("option")).toHaveLength(3);
+      expect(dialog.getByRole("spinbutton", { name: "First piece" })).toHaveValue(1);
+      expect(dialog.getByRole("spinbutton", { name: "Last piece" })).toHaveValue(1);
+    });
+
+    it("says when every issued piece came back", async () => {
+      const app = withHistory(
+        returned(4, [
+          { lot_id: 11, start: 1, end: 2 },
+          { lot_id: 12, start: 1, end: 2 },
+        ]),
+        returned(5, [{ lot_id: 11, start: 2, end: 3 }]),
+      );
+      await app.open();
+      const dialog = await app.action("Record return");
+      expect(await dialog.findByText(shipmentText("noReturnable"))).toBeVisible();
+      expect(dialog.queryByRole("button", { name: "Review changes" })).toBeNull();
+    });
+
+    it("retries history that could not be read", async () => {
+      const app = setup(issued, {
+        routes: { [`GET ${detail}/history`]: () => json({}, 500) },
+      });
+      await app.open();
+      const dialog = await app.action("Record return");
+      const retry = await dialog.findByRole("button", { name: "Retry" });
+      app.route({
+        [`GET ${detail}/history`]: () =>
+          json({ items: [initial, reserved, issued], next_cursor: null }),
+      });
+      await app.user.click(retry);
+      expect(await dialog.findByRole("button", { name: "Add pieces" })).toBeVisible();
+    });
+
+    it("refuses a return whose last piece precedes its first", async () => {
+      const app = setup(issued);
+      await app.open();
+      const dialog = await app.action("Record return");
+      await app.user.type(dialog.getByRole("textbox", { name: "Reason" }), "Damaged");
+      await app.user.click(await dialog.findByRole("button", { name: "Add pieces" }));
+      const first = dialog.getByRole("spinbutton", { name: "First piece" });
+      await app.user.clear(first);
+      await app.user.type(first, "2");
+      const last = dialog.getByRole("spinbutton", { name: "Last piece" });
+      await app.user.clear(last);
+      await app.user.type(last, "1");
+      await app.user.click(dialog.getByRole("button", { name: "Review changes" }));
+      expect(dialog.getByRole("alert")).toHaveTextContent(shipmentText("invalid"));
+      expect(app.requestsWithMethod("POST")).toHaveLength(0);
+    });
+
+    it("refuses overlapping returned pieces", async () => {
+      const app = setup(issued);
+      await app.open();
+      const dialog = await app.action("Record return");
+      await app.user.type(dialog.getByRole("textbox", { name: "Reason" }), "Damaged");
+      await app.user.click(await dialog.findByRole("button", { name: "Add pieces" }));
+      await app.user.click(dialog.getByRole("button", { name: "Add pieces" }));
+      await app.user.click(dialog.getByRole("button", { name: "Review changes" }));
+      expect(dialog.getByRole("alert")).toHaveTextContent(shipmentText("invalid"));
+      expect(app.requestsWithMethod("POST")).toHaveLength(0);
+    });
+
+    it("withholds credit review until a line is added", async () => {
+      const app = setup(issued);
+      await app.open();
+      const dialog = await app.action("Issue credit");
+      expect(dialog.getByRole("button", { name: "Review changes" })).toBeDisabled();
+      await app.user.click(dialog.getByRole("button", { name: "Add credit line" }));
+      expect(dialog.getByRole("button", { name: "Review changes" })).toBeEnabled();
+      await app.user.click(dialog.getByRole("button", { name: /^Remove/ }));
+      expect(dialog.getByRole("button", { name: "Review changes" })).toBeDisabled();
+    });
+
+    it("refuses a credit line without pieces", async () => {
+      const app = setup(issued);
+      await app.open();
+      const dialog = await app.action("Issue credit");
+      await app.user.type(dialog.getByRole("textbox", { name: "Reason" }), "Refund");
+      await app.user.click(dialog.getByRole("button", { name: "Add credit line" }));
+      await app.user.click(dialog.getByRole("button", { name: "Review changes" }));
+      expect(dialog.getByRole("alert")).toHaveTextContent(shipmentText("invalid"));
+      expect(app.requestsWithMethod("POST")).toHaveLength(0);
+    });
+  });
+
+  describe("review failures", () => {
+    it("asks for a new review when the preview reports another version", async () => {
+      const app = setup(reserved);
+      app.route({ [`POST ${detail}/preview`]: () => json({ ...preview, version: 9 }) });
+      await app.open();
+      const dialog = await app.action("Dispatch shipment");
+      await app.user.click(dialog.getByRole("button", { name: shipmentText("review") }));
+      expect(await dialog.findByRole("alert")).toHaveTextContent(shipmentText("stale"));
+    });
+
+    it("rereads the shipment after a conflicting preview", async () => {
+      const app = setup(reserved);
+      app.route({
+        [`POST ${detail}/preview`]: () => json({ detail: "shipment_version_conflict" }, 409),
+      });
+      await app.open();
+      const reads = () => app.requests().filter(({ url }) => url === detail).length;
+      const before = reads();
+      const dialog = await app.action("Dispatch shipment");
+      await app.user.click(dialog.getByRole("button", { name: shipmentText("review") }));
+      expect(await dialog.findByRole("alert")).toBeVisible();
+      await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    });
   });
 });
