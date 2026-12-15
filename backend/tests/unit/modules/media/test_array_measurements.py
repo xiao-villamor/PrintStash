@@ -63,7 +63,7 @@ class TestGeometryFromArrays:
         def unexpected(*args):
             pytest.fail("an odd number of edges cannot form pairs")
 
-        monkeypatch.setattr(array_measurements, "facet_measurements", unexpected)
+        monkeypatch.setattr(array_measurements, "measure_arrays", unexpected)
         monkeypatch.setattr(array_measurements, "_edge_pairs", unexpected)
 
         result = geometry_from_arrays(source)

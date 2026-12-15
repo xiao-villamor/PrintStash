@@ -989,7 +989,7 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(matte::matte_depth, module)?)?;
     module.add_function(wrap_pyfunction!(face_frame, module)?)?;
     module.add_function(wrap_pyfunction!(weld_ids, module)?)?;
-    module.add_function(wrap_pyfunction!(volume::facet_measurements, module)?)?;
+    module.add_function(wrap_pyfunction!(volume::measure_arrays, module)?)?;
     module.add_function(wrap_pyfunction!(indexed_edges, module)?)?;
     module.add_function(wrap_pyfunction!(volume::indexed_volume, module)?)?;
     module.add_class::<cloud::CloudIndex>()?;

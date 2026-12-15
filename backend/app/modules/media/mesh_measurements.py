@@ -88,16 +88,16 @@ def _signed_result(raw: float | str) -> float | VolumeUnavailable:
     return _finite_integral(raw)
 
 
-def facet_measurements(
+def measure_arrays(
     vertices: NDArray[np.float64], faces: NDArray[np.int64]
 ) -> tuple[tuple[float, float, float], float | VolumeUnavailable] | None:
-    """Reduce admitted independent corners before building any Python index."""
-    kernel = getattr(native_render.kernels(), "facet_measurements", None)
+    """Resolve position-only source geometry before building any Python index."""
+    kernel = getattr(native_render.kernels(), "measure_arrays", None)
     if kernel is None or not _native_layout(vertices, faces):
         return None
     result = kernel(vertices, faces)
     if result is None:
-        # Indexed input with unused slots needs referenced bounds.
+        # The portable bounds owner classifies out-of-range extents.
         return None
     size, integral = result
     return (size[0], size[1], size[2]), _signed_result(integral)

@@ -14,7 +14,7 @@ prototypes separate from the application.
 | --- | --- |
 | `MeshWindows` | Keep a split 3MF tag across physical reads. Return a triangle count for mesh-only windows or the original bytes for structural parsing. |
 | `AsciiStlReader` | ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
-| `facet_measurements` | Check independent corners, measure source extents, weld positions and return a signed integral or a topology verdict |
+| `measure_arrays` | Measure referenced STL and OBJ positions, check original closure, weld only open seams and return extents with a signed integral or a topology verdict |
 | `indexed_volume` | Check the original indexed surface and integrate closed components without exporting edge or component arrays |
 | `canonical_geometry` | Physical and normalized geometry keys, the exact indexed sample and the D2 seed for a normalized fingerprint mesh |
 | `matte_depth` | Front-face count and nearest pixel fragments for the six orthographic fingerprint views |

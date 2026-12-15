@@ -5,13 +5,16 @@
 use super::{detached, indexed_faces};
 use crate::{
     MAX_ANALYSIS_FACES, MAX_ANALYSIS_VERTICES,
-    topology::{self, FacetVolume, Topology},
+    topology::{
+        self, Topology,
+        measurement::{FacetVolume, Source},
+    },
     volume,
 };
 use pyo3::{IntoPyObjectExt, buffer::PyBuffer, exceptions::PyValueError, prelude::*};
 
 #[pyfunction]
-pub(super) fn facet_measurements(
+pub(super) fn measure_arrays(
     py: Python<'_>,
     vertices: PyBuffer<f64>,
     faces: PyBuffer<i64>,
@@ -19,16 +22,14 @@ pub(super) fn facet_measurements(
     if !faces.is_c_contiguous() || !matches!(faces.shape(), [1..=MAX_ANALYSIS_FACES, 3]) {
         return Err(PyValueError::new_err("invalid_facet_faces"));
     }
-    let count = faces.shape()[0];
-    if !vertices.is_c_contiguous() || vertices.shape() != [count * 3, 3] {
-        return Err(PyValueError::new_err("invalid_facet_vertices"));
-    }
-    let mut points = vec![[0.0; 3]; count * 3];
-    let mut indices = vec![[0; 3]; count];
-    vertices.copy_to_slice(py, points.as_flattened_mut())?;
-    faces.copy_to_slice(py, indices.as_flattened_mut())?;
-    let result = detached(py, move || topology::facet_measurements(points, indices))?
-        .map_err(PyValueError::new_err)?;
+    let point =
+        positions(&vertices).map_err(|_| PyValueError::new_err("invalid_facet_vertices"))?;
+    let count = vertices.shape()[0];
+    let indices = indexed_faces(py, faces, count)?;
+    // The pinned source is read while attached. Once compacted, both
+    // topology passes and the reduction own their entire working set.
+    let source = Source::gather(count, indices, point).map_err(PyValueError::new_err)?;
+    let result = detached(py, move || source.measure())?.map_err(PyValueError::new_err)?;
     match result {
         None => Ok(py.None()),
         Some((size, FacetVolume::NotWatertight)) => (size, "not_watertight").into_py_any(py),

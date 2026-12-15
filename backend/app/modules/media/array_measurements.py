@@ -20,8 +20,7 @@ from printstash_core.mesh.measurements import (
 
 from app.modules.media.mesh_contracts import MeshMeasurements
 from app.modules.media.mesh_measurements import (
-    facet_measurements,
-    indexed_volume,
+    measure_arrays,
     positive_volume,
     signed_component_integral,
     triangle_count_permits_closure,
@@ -104,8 +103,8 @@ def geometry_from_arrays(source: VisualMesh) -> MeshMeasurements:
     import numpy as np
 
     vertices, faces = source.vertices, source.faces
-    if len(vertices) == faces.size and triangle_count_permits_closure(len(faces)):
-        result = facet_measurements(vertices, faces)
+    if triangle_count_permits_closure(len(faces)):
+        result = measure_arrays(vertices, faces)
         if result is not None:
             size, signed = result
             geometry = _geometry(size, len(faces))
@@ -175,27 +174,16 @@ def _volume(
     vertices, faces = source.vertices, source.faces
     if not triangle_count_permits_closure(len(faces)):
         return VolumeUnavailable(VolumeUnavailableCause.NOT_WATERTIGHT)
-    independent = len(points) == faces.size
-    # Indexed sources may close before the position-only weld. When the
-    # extension resolves a topology, never rebuild its edges in Python.
-    if not independent:
-        indexed = indexed_volume(vertices, faces)
-        if indexed is not None:
-            if (
-                not isinstance(indexed, VolumeUnavailable)
-                or indexed.cause is not VolumeUnavailableCause.NOT_WATERTIGHT
-            ):
-                return positive_volume(indexed)
-        else:
-            pairs, winding = _edge_pairs(faces)
-            if pairs is not None:
-                return _paired_volume(vertices, faces, pairs, winding)
+    # This entire path is portable. A compatible native reader has already
+    # completed either raw topology or a position-only weld and reduction.
+    if len(points) != faces.size:
+        pairs, winding = _edge_pairs(faces)
+        if pairs is not None:
+            return _paired_volume(vertices, faces, pairs, winding)
 
     vertices, faces = _weld(source, points, used)
-    merged = indexed_volume(vertices, faces)
-    if merged is not None:
-        return positive_volume(merged)
     pairs, winding = _edge_pairs(faces)
+
     if pairs is None:
         return VolumeUnavailable(VolumeUnavailableCause.NOT_WATERTIGHT)
     return _paired_volume(vertices, faces, pairs, winding)
