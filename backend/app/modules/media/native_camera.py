@@ -88,8 +88,44 @@ def _ordered_vertices(module: ModuleType) -> bool:
     return True
 
 
+@cache
+def _matches_pillow(module: ModuleType) -> bool:
+    """Check both clipped borders and straight-alpha rounding on this host."""
+    import numpy as np
+    from printstash_core.mesh.preview_profile import ThumbnailSupersample
+
+    if not hasattr(module, "finish_studio_2x"):
+        return False
+    rng = np.random.default_rng(20261215)
+    probe = rng.integers(0, 256, (26, 34, 4), dtype=np.uint8)
+    probe[:6, :, 3] = 0
+    probe[-6:, :, 3] = 255
+    expected = core.postprocess_rgba(probe, 17, 13, supersample=ThumbnailSupersample.X2)
+    return (
+        module.finish_studio_2x(probe, core.vignette_weights(17, 13)) == expected.rgba
+    )
+
+
+def _finish_2x(frame: Any, brightness: Any) -> bytes | None:
+    # Pillow can filter tall frames vertically first. Rounding between
+    # passes makes the two orders observably different at alpha edges.
+    height, width = brightness.shape
+    if (
+        height > 2 * width
+        or width * 2 > native_render.MAX_WIDTH
+        or height * 2 > native_render.MAX_HEIGHT
+    ):
+        return None
+    module = native_render.kernels()
+    if module is None or not _matches_pillow(module):
+        return None
+    return module.finish_studio_2x(frame, brightness)
+
+
 class StudioRasteriser:
     """A checked native frame for studio geometry, with the block fallback."""
+
+    finish_2x = staticmethod(_finish_2x)
 
     def __call__(
         self,

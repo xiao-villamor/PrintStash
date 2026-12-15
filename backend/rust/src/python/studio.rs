@@ -98,3 +98,33 @@ impl StudioView {
         Ok((buffer, painted))
     }
 }
+
+/// Snapshot the bounded frame after the optional grid. No pointer into
+/// mutable Python storage crosses the GIL release.
+#[pyfunction]
+pub(super) fn finish_studio_2x<'py>(
+    py: Python<'py>,
+    frame: PyBuffer<u8>,
+    brightness: PyBuffer<f32>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    use crate::cover_resize;
+    let [height, width] = *brightness.shape() else {
+        return Err(invalid());
+    };
+    if !cover_resize::supported(width, height)
+        || frame.shape() != [2 * height, 2 * width, 4]
+        || !frame.is_c_contiguous()
+        || !brightness.is_c_contiguous()
+    {
+        return Err(invalid());
+    }
+    let mut pixels = vec![[0; 4]; width * height * 4];
+    let mut weights = vec![0.0; width * height];
+    frame.copy_to_slice(py, pixels.as_flattened_mut())?;
+    brightness.copy_to_slice(py, &mut weights)?;
+    let result = detached(py, move || {
+        cover_resize::finish(&pixels, width, height, &weights)
+    })?
+    .ok_or_else(invalid)?;
+    Ok(PyBytes::new(py, bytemuck::cast_slice(&result)))
+}

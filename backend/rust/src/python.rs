@@ -1098,6 +1098,7 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<AsciiStlReader>()?;
     module.add_class::<streaming::StreamingDepth>()?;
     module.add_class::<studio::StudioView>()?;
+    module.add_function(wrap_pyfunction!(studio::finish_studio_2x, module)?)?;
     module.add_function(wrap_pyfunction!(studio::rotate_vertices, module)?)?;
     module.add_function(wrap_pyfunction!(streaming::rotate_points, module)?)?;
     module.add_function(wrap_pyfunction!(canonical::canonical_geometry, module)?)?;

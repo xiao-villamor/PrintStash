@@ -2006,6 +2006,24 @@ class TestSupersample:
         )
         assert any("render_thumbnail failed" in warning for warning in logger.warnings)
 
+    @pytest.mark.parametrize(
+        "factor", [ThumbnailSupersample.X1, ThumbnailSupersample.X1_5]
+    )
+    def test_keeps_other_factors_on_the_standard_filter(
+        self, factor: ThumbnailSupersample
+    ) -> None:
+        w, h = round(20 * factor.factor), round(16 * factor.factor)
+        rgba = np.full((h, w, 4), 193, np.uint8)
+
+        def unexpected(*_args: object) -> bytes:
+            pytest.fail("2x filter called for a different sampling factor")
+
+        result = rasterizer.postprocess_rgba(
+            rgba, 20, 16, supersample=factor, finish_2x=unexpected
+        )
+
+        assert result == rasterizer.postprocess_rgba(rgba, 20, 16, supersample=factor)
+
     def test_postprocess_downsamples_a_fractional_factor(self) -> None:
         from printstash_core.mesh.rasterizer import postprocess_rgba
 

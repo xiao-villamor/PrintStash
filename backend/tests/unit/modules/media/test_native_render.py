@@ -81,6 +81,33 @@ def _fake_extension(**attributes: object) -> ModuleType:
 
 
 class TestFallback:
+    def test_defers_a_tall_frame_to_the_host_filter_order(self, monkeypatch):
+        rgba = np.arange(10 * 4 * 4, dtype=np.uint8).reshape(10, 4, 4)
+
+        def unexpected():
+            pytest.fail("the fixed horizontal-first kernel cannot handle tall images")
+
+        monkeypatch.setattr(native_render, "kernels", unexpected)
+        result = core.postprocess_rgba(rgba, 2, 5, finish_2x=native_camera._finish_2x)
+
+        assert result == core.postprocess_rgba(rgba, 2, 5)
+
+    @pytest.mark.parametrize("reason", ["missing", "incompatible"])
+    def test_retains_pillow_without_matching_native_reduction(
+        self, reason, monkeypatch
+    ):
+        module = _fake_extension()
+        if reason == "incompatible":
+            module.finish_studio_2x = lambda *_: b"incorrect"
+        monkeypatch.setattr(native_render, "kernels", lambda: module)
+        pixels = np.full((24, 32, 4), [245, 100, 25, 144], np.uint8)
+
+        result = core.postprocess_rgba(
+            pixels, 16, 12, finish_2x=native_camera._finish_2x
+        )
+
+        assert result == core.postprocess_rgba(pixels, 16, 12)
+
     @pytest.mark.parametrize(
         "reason", ["missing", "strided", "unrepresentable", "infinite"]
     )
@@ -274,6 +301,45 @@ class TestShaderRecognition:
 
 @pytest.mark.usefixtures("with_native_extension")
 class TestNativeKernels:
+    @pytest.mark.parametrize("width,height", [(1, 1), (2, 4), (19, 11), (640, 480)])
+    def test_matches_pillow_at_partial_alpha_edges(self, width, height):
+        module = native_render.kernels()
+        assert module is not None
+        rng = np.random.default_rng(817)
+        rgba = rng.integers(0, 256, (2 * height, 2 * width, 4), dtype=np.uint8)
+        rgba[: height // 2, :, 3] = 0
+        rgba[height:, :width, 3] = 255
+        weights = core.vignette_weights(width, height)
+        rgba.flags.writeable = False
+        expected = core.postprocess_rgba(
+            rgba, width, height, supersample=ThumbnailSupersample.X2
+        )
+
+        assert native_camera._finish_2x(rgba, weights) == expected.rgba
+
+    @pytest.mark.parametrize(
+        "reason", ["size", "frame", "stride", "weight", "dimension", "nan"]
+    )
+    def test_rejects_bad_studio_reduction_buffers(self, reason):
+        module = native_render.kernels()
+        assert module is not None
+        width = 641 if reason == "size" else 10
+        rgba = np.zeros((12, 2 * width, 4), np.uint8)
+        weights = np.ones((6, width), np.float32)
+        if reason == "frame":
+            rgba = rgba[:-1]
+        if reason == "stride":
+            rgba = rgba[:, ::-1]
+        if reason == "weight":
+            weights = weights[::-1]
+        if reason == "dimension":
+            weights = weights.reshape(-1)
+        if reason == "nan":
+            weights[0, 0] = np.nan
+
+        with pytest.raises(ValueError, match="invalid_studio_view"):
+            module.finish_studio_2x(rgba, weights)
+
     def test_welds_unaligned_packet_vertices(self) -> None:
         vertices = np.array([[2, 0, 0], [1, 0, 0], [2, 0, 0]], dtype=np.float32)
         packet = b"\0" + vertices.tobytes()
@@ -456,10 +522,43 @@ class TestNativeKernels:
         assert _cover(mesh) == _reference_cover(mesh)
         assert native_render.stats()["raster_native"] > 0
 
+    def test_keeps_the_native_filter_when_the_host_declines_camera_math(
+        self, monkeypatch
+    ):
+        module = native_render.kernels()
+        assert module is not None
+        assert native_camera._matches_pillow(module)
+        original = module.finish_studio_2x
+        sizes = []
+
+        def observe(frame, brightness):
+            sizes.append(frame.shape)
+            return original(frame, brightness)
+
+        monkeypatch.setattr(native_camera, "_ordered_vertices", lambda _: False)
+        monkeypatch.setattr(module, "finish_studio_2x", observe)
+        mesh = prepare_mesh_render(_torus())
+        assert mesh is not None
+        expected = core.render_prepared_pixels(
+            mesh, "reference", 80, 60, supersample=ThumbnailSupersample.X2
+        )
+        with mesh_render._cpu_kernels(studio=True) as renderer:
+            actual = core.render_prepared_pixels(
+                mesh,
+                "fallback",
+                80,
+                60,
+                rasterise_triangles=renderer,
+                supersample=ThumbnailSupersample.X2,
+            )
+
+        assert actual is not None and actual == expected
+        assert sizes == [(120, 160, 4)]
+
     def test_studio_camera_keeps_first_winners_at_equal_depth(self):
         module = native_render.kernels()
         assert module is not None
-        points = np.array([[-2, 2, 1], [2, 2, 1], [-2, -2, 1], [3, 2, 1]], np.float32)
+        points = np.array([[-2, 2, 0], [2, 2, 0], [-2, -2, 0], [3, 2, 0]], np.float32)
         params = native_render._shader_key(*native_render._default_shader())
         camera = module.StudioView(points, np.eye(3).tolist(), 1, 8, 8, params)
         assert tuple(camera.bounds()) == (-2.0, 3.0, -2.0, 2.0)

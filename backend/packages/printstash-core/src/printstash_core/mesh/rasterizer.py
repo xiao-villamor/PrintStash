@@ -15,8 +15,8 @@ Lighting model (view-space, camera at -Z looking toward +Z):
   - Rim light:  grazing angle (edge on)        → silhouette separation
   - Ambient:    constant floor                 → no pure-black faces
 
-This is intentionally Python-only so source installs and Docker builds do not
-need a Rust toolchain. Rasterisation is fully vectorised: candidate
+The portable renderer has no native extension dependency. The backend can
+supply an accelerated camera. In the portable rasterizer, candidate
 pixels for all triangles are expanded into flat arrays and resolved against
 the z-buffer with a single lexsort per chunk, so cost scales with covered
 pixel area rather than with Python-level triangle count.
@@ -27,7 +27,7 @@ Memory shape: per-face projection and shading temporaries are built and freed on
 
 The backend invokes ``render_mesh_thumbnail`` in a disposable mesh worker through
 its bounded isolation seam. This function takes an already-loaded mesh and
-returns PNG bytes; process admission, deadlines, memory limits and embedded
+returns PNG or WebP bytes. Process admission, deadlines, memory limits and embedded
 preview selection belong to backend owners. An OOM therefore terminates the
 worker rather than the API process.
 """
@@ -74,6 +74,7 @@ if TYPE_CHECKING:
     FloatArray: TypeAlias = NDArray[np.floating[Any]]
     UInt8Array: TypeAlias = NDArray[np.uint8]
     IntArray: TypeAlias = NDArray[np.int64]
+    Finish2x: TypeAlias = Callable[[UInt8Array, NDArray[np.float32]], bytes | None]
     Shade: TypeAlias = Callable[[FloatArray], FloatArray]
     MatteDepth: TypeAlias = Callable[
         [NDArray[np.float32], NDArray[np.float32], float, int, int], "MatteHits"
@@ -149,6 +150,15 @@ class CameraFrame:
     painted: bool
     middle: tuple[float, float]
     scale: float
+
+
+@runtime_checkable
+class StudioFinisher(Protocol):
+    """The image filter can be available even when camera math differs."""
+
+    def finish_2x(
+        self, frame: UInt8Array, brightness: NDArray[np.float32]
+    ) -> bytes | None: ...
 
 
 @runtime_checkable
@@ -618,6 +628,11 @@ def render_prepared_pixels(
                 height,
                 profile=profile,
                 supersample=supersample,
+                finish_2x=(
+                    rasterise.finish_2x
+                    if studio and isinstance(rasterise, StudioFinisher)
+                    else None
+                ),
             )
 
         if isinstance(geometry, PreparedRender) and isinstance(
@@ -822,12 +837,26 @@ def postprocess_rgba(
     *,
     profile: PreviewProfile = PREVIEW_PROFILE,
     supersample: ThumbnailSupersample | None = None,
+    finish_2x: Finish2x | None = None,
 ) -> RenderedPixels:
     """Apply the same canonical downsample/vignette to CPU or GPU raster pixels."""
     import numpy as np
     from PIL import Image  # pyright: ignore[reportMissingTypeStubs]
 
     ss_width, ss_height, factor = profile.supersampled_size(width, height, supersample)
+    weights = None
+    if (
+        factor == 2
+        and finish_2x is not None
+        and isinstance(rgba, np.ndarray)
+        and rgba.shape == (ss_height, ss_width, 4)
+        and rgba.flags.c_contiguous
+    ):
+        weights = vignette_weights(width, height)
+        result = finish_2x(rgba, weights)
+        if result is not None:
+            return RenderedPixels(width, height, result)
+
     # The CPU renderer owns the contiguous array through this call. GPU
     # readback supplies immutable bytes. Neither needs a second input copy.
     pil = Image.frombuffer("RGBA", (ss_width, ss_height), rgba, "raw", "RGBA", 0, 1)
@@ -836,7 +865,8 @@ def postprocess_rgba(
     if factor > 1:
         pil = pil.resize((width, height), Image.Resampling.LANCZOS)
 
-    weights = vignette_weights(width, height)
+    if weights is None:
+        weights = vignette_weights(width, height)
     pixels = np.array(pil)
     # Weights are positive and at most one. Truncating the float32 product
     # into the byte channel cannot overflow. Alpha stays as Pillow produced it.

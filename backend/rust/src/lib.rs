@@ -15,6 +15,7 @@ pub mod ascii;
 pub mod canonical;
 pub mod cover;
 pub mod cover_normals;
+pub mod cover_resize;
 pub mod cover_spans;
 pub mod creases;
 pub mod faces;
