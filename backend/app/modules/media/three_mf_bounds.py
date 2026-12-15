@@ -144,10 +144,10 @@ def _scan_part(
                 raise _Unresolvable("triangles outside an object")
             current.faces += stray
 
-    def scan(window: bytes) -> None:
+    def scan(window: bytes | int) -> None:
         nonlocal current, model, dtd, has_build
-        if (faces := package.mesh_triangles(window)) is not None:
-            add_faces(faces)
+        if isinstance(window, int):
+            add_faces(window)
             return
         dtd = dtd or package.declares_dtd(window)
         # Mesh windows hold only vertex and triangle tags. A window without any

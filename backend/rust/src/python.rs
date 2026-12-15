@@ -441,12 +441,7 @@ fn cover_depth_shade(
     hits.map_err(invalid)
 }
 
-/// Borrow one immutable Python bytes object for the entire scan.
-#[pyfunction]
-fn mesh_window(py: Python<'_>, window: &Bound<'_, PyBytes>) -> PyResult<Option<usize>> {
-    let bytes = window.as_bytes();
-    detached(py, || crate::mesh_window::triangle_count(bytes))
-}
+mod mesh_windows;
 
 /// Python adapters refuse a module whose canonical 3MF contract differs.
 const CANONICAL_3MF_ABI: u32 = 1;
@@ -966,8 +961,8 @@ impl AsciiStlReader {
 fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(floor_grid_candidates, module)?)?;
     module.add("ABI", ABI)?;
-    module.add("MESH_WINDOW_ABI", 1)?;
-    module.add_function(wrap_pyfunction!(mesh_window, module)?)?;
+    module.add("MESH_WINDOW_ABI", 2)?;
+    module.add_class::<mesh_windows::MeshWindows>()?;
     module.add("CANONICAL_3MF_ABI", CANONICAL_3MF_ABI)?;
     module.add_function(wrap_pyfunction!(canonical_3mf, module)?)?;
     module.add(

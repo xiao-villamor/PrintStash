@@ -20,7 +20,7 @@ from pathlib import PurePosixPath
 
 from app.modules.media.native_entry import NativeEntry
 
-_MESH_WINDOW = NativeEntry("mesh_window", "MESH_WINDOW_ABI", 1)
+_MESH_WINDOW = NativeEntry("MeshWindows", "MESH_WINDOW_ABI", 2)
 
 CORE_NS = b"http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 PRODUCTION_NS = b"http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
@@ -218,20 +218,12 @@ def linked_parts(
     return frozenset(targets)
 
 
-def mesh_triangles(window: bytes) -> int | None:
-    """Conservative count, or None when the full markup must be inspected."""
-    module = _MESH_WINDOW.module()
-    if module is None:
-        return None
-    return module.mesh_window(window)
-
-
 def markup_windows(
     archive: zipfile.ZipFile, info: zipfile.ZipInfo, *, whole: bool = True
 ) -> Iterator[bytes]:
     """Windows that might contain structural tags or declarations."""
     for window in windows(archive, info):
-        if mesh_triangles(window) is None:
+        if isinstance(window, bytes):
             yield window
         # A partial probe stops at the first *physical* window even when
         # it was all mesh. A later model must not become the opening model.
@@ -245,12 +237,14 @@ def windows(
     *,
     checkpoint: Callable[[], None] | None = None,
     chunk_bytes: int | None = None,
-) -> Iterator[bytes]:
-    """One part's bytes in windows that each end before an unfinished tag.
+) -> Iterator[bytes | int]:
+    """Return markup bytes or the exact triangle count of a mesh-only window.
 
     ``checkpoint`` runs before each window. A caller may stop early; one that
     reads to the end has had the whole part, or :class:`Ambiguous` is raised.
     """
+    create = getattr(_MESH_WINDOW.module(), "MeshWindows", None)
+    native = create() if create is not None else None
     carry = b""
     total = 0
     with archive.open(info) as stream:
@@ -268,17 +262,23 @@ def windows(
             total += len(chunk)
             if checkpoint is not None:
                 checkpoint()
-            window = carry + chunk
-            cut = window.rfind(b"<")
-            if cut == -1:
-                cut = len(window)
-            # A window that is one unfinished tag stays whole in the carry.
-            yield window[:cut]
-            carry = window[cut:]
-            if len(carry) > _MAX_CARRY_BYTES:
+            if native is not None:
+                # One physical read enters the kernel. A complete run of mesh
+                # tags only returns an integer, even when a tag was split.
+                item, pending = native.push(chunk)
+                yield item
+            else:
+                window = carry + chunk
+                cut = window.rfind(b"<")
+                if cut == -1:
+                    cut = len(window)
+                yield window[:cut]
+                carry = window[cut:]
+                pending = len(carry)
+            if pending > _MAX_CARRY_BYTES:
                 raise Ambiguous("unterminated tag")
     if checkpoint is not None:
         checkpoint()
-    yield carry
+    yield native.finish() if native is not None else carry
     if total != info.file_size:
         raise Ambiguous("incomplete part")

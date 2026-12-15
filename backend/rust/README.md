@@ -12,7 +12,7 @@ prototypes separate from the application.
 
 | Python entry point | Operation |
 | --- | --- |
-| `mesh_window` | Count triangle words in bounded 3MF windows with only literal vertex and triangle starts. Defer ambiguous windows to the structural reader. |
+| `MeshWindows` | Keep a split 3MF tag across physical reads. Return a triangle count for mesh-only windows or the original bytes for structural parsing. |
 | `AsciiStlReader` | ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
 | `facet_measurements` | Check independent corners, measure source extents, weld positions and return a signed integral or a topology verdict |
 | `indexed_volume` | Check the original indexed surface and integrate closed components without exporting edge or component arrays |
@@ -55,7 +55,7 @@ encoding. Explicit PNG requests keep their original raster.
 
 The 3MF window check has its own ABI. The package reader still owns ZIP
 limits, CRC checks, chunk boundaries, cancellation and XML interpretation.
-The native scan inspects every opening delimiter and counts every occurrence
+The native scan joins a split tag, inspects every opening delimiter and counts every occurrence
 of `triangle`, including those in text, for the existing admission limit.
 
 Independent STL corners keep the first source coordinate in each weld.
