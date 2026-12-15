@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
+import { RangeSegments } from "@/components/ui/range-segments";
 import {
   readCostReport,
   readCostReportExport,
@@ -25,15 +26,17 @@ import { getUser } from "@/lib/auth-store";
 import { useAuth } from "@/lib/auth-context";
 import { ApiError, parseApiError } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { authorized, ReportAccessContext, useReportAccess, useReportRead } from "./access";
-import { defaultDraft, resolveFilters } from "./filters";
+import { defaultDraft, resolveFilters, type ReportDraft } from "./filters";
 import { timestamp } from "./presentation";
 import { References } from "./references";
 import { Series } from "./series";
 import { Loading, ReportError } from "./status";
 import { SetupChecklist } from "./setup";
-import { ReportSummary } from "./summary";
+import { PrintSummary, Reconcile } from "./summary";
+import { ReportOverview } from "./overview";
 import { reportText as t, type ReportMessage } from "./text";
 
 function Export({ cut }: { cut: ReportCut }) {
@@ -89,7 +92,32 @@ function Export({ cut }: { cut: ReportCut }) {
   );
 }
 
-function Results({ filters }: { filters: ReportFilters }) {
+const views = ["summary", "prints", "trends", "records"] as const;
+type ReportView = (typeof views)[number];
+
+const viewLabel = {
+  summary: "viewSummary",
+  prints: "viewPrints",
+  trends: "viewTrends",
+  records: "viewRecords",
+} as const satisfies Record<ReportView, ReportMessage>;
+
+/**
+ * The applied report: one bar with the period, the view and the report's
+ * actions, then the view itself. The summary answers what the period cost;
+ * prints, trends and records hold the detail behind it.
+ */
+function Results({
+  filters,
+  view,
+  onView,
+  onChangeDates,
+}: {
+  filters: ReportFilters;
+  view: ReportView;
+  onView: (view: ReportView) => void;
+  onChangeDates: () => void;
+}) {
   const locale = useUiLocale();
   const query = useReportRead(["summary", filters], (signal) => readCostReport(filters, signal));
   const refresh = () => void query.refetch();
@@ -101,31 +129,46 @@ function Results({ filters }: { filters: ReportFilters }) {
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-x-4 text-sm text-muted-foreground">
-          <p>
-            {cut.currency} · {t("asOf")}{" "}
-            <time dateTime={cut.as_of} title={cut.as_of}>
-              {timestamp(cut.as_of, cut.timezone)}
-            </time>
-          </p>
-          <p>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+          <p className="text-base font-semibold">
             {t("appliedRange", {
               start: dates.format(new Date(cut.start)),
               // The API ends at the following midnight. Show the inclusive day from the form.
               end: dates.format(Date.parse(cut.end) - 1),
-            })}
+            })}{" "}
+            · {cut.currency}
+          </p>
+          <button
+            type="button"
+            className="text-sm font-medium text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground focus-visible:outline-ring"
+            onClick={onChangeDates}
+          >
+            {t("changePeriod")}
+          </button>
+          <p className="text-xs text-muted-foreground">
+            {t("asOf")}{" "}
+            <time dateTime={cut.as_of} title={cut.as_of}>
+              {timestamp(cut.as_of, cut.timezone)}
+            </time>
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <RangeSegments
+            label={t("viewLabel")}
+            value={view}
+            options={views.map((key) => ({ value: key, label: t(viewLabel[key]) }))}
+            onChange={onView}
+          />
           <Button
             size="sm"
-            variant="outline"
+            variant="ghost"
             type="button"
+            aria-label={t("refresh")}
+            title={t("refresh")}
             loading={query.isFetching}
             onClick={refresh}
           >
             <RefreshCw size={16} aria-hidden="true" />
-            {t("refresh")}
           </Button>
           <Export key={JSON.stringify(cut)} cut={cut} />
         </div>
@@ -136,108 +179,173 @@ function Results({ filters }: { filters: ReportFilters }) {
         </p>
       ) : (
         <>
-          <SetupChecklist
-            priced={totals.attempts.cost_coverage}
-            measured={totals.attempts.energy.coverage}
-            missing={query.data.attempts.map((attempt) => attempt.missing)}
-          />
-          <ReportSummary totals={totals} currency={cut.currency} />
-          <Series days={days} currency={cut.currency} />
-          <References report={query.data} />
+          {view === "summary" && (
+            <ReportOverview report={query.data} onView={onView} onChangeDates={onChangeDates} />
+          )}
+          {view === "prints" && (
+            <>
+              <SetupChecklist
+                priced={totals.attempts.cost_coverage}
+                measured={totals.attempts.energy.coverage}
+                missing={query.data.attempts.map((attempt) => attempt.missing)}
+              />
+              <PrintSummary totals={totals} currency={cut.currency} />
+            </>
+          )}
+          {view === "trends" && <Series days={days} currency={cut.currency} />}
+          {view === "records" && (
+            <>
+              <References report={query.data} />
+              <Reconcile ledger={totals.ledger} currency={cut.currency} />
+            </>
+          )}
         </>
       )}
     </>
   );
 }
 
+/** The report's period and view live in the URL, so leaving for a lot and coming back keeps them. */
+function draftFrom(params: URLSearchParams, currency: string | null): ReportDraft {
+  const fallback = defaultDraft(currency);
+  return {
+    start: params.get("from") ?? fallback.start,
+    through: params.get("through") ?? fallback.through,
+    currency: params.get("currency") ?? fallback.currency,
+  };
+}
+
 function Workspace({ currency }: { currency: string | null }) {
-  const [draft, setDraft] = useState(() => defaultDraft(currency));
+  const params = useSearchParams();
+  const router = useRouter();
+  const path = usePathname();
+  const applied = draftFrom(params, currency);
+  const view = views.find((key) => key === params.get("report")) ?? "summary";
+  const [draft, setDraft] = useState(applied);
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState<ReportMessage | null>(null);
   const [timezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
-  const [selection, setSelection] = useState<{ filters?: ReportFilters; error?: ReportMessage }>(
-    () => ({
-      filters: resolveFilters(draft, timezone).filters,
-    }),
-  );
+  const resolved = resolveFilters(applied, timezone);
   const title = useId();
   const errorId = useId();
   const fields = useId();
-  const invalidDates = selection.error === "invalidDates" || selection.error === "rangeLimit";
-  const invalidCurrency = selection.error === "invalidCurrency";
+  const shownError = error ?? resolved.error ?? null;
+  const invalidDates = shownError === "invalidDates" || shownError === "rangeLimit";
+  const invalidCurrency = shownError === "invalidCurrency";
+
+  function navigate(change: (next: URLSearchParams) => void) {
+    const next = new URLSearchParams(params);
+    change(next);
+    router.replace(`${path}?${next}`, { resetScroll: false });
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSelection(resolveFilters(draft, timezone));
+    const result = resolveFilters(draft, timezone);
+    if (result.error) {
+      setError(result.error);
+      return;
+    }
+    setError(null);
+    setEditing(false);
+    navigate((next) => {
+      next.set("from", draft.start);
+      next.set("through", draft.through);
+      next.set("currency", draft.currency.trim().toUpperCase());
+    });
   }
 
   return (
-    <section aria-labelledby={title} className="grid min-w-0 gap-3">
-      <header className="flex flex-wrap items-baseline gap-3">
-        <h2 className="text-lg font-semibold" id={title}>
-          {t("title")}
-        </h2>
-        <p className="text-sm text-muted-foreground">{t("zone", { timezone })}</p>
-      </header>
-      <form
-        className="flex flex-wrap items-end gap-3"
-        onSubmit={submit}
-        noValidate
-        aria-describedby={selection.error ? errorId : undefined}
-      >
-        <div className="grid gap-1">
-          <label className="text-sm font-medium" htmlFor={`${fields}-start`}>
-            {t("start")}
-          </label>
-          <Input
-            id={`${fields}-start`}
-            type="date"
-            aria-invalid={invalidDates}
-            aria-describedby={invalidDates ? errorId : undefined}
-            value={draft.start}
-            required
-            onChange={(e) => setDraft({ ...draft, start: e.target.value })}
-          />
-        </div>
-        <div className="grid gap-1">
-          <label className="text-sm font-medium" htmlFor={`${fields}-end`}>
-            {t("through")}
-          </label>
-          <Input
-            id={`${fields}-end`}
-            type="date"
-            aria-invalid={invalidDates}
-            aria-describedby={invalidDates ? errorId : undefined}
-            value={draft.through}
-            required
-            onChange={(e) => setDraft({ ...draft, through: e.target.value })}
-          />
-        </div>
-        <div className="grid gap-1">
-          <label className="text-sm font-medium" htmlFor={`${fields}-currency`}>
-            {t("currency")}
-          </label>
-          <Input
-            id={`${fields}-currency`}
-            className="w-24 uppercase"
-            aria-invalid={invalidCurrency}
-            aria-describedby={invalidCurrency ? errorId : undefined}
-            maxLength={3}
-            placeholder={uiText("costs.currencyExample")}
-            autoComplete="off"
-            required
-            spellCheck={false}
-            value={draft.currency}
-            onChange={(e) => setDraft({ ...draft, currency: e.target.value })}
-          />
-        </div>
-        <Button type="submit">{t("apply")}</Button>
-      </form>
-      {selection.error && (
-        <p id={errorId} role="alert" className="text-sm text-destructive">
-          {t(selection.error)}
-        </p>
+    <section aria-labelledby={title} className="grid min-w-0 gap-4">
+      <h2 className="sr-only" id={title}>
+        {t("title")}
+      </h2>
+      {(editing || resolved.error) && (
+        <form
+          className="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4"
+          onSubmit={submit}
+          noValidate
+          aria-describedby={shownError ? errorId : undefined}
+        >
+          <div className="grid gap-1">
+            <label className="text-sm font-medium" htmlFor={`${fields}-start`}>
+              {t("start")}
+            </label>
+            <Input
+              id={`${fields}-start`}
+              type="date"
+              aria-invalid={invalidDates}
+              aria-describedby={invalidDates ? errorId : undefined}
+              value={draft.start}
+              required
+              onChange={(e) => setDraft({ ...draft, start: e.target.value })}
+            />
+          </div>
+          <div className="grid gap-1">
+            <label className="text-sm font-medium" htmlFor={`${fields}-end`}>
+              {t("through")}
+            </label>
+            <Input
+              id={`${fields}-end`}
+              type="date"
+              aria-invalid={invalidDates}
+              aria-describedby={invalidDates ? errorId : undefined}
+              value={draft.through}
+              required
+              onChange={(e) => setDraft({ ...draft, through: e.target.value })}
+            />
+          </div>
+          <div className="grid gap-1">
+            <label className="text-sm font-medium" htmlFor={`${fields}-currency`}>
+              {t("currency")}
+            </label>
+            <Input
+              id={`${fields}-currency`}
+              className="w-24 uppercase"
+              aria-invalid={invalidCurrency}
+              aria-describedby={invalidCurrency ? errorId : undefined}
+              maxLength={3}
+              placeholder={uiText("costs.currencyExample")}
+              autoComplete="off"
+              required
+              spellCheck={false}
+              value={draft.currency}
+              onChange={(e) => setDraft({ ...draft, currency: e.target.value })}
+            />
+          </div>
+          <Button type="submit">{t("apply")}</Button>
+          {!resolved.error && (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setDraft(applied);
+                setError(null);
+                setEditing(false);
+              }}
+            >
+              {t("cancel")}
+            </Button>
+          )}
+          <p className="basis-full text-xs text-muted-foreground">{t("zone", { timezone })}</p>
+          {shownError && (
+            <p id={errorId} role="alert" className="basis-full text-sm text-destructive">
+              {t(shownError)}
+            </p>
+          )}
+        </form>
       )}
-      {selection.filters && (
-        <Results key={JSON.stringify(selection.filters)} filters={selection.filters} />
+      {resolved.filters && (
+        <Results
+          key={JSON.stringify(resolved.filters)}
+          filters={resolved.filters}
+          view={view}
+          onView={(next) => navigate((search) => search.set("report", next))}
+          onChangeDates={() => {
+            setDraft(applied);
+            setEditing(true);
+          }}
+        />
       )}
     </section>
   );

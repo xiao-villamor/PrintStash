@@ -36,6 +36,8 @@ export function CostWorkspace({ currency }: { currency: string | null }) {
         onChange={(view) => {
           const next = new URLSearchParams(params);
           next.set("view", view);
+          // A tab opens its list; an open lot belongs to the link that opened it.
+          next.delete("lot");
           router.replace(`${path}?${next}`, { resetScroll: false });
         }}
       />

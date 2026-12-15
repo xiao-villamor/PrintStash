@@ -8,6 +8,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { onAuthChange } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
 import { useUiLocale } from "@/lib/i18n";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { getSessionVersion } from "@/lib/session-transport";
 import type { CostLotSummary } from "@/lib/api/cost-lots";
 import { cn } from "@/lib/utils";
@@ -178,7 +179,20 @@ function LotsList({
 
 function AdminCostLots({ scope, session }: { scope: string; session: number }) {
   const client = useQueryClient();
-  const [selected, setSelected] = useState<number | "new" | null>(null);
+  const params = useSearchParams();
+  const router = useRouter();
+  const path = usePathname();
+  // The open lot lives in the URL, so a report row or a shared link can open it
+  // and Back returns to the list.
+  const raw = params.get("lot");
+  const selected: number | "new" | null =
+    raw === "new" ? "new" : raw !== null && /^\d+$/.test(raw) ? Number(raw) : null;
+  const setSelected = (next: number | "new" | null) => {
+    const search = new URLSearchParams(params);
+    if (next === null) search.delete("lot");
+    else search.set("lot", String(next));
+    router.replace(`${path}?${search}`, { resetScroll: false });
+  };
   const [denied, setDenied] = useState(false);
   const revoked = useRef(false);
 

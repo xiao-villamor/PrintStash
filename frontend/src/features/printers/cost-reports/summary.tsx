@@ -8,7 +8,6 @@ import { inputClasses } from "@/components/ui/input";
 import type {
   DeliveredTotals,
   EnergyTotal,
-  LedgerTotal,
   ManufacturingTotals,
   ReportTotals,
   TimeCoverage,
@@ -125,7 +124,7 @@ function Headline({
   );
 }
 
-function PrintSummary({ totals, currency }: { totals: ReportTotals; currency: string }) {
+export function PrintSummary({ totals, currency }: { totals: ReportTotals; currency: string }) {
   const { attempts, by_outcome, manufacturing } = totals;
   const [selected, setSelected] = useState<"allPrints" | (typeof outcomes)[number]>("allPrints");
   const scope = selected === "allPrints" ? attempts : by_outcome[selected];
@@ -338,140 +337,68 @@ export function Delivered({ data, currency }: { data: DeliveredTotals; currency:
   );
 }
 
-function Ledger({ data, currency }: { data: LedgerTotal; currency: string }) {
-  return (
-    <Metrics
-      entries={[
-        [t("entries"), valueText(data.entry_count)],
-        [t("technicalCost"), formatMoney(data.technical_amount, currency)],
-        [t("postedCost"), formatMoney(data.posted_amount, currency)],
-        [t("unknownEntries"), valueText(data.unknown_entries)],
-      ]}
-    />
-  );
-}
-
-/** Whether the report holds any lot, shipment, expense, adjustment or return. */
-function sells(totals: ReportTotals) {
-  return (
-    totals.manufacturing.lot_count > 0 ||
-    totals.delivered.shipments > 0 ||
-    totals.period_expenses.entry_count > 0 ||
-    totals.adjustments.entry_count > 0 ||
-    Number(totals.returned_units) > 0 ||
-    Number(totals.restocked_units) > 0
-  );
-}
-
 /**
- * Lots, shipments and period expenses matter only to someone who sells prints:
- * while none exist they are one quiet row of optional next steps, not three
- * empty panels that read as missing setup.
+ * The original ledger, for reconciling against the CSV export: one row per
+ * source with how many entries it holds, what was calculated and what was
+ * recorded. Each source keeps its own effective date.
  */
-function SellerSetup() {
+export function Reconcile({
+  ledger,
+  currency,
+}: {
+  ledger: ReportTotals["ledger"];
+  currency: string;
+}) {
+  const rows = Object.entries(ledger);
+  if (rows.length === 0) return null;
+  const missing = rows.some(([, data]) => data.unknown_entries > 0);
+  const head = "w-0 whitespace-nowrap px-3 pt-3 pb-1.5 text-right font-medium";
+  const cell = "w-0 whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums";
   return (
-    <section
-      aria-label={t("sellers.title")}
-      className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-dashed px-4 py-3"
-    >
-      <div className="min-w-0 flex-1">
-        <h2 className="text-sm font-semibold">{t("sellers.title")}</h2>
-        <p className="text-sm text-muted-foreground">{t("sellers.note")}</p>
-      </div>
-      <div className="flex flex-wrap gap-x-4 gap-y-1">
-        <Link className={linkClass} href="/statistics?tab=costs&view=lots">
-          {t("noLots")}
-        </Link>
-        <Link className={linkClass} href="/statistics?tab=costs&view=shipments">
-          {t("noDelivery")}
-        </Link>
-        <Link className={linkClass} href="/statistics?tab=costs&view=expenses">
-          {t("noExpenses")}
-        </Link>
-      </div>
-    </section>
-  );
-}
-
-export function ReportSummary({ totals, currency }: { totals: ReportTotals; currency: string }) {
-  const { manufacturing, delivered, adjustments, period_expenses: expenses } = totals;
-  return (
-    <>
-      <PrintSummary totals={totals} currency={currency} />
-      {!sells(totals) ? (
-        <SellerSetup />
-      ) : (
-        <div className="grid items-start gap-4 lg:grid-cols-3">
-          <StatsPanel title={t("manufacturing")} status={t("closedClock")}>
-            <div className="p-4">
-              {manufacturing.lot_count ? (
-                <Manufacturing data={manufacturing} currency={currency} />
-              ) : (
-                <Link className={linkClass} href="/statistics?tab=costs&view=lots">
-                  {t("noLots")}
-                </Link>
+    <StatsPanel title={t("reconcile")}>
+      <p className="px-4 pt-3 text-sm text-muted-foreground">{t("ledgerNote")}</p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-xs text-muted-foreground">
+              <th scope="col" className={`${head} w-auto pl-4 text-left`}>
+                {t("ledgerSource")}
+              </th>
+              <th scope="col" className={head}>
+                {t("entries")}
+              </th>
+              <th scope="col" className={head}>
+                {t("technicalCost")}
+              </th>
+              <th scope="col" className={`${head} ${missing ? "" : "pr-4"}`}>
+                {t("postedCost")}
+              </th>
+              {missing && (
+                <th scope="col" className={`${head} pr-4`}>
+                  {t("missingAmounts")}
+                </th>
               )}
-            </div>
-          </StatsPanel>
-          <div className="grid gap-4">
-            <StatsPanel title={t("deliveries")} status={t("dispatchClock")}>
-              <div className="p-4">
-                {delivered.shipments ? (
-                  <>
-                    <p className="text-sm text-muted-foreground">{t("grossNote")}</p>
-                    <Delivered data={delivered} currency={currency} />
-                  </>
-                ) : (
-                  <Link className={linkClass} href="/statistics?tab=costs&view=shipments">
-                    {t("noDelivery")}
-                  </Link>
-                )}
-              </div>
-            </StatsPanel>
-            {(adjustments.entry_count > 0 ||
-              Number(totals.returned_units) > 0 ||
-              Number(totals.restocked_units) > 0) && (
-              <StatsPanel title={t("adjustments")} status={t("effectiveClock")}>
-                <div className="p-4">
-                  <Ledger data={adjustments} currency={currency} />
-                  <Metrics
-                    entries={[
-                      [t("returnedUnits"), valueText(totals.returned_units)],
-                      [t("restockedUnits"), valueText(totals.restocked_units)],
-                    ]}
-                  />
-                </div>
-              </StatsPanel>
-            )}
-          </div>
-          <StatsPanel title={t("periodExpenses")} status={t("effectiveClock")}>
-            <div className="p-4">
-              {expenses.entry_count ? (
-                <Ledger data={expenses} currency={currency} />
-              ) : (
-                <Link className={linkClass} href="/statistics?tab=costs&view=expenses">
-                  {t("noExpenses")}
-                </Link>
-              )}
-            </div>
-          </StatsPanel>
-        </div>
-      )}
-      {Object.keys(totals.ledger).length > 0 && (
-        <StatsPanel title={t("ledger")}>
-          <div className="p-4">
-            <p className="mb-2 text-sm text-muted-foreground">{t("ledgerNote")}</p>
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {Object.entries(totals.ledger).map(([kind, data]) => (
-                <section key={kind} className="rounded-md border p-3">
-                  <h3 className="text-sm font-semibold">{label(kind)}</h3>
-                  <Ledger data={data} currency={currency} />
-                </section>
-              ))}
-            </div>
-          </div>
-        </StatsPanel>
-      )}
-    </>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([kind, data]) => (
+              <tr key={kind} className="border-t">
+                <th scope="row" className="py-2 pl-4 text-left font-medium">
+                  {label(kind)}
+                </th>
+                <td className={cell}>{valueText(data.entry_count)}</td>
+                <td className={cell}>{formatMoney(data.technical_amount, currency)}</td>
+                <td className={`${cell} ${missing ? "" : "pr-4"} text-muted-foreground`}>
+                  {data.posted_amount === null
+                    ? t("notRecorded")
+                    : formatMoney(data.posted_amount, currency)}
+                </td>
+                {missing && <td className={`${cell} pr-4`}>{valueText(data.unknown_entries)}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </StatsPanel>
   );
 }
