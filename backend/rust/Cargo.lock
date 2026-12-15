@@ -248,6 +248,7 @@ name = "printstash-native"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "flate2",
  "fsum",
  "memchr",
  "printstash-3mf",

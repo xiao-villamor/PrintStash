@@ -12,7 +12,8 @@ prototypes separate from the application.
 
 | Python entry point | Operation |
 | --- | --- |
-| `MeshWindows` | Keep a split 3MF tag across physical reads. Return a triangle count for mesh-only windows or the original bytes for structural parsing. |
+| `MeshWindows` | Keep a split 3MF tag across reads. Admission receives counts for mesh-only windows and original bytes otherwise. Scene and plate readers request only markup, including declarations and unknown tags. |
+| `DeflatedMeshWindows` | Inflate bounded blocks from a ZIP member opened by Python. Check size, CRC and end of stream before yielding the final window. |
 | `AsciiStlReader` | ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
 | `measure_arrays` | Measure referenced STL and OBJ positions, check original closure, weld only open seams and return extents with a signed integral or a topology verdict |
 | `translated_scene` | Measure an admitted translation-only build in one call using referenced source extrema and signed resource volumes |

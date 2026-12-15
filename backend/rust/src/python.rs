@@ -970,7 +970,8 @@ impl AsciiStlReader {
 fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(floor_grid_candidates, module)?)?;
     module.add("ABI", ABI)?;
-    module.add("MESH_WINDOW_ABI", 2)?;
+    module.add("MESH_WINDOW_ABI", 4)?;
+    module.add_class::<mesh_windows::DeflatedMeshWindows>()?;
     module.add_class::<mesh_windows::MeshWindows>()?;
     module.add("CANONICAL_3MF_ABI", CANONICAL_3MF_ABI)?;
     module.add_function(wrap_pyfunction!(canonical_3mf, module)?)?;

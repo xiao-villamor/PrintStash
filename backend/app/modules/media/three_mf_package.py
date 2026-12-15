@@ -12,15 +12,20 @@ each caller then takes its conservative path.
 
 from __future__ import annotations
 
+import io
+import os
 import re
+import stat
+import struct
 import zipfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import Any
 
 from app.modules.media.native_entry import NativeEntry
 
-_MESH_WINDOW = NativeEntry("MeshWindows", "MESH_WINDOW_ABI", 2)
+_MESH_WINDOW = NativeEntry("MeshWindows", "MESH_WINDOW_ABI", 4)
 
 CORE_NS = b"http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 PRODUCTION_NS = b"http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
@@ -218,12 +223,96 @@ def linked_parts(
     return frozenset(targets)
 
 
+# Fixed fields needed to locate the first compressed byte. ZIP64 sizes and
+# data descriptors belong to the directory already read by ZipFile.
+_LOCAL_HEADER = struct.Struct("<4s2xHH16xHH")
+_PACKED_BLOCK = 64 * 1024
+
+
+def _deflated_span(
+    archive: zipfile.ZipFile, info: zipfile.ZipInfo
+) -> tuple[int, int] | None:
+    """Locate a regular file member only after ZipFile.open has validated it."""
+    source = archive.fp
+    if (
+        info.compress_type != zipfile.ZIP_DEFLATED
+        or info.flag_bits & ~0x080E
+        or not 0 < info.file_size <= MAX_ARCHIVE_BYTES
+        or not 0 < info.compress_size <= MAX_ARCHIVE_BYTES
+        or type(archive) is not zipfile.ZipFile
+        or archive.mode != "r"
+        or not isinstance(source, io.BufferedReader)
+        or type(source.raw) is not io.FileIO
+        or not hasattr(os, "pread")
+    ):
+        return None
+    # Positional reads pin the same file and leave the ZIP cursor untouched.
+    # Require the local header and zipfile's cursor to agree on the start.
+    fd = source.raw.fileno()
+    file = os.fstat(fd)
+    if not stat.S_ISREG(file.st_mode):
+        return None
+    header = os.pread(fd, _LOCAL_HEADER.size, info.header_offset)
+    if len(header) != _LOCAL_HEADER.size:
+        raise Ambiguous("incomplete part header")
+    magic, flags, method, name, extra = _LOCAL_HEADER.unpack(header)
+    start = info.header_offset + _LOCAL_HEADER.size + name + extra
+    if (
+        magic != b"PK\x03\x04"
+        or flags != info.flag_bits
+        or method != info.compress_type
+        or start != source.tell()
+        or start + info.compress_size > file.st_size
+    ):
+        raise Ambiguous("inconsistent part header")
+    return fd, start
+
+
+def _deflated_windows(
+    reader: Any,
+    span: tuple[int, int],
+    info: zipfile.ZipInfo,
+    size: int,
+    checkpoint: Callable[[], None] | None,
+) -> Iterator[bytes | int]:
+    fd, start = span
+    remaining = info.compress_size
+    block = b""
+    offset = 0
+    for _ in range(0, info.file_size, size):
+        while True:
+            if offset == len(block) and remaining:
+                block = os.pread(fd, min(_PACKED_BLOCK, remaining), start)
+                if not block:
+                    raise Ambiguous("incomplete part")
+                start += len(block)
+                remaining -= len(block)
+                offset = 0
+            try:
+                offset, result = reader.push(block, offset)
+            except ValueError as exc:
+                raise Ambiguous("invalid deflated part") from exc
+            # Bound work between checks on both sides of the decoder, even
+            # for a long sequence of compressed blocks with little output.
+            if checkpoint is not None:
+                checkpoint()
+            if result is not None:
+                item, pending = result
+                yield item
+                if pending > _MAX_CARRY_BYTES:
+                    raise Ambiguous("unterminated tag")
+                break
+    if checkpoint is not None:
+        checkpoint()
+    yield reader.finish()
+
+
 def markup_windows(
     archive: zipfile.ZipFile, info: zipfile.ZipInfo, *, whole: bool = True
 ) -> Iterator[bytes]:
     """Windows that might contain structural tags or declarations."""
-    for window in windows(archive, info):
-        if isinstance(window, bytes):
+    for window in windows(archive, info, markup_only=True):
+        if isinstance(window, bytes) and window:
             yield window
         # A partial probe stops at the first *physical* window even when
         # it was all mesh. A later model must not become the opening model.
@@ -237,17 +326,34 @@ def windows(
     *,
     checkpoint: Callable[[], None] | None = None,
     chunk_bytes: int | None = None,
+    markup_only: bool = False,
 ) -> Iterator[bytes | int]:
-    """Return markup bytes or the exact triangle count of a mesh-only window.
+    """Yield one result per physical window.
+
+    Admission counts triangle words, including malformed text. Scene and
+    plate readers only need markup and can discard mesh runs before copying
+    the remaining tags into Python. Either mode may return a full raw window.
 
     ``checkpoint`` runs before each window. A caller may stop early; one that
     reads to the end has had the whole part, or :class:`Ambiguous` is raised.
     """
-    create = getattr(_MESH_WINDOW.module(), "MeshWindows", None)
-    native = create() if create is not None else None
+    module = _MESH_WINDOW.module()
     carry = b""
     total = 0
+    size = _CHUNK_BYTES if chunk_bytes is None else chunk_bytes
     with archive.open(info) as stream:
+        if module is not None and type(stream) is zipfile.ZipExtFile:
+            span = _deflated_span(archive, info)
+            if span is not None:
+                reader = module.DeflatedMeshWindows(
+                    info.compress_size, info.file_size, info.CRC, size, markup_only
+                )
+                yield from _deflated_windows(reader, span, info, size, checkpoint)
+                return
+
+        native = (
+            module.MeshWindows(markup_only=markup_only) if module is not None else None
+        )
         # Admission streams the entire part, so short reads need no buffer to
         # join them. The native reader still probes one full opening window.
         read = (
@@ -257,14 +363,11 @@ def windows(
             and isinstance(stream, zipfile.ZipExtFile)
             else stream.read
         )
-        size = _CHUNK_BYTES if chunk_bytes is None else chunk_bytes
         while chunk := read(size):
             total += len(chunk)
             if checkpoint is not None:
                 checkpoint()
             if native is not None:
-                # One physical read enters the kernel. A complete run of mesh
-                # tags only returns an integer, even when a tag was split.
                 item, pending = native.push(chunk)
                 yield item
             else:

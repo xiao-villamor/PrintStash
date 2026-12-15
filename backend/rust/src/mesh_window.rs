@@ -7,14 +7,40 @@ use memchr::{memchr_iter, memmem};
 /// literal starts. Inspect every `<`, even inside malformed attribute text.
 /// Everything else stays with the original readers, including declarations.
 pub fn triangle_count(window: &[u8]) -> Option<usize> {
-    for index in memchr_iter(b'<', window) {
-        let start = &window[index..];
-        if !start.starts_with(b"<vertex ") && !start.starts_with(b"<triangle ") {
-            return None;
-        }
+    if non_mesh_start(window).is_some() {
+        return None;
     }
     // Admission deliberately counts *all* occurrences, including stray text.
     Some(memmem::find_iter(window, b"triangle").count())
+}
+
+fn non_mesh_start(window: &[u8]) -> Option<usize> {
+    memchr_iter(b'<', window).find(|&index| {
+        let start = &window[index..];
+        !start.starts_with(b"<vertex ") && !start.starts_with(b"<triangle ")
+    })
+}
+
+/// The scene and plate readers need only start tags and declarations.
+/// Keep each unknown start through its first '>' even if it contains another
+/// '<'. The readers match attributes up to '>', including malformed input.
+/// Compact in place so the output fits in the same bounded physical window.
+pub fn retain_markup(window: &mut [u8]) -> usize {
+    let mut read = 0;
+    let mut kept = 0;
+    while let Some(next) = non_mesh_start(&window[read..]) {
+        let start = read + next;
+        read = memchr::memchr(b'>', &window[start..]).map_or(window.len(), |i| start + i + 1);
+        if start != kept {
+            window.copy_within(start..read, kept);
+        }
+        kept += read - start;
+    }
+    kept
+}
+
+pub fn window_end(prefix: &[u8], chunk: &[u8]) -> Option<usize> {
+    memchr::memrchr(b'<', chunk).or_else(|| prefix.is_empty().then_some(chunk.len()))
 }
 
 /// One physical read. The pending prefix is empty or starts at the last
@@ -30,10 +56,8 @@ pub enum Split {
 }
 
 pub fn split(prefix: &[u8], chunk: &[u8]) -> Split {
-    let end = match memchr::memrchr(b'<', chunk) {
-        Some(i) => i,
-        None if prefix.is_empty() => chunk.len(),
-        None => return Split::Continue,
+    let Some(end) = window_end(prefix, chunk) else {
+        return Split::Continue;
     };
     let body = &chunk[..end];
     let triangles = if prefix.is_empty() {
@@ -50,6 +74,16 @@ pub fn split(prefix: &[u8], chunk: &[u8]) -> Split {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_nested_declarations_and_incomplete_attributes_in_source_order() {
+        let mut input = b"<vertex x='<!ENTITY e>'/><triangle v1='1'/><item x='<vertex y='2'/><vertex a='3'/><model unfinished".to_vec();
+        let size = retain_markup(&mut input);
+        assert_eq!(
+            &input[..size],
+            b"<!ENTITY e><item x='<vertex y='2'/><model unfinished"
+        );
+    }
 
     #[test]
     fn preserves_the_split_tag_across_native_chunks() {

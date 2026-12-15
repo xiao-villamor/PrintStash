@@ -1,6 +1,7 @@
 """Structural reads must not lose markup on either side of a mesh window."""
 
 import io
+import os
 import sys
 import zipfile
 from types import ModuleType
@@ -31,7 +32,7 @@ PART = "3D/3dmodel.model"
 
 @pytest.fixture
 def native_windows(with_native_extension, monkeypatch):
-    entry = NativeEntry("MeshWindows", "MESH_WINDOW_ABI", 2)
+    entry = NativeEntry("MeshWindows", "MESH_WINDOW_ABI", 4)
     monkeypatch.setattr(package, "_MESH_WINDOW", entry)
     assert entry.available()
     monkeypatch.setattr(package, "_CHUNK_BYTES", 64)
@@ -42,9 +43,9 @@ def native_windows(with_native_extension, monkeypatch):
 def test_preserves_raw_markup_without_a_compatible_module(monkeypatch, old):
     module = ModuleType("printstash_native") if old else None
     if module is not None:
-        monkeypatch.setattr(module, "MESH_WINDOW_ABI", 1, raising=False)
+        monkeypatch.setattr(module, "MESH_WINDOW_ABI", 2, raising=False)
     monkeypatch.setitem(sys.modules, "printstash_native", module)
-    entry = NativeEntry("MeshWindows", "MESH_WINDOW_ABI", 2)
+    entry = NativeEntry("MeshWindows", "MESH_WINDOW_ABI", 4)
     monkeypatch.setattr(package, "_MESH_WINDOW", entry)
     data = b'<vertex x="0"/><triangle v1="1"/><vertex x="1"/>'
     with zipfile.ZipFile(io.BytesIO(zip_bytes({PART: data}))) as archive:
@@ -91,6 +92,62 @@ class TestNativeWindows:
         assert b"<!ENTITY" in b"".join(
             item for item in actual if isinstance(item, bytes)
         )
+
+    def test_drops_only_mesh_runs_in_the_markup_reader(self, monkeypatch):
+        monkeypatch.setattr(package, "_CHUNK_BYTES", 1024)
+        head = b"<model><resources><object><mesh>"
+        tail = (
+            b'</mesh></object></resources><build><item objectid="1"/></build></model>'
+        )
+        data = head + b'<vertex x="triangle"/><triangle v1="1"/>' * 8 + tail
+        with zipfile.ZipFile(io.BytesIO(zip_bytes({PART: data}))) as archive:
+            part = archive.getinfo(PART)
+            assert b"".join(package.markup_windows(archive, part)) == head + tail
+            admission = list(package.windows(archive, part))
+
+        # In a mixed window admission still sees the literal occurrences in text.
+        assert b"".join(x for x in admission if isinstance(x, bytes)) == data
+
+    def test_preserves_structural_matches_through_every_physical_split(
+        self, monkeypatch
+    ):
+        data = (
+            b'<vertex x="<!ENTITY name>"/><triangle v1="1"/><vertex:model/>'
+            b'<model unit="inch"><p:item objectid="2"/><triangle:item/>'
+            b'<item x="<vertex a=1>"><!DOCTYPE root><item objectid="unfinished'
+        )
+
+        def structure(window):
+            assert isinstance(window, bytes)
+            return (
+                package.declares_dtd(window),
+                [m.groups() for m in three_mf_native._TAG.finditer(window)],
+                [m.groups() for m in three_mf_plates._MODEL.finditer(window)],
+                [m.groups() for m in three_mf_plates._ITEM.finditer(window)],
+            )
+
+        with zipfile.ZipFile(
+            io.BytesIO(zip_bytes({PART: data}, compress=False))
+        ) as archive:
+            part = archive.getinfo(PART)
+            for size in range(1, len(data) + 1):
+                with monkeypatch.context() as portable:
+                    portable.setattr(package._MESH_WINDOW, "module", lambda: None)
+                    raw = list(package.windows(archive, part, chunk_bytes=size))
+                compact = package.windows(
+                    archive, part, chunk_bytes=size, markup_only=True
+                )
+                assert list(map(structure, compact)) == list(map(structure, raw)), size
+
+    def test_respects_the_carry_budget_in_the_markup_reader(self, monkeypatch):
+        monkeypatch.setattr(package, "_MAX_CARRY_BYTES", 16)
+        data = b'<model><vertex x="' + b"0" * 100 + b'"/>'
+        with zipfile.ZipFile(io.BytesIO(zip_bytes({PART: data}))) as archive:
+            part = archive.getinfo(PART)
+            windows = package.markup_windows(archive, part)
+            assert next(windows) == b"<model>"
+            with pytest.raises(package.Ambiguous, match="unterminated tag"):
+                next(windows)
 
     def test_enforces_the_carry_budget_after_the_current_window(self, monkeypatch):
         monkeypatch.setattr(package, "_MAX_CARRY_BYTES", 16)
@@ -180,3 +237,110 @@ class TestNativeWindows:
             placements = three_mf_plates._build_placements(archive, names)
 
         assert placements == {1: [(200.0, 300.0), (0.0, 0.0)]}
+
+    @pytest.mark.skipif(
+        not hasattr(os, "pread"), reason="requires positional ZIP reads"
+    )
+    def test_reads_a_file_backed_part_without_a_decoded_round_trip(
+        self, tmp_path, monkeypatch
+    ):
+        path = tmp_path / "project.3mf"
+        data = b"<model>" + b'<triangle v1="1"/>' * 16 + b"<build/></model>"
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+            with archive.open(PART, "w", force_zip64=True) as member:
+                member.write(data)
+            archive.writestr("other", b"unrelated")
+
+        with zipfile.ZipFile(io.BytesIO(path.read_bytes())) as reference:
+            expected = list(package.windows(reference, reference.getinfo(PART)))
+
+        def unexpected(*args, **kwargs):
+            pytest.fail("the complete XML crossed into Python")
+
+        with zipfile.ZipFile(path) as archive:
+            info = archive.getinfo(PART)
+            with monkeypatch.context() as native:
+                native.setattr(zipfile.ZipExtFile, "read", unexpected)
+                native.setattr(zipfile.ZipExtFile, "read1", unexpected)
+                assert list(package.windows(archive, info, chunk_bytes=64)) == expected
+                assert (
+                    b"".join(package.markup_windows(archive, info))
+                    == b"<model><build/></model>"
+                )
+            assert archive.read("other") == b"unrelated"
+
+    @pytest.mark.parametrize("damage", ["crc", "length", "name"])
+    def test_refuses_damaged_file_backed_parts(self, tmp_path, damage):
+        path = tmp_path / "damaged.3mf"
+        raw = zip_bytes({PART: b"<model/>" * 24}, compress=True)
+        if damage == "name":
+            raw = raw.replace(PART.encode(), PART.upper().encode(), 1)
+        path.write_bytes(raw)
+        with zipfile.ZipFile(path) as archive:
+            info = archive.getinfo(PART)
+            if damage == "crc":
+                info.CRC ^= 1
+            if damage == "length":
+                info.file_size += 1
+            with pytest.raises((package.Ambiguous, zipfile.BadZipFile)):
+                list(package.windows(archive, info))
+
+    def test_stops_a_compressed_probe_at_its_first_mesh_window(self, tmp_path):
+        path = tmp_path / "external.3mf"
+        data = b'<vertex x="0"/>' * 512 + b"<model/>"
+        path.write_bytes(zip_bytes({PART: data}, compress=True))
+        with zipfile.ZipFile(path) as archive:
+            info = archive.getinfo(PART)
+            info.CRC ^= 1
+            # A partial probe sees neither later markup nor the CRC at EOF.
+            assert list(package.markup_windows(archive, info, whole=False)) == []
+            with pytest.raises((package.Ambiguous, zipfile.BadZipFile)):
+                list(package.markup_windows(archive, info))
+
+    @pytest.mark.parametrize("overlong", [True, False])
+    def test_interrupts_compressed_admission_between_windows(
+        self, tmp_path, monkeypatch, overlong
+    ):
+        path = tmp_path / "admission.3mf"
+        monkeypatch.setattr(package, "_MAX_CARRY_BYTES", 32)
+        data = b"<model>" + (
+            b"<vertex " + b"0" * 150 if overlong else b'<vertex x="0"/>' * 10
+        )
+        path.write_bytes(zip_bytes({PART: data}, compress=True))
+        calls = 0
+
+        def checkpoint():
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise TimeoutError("cancelled")
+
+        with zipfile.ZipFile(path) as archive:
+            windows = package.windows(
+                archive, archive.getinfo(PART), checkpoint=checkpoint, chunk_bytes=64
+            )
+            first = next(windows)
+            assert isinstance(first, bytes) and first.startswith(b"<model>")
+            with pytest.raises(package.Ambiguous if overlong else TimeoutError):
+                next(windows)
+            assert calls == (1 if overlong else 2)
+
+    @pytest.mark.parametrize("stored", [True, False])
+    def test_keeps_the_archive_reader_for_unsupported_inputs(
+        self, tmp_path, stored, monkeypatch
+    ):
+        data = b"<model><build/></model>"
+        raw = zip_bytes({PART: data}, compress=not stored)
+        path = tmp_path / "stored.3mf"
+        path.write_bytes(raw)
+        module = package._MESH_WINDOW.module()
+        assert module is not None
+
+        def unexpected(*args):
+            pytest.fail("unsupported archive entered the native inflater")
+
+        monkeypatch.setattr(module, "DeflatedMeshWindows", unexpected)
+        with zipfile.ZipFile(path if stored else io.BytesIO(raw)) as archive:
+            assert (
+                b"".join(package.markup_windows(archive, archive.getinfo(PART))) == data
+            )

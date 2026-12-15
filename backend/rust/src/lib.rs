@@ -19,6 +19,7 @@ pub mod cover_normals;
 pub mod cover_resize;
 pub mod cover_spans;
 pub mod creases;
+pub mod deflated_mesh;
 pub mod faces;
 pub mod floor_grid;
 pub mod matte;
