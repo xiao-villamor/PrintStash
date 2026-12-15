@@ -161,7 +161,8 @@ def _begin(
     *,
     execution: JobExecution | None = None,
     claimed: Callable[
-        [Session, File, dict[DerivativeKind, records.DerivativeAttempt]], None
+        [Session, File, dict[DerivativeKind, records.DerivativeAttempt], SystemConfig],
+        None,
     ]
     | None = None,
 ) -> tuple[File, dict[DerivativeKind, records.DerivativeAttempt]] | None:
@@ -177,7 +178,7 @@ def _begin(
     with get_session_factory().scoped_session() as session:
         if execution is not None:
             records.require_execution(session, execution)
-        policy.lock_enabled(session, definition)
+        config = policy.lock_enabled(session, definition)
         try:
             file_row = _live_file(session, file_id)
         except ArtifactGone:
@@ -186,7 +187,7 @@ def _begin(
             session, file_row, definition, now=now, execution=execution
         )
         if claimed is not None:
-            claimed(session, file_row, attempts)
+            claimed(session, file_row, attempts, config)
         # Load what the caller reads while this transaction is still open: a
         # refresh after the commit is a second transaction.
         session.flush()
@@ -462,15 +463,7 @@ def _derive_mesh(
     from .mesh_continuation_values import FingerprintPlan
     from .preview_publication import PassClaim
 
-    with phases.phase("options"):
-        options = extraction_options(get_session_factory())
-    plan = (
-        FingerprintPlan(
-            ALGORITHM_VERSION, options.get("triangle_cap", MAX_ANALYSIS_FACES)
-        )
-        if options.get("include_fingerprint", False)
-        else None
-    )
+    plan: FingerprintPlan | None = None
     pending: mesh_continuations.MeshContinuation | None = None
     views: PassClaim | None = None
     recreate_embedded = False
@@ -479,16 +472,26 @@ def _derive_mesh(
         session: Session,
         claimed_file: File,
         claimed_kinds: dict[DerivativeKind, records.DerivativeAttempt],
+        config: SystemConfig,
     ) -> None:
         # The claim already holds the Job, the generation and this Artifact:
         # durable fingerprint intent is resumed under those same locks.
-        nonlocal pending, views, recreate_embedded
+        nonlocal pending, views, recreate_embedded, plan
+        # The producer lock pins this configuration in the session. Use the
+        # same snapshot for extraction, embedded covers and rendering, even
+        # if a settings edit commits while the worker is starting.
+        options = extraction_options(session)
+        if options.get("include_fingerprint", False):
+            plan = FingerprintPlan(
+                ALGORITHM_VERSION, options.get("triangle_cap", MAX_ANALYSIS_FACES)
+            )
+        render_scope.enter_context(appearance_scope(policy.render_appearance(config)))
         if (
             claimed_file.file_type is FileType.THREE_MF
             and DerivativeKind.THUMBNAIL in claimed_kinds
         ):
             recreate_embedded = policy.effective_setting(
-                session.get(SystemConfig, 1),
+                config,
                 policy.SettingName.RECREATE_EMBEDDED_COVERS,
             )
         pending = mesh_continuations.resume(
@@ -511,10 +514,6 @@ def _derive_mesh(
     if begun is None:
         return Outcome({})
     file_row, attempts = begun
-    with get_session_factory().scoped_session() as session:
-        render_scope.enter_context(
-            appearance_scope(policy.render_appearance(session.get(SystemConfig, 1)))
-        )
     outcome: dict[DerivativeKind, DerivativeState] = {}
     if not attempts and pending is None and views is None:
         return Outcome(outcome)

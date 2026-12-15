@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Optional, cast
 
-from sqlalchemy import delete, func, literal, or_
+from sqlalchemy import bindparam, delete, func, literal, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import Session, col, select
@@ -214,6 +214,22 @@ class Settlement:
 _NEWEST_FIRST = (col(Job.updated_at).desc(), col(Job.id).desc())
 
 
+# Reuse statement shapes, never their answers. A publisher only needs the
+# three authority fields. A caller that mutates the Job still needs the
+# entire row, including a refresh of any copy in its identity map.
+_EXECUTION_ID = col(Job.id) == bindparam("execution_job_id")
+_EXECUTION_FIELDS = select(Job.execution_epoch, Job.attempts, Job.state).where(
+    _EXECUTION_ID
+)
+_LOCK_EXECUTION_FIELDS = _EXECUTION_FIELDS.with_for_update()
+_LOCK_EXECUTION = (
+    select(Job)
+    .where(_EXECUTION_ID)
+    .with_for_update()
+    .execution_options(populate_existing=True)
+)
+
+
 class JobStore:
     """Every read and write of Job rows goes through this one owner."""
 
@@ -397,12 +413,7 @@ class JobStore:
     ) -> Job | None:
         """Lock and validate execution authority in the caller's transaction."""
         begin_write(session, immediate=True)
-        row = session.exec(
-            select(Job)
-            .where(Job.id == job_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        ).first()
+        row = session.exec(_LOCK_EXECUTION, params={"execution_job_id": job_id}).first()
         if (
             row is None
             or (epoch is not None and row.execution_epoch != epoch)
@@ -414,11 +425,20 @@ class JobStore:
 
     @staticmethod
     def owns_execution(
-        session: Session, job_id: str, *, epoch: str, attempt: int, state: JobState
+        session: Session,
+        job_id: str,
+        *,
+        epoch: str,
+        attempt: int,
+        state: JobState,
+        for_update: bool = False,
     ) -> bool:
-        """Whether this attempt still holds the Job, read without locking it."""
+        """Check the current attempt, optionally fencing it until transaction end."""
+        if for_update:
+            begin_write(session, immediate=True)
         row = session.exec(
-            select(Job.execution_epoch, Job.attempts, Job.state).where(Job.id == job_id)
+            _LOCK_EXECUTION_FIELDS if for_update else _EXECUTION_FIELDS,
+            params={"execution_job_id": job_id},
         ).first()
         return row is not None and tuple(row) == (epoch, attempt, state)
 

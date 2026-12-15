@@ -272,15 +272,13 @@ class ArtifactSource:
 def require_execution(session: Session, execution: JobExecution) -> None:
     from app.modules.work.jobs import jobs
 
-    if (
-        jobs.lock_execution(
-            session,
-            execution.job_id,
-            epoch=execution.execution_epoch,
-            attempt=execution.attempt,
-            states=(JobState.RUNNING,),
-        )
-        is None
+    if not jobs.owns_execution(
+        session,
+        execution.job_id,
+        epoch=execution.execution_epoch,
+        attempt=execution.attempt,
+        state=JobState.RUNNING,
+        for_update=True,
     ):
         raise AttemptSuperseded()
 

@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from app.core.cancellation import OperationCancelled, cancellation_scope
 from app.db.models import IngestionEntryState, Job, JobState
 from app.db.session import get_session_factory
 from app.modules.ingestion import batch_store
@@ -29,6 +30,45 @@ def batch_case(make_job, make_user):
 
 
 class TestBatchSession:
+    def test_checks_withdrawal_again_after_recovery_before_committing(
+        self, batch_case, tmp_path, monkeypatch
+    ):
+        batch, owner, factory, spec, commit = batch_case
+        batch.begin(1)
+        original = batch.register((spec,))
+        reconcile = batch_store.reconcile
+        withdrawn = False
+
+        def withdraw_on_return(*args, **kwargs):
+            nonlocal withdrawn
+            result = reconcile(*args, **kwargs)
+            withdrawn = True
+            return result
+
+        monkeypatch.setattr(batch_store, "reconcile", withdraw_on_return)
+        with cancellation_scope(lambda: withdrawn), pytest.raises(OperationCancelled):
+            batch.consume(spec, (tmp_path / "part.stl", "part.stl"))
+
+        commit.assert_not_called()
+        assert batch_store.results(owner, limit=1, session_factory=factory) == original
+
+    def test_consumes_a_registered_entry_without_repeated_admission_probes(
+        self, batch_case, tmp_path
+    ):
+        batch, owner, factory, spec, commit = batch_case
+        batch.begin(1)
+        batch.register((spec,))
+        withdrawn = Mock(return_value=False)
+        with cancellation_scope(withdrawn):
+            outcome = batch.consume(spec, (tmp_path / "part.stl", "part.stl"))
+
+        assert withdrawn.call_count == 2
+        commit.assert_called_once()
+        assert outcome.state is IngestionEntryState.SKIPPED
+        assert batch_store.results(owner, limit=1, session_factory=factory) == (
+            outcome,
+        )
+
     @pytest.mark.parametrize("phase", ["new", "finished"], ids=str)
     def test_refuses_finish_outside_active_execution(self, batch_case, phase):
         batch, owner, factory, _, _ = batch_case

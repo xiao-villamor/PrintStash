@@ -249,7 +249,10 @@ def _consume_archive(
         )
     ) as window:
         for entry, staged in window:
-            checkpoint(force=True)
+            # consume checks admission. Legacy certification can read a
+            # whole file before that check and needs its own checkpoint.
+            if legacy_candidates is not None:
+                checkpoint(force=True)
             batch.consume(
                 by_id[entry.entry_id],
                 staged,

@@ -194,7 +194,7 @@ class FingerprintSink:
         self.broken = broken
         self.received: list[int] = []
 
-    def extraction_options(self, _sessions):
+    def extraction_options(self, _session):
         return {"include_fingerprint": True}
 
     def publish_mesh_fingerprint_continuation(self, _session, file, result):
@@ -236,6 +236,81 @@ def _rows(session: Session, file_id: int) -> dict[str, ArtifactDerivative]:
 
 
 class TestDeriveMesh:
+    def test_uses_the_appearance_and_embedded_policy_from_the_same_claim(
+        self, db_session, stored, monkeypatch
+    ):
+        from printstash_core.mesh.preview_profile import (
+            PreviewAppearance,
+            PreviewLook,
+            preview_appearance,
+        )
+
+        from tests._statements import StatementLog
+
+        expected = PreviewAppearance(PreviewLook.CLAY, False)
+        policy.update(
+            db_session,
+            {policy.SettingName.RECREATE_EMBEDDED_COVERS: True},
+            appearance=expected,
+        )
+        artifact = stored(
+            "custom.3mf", three_mf(extras={"Metadata/thumbnail.png": content.png()})
+        )
+        original = preview_appearance()
+        generate = mesh_isolation.generate
+        monkeypatch.setattr(extensions, "_derivatives", similarity_ingestion)
+        observed = []
+        with StatementLog().recording() as recorded:
+
+            def observe(request, **kwargs):
+                reads = [
+                    s
+                    for s in recorded.statements
+                    if "FROM system_config" in s.sql
+                    and "system_config.preview_look" in s.sql
+                ]
+                observed.append(
+                    (len(reads), preview_appearance(), request.include_thumbnail)
+                )
+                return generate(request, **kwargs)
+
+            monkeypatch.setattr(mesh_isolation, "generate", observe)
+            outcome = producers.derive_mesh(artifact.id)
+
+        assert outcome.kinds[DerivativeKind.THUMBNAIL] is DerivativeState.READY
+        assert observed == [(1, expected, True)]
+        assert preview_appearance() == original
+        row = _rows(db_session, artifact.id)[DerivativeKind.THUMBNAIL]
+        assert json.loads(row.output_json)["strategy"] == "full"
+
+    def test_refreshes_appearance_on_the_next_mesh_claim(
+        self, db_session, stored, monkeypatch
+    ):
+        from printstash_core.mesh.preview_profile import (
+            PreviewAppearance,
+            PreviewLook,
+            preview_appearance,
+        )
+
+        seen = []
+        generate = mesh_isolation.generate
+
+        def observe(request, **kwargs):
+            seen.append(preview_appearance())
+            return generate(request, **kwargs)
+
+        monkeypatch.setattr(mesh_isolation, "generate", observe)
+        expected = [
+            PreviewAppearance(PreviewLook.SLATE, False),
+            PreviewAppearance(PreviewLook.SAND, True),
+        ]
+        for index, appearance in enumerate(expected):
+            policy.update(db_session, {}, appearance=appearance)
+            artifact = stored(f"part-{index}.stl", content.binary_stl())
+            outcome = producers.derive_mesh(artifact.id)
+            assert outcome.kinds[DerivativeKind.THUMBNAIL] is DerivativeState.READY
+        assert seen == expected
+
     def test_renders_thumbnail_with_full_system_temporary_storage(
         self, db_session, stored, tmp_path, monkeypatch
     ):
@@ -2344,7 +2419,7 @@ class TestBegin:
     def test_commits_what_the_caller_adds_with_the_claims(self, db_session, stored):
         artifact = stored("claimed.gcode", content.gcode())
 
-        def rename(session, file, _attempts):
+        def rename(session, file, _attempts, _config):
             file.revision_notes = "claimed"
             session.add(file)
 
@@ -2358,7 +2433,7 @@ class TestBegin:
 
         artifact = stored("refused.gcode", content.gcode())
 
-        def refuse(_session, _file, _attempts):
+        def refuse(_session, _file, _attempts, _config):
             raise RuntimeError("continuation unavailable")
 
         with pytest.raises(RuntimeError, match="continuation unavailable"):
@@ -2369,16 +2444,16 @@ class TestBegin:
     def test_a_claim_with_its_artifact_is_one_transaction(self, stored, transactions):
         artifact = stored("once.gcode", content.gcode())
 
-        def rename(session, file, _attempts):
+        def rename(session, file, _attempts, _config):
             file.revision_notes = "claimed"
             session.add(file)
 
         transactions.clear()
 
-        file, _attempts = producers._begin(
-            artifact.id, JobKind.DERIVATIVES_GCODE, claimed=rename
-        )
+        begun = producers._begin(artifact.id, JobKind.DERIVATIVES_GCODE, claimed=rename)
 
+        assert begun is not None
+        file, _attempts = begun
         assert (file.revision_notes, file.original_filename, len(transactions)) == (
             "claimed",
             "once.gcode",
@@ -2386,12 +2461,12 @@ class TestBegin:
         )
 
     def test_an_artifact_that_is_gone_claims_nothing(self, db_session):
-        called: list[int] = []
+        called: list[int | None] = []
 
         begun = producers._begin(
             404,
             JobKind.DERIVATIVES_GCODE,
-            claimed=lambda _session, file, _attempts: called.append(file.id),
+            claimed=lambda _session, file, _attempts, _config: called.append(file.id),
         )
 
         assert (begun, called) == (None, [])

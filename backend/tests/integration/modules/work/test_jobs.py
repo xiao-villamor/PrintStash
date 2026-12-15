@@ -1507,7 +1507,79 @@ class TestActiveJobQueryPlans:
 
 
 class TestOwnsExecution:
-    """A step asks whether its attempt still holds the Job, without locking it."""
+    """Check execution authority before a read or a fenced publication."""
+
+    def test_locks_only_the_execution_fields_for_the_current_attempt(
+        self, db_session, make_job
+    ):
+        from tests._statements import StatementLog
+
+        job = self._running(make_job)
+        job_id = job.id
+        db_session.expunge(job)
+        with StatementLog().recording() as recorded:
+            assert JobStore.owns_execution(
+                db_session,
+                job_id,
+                epoch="epoch-a",
+                attempt=2,
+                state=JobState.RUNNING,
+                for_update=True,
+            )
+
+        sql = [s.sql.lower() for s in recorded.statements]
+        assert sql[0] == "begin immediate"
+        assert len(sql) == 2 and "from jobs" in sql[1]
+        assert "status_json" not in sql[1]
+        assert db_session.connection().connection.driver_connection.in_transaction
+        assert not any(isinstance(row, Job) for row in db_session.identity_map.values())
+
+    @pytest.mark.parametrize("stale", ["missing", "epoch", "attempt", "state"])
+    def test_checks_locked_ownership_against_the_current_row(
+        self, db_session, make_job, stale
+    ):
+        job = self._running(make_job)
+        assert not JobStore.owns_execution(
+            db_session,
+            "absent" if stale == "missing" else job.id,
+            epoch="replaced" if stale == "epoch" else "epoch-a",
+            attempt=1 if stale == "attempt" else 2,
+            state=JobState.QUEUED if stale == "state" else JobState.RUNNING,
+            for_update=True,
+        )
+        assert db_session.connection().connection.driver_connection.in_transaction
+
+    def test_locks_fresh_state_after_an_earlier_unlocked_read(
+        self, db_session, make_job
+    ):
+        job = self._running(make_job)
+        job_id = job.id
+        assert JobStore.owns_execution(
+            db_session, job_id, epoch="epoch-a", attempt=2, state=JobState.RUNNING
+        )
+        with Session(db_session.get_bind()) as writer:
+            other = writer.get(Job, job_id)
+            assert other is not None
+            other.execution_epoch = other.submitted_epoch = "epoch-b"
+            writer.commit()
+
+        assert job.execution_epoch == "epoch-a"
+        assert not JobStore.owns_execution(
+            db_session,
+            job_id,
+            epoch="epoch-a",
+            attempt=2,
+            state=JobState.RUNNING,
+            for_update=True,
+        )
+        assert JobStore.owns_execution(
+            db_session,
+            job_id,
+            epoch="epoch-b",
+            attempt=2,
+            state=JobState.RUNNING,
+            for_update=True,
+        )
 
     def _running(self, make_job) -> Job:
         return make_job(state=JobState.RUNNING, attempts=2, execution_epoch="epoch-a")

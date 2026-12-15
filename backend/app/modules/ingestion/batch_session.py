@@ -191,12 +191,16 @@ class BatchSession:
     def confirmed(
         self, spec: EntrySpec, *, legacy_keys: Sequence[str] = ()
     ) -> EntryRecord | None:
-        self._active()
-        self.register((spec,))
+        (frozen,) = self.register((spec,))
+        return self._recover(frozen, legacy_keys)
+
+    def _recover(
+        self, frozen: EntryRecord, legacy_keys: Sequence[str]
+    ) -> EntryRecord | None:
         record = batch_store.reconcile(
             self.context,
             self.owner,
-            spec.key,
+            frozen.key,
             legacy_keys=legacy_keys,
             session_factory=self.factory,
         )
@@ -205,7 +209,7 @@ class BatchSession:
         if record is not None and record.published:
             if record.model_id is None or record.file_id is None:
                 raise RuntimeError("batch_confirmed_artifact_missing")
-            self._progress(current_item=spec.display_name)
+            self._progress(current_item=frozen.spec.display_name)
             return record
         return None
 
@@ -218,9 +222,7 @@ class BatchSession:
         member_title: str | None = None,
         legacy_keys: Sequence[str] = (),
     ) -> EntryRecord:
-        self._active()
-        checkpoint(force=True)
-        frozen = self.register((spec,))[0]
+        (frozen,) = self.register((spec,))
         self.decorate(spec, member_title=member_title)
         if isinstance(staged, StagedAsset):
             self.decorate(
@@ -228,9 +230,12 @@ class BatchSession:
                 source_selection_id=staged.source_selection_id,
                 result_key=staged.result_key,
             )
-        recovered = self.confirmed(spec, legacy_keys=legacy_keys)
+        recovered = self._recover(frozen, legacy_keys)
         if recovered is not None:
             return recovered
+        # Registration guarded admission. Recheck after the ledger read so
+        # withdrawal while waiting on recovery still prevents publication.
+        checkpoint(force=True)
         result = self._commit(frozen, staged, source_url, member_title)
         if result is None:
             outcome = Skipped("unsupported_file_type")
