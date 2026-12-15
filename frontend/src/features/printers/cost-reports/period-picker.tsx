@@ -105,7 +105,10 @@ function Month({
   );
   const title = new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(month);
   return (
-    <table className="border-separate border-spacing-y-0.5 text-sm" aria-label={title}>
+    <table
+      className="border-separate border-spacing-x-0 border-spacing-y-0.5 text-sm"
+      aria-label={title}
+    >
       <caption className="pb-2 text-sm font-medium">{title}</caption>
       <thead>
         <tr>
@@ -129,23 +132,31 @@ function Month({
               const key = dayKey(date);
               const end = through ?? start;
               const edge = key === start || key === through;
-              const inside = key > start && key < end;
+              const selected = key >= start && key <= end;
               const future = key > today;
               return (
-                <td key={key} className="p-0">
+                <td
+                  key={key}
+                  className={cn(
+                    "p-0",
+                    selected && "bg-accent text-accent-foreground",
+                    selected && (key === start || !week[index - 1]) && "rounded-s-md",
+                    selected && (key === end || !week[index + 1]) && "rounded-e-md",
+                  )}
+                >
                   <button
                     type="button"
                     disabled={future}
-                    aria-pressed={edge}
+                    aria-pressed={selected}
                     aria-label={full.format(date)}
                     onClick={() => onPick(key)}
                     className={cn(
-                      "grid size-8 place-items-center rounded-md font-mono text-xs tabular-nums transition-[color,background-color] duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:text-muted-foreground/40",
+                      "relative grid h-8 w-full min-w-8 place-items-center font-mono text-xs tabular-nums transition-[color,background-color] duration-press focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:text-muted-foreground/40",
                       edge
-                        ? "bg-primary text-primary-foreground"
-                        : inside
-                          ? "bg-accent text-accent-foreground"
-                          : "hover:bg-muted",
+                        ? "rounded-md bg-foreground font-semibold text-background"
+                        : selected
+                          ? "hover:underline"
+                          : "rounded-md hover:bg-muted",
                       key === today && !edge && "font-semibold underline underline-offset-4",
                     )}
                   >
@@ -275,7 +286,7 @@ export function PeriodPicker({
                   setError(null);
                 }}
                 className={cn(
-                  "w-full rounded-md px-2.5 py-1.5 text-left text-sm transition-[color,background-color] duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "w-full rounded-md px-2.5 py-1.5 text-left text-sm transition-[color,background-color] duration-press focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   preset === key
                     ? "bg-accent text-accent-foreground"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -316,7 +327,7 @@ export function PeriodPicker({
               <ChevronRight className="size-4" aria-hidden />
             </Button>
           </div>
-          <div className="grid gap-6 sm:grid-cols-2">
+          <div className="grid items-start gap-6 sm:grid-cols-2">
             {[previous, anchor].map((month) => (
               <Month
                 key={dayKey(month)}
