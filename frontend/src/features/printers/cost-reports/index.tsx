@@ -1,4 +1,3 @@
-import { uiText } from "@/lib/locale";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Download, RefreshCw } from "lucide-react";
 import {
@@ -8,11 +7,10 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type FormEvent,
+  type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
-import { Input } from "@/components/ui/input";
 import {
   readCostReport,
   readCostReportExport,
@@ -29,6 +27,7 @@ import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { authorized, ReportAccessContext, useReportAccess, useReportRead } from "./access";
 import { defaultDraft, resolveFilters, type ReportDraft } from "./filters";
+import { PeriodPicker } from "./period-picker";
 import { timestamp } from "./presentation";
 import { References } from "./references";
 import { Series } from "./series";
@@ -109,27 +108,29 @@ const viewLabel = {
  */
 function Results({
   filters,
+  period,
   view,
   onView,
   onChangeDates,
 }: {
   filters: ReportFilters;
+  /** The period control, set in the report's bar. */
+  period: ReactNode;
   view: ReportView;
   onView: (view: ReportView) => void;
   onChangeDates: () => void;
 }) {
-  const locale = useUiLocale();
+  useUiLocale();
   const query = useReportRead(["summary", filters], (signal) => readCostReport(filters, signal));
   const refresh = () => void query.refetch();
   if (query.isPending) return <Loading />;
   if (query.isError)
     return <ReportError error={query.error} fallback="reportFailed" retry={refresh} />;
   const { cut, days, totals } = query.data;
-  const dates = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: cut.timezone });
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           {view !== "summary" && (
             <>
               <Button
@@ -145,25 +146,7 @@ function Results({
               <h3 className="text-base font-semibold">{t(viewLabel[view])}</h3>
             </>
           )}
-          <p
-            className={
-              view === "summary" ? "text-base font-semibold" : "text-sm text-muted-foreground"
-            }
-          >
-            {t("appliedRange", {
-              start: dates.format(new Date(cut.start)),
-              // The API ends at the following midnight. Show the inclusive day from the form.
-              end: dates.format(Date.parse(cut.end) - 1),
-            })}{" "}
-            · {cut.currency}
-          </p>
-          <button
-            type="button"
-            className="text-sm font-medium text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground focus-visible:outline-ring"
-            onClick={onChangeDates}
-          >
-            {t("changePeriod")}
-          </button>
+          {period}
           <p className="text-xs text-muted-foreground">
             {t("asOf")}{" "}
             <time dateTime={cut.as_of} title={cut.as_of}>
@@ -234,17 +217,10 @@ function Workspace({ currency }: { currency: string | null }) {
   const path = usePathname();
   const applied = draftFrom(params, currency);
   const view = views.find((key) => key === params.get("report")) ?? "summary";
-  const [draft, setDraft] = useState(applied);
-  const [editing, setEditing] = useState(false);
-  const [error, setError] = useState<ReportMessage | null>(null);
+  const [picking, setPicking] = useState(false);
   const [timezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const resolved = resolveFilters(applied, timezone);
   const title = useId();
-  const errorId = useId();
-  const fields = useId();
-  const shownError = error ?? resolved.error ?? null;
-  const invalidDates = shownError === "invalidDates" || shownError === "rangeLimit";
-  const invalidCurrency = shownError === "invalidCurrency";
 
   function navigate(change: (next: URLSearchParams) => void) {
     const next = new URLSearchParams(params);
@@ -252,112 +228,43 @@ function Workspace({ currency }: { currency: string | null }) {
     router.replace(`${path}?${next}`, { resetScroll: false });
   }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const result = resolveFilters(draft, timezone);
-    if (result.error) {
-      setError(result.error);
-      return;
-    }
-    setError(null);
-    setEditing(false);
-    navigate((next) => {
-      next.set("from", draft.start);
-      next.set("through", draft.through);
-      next.set("currency", draft.currency.trim().toUpperCase());
-    });
-  }
+  const period = (
+    <PeriodPicker
+      applied={applied}
+      timezone={timezone}
+      open={picking}
+      onOpenChange={setPicking}
+      onApply={(draft) =>
+        navigate((next) => {
+          next.set("from", draft.start);
+          next.set("through", draft.through);
+          next.set("currency", draft.currency);
+        })
+      }
+    />
+  );
 
   return (
     <section aria-labelledby={title} className="grid min-w-0 gap-4">
       <h2 className="sr-only" id={title}>
         {t("title")}
       </h2>
-      {(editing || resolved.error) && (
-        <form
-          className="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4"
-          onSubmit={submit}
-          noValidate
-          aria-describedby={shownError ? errorId : undefined}
-        >
-          <div className="grid gap-1">
-            <label className="text-sm font-medium" htmlFor={`${fields}-start`}>
-              {t("start")}
-            </label>
-            <Input
-              id={`${fields}-start`}
-              type="date"
-              aria-invalid={invalidDates}
-              aria-describedby={invalidDates ? errorId : undefined}
-              value={draft.start}
-              required
-              onChange={(e) => setDraft({ ...draft, start: e.target.value })}
-            />
-          </div>
-          <div className="grid gap-1">
-            <label className="text-sm font-medium" htmlFor={`${fields}-end`}>
-              {t("through")}
-            </label>
-            <Input
-              id={`${fields}-end`}
-              type="date"
-              aria-invalid={invalidDates}
-              aria-describedby={invalidDates ? errorId : undefined}
-              value={draft.through}
-              required
-              onChange={(e) => setDraft({ ...draft, through: e.target.value })}
-            />
-          </div>
-          <div className="grid gap-1">
-            <label className="text-sm font-medium" htmlFor={`${fields}-currency`}>
-              {t("currency")}
-            </label>
-            <Input
-              id={`${fields}-currency`}
-              className="w-24 uppercase"
-              aria-invalid={invalidCurrency}
-              aria-describedby={invalidCurrency ? errorId : undefined}
-              maxLength={3}
-              placeholder={uiText("costs.currencyExample")}
-              autoComplete="off"
-              required
-              spellCheck={false}
-              value={draft.currency}
-              onChange={(e) => setDraft({ ...draft, currency: e.target.value })}
-            />
-          </div>
-          <Button type="submit">{t("apply")}</Button>
-          {!resolved.error && (
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => {
-                setDraft(applied);
-                setError(null);
-                setEditing(false);
-              }}
-            >
-              {t("cancel")}
-            </Button>
-          )}
-          <p className="basis-full text-xs text-muted-foreground">{t("zone", { timezone })}</p>
-          {shownError && (
-            <p id={errorId} role="alert" className="basis-full text-sm text-destructive">
-              {t(shownError)}
-            </p>
-          )}
-        </form>
+      {resolved.error && (
+        <div className="flex flex-wrap items-center gap-3">
+          {period}
+          <p role="alert" className="text-sm text-destructive">
+            {t(resolved.error)}
+          </p>
+        </div>
       )}
       {resolved.filters && (
         <Results
           key={JSON.stringify(resolved.filters)}
           filters={resolved.filters}
+          period={period}
           view={view}
           onView={(next) => navigate((search) => search.set("report", next))}
-          onChangeDates={() => {
-            setDraft(applied);
-            setEditing(true);
-          }}
+          onChangeDates={() => setPicking(true)}
         />
       )}
     </section>
