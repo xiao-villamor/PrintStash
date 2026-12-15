@@ -8192,8 +8192,7 @@
   "costReports.viewPrints": "Prints",
   "costReports.viewTrends": "Trends",
   "costReports.viewRecords": "Records",
-  "costReports.backToReport": "Report",
-  "costReports.changePeriod": "Change period",
+  "costReports.backToReport": "Back to report",
   "costReports.periodTitle": "Report period",
   "costReports.presetThisMonth": "This month",
   "costReports.presetLastMonth": "Last month",
@@ -8205,20 +8204,59 @@
   "costReports.nextMonth": "Next month",
   "costReports.pickLastDay": "Now pick the last day",
   "costReports.closedCost": "Cost of closed lots",
+  "costReports.closedLots": "Closed lots",
+  "costReports.productionCost": "Production cost",
+  "costReports.averagePerPiece": "Average per piece",
+  "costReports.acceptedOf": {
+    "one": "{accepted} of {count} piece accepted",
+    "other": "{accepted} of {count} pieces accepted"
+  },
+  "costReports.availableNow": "Available to ship now",
+  "costReports.fromTheseLots": "From these lots only",
+  "costReports.checkingAvailability": "Checking availability…",
+  "costReports.availabilityMissing": "Availability is missing for one or more lots.",
+  "costReports.lossIncludes": {
+    "one": "Includes {amount} from {count} lot with no accepted pieces.",
+    "other": "Includes {amount} from {count} lots with no accepted pieces."
+  },
+  "costReports.lossCountOnly": {
+    "one": "{count} lot had no accepted pieces.",
+    "other": "{count} lots had no accepted pieces."
+  },
+  "costReports.allLoss": "No pieces were accepted in these lots.",
+  "costReports.costMissing": "The report has no cost for these lots.",
+  "costReports.totalMissing": "The total cost is missing.",
+  "costReports.lotCostMissing": "This lot's cost is missing.",
+  "costReports.lotAvailabilityMissing": "This lot's availability is missing.",
+  "costReports.lotNameUnavailable": "Lot name unavailable",
+  "costReports.noneAccepted": "None accepted",
+  "costReports.costBreakdown": "Cost breakdown",
+  "costReports.otherCosts": "Other costs",
+  "costReports.reportDetails": "Report details",
+  "costReports.trendsNote": "Daily costs and energy",
+  "costReports.recordsNote": "Source records and totals",
+  "costReports.printsSomePriced": {
+    "one": "{n} of {count} print fully priced",
+    "other": "{n} of {count} prints fully priced"
+  },
+  "costReports.printsAllPriced": {
+    "one": "{count} print fully priced",
+    "other": "All {count} prints fully priced"
+  },
+  "costReports.printsNonePriced": {
+    "one": "No print is fully priced.",
+    "other": "No prints are fully priced."
+  },
+  "costReports.noPrintsFinished": "No prints finished in this period.",
   "costReports.closedCostNote": {
     "one": "{count} lot closed in this period",
     "other": "{count} lots closed in this period"
   },
-  "costReports.averagePiece": "Average per accepted piece",
-  "costReports.averageNote": "{accepted} accepted of {produced} produced",
-  "costReports.averageNoteLoss": "{accepted} accepted of {produced} produced · includes losses",
-  "costReports.readyNow": "Ready to ship now",
   "costReports.readyNote": "Free pieces in these lots today",
-  "costReports.readyChecking": "Checking the lots…",
-  "costReports.readyUnknown": "Check availability in Production lots",
-  "costReports.lotsTitle": "Lots closed in this period",
   "costReports.allLots": "All production lots",
   "costReports.colLot": "Lot",
+  "costReports.colLotCost": "Lot cost",
+  "costReports.colAvailable": "Available now",
   "costReports.colPerPiece": "Per piece",
   "costReports.colReady": "Ready now",
   "costReports.colAccepted": "Accepted",
@@ -8226,30 +8264,11 @@
   "costReports.lossTag": "Loss",
   "costReports.noAccepted": "No accepted pieces",
   "costReports.noLotsClosed": "No lots closed in {currency} during this period.",
-  "costReports.whereItWent": "Where the cost went",
-  "costReports.showAllCategories": "Show all {count}",
-  "costReports.showFewer": "Show fewer",
-  "costReports.lossIncludedOne": "Includes {name}, a loss of {amount} with no accepted pieces.",
-  "costReports.lossIncludedMany": "Includes {count} lots with no accepted pieces, a loss of {amount}.",
-  "costReports.alsoTitle": "Also in this period",
   "costReports.printsLine": "Print costs: {amount} known, {coverage}.",
   "costReports.reviewPrints": "Review prints",
-  "costReports.detailLine": "Day-by-day cost and energy, and every record behind these figures.",
-  "costReports.seeTrends": "See trends",
-  "costReports.openRecords": "Open records",
   "costReports.piecesCount": {
     "one": "{count} piece",
     "other": "{count} pieces"
-  },
-  "costReports.shipmentsLine": {
-    "one": "{count} shipment, {pieces}, {amount} at dispatch.",
-    "other": "{count} shipments, {pieces}, {amount} at dispatch."
-  },
-  "costReports.shipmentsIncludes": "{amount} of it is production cost already counted in the lots.",
-  "costReports.adjustmentsLine": "{count} credits and returns, {amount}.",
-  "costReports.periodsLine": {
-    "one": "{count} expense period, {amount}. Kept apart from the cost per piece.",
-    "other": "{count} expense periods, {amount}. Kept apart from the cost per piece."
   },
   "costReports.zone": "Local dates · {timezone}",
   "costReports.start": "From",
@@ -8372,10 +8391,8 @@
   "costReports.receiptEnergy": "Receipt energy",
   "costReports.energySource": "Energy data source",
   "costReports.estimatedReceipt": "Includes estimated costs.",
-  "costReports.openLots": "Open lots workspace",
+  "costReports.openLots": "Production lots",
   "costReports.openShipments": "Open shipments workspace",
-  "costReports.openExpenses": "Open expenses",
-  "costReports.viewShipments": "Open shipments",
   "costReports.attempt": "Attempt",
   "costReports.lot": "Lot",
   "costReports.piece": "Per piece",

@@ -8108,8 +8108,7 @@
   "costReports.viewPrints": "打印",
   "costReports.viewTrends": "趋势",
   "costReports.viewRecords": "记录",
-  "costReports.backToReport": "报告",
-  "costReports.changePeriod": "更改期间",
+  "costReports.backToReport": "返回报告",
   "costReports.periodTitle": "报告期间",
   "costReports.presetThisMonth": "本月",
   "costReports.presetLastMonth": "上月",
@@ -8121,19 +8120,52 @@
   "costReports.nextMonth": "下个月",
   "costReports.pickLastDay": "现在选择最后一天",
   "costReports.closedCost": "已结算批次成本",
+  "costReports.closedLots": "已关闭批次",
+  "costReports.productionCost": "生产成本",
+  "costReports.averagePerPiece": "单件平均",
+  "costReports.acceptedOf": {
+    "other": "{count} 件中 {accepted} 件合格"
+  },
+  "costReports.availableNow": "现可发货",
+  "costReports.fromTheseLots": "仅来自这些批次",
+  "costReports.checkingAvailability": "正在检查可用数量…",
+  "costReports.availabilityMissing": "一个或多个批次缺少可用数量。",
+  "costReports.lossIncludes": {
+    "other": "包含 {count} 个无合格件批次的 {amount}。"
+  },
+  "costReports.lossCountOnly": {
+    "other": "{count} 个批次没有合格件。"
+  },
+  "costReports.allLoss": "这些批次没有合格件。",
+  "costReports.costMissing": "报告中没有这些批次的成本。",
+  "costReports.totalMissing": "缺少总成本。",
+  "costReports.lotCostMissing": "缺少该批次的成本。",
+  "costReports.lotAvailabilityMissing": "缺少该批次的可用数量。",
+  "costReports.lotNameUnavailable": "批次名称不可用",
+  "costReports.noneAccepted": "无合格",
+  "costReports.costBreakdown": "成本明细",
+  "costReports.otherCosts": "其他成本",
+  "costReports.reportDetails": "报告详情",
+  "costReports.trendsNote": "每日成本与电量",
+  "costReports.recordsNote": "源记录与合计",
+  "costReports.printsSomePriced": {
+    "other": "{count} 次打印中 {n} 次已完整计价"
+  },
+  "costReports.printsAllPriced": {
+    "other": "全部 {count} 次打印已完整计价"
+  },
+  "costReports.printsNonePriced": {
+    "other": "没有完整计价的打印。"
+  },
+  "costReports.noPrintsFinished": "此期间没有完成的打印。",
   "costReports.closedCostNote": {
     "other": "本期结算 {count} 个批次"
   },
-  "costReports.averagePiece": "每件合格品平均",
-  "costReports.averageNote": "生产 {produced} 件，合格 {accepted} 件",
-  "costReports.averageNoteLoss": "生产 {produced} 件，合格 {accepted} 件 · 含损失",
-  "costReports.readyNow": "当前可发货",
   "costReports.readyNote": "这些批次当前未占用的件数",
-  "costReports.readyChecking": "正在查询批次…",
-  "costReports.readyUnknown": "在生产批次中查看可用数量",
-  "costReports.lotsTitle": "本期结算的批次",
   "costReports.allLots": "全部生产批次",
   "costReports.colLot": "批次",
+  "costReports.colLotCost": "批次成本",
+  "costReports.colAvailable": "现有可用",
   "costReports.colPerPiece": "每件",
   "costReports.colReady": "可发货",
   "costReports.colAccepted": "合格",
@@ -8141,27 +8173,10 @@
   "costReports.lossTag": "损失",
   "costReports.noAccepted": "无合格件",
   "costReports.noLotsClosed": "本期没有以 {currency} 结算的批次。",
-  "costReports.whereItWent": "成本去向",
-  "costReports.showAllCategories": "显示全部 {count} 项",
-  "costReports.showFewer": "收起",
-  "costReports.lossIncludedOne": "包含 {name}，无合格件，损失 {amount}。",
-  "costReports.lossIncludedMany": "包含 {count} 个无合格件的批次，损失 {amount}。",
-  "costReports.alsoTitle": "本期其他",
   "costReports.printsLine": "打印成本：已知 {amount}，{coverage}。",
   "costReports.reviewPrints": "查看打印",
-  "costReports.detailLine": "逐日的成本与电量，以及这些数字背后的每条记录。",
-  "costReports.seeTrends": "查看趋势",
-  "costReports.openRecords": "打开记录",
   "costReports.piecesCount": {
     "other": "{count} 件"
-  },
-  "costReports.shipmentsLine": {
-    "other": "{count} 次发货，{pieces}，发货时 {amount}。"
-  },
-  "costReports.shipmentsIncludes": "其中 {amount} 为已计入批次的生产成本。",
-  "costReports.adjustmentsLine": "{count} 笔退款和退货，{amount}。",
-  "costReports.periodsLine": {
-    "other": "{count} 个期间费用，{amount}。不计入每件成本。"
   },
   "costReports.zone": "本地日期 · {timezone}",
   "costReports.start": "开始日期",
@@ -8284,10 +8299,8 @@
   "costReports.receiptEnergy": "凭证能耗",
   "costReports.energySource": "能耗数据来源",
   "costReports.estimatedReceipt": "包含估算成本。",
-  "costReports.openLots": "打开批次管理",
+  "costReports.openLots": "生产批次",
   "costReports.openShipments": "打开货运管理",
-  "costReports.openExpenses": "打开费用",
-  "costReports.viewShipments": "打开发货",
   "costReports.attempt": "尝试",
   "costReports.lot": "批次",
   "costReports.piece": "按件",

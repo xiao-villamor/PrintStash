@@ -1,41 +1,26 @@
-import { useState, type ReactNode } from "react";
+import { ChevronRight, RefreshCw } from "lucide-react";
+import { useId, type ReactNode } from "react";
 import { Figure } from "@/components/statistics/figure";
 import { RankingList } from "@/components/statistics/ranking-list";
 import { StatsPanel } from "@/components/statistics/stats-panel";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { CostReport } from "@/lib/api/cost-reports";
 import { formatMoney } from "@/lib/currency";
 import { formatNumber } from "@/lib/format";
 import { Link } from "@/lib/link";
+import { uiText } from "@/lib/locale";
 import { useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { Money } from "../cost-lots/presentation";
 import { useReportLots } from "./access";
-import { coverageText } from "./presentation";
 import { label, reportText as t } from "./text";
 
-const linkClass =
-  "font-medium text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground focus-visible:outline-ring";
-const head = "w-0 whitespace-nowrap px-3 pt-3 pb-1.5 text-right font-medium";
-const figure = "w-0 whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums";
-const CATEGORIES_SHOWN = 3;
+export type ReportDetail = "prints" | "trends" | "records";
 
-function Headline({
-  label,
-  shown,
-  note,
-}: {
-  label: string;
-  shown: string | null;
-  note: ReactNode;
-}) {
-  return (
-    <div className="min-w-0 p-4 wrap-anywhere">
-      <Figure label={label} shown={shown} note={note} />
-    </div>
-  );
-}
+const cell = "px-4 py-2.5 text-right font-mono tabular-nums";
+const head = "px-4 py-2.5 text-right font-medium";
 
 /** A decimal string over a count, for display only; the stored decimals stay exact. */
 function perPiece(cost: string | null, accepted: string) {
@@ -43,324 +28,351 @@ function perPiece(cost: string | null, accepted: string) {
   return cost === null || pieces <= 0 ? null : String(Number(cost) / pieces);
 }
 
+/** A reading that is missing, with the sentence that says why beside it. */
+function Missing({ why }: { why: string }) {
+  return (
+    <span className="grid justify-items-end gap-0.5">
+      <span className="text-muted-foreground">—</span>
+      <span className="font-sans text-xs text-muted-foreground">{why}</span>
+    </span>
+  );
+}
+
+/** One of the three answers at the top of the closed lots. */
+function Headline({ children }: { children: ReactNode }) {
+  return <div className="min-w-0 p-4 wrap-anywhere">{children}</div>;
+}
+
 /**
- * What the period produced, read the way a seller asks it: what the closed
- * lots cost, what one accepted piece cost on average, and how many of those
- * pieces are still free to sell today. Then the lots themselves, where the
- * money went, and what else happened in the period, each on its own clock.
+ * Where the report's detail opens: prints, trends and records, each a row
+ * with what it holds, beside the panels it explains.
+ */
+function ReportDetails({
+  report,
+  onView,
+}: {
+  report: CostReport;
+  onView: (view: ReportDetail) => void;
+}) {
+  const heading = useId();
+  const { n, eligible } = report.totals.attempts.cost_coverage;
+  const pricing =
+    eligible === 0
+      ? null
+      : n === 0
+        ? t("printsNonePriced", { count: eligible })
+        : n === eligible
+          ? t("printsAllPriced", { count: eligible })
+          : t("printsSomePriced", { n: formatNumber(n), count: eligible });
+  const rows: { view: ReportDetail; title: string; note: string | null }[] = [
+    { view: "prints", title: t("viewPrints"), note: pricing },
+    { view: "trends", title: t("viewTrends"), note: t("trendsNote") },
+    { view: "records", title: t("viewRecords"), note: t("recordsNote") },
+  ];
+  return (
+    <nav aria-labelledby={heading} className="min-w-0">
+      <h2 id={heading} className="flex min-h-10 items-center text-sm font-semibold">
+        {t("reportDetails")}
+      </h2>
+      <ul className="divide-y border-t">
+        {rows.map(({ view, title, note }) => {
+          const noteId = `${heading}-${view}`;
+          if (view === "prints" && note === null)
+            return (
+              <li key={view} className="px-3 py-3 text-sm text-muted-foreground">
+                {t("noPrintsFinished")}
+              </li>
+            );
+          return (
+            <li key={view} className="grid gap-0.5 py-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                type="button"
+                data-report-view={view}
+                aria-describedby={note ? noteId : undefined}
+                className="justify-between"
+                onClick={() => onView(view)}
+              >
+                {title}
+                <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+              </Button>
+              {note && (
+                <p id={noteId} className="px-3 text-sm text-muted-foreground">
+                  {note}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
+/** Where the closed lots' cost went: every category, largest first. */
+function CostBreakdown({ values, currency }: { values: Record<string, string>; currency: string }) {
+  const entries = Object.entries(values).sort(([, a], [, b]) => Number(b) - Number(a));
+  const [largest] = entries;
+  if (largest === undefined) return null;
+  return (
+    <StatsPanel title={t("costBreakdown")}>
+      <div className="p-4">
+        <RankingList
+          label={t("costBreakdown")}
+          links={false}
+          scale={Number(largest[1])}
+          items={entries.map(([key, amount]) => ({
+            key,
+            // A category the report has no name for still adds up; it reads as other costs.
+            label: label(key) === key ? t("otherCosts") : label(key),
+            value: Number(amount),
+            shown: formatMoney(amount, currency),
+          }))}
+        />
+      </div>
+    </StatsPanel>
+  );
+}
+
+/**
+ * The report as a seller reads it: what the lots closed in the period cost,
+ * what one accepted piece cost on average and how many are still available,
+ * set right above the lots they come from, with the cost broken down beside
+ * them and the detail one step away.
  */
 export function ReportOverview({
   report,
   onView,
-  onChangeDates,
 }: {
   report: CostReport;
-  onView: (view: "prints" | "trends" | "records") => void;
-  onChangeDates: () => void;
+  onView: (view: ReportDetail) => void;
 }) {
-  const { cut, totals, lots } = report;
-  const { manufacturing, delivered, adjustments } = totals;
+  const { cut, totals, lots, days } = report;
+  const { manufacturing } = totals;
   const currency = cut.currency;
   const params = useSearchParams();
   const reads = useReportLots(lots.map((lot) => lot.lot_id));
   // The lot opens with the report's period and view still in the URL, so the
   // Reports tab comes back to the same report.
-  const lotHref = (id: number) => {
+  const lotHref = (id: number | null) => {
     const next = new URLSearchParams(params);
     next.set("view", "lots");
-    next.set("lot", String(id));
+    if (id === null) next.delete("lot");
+    else next.set("lot", String(id));
     return `/statistics?${next}`;
   };
   const live = new Map(
     reads.flatMap((read) => (read.data ? [[read.data.id, read.data] as const] : [])),
   );
-  const readsSettled = reads.every((read) => !read.isPending);
-  const readsFailed = reads.some((read) => read.isError);
-  const ready =
-    readsSettled && !readsFailed
-      ? lots.reduce((sum, lot) => sum + (live.get(lot.lot_id)?.available_units ?? 0), 0)
+  const pending = reads.some((read) => read.isPending);
+  const failed = reads.filter((read) => read.isError);
+  const stock = lots.map((lot) => live.get(lot.lot_id)?.available_units ?? null);
+  // Availability counts only when every lot answered with a number.
+  const available =
+    !pending && stock.every((value) => value !== null)
+      ? stock.reduce<number>((sum, value) => sum + (value ?? 0), 0)
       : null;
+  const accepted = Number(manufacturing.accepted_units);
   const average = perPiece(manufacturing.technical_cost, manufacturing.accepted_units);
-  const rows = [...lots].sort(
-    (a, b) => Number(b.totals.technical_cost ?? 0) - Number(a.totals.technical_cost ?? 0),
+  const rows = [...lots].sort((a, b) => {
+    const left = a.totals.technical_cost;
+    const right = b.totals.technical_cost;
+    if (left === null || right === null) return left === null ? (right === null ? 0 : 1) : -1;
+    return Number(right) - Number(left);
+  });
+  const retry = failed.length > 0 && (
+    <Button
+      size="sm"
+      variant="outline"
+      type="button"
+      className="justify-self-start"
+      onClick={() => failed.forEach((read) => void read.refetch())}
+    >
+      <RefreshCw className="size-4" aria-hidden />
+      {uiText("Retry")}
+    </Button>
   );
-  const losses = lots.filter((lot) => Number(lot.totals.accepted_units) === 0);
-  const [firstLoss] = losses;
-  const lossName = (id: number) => live.get(id)?.reference ?? t("lotRef", { id });
 
-  return (
-    <div className="grid gap-4">
-      {manufacturing.lot_count === 0 ? (
-        <section className="grid gap-2 rounded-lg border bg-card p-4 text-sm">
-          <p className="font-medium">{t("noLotsClosed", { currency })}</p>
-          <p className="flex flex-wrap gap-x-4 gap-y-1">
-            <button type="button" className={linkClass} onClick={onChangeDates}>
-              {t("changePeriod")}
-            </button>
-            <Link className={linkClass} href="/statistics?tab=costs&view=lots">
-              {t("allLots")}
+  if (days.length === 0 || manufacturing.lot_count === 0)
+    return (
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <StatsPanel title={t("closedLots")} className={days.length === 0 ? "lg:col-span-2" : ""}>
+          <div className="grid justify-items-start gap-3 p-4 text-sm">
+            <p>{days.length === 0 ? t("empty") : t("noLotsClosed", { currency })}</p>
+            <Link
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+              href={lotHref(null)}
+            >
+              {t("openLots")}
             </Link>
-          </p>
-        </section>
-      ) : (
-        <>
-          <div className="grid divide-border rounded-lg border bg-card sm:grid-cols-3 sm:divide-x">
-            <Headline
-              label={t("closedCost")}
+          </div>
+        </StatsPanel>
+        {days.length > 0 && <ReportDetails report={report} onView={onView} />}
+      </div>
+    );
+
+  const lossNote =
+    manufacturing.loss_lot_count === 0
+      ? null
+      : manufacturing.loss_lot_cost === null
+        ? t("lossCountOnly", { count: manufacturing.loss_lot_count })
+        : t("lossIncludes", {
+            count: manufacturing.loss_lot_count,
+            amount: formatMoney(manufacturing.loss_lot_cost, currency),
+          });
+
+  // Without a breakdown the lots take its place.
+  const breakdown = Object.keys(manufacturing.by_category).length > 0;
+  return (
+    <div
+      className={cn(
+        "grid items-start gap-4",
+        breakdown
+          ? "lg:grid-cols-2 2xl:grid-cols-[minmax(0,1fr)_27rem_22rem]"
+          : "lg:grid-cols-[minmax(0,1fr)_22rem]",
+      )}
+    >
+      <StatsPanel
+        title={t("closedLots")}
+        className={cn(breakdown && "lg:col-span-2 2xl:col-span-1")}
+      >
+        <div className="grid divide-y divide-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          <Headline>
+            <Figure
+              size="md"
+              label={t("productionCost")}
               shown={
                 manufacturing.technical_cost === null
                   ? null
                   : formatMoney(manufacturing.technical_cost, currency)
               }
-              note={t("closedCostNote", { count: manufacturing.lot_count })}
-            />
-            <Headline
-              label={t("averagePiece")}
-              shown={average === null ? null : formatMoney(average, currency)}
-              note={t(manufacturing.loss_lot_count > 0 ? "averageNoteLoss" : "averageNote", {
-                accepted: formatNumber(Number(manufacturing.accepted_units)),
-                produced: formatNumber(Number(manufacturing.produced_units)),
-              })}
-            />
-            <Headline
-              label={t("readyNow")}
-              shown={ready === null ? null : formatNumber(ready)}
               note={
-                readsFailed ? (
-                  <Link className={linkClass} href="/statistics?tab=costs&view=lots">
-                    {t("readyUnknown")}
-                  </Link>
-                ) : readsSettled ? (
-                  t("readyNote")
-                ) : (
-                  t("readyChecking")
-                )
+                <span className="text-sm">
+                  {manufacturing.technical_cost === null
+                    ? t("costMissing")
+                    : t("closedCostNote", { count: manufacturing.lot_count })}
+                </span>
               }
             />
-          </div>
-
-          <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_26rem]">
-            <StatsPanel
-              title={t("lotsTitle")}
-              status={
-                <Link className={linkClass} href="/statistics?tab=costs&view=lots">
-                  {t("allLots")}
-                </Link>
+          </Headline>
+          <Headline>
+            <Figure
+              size="md"
+              label={t("averagePerPiece")}
+              shown={average === null ? null : formatMoney(average, currency)}
+              note={
+                <span className="text-sm">
+                  {accepted === 0
+                    ? t("allLoss")
+                    : manufacturing.technical_cost === null
+                      ? t("totalMissing")
+                      : t("acceptedOf", {
+                          accepted: formatNumber(accepted),
+                          count: Number(manufacturing.produced_units),
+                        })}
+                </span>
               }
-            >
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="text-xs text-muted-foreground">
-                      <th scope="col" className={cn(head, "w-auto pl-4 text-left")}>
-                        {t("colLot")}
-                      </th>
-                      <th scope="col" className={head}>
-                        {t("colPerPiece")}
-                      </th>
-                      <th scope="col" className={head}>
-                        {t("colReady")}
-                      </th>
-                      <th scope="col" className={head}>
-                        {t("colAccepted")}
-                      </th>
-                      <th scope="col" className={cn(head, "pr-4")}>
-                        {t("colCost")}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((lot) => {
-                      const now = live.get(lot.lot_id);
-                      const loss = Number(lot.totals.accepted_units) === 0;
-                      return (
-                        <tr key={lot.lot_id} className="border-t hover:bg-muted/50">
-                          <th scope="row" className="max-w-0 min-w-48 py-2.5 pr-3 pl-4 text-left">
-                            <span className="flex min-w-0 items-center gap-2">
-                              <Link
-                                href={lotHref(lot.lot_id)}
-                                className="truncate font-medium hover:underline"
-                              >
-                                {now?.reference ?? t("lotRef", { id: lot.lot_id })}
-                              </Link>
-                              {loss && <Chip tone="destructive">{t("lossTag")}</Chip>}
-                            </span>
-                          </th>
-                          <td className={cn(figure, "font-semibold")}>
-                            {loss ? (
-                              <span className="font-sans text-xs font-normal text-muted-foreground">
-                                {t("noAccepted")}
-                              </span>
-                            ) : (
-                              <Money
-                                value={perPiece(
-                                  lot.totals.technical_cost,
-                                  lot.totals.accepted_units,
-                                )}
-                                currency={currency}
-                              />
-                            )}
-                          </td>
-                          <td className={figure}>
-                            {now?.available_units == null ? "" : formatNumber(now.available_units)}
-                          </td>
-                          <td className={figure}>
-                            {formatNumber(Number(lot.totals.accepted_units))}
-                            <span className="text-xs text-muted-foreground">
-                              {" "}
-                              / {formatNumber(Number(lot.totals.produced_units))}
-                            </span>
-                          </td>
-                          <td className={cn(figure, "pr-4")}>
-                            <Money value={lot.totals.technical_cost} currency={currency} />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+            />
+          </Headline>
+          <Headline>
+            {pending ? (
+              <div className="grid gap-1.5">
+                <span className="text-sm text-muted-foreground">{t("availableNow")}</span>
+                <Skeleton className="h-8 w-28" />
+                <span className="text-sm text-muted-foreground">{t("checkingAvailability")}</span>
               </div>
-            </StatsPanel>
-
-            <CostCategories
-              values={manufacturing.by_category}
-              currency={currency}
-              loss={
-                firstLoss === undefined || manufacturing.loss_lot_cost === null
-                  ? null
-                  : losses.length === 1
-                    ? t("lossIncludedOne", {
-                        name: lossName(firstLoss.lot_id),
-                        amount: formatMoney(manufacturing.loss_lot_cost, currency),
-                      })
-                    : t("lossIncludedMany", {
-                        count: losses.length,
-                        amount: formatMoney(manufacturing.loss_lot_cost, currency),
-                      })
-              }
-            />
-          </div>
-        </>
-      )}
-
-      <section
-        aria-label={t("alsoTitle")}
-        className="grid gap-1 rounded-lg border bg-card px-4 py-3 text-sm"
-      >
-        <h3 className="text-xs font-medium text-muted-foreground">{t("alsoTitle")}</h3>
-        <ul className="grid gap-1.5">
-          <li className="flex flex-wrap items-baseline gap-x-3">
-            <span>
-              {t("printsLine", {
-                amount: formatMoney(totals.attempts.known_cost, currency),
-                coverage: coverageText(totals.attempts.cost_coverage, "priced"),
+            ) : (
+              <Figure
+                size="md"
+                label={t("availableNow")}
+                shown={available === null ? null : t("piecesCount", { count: available })}
+                note={
+                  <span className="grid gap-2 text-sm">
+                    {available === null ? t("availabilityMissing") : t("fromTheseLots")}
+                    {retry}
+                  </span>
+                }
+              />
+            )}
+          </Headline>
+        </div>
+        {lossNote && <p className="border-t px-4 py-3 text-sm text-muted-foreground">{lossNote}</p>}
+        <div className="overflow-x-auto border-t">
+          <table className="w-full table-fixed text-sm">
+            <thead>
+              <tr className="text-muted-foreground">
+                <th scope="col" className={cn(head, "w-2/5 text-left")}>
+                  {t("colLot")}
+                </th>
+                <th scope="col" className={cn(head, "w-1/5")}>
+                  {t("colLotCost")}
+                </th>
+                <th scope="col" className={cn(head, "w-1/5")}>
+                  {t("colPerPiece")}
+                </th>
+                <th scope="col" className={cn(head, "w-1/5")}>
+                  {t("colAvailable")}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((lot) => {
+                const read = reads[lots.indexOf(lot)];
+                const now = live.get(lot.lot_id);
+                const loss = Number(lot.totals.accepted_units) === 0;
+                const cost = lot.totals.technical_cost;
+                return (
+                  <tr key={lot.lot_id} className="border-t hover:bg-muted/50">
+                    <th scope="row" className="px-4 py-2.5 text-left font-normal">
+                      <span className="flex flex-wrap items-center gap-2">
+                        {read?.isPending ? (
+                          <Skeleton className="h-4 w-40" />
+                        ) : (
+                          <Link href={lotHref(lot.lot_id)} className="font-medium hover:underline">
+                            {now?.reference ?? t("lotNameUnavailable")}
+                          </Link>
+                        )}
+                        {loss && <Chip tone="destructive">{t("lossTag")}</Chip>}
+                      </span>
+                    </th>
+                    <td className={cell}>
+                      {cost === null ? (
+                        <Missing why={t("lotCostMissing")} />
+                      ) : (
+                        <Money value={cost} currency={currency} />
+                      )}
+                    </td>
+                    <td className={cell}>
+                      {loss ? (
+                        <span className="font-sans text-muted-foreground">{t("noneAccepted")}</span>
+                      ) : cost === null ? (
+                        <Missing why={t("lotCostMissing")} />
+                      ) : (
+                        <Money
+                          value={perPiece(cost, lot.totals.accepted_units)}
+                          currency={currency}
+                        />
+                      )}
+                    </td>
+                    <td className={cn(cell, "font-sans")}>
+                      {read?.isPending ? (
+                        <Skeleton className="ms-auto h-4 w-16" />
+                      ) : now?.available_units == null ? (
+                        <Missing why={t("lotAvailabilityMissing")} />
+                      ) : (
+                        t("piecesCount", { count: now.available_units })
+                      )}
+                    </td>
+                  </tr>
+                );
               })}
-            </span>
-            <button type="button" className={linkClass} onClick={() => onView("prints")}>
-              {t("reviewPrints")}
-            </button>
-          </li>
-          {delivered.shipments > 0 && (
-            <li className="flex flex-wrap items-baseline gap-x-3">
-              <span>
-                {t("shipmentsLine", {
-                  count: delivered.shipments,
-                  pieces: t("piecesCount", { count: Number(delivered.units) }),
-                  amount: formatMoney(delivered.posted_cost, currency),
-                })}
-                {delivered.by_category.manufacturing !== undefined &&
-                  " " +
-                    t("shipmentsIncludes", {
-                      amount: formatMoney(delivered.by_category.manufacturing, currency),
-                    })}
-              </span>
-              <Link className={linkClass} href="/statistics?tab=costs&view=shipments">
-                {t("viewShipments")}
-              </Link>
-            </li>
-          )}
-          {adjustments.entry_count > 0 && (
-            <li className="flex flex-wrap items-baseline gap-x-3">
-              <span>
-                {t("adjustmentsLine", {
-                  count: adjustments.entry_count,
-                  amount: formatMoney(
-                    adjustments.posted_amount ?? adjustments.technical_amount,
-                    currency,
-                  ),
-                })}
-              </span>
-            </li>
-          )}
-          <li className="flex flex-wrap items-baseline gap-x-3">
-            <span>{t("detailLine")}</span>
-            <button type="button" className={linkClass} onClick={() => onView("trends")}>
-              {t("seeTrends")}
-            </button>
-            <button type="button" className={linkClass} onClick={() => onView("records")}>
-              {t("openRecords")}
-            </button>
-          </li>
-          {report.periods.length > 0 && (
-            <li className="flex flex-wrap items-baseline gap-x-3">
-              <span>
-                {t("periodsLine", {
-                  count: new Set(report.periods.map((period) => period.period_id)).size,
-                  amount: formatMoney(totals.period_expenses.technical_amount, currency),
-                })}
-              </span>
-              <Link className={linkClass} href="/statistics?tab=costs&view=expenses">
-                {t("openExpenses")}
-              </Link>
-            </li>
-          )}
-        </ul>
-      </section>
+            </tbody>
+          </table>
+        </div>
+      </StatsPanel>
+      <CostBreakdown values={manufacturing.by_category} currency={currency} />
+      <ReportDetails report={report} onView={onView} />
     </div>
-  );
-}
-
-/** Where the closed lots' cost went, largest first, with the loss it includes. */
-function CostCategories({
-  values,
-  currency,
-  loss,
-}: {
-  values: Record<string, string>;
-  currency: string;
-  loss: string | null;
-}) {
-  const [all, setAll] = useState(false);
-  const entries = Object.entries(values).sort(([, a], [, b]) => Number(b) - Number(a));
-  const [largest] = entries;
-  if (largest === undefined) return null;
-  const shown = all ? entries : entries.slice(0, CATEGORIES_SHOWN);
-  return (
-    <StatsPanel title={t("whereItWent")}>
-      <div className="grid gap-3 p-4">
-        <RankingList
-          label={t("whereItWent")}
-          links={false}
-          scale={Number(largest[1])}
-          items={shown.map(([key, amount]) => ({
-            key,
-            label: label(key),
-            value: Number(amount),
-            shown: formatMoney(amount, currency),
-          }))}
-        />
-        {entries.length > CATEGORIES_SHOWN && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="justify-self-start"
-            onClick={() => setAll(!all)}
-          >
-            {all ? t("showFewer") : t("showAllCategories", { count: entries.length })}
-          </Button>
-        )}
-        {loss && <p className="border-t pt-3 text-sm text-muted-foreground">{loss}</p>}
-      </div>
-    </StatsPanel>
   );
 }

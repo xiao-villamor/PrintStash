@@ -111,18 +111,35 @@ function Results({
   period,
   view,
   onView,
-  onChangeDates,
 }: {
   filters: ReportFilters;
   /** The period control, set in the report's bar. */
   period: ReactNode;
   view: ReportView;
   onView: (view: ReportView) => void;
-  onChangeDates: () => void;
 }) {
   useUiLocale();
   const query = useReportRead(["summary", filters], (signal) => readCostReport(filters, signal));
   const refresh = () => void query.refetch();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const origin = useRef<ReportView | null>(null);
+  const shown = useRef(view);
+  // Opening a detail moves focus to its heading; Back returns it to the row
+  // that opened it. A report loaded straight onto a view keeps focus alone.
+  useEffect(() => {
+    if (shown.current === view) return;
+    shown.current = view;
+    if (view !== "summary") heading.current?.focus();
+    else
+      body.current
+        ?.querySelector<HTMLElement>(`[data-report-view="${origin.current ?? ""}"]`)
+        ?.focus();
+  }, [view]);
+  const open = (next: ReportView) => {
+    if (next !== "summary") origin.current = next;
+    onView(next);
+  };
   if (query.isPending) return <Loading />;
   if (query.isError)
     return <ReportError error={query.error} fallback="reportFailed" retry={refresh} />;
@@ -138,12 +155,14 @@ function Results({
                 variant="ghost"
                 type="button"
                 className="self-center"
-                onClick={() => onView("summary")}
+                onClick={() => open("summary")}
               >
                 <ArrowLeft className="size-4" aria-hidden />
                 {t("backToReport")}
               </Button>
-              <h3 className="text-base font-semibold">{t(viewLabel[view])}</h3>
+              <h3 ref={heading} tabIndex={-1} className="text-base font-semibold outline-none">
+                {t(viewLabel[view])}
+              </h3>
             </>
           )}
           {period}
@@ -157,7 +176,7 @@ function Results({
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
-            variant="ghost"
+            variant="outline"
             type="button"
             aria-label={t("refresh")}
             title={t("refresh")}
@@ -169,15 +188,16 @@ function Results({
           <Export key={JSON.stringify(cut)} cut={cut} />
         </div>
       </div>
-      {days.length === 0 ? (
+      {view === "summary" ? (
+        <div ref={body}>
+          <ReportOverview report={query.data} onView={open} />
+        </div>
+      ) : days.length === 0 ? (
         <p role="status" className="rounded-lg border p-4 text-sm text-muted-foreground">
           {t("empty")}
         </p>
       ) : (
         <>
-          {view === "summary" && (
-            <ReportOverview report={query.data} onView={onView} onChangeDates={onChangeDates} />
-          )}
           {view === "prints" && (
             <>
               <SetupChecklist
@@ -264,7 +284,6 @@ function Workspace({ currency }: { currency: string | null }) {
           period={period}
           view={view}
           onView={(next) => navigate((search) => search.set("report", next))}
-          onChangeDates={() => setPicking(true)}
         />
       )}
     </section>

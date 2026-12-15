@@ -8192,8 +8192,7 @@
   "costReports.viewPrints": "Impressions",
   "costReports.viewTrends": "Tendances",
   "costReports.viewRecords": "Registres",
-  "costReports.backToReport": "Rapport",
-  "costReports.changePeriod": "Changer la période",
+  "costReports.backToReport": "Retour au rapport",
   "costReports.periodTitle": "Période du rapport",
   "costReports.presetThisMonth": "Ce mois-ci",
   "costReports.presetLastMonth": "Mois dernier",
@@ -8205,20 +8204,59 @@
   "costReports.nextMonth": "Mois suivant",
   "costReports.pickLastDay": "Choisissez maintenant le dernier jour",
   "costReports.closedCost": "Coût des lots clôturés",
+  "costReports.closedLots": "Lots clôturés",
+  "costReports.productionCost": "Coût de production",
+  "costReports.averagePerPiece": "Moyenne par pièce",
+  "costReports.acceptedOf": {
+    "one": "{accepted} pièce acceptée sur {count}",
+    "other": "{accepted} pièces acceptées sur {count}"
+  },
+  "costReports.availableNow": "Disponibles à l'envoi",
+  "costReports.fromTheseLots": "Uniquement de ces lots",
+  "costReports.checkingAvailability": "Vérification de la disponibilité…",
+  "costReports.availabilityMissing": "La disponibilité manque pour un ou plusieurs lots.",
+  "costReports.lossIncludes": {
+    "one": "Inclut {amount} provenant de {count} lot sans pièce acceptée.",
+    "other": "Inclut {amount} provenant de {count} lots sans pièce acceptée."
+  },
+  "costReports.lossCountOnly": {
+    "one": "{count} lot n'a eu aucune pièce acceptée.",
+    "other": "{count} lots n'ont eu aucune pièce acceptée."
+  },
+  "costReports.allLoss": "Aucune pièce n'a été acceptée dans ces lots.",
+  "costReports.costMissing": "Le rapport n'a aucun coût pour ces lots.",
+  "costReports.totalMissing": "Le coût total manque.",
+  "costReports.lotCostMissing": "Le coût de ce lot manque.",
+  "costReports.lotAvailabilityMissing": "La disponibilité de ce lot manque.",
+  "costReports.lotNameUnavailable": "Nom du lot indisponible",
+  "costReports.noneAccepted": "Aucune acceptée",
+  "costReports.costBreakdown": "Répartition du coût",
+  "costReports.otherCosts": "Autres coûts",
+  "costReports.reportDetails": "Détails du rapport",
+  "costReports.trendsNote": "Coûts et énergie par jour",
+  "costReports.recordsNote": "Enregistrements sources et totaux",
+  "costReports.printsSomePriced": {
+    "one": "{n} impression sur {count} entièrement chiffrée",
+    "other": "{n} impressions sur {count} entièrement chiffrées"
+  },
+  "costReports.printsAllPriced": {
+    "one": "{count} impression entièrement chiffrée",
+    "other": "Les {count} impressions entièrement chiffrées"
+  },
+  "costReports.printsNonePriced": {
+    "one": "Aucune impression n'est entièrement chiffrée.",
+    "other": "Aucune impression n'est entièrement chiffrée."
+  },
+  "costReports.noPrintsFinished": "Aucune impression terminée sur cette période.",
   "costReports.closedCostNote": {
     "one": "{count} lot clôturé sur la période",
     "other": "{count} lots clôturés sur la période"
   },
-  "costReports.averagePiece": "Moyenne par pièce acceptée",
-  "costReports.averageNote": "{accepted} acceptées sur {produced} produites",
-  "costReports.averageNoteLoss": "{accepted} acceptées sur {produced} produites · pertes incluses",
-  "costReports.readyNow": "Prêtes à expédier",
   "costReports.readyNote": "Pièces libres aujourd’hui dans ces lots",
-  "costReports.readyChecking": "Vérification des lots…",
-  "costReports.readyUnknown": "Vérifiez la disponibilité dans Lots de production",
-  "costReports.lotsTitle": "Lots clôturés sur la période",
   "costReports.allLots": "Tous les lots de production",
   "costReports.colLot": "Lot",
+  "costReports.colLotCost": "Coût du lot",
+  "costReports.colAvailable": "Disponibles",
   "costReports.colPerPiece": "Par pièce",
   "costReports.colReady": "Prêtes",
   "costReports.colAccepted": "Acceptées",
@@ -8226,30 +8264,11 @@
   "costReports.lossTag": "Perte",
   "costReports.noAccepted": "Aucune pièce acceptée",
   "costReports.noLotsClosed": "Aucun lot clôturé en {currency} sur cette période.",
-  "costReports.whereItWent": "Où est allé le coût",
-  "costReports.showAllCategories": "Afficher les {count}",
-  "costReports.showFewer": "Afficher moins",
-  "costReports.lossIncludedOne": "Inclut {name}, une perte de {amount} sans pièce acceptée.",
-  "costReports.lossIncludedMany": "Inclut {count} lots sans pièce acceptée, une perte de {amount}.",
-  "costReports.alsoTitle": "Aussi sur la période",
   "costReports.printsLine": "Coût des impressions : {amount} connus, {coverage}.",
   "costReports.reviewPrints": "Voir les impressions",
-  "costReports.detailLine": "Coût et énergie jour par jour, et chaque enregistrement derrière ces chiffres.",
-  "costReports.seeTrends": "Voir les tendances",
-  "costReports.openRecords": "Ouvrir les enregistrements",
   "costReports.piecesCount": {
     "one": "{count} pièce",
     "other": "{count} pièces"
-  },
-  "costReports.shipmentsLine": {
-    "one": "{count} envoi, {pieces}, {amount} à l’expédition.",
-    "other": "{count} envois, {pieces}, {amount} à l’expédition."
-  },
-  "costReports.shipmentsIncludes": "Dont {amount} de coût de production déjà compté dans les lots.",
-  "costReports.adjustmentsLine": "{count} avoirs et retours, {amount}.",
-  "costReports.periodsLine": {
-    "one": "{count} période de dépenses, {amount}. Hors coût par pièce.",
-    "other": "{count} périodes de dépenses, {amount}. Hors coût par pièce."
   },
   "costReports.zone": "Dates locales · {timezone}",
   "costReports.start": "Du",
@@ -8372,10 +8391,8 @@
   "costReports.receiptEnergy": "Énergie du justificatif",
   "costReports.energySource": "Source des données d’énergie",
   "costReports.estimatedReceipt": "Inclut des coûts estimés.",
-  "costReports.openLots": "Ouvrir la gestion des lots",
+  "costReports.openLots": "Lots de production",
   "costReports.openShipments": "Ouvrir la gestion des expéditions",
-  "costReports.openExpenses": "Ouvrir les dépenses",
-  "costReports.viewShipments": "Ouvrir les envois",
   "costReports.attempt": "Tentative",
   "costReports.lot": "Lot",
   "costReports.piece": "Par pièce",

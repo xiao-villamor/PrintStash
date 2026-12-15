@@ -8108,8 +8108,7 @@
   "costReports.viewPrints": "印刷",
   "costReports.viewTrends": "推移",
   "costReports.viewRecords": "記録",
-  "costReports.backToReport": "レポート",
-  "costReports.changePeriod": "期間を変更",
+  "costReports.backToReport": "レポートに戻る",
   "costReports.periodTitle": "レポート期間",
   "costReports.presetThisMonth": "今月",
   "costReports.presetLastMonth": "先月",
@@ -8121,19 +8120,52 @@
   "costReports.nextMonth": "次の月",
   "costReports.pickLastDay": "次に最終日を選んでください",
   "costReports.closedCost": "締めたロットのコスト",
+  "costReports.closedLots": "締めたロット",
+  "costReports.productionCost": "製造コスト",
+  "costReports.averagePerPiece": "1 個あたりの平均",
+  "costReports.acceptedOf": {
+    "other": "{count} 個中 {accepted} 個が合格"
+  },
+  "costReports.availableNow": "今すぐ出荷可能",
+  "costReports.fromTheseLots": "これらのロットのみ",
+  "costReports.checkingAvailability": "在庫を確認中…",
+  "costReports.availabilityMissing": "1 つ以上のロットで在庫数がわかりません。",
+  "costReports.lossIncludes": {
+    "other": "合格品のない {count} ロットの {amount} を含みます。"
+  },
+  "costReports.lossCountOnly": {
+    "other": "{count} ロットに合格品がありませんでした。"
+  },
+  "costReports.allLoss": "これらのロットで合格品はありませんでした。",
+  "costReports.costMissing": "これらのロットのコストがレポートにありません。",
+  "costReports.totalMissing": "総コストがわかりません。",
+  "costReports.lotCostMissing": "このロットのコストがわかりません。",
+  "costReports.lotAvailabilityMissing": "このロットの在庫数がわかりません。",
+  "costReports.lotNameUnavailable": "ロット名を取得できません",
+  "costReports.noneAccepted": "合格なし",
+  "costReports.costBreakdown": "コストの内訳",
+  "costReports.otherCosts": "その他のコスト",
+  "costReports.reportDetails": "レポートの詳細",
+  "costReports.trendsNote": "日ごとのコストと電力",
+  "costReports.recordsNote": "元の記録と合計",
+  "costReports.printsSomePriced": {
+    "other": "{count} 件中 {n} 件のプリントに価格がすべてあります"
+  },
+  "costReports.printsAllPriced": {
+    "other": "{count} 件すべてのプリントに価格があります"
+  },
+  "costReports.printsNonePriced": {
+    "other": "価格がすべてそろったプリントはありません。"
+  },
+  "costReports.noPrintsFinished": "この期間に完了したプリントはありません。",
   "costReports.closedCostNote": {
     "other": "この期間に締めたロット {count} 件"
   },
-  "costReports.averagePiece": "合格品 1 個あたりの平均",
-  "costReports.averageNote": "製造 {produced} 個中 合格 {accepted} 個",
-  "costReports.averageNoteLoss": "製造 {produced} 個中 合格 {accepted} 個 · 損失を含む",
-  "costReports.readyNow": "今すぐ出荷可能",
   "costReports.readyNote": "これらのロットで現在空いている個数",
-  "costReports.readyChecking": "ロットを確認中…",
-  "costReports.readyUnknown": "生産ロットで在庫を確認",
-  "costReports.lotsTitle": "この期間に締めたロット",
   "costReports.allLots": "すべての生産ロット",
   "costReports.colLot": "ロット",
+  "costReports.colLotCost": "ロットのコスト",
+  "costReports.colAvailable": "現在の在庫",
   "costReports.colPerPiece": "1 個あたり",
   "costReports.colReady": "出荷可能",
   "costReports.colAccepted": "合格",
@@ -8141,27 +8173,10 @@
   "costReports.lossTag": "損失",
   "costReports.noAccepted": "合格品なし",
   "costReports.noLotsClosed": "この期間に {currency} で締めたロットはありません。",
-  "costReports.whereItWent": "コストの内訳",
-  "costReports.showAllCategories": "{count} 件すべて表示",
-  "costReports.showFewer": "表示を減らす",
-  "costReports.lossIncludedOne": "合格品のない {name}（損失 {amount}）を含みます。",
-  "costReports.lossIncludedMany": "合格品のないロット {count} 件（損失 {amount}）を含みます。",
-  "costReports.alsoTitle": "この期間のその他",
   "costReports.printsLine": "印刷コスト：判明分 {amount}、{coverage}。",
   "costReports.reviewPrints": "印刷を確認",
-  "costReports.detailLine": "日ごとのコストと電力、そしてこれらの数値の元になる記録。",
-  "costReports.seeTrends": "推移を見る",
-  "costReports.openRecords": "記録を開く",
   "costReports.piecesCount": {
     "other": "{count} 個"
-  },
-  "costReports.shipmentsLine": {
-    "other": "出荷 {count} 件、{pieces}、出荷時 {amount}。"
-  },
-  "costReports.shipmentsIncludes": "うち {amount} はロットで計上済みの製造コストです。",
-  "costReports.adjustmentsLine": "返金・返品 {count} 件、{amount}。",
-  "costReports.periodsLine": {
-    "other": "期間経費 {count} 件、{amount}。1 個あたりのコストには含めません。"
   },
   "costReports.zone": "現地日付 · {timezone}",
   "costReports.start": "開始日",
@@ -8284,10 +8299,8 @@
   "costReports.receiptEnergy": "明細の電力量",
   "costReports.energySource": "電力量データの取得元",
   "costReports.estimatedReceipt": "推定原価を含みます。",
-  "costReports.openLots": "ロット管理を開く",
+  "costReports.openLots": "製造ロット",
   "costReports.openShipments": "出荷管理を開く",
-  "costReports.openExpenses": "経費を開く",
-  "costReports.viewShipments": "出荷を開く",
   "costReports.attempt": "試行",
   "costReports.lot": "ロット",
   "costReports.piece": "部品ごと",

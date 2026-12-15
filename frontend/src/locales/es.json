@@ -8192,8 +8192,7 @@
   "costReports.viewPrints": "Impresiones",
   "costReports.viewTrends": "Tendencias",
   "costReports.viewRecords": "Registros",
-  "costReports.backToReport": "Informe",
-  "costReports.changePeriod": "Cambiar periodo",
+  "costReports.backToReport": "Volver al informe",
   "costReports.periodTitle": "Periodo del informe",
   "costReports.presetThisMonth": "Este mes",
   "costReports.presetLastMonth": "Mes pasado",
@@ -8205,20 +8204,59 @@
   "costReports.nextMonth": "Mes siguiente",
   "costReports.pickLastDay": "Ahora elige el último día",
   "costReports.closedCost": "Coste de los lotes cerrados",
+  "costReports.closedLots": "Lotes cerrados",
+  "costReports.productionCost": "Coste de producción",
+  "costReports.averagePerPiece": "Media por pieza",
+  "costReports.acceptedOf": {
+    "one": "{accepted} de {count} pieza aceptada",
+    "other": "{accepted} de {count} piezas aceptadas"
+  },
+  "costReports.availableNow": "Disponibles para enviar",
+  "costReports.fromTheseLots": "Solo de estos lotes",
+  "costReports.checkingAvailability": "Comprobando disponibilidad…",
+  "costReports.availabilityMissing": "Falta la disponibilidad de uno o más lotes.",
+  "costReports.lossIncludes": {
+    "one": "Incluye {amount} de {count} lote sin piezas aceptadas.",
+    "other": "Incluye {amount} de {count} lotes sin piezas aceptadas."
+  },
+  "costReports.lossCountOnly": {
+    "one": "{count} lote no tuvo piezas aceptadas.",
+    "other": "{count} lotes no tuvieron piezas aceptadas."
+  },
+  "costReports.allLoss": "No se aceptó ninguna pieza en estos lotes.",
+  "costReports.costMissing": "El informe no tiene coste para estos lotes.",
+  "costReports.totalMissing": "Falta el coste total.",
+  "costReports.lotCostMissing": "Falta el coste de este lote.",
+  "costReports.lotAvailabilityMissing": "Falta la disponibilidad de este lote.",
+  "costReports.lotNameUnavailable": "Nombre del lote no disponible",
+  "costReports.noneAccepted": "Ninguna aceptada",
+  "costReports.costBreakdown": "Desglose del coste",
+  "costReports.otherCosts": "Otros costes",
+  "costReports.reportDetails": "Detalles del informe",
+  "costReports.trendsNote": "Costes y energía por día",
+  "costReports.recordsNote": "Registros de origen y totales",
+  "costReports.printsSomePriced": {
+    "one": "{n} de {count} impresión con precio completo",
+    "other": "{n} de {count} impresiones con precio completo"
+  },
+  "costReports.printsAllPriced": {
+    "one": "{count} impresión con precio completo",
+    "other": "Las {count} impresiones con precio completo"
+  },
+  "costReports.printsNonePriced": {
+    "one": "Ninguna impresión tiene precio completo.",
+    "other": "Ninguna impresión tiene precio completo."
+  },
+  "costReports.noPrintsFinished": "No terminó ninguna impresión en este periodo.",
   "costReports.closedCostNote": {
     "one": "{count} lote cerrado en este periodo",
     "other": "{count} lotes cerrados en este periodo"
   },
-  "costReports.averagePiece": "Media por pieza aceptada",
-  "costReports.averageNote": "{accepted} aceptadas de {produced} producidas",
-  "costReports.averageNoteLoss": "{accepted} aceptadas de {produced} producidas · incluye pérdidas",
-  "costReports.readyNow": "Listas para enviar ahora",
   "costReports.readyNote": "Piezas libres hoy en estos lotes",
-  "costReports.readyChecking": "Consultando los lotes…",
-  "costReports.readyUnknown": "Consulta la disponibilidad en Lotes de producción",
-  "costReports.lotsTitle": "Lotes cerrados en este periodo",
   "costReports.allLots": "Todos los lotes de producción",
   "costReports.colLot": "Lote",
+  "costReports.colLotCost": "Coste del lote",
+  "costReports.colAvailable": "Disponibles",
   "costReports.colPerPiece": "Por pieza",
   "costReports.colReady": "Listas ahora",
   "costReports.colAccepted": "Aceptadas",
@@ -8226,30 +8264,11 @@
   "costReports.lossTag": "Pérdida",
   "costReports.noAccepted": "Ninguna pieza aceptada",
   "costReports.noLotsClosed": "No se cerró ningún lote en {currency} en este periodo.",
-  "costReports.whereItWent": "En qué se fue el coste",
-  "costReports.showAllCategories": "Ver las {count}",
-  "costReports.showFewer": "Ver menos",
-  "costReports.lossIncludedOne": "Incluye {name}, una pérdida de {amount} sin piezas aceptadas.",
-  "costReports.lossIncludedMany": "Incluye {count} lotes sin piezas aceptadas, una pérdida de {amount}.",
-  "costReports.alsoTitle": "También en este periodo",
   "costReports.printsLine": "Coste de impresiones: {amount} conocidos, {coverage}.",
   "costReports.reviewPrints": "Revisar impresiones",
-  "costReports.detailLine": "Coste y energía día a día, y cada registro detrás de estas cifras.",
-  "costReports.seeTrends": "Ver tendencias",
-  "costReports.openRecords": "Abrir registros",
   "costReports.piecesCount": {
     "one": "{count} pieza",
     "other": "{count} piezas"
-  },
-  "costReports.shipmentsLine": {
-    "one": "{count} envío, {pieces}, {amount} al despachar.",
-    "other": "{count} envíos, {pieces}, {amount} al despachar."
-  },
-  "costReports.shipmentsIncludes": "De ello, {amount} es coste de producción ya contado en los lotes.",
-  "costReports.adjustmentsLine": "{count} abonos y devoluciones, {amount}.",
-  "costReports.periodsLine": {
-    "one": "{count} periodo de gastos, {amount}. Separado del coste por pieza.",
-    "other": "{count} periodos de gastos, {amount}. Separados del coste por pieza."
   },
   "costReports.zone": "Fechas locales · {timezone}",
   "costReports.start": "Desde",
@@ -8372,10 +8391,8 @@
   "costReports.receiptEnergy": "Energía del recibo",
   "costReports.energySource": "Fuente del dato energético",
   "costReports.estimatedReceipt": "Incluye costes estimados.",
-  "costReports.openLots": "Abrir gestión de lotes",
+  "costReports.openLots": "Lotes de producción",
   "costReports.openShipments": "Abrir gestión de envíos",
-  "costReports.openExpenses": "Abrir gastos",
-  "costReports.viewShipments": "Abrir envíos",
   "costReports.attempt": "Intento",
   "costReports.lot": "Lote",
   "costReports.piece": "Por pieza",

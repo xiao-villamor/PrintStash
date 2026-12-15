@@ -8192,8 +8192,7 @@
   "costReports.viewPrints": "Drucke",
   "costReports.viewTrends": "Verlauf",
   "costReports.viewRecords": "Belege",
-  "costReports.backToReport": "Bericht",
-  "costReports.changePeriod": "Zeitraum ändern",
+  "costReports.backToReport": "Zurück zum Bericht",
   "costReports.periodTitle": "Berichtszeitraum",
   "costReports.presetThisMonth": "Dieser Monat",
   "costReports.presetLastMonth": "Letzter Monat",
@@ -8205,20 +8204,59 @@
   "costReports.nextMonth": "Nächster Monat",
   "costReports.pickLastDay": "Wähle jetzt den letzten Tag",
   "costReports.closedCost": "Kosten abgeschlossener Lose",
+  "costReports.closedLots": "Abgeschlossene Lose",
+  "costReports.productionCost": "Produktionskosten",
+  "costReports.averagePerPiece": "Durchschnitt pro Teil",
+  "costReports.acceptedOf": {
+    "one": "{accepted} von {count} Teil angenommen",
+    "other": "{accepted} von {count} Teilen angenommen"
+  },
+  "costReports.availableNow": "Jetzt versandbereit",
+  "costReports.fromTheseLots": "Nur aus diesen Losen",
+  "costReports.checkingAvailability": "Verfügbarkeit wird geprüft…",
+  "costReports.availabilityMissing": "Für ein oder mehrere Lose fehlt die Verfügbarkeit.",
+  "costReports.lossIncludes": {
+    "one": "Enthält {amount} aus {count} Los ohne angenommene Teile.",
+    "other": "Enthält {amount} aus {count} Losen ohne angenommene Teile."
+  },
+  "costReports.lossCountOnly": {
+    "one": "{count} Los hatte keine angenommenen Teile.",
+    "other": "{count} Lose hatten keine angenommenen Teile."
+  },
+  "costReports.allLoss": "In diesen Losen wurde kein Teil angenommen.",
+  "costReports.costMissing": "Der Bericht hat keine Kosten für diese Lose.",
+  "costReports.totalMissing": "Die Gesamtkosten fehlen.",
+  "costReports.lotCostMissing": "Die Kosten dieses Loses fehlen.",
+  "costReports.lotAvailabilityMissing": "Die Verfügbarkeit dieses Loses fehlt.",
+  "costReports.lotNameUnavailable": "Losname nicht verfügbar",
+  "costReports.noneAccepted": "Keine angenommen",
+  "costReports.costBreakdown": "Kostenaufschlüsselung",
+  "costReports.otherCosts": "Sonstige Kosten",
+  "costReports.reportDetails": "Berichtsdetails",
+  "costReports.trendsNote": "Tägliche Kosten und Energie",
+  "costReports.recordsNote": "Quelleinträge und Summen",
+  "costReports.printsSomePriced": {
+    "one": "{n} von {count} Druck vollständig bepreist",
+    "other": "{n} von {count} Drucken vollständig bepreist"
+  },
+  "costReports.printsAllPriced": {
+    "one": "{count} Druck vollständig bepreist",
+    "other": "Alle {count} Drucke vollständig bepreist"
+  },
+  "costReports.printsNonePriced": {
+    "one": "Kein Druck ist vollständig bepreist.",
+    "other": "Kein Druck ist vollständig bepreist."
+  },
+  "costReports.noPrintsFinished": "In diesem Zeitraum wurde kein Druck abgeschlossen.",
   "costReports.closedCostNote": {
     "one": "{count} Los in diesem Zeitraum abgeschlossen",
     "other": "{count} Lose in diesem Zeitraum abgeschlossen"
   },
-  "costReports.averagePiece": "Durchschnitt pro angenommenem Stück",
-  "costReports.averageNote": "{accepted} von {produced} produzierten angenommen",
-  "costReports.averageNoteLoss": "{accepted} von {produced} produzierten angenommen · inklusive Verluste",
-  "costReports.readyNow": "Jetzt versandbereit",
   "costReports.readyNote": "Heute freie Stücke in diesen Losen",
-  "costReports.readyChecking": "Lose werden geprüft…",
-  "costReports.readyUnknown": "Verfügbarkeit unter Produktionslose prüfen",
-  "costReports.lotsTitle": "In diesem Zeitraum abgeschlossene Lose",
   "costReports.allLots": "Alle Produktionslose",
   "costReports.colLot": "Los",
+  "costReports.colLotCost": "Loskosten",
+  "costReports.colAvailable": "Jetzt verfügbar",
   "costReports.colPerPiece": "Pro Stück",
   "costReports.colReady": "Jetzt frei",
   "costReports.colAccepted": "Angenommen",
@@ -8226,30 +8264,11 @@
   "costReports.lossTag": "Verlust",
   "costReports.noAccepted": "Keine angenommenen Stücke",
   "costReports.noLotsClosed": "In diesem Zeitraum wurde kein Los in {currency} abgeschlossen.",
-  "costReports.whereItWent": "Wohin die Kosten gingen",
-  "costReports.showAllCategories": "Alle {count} anzeigen",
-  "costReports.showFewer": "Weniger anzeigen",
-  "costReports.lossIncludedOne": "Enthält {name}, einen Verlust von {amount} ohne angenommene Stücke.",
-  "costReports.lossIncludedMany": "Enthält {count} Lose ohne angenommene Stücke, ein Verlust von {amount}.",
-  "costReports.alsoTitle": "Außerdem in diesem Zeitraum",
   "costReports.printsLine": "Druckkosten: {amount} bekannt, {coverage}.",
   "costReports.reviewPrints": "Drucke prüfen",
-  "costReports.detailLine": "Kosten und Energie Tag für Tag und jeder Eintrag hinter diesen Zahlen.",
-  "costReports.seeTrends": "Verlauf ansehen",
-  "costReports.openRecords": "Einträge öffnen",
   "costReports.piecesCount": {
     "one": "{count} Stück",
     "other": "{count} Stück"
-  },
-  "costReports.shipmentsLine": {
-    "one": "{count} Sendung, {pieces}, {amount} beim Versand.",
-    "other": "{count} Sendungen, {pieces}, {amount} beim Versand."
-  },
-  "costReports.shipmentsIncludes": "Davon sind {amount} Produktionskosten, die schon in den Losen zählen.",
-  "costReports.adjustmentsLine": "{count} Gutschriften und Rücksendungen, {amount}.",
-  "costReports.periodsLine": {
-    "one": "{count} Ausgabenzeitraum, {amount}. Getrennt von den Stückkosten.",
-    "other": "{count} Ausgabenzeiträume, {amount}. Getrennt von den Stückkosten."
   },
   "costReports.zone": "Lokale Daten · {timezone}",
   "costReports.start": "Von",
@@ -8372,10 +8391,8 @@
   "costReports.receiptEnergy": "Energie laut Beleg",
   "costReports.energySource": "Energiedatenquelle",
   "costReports.estimatedReceipt": "Enthält geschätzte Kosten.",
-  "costReports.openLots": "Losverwaltung öffnen",
+  "costReports.openLots": "Produktionslose",
   "costReports.openShipments": "Sendungsverwaltung öffnen",
-  "costReports.openExpenses": "Ausgaben öffnen",
-  "costReports.viewShipments": "Sendungen öffnen",
   "costReports.attempt": "Druckversuch",
   "costReports.lot": "Los",
   "costReports.piece": "Pro Stück",
