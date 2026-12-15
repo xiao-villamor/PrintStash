@@ -5,9 +5,15 @@ from decimal import Decimal, localcontext
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from app.modules.printing.expenses.allocation import (
+    Allocation,
+    AllocationSpan,
+    PositionRange,
+)
 from app.modules.printing.expenses.calculation import (
     calculate_budget,
     calculate_lot,
+    calculate_shipment,
     compose_expenses,
 )
 from app.modules.printing.expenses.money import Currency, Money
@@ -258,3 +264,83 @@ class TestCalculation:
             )
             quote = calculate_budget(Money("EUR", 1), 1, pricing)
         assert quote.price_before_tax == Money("EUR", 1_000_000)
+
+
+_PRICING = BudgetPricing(
+    failure_rate=Decimal("0"),
+    margin_rate=Decimal("0"),
+    commission_rate=Decimal("0"),
+    tax_rate=Decimal("0"),
+)
+_PERCENT = LINE.validate_python(
+    {
+        "kind": "percentage",
+        "category": "commission",
+        "label": "Marketplace",
+        "rate": "0.1",
+        "base_amount": "25",
+    }
+)
+
+
+class TestCalculationRefusals:
+    def test_values_a_percentage_line_on_its_base(self) -> None:
+        composed = compose_expenses("EUR", ExpenseScope.SHIPMENT, [_PERCENT])
+
+        assert composed.amount.micros == 2_500_000
+
+    @pytest.mark.parametrize(
+        ("scope", "units", "message"),
+        [
+            (ExpenseScope.PIECE, None, "accepted unit count"),
+            (ExpenseScope.LOT, 2, "Only piece expenses"),
+            (ExpenseScope.PIECE, -1, "exclusive end ordinal"),
+        ],
+        ids=["piece-without-units", "lot-with-units", "negative-units"],
+    )
+    def test_refuses_a_unit_count_for_the_wrong_scope(
+        self, scope: ExpenseScope, units: int | None, message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            compose_expenses("EUR", scope, [fixed("1")], accepted_units=units)
+
+    @pytest.mark.parametrize(
+        ("production", "pieces", "lot_lines", "message"),
+        [
+            (Money("EUR", 1), 0, [], "at least one piece"),
+            (Money("EUR", -1), 1, [], "nonnegative"),
+            (Money("EUR", 1), 1, [_PERCENT], "pricing rates"),
+        ],
+        ids=["no-pieces", "negative-cost", "percentage-line"],
+    )
+    def test_refuses_a_budget_it_cannot_quote(
+        self, production: Money, pieces: int, lot_lines: list, message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            calculate_budget(production, pieces, _PRICING, lot_lines=lot_lines)
+
+    def test_refuses_a_negative_attempt_cost(self) -> None:
+        with pytest.raises(ValueError, match="nonnegative"):
+            calculate_lot("EUR", 1, [Money("EUR", -1)])
+
+
+class TestShipmentRefusals:
+    EUR = Currency("EUR", 2)
+
+    def test_refuses_an_empty_shipment(self) -> None:
+        with pytest.raises(ValueError, match="at least one position"):
+            calculate_shipment(self.EUR, [], [], [])
+
+    def test_refuses_a_lot_in_another_currency(self) -> None:
+        lot = calculate_lot("USD", 1, [Money("USD", 1_000_000)]).allocate(
+            7, Currency("USD", 2)
+        )
+
+        with pytest.raises(ValueError, match="currency"):
+            calculate_shipment(self.EUR, [PositionRange(7, 1, 2)], [lot], [])
+
+    def test_refuses_a_negative_manufacturing_share(self) -> None:
+        lot = Allocation(self.EUR, (AllocationSpan(PositionRange(7, 1, 2), -1),))
+
+        with pytest.raises(ValueError, match="nonnegative"):
+            calculate_shipment(self.EUR, [PositionRange(7, 1, 2)], [lot], [])

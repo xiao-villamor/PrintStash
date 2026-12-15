@@ -697,3 +697,44 @@ class TestCacheInventory:
         with pytest.raises(ProviderError, match="bambu_inventory_invalid_listing"):
             await client.list_files()
         assert ftp.calls[-1] == ("quit",)
+
+
+class TestTransferFailures:
+    """An unexpected transport fault reaches the caller as one provider error."""
+
+    @pytest.mark.asyncio
+    async def test_upload_reports_an_unexpected_fault_as_a_transport_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        client = make_client()
+
+        def fail(*_args: object) -> None:
+            raise OSError("connection reset")
+
+        monkeypatch.setattr(client, "_upload_via_ftps", fail)
+        source = tmp_path / "cube.gcode"
+        source.write_text("G28\n")
+
+        with pytest.raises(ProviderError) as caught:
+            await client.upload(source, "cube.gcode")
+
+        assert caught.value.code == "provider_transport_error"
+
+    @pytest.mark.asyncio
+    async def test_download_removes_a_partial_file_after_an_unexpected_fault(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        client = make_client()
+        destination = tmp_path / "artifact.3mf"
+
+        def fail(_path: str, target: Path, *, max_bytes: int) -> None:
+            target.write_bytes(b"partial")
+            raise OSError("connection reset")
+
+        monkeypatch.setattr(client, "_download_via_ftps", fail)
+
+        with pytest.raises(ProviderError) as caught:
+            await client.download_artifact("cache/a.3mf", destination, max_bytes=1024)
+
+        assert caught.value.code == "provider_transport_error"
+        assert not destination.exists()

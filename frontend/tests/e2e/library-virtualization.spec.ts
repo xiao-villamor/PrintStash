@@ -1,5 +1,5 @@
 /** Loaded pages keep their cursor order while measured rows bound the mounted cards. */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   aModel,
   aModelListItem,
@@ -10,6 +10,27 @@ import { useMockApi, collectPageProblems } from "./_setup";
 import { scrollToLibraryEntry } from "./_scroll";
 
 useMockApi();
+
+/**
+ * Rows are measured on the frames after they mount and move what follows them.
+ * Return the entry's top once it and the scroll position hold for three frames,
+ * so the test reads the same position the Library captures next.
+ */
+async function settledTop(entry: Locator): Promise<number> {
+  return entry.evaluate(async (node) => {
+    const main = node.closest("main");
+    if (!main) throw new Error("Library entry outside main");
+    let settled = 0;
+    let last = "";
+    while (settled < 3) {
+      await new Promise(requestAnimationFrame);
+      const now = `${main.scrollTop}:${node.getBoundingClientRect().top}`;
+      settled = now === last ? settled + 1 : 0;
+      last = now;
+    }
+    return node.getBoundingClientRect().top;
+  });
+}
 
 // These specs supply synthetic list pages. Supply their matching detail reads
 // too, since visible cards now display revision/geometry evidence from them.
@@ -164,6 +185,9 @@ test.describe("Loaded Library surfaces", () => {
     await scrollLibrary(page, "end");
     const last = page.getByRole("link", { name: /^Model 143 / });
     await expect(last).toBeVisible();
+    // Pick the reading card only once the end rows are measured, or the grid
+    // restores a card the test did not choose.
+    await settledTop(last);
     const anchor = await page.locator("main").evaluate((main) => {
       const { top, bottom } = main.getBoundingClientRect();
       const node = Array.from(main.querySelectorAll<HTMLElement>("[data-library-key]")).find(
@@ -424,7 +448,7 @@ test.describe("Loaded Library surfaces", () => {
         .getByRole("link", { name: "Open page", exact: true });
       await expect(openPage).toBeVisible();
       await scrollToLibraryEntry(page, anchor);
-      const before = await anchor.evaluate((node) => node.getBoundingClientRect().top);
+      const before = await settledTop(anchor);
       // Install before leaving so the query eviction timer uses this clock.
       await page.clock.install();
       await openPage.click();

@@ -38,6 +38,23 @@
   border-top: 1px solid var(--border);
 }
 
+/* A translated action can be wider than a phone-width card. It wraps inside the
+   card instead of overflowing past its start, and keeps one-line height otherwise. */
+.settings-card-foot > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.settings-card-foot button {
+  max-width: 100%;
+  height: auto;
+  min-height: 2rem;
+  /* A one-line label plus padding and border fits the 2rem control height. */
+  padding-block: 0.25rem;
+  white-space: normal;
+  text-wrap: balance;
+}
+
 .settings-grouped > [role="alert"],
 .settings-grouped > [role="status"] {
   padding: 16px 20px;

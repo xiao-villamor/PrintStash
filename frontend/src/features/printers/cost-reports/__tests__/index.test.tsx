@@ -14,6 +14,7 @@ import type {
 import { retirePrivateSessionScope } from "@/lib/auth-store";
 import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
 import { CostReportsPanel } from "..";
+import { reportText } from "../text";
 
 const path = "/api/v1/cost-reports";
 const cutoff = "2026-03-15T13:00:00.123456Z";
@@ -771,5 +772,190 @@ describe("CostReportsPanel", () => {
     expect(
       await screen.findByText("No report records for these dates and currency."),
     ).toBeVisible();
+  });
+
+  describe("references", () => {
+    const current = "GET /api/v1/production-attempts/3/cost";
+
+    it("pages through more attempts than one list shows", async () => {
+      const many = Array.from({ length: 30 }, (_, index) => ({
+        ...attempt,
+        attempt_id: index + 1,
+        job_id: null,
+      }));
+      const app = renderCostReportsPanel({
+        routes: { [`GET ${path}?`]: (url) => json({ ...payload(url), attempts: many }) },
+      });
+      await app.ready();
+      expect(
+        screen.getByText(reportText("referencePage", { first: 1, last: 25, count: 30 })),
+      ).toBeVisible();
+      await app.user.click(screen.getByRole("button", { name: reportText("next") }));
+      expect(
+        screen.getByText(reportText("referencePage", { first: 26, last: 30, count: 30 })),
+      ).toBeVisible();
+      await app.user.click(screen.getByRole("button", { name: reportText("previous") }));
+      expect(screen.getByText(/^Attempt #1 · Job #12/)).toBeVisible();
+    });
+
+    it("explains an attempt cut without a receipt or resolved inputs", async () => {
+      const open = {
+        ...attempt,
+        receipt_id: null,
+        receipt_version: null,
+        currency: null,
+        energy_source: null,
+        energy_estimated: true,
+        energy_requires_review: true,
+        estimated_cost: true,
+        missing: ["outcome"],
+      };
+      const app = renderCostReportsPanel({
+        routes: { [`GET ${path}?`]: (url) => json({ ...payload(url), attempts: [open] }) },
+      });
+      await app.ready();
+      await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
+      const dialog = await screen.findByRole("dialog");
+      for (const key of [
+        "noReceiptAtCut",
+        "energyNeedsReview",
+        "estimatedEnergy",
+        "estimatedReceipt",
+        "missingInputs",
+        "noEnergy",
+      ] as const)
+        expect(within(dialog).getByText(reportText(key))).toBeVisible();
+    });
+
+    it("shows a current receipt whose machine cost includes electricity", async () => {
+      const app = renderCostReportsPanel({
+        routes: {
+          [current]: json({
+            ...receipt,
+            currency: null,
+            estimated: true,
+            reason: "Meter replaced",
+            breakdown: {
+              combined_machine: true,
+              machine: "3",
+              lines: [
+                { kind: "fixed", category: "labor", label: "Polish", amount: "1", total: "1" },
+              ],
+            },
+            energy: { ...receipt.energy, source: null, energy_mwh: null },
+          }),
+        },
+      });
+      await app.ready();
+      await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
+      await app.user.click(await screen.findByText(reportText("currentReceipt")));
+      expect(await screen.findByText(reportText("combined_machine"))).toBeVisible();
+      expect(screen.queryByText(reportText("electricity"))).toBeNull();
+      expect(screen.getByText("Polish")).toBeVisible();
+      expect(screen.getByText("Meter replaced")).toBeVisible();
+      expect(screen.getAllByText(reportText("estimatedReceipt")).length).toBeGreaterThan(0);
+    });
+
+    it("reports a historical revision the history no longer holds", async () => {
+      const app = renderCostReportsPanel({
+        routes: {
+          "GET /api/v1/cost-receipts/91/history?cursor=92": json({ items: [], next_cursor: null }),
+        },
+      });
+      await app.ready();
+      await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
+      await app.user.click(await screen.findByText("Receipt #91 at cutoff · Revision 2"));
+      expect(await screen.findByText(reportText("missingRevision"))).toBeVisible();
+    });
+
+    it("offers a retry when a receipt cannot be read", async () => {
+      const app = renderCostReportsPanel({
+        routes: { [current]: json({ detail: "unavailable" }, 503) },
+      });
+      await app.ready();
+      await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
+      await app.user.click(await screen.findByText(reportText("currentReceipt")));
+      expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
+    });
+  });
+
+  describe("summary", () => {
+    const empty = { ...ledger, entry_count: 0 };
+    const unpriced: AttemptTotals = {
+      ...attempts,
+      known_cost: null,
+      energy: {
+        ...energy,
+        known_kwh: null,
+        measured_kwh: null,
+        estimated_kwh: "0.5",
+        manual_kwh: "0.25",
+        pending_review: 0,
+        by_source: {},
+      },
+      counter_coverage: { observed_seconds: null, possible_seconds: "0", attempts: coverage },
+    };
+    const quiet: ReportTotals = {
+      ...totals,
+      attempts: unpriced,
+      manufacturing: { ...totals.manufacturing, lot_count: 0 },
+      delivered: { ...totals.delivered, shipments: 0 },
+      adjustments: empty,
+      returned_units: "0",
+      restocked_units: "2",
+      period_expenses: empty,
+    };
+
+    it("points to each workspace that has nothing to report yet", async () => {
+      const app = renderCostReportsPanel({
+        routes: { [`GET ${path}?`]: (url) => json({ ...payload(url), totals: quiet }) },
+      });
+      await app.ready();
+      for (const key of ["noLots", "noDelivery", "noExpenses"] as const)
+        expect(screen.getByRole("link", { name: reportText(key) })).toBeVisible();
+      expect(screen.getByText(reportText("notPriced"))).toBeVisible();
+      expect(screen.getByText(reportText("restockedUnits"))).toBeVisible();
+      expect(screen.getByText(reportText("estimatedEnergy"))).toBeVisible();
+      expect(screen.getByText(reportText("manualEnergy"))).toBeVisible();
+    });
+
+    it("describes one outcome with its own coverage", async () => {
+      const app = renderCostReportsPanel();
+      await app.ready();
+      await app.user.selectOptions(
+        screen.getByRole("combobox", { name: reportText("outcome") }),
+        "failed",
+      );
+      expect(screen.getByRole("combobox", { name: reportText("outcome") })).toHaveValue("failed");
+      expect(screen.getByRole("link", { name: reportText("powerHelp") })).toBeVisible();
+    });
+  });
+
+  describe("daily series", () => {
+    async function indicator(metric: Parameters<typeof reportText>[0]) {
+      const app = renderCostReportsPanel();
+      await app.ready();
+      await app.user.selectOptions(
+        screen.getByRole("combobox", { name: reportText("indicator") }),
+        metric,
+      );
+      return screen.getByText(new RegExp(`^${reportText(metric)}`), { selector: "caption" });
+    }
+
+    it("shows a unitless count without a coverage column", async () => {
+      const caption = await indicator("deliveredUnits");
+      expect(caption).toHaveTextContent(
+        `${reportText("deliveredUnits")} · ${reportText("dispatchClock")}`,
+      );
+      const table = within(caption.closest("table") ?? document.body);
+      expect(table.queryByRole("columnheader", { name: reportText("coverage") })).toBeNull();
+    });
+
+    it("names the report currency for a cost", async () => {
+      const caption = await indicator("attemptCost");
+      expect(caption).toHaveTextContent(`${reportText("attemptCost")} (EUR)`);
+      const table = within(caption.closest("table") ?? document.body);
+      expect(table.getByRole("columnheader", { name: reportText("coverage") })).toBeVisible();
+    });
   });
 });

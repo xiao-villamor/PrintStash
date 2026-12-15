@@ -218,3 +218,65 @@ class TestVaultGenerationMiddleware:
         finally:
             release.set()
             await asyncio.gather(task, return_exceptions=True)
+
+
+class TestVaultLease:
+    """Requests on a shared vault hold a generation lease around the refresh."""
+
+    @staticmethod
+    def _scope(kind: str, refresh) -> dict:
+        state = Mock(refresh_vault=refresh)
+        return {
+            "type": kind,
+            "path": "/api/v1/models",
+            "method": "GET",
+            "app": Mock(state=state),
+        }
+
+    @pytest.mark.asyncio
+    async def test_reports_a_busy_vault_to_http(self, monkeypatch):
+        from app.api import vault_generation
+
+        monkeypatch.setattr(vault_generation, "try_lease", Mock(return_value=None))
+        application, send = AsyncMock(), AsyncMock()
+
+        await VaultGenerationMiddleware(application)(
+            self._scope("http", Mock()), AsyncMock(), send
+        )
+
+        start = send.await_args_list[0].args[0]
+        assert start["status"] == 503
+        assert (b"retry-after", b"5") in start["headers"]
+        application.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_closes_a_websocket_on_a_busy_vault(self, monkeypatch):
+        from app.api import vault_generation
+
+        monkeypatch.setattr(vault_generation, "try_lease", Mock(return_value=None))
+        application, send = AsyncMock(), AsyncMock()
+
+        await VaultGenerationMiddleware(application)(
+            self._scope("websocket", Mock()), AsyncMock(), send
+        )
+
+        send.assert_awaited_once_with({"type": "websocket.close", "code": 1013})
+        application.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_releases_the_lease_when_refresh_fails(self, monkeypatch):
+        from app.api import vault_generation
+
+        handle = Mock()
+        monkeypatch.setattr(vault_generation, "try_lease", Mock(return_value=handle))
+        application = AsyncMock()
+
+        with pytest.raises(RuntimeError, match="refresh failed"):
+            await VaultGenerationMiddleware(application)(
+                self._scope("http", Mock(side_effect=RuntimeError("refresh failed"))),
+                AsyncMock(),
+                AsyncMock(),
+            )
+
+        handle.close.assert_called_once_with()
+        application.assert_not_awaited()

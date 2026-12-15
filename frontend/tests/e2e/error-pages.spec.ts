@@ -13,7 +13,10 @@ test.describe("Error pages", () => {
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);
     await page.getByRole("link", { name: "Back to Library" }).click();
-    await expect(page).toHaveURL(/\/$/);
+    // "/" can open the optional Workshop home, so the exit names the Library itself.
+    await expect(page).toHaveURL(
+      (url) => url.pathname === "/" && url.searchParams.get("type") === "all",
+    );
     await expect(page.getByRole("heading", { name: "Page not found" })).toHaveCount(0);
   });
 

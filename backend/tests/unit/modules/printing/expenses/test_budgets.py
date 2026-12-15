@@ -125,3 +125,33 @@ class TestBudgets:
 
         assert old_rates.power_watts is None
         assert old_rates.electricity_per_hour is None
+
+
+def _with_first_line(**changes: object) -> VersionedProductionEstimate:
+    data = _estimate().model_dump(mode="json")
+    data["budget"]["lines"][0].update(changes)
+    return VersionedProductionEstimate.model_validate(data)
+
+
+class TestBudgetRefusals:
+    def test_refuses_a_line_in_another_currency(self) -> None:
+        with pytest.raises(OperationError, match="expense_currency_mismatch"):
+            piece_costs(_with_first_line(currency="USD"))
+
+    @pytest.mark.parametrize("scope", ["shipment", "period"])
+    def test_refuses_a_line_outside_the_run(self, scope: str) -> None:
+        with pytest.raises(OperationError, match="expense_scope_mismatch"):
+            piece_costs(_with_first_line(scope=scope))
+
+    def test_refuses_an_amount_beyond_the_technical_range(self) -> None:
+        estimate = _with_first_line(
+            line={
+                "kind": "fixed",
+                "category": "labor",
+                "label": "Setup",
+                "amount": "9223372036854",
+            }
+        )
+
+        with pytest.raises(OperationError, match="artifact_budget_amount_invalid"):
+            piece_costs(estimate)

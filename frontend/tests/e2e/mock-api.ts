@@ -2793,6 +2793,11 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  // Spoolman settings list consumption receipts that need review; none are pending here.
+  if (url.pathname === "/api/v1/spoolman/consumption-receipts" && req.method === "GET") {
+    sendJson(res, { items: [], next_cursor: null });
+    return;
+  }
   if (url.pathname === "/api/v1/spoolman") {
     if (req.method === "PUT") {
       drainRequest(req, () =>

@@ -5,7 +5,13 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { adminSession, json, memberSession, renderApp } from "@/test-support/render";
+import {
+  adminSession,
+  json,
+  memberSession,
+  renderApp,
+  type RouteTable,
+} from "@/test-support/render";
 import { queryKeys } from "@/lib/query-client";
 import { PrinterOutletSettings, type OutletChange } from "../outlet-select";
 import type { BindingRead, ConnectionRead, ProbeRead } from "@/lib/api/energy";
@@ -73,7 +79,9 @@ function reading(bindable = true): ProbeRead {
   };
 }
 
-function renderOutlet(options: { current?: BindingRead | null; probe?: ProbeRead } = {}) {
+function renderOutlet(
+  options: { current?: BindingRead | null; probe?: ProbeRead; routes?: RouteTable } = {},
+) {
   let commit: OutletChange = null;
   const onChange = vi.fn<(next: OutletChange) => void>((next) => {
     commit = next;
@@ -96,6 +104,7 @@ function renderOutlet(options: { current?: BindingRead | null; probe?: ProbeRead
         json(options.probe ?? reading()),
       [`PUT ${bindingPath}`]: () => json({ ...binding, id: 8, connection_id: 5 }),
       [`DELETE ${bindingPath}?`]: () => new Response(null, { status: 204 }),
+      ...options.routes,
     },
   });
   return { app, onChange, commit: () => (commit === "blocked" ? null : commit?.commit) };
@@ -296,5 +305,53 @@ describe("outlet in the connection editor", () => {
 
     expect(screen.queryByRole("combobox", { name: "Outlet" })).not.toBeInTheDocument();
     expect(app.requests()).toEqual([]);
+  });
+});
+
+describe("outlet states", () => {
+  it("retries an outlet that could not be read", async () => {
+    const user = userEvent.setup();
+    const { app } = renderOutlet({ routes: { [`GET ${bindingPath}`]: () => json({}, 500) } });
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    app.route({ [`GET ${bindingPath}`]: () => json(binding) });
+    await user.click(retry);
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Outlet" })).toHaveValue("4"));
+  });
+
+  it("reports a test that could not start", async () => {
+    const user = userEvent.setup();
+    renderOutlet({
+      routes: {
+        ["POST /api/v1/energy/connections/5/probe"]: () =>
+          json({ detail: "energy_unreachable" }, 502),
+      },
+    });
+    await user.selectOptions(await outletField(), "5");
+    expect(await screen.findByRole("alert")).toBeVisible();
+  });
+
+  it("names a measured counter as the energy source", async () => {
+    renderOutlet({
+      current: { ...binding, energy_entity: "sensor.plug_energy", derived: false },
+    });
+    await outletField();
+    expect(await screen.findByText("Metered counter")).toBeVisible();
+  });
+
+  it("keeps an outlet whose connection is no longer listed", async () => {
+    renderOutlet({ current: { ...binding, connection_id: 9, physical_id: "retired-plug" } });
+    const field = await outletField();
+    await waitFor(() => expect(field).toHaveValue("9"));
+    expect(within(field).getByRole("option", { name: "retired-plug" })).toBeVisible();
+  });
+
+  it("explains a save the server refused", async () => {
+    const user = userEvent.setup();
+    const { commit } = renderOutlet({
+      routes: { [`PUT ${bindingPath}`]: () => json({ detail: "energy_unreachable" }, 502) },
+    });
+    await user.selectOptions(await outletField(), "5");
+    await screen.findByText("Reads 9.0 W now. Assigned when you save.");
+    await expect(commit()!()).rejects.toThrow(Error);
   });
 });

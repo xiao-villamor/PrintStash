@@ -235,7 +235,11 @@ test.describe("language choices", () => {
     test(`keeps the app in ${locale} after a reload`, async ({ page }) => {
       await page.goto("/");
       await page.getByRole("button", { name: "My workspace", exact: true }).click();
-      await page.getByRole("menuitemradio", { name, exact: true }).click();
+      await page.getByRole("menuitem", { name: "Language: English", exact: true }).click();
+      await page
+        .getByRole("menu", { name: "Language", exact: true })
+        .getByRole("menuitemradio", { name, exact: true })
+        .click();
       await expect(page.getByRole("button", { name: workspace, exact: true })).toBeVisible();
 
       await page.reload();
