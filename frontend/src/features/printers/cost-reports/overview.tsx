@@ -55,7 +55,7 @@ export function ReportOverview({
   onChangeDates,
 }: {
   report: CostReport;
-  onView: (view: "prints") => void;
+  onView: (view: "prints" | "trends" | "records") => void;
   onChangeDates: () => void;
 }) {
   const { cut, totals, lots } = report;
@@ -292,6 +292,15 @@ export function ReportOverview({
               </span>
             </li>
           )}
+          <li className="flex flex-wrap items-baseline gap-x-3">
+            <span>{t("detailLine")}</span>
+            <button type="button" className={linkClass} onClick={() => onView("trends")}>
+              {t("seeTrends")}
+            </button>
+            <button type="button" className={linkClass} onClick={() => onView("records")}>
+              {t("openRecords")}
+            </button>
+          </li>
           {report.periods.length > 0 && (
             <li className="flex flex-wrap items-baseline gap-x-3">
               <span>

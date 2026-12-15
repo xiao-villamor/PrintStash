@@ -1,6 +1,6 @@
 import { uiText } from "@/lib/locale";
 import { useQueryClient } from "@tanstack/react-query";
-import { Download, RefreshCw } from "lucide-react";
+import { ArrowLeft, Download, RefreshCw } from "lucide-react";
 import {
   useEffect,
   useId,
@@ -13,7 +13,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
-import { RangeSegments } from "@/components/ui/range-segments";
 import {
   readCostReport,
   readCostReportExport,
@@ -103,9 +102,10 @@ const viewLabel = {
 } as const satisfies Record<ReportView, ReportMessage>;
 
 /**
- * The applied report: one bar with the period, the view and the report's
- * actions, then the view itself. The summary answers what the period cost;
- * prints, trends and records hold the detail behind it.
+ * The applied report: the period and the report's actions, then the summary
+ * that answers what the period cost. Prints, trends and records are the
+ * detail behind it, opened from the summary and left with Back, like a lot,
+ * so the report never stacks a third row of tabs under the Costs tabs.
  */
 function Results({
   filters,
@@ -130,7 +130,26 @@ function Results({
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-          <p className="text-base font-semibold">
+          {view !== "summary" && (
+            <>
+              <Button
+                size="sm"
+                variant="ghost"
+                type="button"
+                className="self-center"
+                onClick={() => onView("summary")}
+              >
+                <ArrowLeft className="size-4" aria-hidden />
+                {t("backToReport")}
+              </Button>
+              <h3 className="text-base font-semibold">{t(viewLabel[view])}</h3>
+            </>
+          )}
+          <p
+            className={
+              view === "summary" ? "text-base font-semibold" : "text-sm text-muted-foreground"
+            }
+          >
             {t("appliedRange", {
               start: dates.format(new Date(cut.start)),
               // The API ends at the following midnight. Show the inclusive day from the form.
@@ -153,12 +172,6 @@ function Results({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <RangeSegments
-            label={t("viewLabel")}
-            value={view}
-            options={views.map((key) => ({ value: key, label: t(viewLabel[key]) }))}
-            onChange={onView}
-          />
           <Button
             size="sm"
             variant="ghost"

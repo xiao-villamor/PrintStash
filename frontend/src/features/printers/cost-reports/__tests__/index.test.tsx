@@ -921,7 +921,7 @@ describe("CostReportsPanel", () => {
         routes: { [`GET ${path}?`]: (url) => json({ ...payload(url), totals: quiet }) },
       });
       await app.ready();
-      await app.user.click(screen.getByRole("radio", { name: reportText("viewPrints") }));
+      await app.user.click(screen.getByRole("button", { name: reportText("reviewPrints") }));
       // Without a price the headline stays unknown instead of reading zero.
       const [headline] = screen.getAllByText(reportText("attemptCost"));
       expect(headline?.parentElement).toHaveTextContent(/^Recorded print cost—/);

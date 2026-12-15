@@ -8104,11 +8104,11 @@
   "costReports.fullOnly": "すべての印刷の価格設定後に表示",
   "costReports.perPrint": "印刷1回あたりのコスト",
   "costReports.title": "原価レポート",
-  "costReports.viewLabel": "レポート表示",
   "costReports.viewSummary": "概要",
   "costReports.viewPrints": "印刷",
   "costReports.viewTrends": "推移",
   "costReports.viewRecords": "記録",
+  "costReports.backToReport": "レポート",
   "costReports.changePeriod": "期間を変更",
   "costReports.closedCost": "締めたロットのコスト",
   "costReports.closedCostNote": {
@@ -8139,6 +8139,9 @@
   "costReports.alsoTitle": "この期間のその他",
   "costReports.printsLine": "印刷コスト：判明分 {amount}、{coverage}。",
   "costReports.reviewPrints": "印刷を確認",
+  "costReports.detailLine": "日ごとのコストと電力、そしてこれらの数値の元になる記録。",
+  "costReports.seeTrends": "推移を見る",
+  "costReports.openRecords": "記録を開く",
   "costReports.piecesCount": {
     "other": "{count} 個"
   },

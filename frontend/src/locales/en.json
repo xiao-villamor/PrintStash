@@ -8188,11 +8188,11 @@
   "costReports.fullOnly": "Available when all prints are priced",
   "costReports.perPrint": "Cost per print",
   "costReports.title": "Cost report",
-  "costReports.viewLabel": "Report view",
   "costReports.viewSummary": "Summary",
   "costReports.viewPrints": "Prints",
   "costReports.viewTrends": "Trends",
   "costReports.viewRecords": "Records",
+  "costReports.backToReport": "Report",
   "costReports.changePeriod": "Change period",
   "costReports.closedCost": "Cost of closed lots",
   "costReports.closedCostNote": {
@@ -8224,6 +8224,9 @@
   "costReports.alsoTitle": "Also in this period",
   "costReports.printsLine": "Print costs: {amount} known, {coverage}.",
   "costReports.reviewPrints": "Review prints",
+  "costReports.detailLine": "Day-by-day cost and energy, and every record behind these figures.",
+  "costReports.seeTrends": "See trends",
+  "costReports.openRecords": "Open records",
   "costReports.piecesCount": {
     "one": "{count} piece",
     "other": "{count} pieces"

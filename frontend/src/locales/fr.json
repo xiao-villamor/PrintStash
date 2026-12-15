@@ -8188,11 +8188,11 @@
   "costReports.fullOnly": "Disponible une fois toutes les impressions chiffrées",
   "costReports.perPrint": "Coût par impression",
   "costReports.title": "Rapport de coûts",
-  "costReports.viewLabel": "Vue du rapport",
   "costReports.viewSummary": "Synthèse",
   "costReports.viewPrints": "Impressions",
   "costReports.viewTrends": "Tendances",
   "costReports.viewRecords": "Registres",
+  "costReports.backToReport": "Rapport",
   "costReports.changePeriod": "Changer la période",
   "costReports.closedCost": "Coût des lots clôturés",
   "costReports.closedCostNote": {
@@ -8224,6 +8224,9 @@
   "costReports.alsoTitle": "Aussi sur la période",
   "costReports.printsLine": "Coût des impressions : {amount} connus, {coverage}.",
   "costReports.reviewPrints": "Voir les impressions",
+  "costReports.detailLine": "Coût et énergie jour par jour, et chaque enregistrement derrière ces chiffres.",
+  "costReports.seeTrends": "Voir les tendances",
+  "costReports.openRecords": "Ouvrir les enregistrements",
   "costReports.piecesCount": {
     "one": "{count} pièce",
     "other": "{count} pièces"

@@ -8104,11 +8104,11 @@
   "costReports.fullOnly": "所有打印计价后可用",
   "costReports.perPrint": "每次打印成本",
   "costReports.title": "成本报告",
-  "costReports.viewLabel": "报表视图",
   "costReports.viewSummary": "概览",
   "costReports.viewPrints": "打印",
   "costReports.viewTrends": "趋势",
   "costReports.viewRecords": "记录",
+  "costReports.backToReport": "报告",
   "costReports.changePeriod": "更改期间",
   "costReports.closedCost": "已结算批次成本",
   "costReports.closedCostNote": {
@@ -8139,6 +8139,9 @@
   "costReports.alsoTitle": "本期其他",
   "costReports.printsLine": "打印成本：已知 {amount}，{coverage}。",
   "costReports.reviewPrints": "查看打印",
+  "costReports.detailLine": "逐日的成本与电量，以及这些数字背后的每条记录。",
+  "costReports.seeTrends": "查看趋势",
+  "costReports.openRecords": "打开记录",
   "costReports.piecesCount": {
     "other": "{count} 件"
   },

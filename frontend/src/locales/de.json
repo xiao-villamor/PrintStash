@@ -8188,11 +8188,11 @@
   "costReports.fullOnly": "Verfügbar, wenn alle Druckkosten vorliegen",
   "costReports.perPrint": "Kosten pro Druck",
   "costReports.title": "Kostenbericht",
-  "costReports.viewLabel": "Berichtsansicht",
   "costReports.viewSummary": "Übersicht",
   "costReports.viewPrints": "Drucke",
   "costReports.viewTrends": "Verlauf",
   "costReports.viewRecords": "Belege",
+  "costReports.backToReport": "Bericht",
   "costReports.changePeriod": "Zeitraum ändern",
   "costReports.closedCost": "Kosten abgeschlossener Lose",
   "costReports.closedCostNote": {
@@ -8224,6 +8224,9 @@
   "costReports.alsoTitle": "Außerdem in diesem Zeitraum",
   "costReports.printsLine": "Druckkosten: {amount} bekannt, {coverage}.",
   "costReports.reviewPrints": "Drucke prüfen",
+  "costReports.detailLine": "Kosten und Energie Tag für Tag und jeder Eintrag hinter diesen Zahlen.",
+  "costReports.seeTrends": "Verlauf ansehen",
+  "costReports.openRecords": "Einträge öffnen",
   "costReports.piecesCount": {
     "one": "{count} Stück",
     "other": "{count} Stück"

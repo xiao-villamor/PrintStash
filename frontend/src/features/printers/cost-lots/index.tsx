@@ -243,7 +243,7 @@ function AdminCostLots({ scope, session }: { scope: string; session: number }) {
   };
 
   return (
-    <section className="grid gap-4 rounded-lg border border-border bg-card p-4 text-card-foreground">
+    <section className="grid gap-4">
       {denied ? (
         <ErrorState message={lotText("accessDenied")} />
       ) : (

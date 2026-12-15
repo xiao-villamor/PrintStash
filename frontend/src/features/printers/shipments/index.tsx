@@ -265,7 +265,7 @@ function Workspace() {
     void client.invalidateQueries({ queryKey: access.key });
   }
   return (
-    <section className="grid min-w-0 gap-4 rounded-lg border border-border bg-card p-4">
+    <section className="grid min-w-0 gap-4">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">{text("title")}</h2>
         <div className="flex flex-wrap gap-2">
