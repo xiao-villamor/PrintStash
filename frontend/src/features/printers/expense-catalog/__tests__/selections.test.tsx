@@ -4,7 +4,7 @@
  * selection stays within the 64 lines a write accepts.
  */
 import "@testing-library/jest-dom/vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
@@ -166,9 +166,10 @@ describe("ExpenseSelectionEditor", () => {
     const line: ExpenseLine = { kind: "fixed", category: "labor", label: "Pack", amount: "1" };
     const initial = { selected: [], manual: { lot: Array.from({ length: 64 }, () => line) } };
     renderApp(<Harness initial={initial} scopes={["lot"]} seen={seen} allowCatalog />);
-    expect(screen.queryByRole("combobox", { name: catalogText("selectScope") })).toBeNull();
-    expect(screen.queryByRole("button", { name: catalogText("pickTemplate") })).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Add expense" }));
+    expect(screen.queryByText(catalogText("selectScope"))).toBeNull();
+    expect(screen.queryByText(catalogText("pickTemplate"), { selector: "button" })).toBeNull();
+    // Sixty-four rendered rows make pointer simulation slow; the click alone is the input.
+    fireEvent.click(screen.getByText("Add expense", { selector: "button" }));
     expect(screen.getByRole("alert")).toHaveTextContent(catalogText("limit"));
     expect(seen).toEqual([]);
   });
