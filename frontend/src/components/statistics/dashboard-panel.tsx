@@ -449,11 +449,11 @@ function scopeSummary(panel: DashboardPanel, choices: ScopeChoices) {
     return costDashboardText("costDashboards.range", {
       days: panel.days,
       currency: panel.currency,
-      timezone: panel.timezone,
     });
+  // A panel over every printer says nothing; only a narrowed one names its scope.
   const printer = printerOf(panel);
   const parts = [
-    printer === undefined ? null : printerName(choices.printers, printer),
+    printer === undefined || printer === null ? null : printerName(choices.printers, printer),
     panel.collection_id === null
       ? null
       : (choices.collections.find((choice) => choice.id === panel.collection_id)?.name ??
@@ -511,7 +511,7 @@ export function DashboardPanelCard({
       role="region"
       aria-labelledby={titleId}
       className={cn(
-        "flex min-w-0 flex-col overflow-hidden",
+        "group/panel flex h-full min-w-0 flex-col overflow-hidden",
         isEditing && "border-primary ring-2 ring-ring/20",
         dragging && "opacity-50",
       )}
@@ -530,7 +530,14 @@ export function DashboardPanelCard({
         ) : (
           summary && <span className="text-xs text-muted-foreground">{summary}</span>
         )}
-        <div className={cn("flex items-center gap-0.5", !isEditing && "ml-1")}>
+        <div
+          className={cn(
+            "flex items-center gap-0.5",
+            // The tools wait out of sight until the panel is pointed at or focused.
+            !isEditing &&
+              "ml-1 opacity-0 transition-opacity duration-press group-hover/panel:opacity-100 group-focus-within/panel:opacity-100 has-[[aria-expanded=true]]:opacity-100 pointer-coarse:opacity-100",
+          )}
+        >
           {isEditing ? (
             <Button
               type="button"
@@ -580,7 +587,13 @@ export function DashboardPanelCard({
           />
         </div>
       </div>
-      <div className="px-4 py-3">
+      <div
+        className={cn(
+          "flex flex-1 flex-col",
+          // The summary strip runs to the panel's edges; its figures carry the padding.
+          panel.kind === "summary" && !isEditing ? "p-0" : "p-4",
+        )}
+      >
         {isEditing && costPanel ? (
           <CostDashboardEditor
             panel={panel}

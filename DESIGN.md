@@ -219,18 +219,53 @@ a figure that bypasses them.
   total. Units, digits and mW/mWh conversions live there; no screen appends
   `kWh` or divides by 1,000,000 itself, and no locale carries a unit.
 - **Chart style** comes from `src/lib/chart-style.ts`: `CHART_GRID` (faint
-  horizontal guides, no axis lines or tick marks), `CHART_TICK` (11px mono
-  labels, unit in the caption or legend rather than on each tick), 2px lines
+  horizontal guides, no axis lines or tick marks), `CHART_TICK` (12px mono
+  labels), `valueAxis` (round ticks from zero, the unit written once on the
+  top tick, a gutter as wide as the longest label), 2px lines
   (`CHART_STROKE_WIDTH`), `CHART_LINE_CURSOR` (a dashed rule) or
-  `CHART_BAR_CURSOR` (a faint column), and `activeDot` (a dot ringed in the
-  card colour).
+  `CHART_BAR_CURSOR` (a faint column), `CHART_REFERENCE` (a dashed level such
+  as an average), and `activeDot` (a dot ringed in the card colour).
+- **Columns** have a 4px rounded cap, square at the baseline
+  (`CHART_COLUMN_RADIUS`), are at most 48px wide (`CHART_COLUMN_MAX`) and
+  leave `CHART_COLUMN_GAP` of each bucket as air; stacked segments part with
+  a 2px card-coloured gap (`CHART_STACK_GAP`). Only the peak and the latest
+  column print their reading on the cap. A bucket still running is striped
+  (`ChartHatch`) and named in the legend as a total so far.
+- **The palette** (`--chart-1`…`--chart-5`, `--chart-neutral`) is stepped
+  per theme: each slot sits in one lightness band, clears 3:1 on the card,
+  and stays apart from its neighbours under colour blindness. Validate a
+  change to it in both themes before shipping.
 - **Chart parts** come from `src/components/ui/chart.tsx`: `ChartFill` under
-  a single series (overlapping series stay as lines), `SeriesKey`, and
-  `ChartTooltipCard` with one `ChartTooltipRow` per series.
+  a single series (overlapping series stay as lines), `ChartHatch`,
+  `SeriesKey`, `ChartLegend`, and `ChartTooltipCard` with one
+  `ChartTooltipRow` per series.
+- **Ranked lists** put each name on a band as long as its share of the
+  leader (`RankBand`), deepening towards its end, with the reading after it;
+  a group without a name draws on the neutral and ranks last. A meter for a
+  fraction (`MeasureBar`) runs on a light step of its own colour.
+- **Panels** frame their body with one 16px inset that lines up with the
+  title. A strip of figures that is a panel's whole body runs edge to edge,
+  each figure carrying that inset. Nothing nests a bordered card inside a
+  panel.
 - A metric reads as a tile: a colour key and the name in `text-xs` muted, the
   latest value at `text-2xl` semibold with `tabular-nums`, its time in
-  `text-xs` muted, then the chart. Tiles in one section split with a 1px rule.
+  `text-xs` muted, then the chart.
+- A headline figure (`Figure`) names itself in `text-sm` muted and sets its
+  number in Inter semibold with proportional figures (`text-3xl`, or
+  `text-2xl` in a strip), the unit smaller and muted. The change against the
+  period before always sits on its own line under the number. A reading in a
+  list or column stays in mono with tabular figures. Tiles in one section split with a 1px rule.
   A chart with several series puts each series' latest value in its legend.
+- A figure panel with a calendar series draws its days under the reading as
+  a `TrendChart` with `height="fill"`, so the chart takes the room the row
+  gives it instead of leaving a gap. A figure without one shows the counts
+  behind it (such as reprinted of printed Models) right under the reading.
+- A panel whose window holds nothing says so in a sentence, names its clock
+  and window, and links to where the missing records are added. An amount the
+  report cannot settle reads as a muted "—", never "Unknown".
+- Dashboards switch with the framed `TabBar`, each tab carrying its panel
+  count. A long dashboard draws its panels in batches as the reader scrolls
+  (`RevealMore`), never behind a pager.
 - A missing period breaks the line; it is never bridged or drawn as zero.
 
 ### Framed work surfaces

@@ -19,18 +19,7 @@ export function valueText(value: string | number | null, unit?: string) {
   return `${value} ${unit}`;
 }
 
-export function displayMoney(value: string | number | null, currency: string) {
-  if (value === null) return "—";
-  const amount = Number(value);
-  const digits =
-    new Intl.NumberFormat(currentLocale(), { style: "currency", currency }).resolvedOptions()
-      .maximumFractionDigits ?? 2;
-  const options =
-    amount !== 0 && Math.abs(amount) < 10 ** -digits
-      ? { maximumSignificantDigits: 2 }
-      : { minimumFractionDigits: digits, maximumFractionDigits: digits };
-  return `${formatNumber(amount, options)} ${currency}`;
-}
+export { formatReportMoney as displayMoney } from "@/lib/currency";
 
 export function coverageText(
   { n, eligible }: CountCoverage,

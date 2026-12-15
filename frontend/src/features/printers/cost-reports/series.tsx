@@ -17,6 +17,7 @@ import {
   activeDot,
   CHART_GRID,
   CHART_LINE_CURSOR,
+  CHART_MARGIN,
   CHART_STROKE_WIDTH,
   CHART_TICK,
   chartId,
@@ -180,7 +181,7 @@ export function Series({ days, currency }: { days: ReportDay[]; currency: string
               height={200}
               initialDimension={{ width: 640, height: 200 }}
             >
-              <AreaChart data={chart} accessibilityLayer={false}>
+              <AreaChart data={chart} margin={CHART_MARGIN} accessibilityLayer={false}>
                 <ChartFill id={fillId} color={SERIES} />
                 <CartesianGrid {...CHART_GRID} />
                 <XAxis

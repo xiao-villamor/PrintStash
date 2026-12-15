@@ -32,6 +32,7 @@ import {
   activeDot,
   CHART_GRID,
   CHART_LINE_CURSOR,
+  CHART_MARGIN,
   CHART_STROKE_WIDTH,
   CHART_TICK,
   chartId,
@@ -345,7 +346,7 @@ function TelemetryGraphs({
             data={points}
             syncId={syncId}
             // Room for the top tick and the last time label at the right edge.
-            margin={{ top: 8, right: 16, bottom: 0, left: 0 }}
+            margin={CHART_MARGIN}
             onMouseDown={(event) => {
               if (event?.activeLabel === undefined) return;
               const start = Number(event.activeLabel);

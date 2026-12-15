@@ -4,6 +4,7 @@ import { LayoutDashboard, MoreHorizontal, Plus } from "lucide-react";
 
 import { AddPanelsModal } from "@/components/statistics/add-panels-modal";
 import { DashboardGrid } from "@/components/statistics/dashboard-grid";
+import { RevealMore } from "@/components/statistics/reveal-more";
 import { useScopeChoices } from "@/components/statistics/use-scope-choices";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -11,9 +12,10 @@ import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
-import { Input, inputClasses } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/skeleton";
+import { TabBar } from "@/components/ui/tabs";
 import type { StatsPeriod } from "@/lib/api";
 import {
   createDashboard,
@@ -32,7 +34,11 @@ import { cn } from "@/lib/utils";
 
 import "../library-items.css";
 
-const MAX_PANELS = 24;
+// Matches the server's MAX_DASHBOARD_PANELS: a dashboard can hold the whole
+// catalog. It draws a batch at a time as the reader scrolls, so only the
+// panels near the view read their figures.
+const MAX_PANELS = 60;
+const BATCH = 12;
 const DASHBOARDS = ["statistics-dashboards"] as const;
 
 function nameError(error: Error) {
@@ -165,6 +171,11 @@ export function StatisticsDashboards({
   const [naming, setNaming] = useState<"create" | "rename" | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [adding, setAdding] = useState(false);
+  // How many panels the open dashboard draws; another dashboard starts over.
+  const [reveal, setReveal] = useState<{ id: number | null; count: number }>({
+    id: null,
+    count: BATCH,
+  });
   const windows = overviewWindows(period, new Date());
   const choices = useScopeChoices(windows);
 
@@ -269,27 +280,41 @@ export function StatisticsDashboards({
 
   const panels = dashboard.panels;
   const room = MAX_PANELS - panels.length;
+  const drawn = Math.min(panels.length, reveal.id === dashboard.id ? reveal.count : BATCH);
+  const showMore = (count: number) => setReveal({ id: dashboard.id, count });
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <select
-          aria-label={uiText("dashboards.dashboard")}
-          className={cn(inputClasses, "h-8 w-auto min-w-48 py-0 font-medium")}
-          value={dashboard.id}
-          onChange={(event) => select(Number(event.target.value))}
+        <TabBar
+          variant="framed"
+          className="min-w-0"
+          active={String(dashboard.id)}
+          tabs={list.map((entry) => ({
+            key: String(entry.id),
+            label: (
+              <>
+                {entry.name}
+                <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                  {entry.panels.length}
+                </span>
+              </>
+            ),
+          }))}
+          onChange={(key) => select(Number(key))}
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="text-muted-foreground"
+          onClick={() => setNaming("create")}
         >
-          {list.map((entry) => (
-            <option key={entry.id} value={entry.id}>
-              {entry.name}
-            </option>
-          ))}
-        </select>
-        <DashboardMenu onRename={() => setNaming("rename")} onDelete={() => setDeleting(true)} />
-        <div className="ml-auto flex flex-wrap gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={() => setNaming("create")}>
-            {uiText("dashboards.newDashboard")}
-          </Button>
+          <Plus aria-hidden className="size-4" />
+          {uiText("dashboards.newDashboard")}
+        </Button>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <DashboardMenu onRename={() => setNaming("rename")} onDelete={() => setDeleting(true)} />
           <Button type="button" size="sm" disabled={room <= 0} onClick={() => setAdding(true)}>
             <Plus aria-hidden className="size-4" />
             {uiText("dashboards.addPanels")}
@@ -308,11 +333,15 @@ export function StatisticsDashboards({
             key={dashboard.id}
             label={dashboard.name}
             panels={panels}
+            shown={drawn}
             windows={windows}
             currency={currency}
             choices={choices}
             onChange={change}
           />
+          {drawn < panels.length && (
+            <RevealMore shown={drawn} onReach={() => showMore(drawn + BATCH)} />
+          )}
         </>
       ) : (
         <Card className="animate-panel-in">
@@ -337,7 +366,12 @@ export function StatisticsDashboards({
         windows={windows}
         currency={currency}
         onClose={() => setAdding(false)}
-        onAdd={(drafts) => change([...panels, ...placePanels(drafts, panels)])}
+        onAdd={(drafts) => {
+          const next = [...panels, ...placePanels(drafts, panels)];
+          change(next);
+          // New panels join the end: draw through them so they show.
+          showMore(next.length);
+        }}
       />
       {nameDialog}
       <ConfirmModal

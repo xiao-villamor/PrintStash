@@ -97,11 +97,11 @@ describe("StatisticsPage", () => {
   it("retains the chart choice after visiting Rankings", async () => {
     const user = userEvent.setup();
     renderStatistics();
-    await screen.findByText("Most printed models");
+    await screen.findByText("Most printed Models");
     await user.click(screen.getByRole("button", { name: "Line" }));
     await user.click(screen.getByRole("tab", { name: "Rankings" }));
     // The hidden overview stays mounted, so only one accessible heading remains.
-    expect(screen.getByRole("heading", { name: "Most printed models" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Most printed Models" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Line" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Overview" }));
     expect(screen.getByRole("button", { name: "Line" })).toHaveAttribute("aria-pressed", "true");
@@ -189,7 +189,7 @@ describe("StatisticsPage", () => {
     it("lists the models printed most", async () => {
       renderStatistics();
 
-      expect(await screen.findByText("Most printed models")).toBeInTheDocument();
+      expect(await screen.findByText("Most printed Models")).toBeInTheDocument();
     });
   });
 
@@ -443,7 +443,7 @@ describe("StatisticsPage", () => {
       (await screen.findByRole("button", { name: "Customize" })).focus();
       await user.keyboard("{Enter}");
 
-      expect(await screen.findByRole("checkbox", { name: "Most printed models" })).toHaveFocus();
+      expect(await screen.findByRole("checkbox", { name: "Most printed Models" })).toHaveFocus();
     });
 
     it("returns focus to Customize when dismissed with Escape", async () => {

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OverviewDashboard } from "@/components/statistics/overview-dashboard";
 import type { DashboardPanel } from "@/lib/api/dashboards";
 import { overviewWindows } from "@/lib/statistics-overview";
+import { reading } from "@/test-support/readings";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
 
 const NOW = new Date(2026, 11, 6, 12);
@@ -134,14 +135,20 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** The change chip on its own line under a figure's reading. */
+function changeOf(summary: HTMLElement, shown: string) {
+  const line = within(summary).getByText(reading(shown)).closest("div")?.nextElementSibling;
+  return line?.firstElementChild ?? null;
+}
+
 describe("OverviewDashboard", () => {
   it("compares the period with the one before it", async () => {
     renderOverview();
 
     const summary = await summaryStrip();
     // 18 completed against 20; 90% success against 80%.
-    expect(within(summary).getByText("18").nextSibling).toHaveTextContent("−10%");
-    expect(within(summary).getByText("90%").nextSibling).toHaveTextContent("+10 pp");
+    expect(changeOf(summary, "18")).toHaveTextContent("−10%");
+    expect(changeOf(summary, "90%")).toHaveTextContent("+10 pp");
     expect(within(summary).getByText("€9.00")).toBeVisible();
     expect(within(summary).getByText("€0.50")).toBeVisible();
   });
@@ -158,7 +165,7 @@ describe("OverviewDashboard", () => {
     });
 
     const summary = await summaryStrip();
-    expect(within(summary).getByText("€2.00").nextSibling).toHaveTextContent("+100%");
+    expect(changeOf(summary, "€2.00")).toHaveTextContent("+100%");
   });
 
   it("leaves the average unknown when no print has a cost", async () => {
@@ -213,8 +220,8 @@ describe("OverviewDashboard", () => {
     const summary = await summaryStrip();
     expect(within(summary).getByText("+10 pp")).toHaveClass("text-success");
     // The same fall is bad news for prints and good news for cost.
-    expect(within(summary).getByText("18").nextSibling).toHaveClass("text-destructive");
-    expect(within(summary).getByText("€9.00").nextSibling).toHaveClass("text-success");
+    expect(changeOf(summary, "18")).toHaveClass("text-destructive");
+    expect(changeOf(summary, "€9.00")).toHaveClass("text-success");
     expect(within(summary).getByText("+25%")).toHaveClass("text-muted-foreground");
   });
 
@@ -271,10 +278,13 @@ describe("OverviewDashboard", () => {
     await waitFor(() => expect(onFallbackChange).toHaveBeenLastCalledWith(true));
   });
 
-  it("keeps the legacy overview for all history", () => {
+  it("reads all history from the catalog, with nothing to compare against", async () => {
     renderOverview(ROUTES, "all");
 
-    expect(screen.getByText("Legacy overview")).toBeVisible();
+    const summary = await summaryStrip();
+    expect(await within(summary).findByText("Completed prints")).toBeVisible();
+    expect(within(summary).queryByText(/vs the period before/)).toBeNull();
+    expect(screen.queryByText("Legacy overview")).toBeNull();
   });
 
   it("offers a retry when a panel cannot be read", async () => {

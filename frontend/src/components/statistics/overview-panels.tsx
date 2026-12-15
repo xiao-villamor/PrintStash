@@ -8,6 +8,9 @@ import { useState } from "react";
 import { useReport, useSeries } from "@/components/statistics/catalog-queries";
 import { PanelEmpty, PanelStatus } from "@/components/statistics/panel-status";
 import { SortableHeader } from "@/components/statistics/sortable-header";
+import { Reading } from "@/components/statistics/figure";
+import { MeasureBar } from "@/components/statistics/measure-bar";
+import { RankingList } from "@/components/statistics/ranking-list";
 import { Sparkline } from "@/components/statistics/sparkline";
 import { SummaryStrip, type SummaryItem } from "@/components/statistics/summary-strip";
 import { ErrorState } from "@/components/ui/error-state";
@@ -59,30 +62,45 @@ function windowOf(windows: OverviewWindows | null, rows: BusinessMetricRow[]): W
   return { from: first, to: new Date(), days };
 }
 
+/**
+ * One measurement per day of the window. A day without a row printed nothing,
+ * which reads `empty`: zero hours, but an unknown cost.
+ */
+function daily(rows: BusinessMetricRow[], window: Window, name: string, empty: number | null) {
+  const byDay = new Map(rows.map((row) => [row.keys.bucket, row]));
+  return window.days.map((day) => {
+    const value = byDay.get(day)?.values[name];
+    return value && "value" in value ? value.value : empty;
+  });
+}
+
 /** The period's headline figures, each against the period before. */
 export function OverviewSummary({
   windows,
   scope,
   currency,
+  compact = false,
 }: {
   windows: OverviewWindows | null;
   scope: PanelScope;
   currency: string | null;
+  /** A preview: the first two figures, without their sparklines. */
+  compact?: boolean;
 }) {
   const current = windows?.current;
   const previous = windows?.previous;
   const comparing = windows !== null;
   const reads = [
     useSeries("print_outcomes", current, "day", scope),
-    useSeries("print_hours", current, "month", scope),
-    useSeries("print_filament_kg", current, "month", scope),
-    useSeries("print_cost", current, "month", scope),
+    useSeries("print_hours", current, "day", scope),
+    useSeries("print_filament_kg", current, "day", scope),
+    useSeries("print_cost", current, "day", scope),
   ];
   const before = [
     useSeries("print_outcomes", previous, "day", scope, comparing),
-    useSeries("print_hours", previous, "month", scope, comparing),
-    useSeries("print_filament_kg", previous, "month", scope, comparing),
-    useSeries("print_cost", previous, "month", scope, comparing),
+    useSeries("print_hours", previous, "day", scope, comparing),
+    useSeries("print_filament_kg", previous, "day", scope, comparing),
+    useSeries("print_cost", previous, "day", scope, comparing),
   ];
   if (reads.some((read) => read.isPending)) return <Skeleton className="h-16 w-full" />;
   const failedRead = reads.find((read) => read.isError);
@@ -120,39 +138,55 @@ export function OverviewSummary({
       value: formatNumber(completedNow),
       change: change(completedNow, completedBefore),
       better: "up",
+      series: daysNow.map((day) => day.completed),
     },
     {
       label: uiText("Success rate"),
-      value: percent(rateNow),
+      value: rateNow === null ? null : percent(rateNow),
       change: daysBefore ? pointChange(rateNow, successRate(daysBefore)) : null,
       better: "up",
+      series: daysNow.map((day) =>
+        day.completed + day.failed ? day.completed / (day.completed + day.failed) : null,
+      ),
+      seriesMax: 1,
     },
     {
       label: uiText("stats.machineTime"),
-      value: hoursNow === null ? "—" : `${formatNumber(hoursNow, { maximumFractionDigits: 0 })} h`,
+      value: hoursNow === null ? null : `${formatNumber(hoursNow, { maximumFractionDigits: 0 })} h`,
       change: change(hoursNow, comparing ? total(hoursBefore ?? [], "print_hours") : null),
       better: "neither",
+      series: daily(hours ?? [], window, "print_hours", 0),
     },
     {
       label: uiText("Filament"),
-      value: kgNow === null ? "—" : `${formatNumber(kgNow, { maximumFractionDigits: 2 })} kg`,
+      value: kgNow === null ? null : `${formatNumber(kgNow, { maximumFractionDigits: 2 })} kg`,
       change: change(kgNow, comparing ? total(filamentBefore ?? [], "filament_kg") : null),
       better: "neither",
+      series: daily(filament ?? [], window, "filament_kg", 0),
     },
     {
       label: uiText("stats.filamentCost"),
-      value: money(costNow.total),
+      value: costNow.total === null ? null : money(costNow.total),
       change: change(costNow.total, costThen.total),
       better: "down",
+      series: daily(cost ?? [], window, "total_cost", null),
     },
     {
       label: uiText("stats.filamentCostPerPrint"),
-      value: money(costNow.perPrint),
+      value: costNow.perPrint === null ? null : money(costNow.perPrint),
       change: change(costNow.perPrint, costThen.perPrint),
       better: "down",
     },
   ];
-  return <SummaryStrip items={items} />;
+  return compact ? (
+    <SummaryStrip
+      framed={false}
+      columns={2}
+      items={items.slice(0, 2).map((item) => ({ ...item, series: undefined }))}
+    />
+  ) : (
+    <SummaryStrip items={items} framed={false} />
+  );
 }
 
 type PrinterSort = "name" | "rate" | "finished" | "failed" | "unit";
@@ -222,23 +256,22 @@ function PrintersTable({
               </td>
               <td className="px-2">
                 <div className="flex items-center gap-2.5">
-                  <div className="relative h-1.5 flex-1 rounded-full bg-muted">
-                    {printer.rate !== null && (
-                      <div
-                        className="h-1.5 rounded-full bg-chart-blue"
-                        style={{ width: `${printer.rate * 100}%` }}
-                      />
-                    )}
+                  <div className="relative flex-1">
+                    <MeasureBar fraction={printer.rate} />
                     {fleetRate !== null && (
                       <div
                         aria-hidden
                         className="absolute -top-1 h-3.5 w-0.5 bg-foreground/70"
-                        style={{ left: `${fleetRate * 100}%` }}
+                        style={{ insetInlineStart: `${fleetRate * 100}%` }}
                       />
                     )}
                   </div>
-                  <span className="w-14 text-right font-mono font-semibold tabular-nums">
-                    {percent(printer.rate)}
+                  <span className="w-16 text-right">
+                    {printer.rate === null ? (
+                      "—"
+                    ) : (
+                      <Reading shown={percent(printer.rate)} size="sm" />
+                    )}
                   </span>
                 </div>
               </td>
@@ -275,10 +308,13 @@ export function PrintersAgainstFleet({
   windows,
   scope,
   currency,
+  compact = false,
 }: {
   windows: OverviewWindows | null;
   scope: PanelScope;
   currency: string | null;
+  /** A preview: each printer's success rate as a ranked list, without the table. */
+  compact?: boolean;
 }) {
   const query = useSeries("monthly_printer_totals", windows?.current, "day", scope);
   return (
@@ -292,6 +328,21 @@ export function PrintersAgainstFleet({
           0,
         );
         const completed = printers.reduce((sum, printer) => sum + printer.completed, 0);
+        if (compact)
+          return (
+            <RankingList
+              label={uiText("Success rate")}
+              scale={1}
+              links={false}
+              items={printers.slice(0, 3).map((printer) => ({
+                key: String(printer.id),
+                label: printer.id === null ? uiText("dashboards.noPrinter") : printer.name,
+                unknown: printer.id === null,
+                value: printer.rate,
+                shown: percent(printer.rate),
+              }))}
+            />
+          );
         return (
           <PrintersTable
             printers={printers}
@@ -329,7 +380,6 @@ export function FailureCausesByPrinter({
         const causes = failureCauses(rows, labels.printers);
         if (!causes.length)
           return <p className="py-6 text-sm text-muted-foreground">{uiText("stats.noFailures")}</p>;
-        const largest = Math.max(...causes.map((cause) => cause.count));
         const shown = sortRows(
           causes,
           (cause) => (order.sort_by === "name" ? cause.label : cause.count),
@@ -337,27 +387,18 @@ export function FailureCausesByPrinter({
         ).slice(0, limit);
         const acrossPrinters = scope.printer === null && failingPrinters(rows) > 1;
         return (
-          <ol aria-label={label} className="flex flex-col gap-3 py-1">
-            {shown.map((cause) => (
-              <li key={cause.category} className="flex flex-col gap-1">
-                <div className="flex justify-between gap-2 text-sm">
-                  <span>{cause.label}</span>
-                  <span className="font-mono tabular-nums text-muted-foreground">
-                    {formatNumber(cause.count)}
-                  </span>
-                </div>
-                <div aria-hidden className="h-1.5 rounded-full bg-muted">
-                  <div
-                    className="h-full rounded-full bg-chart-blue"
-                    style={{ width: `${(cause.count / largest) * 100}%` }}
-                  />
-                </div>
-                {acrossPrinters && (
-                  <span className="text-xs text-muted-foreground">{causeSource(cause)}</span>
-                )}
-              </li>
-            ))}
-          </ol>
+          <RankingList
+            label={label}
+            scale={Math.max(...causes.map((cause) => cause.count))}
+            items={shown.map((cause) => ({
+              key: cause.category,
+              label: cause.label,
+              value: cause.count,
+              shown: formatNumber(cause.count),
+              unknown: cause.category === "unknown",
+              note: acrossPrinters ? causeSource(cause) : null,
+            }))}
+          />
         );
       }}
     </PanelStatus>

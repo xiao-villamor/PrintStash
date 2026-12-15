@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { StatisticsSeries } from "@/components/statistics-series";
 import type { PrintStatisticsRead } from "@/types";
 import { json, renderApp } from "@/test-support/render";
+import { reading } from "@/test-support/readings";
 
 const prefix = "/api/v1/analytics/metrics/";
 
@@ -138,9 +139,10 @@ describe("StatisticsSeries", () => {
     expect(outcomes.getByText("Failed").closest("li")).toHaveTextContent("1");
     expect(outcomes.getByText("Cancelled").closest("li")).toHaveTextContent("1");
     // Six of the seven decided prints finished.
-    expect((await panel("Success rate")).getByText("86%")).toBeVisible();
+    expect((await panel("Success rate")).getByText(reading("86%"))).toBeVisible();
     expect((await panel("Cost")).getByText("€13.50")).toBeVisible();
-    expect((await panel("Filament")).getByText("0 kg")).toBeVisible();
+    // No bucket recorded any filament, so the total is unknown rather than zero.
+    expect((await panel("Filament")).getByText("—")).toBeVisible();
   });
 
   it("says when the series are unavailable", async () => {

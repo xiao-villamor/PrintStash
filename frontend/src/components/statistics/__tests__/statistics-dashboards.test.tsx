@@ -9,6 +9,7 @@ import type { Dashboard, DashboardPanel } from "@/lib/api/dashboards";
 import { costDashboardText as t, costMetricLabel } from "@/lib/dashboard-panels";
 import { aPrinter } from "@/test-support/factories";
 import { json, memberSession, renderApp, type RouteTable } from "@/test-support/render";
+import { reading } from "@/test-support/readings";
 
 const BASE = "/api/v1/analytics/dashboards";
 
@@ -155,7 +156,10 @@ describe("StatisticsDashboards", () => {
       "/statistics?tab=dashboards&dashboard=2",
     );
 
-    expect(await screen.findByRole("combobox", { name: "Dashboard" })).toHaveValue("2");
+    expect(await screen.findByRole("tab", { name: "Quality 1" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     expect(await screen.findByRole("region", { name: "Failure causes" })).toBeVisible();
   });
 
@@ -164,8 +168,8 @@ describe("StatisticsDashboards", () => {
 
     const causes = within(await screen.findByRole("list", { name: "Failure causes" }));
     expect((await causes.findAllByRole("listitem")).map((item) => item.textContent)).toEqual([
-      "Adhesion5Mostly Ender · 3 of 5",
-      "Nozzle clog2Only Voron",
+      "1Adhesion5Mostly Ender · 3 of 5",
+      "2Nozzle clog2Only Voron",
     ]);
   });
 
@@ -265,6 +269,29 @@ describe("StatisticsDashboards", () => {
     await waitFor(() =>
       expect(patches(requests)).toEqual([{ panels: [{ ...PRINTS, chart: "bars" }] }]),
     );
+  });
+
+  it("keys the average of finished columns beside the week still running", async () => {
+    const day = (back: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() - back);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    };
+    const week = (back: number, completed: number) => ({
+      keys: { bucket: day(back) },
+      n: completed,
+      values: { completed: { value: completed, n: completed } },
+    });
+    renderDashboards([dashboard(1, "Production", [{ ...PRINTS, chart: "bars", step: "week" }])], {
+      "GET /api/v1/analytics/metrics/print_outcomes/series": json({
+        rows: [week(21, 3), week(14, 5), week(7, 4), week(0, 2)],
+      }),
+    });
+
+    const panel = await screen.findByRole("region", { name: "Completed prints by week" });
+    // The running week's 2 stays out of the average: (3 + 5 + 4) / 3.
+    expect(await within(panel).findByText("Average 4")).toBeVisible();
+    expect(within(panel).getByText(/\(so far\)$/)).toBeVisible();
   });
 
   it("moves a panel later from its menu", async () => {
@@ -377,7 +404,7 @@ describe("StatisticsDashboards", () => {
     const panel = within(
       await screen.findByRole("region", { name: "Print hours over the period" }),
     );
-    expect(await panel.findByText("30 h")).toBeVisible();
+    expect(await panel.findByText(reading("30 h"))).toBeVisible();
     expect(panel.getByText("+50%")).toBeVisible();
   });
 
@@ -405,8 +432,8 @@ describe("StatisticsDashboards", () => {
 
     const list = within(await screen.findByRole("list", { name: "Most printed Models" }));
     expect((await list.findAllByRole("listitem")).map((item) => item.textContent)).toEqual([
-      "Benchy58",
-      "Removed Model12",
+      "1Benchy58",
+      "2Removed Model12",
     ]);
     expect(list.getByRole("link", { name: "Benchy" })).toHaveAttribute("href", "/models/5");
   });

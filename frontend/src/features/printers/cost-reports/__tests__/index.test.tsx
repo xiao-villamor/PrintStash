@@ -913,10 +913,26 @@ describe("CostReportsPanel", () => {
       await app.ready();
       for (const key of ["noLots", "noDelivery", "noExpenses"] as const)
         expect(screen.getByRole("link", { name: reportText(key) })).toBeVisible();
-      expect(screen.getByText(reportText("notPriced"))).toBeVisible();
+      // Without a price the headline stays unknown instead of reading zero.
+      const [headline] = screen.getAllByText(reportText("attemptCost"));
+      expect(headline?.parentElement).toHaveTextContent(/^Recorded print cost—/);
       expect(screen.getByText(reportText("restockedUnits"))).toBeVisible();
       expect(screen.getByText(reportText("estimatedEnergy"))).toBeVisible();
       expect(screen.getByText(reportText("manualEnergy"))).toBeVisible();
+    });
+
+    it("folds the seller workspaces into one optional row while none is used", async () => {
+      const app = renderCostReportsPanel({
+        routes: {
+          [`GET ${path}?`]: (url) =>
+            json({ ...payload(url), totals: { ...quiet, restocked_units: "0" } }),
+        },
+      });
+      await app.ready();
+      const row = await screen.findByRole("region", { name: reportText("sellers.title") });
+      for (const key of ["noLots", "noDelivery", "noExpenses"] as const)
+        expect(within(row).getByRole("link", { name: reportText(key) })).toBeVisible();
+      expect(screen.queryByRole("region", { name: reportText("manufacturing") })).toBeNull();
     });
 
     it("describes one outcome with its own coverage", async () => {

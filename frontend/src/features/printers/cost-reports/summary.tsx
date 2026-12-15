@@ -1,5 +1,8 @@
 import { useState, type ReactNode } from "react";
+import { Figure } from "@/components/statistics/figure";
+import { MeasureBar } from "@/components/statistics/measure-bar";
 import { StatsPanel } from "@/components/statistics/stats-panel";
+import { OUTCOME_STYLE } from "@/lib/chart-style";
 import { inputClasses } from "@/components/ui/input";
 import type {
   DeliveredTotals,
@@ -17,9 +20,9 @@ import { label, reportText as t, type ReportMessage } from "./text";
 const linkClass = "text-sm font-medium underline underline-offset-4 focus-visible:outline-ring";
 const outcomes = ["completed", "failed", "cancelled"] as const;
 const colors = {
-  completed: "bg-chart-blue",
-  failed: "bg-chart-rose",
-  cancelled: "bg-chart-violet",
+  completed: OUTCOME_STYLE.completed.swatch,
+  failed: OUTCOME_STYLE.failed.swatch,
+  cancelled: OUTCOME_STYLE.cancelled.swatch,
 };
 
 export function Metrics({ entries }: { entries: [string, ReactNode][] }) {
@@ -96,14 +99,7 @@ function Meter({ name, value }: { name: ReportMessage; value: TimeCoverage }) {
             " · " + formatNumber(ratio, { style: "percent", maximumFractionDigits: 1 })}
         </span>
       </div>
-      {ratio !== null && (
-        <div aria-hidden className="h-2 overflow-hidden rounded-full bg-muted">
-          <div
-            className="h-full rounded-full bg-chart-cyan"
-            style={{ width: Math.min(100, ratio * 100) + "%" }}
-          />
-        </div>
-      )}
+      {ratio !== null && <MeasureBar fraction={ratio} />}
       <span className="text-muted-foreground">
         {t("attemptCoverage")} · {coverageText(value.attempts)}
       </span>
@@ -111,12 +107,19 @@ function Meter({ name, value }: { name: ReportMessage; value: TimeCoverage }) {
   );
 }
 
-function Headline({ title, value, note }: { title: string; value: string; note: ReactNode }) {
+/** One headline figure of the report, drawn like every other Statistics figure. */
+function Headline({
+  title,
+  value,
+  note,
+}: {
+  title: string;
+  value: string | null;
+  note: ReactNode;
+}) {
   return (
-    <div className="grid min-w-0 content-start gap-1 p-5 wrap-anywhere">
-      <dt className="text-sm text-muted-foreground">{title}</dt>
-      <dd className="text-2xl font-semibold tabular-nums">{value}</dd>
-      <dd className="text-sm text-muted-foreground">{note}</dd>
+    <div className="min-w-0 p-4 wrap-anywhere">
+      <Figure label={title} shown={value === "—" ? null : value} note={note} />
     </div>
   );
 }
@@ -135,14 +138,10 @@ function PrintSummary({ totals, currency }: { totals: ReportTotals; currency: st
   const hasEnergy = energy.known_kwh !== null;
   return (
     <>
-      <dl className="grid divide-border rounded-lg border bg-card sm:grid-cols-2 xl:grid-flow-col xl:auto-cols-fr xl:grid-cols-none xl:divide-x">
+      <div className="grid divide-border rounded-lg border bg-card sm:grid-cols-2 xl:grid-flow-col xl:auto-cols-fr xl:grid-cols-none xl:divide-x">
         <Headline
           title={t("attemptCost")}
-          value={
-            attempts.known_cost === null
-              ? t("notPriced")
-              : displayMoney(attempts.known_cost, currency)
-          }
+          value={attempts.known_cost === null ? null : displayMoney(attempts.known_cost, currency)}
           note={coverageText(cost, "priced")}
         />
         <Headline
@@ -163,10 +162,10 @@ function PrintSummary({ totals, currency }: { totals: ReportTotals; currency: st
             note={t("closedClock")}
           />
         )}
-      </dl>
+      </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <StatsPanel title={t("outcomes")} status={t("finishedClock")}>
-          <div className="grid gap-4 p-5">
+          <div className="grid gap-4 p-4">
             <div className="flex h-4 overflow-hidden rounded-full bg-muted" aria-hidden>
               {outcomes.map((key) => (
                 <div
@@ -249,7 +248,7 @@ function PrintSummary({ totals, currency }: { totals: ReportTotals; currency: st
             </select>
           }
         >
-          <div className="grid gap-4 p-5">
+          <div className="grid gap-4 p-4">
             {selected !== "allPrints" && (
               <p className="text-sm">
                 {coverageText(scope.cost_coverage, "priced")} ·{" "}
@@ -351,66 +350,112 @@ function Ledger({ data, currency }: { data: LedgerTotal; currency: string }) {
   );
 }
 
+/** Whether the report holds any lot, shipment, expense, adjustment or return. */
+function sells(totals: ReportTotals) {
+  return (
+    totals.manufacturing.lot_count > 0 ||
+    totals.delivered.shipments > 0 ||
+    totals.period_expenses.entry_count > 0 ||
+    totals.adjustments.entry_count > 0 ||
+    Number(totals.returned_units) > 0 ||
+    Number(totals.restocked_units) > 0
+  );
+}
+
+/**
+ * Lots, shipments and period expenses matter only to someone who sells prints:
+ * while none exist they are one quiet row of optional next steps, not three
+ * empty panels that read as missing setup.
+ */
+function SellerSetup() {
+  return (
+    <section
+      aria-label={t("sellers.title")}
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-dashed px-4 py-3"
+    >
+      <div className="min-w-0 flex-1">
+        <h2 className="text-sm font-semibold">{t("sellers.title")}</h2>
+        <p className="text-sm text-muted-foreground">{t("sellers.note")}</p>
+      </div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        <Link className={linkClass} href="/statistics?tab=costs&view=lots">
+          {t("noLots")}
+        </Link>
+        <Link className={linkClass} href="/statistics?tab=costs&view=shipments">
+          {t("noDelivery")}
+        </Link>
+        <Link className={linkClass} href="/statistics?tab=costs&view=expenses">
+          {t("noExpenses")}
+        </Link>
+      </div>
+    </section>
+  );
+}
+
 export function ReportSummary({ totals, currency }: { totals: ReportTotals; currency: string }) {
   const { manufacturing, delivered, adjustments, period_expenses: expenses } = totals;
   return (
     <>
       <PrintSummary totals={totals} currency={currency} />
-      <div className="grid items-start gap-4 lg:grid-cols-3">
-        <StatsPanel title={t("manufacturing")} status={t("closedClock")}>
-          <div className="p-4">
-            {manufacturing.lot_count ? (
-              <Manufacturing data={manufacturing} currency={currency} />
-            ) : (
-              <Link className={linkClass} href="/statistics?tab=costs&view=lots">
-                {t("noLots")}
-              </Link>
-            )}
-          </div>
-        </StatsPanel>
-        <div className="grid gap-4">
-          <StatsPanel title={t("deliveries")} status={t("dispatchClock")}>
+      {!sells(totals) ? (
+        <SellerSetup />
+      ) : (
+        <div className="grid items-start gap-4 lg:grid-cols-3">
+          <StatsPanel title={t("manufacturing")} status={t("closedClock")}>
             <div className="p-4">
-              {delivered.shipments ? (
-                <>
-                  <p className="text-sm text-muted-foreground">{t("grossNote")}</p>
-                  <Delivered data={delivered} currency={currency} />
-                </>
+              {manufacturing.lot_count ? (
+                <Manufacturing data={manufacturing} currency={currency} />
               ) : (
-                <Link className={linkClass} href="/statistics?tab=costs&view=shipments">
-                  {t("noDelivery")}
+                <Link className={linkClass} href="/statistics?tab=costs&view=lots">
+                  {t("noLots")}
                 </Link>
               )}
             </div>
           </StatsPanel>
-          {(adjustments.entry_count > 0 ||
-            Number(totals.returned_units) > 0 ||
-            Number(totals.restocked_units) > 0) && (
-            <StatsPanel title={t("adjustments")} status={t("effectiveClock")}>
+          <div className="grid gap-4">
+            <StatsPanel title={t("deliveries")} status={t("dispatchClock")}>
               <div className="p-4">
-                <Ledger data={adjustments} currency={currency} />
-                <Metrics
-                  entries={[
-                    [t("returnedUnits"), valueText(totals.returned_units)],
-                    [t("restockedUnits"), valueText(totals.restocked_units)],
-                  ]}
-                />
+                {delivered.shipments ? (
+                  <>
+                    <p className="text-sm text-muted-foreground">{t("grossNote")}</p>
+                    <Delivered data={delivered} currency={currency} />
+                  </>
+                ) : (
+                  <Link className={linkClass} href="/statistics?tab=costs&view=shipments">
+                    {t("noDelivery")}
+                  </Link>
+                )}
               </div>
             </StatsPanel>
-          )}
-        </div>
-        <StatsPanel title={t("periodExpenses")} status={t("effectiveClock")}>
-          <div className="p-4">
-            {expenses.entry_count ? (
-              <Ledger data={expenses} currency={currency} />
-            ) : (
-              <Link className={linkClass} href="/statistics?tab=costs&view=expenses">
-                {t("noExpenses")}
-              </Link>
+            {(adjustments.entry_count > 0 ||
+              Number(totals.returned_units) > 0 ||
+              Number(totals.restocked_units) > 0) && (
+              <StatsPanel title={t("adjustments")} status={t("effectiveClock")}>
+                <div className="p-4">
+                  <Ledger data={adjustments} currency={currency} />
+                  <Metrics
+                    entries={[
+                      [t("returnedUnits"), valueText(totals.returned_units)],
+                      [t("restockedUnits"), valueText(totals.restocked_units)],
+                    ]}
+                  />
+                </div>
+              </StatsPanel>
             )}
           </div>
-        </StatsPanel>
-      </div>
+          <StatsPanel title={t("periodExpenses")} status={t("effectiveClock")}>
+            <div className="p-4">
+              {expenses.entry_count ? (
+                <Ledger data={expenses} currency={currency} />
+              ) : (
+                <Link className={linkClass} href="/statistics?tab=costs&view=expenses">
+                  {t("noExpenses")}
+                </Link>
+              )}
+            </div>
+          </StatsPanel>
+        </div>
+      )}
       {Object.keys(totals.ledger).length > 0 && (
         <StatsPanel title={t("ledger")}>
           <div className="p-4">

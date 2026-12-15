@@ -10,7 +10,7 @@ import { formatCurrency } from "@/lib/currency";
 import { formatNumber } from "@/lib/format";
 import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
-import { printerTotals } from "@/lib/catalog-panels";
+import { groupName, materialName, printerTotals } from "@/lib/catalog-panels";
 import { overviewWindows } from "@/lib/statistics-overview";
 
 const REPORTS = [
@@ -20,9 +20,15 @@ const REPORTS = [
   "collection_totals",
 ] as const;
 
+/** A reading, or null when the catalog measured nothing for it. */
 function measured(row: MetricReportRow, name: string) {
   const value = row.values[name];
-  return value && "value" in value ? (value.value ?? 0) : 0;
+  return value && "value" in value ? value.value : null;
+}
+
+/** A cell for a reading that may be unknown: unknown reads "—", never zero. */
+function cell(value: number | null, format: (value: number) => string) {
+  return { shown: value === null ? "—" : format(value), value };
 }
 
 function kilograms(value: number) {
@@ -93,16 +99,24 @@ export function CatalogRankings({
         columns={[]}
         rows={models.rows.map((row) => {
           const id = String(row.keys.model_id);
-          const label = models.labels.models[id] ?? uiText("dashboards.unknownModel");
+          const { label, unknown } = groupName(
+            models.labels.models,
+            row.keys.model_id,
+            "dashboards.unknownModel",
+            "dashboards.unknownModel",
+          );
           return {
             key: id,
-            name: (
+            name: unknown ? (
+              label
+            ) : (
               <Link href={`/models/${id}`} className="hover:underline">
                 {label}
               </Link>
             ),
             label,
-            measure: measured(row, "completed"),
+            unknown,
+            measure: measured(row, "completed") ?? 0,
             cells: [],
           };
         })}
@@ -116,26 +130,27 @@ export function CatalogRankings({
         rows={printerTotals(printers.rows).map((printer) => {
           const decided = printer.completed + printer.failed;
           const rate = decided ? printer.completed / decided : null;
+          const { label, unknown } = groupName(
+            printers.labels.printers,
+            printer.id || null,
+            "dashboards.noPrinter",
+            "dashboards.unknownPrinter",
+          );
           return {
             key: printer.id,
-            label: printers.labels.printers[printer.id] ?? uiText("dashboards.unknownPrinter"),
-            name: printers.labels.printers[printer.id] ? (
-              <Link href={`/printers/${printer.id}`} className="hover:underline">
-                {printers.labels.printers[printer.id]}
-              </Link>
+            label,
+            unknown,
+            name: unknown ? (
+              label
             ) : (
-              uiText("dashboards.unknownPrinter")
+              <Link href={`/printers/${printer.id}`} className="hover:underline">
+                {label}
+              </Link>
             ),
             measure: printer.completed,
             cells: [
-              {
-                shown:
-                  rate === null
-                    ? "—"
-                    : `${formatNumber(rate * 100, { maximumFractionDigits: 1 })}%`,
-                value: rate,
-              },
-              { shown: kilograms(printer.filamentKg), value: printer.filamentKg },
+              cell(rate, (value) => `${formatNumber(value * 100, { maximumFractionDigits: 1 })}%`),
+              cell(printer.filamentKg, kilograms),
             ],
           };
         })}
@@ -146,14 +161,18 @@ export function CatalogRankings({
         measureLabel={uiText("Filament weight")}
         formatMeasure={kilograms}
         columns={[]}
-        rows={materials.rows.map((row) => ({
-          key: `${String(row.keys.material_type)}:${String(row.keys.material_brand)}`,
-          name: row.keys.material_type ? String(row.keys.material_type) : uiText("Unknown"),
-          label: row.keys.material_type ? String(row.keys.material_type) : uiText("Unknown"),
-          detail: row.keys.material_brand ? String(row.keys.material_brand) : undefined,
-          measure: measured(row, "filament_kg"),
-          cells: [],
-        }))}
+        rows={materials.rows.map((row) => {
+          const { label, detail, unknown } = materialName(row);
+          return {
+            key: `${String(row.keys.material_type)}:${String(row.keys.material_brand)}`,
+            name: label,
+            label,
+            detail,
+            unknown,
+            measure: measured(row, "filament_kg") ?? 0,
+            cells: [],
+          };
+        })}
       />
       <RankingTable
         title={uiText("Top collections")}
@@ -162,18 +181,24 @@ export function CatalogRankings({
         formatMeasure={count}
         columns={[uiText("Print hours"), uiText("Cost")]}
         rows={collections.rows.map((row) => {
-          const id = String(row.keys.collection_id);
+          const { label, unknown } = groupName(
+            collections.labels.collections,
+            row.keys.collection_id,
+            "dashboards.noCollection",
+            "dashboards.unknownCollection",
+          );
           return {
-            key: id,
-            name: collections.labels.collections[id] ?? uiText("dashboards.unknownCollection"),
-            label: collections.labels.collections[id] ?? uiText("dashboards.unknownCollection"),
-            measure: measured(row, "completed"),
+            key: String(row.keys.collection_id),
+            name: label,
+            label,
+            unknown,
+            measure: measured(row, "completed") ?? 0,
             cells: [
-              {
-                shown: `${formatNumber(measured(row, "print_hours"), { maximumFractionDigits: 1 })} h`,
-                value: measured(row, "print_hours"),
-              },
-              { shown: money(measured(row, "total_cost")), value: measured(row, "total_cost") },
+              cell(
+                measured(row, "print_hours"),
+                (value) => `${formatNumber(value, { maximumFractionDigits: 1 })} h`,
+              ),
+              cell(measured(row, "total_cost"), money),
             ],
           };
         })}

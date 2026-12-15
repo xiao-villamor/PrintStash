@@ -8,6 +8,7 @@ import { DashboardGrid } from "@/components/statistics/dashboard-grid";
 import type { CostReportPanel } from "@/lib/api/dashboards";
 import { AuthContext } from "@/lib/auth-context";
 import { costDashboardText as t, costMetricLabel } from "@/lib/dashboard-panels";
+import { reading } from "@/test-support/readings";
 import { adminSession, json, memberSession, renderApp } from "@/test-support/render";
 
 const path = "/api/v1/cost-reports";
@@ -87,7 +88,7 @@ describe("Cost report dashboard panels", () => {
   it("reads a rolling report for the panel's currency", async () => {
     const { requests } = renderApp(grid([delivery]), { routes: { [`GET ${path}`]: readings } });
 
-    expect(await screen.findByText("173.01 JPY")).toBeVisible();
+    expect(await screen.findByText(reading("173.01 JPY"))).toBeVisible();
     const [report] = requests().filter(({ url }) => url.startsWith(path));
     const params = new URL(report.url, location.origin).searchParams;
     expect(Object.fromEntries(params)).toEqual({
@@ -102,7 +103,7 @@ describe("Cost report dashboard panels", () => {
   it("preserves exact zero independently of an unknown amount", async () => {
     renderApp(grid([loss]), { routes: { [`GET ${path}`]: readings } });
 
-    expect(await screen.findByText("0.00 EUR")).toBeVisible();
+    expect(await screen.findByText(reading("0.00 EUR"))).toBeVisible();
     expect(screen.getByText(t("costDashboards.unknown"))).toBeVisible();
   });
 
@@ -120,7 +121,7 @@ describe("Cost report dashboard panels", () => {
       "href",
       "/statistics?tab=costs&view=reports",
     );
-    for (const amount of amounts) expect(panel.getAllByText(amount)[0]).toBeVisible();
+    for (const amount of amounts) expect(panel.getAllByText(reading(amount))[0]).toBeVisible();
   });
 
   it("does not read a saved global panel for a member", async () => {
@@ -136,16 +137,16 @@ describe("Cost report dashboard panels", () => {
   it("clears every panel's results on a forbidden refresh", async () => {
     const user = userEvent.setup();
     const app = renderApp(grid([delivery, loss]), { routes: { [`GET ${path}`]: readings } });
-    expect(await screen.findByText("173.01 JPY")).toBeVisible();
-    expect(await screen.findByText("0.00 EUR")).toBeVisible();
+    expect(await screen.findByText(reading("173.01 JPY"))).toBeVisible();
+    expect(await screen.findByText(reading("0.00 EUR"))).toBeVisible();
     app.route({ [`GET ${path}?currency=JPY`]: json({ detail: "admin_required" }, 403) });
 
     const panel = within(screen.getByRole("region", { name: costMetricLabel(delivery.metric) }));
     await user.click(panel.getByRole("button", { name: t("costDashboards.refresh") }));
 
     expect(await screen.findAllByText("Only administrators can read this panel.")).toHaveLength(2);
-    expect(screen.queryByText("173.01 JPY")).toBeNull();
-    expect(screen.queryByText("0.00 EUR")).toBeNull();
+    expect(screen.queryByText(reading("173.01 JPY"))).toBeNull();
+    expect(screen.queryByText(reading("0.00 EUR"))).toBeNull();
     expect(screen.queryByRole("link", { name: t("costDashboards.detail") })).toBeNull();
     expect(app.client.getQueriesData({ queryKey: ["cost-dashboard-reports"] })).toEqual([]);
   });
@@ -158,7 +159,7 @@ describe("Cost report dashboard panels", () => {
         routes: { [`GET ${path}`]: readings },
       },
     );
-    expect(await screen.findByText("173.01 JPY")).toBeVisible();
+    expect(await screen.findByText(reading("173.01 JPY"))).toBeVisible();
 
     app.rerender(
       <AuthContext.Provider value={memberSession()}>
@@ -166,7 +167,7 @@ describe("Cost report dashboard panels", () => {
       </AuthContext.Provider>,
     );
 
-    expect(screen.queryByText("173.01 JPY")).toBeNull();
+    expect(screen.queryByText(reading("173.01 JPY"))).toBeNull();
     expect(screen.getByText("Only administrators can read this panel.")).toBeVisible();
     expect(app.client.getQueriesData({ queryKey: ["cost-dashboard-reports"] })).toEqual([]);
   });
@@ -188,13 +189,13 @@ describe("Cost report dashboard panels", () => {
     });
     await waitFor(() => expect(staleUrl).not.toBe(""));
     app.rerender(grid([{ ...delivery, currency: "EUR" }]));
-    expect(await screen.findByText("173.01 EUR")).toBeVisible();
+    expect(await screen.findByText(reading("173.01 EUR"))).toBeVisible();
 
     finish(readings(staleUrl));
 
     await waitFor(() =>
       expect(app.client.getQueriesData({ queryKey: ["cost-dashboard-reports"] })).toHaveLength(1),
     );
-    expect(screen.queryByText("173.01 JPY")).toBeNull();
+    expect(screen.queryByText(reading("173.01 JPY"))).toBeNull();
   });
 });

@@ -1,3 +1,5 @@
+import { cn } from "@/lib/utils";
+
 /**
  * A thin trend line for a table cell. A bucket without a value is skipped, so
  * the line joins the measured points around it instead of dropping to zero.
@@ -6,11 +8,13 @@ export function Sparkline({
   values,
   label,
   max = 1,
+  className = "h-6",
 }: {
   values: readonly (number | null)[];
   label: string;
   /** The value drawn at the top edge; shares use the default of one. */
   max?: number;
+  className?: string;
 }) {
   const top = max > 0 ? max : 1;
   const points = values
@@ -25,7 +29,7 @@ export function Sparkline({
     <svg
       viewBox="0 0 100 24"
       preserveAspectRatio="none"
-      className="h-6 w-full"
+      className={cn("w-full", className)}
       role="img"
       aria-label={label}
     >

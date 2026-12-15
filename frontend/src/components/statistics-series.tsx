@@ -2,10 +2,12 @@ import { keepPreviousData, useQueries } from "@tanstack/react-query";
 import { useEffect, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
+import { Reading } from "@/components/statistics/figure";
 import { StatsPanel } from "@/components/statistics/stats-panel";
 import { bucketFormatter, type BucketStyle } from "@/components/statistics/chart-format";
 import { ChartTooltipCard, ChartTooltipRow } from "@/components/ui/chart";
-import { TrendChart, type TrendPoint } from "@/components/statistics/trend-chart";
+import { TrendChart } from "@/components/statistics/trend-chart";
+import type { TrendPoint } from "@/components/statistics/chart-format";
 import { inputClasses } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -16,7 +18,19 @@ import {
 } from "@/lib/api/analytics";
 import { formatCurrency } from "@/lib/currency";
 import { followAnalytics } from "@/lib/events";
-import { CHART_BAR_CURSOR, CHART_GRID, CHART_TICK } from "@/lib/chart-style";
+import {
+  CHART_BAR_CURSOR,
+  CHART_COLUMN_GAP,
+  CHART_COLUMN_MAX,
+  CHART_GRID,
+  CHART_MARGIN,
+  CHART_STACK_GAP,
+  CHART_TICK,
+  OUTCOME_STYLE,
+  valueAxisWidth,
+  type Outcome,
+} from "@/lib/chart-style";
+import { overviewWindows } from "@/lib/statistics-overview";
 import { formatNumber } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
@@ -30,20 +44,11 @@ const METRICS: readonly BusinessMetric[] = [
   "print_cost",
   "print_filament_kg",
 ];
-const DAYS = { "7d": 7, "30d": 30, "90d": 90, "1y": 365 };
 type Step = "day" | "week" | "month";
-type Outcome = "completed" | "failed" | "cancelled";
-// Finished work in the main series colour; failures in the danger colour; a
-// cancellation is neither, so it stays a quiet grey.
 const OUTCOMES = [
-  { key: "completed", labelKey: "Completed", fill: "var(--chart-1)", swatch: "bg-chart-blue" },
-  { key: "failed", labelKey: "Failed", fill: "var(--destructive)", swatch: "bg-destructive" },
-  {
-    key: "cancelled",
-    labelKey: "Cancelled",
-    fill: "var(--muted-foreground)",
-    swatch: "bg-muted-foreground",
-  },
+  { key: "completed", labelKey: "Completed", ...OUTCOME_STYLE.completed },
+  { key: "failed", labelKey: "Failed", ...OUTCOME_STYLE.failed },
+  { key: "cancelled", labelKey: "Cancelled", ...OUTCOME_STYLE.cancelled },
 ] as const satisfies readonly { key: Outcome; labelKey: string; fill: string; swatch: string }[];
 
 function value(row: BusinessMetricRow, name: string) {
@@ -122,9 +127,9 @@ function OutcomesPanel({ rows, step }: { rows: OutcomeBucket[]; step: Step }) {
         </ul>
       }
     >
-      <figure aria-label={uiText("stats.seriesOutcomes")} className="m-0 px-2 pb-2 pt-3">
+      <figure aria-label={uiText("stats.seriesOutcomes")} className="m-0 p-4">
         <ResponsiveContainer width="100%" height={240}>
-          <BarChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barGap={0}>
+          <BarChart data={rows} margin={CHART_MARGIN} barGap={0} barCategoryGap={CHART_COLUMN_GAP}>
             <CartesianGrid {...CHART_GRID} />
             <XAxis
               dataKey="bucket"
@@ -136,7 +141,10 @@ function OutcomesPanel({ rows, step }: { rows: OutcomeBucket[]; step: Step }) {
             />
             <YAxis
               allowDecimals={false}
-              width={36}
+              width={valueAxisWidth(
+                rows.map((row) => row.completed + row.failed + row.cancelled),
+                (count) => formatNumber(count),
+              )}
               tickLine={false}
               axisLine={false}
               tick={CHART_TICK}
@@ -153,8 +161,8 @@ function OutcomesPanel({ rows, step }: { rows: OutcomeBucket[]; step: Step }) {
                 name={uiText(labelKey)}
                 stackId="outcomes"
                 fill={fill}
-                fillOpacity={key === "cancelled" ? 0.45 : 1}
-                maxBarSize={22}
+                {...CHART_STACK_GAP}
+                maxBarSize={CHART_COLUMN_MAX}
                 isAnimationActive={false}
               />
             ))}
@@ -174,8 +182,8 @@ function MeasurePanel({
   domain,
 }: {
   title: string;
-  /** The whole range in one figure, such as its success rate or total cost. */
-  summary: string;
+  /** The whole range in one figure, such as its success rate or total cost; null when unknown. */
+  summary: string | null;
   points: TrendPoint[];
   step: Step;
   formatValue: (value: number) => string;
@@ -185,12 +193,16 @@ function MeasurePanel({
     <StatsPanel
       title={title}
       status={
-        <span className="font-mono text-sm font-semibold text-foreground tabular-nums">
-          {summary}
-        </span>
+        summary === null ? (
+          <span className="font-mono text-sm text-muted-foreground">—</span>
+        ) : (
+          <span className="text-foreground">
+            <Reading shown={summary} size="md" />
+          </span>
+        )
       }
     >
-      <div className="px-2 pb-2 pt-3">
+      <div className="p-4">
         <TrendChart
           points={points}
           label={title}
@@ -199,6 +211,7 @@ function MeasurePanel({
           formatValue={formatValue}
           formatBucket={bucketFormatter(step)}
           domain={domain}
+          step={step}
           height={180}
           allowDecimals
         />
@@ -269,10 +282,12 @@ export function StatisticsSeries({
       last.setDate(last.getDate() + 1);
       filters.to = last.toISOString();
     } else if (period !== "all" && period !== "custom") {
-      const first = new Date(now);
-      first.setDate(first.getDate() - DAYS[period]);
-      filters.from = first.toISOString();
-      filters.to = now.toISOString();
+      // The same whole local days as the overview, so both count the same prints.
+      const windows = overviewWindows(period, now);
+      if (windows) {
+        filters.from = windows.current.from.toISOString();
+        filters.to = windows.current.to.toISOString();
+      }
     }
     const printer = params.get("printer");
     const collection = params.get("collection");
@@ -356,16 +371,16 @@ export function StatisticsSeries({
   }));
   const pointsOf = (result: typeof outcomes, measure: string): TrendPoint[] =>
     rowsFrom(result).map((row) => ({ day: row.keys.bucket, current: value(row, measure) }));
-  const sum = (points: TrendPoint[]) =>
-    points.reduce((total, point) => total + (point.current ?? 0), 0);
+  // Buckets with nothing recorded add nothing; a range with nothing recorded stays unknown.
+  const sum = (points: TrendPoint[]) => {
+    const known = points.flatMap((point) => (point.current === null ? [] : [point.current]));
+    return known.length ? known.reduce((total, amount) => total + amount, 0) : null;
+  };
   const completed = outcomeRows.reduce((total, row) => total + row.completed, 0);
   const decided = completed + outcomeRows.reduce((total, row) => total + row.failed, 0);
   const successPoints = pointsOf(success, "success_rate");
   const costPoints = pointsOf(cost, "total_cost");
   const filamentPoints = pointsOf(filament, "filament_kg");
-  const lowestRate = Math.min(
-    ...successPoints.flatMap((point) => (point.current === null ? [] : [point.current])),
-  );
   const percent = (rate: number) => formatNumber(rate / 100, { style: "percent" });
   const money = (amount: number) =>
     currency === null
@@ -373,6 +388,8 @@ export function StatisticsSeries({
       : formatCurrency(amount, currency);
   const kilograms = (amount: number) =>
     `${formatNumber(amount, { maximumFractionDigits: amount < 10 ? 2 : 1 })} kg`;
+  const nullable = (amount: number | null, format: (amount: number) => string) =>
+    amount === null ? null : format(amount);
   const ready = responses.some((result) => result.data && "rows" in result.data);
   return (
     <section aria-label={uiText("stats.series")} className="space-y-4">
@@ -459,23 +476,18 @@ export function StatisticsSeries({
               points={successPoints}
               step={step}
               formatValue={percent}
-              domain={[
-                Number.isFinite(lowestRate)
-                  ? Math.max(0, Math.floor(lowestRate / 10) * 10 - 10)
-                  : 0,
-                100,
-              ]}
+              domain={[0, 100]}
             />
             <MeasurePanel
               title={uiText("Cost")}
-              summary={money(sum(costPoints))}
+              summary={nullable(sum(costPoints), money)}
               points={costPoints}
               step={step}
               formatValue={money}
             />
             <MeasurePanel
               title={uiText("Filament")}
-              summary={kilograms(sum(filamentPoints))}
+              summary={nullable(sum(filamentPoints), kilograms)}
               points={filamentPoints}
               step={step}
               formatValue={kilograms}

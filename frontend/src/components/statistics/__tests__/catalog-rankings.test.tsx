@@ -71,7 +71,7 @@ describe("CatalogRankings", () => {
   it("names the most printed Models", async () => {
     renderRankings();
 
-    const table = await rankingTable("Most printed models");
+    const table = await rankingTable("Most printed Models");
     expect(within(table).getByRole("link", { name: "Benchy" })).toHaveAttribute(
       "href",
       "/models/5",
@@ -97,6 +97,72 @@ describe("CatalogRankings", () => {
 
     const table = await rankingTable("Top collections");
     expect(firstRow(table)).toMatch(/Brackets.*5.*12 h.*9\.00/);
+  });
+
+  it("shows an unknown cost or print time as unknown, never zero", async () => {
+    renderRankings({
+      [`${METRICS}/collection_totals`]: report(
+        [
+          {
+            keys: { collection_id: 3 },
+            n: 5,
+            values: {
+              completed: { value: 5, n: 5 },
+              print_hours: { value: null, n: 0 },
+              total_cost: { value: null, n: 0 },
+            },
+          },
+        ],
+        { collections: { "3": "Brackets" } },
+      ),
+    });
+
+    const row = firstRow(await rankingTable("Top collections")) ?? "";
+    expect(row).toMatch(/Brackets/);
+    expect(row).not.toMatch(/0\.00|0 h/);
+    expect(row).toMatch(/—.*—/);
+  });
+
+  it("ranks prints outside any collection last, under their own name", async () => {
+    renderRankings({
+      [`${METRICS}/collection_totals`]: report(
+        [
+          { keys: { collection_id: null }, n: 9, values: measured({ completed: 9 }) },
+          { keys: { collection_id: 3 }, n: 2, values: measured({ completed: 2 }) },
+        ],
+        { collections: { "3": "Brackets" } },
+      ),
+    });
+
+    const table = await rankingTable("Top collections");
+    const names = within(table)
+      .getAllByRole("rowheader")
+      .map((header) => header.textContent);
+    expect(names).toEqual(["Brackets", "Not in a collection"]);
+    expect(table).not.toHaveTextContent("Removed collection");
+  });
+
+  it("says a material was not recorded rather than naming it Unknown", async () => {
+    renderRankings({
+      [`${METRICS}/material_consumption`]: report([
+        {
+          keys: { material_type: null, material_brand: null },
+          n: 4,
+          values: measured({ filament_kg: 3 }),
+        },
+        {
+          keys: { material_type: "PLA", material_brand: null },
+          n: 1,
+          values: measured({ filament_kg: 1 }),
+        },
+      ]),
+    });
+
+    const table = await rankingTable("Filament usage");
+    const names = within(table)
+      .getAllByRole("rowheader")
+      .map((header) => header.textContent);
+    expect(names).toEqual(["PLA", "Material not recorded"]);
   });
 
   it("shows the legacy rankings without print analytics", async () => {

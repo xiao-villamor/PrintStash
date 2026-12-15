@@ -35,8 +35,12 @@ import { ChartFill, ChartTooltipCard, ChartTooltipRow } from "@/components/ui/ch
 import {
   activeDot,
   CHART_BAR_CURSOR,
+  CHART_COLUMN_MAX,
+  CHART_COLUMN_RADIUS,
   CHART_GRID,
   CHART_LINE_CURSOR,
+  CHART_MARGIN,
+  OUTCOME_STYLE,
   CHART_STROKE_WIDTH,
   CHART_TICK,
   chartId,
@@ -452,7 +456,7 @@ function TimeSeriesCard({
         ) : (
           <ResponsiveContainer width="100%" height={280}>
             {chartType === "area" ? (
-              <AreaChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <AreaChart data={data} margin={CHART_MARGIN}>
                 <ChartFill id={fillId} color={ACCENT} />
                 {grid}
                 {xAxis}
@@ -469,7 +473,7 @@ function TimeSeriesCard({
                 />
               </AreaChart>
             ) : chartType === "line" ? (
-              <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <LineChart data={data} margin={CHART_MARGIN}>
                 {grid}
                 {xAxis}
                 {yAxis}
@@ -485,12 +489,18 @@ function TimeSeriesCard({
                 />
               </LineChart>
             ) : (
-              <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <BarChart data={data} margin={CHART_MARGIN}>
                 {grid}
                 {xAxis}
                 {yAxis}
                 {tooltip(CHART_BAR_CURSOR)}
-                <Bar dataKey="value" fill={ACCENT} maxBarSize={28} isAnimationActive={false} />
+                <Bar
+                  dataKey="value"
+                  fill={ACCENT}
+                  radius={CHART_COLUMN_RADIUS}
+                  maxBarSize={CHART_COLUMN_MAX}
+                  isAnimationActive={false}
+                />
               </BarChart>
             )}
           </ResponsiveContainer>
@@ -507,9 +517,9 @@ function OutcomePanels({ stats, visible }: { stats: PrintStatisticsRead; visible
   const settled = decided + cancelled;
   const coverage = stats.data_coverage;
   const outcomes = [
-    { label: uiText("Completed"), count: completed, color: "bg-chart-blue" },
-    { label: uiText("Failed"), count: failed, color: "bg-chart-violet" },
-    { label: uiText("Cancelled"), count: cancelled, color: "bg-chart-cyan" },
+    { label: uiText("Completed"), count: completed, color: OUTCOME_STYLE.completed.swatch },
+    { label: uiText("Failed"), count: failed, color: OUTCOME_STYLE.failed.swatch },
+    { label: uiText("Cancelled"), count: cancelled, color: OUTCOME_STYLE.cancelled.swatch },
   ];
   const sources = [
     [uiText("Recorded print time"), coverage.recorded_time],

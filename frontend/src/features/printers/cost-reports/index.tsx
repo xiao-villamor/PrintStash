@@ -32,6 +32,7 @@ import { timestamp } from "./presentation";
 import { References } from "./references";
 import { Series } from "./series";
 import { Loading, ReportError } from "./status";
+import { SetupChecklist } from "./setup";
 import { ReportSummary } from "./summary";
 import { reportText as t, type ReportMessage } from "./text";
 
@@ -135,6 +136,11 @@ function Results({ filters }: { filters: ReportFilters }) {
         </p>
       ) : (
         <>
+          <SetupChecklist
+            priced={totals.attempts.cost_coverage}
+            measured={totals.attempts.energy.coverage}
+            missing={query.data.attempts.map((attempt) => attempt.missing)}
+          />
           <ReportSummary totals={totals} currency={cut.currency} />
           <Series days={days} currency={cut.currency} />
           <References report={query.data} />
