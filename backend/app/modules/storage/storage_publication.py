@@ -14,10 +14,10 @@ import json
 from dataclasses import dataclass
 from enum import Enum
 
-from sqlalchemy import update
+from sqlalchemy import bindparam, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlmodel import Session
+from sqlmodel import Session, col
 
 from app.core.time import utcnow
 from app.db.models import OwnedStorageObject, StoragePublicationLocator
@@ -119,6 +119,27 @@ def same_creation(first: CreationReceipt, second: CreationReceipt) -> bool:
     )
 
 
+# Reuse statement definitions, but acquire and verify the physical
+# row again in each transaction. An ORM identity map is not a lock.
+_SQLITE_ANCHOR = sqlite_insert(StoragePublicationLocator).on_conflict_do_nothing(
+    index_elements=["id"]
+)
+_POSTGRES_ANCHOR = pg_insert(StoragePublicationLocator).on_conflict_do_nothing(
+    index_elements=["id"]
+)
+_ANCHOR_ID = col(StoragePublicationLocator.id) == bindparam("locator_id")
+_LOCK_POSTGRES_ANCHOR = (
+    update(StoragePublicationLocator)
+    .where(_ANCHOR_ID)
+    .values(id=StoragePublicationLocator.id)
+)
+_READ_ANCHOR = select(
+    StoragePublicationLocator.backend,
+    StoragePublicationLocator.namespace,
+    StoragePublicationLocator.key,
+).where(_ANCHOR_ID)
+
+
 def lock_publication_locator(
     session: Session, *, backend: str, namespace: str, key: str
 ) -> None:
@@ -135,40 +156,29 @@ def lock_publication_locator(
     identifier = hashlib.sha256(
         json.dumps([backend, namespace, key], separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-    dialect = session.get_bind().dialect.name
+    connection = session.connection()
+    dialect = connection.dialect.name
     if dialect == "sqlite":
-        insert = sqlite_insert
+        insert = _SQLITE_ANCHOR
     elif dialect == "postgresql":
-        insert = pg_insert
+        insert = _POSTGRES_ANCHOR
     else:
         raise ValueError(f"storage_publication_dialect_unsupported:{dialect}")
-    with session.no_autoflush:
-        session.execute(
-            insert(StoragePublicationLocator)
-            .values(
-                id=identifier,
-                backend=backend,
-                namespace=namespace,
-                key=key,
-                created_at=utcnow(),
-            )
-            .on_conflict_do_nothing(index_elements=["id"])
-        )
-        if dialect == "postgresql":
-            # The row lock. On SQLite the INSERT above already holds the one
-            # writer for this transaction, even when it inserted nothing.
-            session.execute(
-                update(StoragePublicationLocator)
-                .where(StoragePublicationLocator.id == identifier)
-                .values(id=StoragePublicationLocator.id)
-                .execution_options(synchronize_session=False)
-            )
-        anchor = session.get(
-            StoragePublicationLocator, identifier, populate_existing=True
-        )
-        if anchor is None or (anchor.backend, anchor.namespace, anchor.key) != (
-            backend,
-            namespace,
-            key,
-        ):
-            raise RuntimeError("storage_publication_locator_identity_corrupt")
+    # Execute on the caller's connection without flushing its domain rows.
+    # Even on conflict SQLite needs the DML to upgrade a deferred BEGIN.
+    connection.execute(
+        insert,
+        {
+            "id": identifier,
+            "backend": backend,
+            "namespace": namespace,
+            "key": key,
+            "created_at": utcnow(),
+        },
+    )
+    locator = {"locator_id": identifier}
+    if dialect == "postgresql":
+        connection.execute(_LOCK_POSTGRES_ANCHOR, locator)
+    anchor = connection.execute(_READ_ANCHOR, locator).one_or_none()
+    if anchor is None or tuple(anchor) != (backend, namespace, key):
+        raise RuntimeError("storage_publication_locator_identity_corrupt")

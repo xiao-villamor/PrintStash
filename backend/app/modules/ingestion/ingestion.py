@@ -861,7 +861,13 @@ def _record(
     # sources find this Artifact by themselves; the nudge only makes that
     # happen now rather than at the next tick, and its dirty marks ride on
     # this commit instead of taking the writer again after it.
-    nudge_with_commit(session, file_row)
+    nudge_with_commit(
+        session,
+        file_row,
+        project_absence=command.batch_commit.project_absence
+        if command.batch_commit is not None
+        else None,
+    )
     return file_row
 
 

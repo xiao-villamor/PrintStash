@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from sqlmodel import Session, select
 
@@ -26,6 +26,9 @@ from . import policy, previews, producers, records
 from .kinds import DerivativeGroup, file_id_of, group
 from .preview_source import PreviewSource
 from .source import DerivativeSource
+
+if TYPE_CHECKING:
+    from app.modules.media.three_mf_preview import ProjectAbsence
 
 
 class Producer(Protocol):
@@ -245,7 +248,9 @@ def nudge_for(session: Session, file_row: File) -> None:
             nudge(derivative_group.definition, use_interactive_reserve=True)
 
 
-def nudge_with_commit(session: Session, file_row: File) -> None:
+def nudge_with_commit(
+    session: Session, file_row: File, *, project_absence: ProjectAbsence | None = None
+) -> None:
     """Inside an Artifact's transaction: nudge its groups as that commits.
 
     The dirty marks are written with the Artifact, so its derivative sources
@@ -256,6 +261,10 @@ def nudge_with_commit(session: Session, file_row: File) -> None:
     from .kinds import groups_for
 
     controls = policy.resolve(session)
+    if project_absence is not None:
+        from .project_metadata import record_initial_absence
+
+        record_initial_absence(session, file_row, project_absence, controls)
     for derivative_group in groups_for(file_row):
         if controls[derivative_group.definition].enabled:
             nudge_after_commit(session, derivative_group.definition)

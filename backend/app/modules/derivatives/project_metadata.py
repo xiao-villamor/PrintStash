@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, col, select
@@ -11,7 +13,9 @@ from app.db.models import (
     ArtifactDerivative,
     DerivativeKind,
     DerivativeState,
+    File,
     FilePlate,
+    FileType,
     Job,
     JobKind,
 )
@@ -20,10 +24,52 @@ from app.modules.work.jobs import active_job_predicate
 from . import policy, records
 from .kinds import group, subject_key
 
+if TYPE_CHECKING:
+    from app.modules.media.three_mf_preview import ProjectAbsence
+
+
 SKIP_REASONS = {
     DerivativeKind.PLATES: "no_plate_layout",
     DerivativeKind.PROJECT_PROFILE: "no_project_settings",
 }
+
+
+def record_initial_absence(
+    session: Session,
+    file: File,
+    proof: ProjectAbsence,
+    controls: dict[JobKind, policy.GroupPolicy],
+) -> None:
+    """Set initial state only for a newly inserted, uncommitted vault Artifact.
+
+    No reader could have claimed the new File. Its authorized import transaction
+    owns these rows and rolls them back with the File. Keep the inspection time
+    so a later regeneration remains due, even if it raced the Artifact commit.
+    """
+    if (
+        file.file_type is not FileType.THREE_MF
+        or file.is_external
+        or file.sha256 != proof.sha256
+    ):
+        return
+    assert file.id is not None
+    for definition in (JobKind.DERIVATIVES_PLATES, JobKind.DERIVATIVES_PROJECT_PROFILE):
+        producer = group(definition)
+        if not controls[definition].enabled or not producer.applies_to(file):
+            continue
+        ((kind, recipe),) = producer.recipes_for(file.file_type).items()
+        session.add(
+            ArtifactDerivative(
+                file_id=file.id,
+                kind=kind,
+                recipe_version=recipe,
+                state=DerivativeState.SKIPPED,
+                attempts=1,
+                failure_reason=SKIP_REASONS[kind],
+                created_at=proof.observed_at,
+                updated_at=proof.observed_at,
+            )
+        )
 
 
 def mark_absent(

@@ -10,9 +10,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from app.db.models.types import IngestionEntryState
 from app.modules.work.contracts import JobExecution
+
+if TYPE_CHECKING:
+    from app.modules.media.three_mf_preview import ProjectAbsence
 
 
 def _text(value: str, name: str) -> None:
@@ -75,6 +79,7 @@ class StagedArchiveEntry:
     name: str
     digest: ArchiveDigest | None
     on_reserved: Callable[[], None] | None = None
+    project_absence: ProjectAbsence | None = None
 
     def received_sha256(self) -> str | None:
         if self.digest is None:
@@ -310,6 +315,7 @@ class BatchCommitReference:
     owner: BatchOwner
     entry_id: int
     execution: JobExecution
+    project_absence: ProjectAbsence | None = None
 
     def __post_init__(self) -> None:
         _positive(self.entry_id, "entry_id")

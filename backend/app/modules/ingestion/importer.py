@@ -646,7 +646,13 @@ def _expand_archive_entry(
         if digest is not None and linked
         else None
     )
-    return StagedArchiveEntry(staged, name, certificate)
+    absence = None
+    if certificate is not None and name.lower().endswith(".3mf"):
+        from app.modules.media.three_mf_preview import inspect_project_directory
+
+        # The Job will revalidate this same inode and digest before admission.
+        absence = inspect_project_directory(staged, sha256=certificate.sha256)
+    return StagedArchiveEntry(staged, name, certificate, project_absence=absence)
 
 
 def _stage_archive_entry(
@@ -989,6 +995,9 @@ def begin_batch(
             JobExecution(
                 job_context.job_id, job_context.attempt, job_context.execution_epoch
             ),
+            project_absence=staged.project_absence
+            if isinstance(staged, StagedArchiveEntry)
+            else None,
         )
         return _ingest_one_file(
             path,
