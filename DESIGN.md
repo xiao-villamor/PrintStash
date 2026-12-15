@@ -667,7 +667,7 @@ these calls at zero.
 | `Checkbox` | Form options and selection with an outlined square, a checkmark on a neutral fill when selected, and a visible keyboard ring |
 | `Input`, `Spinner`, `EmptyState`, `Card`, `Skeleton` | Token-correct defaults |
 | `Badge` | A filled label for counts and kinds. Its `success` and `warning` fills are loud; a state word uses `Chip` in rows and cards, or a dot and a word in a section heading |
-| `Chip` | The quiet status pill: a faint 10% tint, 12px outline icon and a coloured word. `neutral` has no meaning, `success` / `warning` / `destructive` mark state. Use it for every state word on cards and lists (revision status, multipart part readiness) instead of a new pill |
+| `Chip` | The state word on rows and cards: a hairline outline on the card fill, 6px corners, a 6px dot (or a 12px outline icon) in the state colour and the word in body text. Only the mark is coloured; `neutral` has a grey dot and no meaning, `success` / `warning` / `destructive` mark state. Use it for every state word on cards and lists (revision status, multipart part readiness, lots, shipments) instead of a new pill |
 
 Use the shared `Checkbox` for form options in dialogs. Include the visible
 text in its label so the full row is clickable. Verify the box, checkmark, and
