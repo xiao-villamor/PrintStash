@@ -62,7 +62,7 @@ describe("shipment presentation", () => {
     );
   });
 
-  it("separates a failed read, an invalid command and any other failure", () => {
+  it("separates a failed read, an invalid command, or any other failure", () => {
     const failure = new ApiError(500, "boom", "boom");
     expect(shipmentError(failure, true)).toBe(shipmentText("unavailable"));
     expect(shipmentError(new ApiError(422, "bad", "bad"))).toBe(shipmentText("invalid"));
@@ -90,7 +90,7 @@ describe("shipment presentation", () => {
     expect(postedMoney("-12345", allocation)).toMatch(/^-.*123\.45$/);
   });
 
-  it("names manufacturing, a known line and a removed line", () => {
+  it("names manufacturing, a known line, or a removed line", () => {
     expect(creditLineName(allocation, 0)).toBe(shipmentText("manufacturing"));
     expect(creditLineName(allocation, 3)).toBe("Box");
     expect(creditLineName(allocation, 8)).toBe(shipmentText("creditLine"));

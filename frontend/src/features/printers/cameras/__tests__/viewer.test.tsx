@@ -96,7 +96,7 @@ describe("CameraViewer", () => {
       expect(screen.getByRole("img")).toHaveAttribute("data-outdated", "true");
     });
 
-    it("opens the primary camera and switches on request", async () => {
+    it("switches away from the primary camera on request", async () => {
       const app = renderApp(
         <CameraViewer
           printer={3}

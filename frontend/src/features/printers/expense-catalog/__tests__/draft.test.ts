@@ -45,7 +45,7 @@ describe("expense draft", () => {
     expect(usageFor(percentage)).toEqual({ kind: "percentage", base_amount: "50" });
   });
 
-  it("starts from saved catalog and manual copies", () => {
+  it("starts from saved catalog copies with manual lines", () => {
     const copies: ExpenseCopy[] = [
       { ...copy, scope: "lot", line: unit, source: "catalog", item_id: 7, version: 2 },
       { ...copy, scope: "piece", line: fixed, source: "manual" },
@@ -102,7 +102,7 @@ describe("expense draft", () => {
       expect(validExpenseLine(line)).toBe(true);
   });
 
-  it("validates selected and manual lines together", () => {
+  it("validates every line of a selection", () => {
     const valid = { selected: [], manual: { lot: [fixed] } };
     expect(validExpenseDraft(valid)).toBe(true);
     expect(validExpenseDraft({ ...valid, manual: { lot: [{ ...fixed, amount: "" }] } })).toBe(

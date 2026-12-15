@@ -142,7 +142,7 @@ describe("energy connections", () => {
       expect(await screen.findByText("No energy connections yet.")).toBeVisible();
     });
 
-    it("describes a paused device connection and offers to resume it", async () => {
+    it("offers to resume a paused device connection", async () => {
       const user = userEvent.setup();
       renderApp(<EnergyConnectionsPanel />, {
         routes: { [`GET ${path}`]: () => json({ items: [tasmota], next_cursor: 9 }) },

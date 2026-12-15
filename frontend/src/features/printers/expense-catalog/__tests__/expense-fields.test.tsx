@@ -105,7 +105,7 @@ describe("ExpenseFields", () => {
     });
   });
 
-  it("edits the values of duration and percentage lines", async () => {
+  it("edits the values of duration or percentage lines", async () => {
     const seen: ExpenseLine[] = [];
     const { unmount } = render(
       <Harness

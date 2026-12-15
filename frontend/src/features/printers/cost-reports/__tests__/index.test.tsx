@@ -798,7 +798,7 @@ describe("CostReportsPanel", () => {
       expect(screen.getByText(/^Attempt #1 · Job #12/)).toBeVisible();
     });
 
-    it("explains an attempt with no receipt and unresolved inputs at the cut", async () => {
+    it("explains an attempt cut without a receipt or resolved inputs", async () => {
       const open = {
         ...attempt,
         receipt_id: null,
@@ -827,7 +827,7 @@ describe("CostReportsPanel", () => {
         expect(within(dialog).getByText(reportText(key))).toBeVisible();
     });
 
-    it("shows a current receipt that combines machine and electricity", async () => {
+    it("shows a current receipt whose machine cost includes electricity", async () => {
       const app = renderCostReportsPanel({
         routes: {
           [current]: json({

@@ -136,7 +136,7 @@ describe("ExpenseSelectionEditor", () => {
     expect(seen.at(-1)?.selected[0].selection).toMatchObject({ usage });
   });
 
-  it("edits and removes a saved manual line in its scope", async () => {
+  it("edits a saved manual line in its scope, then removes it", async () => {
     const seen: ExpenseDraft[] = [];
     const initial = expenseDraft([
       {

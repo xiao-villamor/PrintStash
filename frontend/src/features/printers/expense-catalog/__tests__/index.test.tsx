@@ -294,7 +294,7 @@ describe("ExpenseCatalogPanel", () => {
       expect(view.requestsWithMethod("POST")).toHaveLength(0);
     });
 
-    it("refuses a commission outside lots and shipments", async () => {
+    it("refuses a commission outside lot or shipment scopes", async () => {
       const view = renderCatalog();
       const user = userEvent.setup();
       await user.click(screen.getByRole("button", { name: "New template" }));

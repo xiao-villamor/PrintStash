@@ -87,7 +87,7 @@ describe("CameraSettings", () => {
   });
 
   describe("listing", () => {
-    it("names each source and flags disabled cameras", () => {
+    it("names each source with its enabled state", () => {
       renderApp(
         <CameraSettings
           printer={3}
@@ -259,7 +259,7 @@ describe("CameraSettings", () => {
   });
 
   describe("editing", () => {
-    it("clears saved credentials and replaces the URL", async () => {
+    it("replaces the URL without its saved credentials", async () => {
       const app = renderApp(<CameraSettings printer={3} catalog={catalog()} />, {
         routes: {
           "PATCH /api/v1/printers/3/cameras/bed": json(bed),

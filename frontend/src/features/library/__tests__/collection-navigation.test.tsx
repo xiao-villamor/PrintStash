@@ -110,7 +110,7 @@ describe("useRecentFolders", () => {
     expect(result.current.hasFolders).toBe(false);
   });
 
-  it("forgets every folder and remembers the review", () => {
+  it("forgets every folder for good", () => {
     store("ps-recent-folders-identified.1", [[3, "parts", "Parts"]]);
     store("ps-recent-folders", ["legacy"]);
     const { result } = recent();
