@@ -42,6 +42,7 @@
 
 ### Fixed
 
+- Materials opens immediately after first-run account creation without requiring an account verification retry.
 - Choosing a cover from **Edit Model details** and then pressing **Save changes** saves the draft instead of reporting that the Model changed elsewhere. The drawer now says that a cover change is saved right away. An edit made by someone else before the cover change is still reported. [#816](https://github.com/xiao-villamor/PrintStash/issues/816)
 - Collections whose different names share a URL segment, such as Cyrillic or Chinese names, can be created, renamed and moved beside each other. This includes a typed path such as `Workshop/工具`. Creating a collection no longer restores a trashed collection with a different name, and moving a collection keeps its URL when it is free. Imports, model edits and uploads that name a collection by path find it by name or by URL segment, so they no longer file a model into a different collection that shares the segment. [#785](https://github.com/xiao-villamor/PrintStash/issues/785)
 - Renaming or moving a collection onto a name or path that a trashed collection still holds, directly or through one of its subfolders, is refused with an explanation instead of failing with a server error, and nothing changes. Renaming and moving folders, alone or several at once, now say why the server refused them. [#809](https://github.com/xiao-villamor/PrintStash/issues/809)

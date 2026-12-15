@@ -30,6 +30,8 @@ export interface AuthState {
     remember_me?: boolean,
     signal?: AbortSignal,
   ) => Promise<void>;
+  /** Publish the identity confirmed by a successful server response that established a session. */
+  establishVerifiedSession: (user: StoredUser) => void;
   logout: () => Promise<void>;
   refresh: (signal?: AbortSignal) => Promise<void>;
 }
@@ -42,6 +44,7 @@ export const AuthContext = createContext<AuthState>({
   user: null,
   loading: true,
   login: async () => {},
+  establishVerifiedSession: () => {},
   logout: async () => {},
   refresh: async () => {},
 });
