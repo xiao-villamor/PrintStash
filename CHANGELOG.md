@@ -71,7 +71,7 @@
 
 - **ZIP imports.** PrintStash can unpack the next file while saving the current one. It still confirms each file in order and checks that there is space for both. Import workers skip redundant queue checks as they finish batches.
 - **Large libraries.** Saving a file looks up its storage key directly, even with a long history of deleted files. The one-time index update pauses writes on SQLite. On PostgreSQL, reads and writes to the two storage tables can wait for the update to finish.
-- **Model geometry.** The bundled CPU extension groups connected faces for volume measurements. Closed meshes need less work, and STL previews reuse measurements after checking that the vertices match.
+- **Model geometry.** The bundled CPU extension groups connected faces for volume measurements. Closed meshes need less work, and STL previews reuse measurements after checking that the vertices match. Large STL previews can go straight to WebP. The renderer adapts to the processor and also works on CPUs without AVX2.
 - **Printer history.** Recording readings updates only the affected time ranges. Idle printers need fewer background writes at the same sampling rate.
 - Large Library grids keep Model cards and thumbnails in place when the sidebar changes the column count. Scrolling and selecting more Models update fewer cards, and each card loads its menu on first use. Upload loads when you point to it, focus it or open it.
 - **Similar Models.** Scans reuse prepared geometry for fingerprints and views. The bundled CPU extension computes geometry hashes in small blocks, skips hidden faces when shading fingerprint views and speeds up surface comparisons. Existing fingerprints and review decisions remain valid.

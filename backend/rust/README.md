@@ -12,6 +12,7 @@ prototypes separate from the application.
 
 | Python entry point | Operation |
 | --- | --- |
+| `mesh_window` | Count triangle words in bounded 3MF windows with only literal vertex and triangle starts. Defer ambiguous windows to the structural reader. |
 | `AsciiStlReader` | ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
 | `facet_topology` | Weld independent corners for measurement, check edge pairing and winding, and find the first face per component |
 | `canonical_geometry` | Physical and normalized geometry keys, the exact indexed sample and the D2 seed for a normalized fingerprint mesh |
@@ -21,16 +22,40 @@ prototypes separate from the application.
 | `weld_ids` | Sorted studio position IDs with float32 ties-to-even rounding on the render grid |
 | `SurfaceIndex` | Stable median splits and bounded closest-point queries over a snapshot of the cleaned triangles |
 | `floor_grid_candidates` | Per-pixel studio floor-grid pass; `hypot`/`pow` stay in NumPy on the compact candidates |
+| `rotate_points`, `rotate_vertices` | Translate and rotate float64 STL positions, and check the float32 studio product against the host BLAS |
+| `StreamingDepth` | Project streamed STL chunks into one bounded depth buffer and charge each chunk to the shared candidate budget |
+| `StudioView` | Rotate the prepared vertices once and keep the depth and colour buffers across face chunks. Equal depths keep the first fragment. |
+| `finish_studio_2x` | Reduce a 2× RGBA frame with premultiplied Lanczos filtering, restore straight alpha and apply the shared vignette |
 | `cover_spans` | Candidate spans of a face block inside its clipped bounds |
 | `cover_depth_normals` | One cover depth call, then hits ordered by pixel with interpolated unit normals |
 | `cover_depth_shade`, `preview_shade` | The same, shaded with the studio preview shader into the frame |
 
-`app/modules/media/native_render.py`, `native_stl.py` and `native_proximity.py` adapt the kernels to
+`app/modules/media/native_render.py`, `native_camera.py`, `native_stl.py` and
+`native_proximity.py` adapt the kernels to
 the `printstash_core` callbacks and load them only when the module's `ABI`
 matches. Covers stay byte-identical: the floor grid evaluates its per-axis
 vectors with the reference NumPy expressions, and native shading is used only
 after a load-time comparison with NumPy on the running CPU (OpenBLAS `@` and
 `pow` vary by CPU); otherwise NumPy shades.
+
+Build for the baseline target. The x86-64 filter checks AVX2, then SSE4.1
+at runtime and otherwise runs the same integer filter on the baseline CPU.
+Rotation checks FMA independently. On x86-64 without FMA the product rounds
+before the addition, as it does in older BLAS kernels. A worker compares
+both precisions with its installed BLAS before enabling the studio camera.
+If either check fails, the block renderer uses NumPy for rotation. The
+streamed camera only needs the float64 check.
+
+The filter is qualified independently against Pillow. A declined camera
+can still use it. Other sampling ratios, frames taller than twice their
+width, unsupported layouts and older extensions keep the portable image
+path. The worker frames streamed and sampled STL thumbnails before WebP
+encoding. Explicit PNG requests keep their original raster.
+
+The 3MF window check has its own ABI. The package reader still owns ZIP
+limits, CRC checks, chunk boundaries, cancellation and XML interpretation.
+The native scan inspects every opening delimiter and counts every occurrence
+of `triangle`, including those in text, for the existing admission limit.
 
 STL measurement can use the native facet kernel on admitted float64 corners
 and int64 faces. Quantization groups positions, while each group keeps its
