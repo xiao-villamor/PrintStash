@@ -108,12 +108,25 @@ class NativeFallback(StrEnum):
     UNSUPPORTED_OBJECT = "unsupported object kind"
 
 
+class NativePreflight(StrEnum):
+    """Who established that lib3mf reads a package with the XML reader's meaning."""
+
+    # The worker scanned the package before lib3mf read it.
+    WORKER = "worker"
+    # Admission's scan of the same unchanged package answered for the worker.
+    ADMISSION = "admission"
+
+
 @dataclass(frozen=True)
 class ReaderChoice:
-    """The 3MF reader used; the XML reader always has the reason lib3mf declined."""
+    """The 3MF reader used; the XML reader always has the reason lib3mf declined.
+
+    A lib3mf read also names who established its preflight; an XML read has none.
+    """
 
     reader: ThreeMFReader
     fallback: NativeFallback | None = None
+    preflight: NativePreflight | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.reader, ThreeMFReader):
@@ -122,6 +135,10 @@ class ReaderChoice:
             self.fallback, NativeFallback
         ):
             raise ValueError("an XML read has exactly one fallback reason")
+        if (self.reader is ThreeMFReader.LIB3MF) != isinstance(
+            self.preflight, NativePreflight
+        ):
+            raise ValueError("only a lib3mf read names its preflight")
 
 
 @dataclass(frozen=True)
@@ -281,12 +298,14 @@ def _renderer(raw: object) -> RendererStats | None:
 def _reader(raw: object) -> ReaderChoice | None:
     if raw is None:
         return None
-    if not isinstance(raw, dict) or set(raw) != {"reader", "fallback"}:
+    if not isinstance(raw, dict) or set(raw) != {"reader", "fallback", "preflight"}:
         raise ValueError("invalid 3MF reader fields")
     fallback = raw["fallback"]
+    preflight = raw["preflight"]
     return ReaderChoice(
         ThreeMFReader(raw["reader"]),
         None if fallback is None else NativeFallback(fallback),
+        None if preflight is None else NativePreflight(preflight),
     )
 
 

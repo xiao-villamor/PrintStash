@@ -7,7 +7,10 @@ the whole-pool claim.
 """
 
 import io
+import os
 import zipfile
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -85,7 +88,10 @@ class TestBounds:
 
         assert single is not None
         assert repeated == ThreeMFBounds(
-            repeated.reached_model_bytes, 4 * single.placed_faces, lib3mf_readable=True
+            repeated.reached_model_bytes,
+            4 * single.placed_faces,
+            lib3mf_readable=True,
+            preflight=repeated.preflight,
         )
 
     def test_follows_a_production_path_into_another_part(self, tmp_path):
@@ -139,7 +145,15 @@ class TestBounds:
         windowed = tmp_path / "windowed"
         windowed.mkdir()
 
-        assert _bounds(_write(windowed, payload)) == whole
+        windowed_bounds = _bounds(_write(windowed, payload))
+
+        # Each file has its own identity; what the scan proved is the same.
+        assert whole is not None and windowed_bounds is not None
+        assert replace(windowed_bounds, preflight=None) == replace(
+            whole, preflight=None
+        )
+        assert windowed_bounds.preflight is not None and whole.preflight is not None
+        assert windowed_bounds.preflight.answer == whole.preflight.answer
 
     def test_caps_placed_faces_one_above_the_face_cap(self, tmp_path):
         placements = tuple((1, None) for _ in range(50))
@@ -438,12 +452,11 @@ class TestArchivePreflight:
         stored = _bounds(_write(tmp_path, zip_bytes(entries, compress=False)))
         deflated = _bounds(_write(tmp_path, zip_bytes(entries)))
 
-        assert deflated == stored
-        assert deflated is not None and deflated.placed_faces >= 8
+        assert deflated is not None and stored is not None
+        assert replace(deflated, preflight=None) == replace(stored, preflight=None)
+        assert deflated.placed_faces >= 8
 
     def test_rechecks_a_changed_archive_with_the_same_mtime(self, tmp_path):
-        import os
-
         model = _root(three_mf())
         path = _write(tmp_path, zip_bytes({"3D/3dmodel.model": model}, compress=False))
         before = path.stat()
@@ -454,4 +467,320 @@ class TestArchivePreflight:
         )
         os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
 
-        assert _bounds(path) is None
+        # Simulate both writes landing in a single filesystem clock tick.
+        assert path.stat().st_size == before.st_size
+        assert _bounds(_SameStatPath(path, before)) is None
+
+
+class _SameStatPath(Path):
+    """A real path on a filesystem that could not distinguish two writes."""
+
+    def __init__(self, path, stat):
+        super().__init__(path)
+        self._stat = stat
+
+    def stat(self, **kwargs):
+        return self._stat
+
+
+def _model(model: bytes) -> bytes:
+    return opc_package(zip_bytes({"3D/3dmodel.model": model}))
+
+
+def _printability(*flags: bytes) -> bytes:
+    """A root with one build item per flag; an empty flag leaves the default."""
+    head, *items = _root(three_mf(build=((1, None),) * len(flags))).split(b"<item ")
+    return head + b"".join(
+        b"<item " + flag + item for flag, item in zip(flags, items, strict=True)
+    )
+
+
+# Packages by what the worker preflight decides; ``None`` where it declines.
+_PREFLIGHT_PACKAGES = {
+    "plain": lambda: three_mf(),
+    "inch": lambda: three_mf(unit="inch"),
+    "printability": lambda: _model(
+        _printability(b'printable="0" ', b"", b'printable="true" ', b'printable="no" ')
+    ),
+    "prefixed-item": lambda: _model(
+        _root(three_mf())
+        .replace(
+            b"<model ",
+            f'<model xmlns:c="{three_mf_package.CORE_NS.decode()}" '.encode(),
+            1,
+        )
+        .replace(b"<item ", b'<c:item printable="0" ', 1),
+    ),
+    "production-part": lambda: _with_external_part(
+        _root(three_mf(meshes={7: tetrahedron()}, build=()))
+    ),
+    "unlinked-part": lambda: _with_external_part(
+        _root(three_mf(meshes={7: tetrahedron()}, build=())), linked=False
+    ),
+    "part-without-build": lambda: _with_external_part(
+        _root(three_mf(meshes={7: tetrahedron()}, build=())).replace(b"<build />", b"")
+    ),
+    "relationship-root": lambda: three_mf(
+        model_part="3D/root.model", relationship_target="/3D/root.model"
+    ),
+    "not-opc": lambda: three_mf(opc=False),
+    "mixed-units": lambda: _with_external_part(
+        _root(three_mf(meshes={7: tetrahedron()}, build=(), unit="inch"))
+    ),
+    "document-type": lambda: _model(b"<!DOCTYPE model>" + _root(three_mf())),
+    "entity-in-part": lambda: _with_external_part(
+        _root(three_mf(meshes={7: tetrahedron()}, build=())).replace(
+            b"<resources", b"<!ENTITY e 'x'><resources", 1
+        )
+    ),
+    "required-extension": lambda: _model(
+        _root(three_mf()).replace(
+            b"<model ",
+            f'<model xmlns:m="{MATERIALS}" requiredextensions="m" '.encode(),
+            1,
+        ),
+    ),
+    "item-before-model": lambda: _model(b'<item objectid="1"/>' + _root(three_mf())),
+    "second-model": lambda: _model(_root(three_mf()) + _root(three_mf())),
+    "unclosed-item": lambda: _model(
+        _root(three_mf()).replace(b"<item ", b'<item note="a<b" ', 1)
+    ),
+}
+
+
+class TestAdmittedPreflight:
+    """Admission proves the worker preflight's answer, or proves nothing.
+
+    The worker trusts an admitted answer instead of scanning, so every answer
+    admission carries must be exactly the one the preflight would give.
+    """
+
+    @pytest.mark.parametrize("scan_chunk", [7, 97, None], ids=lambda c: f"scan-{c}")
+    @pytest.mark.parametrize("package", list(_PREFLIGHT_PACKAGES), ids=str)
+    def test_carries_only_the_answer_the_worker_preflight_gives(
+        self, tmp_path, monkeypatch, package, scan_chunk
+    ):
+        from app.modules.media import three_mf_native
+
+        # Admission and the worker cut their windows at different offsets.
+        monkeypatch.setattr(three_mf_package, "_CHUNK_BYTES", 61)
+        if scan_chunk is not None:
+            monkeypatch.setattr(three_mf_bounds, "_SCAN_CHUNK_BYTES", scan_chunk)
+        path = _write(tmp_path, _PREFLIGHT_PACKAGES[package]())
+        try:
+            expected = three_mf_native._preflight(path)
+        except three_mf_native.NativeUnavailable:
+            expected = None
+
+        result = _bounds(path, max_model_bytes=three_mf_native.max_model_bytes())
+
+        if result is not None and result.preflight is not None:
+            answer = result.preflight.answer
+            assert (
+                three_mf_package.UNITS[answer.unit],
+                answer.printable,
+            ) == expected
+        if expected is None:
+            assert result is None or result.preflight is None
+
+    @pytest.mark.parametrize(
+        "package",
+        [
+            "plain",
+            "inch",
+            "printability",
+            "prefixed-item",
+            "relationship-root",
+        ],
+        ids=str,
+    )
+    def test_proves_the_answer_for_packages_the_preflight_reads(
+        self, tmp_path, package
+    ):
+        from app.modules.media import three_mf_native
+
+        path = _write(tmp_path, _PREFLIGHT_PACKAGES[package]())
+
+        result = _bounds(path, max_model_bytes=three_mf_native.max_model_bytes())
+
+        assert result is not None and result.preflight is not None
+        stat = path.stat()
+        assert result.preflight.source == three_mf_native.source_identity(stat)
+        assert result.preflight.max_model_bytes == three_mf_native.max_model_bytes()
+        with zipfile.ZipFile(path) as archive:
+            assert result.preflight.directory == three_mf_package.directory_digest(
+                archive
+            )
+
+    def test_reads_build_item_printability_in_document_order(self, tmp_path):
+        path = _write(tmp_path, _PREFLIGHT_PACKAGES["printability"]())
+
+        result = _bounds(path)
+
+        assert result is not None and result.preflight is not None
+        assert result.preflight.answer.printable == (False, True, True, False)
+
+    @pytest.mark.parametrize(
+        "package", ["production-part", "unlinked-part", "part-without-build"], ids=str
+    )
+    def test_leaves_a_package_with_several_model_parts_to_the_worker(
+        self, tmp_path, package
+    ):
+        # The worker reads parts other than the root through their first
+        # window only; it keeps its own preflight for every such package.
+        path = _write(tmp_path, _PREFLIGHT_PACKAGES[package]())
+
+        result = _bounds(path)
+
+        assert result is not None and result.preflight is None
+
+    def test_leaves_an_unused_second_model_part_to_the_worker(self, tmp_path):
+        part = _root(three_mf(meshes={7: tetrahedron()}, build=()))
+        path = _write(tmp_path, three_mf(extras={"3D/Objects/unused.model": part}))
+
+        result = _bounds(path)
+
+        assert result is not None and result.preflight is None
+
+    def test_leaves_an_unclosed_build_item_to_the_worker(self, tmp_path):
+        path = _write(tmp_path, _PREFLIGHT_PACKAGES["unclosed-item"]())
+
+        result = _bounds(path)
+
+        assert result is not None and result.preflight is None
+
+    def test_leaves_a_build_larger_than_the_worker_argument_carries(self, tmp_path):
+        from app.modules.media import three_mf_native
+
+        limit = three_mf_native.MAX_ADMITTED_ITEMS
+        carried = _bounds(_write(tmp_path, three_mf(build=((1, None),) * limit)))
+        larger = tmp_path / "larger"
+        larger.mkdir()
+
+        result = _bounds(_write(larger, three_mf(build=((1, None),) * (limit + 1))))
+
+        assert carried is not None and carried.preflight is not None
+        assert result is not None and result.preflight is None
+
+    def test_leaves_a_file_that_changed_while_it_was_scanned(
+        self, tmp_path, monkeypatch
+    ):
+        path = _write(tmp_path, three_mf())
+        scan = three_mf_bounds._scan_part
+
+        def rewritten(*args, **kwargs):
+            measured = scan(*args, **kwargs)
+            before = path.stat()
+            path.write_bytes(path.read_bytes())
+            # A rewrite in a later clock tick than the original write.
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 1))
+            return measured
+
+        monkeypatch.setattr(three_mf_bounds, "_scan_part", rewritten)
+
+        result = _bounds(path)
+
+        assert result is not None
+        assert result.preflight is None
+
+    def test_leaves_a_pre_epoch_timestamp_to_the_worker(self, tmp_path):
+        path = _write(tmp_path, three_mf())
+        os.utime(path, ns=(0, -1_000_000_000))
+
+        result = _bounds(path)
+
+        assert result is not None
+        assert result.preflight is None
+
+    def test_carries_nothing_without_lib3mf(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(three_mf_bounds, "lib3mf_available", lambda: False)
+
+        result = _bounds(_write(tmp_path, three_mf()))
+
+        assert result is not None and result.preflight is None
+
+
+class TestRemembered:
+    def test_returns_the_bounds_of_an_unchanged_file(self, tmp_path):
+        path = _write(tmp_path, three_mf())
+        measured = _bounds(path)
+
+        assert (
+            three_mf_bounds.remembered(
+                path, face_cap=FACE_CAP, max_model_bytes=256 * 1024 * 1024
+            )
+            == measured
+        )
+
+    def test_never_scans(self, tmp_path, monkeypatch):
+        def unread(*_args, **_kwargs):
+            raise AssertionError("a lookup scanned the package")
+
+        monkeypatch.setattr(three_mf_package, "windows", unread)
+        path = _write(tmp_path, three_mf())
+
+        assert (
+            three_mf_bounds.remembered(
+                path, face_cap=FACE_CAP, max_model_bytes=256 * 1024 * 1024
+            )
+            is None
+        )
+
+    def test_forgets_a_changed_file(self, tmp_path):
+        path = _write(tmp_path, three_mf())
+        assert _bounds(path) is not None
+        path.write_bytes(three_mf(unit="inch"))
+
+        assert (
+            three_mf_bounds.remembered(
+                path, face_cap=FACE_CAP, max_model_bytes=256 * 1024 * 1024
+            )
+            is None
+        )
+
+    @pytest.mark.parametrize("broken", [False, True], ids=["changed-crc", "broken-zip"])
+    def test_forgets_a_rewrite_with_identical_stat_fields(self, tmp_path, broken):
+        with zipfile.ZipFile(io.BytesIO(three_mf())) as archive:
+            entries = {name: archive.read(name) for name in archive.namelist()}
+        path = _write(tmp_path, zip_bytes(entries, compress=False))
+        before = path.stat()
+        measured = _bounds(path)
+        assert measured is not None and measured.preflight is not None
+        entries["3D/3dmodel.model"] = _root(three_mf()).replace(
+            b"millimeter", b"centimeter"
+        )
+        assert b"centimeter" in entries["3D/3dmodel.model"]
+        path.write_bytes(
+            bytes(before.st_size) if broken else zip_bytes(entries, compress=False)
+        )
+        assert path.stat().st_size == before.st_size
+
+        assert (
+            three_mf_bounds.remembered(
+                _SameStatPath(path, before),
+                face_cap=FACE_CAP,
+                max_model_bytes=256 * 1024 * 1024,
+            )
+            is None
+        )
+
+    def test_answers_only_for_the_same_limits(self, tmp_path):
+        path = _write(tmp_path, three_mf())
+        assert _bounds(path) is not None
+
+        assert (
+            three_mf_bounds.remembered(
+                path, face_cap=FACE_CAP, max_model_bytes=1024 * 1024
+            )
+            is None
+        )
+
+    def test_a_missing_file_has_no_bounds(self, tmp_path):
+        assert (
+            three_mf_bounds.remembered(
+                tmp_path / "missing.3mf",
+                face_cap=FACE_CAP,
+                max_model_bytes=256 * 1024 * 1024,
+            )
+            is None
+        )

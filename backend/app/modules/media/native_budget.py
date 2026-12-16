@@ -18,8 +18,12 @@ from dataclasses import dataclass
 from enum import Enum
 from io import BytesIO
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from app.runtime.native_admission import Resources
+
+if TYPE_CHECKING:
+    from app.modules.media.three_mf_native import AdmittedPreflight
 
 # Cold NumPy + trimesh + scipy.spatial imports measured 293 MiB virtual
 # memory / 112 MiB RSS on Python 3.14.8 Linux x86_64 with the current numeric
@@ -418,23 +422,30 @@ def _source_triangle_count(source: MeshSource, *, minimum_faces: int = 0) -> int
     return None
 
 
-def _three_mf_claim(source: MeshSource, work: GeometryWork | RasterWork) -> int | None:
-    """Weight one package by its bounded structure, or ``None`` when unknown."""
+def _three_mf_limits() -> tuple[int, int]:
+    """The face cap and model-part limit a package is bounded under."""
     from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_FACES
 
     from app.core.native_settings import settings
+
+    return MAX_ANALYSIS_FACES, settings.mesh_3mf_max_xml_mb * 1024 * 1024
+
+
+def _three_mf_claim(source: MeshSource, work: GeometryWork | RasterWork) -> int | None:
+    """Weight one package by its bounded structure, or ``None`` when unknown."""
     from app.modules.media.three_mf_bounds import bounds
 
+    face_cap, max_model_bytes = _three_mf_limits()
     measured = bounds(
         source.path,
-        face_cap=MAX_ANALYSIS_FACES,
-        max_model_bytes=settings.mesh_3mf_max_xml_mb * 1024 * 1024,
+        face_cap=face_cap,
+        max_model_bytes=max_model_bytes,
         wall_seconds=THREE_MF_PREFLIGHT_WALL_SECONDS,
         cpu_seconds=THREE_MF_PREFLIGHT_CPU_SECONDS,
     )
     # A package beyond the reader's face ceiling is refused once it is read;
     # until then it is as unknown as one the scan could not bound.
-    if measured is None or measured.placed_faces > MAX_ANALYSIS_FACES:
+    if measured is None or measured.placed_faces > face_cap:
         return None
     minimum, incremental, face_bytes = _work_memory(work)
     faces = measured.placed_faces
@@ -460,6 +471,25 @@ def _three_mf_claim(source: MeshSource, work: GeometryWork | RasterWork) -> int 
         ),
     )
     return claim + incremental
+
+
+def admitted_three_mf_preflight(
+    sources: tuple[MeshSource, ...],
+) -> AdmittedPreflight | None:
+    """The lib3mf preflight admission proved for a lone 3MF source, if any.
+
+    Only an answer remembered for the file as it is now qualifies; nothing is
+    scanned here. The worker still checks it against the file it opens.
+    """
+    if len(sources) != 1 or sources[0].file_type.lower().lstrip(".") != "3mf":
+        return None
+    from app.modules.media.three_mf_bounds import remembered
+
+    face_cap, max_model_bytes = _three_mf_limits()
+    measured = remembered(
+        sources[0].path, face_cap=face_cap, max_model_bytes=max_model_bytes
+    )
+    return None if measured is None else measured.preflight
 
 
 def optimistic_step_claim(pool: Resources, work: WorkProfile) -> Resources | None:

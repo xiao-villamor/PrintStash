@@ -117,6 +117,8 @@ from app.modules.media.worker_bootstrap import WORKER_MARKER
 if TYPE_CHECKING:
     from trimesh import Trimesh
 
+    from app.modules.media.three_mf_native import AdmittedPreflight
+
 logger = get_logger(__name__)
 
 
@@ -207,9 +209,11 @@ class _Generation:
         on_output: OutputSink | None,
         output_directory: Path | None,
         preparation_deadline: float | None,
+        admitted_preflight: AdmittedPreflight | None = None,
     ) -> None:
         self.metrics = metrics
         self.request = request
+        self.admitted_preflight = admitted_preflight
         self.on_output = on_output
         self.output_directory = output_directory
         self.preparation_deadline = preparation_deadline
@@ -490,7 +494,9 @@ class _Generation:
             # before a consumer materializes placed geometry.
             try:
                 scene, self.reader_choice = read_scene_with_reader(
-                    self.request.path, max_faces=MAX_ANALYSIS_FACES
+                    self.request.path,
+                    max_faces=MAX_ANALYSIS_FACES,
+                    admitted=self.admitted_preflight,
                 )
                 self.source_scene = PreparedScene(scene)
                 self.lib3mf_scene = self.reader_choice.reader is ThreeMFReader.LIB3MF
@@ -1267,9 +1273,16 @@ class ThumbnailEngine:
     metrics: ThumbnailMetricsSink = field(default_factory=NoopThumbnailMetrics)
 
     def generate(
-        self, request: ThumbnailRequest, *, on_output: OutputSink | None = None
+        self,
+        request: ThumbnailRequest,
+        *,
+        on_output: OutputSink | None = None,
+        admitted_preflight: AdmittedPreflight | None = None,
     ) -> ThumbnailResult:
-        result = self._generate(request, on_output=on_output)
+        """Run *request*; *admitted_preflight* is admission's 3MF answer, if any."""
+        result = self._generate(
+            request, on_output=on_output, admitted_preflight=admitted_preflight
+        )
         assert isinstance(result, ThumbnailResult)
         return result
 
@@ -1280,6 +1293,7 @@ class ThumbnailEngine:
         *,
         deadline: float,
         on_output: OutputSink | None = None,
+        admitted_preflight: AdmittedPreflight | None = None,
     ) -> ThumbnailResult | PreparedThumbnailResult:
         from .thumbnail_pixels import check_deadline
 
@@ -1289,6 +1303,7 @@ class ThumbnailEngine:
             on_output=on_output,
             output_directory=directory,
             preparation_deadline=deadline,
+            admitted_preflight=admitted_preflight,
         )
         check_deadline(deadline, force=True)
         return result
@@ -1300,6 +1315,7 @@ class ThumbnailEngine:
         on_output: OutputSink | None = None,
         output_directory: Path | None = None,
         preparation_deadline: float | None = None,
+        admitted_preflight: AdmittedPreflight | None = None,
     ) -> ThumbnailResult | PreparedThumbnailResult:
         return _Generation(
             self.metrics,
@@ -1307,6 +1323,7 @@ class ThumbnailEngine:
             on_output=on_output,
             output_directory=output_directory,
             preparation_deadline=preparation_deadline,
+            admitted_preflight=admitted_preflight,
         ).run()
 
 

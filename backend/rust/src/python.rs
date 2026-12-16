@@ -742,6 +742,7 @@ mod canonical;
 mod cloud;
 mod creases;
 mod matte;
+mod mesh_buffers;
 mod obj;
 mod streaming;
 mod studio;
@@ -986,6 +987,8 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         "ProjectConversionError",
         module.py().get_type::<ProjectConversionError>(),
     )?;
+    module.add("MESH_BUFFER_ABI", 1)?;
+    module.add_function(wrap_pyfunction!(mesh_buffers::widen_mesh, module)?)?;
     module.add_class::<AsciiStlReader>()?;
     module.add("OBJ_PREVIEW_ABI", obj::OBJ_PREVIEW_ABI)?;
     module.add_class::<obj::ObjPreview>()?;

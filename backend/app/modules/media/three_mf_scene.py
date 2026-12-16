@@ -29,6 +29,8 @@ if TYPE_CHECKING:
     from lxml.etree import _Element
     from numpy.typing import NDArray
 
+    from app.modules.media.three_mf_native import AdmittedPreflight
+
     NumericScalar = TypeVar("NumericScalar", np.float64, np.int64)
 
 CORE_NS = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
@@ -114,18 +116,24 @@ def read_scene(path: Path, *, max_faces: int = MAX_ANALYSIS_FACES) -> ExpandedSc
 
 
 def read_scene_with_reader(
-    path: Path, *, max_faces: int = MAX_ANALYSIS_FACES
+    path: Path,
+    *,
+    max_faces: int = MAX_ANALYSIS_FACES,
+    admitted: AdmittedPreflight | None = None,
 ) -> tuple[ExpandedScene, ReaderChoice]:
-    """The scene, the reader that produced it and why lib3mf declined, if it did."""
+    """The scene, the reader that produced it and why lib3mf declined, if it did.
+
+    *admitted* is admission's lib3mf preflight answer for this package, if any.
+    """
     from app.modules.media import three_mf_native
 
     if type(max_faces) is not int or not 1 <= max_faces <= MAX_ANALYSIS_FACES:
         raise GeometryError("invalid_scene_budget")
     try:
-        return (
-            three_mf_native.read_scene(path, max_faces=max_faces),
-            ReaderChoice(ThreeMFReader.LIB3MF),
+        scene, preflight = three_mf_native.read_scene_with_preflight(
+            path, max_faces=max_faces, admitted=admitted
         )
+        return scene, ReaderChoice(ThreeMFReader.LIB3MF, preflight=preflight)
     except three_mf_native.NativeUnavailable as declined:
         return (
             _read_scene_xml(path, max_faces=max_faces),

@@ -88,6 +88,7 @@ from app.modules.media.native_budget import (
     RasterCodec,
     RasterWork,
     WorkProfile,
+    admitted_three_mf_preflight,
     optimistic_step_claim,
     plan_sources,
 )
@@ -111,6 +112,8 @@ if TYPE_CHECKING:
     from app.modules.media.thumbnail_packet import PacketDescriptor
 
 REPLY_MAGIC = b"MSH1"
+# The mesh worker's spec key for admission's 3MF preflight answer.
+THREE_MF_PREFLIGHT = "three_mf_preflight"
 MAX_REPLY_BYTES = 32 * 1024 * 1024
 # The warm template already holds the 3MF reader, NumPy and trimesh.
 # Geometry-only passes with a full 512 MiB floor can use a fixed startup
@@ -785,6 +788,10 @@ def _run_worker(
             from app.core.native_settings import capture
 
             payload = {**spec, "native_settings": capture()}
+            # Admission has just bounded the package (or a holder of the
+            # permit did); its preflight answer spares the worker a rescan.
+            if (preflight := admitted_three_mf_preflight(sources)) is not None:
+                payload[THREE_MF_PREFLIGHT] = preflight.encode()
             if workspace := _prepared_workspace():
                 temporary_directory = cleanup.enter_context(
                     worker_output_directory(workspace)

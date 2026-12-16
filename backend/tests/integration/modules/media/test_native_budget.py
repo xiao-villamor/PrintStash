@@ -1477,3 +1477,76 @@ class TestStreamingCoverBudget:
         assert [row["requested_bytes"] for row in _estimates(caplog)] == [640 * 1024**2]
         assert result.image is not None
         assert result.strategy is ThumbnailStrategy.STREAMING
+
+
+class TestAdmittedThreeMFPreflight:
+    """Admission hands its 3MF preflight answer on only from its own scan."""
+
+    def test_carries_the_answer_admission_just_proved(self, tmp_path):
+        source = tmp_path / "part.3mf"
+        source.write_bytes(three_mf())
+        sources = (native_budget.MeshSource(source, ".3MF"),)
+        native_budget.plan_sources(
+            Resources(4, 4 * 1024**3), sources, work=THUMBNAIL_WORK
+        )
+
+        admitted = native_budget.admitted_three_mf_preflight(sources)
+
+        assert admitted is not None
+        assert admitted.answer.unit == b"millimeter"
+        assert admitted.answer.printable == (True,)
+
+    def test_never_scans_a_package_admission_did_not(self, tmp_path, monkeypatch):
+        source = tmp_path / "part.3mf"
+        source.write_bytes(three_mf())
+
+        def scanned(*_args, **_kwargs):
+            raise AssertionError("the lookup scanned the package")
+
+        monkeypatch.setattr(three_mf_bounds, "_bounds", scanned)
+
+        assert (
+            native_budget.admitted_three_mf_preflight(
+                (native_budget.MeshSource(source, "3mf"),)
+            )
+            is None
+        )
+
+    def test_carries_nothing_for_a_package_changed_since_admission(self, tmp_path):
+        source = tmp_path / "part.3mf"
+        source.write_bytes(three_mf())
+        sources = (native_budget.MeshSource(source, "3mf"),)
+        native_budget.plan_sources(
+            Resources(4, 4 * 1024**3), sources, work=THUMBNAIL_WORK
+        )
+        source.write_bytes(three_mf(unit="inch"))
+
+        assert native_budget.admitted_three_mf_preflight(sources) is None
+
+    def test_carries_nothing_for_a_package_admission_could_not_bound(self, tmp_path):
+        source = tmp_path / "broken.3mf"
+        source.write_bytes(b"PK not an archive")
+        sources = (native_budget.MeshSource(source, "3mf"),)
+        native_budget.plan_sources(
+            Resources(4, 4 * 1024**3), sources, work=THUMBNAIL_WORK
+        )
+
+        assert native_budget.admitted_three_mf_preflight(sources) is None
+
+    def test_carries_nothing_for_other_sources(self, tmp_path):
+        package = tmp_path / "part.3mf"
+        package.write_bytes(three_mf())
+        mesh = tmp_path / "part.stl"
+        mesh.write_bytes(binary_stl())
+        three = native_budget.MeshSource(package, "3mf")
+        native_budget.plan_sources(
+            Resources(4, 4 * 1024**3), (three,), work=THUMBNAIL_WORK
+        )
+
+        assert (
+            native_budget.admitted_three_mf_preflight(
+                (native_budget.MeshSource(mesh, "stl"),)
+            )
+            is None
+        )
+        assert native_budget.admitted_three_mf_preflight((three, three)) is None

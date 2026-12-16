@@ -16,9 +16,14 @@ from app.modules.media.mesh_contracts import (
     ThumbnailRequest,
     ViewsRequest,
 )
-from app.modules.media.mesh_isolation import read_spec, worker_appearance
+from app.modules.media.mesh_isolation import (
+    THREE_MF_PREFLIGHT,
+    read_spec,
+    worker_appearance,
+)
 from app.modules.media.mesh_protocol import BasicOutput, FingerprintFinal, encode_frame
 from app.modules.media.render_context import background_render_scope
+from app.modules.media.three_mf_native import AdmittedPreflight
 from app.modules.media.thumbnail_engine import ThumbnailEngine
 
 
@@ -41,6 +46,13 @@ def main(argv: list[str]) -> int:
         reason=spec["reason"],
         views=None if spec["views"] is None else ViewsRequest(**spec["views"]),
     )
+    # Only the supervisor writes this key, from its own admission scan; the
+    # reader still checks the answer against the file before using it.
+    admitted = (
+        None
+        if THREE_MF_PREFLIGHT not in spec
+        else AdmittedPreflight.decode(spec[THREE_MF_PREFLIGHT])
+    )
     sequence = 0
 
     def emit(basic: BasicOutput) -> None:
@@ -59,9 +71,12 @@ def main(argv: list[str]) -> int:
                     Path(directory),
                     deadline=float(spec["prepare_deadline"]),
                     on_output=emit,
+                    admitted_preflight=admitted,
                 )
                 if directory is not None
-                else ThumbnailEngine().generate(request, on_output=emit)
+                else ThumbnailEngine().generate(
+                    request, on_output=emit, admitted_preflight=admitted
+                )
             )
             result = (
                 generated.metadata

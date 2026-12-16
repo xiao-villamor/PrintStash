@@ -12,6 +12,7 @@ each caller then takes its conservative path.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import re
@@ -156,6 +157,37 @@ def model_parts(
     ):
         raise Ambiguous("model limits")
     return names, models
+
+
+_DIRECTORY_ENTRY = struct.Struct("<IIQQQHH")
+
+
+def directory_digest(archive: zipfile.ZipFile) -> str:
+    """A SHA-256 over every central directory entry, in directory order.
+
+    Each entry contributes its name, CRC, sizes, codec, flags and offset.
+    This checks changes at ZIP checksum precision, not the full part bytes.
+    """
+    digest = hashlib.sha256()
+    for info in archive.infolist():
+        name = info.filename.encode("utf-8", "surrogatepass")
+        try:
+            entry = _DIRECTORY_ENTRY.pack(
+                len(name),
+                info.CRC,
+                info.file_size,
+                info.compress_size,
+                info.header_offset,
+                info.compress_type,
+                info.flag_bits,
+            )
+        except struct.error as exc:
+            # ZipFile adjusts offsets for prefixed archives. A malformed
+            # directory can leave an entry outside the ZIP64 offset range.
+            raise zipfile.BadZipFile("invalid 3MF directory entry") from exc
+        digest.update(entry)
+        digest.update(name)
+    return digest.hexdigest()
 
 
 def is_opc(names: dict[str, zipfile.ZipInfo]) -> bool:
