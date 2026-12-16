@@ -1,9 +1,10 @@
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, type LucideIcon } from "lucide-react";
 import { useId, useRef, type ReactNode } from "react";
 import { buttonVariants } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { useI18n } from "@/lib/i18n";
 import { Link } from "@/lib/link";
+import { cn } from "@/lib/utils";
 import { useFitItems } from "./grid/use-fit-items";
 
 /**
@@ -30,7 +31,7 @@ export function Panel({
       aria-labelledby={id}
       className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card"
     >
-      <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border px-4 py-2">
+      <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border px-4 py-1">
         <div className="flex min-w-0 items-baseline gap-2">
           <h2 id={id} className="truncate text-sm font-semibold text-foreground">
             {title}
@@ -46,11 +47,20 @@ export function Panel({
   );
 }
 
-export function Note({ children }: { children: ReactNode }) {
+/**
+ * What a widget says when it has nothing to show. It sits in the middle of
+ * the cell under its widget's mark, so an empty cell reads as settled rather
+ * than as a list that failed to arrive.
+ */
+export function Note({ children, icon: Icon }: { children: ReactNode; icon?: LucideIcon }) {
   return (
-    <p role="status" className="px-4 py-3 text-sm text-muted-foreground">
-      {children}
-    </p>
+    <div
+      role="status"
+      className="flex h-full min-h-0 flex-col items-center justify-center gap-2 px-4 py-3 text-center text-sm text-muted-foreground"
+    >
+      {Icon && <Icon aria-hidden className="size-5 shrink-0" />}
+      <p className="max-w-xs">{children}</p>
+    </div>
   );
 }
 
@@ -66,11 +76,11 @@ export function PanelLink({ href, label }: { href: string; label: string }) {
       href={href}
       aria-label={label}
       title={label}
-      className={buttonVariants({
-        variant: "ghost",
-        size: "icon-sm",
-        className: "-me-2 size-8 shrink-0",
-      })}
+      // h-8 w-8 replace the icon size's own, so a header keeps one height with or without it.
+      className={cn(
+        buttonVariants({ variant: "ghost", size: "icon-sm" }),
+        "-me-2 h-8 w-8 shrink-0",
+      )}
     >
       <ArrowUpRight className="size-4" aria-hidden />
     </Link>

@@ -20,20 +20,24 @@ export function SummaryStrip({
   items,
   columns,
   framed = true,
+  fill = false,
 }: {
   items: SummaryItem[];
   /** Inside a panel the strip is the panel's body, with no frame of its own. */
   framed?: boolean;
+  /** Share the box's whole height between the rows, so the joined cells reach its edge. */
+  fill?: boolean;
   /** A fixed column count, for a strip that never grows, such as a preview. */
   columns?: 2;
 }) {
   return (
     // The strip lays out by its own width, so a narrow panel or a preview stays readable.
-    <div className="@container">
+    <div className={cn("@container", fill && "h-full")}>
       <section
         aria-label={uiText("stats.periodSummary")}
         className={cn(
           "grid overflow-hidden",
+          fill && "h-full auto-rows-[minmax(min-content,1fr)]",
           framed && "rounded-lg border bg-card",
           columns === 2 ? "grid-cols-2" : "grid-cols-2 @xl:grid-cols-3 @5xl:grid-cols-6",
         )}
@@ -48,7 +52,9 @@ export function SummaryStrip({
             series={item.series}
             seriesMax={item.seriesMax}
             size="md"
-            className={cn("-ms-px -mt-px border-s border-t p-4", columns && "px-3 py-3")}
+            // A filled strip is a panel's body, so its cells keep the panel's inset
+            // and line up with its title; a fixed preview packs tighter.
+            className={cn("-ms-px -mt-px border-s border-t p-4", columns && !fill && "px-3 py-3")}
           />
         ))}
       </section>

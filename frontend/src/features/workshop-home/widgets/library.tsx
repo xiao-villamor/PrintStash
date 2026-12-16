@@ -4,7 +4,7 @@
  * only what the viewer can see.
  */
 import { useQuery } from "@tanstack/react-query";
-import { TriangleAlert } from "lucide-react";
+import { FolderClosed, HardDrive, Inbox, TriangleAlert } from "lucide-react";
 import { RankingList, type RankedItem } from "@/components/statistics/ranking-list";
 import { SummaryStrip } from "@/components/statistics/summary-strip";
 import { getHeaviestModels, getLargestCollections, getLibraryGrowth } from "@/lib/api/home";
@@ -18,7 +18,8 @@ import { Note, Panel, PanelLink, ReadError } from "../panel";
 import { WidgetLoading } from "./row-link";
 
 const GROWTH_WEEKS = 12;
-const LIST_LIMIT = 8;
+/** Enough rows for the tallest cell; the panel shows only the ones that fit. */
+const LIST_LIMIT = 24;
 
 function useViewer() {
   const { user, verified } = useAuth();
@@ -45,6 +46,7 @@ export function LibraryFiguresWidget() {
       {growth.data && (
         <SummaryStrip
           framed={false}
+          fill
           columns={2}
           items={[
             {
@@ -115,7 +117,7 @@ export function HeaviestModelsWidget() {
             <RankingList items={items} label={t("workshop.widget.heaviest_models")} />
           </div>
         ) : (
-          <Note>{t("workshop.noFiles")}</Note>
+          <Note icon={HardDrive}>{t("workshop.noFiles")}</Note>
         ))}
     </Panel>
   );
@@ -152,7 +154,7 @@ export function CollectionsWidget() {
             <RankingList items={items} label={t("workshop.widget.collections")} />
           </div>
         ) : (
-          <Note>{t("workshop.noCollections")}</Note>
+          <Note icon={FolderClosed}>{t("workshop.noCollections")}</Note>
         ))}
     </Panel>
   );
@@ -183,7 +185,7 @@ export function InboxWidget() {
   return (
     <Panel
       title={t("workshop.widget.inbox")}
-      status={inbox.data && formatNumber(waiting.length)}
+      status={waiting.length > 0 ? formatNumber(waiting.length) : undefined}
       action={<PanelLink href="/inbox" label={t("workshop.openInbox")} />}
     >
       {inbox.isError && (
@@ -218,7 +220,7 @@ export function InboxWidget() {
             ))}
           </ul>
         ) : (
-          <Note>{t("workshop.noImports")}</Note>
+          <Note icon={Inbox}>{t("workshop.noImports")}</Note>
         ))}
     </Panel>
   );

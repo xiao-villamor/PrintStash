@@ -1,6 +1,6 @@
 /** The models the viewer works with: the newest and the last printed, and where they left off. */
 import { Box, FolderClosed } from "lucide-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ProtectedThumbnail } from "@/components/protected-thumbnail";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TabBar } from "@/components/ui/tabs";
@@ -26,6 +26,60 @@ const MODEL_VIEW_LABEL = {
 
 const GRID =
   "grid grid-cols-2 gap-3 px-4 pt-4 @lg/models:grid-cols-3 @3xl/models:grid-cols-4 @5xl/models:grid-cols-6";
+/** The gap between cards, matching GRID's gap-3. */
+const CARD_GAP = 12;
+/** How far a card's preview may shrink below 4:3 before a row no longer fits. */
+const MIN_PREVIEW_PER_WIDTH = 0.6;
+
+/**
+ * How many whole rows of cards the body holds, so the rows can share its
+ * height instead of leaving a band under the last one. Null until measured.
+ */
+function useCardRows(
+  body: RefObject<HTMLDivElement | null>,
+  grid: RefObject<HTMLUListElement | null>,
+  count: number,
+) {
+  const [rack, setRack] = useState<{ rows: number; columns: number } | null>(null);
+  useLayoutEffect(() => {
+    const box = body.current;
+    const list = grid.current;
+    if (!box || !list || count === 0) return;
+    const measure = () => {
+      const columns = getComputedStyle(list).gridTemplateColumns.split(" ").length;
+      const cards = [...list.querySelectorAll<HTMLElement>(":scope > li")];
+      const first = cards[0];
+      if (!first) return;
+      const caption = Math.max(
+        ...cards.map(
+          (card) => card.querySelector<HTMLElement>("[data-caption]")?.offsetHeight ?? 0,
+        ),
+      );
+      const listStyle = getComputedStyle(list);
+      const available =
+        box.clientHeight -
+        parseFloat(getComputedStyle(box).paddingBottom) -
+        parseFloat(listStyle.paddingTop);
+      // A card keeps its border, its caption and a preview no flatter than the floor.
+      const least = first.offsetWidth * MIN_PREVIEW_PER_WIDTH + caption + 2;
+      const fit = Math.floor((available + CARD_GAP) / (least + CARD_GAP));
+      const rows = Math.max(1, Math.min(Math.ceil(count / columns), fit));
+      setRack((now) => (now?.rows === rows && now.columns === columns ? now : { rows, columns }));
+    };
+    measure();
+    // Captions settle when the font arrives, which moves no cell edge, so they are watched too.
+    const resized = new ResizeObserver(measure);
+    resized.observe(box);
+    for (const caption of list.querySelectorAll("[data-caption]")) resized.observe(caption);
+    let live = true;
+    void document.fonts?.ready.then(() => live && measure());
+    return () => {
+      live = false;
+      resized.disconnect();
+    };
+  }, [body, grid, count, rack]);
+  return rack;
+}
 
 export function RecentModelsWidget() {
   const { t } = useI18n();
@@ -33,10 +87,13 @@ export function RecentModelsWidget() {
   const models = useWorkshopModels(view);
   const loading = !models.isError && !models.isFetchedAfterMount;
   const body = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLUListElement>(null);
   useFitItems(body);
   // The printed order puts never-printed models last; they belong to the other list.
   const items =
     models.data?.items.filter((item) => view === "added" || lastPrinted(item) !== null) ?? [];
+  const rack = useCardRows(body, grid, items.length);
+  const shown = rack ? items.slice(0, rack.rows * rack.columns) : items;
   return (
     <section
       aria-label={t("workshop.models")}
@@ -69,13 +126,28 @@ export function RecentModelsWidget() {
         {models.isSuccess &&
           !loading &&
           (items.length > 0 ? (
-            <ul className={GRID}>
-              {items.map((item) => (
-                <ModelCard key={`${item.kind}:${modelOf(item).id}`} item={item} view={view} />
+            <ul
+              ref={grid}
+              className={GRID}
+              style={
+                rack
+                  ? { height: "100%", gridTemplateRows: `repeat(${rack.rows}, minmax(0, 1fr))` }
+                  : undefined
+              }
+            >
+              {shown.map((item) => (
+                <ModelCard
+                  key={`${item.kind}:${modelOf(item).id}`}
+                  item={item}
+                  view={view}
+                  fill={rack !== null}
+                />
               ))}
             </ul>
           ) : (
-            <Note>{t(view === "added" ? "workshop.noRecent" : "workshop.noPrinted")}</Note>
+            <Note icon={Box}>
+              {t(view === "added" ? "workshop.noRecent" : "workshop.noPrinted")}
+            </Note>
           ))}
       </div>
     </section>
@@ -95,7 +167,16 @@ function collectionName(label: string | null | undefined) {
   return label?.split("/").at(-1) || null;
 }
 
-function ModelCard({ item, view }: { item: LibraryBrowseEntry; view: WorkshopModelsView }) {
+function ModelCard({
+  item,
+  view,
+  fill,
+}: {
+  item: LibraryBrowseEntry;
+  view: WorkshopModelsView;
+  /** The row's height is set by the grid, so the preview takes what the caption leaves. */
+  fill: boolean;
+}) {
   const { t } = useI18n();
   const model = modelOf(item);
   const printedAt = lastPrinted(item);
@@ -112,7 +193,11 @@ function ModelCard({ item, view }: { item: LibraryBrowseEntry; view: WorkshopMod
             item.kind === "model" ? item.model.thumbnail_url : item.multipart.cover_thumbnail_url
           }
           alt=""
-          className="relative aspect-[4/3] overflow-hidden border-b border-border bg-muted/40"
+          className={
+            fill
+              ? "relative min-h-0 flex-1 overflow-hidden border-b border-border bg-muted/40"
+              : "relative aspect-[4/3] overflow-hidden border-b border-border bg-muted/40"
+          }
           imageClassName="size-full object-contain p-2"
           placeholder={
             <span className="grid size-full place-items-center">
@@ -120,7 +205,7 @@ function ModelCard({ item, view }: { item: LibraryBrowseEntry; view: WorkshopMod
             </span>
           }
         />
-        <span className="grid gap-1 px-3 py-2.5">
+        <span data-caption className="grid shrink-0 gap-1 px-3 py-2.5">
           <span className="line-clamp-2 text-sm font-medium [overflow-wrap:anywhere]">
             {model.name}
           </span>

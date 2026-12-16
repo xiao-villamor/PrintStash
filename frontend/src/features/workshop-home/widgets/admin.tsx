@@ -2,6 +2,7 @@
  * Administrator widgets that read workshop-wide facts: where the vault's
  * bytes go and how much room the disk has left, and which spools run low.
  */
+import { Disc3 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { RankingList, type RankedItem } from "@/components/statistics/ranking-list";
 import { spoolDisplayColor, spoolFillPercent, isLowSpool } from "@/features/printers/spool-display";
@@ -64,8 +65,10 @@ function StorageFigures({ inventory }: { inventory: StorageInventory }) {
     shown: formatBytes(entry.bytes),
   }));
   const disk = total !== null && free !== null && total > 0 ? { total, free } : null;
+  // The disk heads the cell and what PrintStash keeps closes it, so a tall cell
+  // opens the space between the two groups rather than under them.
   return (
-    <div className="grid gap-4 p-4">
+    <div className="flex h-full flex-col justify-between gap-4 p-4">
       <div className="grid gap-2.5">
         <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <span className="text-2xl font-semibold tracking-tight tabular-nums">
@@ -144,7 +147,8 @@ function DiskMeter({ total, free, stored }: { total: number; free: number; store
   );
 }
 
-const SPOOL_LIMIT = 8;
+/** Enough rows for the tallest cell; the panel shows only the ones that fit. */
+const SPOOL_LIMIT = 24;
 
 export function SpoolsWidget() {
   const session = useSpoolmanAdministrator();
@@ -183,9 +187,11 @@ function Spools({ session }: { session: number }) {
           retry={() => void (status.isError ? status.refetch() : inventory.refetch())}
         />
       )}
-      {status.data && !base && <Note>{t("workshop.spoolmanOff")}</Note>}
+      {status.data && !base && <Note icon={Disc3}>{t("workshop.spoolmanOff")}</Note>}
       {base && inventory.isPending && !inventory.isError && <WidgetLoading />}
-      {inventory.data?.kind === "refused" && <Note>{t("workshop.spoolsUnavailable")}</Note>}
+      {inventory.data?.kind === "refused" && (
+        <Note icon={Disc3}>{t("workshop.spoolsUnavailable")}</Note>
+      )}
       {inventory.data?.kind === "available" &&
         (rows.length ? (
           <ul className="divide-y divide-border">
@@ -212,7 +218,7 @@ function Spools({ session }: { session: number }) {
             })}
           </ul>
         ) : (
-          <Note>{t("workshop.noSpools")}</Note>
+          <Note icon={Disc3}>{t("workshop.noSpools")}</Note>
         ))}
     </Panel>
   );

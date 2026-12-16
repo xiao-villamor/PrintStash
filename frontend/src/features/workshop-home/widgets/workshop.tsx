@@ -2,7 +2,14 @@
  * What the workshop is doing: what needs a look, the month's prints, and
  * which models and printers carried them.
  */
-import { TriangleAlert } from "lucide-react";
+import {
+  Box,
+  ChartColumn,
+  CircleCheck,
+  Printer,
+  TriangleAlert,
+  type LucideIcon,
+} from "lucide-react";
 import { RankingList, type RankedItem } from "@/components/statistics/ranking-list";
 import { SummaryStrip, type SummaryItem } from "@/components/statistics/summary-strip";
 import { formatCurrency } from "@/lib/currency";
@@ -107,7 +114,9 @@ export function AttentionWidget() {
           ))}
         </ul>
       ) : (
-        settled && !fleet.isError && !inbox.isError && <Note>{t("workshop.nothingNeedsYou")}</Note>
+        settled &&
+        !fleet.isError &&
+        !inbox.isError && <Note icon={CircleCheck}>{t("workshop.nothingNeedsYou")}</Note>
       )}
     </Panel>
   );
@@ -133,9 +142,9 @@ export function PrintMonthWidget() {
       {stats.isPending && !stats.isError && <WidgetLoading />}
       {stats.data &&
         (hasPrints(stats.data) ? (
-          <SummaryStrip framed={false} items={monthFigures(stats.data, currency, t)} />
+          <SummaryStrip framed={false} fill items={monthFigures(stats.data, currency, t)} />
         ) : (
-          <Note>{t("workshop.noPrintsMonth")}</Note>
+          <Note icon={ChartColumn}>{t("workshop.noPrintsMonth")}</Note>
         ))}
     </Panel>
   );
@@ -203,16 +212,19 @@ function monthFigures(
   ];
 }
 
-const RANKING_LIMIT = 8;
+/** Statistics ranks ten of each; the panel shows the ones its cell holds. */
+const RANKING_LIMIT = 10;
 
 function Ranking({
   title,
   items,
   empty,
+  icon,
 }: {
   title: string;
   items: (stats: PrintStatisticsRead) => RankedItem[];
   empty: MessageKey;
+  icon: LucideIcon;
 }) {
   const { t } = useI18n();
   const { stats } = useWorkshopPrintSummary();
@@ -229,7 +241,7 @@ function Ranking({
             <RankingList items={ranked} label={title} />
           </div>
         ) : (
-          <Note>{t(empty)}</Note>
+          <Note icon={icon}>{t(empty)}</Note>
         ))}
     </Panel>
   );
@@ -241,6 +253,7 @@ export function MostPrintedWidget() {
     <Ranking
       title={t("workshop.mostPrinted")}
       empty="workshop.noPrintsMonth"
+      icon={Box}
       items={(stats) =>
         stats.top_models.slice(0, RANKING_LIMIT).map((model) => ({
           key: String(model.model_id),
@@ -260,6 +273,7 @@ export function PrinterActivityWidget() {
     <Ranking
       title={t("workshop.printerActivity")}
       empty="workshop.noPrintsMonth"
+      icon={Printer}
       items={(stats) =>
         stats.top_printers.slice(0, RANKING_LIMIT).map((printer) => ({
           key: String(printer.printer_id ?? printer.name),

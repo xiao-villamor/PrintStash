@@ -9,6 +9,7 @@ import type { HomeLayout, HomeWidget } from "@/lib/api/home";
 import { ADDED_SIZE } from "@/features/workshop-home/grid/layout";
 import type { FleetSummary, PrintStatisticsRead } from "@/types";
 import type { WorkshopFleet } from "@/types/fleet-overview";
+import type { InboxItem } from "@/types/inbox";
 import { aUser } from "@/test-support/account";
 import { aCollectionNode, aModelListItem, aVaultConfig } from "@/test-support/factories";
 import {
@@ -338,6 +339,60 @@ describe("Workshop Home", () => {
         await within(await screen.findByRole("region", { name: region })).findByText(note),
       ).toBeVisible();
     }
+  });
+
+  it("counts the imports waiting in Inbox only when some are", async () => {
+    const waiting: InboxItem = {
+      id: 7,
+      owner_user_id: 1,
+      source_kind: "url",
+      source_url: "https://example.test/model",
+      display_title: "Calibration cube",
+      source_hostname: "example.test",
+      state: "review",
+      manifest: {
+        kind: "model_files",
+        files: [{ id: "file-1", name: "cube.stl", size: 42, file_type: "stl" }],
+        selected_ids: ["file-1"],
+      },
+      target_collection_id: null,
+      requested_tags: [],
+      data_unreadable: false,
+      job_id: "job-7",
+      resulting_model_id: null,
+      results: [],
+      error_code: null,
+      retryable: false,
+      attempt_count: 1,
+      created_at: instant,
+      updated_at: instant,
+      completed_at: null,
+      completion: null,
+    };
+    const empty = renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes({
+        "GET /api/v1/home/layout": json(layout("inbox")),
+        "GET /api/v1/inbox": json([]),
+      }),
+    });
+    const quiet = await screen.findByRole("region", { name: "Inbox" });
+    expect(await within(quiet).findByText("No imports are waiting.")).toBeVisible();
+    expect(within(quiet).queryByText("0")).toBeNull();
+    empty.unmount();
+
+    renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes({
+        "GET /api/v1/home/layout": json(layout("inbox")),
+        "GET /api/v1/inbox": json([waiting]),
+      }),
+    });
+    const busy = await screen.findByRole("region", { name: "Inbox" });
+    expect(await within(busy).findByText("Calibration cube")).toBeVisible();
+    expect(within(busy).getByText("1")).toBeVisible();
   });
 
   it("places each widget in the grid cell its layout names", async () => {

@@ -2,6 +2,7 @@
  * The printers the viewer can use, one row each: what it is doing, how far
  * along, and which filament it holds. The Printers page keeps the controls.
  */
+import { Printer } from "lucide-react";
 import { useId } from "react";
 import { PrinterProgress } from "@/components/printer-progress";
 import { PrinterStatusBadge } from "@/components/printer-status-badge";
@@ -64,7 +65,7 @@ export function PrintersWidget() {
         title={t("nav.printers")}
         action={<PanelLink href="/printers" label={t("nav.printers")} />}
       >
-        <Note>{t("workshop.noPrinters")}</Note>
+        <Note icon={Printer}>{t("workshop.noPrinters")}</Note>
       </Panel>
     );
   }

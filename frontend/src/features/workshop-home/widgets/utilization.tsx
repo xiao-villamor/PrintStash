@@ -2,6 +2,7 @@
  * The week's printer utilization, drawn by the same heatmap as Printers
  * analytics so both screens read alike. Administrators only, like that view.
  */
+import { Activity } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { UtilizationHeatmap } from "@/components/fleet-analytics";
 import { useAuth } from "@/lib/auth-context";
@@ -34,7 +35,7 @@ export function UtilizationWidget() {
   if (!isFleetHistory(history.data) || history.data.rows.length === 0) {
     return (
       <Panel title={t("fleet.utilization")}>
-        <Note>{t("workshop.noUtilization")}</Note>
+        <Note icon={Activity}>{t("workshop.noUtilization")}</Note>
       </Panel>
     );
   }

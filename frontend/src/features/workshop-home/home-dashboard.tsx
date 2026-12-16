@@ -131,7 +131,9 @@ export function HomeDashboard({ editor }: { editor: HomeEditor }) {
       </p>
       {shown.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border">
-          <Note>{t(wide ? "workshop.grid.empty" : "workshop.grid.emptyNarrow")}</Note>
+          <Note icon={LayoutGrid}>
+            {t(wide ? "workshop.grid.empty" : "workshop.grid.emptyNarrow")}
+          </Note>
         </div>
       ) : wide ? (
         <WidgetGrid editor={editor} />
