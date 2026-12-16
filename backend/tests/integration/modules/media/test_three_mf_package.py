@@ -60,6 +60,14 @@ class TestDirectoryDigest:
         with zipfile.ZipFile(io.BytesIO(zip_bytes(entries))) as archive:
             return package.directory_digest(archive)
 
+    @pytest.mark.parametrize("offset", [-1, 2**64])
+    def test_rejects_an_invalid_part_offset(self, offset):
+        with zipfile.ZipFile(io.BytesIO(zip_bytes({PART: b"<model/>"}))) as archive:
+            archive.getinfo(PART).header_offset = offset
+
+            with pytest.raises(zipfile.BadZipFile):
+                package.directory_digest(archive)
+
     def test_is_the_same_for_the_same_entries(self):
         entries = {PART: b"<model/>", "Metadata/a.txt": b"a"}
 

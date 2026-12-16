@@ -88,7 +88,34 @@ class _Object:
     children: list[tuple[str, int]]
 
 
-_CACHE: OrderedDict[tuple[object, ...], ThreeMFBounds | None] = OrderedDict()
+@dataclass(frozen=True)
+class _Measurement:
+    bounds: ThreeMFBounds
+    directory: str
+
+    def matches(self, path: Path) -> bool:
+        # A rewrite can preserve size and mtime while both writes fall in the
+        # same ctime tick. Compare the bounded ZIP directory (including CRCs)
+        # outside the cache lock without inflating any model data.
+        try:
+            with (
+                _AdmissionArchiveStream(FileIO(path)) as stream,
+                zipfile.ZipFile(stream) as archive,
+            ):
+                return package.directory_digest(archive) == self.directory
+        except (
+            _Unresolvable,
+            OSError,
+            ValueError,
+            EOFError,
+            RuntimeError,
+            NotImplementedError,
+            zipfile.BadZipFile,
+        ):
+            return False
+
+
+_CACHE: OrderedDict[tuple[object, ...], _Measurement | None] = OrderedDict()
 _CACHE_LOCK = threading.Lock()
 _Unresolvable = package.Ambiguous
 
@@ -144,6 +171,8 @@ def _scan_part(
     archive: zipfile.ZipFile,
     info: zipfile.ZipInfo,
     budget: _Budget,
+    *,
+    read_preflight: bool,
 ) -> tuple[dict[int, _Object], list[tuple[str, int]], _Semantics]:
     """Objects and build items of one part, read in bounded windows."""
     from app.modules.media import three_mf_native
@@ -154,7 +183,7 @@ def _scan_part(
     model: package.ModelElement | None = None
     dtd = has_build = False
     current: _Object | None = None
-    reading: three_mf_native.PartReading | None = three_mf_native.PartReading()
+    reading = three_mf_native.PartReading() if read_preflight else None
 
     def read(window: bytes) -> None:
         # The preflight's reading is extra evidence; its doubts never
@@ -264,9 +293,14 @@ def bounds(
         return None
     key = _key(path, stat, face_cap, max_model_bytes)
     with _CACHE_LOCK:
+        cached = _CACHE.get(key)
         if key in _CACHE:
             _CACHE.move_to_end(key)
-            return _CACHE[key]
+            if cached is None:
+                # An inconclusive scan still makes the conservative claim.
+                return None
+    if cached is not None and cached.matches(path):
+        return cached.bounds
     measured = _bounds(
         path,
         stat,
@@ -279,13 +313,13 @@ def bounds(
         _CACHE[key] = measured
         while len(_CACHE) > _CACHE_ENTRIES:
             _CACHE.popitem(last=False)
-    return measured
+    return None if measured is None else measured.bounds
 
 
 def remembered(
     path: Path, *, face_cap: int, max_model_bytes: int
 ) -> ThreeMFBounds | None:
-    """What :func:`bounds` answered for *path* as it is now, without scanning it.
+    """What :func:`bounds` answered for *path* without scanning model parts.
 
     ``None`` when no answer is remembered for the file in its current state.
     """
@@ -294,7 +328,8 @@ def remembered(
     except OSError:
         return None
     with _CACHE_LOCK:
-        return _CACHE.get(_key(path, stat, face_cap, max_model_bytes))
+        cached = _CACHE.get(_key(path, stat, face_cap, max_model_bytes))
+    return cached.bounds if cached is not None and cached.matches(path) else None
 
 
 def _key(
@@ -326,7 +361,7 @@ def _bounds(
     max_model_bytes: int,
     wall_seconds: float,
     cpu_seconds: float,
-) -> ThreeMFBounds | None:
+) -> _Measurement | None:
     budget = _Budget(wall_seconds, cpu_seconds)
     try:
         with (
@@ -347,7 +382,16 @@ def _bounds(
             opc = package.is_opc(names)
             root = package.root_part(archive, names, models)
             linked = package.linked_parts(archive, names, root)
-            parts = {name: _scan_part(archive, names[name], budget) for name in models}
+            # The worker probes other parts through their first window only.
+            # A whole-part scan cannot vouch for that window, so don't collect
+            # any additional build-item data for a multi-part package.
+            read_preflight = opc and models == [root]
+            parts = {
+                name: _scan_part(
+                    archive, names[name], budget, read_preflight=read_preflight
+                )
+                for name in models
+            }
             directory = package.directory_digest(archive)
     except (
         _Unresolvable,
@@ -390,7 +434,7 @@ def _bounds(
     reached = {root} | {part for part, _ in placed}
     semantics = [parts[name][2] for name in models]
     native = lib3mf_available()
-    return ThreeMFBounds(
+    measured = ThreeMFBounds(
         sum(names[part].file_size for part in reached),
         total,
         # The worker reads through lib3mf only what lib3mf reads with the XML
@@ -409,11 +453,10 @@ def _bounds(
             directory,
             max_model_bytes=max_model_bytes,
         )
-        # The worker reads any other part through its first window only,
-        # which a whole-part scan cannot vouch for; such packages scan again.
-        if native and opc and models == [root]
+        if native and read_preflight
         else None,
     )
+    return _Measurement(measured, directory)
 
 
 def _admitted_preflight(
@@ -433,18 +476,16 @@ def _admitted_preflight(
     from app.modules.media import three_mf_native
 
     answer = root.preflight
-    if (
-        answer is None
-        or not root.plain
-        or len(answer.printable) > three_mf_native.MAX_ADMITTED_ITEMS
-    ):
+    if answer is None or not root.plain:
         return None
     try:
         current = path.stat()
     except OSError:
         return None
     source = three_mf_native.source_identity(stat)
-    if three_mf_native.source_identity(current) != source:
+    # The worker protocol accepts nonnegative stat fields. Files with a
+    # pre-epoch timestamp can still be bounded and read in the usual way.
+    if min(source) < 0 or three_mf_native.source_identity(current) != source:
         return None
     return three_mf_native.AdmittedPreflight(answer, source, directory, max_model_bytes)
 

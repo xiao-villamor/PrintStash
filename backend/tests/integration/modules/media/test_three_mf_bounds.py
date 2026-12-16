@@ -10,6 +10,7 @@ import io
 import os
 import zipfile
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -456,8 +457,6 @@ class TestArchivePreflight:
         assert deflated.placed_faces >= 8
 
     def test_rechecks_a_changed_archive_with_the_same_mtime(self, tmp_path):
-        import os
-
         model = _root(three_mf())
         path = _write(tmp_path, zip_bytes({"3D/3dmodel.model": model}, compress=False))
         before = path.stat()
@@ -468,7 +467,20 @@ class TestArchivePreflight:
         )
         os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
 
-        assert _bounds(path) is None
+        # Simulate both writes landing in a single filesystem clock tick.
+        assert path.stat().st_size == before.st_size
+        assert _bounds(_SameStatPath(path, before)) is None
+
+
+class _SameStatPath(Path):
+    """A real path on a filesystem that could not distinguish two writes."""
+
+    def __init__(self, path, stat):
+        super().__init__(path)
+        self._stat = stat
+
+    def stat(self, **kwargs):
+        return self._stat
 
 
 def _model(model: bytes) -> bytes:
@@ -671,6 +683,15 @@ class TestAdmittedPreflight:
         assert result is not None
         assert result.preflight is None
 
+    def test_leaves_a_pre_epoch_timestamp_to_the_worker(self, tmp_path):
+        path = _write(tmp_path, three_mf())
+        os.utime(path, ns=(0, -1_000_000_000))
+
+        result = _bounds(path)
+
+        assert result is not None
+        assert result.preflight is None
+
     def test_carries_nothing_without_lib3mf(self, tmp_path, monkeypatch):
         monkeypatch.setattr(three_mf_bounds, "lib3mf_available", lambda: False)
 
@@ -713,6 +734,32 @@ class TestRemembered:
         assert (
             three_mf_bounds.remembered(
                 path, face_cap=FACE_CAP, max_model_bytes=256 * 1024 * 1024
+            )
+            is None
+        )
+
+    @pytest.mark.parametrize("broken", [False, True], ids=["changed-crc", "broken-zip"])
+    def test_forgets_a_rewrite_with_identical_stat_fields(self, tmp_path, broken):
+        with zipfile.ZipFile(io.BytesIO(three_mf())) as archive:
+            entries = {name: archive.read(name) for name in archive.namelist()}
+        path = _write(tmp_path, zip_bytes(entries, compress=False))
+        before = path.stat()
+        measured = _bounds(path)
+        assert measured is not None and measured.preflight is not None
+        entries["3D/3dmodel.model"] = _root(three_mf()).replace(
+            b"millimeter", b"centimeter"
+        )
+        assert b"centimeter" in entries["3D/3dmodel.model"]
+        path.write_bytes(
+            bytes(before.st_size) if broken else zip_bytes(entries, compress=False)
+        )
+        assert path.stat().st_size == before.st_size
+
+        assert (
+            three_mf_bounds.remembered(
+                _SameStatPath(path, before),
+                face_cap=FACE_CAP,
+                max_model_bytes=256 * 1024 * 1024,
             )
             is None
         )

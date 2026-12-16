@@ -140,6 +140,8 @@ class PartReading:
             if not match.group(4):
                 raise package.Ambiguous("unclosed model or item tag")
             self._tag(match.group(1), match.group(2), match.group(3))
+            if len(self._printable) > MAX_ADMITTED_ITEMS:
+                raise package.Ambiguous("build exceeds preflight argument limit")
 
     def _tag(self, prefix: bytes | None, tag: bytes, raw: bytes) -> None:
         attrs = package.attributes(raw)

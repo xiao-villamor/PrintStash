@@ -165,14 +165,14 @@ _DIRECTORY_ENTRY = struct.Struct("<IIQQQHH")
 def directory_digest(archive: zipfile.ZipFile) -> str:
     """A SHA-256 over every central directory entry, in directory order.
 
-    Each entry contributes its name, CRC, sizes, codec, flags and offset, so
-    two reads agree on it only when they read the same parts at the same places.
+    Each entry contributes its name, CRC, sizes, codec, flags and offset.
+    This checks changes at ZIP checksum precision, not the full part bytes.
     """
     digest = hashlib.sha256()
     for info in archive.infolist():
         name = info.filename.encode("utf-8", "surrogatepass")
-        digest.update(
-            _DIRECTORY_ENTRY.pack(
+        try:
+            entry = _DIRECTORY_ENTRY.pack(
                 len(name),
                 info.CRC,
                 info.file_size,
@@ -181,7 +181,11 @@ def directory_digest(archive: zipfile.ZipFile) -> str:
                 info.compress_type,
                 info.flag_bits,
             )
-        )
+        except struct.error as exc:
+            # ZipFile adjusts offsets for prefixed archives. A malformed
+            # directory can leave an entry outside the ZIP64 offset range.
+            raise zipfile.BadZipFile("invalid 3MF directory entry") from exc
+        digest.update(entry)
         digest.update(name)
     return digest.hexdigest()
 
