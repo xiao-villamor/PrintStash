@@ -119,7 +119,10 @@ async function optIntoHome(page: Page) {
 }
 
 async function expectHome(page: Page) {
-  await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+  // Home greets the account by name at the viewer's time of day.
+  await expect(
+    page.getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening), / }),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "Toggle sidebar", exact: true })).toHaveAttribute(
     "aria-expanded",
     "false",
@@ -373,8 +376,16 @@ test.describe("Workshop Home", () => {
         await collapseNavigationSidebar(page);
         await page.getByRole("link", { name: "Home", exact: true }).click();
         await expectHome(page);
-        await expect(main.getByText("No recent models.", { exact: true })).toBeVisible();
-        await expect(main.getByText("No items need attention.", { exact: true })).toBeVisible();
+        // Nothing is shared with the new member, so Home says so instead of an empty list.
+        await expect(
+          main
+            .getByRole("region", { name: "Welcome to PrintStash", exact: true })
+            .getByText(
+              "Nothing is shared with you yet. Ask an administrator for access to a collection.",
+              { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(main.getByRole("region", { name: "Requires attention" })).toHaveCount(0);
         for (const hidden of [collection.name, model.name, pausedPrinter.name]) {
           await expect(page.getByText(hidden, { exact: false })).toHaveCount(0);
         }

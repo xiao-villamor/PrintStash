@@ -516,10 +516,10 @@ describe("FilterSidebar", () => {
                 }),
         },
       });
-      await screen.findByText("Could not load this list.");
+      expect(await screen.findByRole("alert")).toHaveTextContent("Could not load collections.");
       failed = false;
       await user.click(screen.getByRole("button", { name: "Retry" }));
-      await waitFor(() => expect(screen.queryByText("Could not load this list.")).toBeNull());
+      await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
       expect(screen.getByRole("button", { name: "Library" })).toBeVisible();
       expect(sessionStorage.getItem("ps-filter-all-expanded")).toBe("false");
     });
@@ -1372,7 +1372,7 @@ describe("outliner pages", () => {
     await screen.findByText("Part 000");
     app.route({ "GET /api/v1/outliner/entries": json({ detail: "temporary" }, 503) });
     await user.click(screen.getByRole("button", { name: "Show more models" }));
-    await screen.findByText("Could not load this list.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load Models.");
     expect(screen.getByText("Part 000")).toBeInTheDocument();
     app.route(outlinerRoutes(TREE, models));
     await user.click(screen.getByRole("button", { name: "Retry" }));
@@ -1386,7 +1386,7 @@ describe("outliner pages", () => {
     await screen.findByText("Parts");
     app.route({ "GET /api/v1/outliner/entries": json({ detail: "temporary" }, 503) });
     await openFolder(user, "Parts");
-    await screen.findByText("Could not load this list.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load Models.");
     app.route(outlinerRoutes(TREE, models));
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Part 000")).toBeInTheDocument();
@@ -1465,7 +1465,9 @@ describe("outliner pages", () => {
       },
     });
     const folder = await screen.findByRole("treeitem", { name: "Parts" });
-    await screen.findByText("Could not load this list.");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not show the selected collection.",
+    );
     expect(folder).toBeInTheDocument();
     app.route(outlinerRoutes(TREE));
 
@@ -1473,7 +1475,40 @@ describe("outliner pages", () => {
 
     await screen.findByRole("treeitem", { name: "Toys" });
     expect(folder).toBeInTheDocument();
-    expect(screen.queryByText("Could not load this list.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("restores remembered branches after a failed tree restore", async () => {
+    sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["parts"]));
+    const app = renderSidebar({
+      routes: { "POST /api/v1/outliner/restore": json({ detail: "temporary" }, 503) },
+    });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not restore the collection tree.");
+    app.route(outlinerRoutes(TREE));
+
+    await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("treeitem", { name: "Brackets" })).toBeVisible();
+    expect(alert).not.toBeInTheDocument();
+  });
+
+  it("offers another search retry when the first retry fails", async () => {
+    const app = renderSidebar({
+      routes: { "GET /api/v1/outliner/search": json({ detail: "temporary" }, 503) },
+    });
+    await userEvent.type(await screen.findByPlaceholderText("Filter outliner..."), "Brackets");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not load search results.");
+    const retry = within(alert).getByRole("button", { name: "Retry" });
+    await userEvent.click(retry);
+    await waitFor(() => expect(retry).toBeEnabled());
+    app.route(outlinerRoutes(TREE));
+
+    await userEvent.click(retry);
+
+    expect(await screen.findByRole("button", { name: /^Brackets$/ })).toBeVisible();
+    expect(alert).not.toBeInTheDocument();
   });
 
   it("reveals a selected location beyond the first sibling page without walking previous pages", async () => {
