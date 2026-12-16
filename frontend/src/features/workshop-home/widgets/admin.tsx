@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { RankingList, type RankedItem } from "@/components/statistics/ranking-list";
 import { spoolDisplayColor, spoolFillPercent, isLowSpool } from "@/features/printers/spool-display";
 import { SpoolFillMeter } from "@/features/printers/spool-fill-meter";
-import { formatBytes, formatNumber } from "@/lib/format";
+import { formatBytes, formatGrams, formatNumber } from "@/lib/format";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { useConfirmedSpools, useMaterialsSpoolmanStatus } from "@/lib/queries";
 import { useSpoolmanAdministrator } from "@/lib/queries/settings-spoolman";
@@ -203,9 +203,7 @@ function Spools({ session }: { session: number }) {
                       {spool.name ?? spool.filament_name}
                     </span>
                     <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                      {spool.remaining_weight === null
-                        ? "—"
-                        : `${formatNumber(spool.remaining_weight, { maximumFractionDigits: 0 })} g`}
+                      {formatGrams(spool.remaining_weight)}
                     </span>
                   </span>
                   {percent !== null && <SpoolFillMeter percent={percent} />}

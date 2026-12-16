@@ -19,7 +19,7 @@ import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { WIDGETS } from "../widgets/registry";
 import { COLUMNS, GAP, ROW, bottom, moveTo, resizeTo, rowHeight } from "./layout";
-import type { HomeEditor } from "./use-home-editor";
+import type { HomeEditor } from "../use-home-editor";
 
 /** Empty rows kept under the last widget while editing, so a widget can be dropped below it. */
 const SPARE_ROWS = 4;

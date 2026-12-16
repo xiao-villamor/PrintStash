@@ -11,11 +11,11 @@ import { DropdownMenu } from "@printstash/ui";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { useI18n } from "@/lib/i18n";
-import { Note, ReadError } from "../panel";
-import { WIDGETS } from "../widgets/registry";
-import { GAP, ROW, addWidget, inReadingOrder } from "./layout";
+import { Note, ReadError } from "./panel";
+import { WIDGETS } from "./widgets/registry";
+import { GAP, ROW, addWidget, inReadingOrder } from "./grid/layout";
 import type { HomeEditor } from "./use-home-editor";
-import { WidgetGrid } from "./widget-grid";
+import { WidgetGrid } from "./grid/widget-grid";
 
 function span(rows: number) {
   return rows * ROW + (rows - 1) * GAP;

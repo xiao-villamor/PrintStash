@@ -10,9 +10,9 @@ import {
 } from "@/lib/api/home";
 import { useAuth } from "@/lib/auth-context";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { homeLayoutKey, useHomeLayout } from "../reads";
-import { WIDGETS } from "../widgets/registry";
-import { inReadingOrder, removeWidget } from "./layout";
+import { homeLayoutKey, useHomeLayout } from "./reads";
+import { WIDGETS } from "./widgets/registry";
+import { inReadingOrder, removeWidget } from "./grid/layout";
 
 /** Editing needs room for twelve columns; narrower screens stack the widgets instead. */
 const WIDE = "(min-width: 64rem)";
