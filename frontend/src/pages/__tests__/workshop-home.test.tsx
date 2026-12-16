@@ -296,7 +296,7 @@ describe("Workshop Home", () => {
     );
   });
 
-  it("puts the last collection above the models and leaves the rail out", async () => {
+  it("puts the last collection above the models with no rail beside them", async () => {
     rememberCollectionId(1, 23);
     renderApp(<WorkshopHome />, {
       at: "/home",
