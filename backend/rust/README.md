@@ -26,6 +26,7 @@ prototypes separate from the application.
 | `SurfaceIndex` | Stable median splits and bounded closest-point queries over a snapshot of the cleaned triangles |
 | `floor_grid_candidates` | Per-pixel studio floor-grid pass; `hypot`/`pow` stay in NumPy on the compact candidates |
 | `rotate_points`, `rotate_vertices` | Translate and rotate float64 STL positions, and check the float32 studio product against the host BLAS |
+| `widen_mesh` | Write a lib3mf mesh's float32 positions, scaled by the package unit, and its uint32 indices into the 3MF scene's float64 and int64 arrays, refusing a coordinate beyond single precision's reach |
 | `decode_binary_into` | Decode a bounded chunk directly into the final float64 facet buffer after validating the output layout |
 | `BinaryStlScan` | Validate complete binary STL chunks and retain the ordered float64 coordinate hash, count and bounds before rotation |
 | `StreamingDepth` | Project streamed STL chunks into one bounded depth buffer and charge each chunk to the shared candidate budget |
@@ -70,6 +71,11 @@ The 3MF window check has its own ABI. The package reader still owns ZIP
 limits, CRC checks, chunk boundaries, cancellation and XML interpretation.
 The native scan joins a split tag, inspects every opening delimiter and counts every occurrence
 of `triangle`, including those in text, for the existing admission limit.
+
+The 3MF mesh widening has its own ABI. It writes each scene array once
+with the reference's IEEE double product and checks every coordinate as it
+writes it, accepting the reach itself and keeping signed zeros. It needs no
+CPU feature. Without a matching module, NumPy builds the same arrays.
 
 Independent STL corners keep the first source coordinate in each weld.
 The visual loader validates the complete read and retains the source snapshot

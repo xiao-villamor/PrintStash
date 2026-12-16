@@ -40,6 +40,7 @@ from printstash_core.mesh.similarity.components import (
 from app.core.native_settings import settings
 from app.modules.media import three_mf_package as package
 from app.modules.media.mesh_telemetry import NativeFallback, NativePreflight
+from app.modules.media.native_entry import NativeEntry
 
 if TYPE_CHECKING:
     import numpy as np
@@ -63,6 +64,7 @@ _CLOSED_TAG = re.compile(
 # travels in the worker's argument, so a larger build is scanned again there.
 MAX_ADMITTED_ITEMS = MAX_BUILD_ITEMS
 _SOURCE_FIELDS = 5
+_MESH_BUFFERS = NativeEntry("widen_mesh", "MESH_BUFFER_ABI", 1)
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
@@ -324,6 +326,35 @@ def _admitted(
     return package.UNITS[admitted.answer.unit], admitted.answer.printable
 
 
+def _widened(
+    vertices: NDArray[np.float32], faces: NDArray[np.uint32], unit: float
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """lib3mf's buffers as scene millimetres and indices.
+
+    Raises ``NativeUnavailable`` for geometry beyond single precision's reach.
+    The native kernel writes each output in one pass; without it NumPy builds
+    the same arrays through temporaries.
+    """
+    import numpy as np
+
+    module = _MESH_BUFFERS.module()
+    if module is None:
+        scaled = vertices.astype(np.float64) * unit
+        if scaled.size and not (
+            np.isfinite(scaled).all()
+            and float(np.abs(scaled).max()) <= SINGLE_PRECISION_REACH_MM
+        ):
+            raise NativeUnavailable(NativeFallback.GEOMETRY_PRECISION)
+        return scaled, faces.astype(np.int64)
+    scaled = np.empty(vertices.shape, dtype=np.float64)
+    indices = np.empty(faces.shape, dtype=np.int64)
+    if not module.widen_mesh(
+        vertices, faces, unit, SINGLE_PRECISION_REACH_MM, scaled, indices
+    ):
+        raise NativeUnavailable(NativeFallback.GEOMETRY_PRECISION)
+    return scaled, indices
+
+
 def _transform(fields: Any, unit: float) -> NDArray[np.float64]:
     import numpy as np
 
@@ -468,15 +499,8 @@ def _scene(
             )
             if needed.value != face_count:
                 raise NativeUnavailable(NativeFallback.FACE_COUNT_CHANGED)
-            scaled = vertices.astype(np.float64) * unit
-            if scaled.size and not (
-                np.isfinite(scaled).all()
-                and float(np.abs(scaled).max()) <= SINGLE_PRECISION_REACH_MM
-            ):
-                raise NativeUnavailable(NativeFallback.GEOMETRY_PRECISION)
-            admitted[resource_id] = MeshResource(
-                resource_id, scaled, faces.astype(np.int64)
-            )
+            scaled, indices = _widened(vertices, faces, unit)
+            admitted[resource_id] = MeshResource(resource_id, scaled, indices)
         elif obj.IsComponentsObject():
             components = model.GetComponentsObjectByID(unique)
             count = components.GetComponentCount()

@@ -11,18 +11,28 @@ import os
 import subprocess
 import sys
 import zipfile
+from types import ModuleType
 
 import numpy as np
 import pytest
 import trimesh
 from printstash_core.mesh.similarity import GeometryError
+from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_VERTICES
 
 from app.modules.media import three_mf_native
+from app.modules.media import three_mf_package as package
 from app.modules.media.mesh_telemetry import NativeFallback, NativePreflight
+from app.modules.media.native_entry import NativeEntry
 from app.modules.media.three_mf_native import NativeUnavailable, read_scene
 from tests.factories.content import zip_bytes
 from tests.factories.geometry import tetrahedron, three_mf
 from tests.factories.three_mf_pilot import opc_package
+from tests.fixtures.native_extension import (
+    with_native_extension as with_native_extension,
+)
+from tests.fixtures.native_extension import (
+    without_native_extension as without_native_extension,
+)
 from tests.paths import BACKEND_DIR
 
 MATERIALS = "http://schemas.microsoft.com/3dmanufacturing/material/2015/02"
@@ -63,6 +73,45 @@ def _with_external_part(part: bytes, *, linked: bool = True) -> bytes:
         external_paths={7: "/3D/Objects/part.model"},
         extras=extras,
     )
+
+
+def _read_large_under_ceiling(tmp_path, headroom_mib: int) -> tuple[str, bool]:
+    """The code a large read raises once memory runs out ``headroom_mib`` above
+    the interpreter's own size, and whether the native mesh kernel was loaded.
+
+    The real fault, induced with a real ceiling after a small read has loaded
+    what a worker preloads, including any native kernel.
+    """
+    small = _write(tmp_path, three_mf())
+    large = tmp_path / "large.3mf"
+    large.write_bytes(three_mf(meshes={1: trimesh.creation.icosphere(subdivisions=7)}))
+    source = """
+import resource
+import sys
+from pathlib import Path
+from printstash_core.mesh.similarity import GeometryError
+from app.modules.media.three_mf_native import _MESH_BUFFERS, read_scene
+read_scene(Path(sys.argv[1]), max_faces=2_000_000)
+kernel = _MESH_BUFFERS.available()
+with open("/proc/self/status") as status:
+    size = next(int(line.split()[1]) * 1024 for line in status if line.startswith("VmSize:"))
+ceiling = size + int(sys.argv[3]) * 1024 * 1024
+resource.setrlimit(resource.RLIMIT_AS, (ceiling, ceiling))
+try:
+    read_scene(Path(sys.argv[2]), max_faces=2_000_000)
+except GeometryError as exc:
+    print(exc.code, kernel)
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", source, str(small), str(large), str(headroom_mib)],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=BACKEND_DIR,
+        env={**os.environ, "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"},
+    )
+    code, kernel = (completed.stdout.split() or [completed.stderr, ""])[:2]
+    return code, kernel == "True"
 
 
 class TestReadScene:
@@ -328,41 +377,11 @@ class TestReadScene:
     def test_reports_running_out_of_memory_as_a_resource_limit(
         self, tmp_path, headroom_mib
     ):
-        # The real fault, induced with a real ceiling above the interpreter's
-        # own size, after a small read has loaded what a worker preloads:
         # lib3mf's allocations fail at 8 MiB, the scene's arrays at 16 MiB.
-        small = _write(tmp_path, three_mf())
-        large = tmp_path / "large.3mf"
-        large.write_bytes(
-            three_mf(meshes={1: trimesh.creation.icosphere(subdivisions=7)})
+        assert _read_large_under_ceiling(tmp_path, headroom_mib) == (
+            "resource_limit",
+            False,
         )
-        source = """
-import resource
-import sys
-from pathlib import Path
-from printstash_core.mesh.similarity import GeometryError
-from app.modules.media.three_mf_native import read_scene
-read_scene(Path(sys.argv[1]), max_faces=2_000_000)
-with open("/proc/self/status") as status:
-    size = next(int(line.split()[1]) * 1024 for line in status if line.startswith("VmSize:"))
-ceiling = size + int(sys.argv[3]) * 1024 * 1024
-resource.setrlimit(resource.RLIMIT_AS, (ceiling, ceiling))
-try:
-    read_scene(Path(sys.argv[2]), max_faces=2_000_000)
-except GeometryError as exc:
-    print(exc.code)
-"""
-
-        completed = subprocess.run(
-            [sys.executable, "-c", source, str(small), str(large), str(headroom_mib)],
-            capture_output=True,
-            text=True,
-            check=True,
-            cwd=BACKEND_DIR,
-            env={**os.environ, "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"},
-        )
-
-        assert completed.stdout.strip() == "resource_limit", completed.stderr
 
 
 def _admitted(path) -> three_mf_native.AdmittedPreflight:
@@ -604,3 +623,344 @@ class TestAdmittedPreflight:
     def test_refuses_a_missing_field(self):
         with pytest.raises(ValueError, match="admitted preflight"):
             three_mf_native.AdmittedPreflight.decode({"unit": "millimeter"})
+
+
+@pytest.fixture
+def mesh_kernel(with_native_extension, monkeypatch):
+    """The built extension's mesh kernel, counting the meshes it widens."""
+    entry = NativeEntry("widen_mesh", "MESH_BUFFER_ABI", 1)
+    monkeypatch.setattr(three_mf_native, "_MESH_BUFFERS", entry)
+    module = entry.module()
+    assert module is not None
+    calls = []
+    kernel = module.widen_mesh
+
+    def counted(*args):
+        calls.append(args[0].shape)
+        return kernel(*args)
+
+    monkeypatch.setattr(module, "widen_mesh", counted)
+    return calls
+
+
+def _portable(monkeypatch) -> None:
+    monkeypatch.setattr(three_mf_native._MESH_BUFFERS, "module", lambda: None)
+
+
+def _widen_both(monkeypatch, vertices, faces, unit):
+    """Both implementations' outputs, or the reason each refused."""
+    outcomes = []
+    for portable in (False, True):
+        with monkeypatch.context() as scoped:
+            if portable:
+                _portable(scoped)
+            try:
+                outcomes.append(three_mf_native._widened(vertices, faces, unit))
+            except NativeUnavailable as exc:
+                outcomes.append(exc.reason)
+    return outcomes
+
+
+def _assert_same_bits(native, portable) -> None:
+    assert native[0].dtype == portable[0].dtype == np.float64
+    assert native[1].dtype == portable[1].dtype == np.int64
+    assert native[0].shape == portable[0].shape
+    assert native[1].shape == portable[1].shape
+    assert native[0].tobytes() == portable[0].tobytes()
+    assert native[1].tobytes() == portable[1].tobytes()
+    assert native[0].flags.writeable and native[1].flags.writeable
+
+
+_REACH = three_mf_native.SINGLE_PRECISION_REACH_MM
+_FACES = np.array([[0, 1, 2], [2, 1, np.iinfo(np.uint32).max]], dtype=np.uint32)
+
+
+class TestWidenedMesh:
+    """The native kernel writes the bits the NumPy expressions produce."""
+
+    @pytest.mark.parametrize("unit", sorted(package.UNITS.values()))
+    @pytest.mark.parametrize(
+        "coordinates",
+        [
+            [[0.1, -3.75, 1e-30]],
+            [[-0.0, 0.0, -0.0]],
+            [[_REACH, -_REACH, 0.0]],
+            [[np.nextafter(np.float32(_REACH), np.float32(0)), 1.0, 2.0]],
+            [[np.nextafter(np.float32(_REACH), np.float32(np.inf)), 1.0, 2.0]],
+            [[np.float32(np.finfo(np.float32).max), 0.0, 0.0]],
+            [[np.nan, 0.0, 0.0]],
+            [[0.0, np.inf, 0.0]],
+            [[0.0, 0.0, -np.inf]],
+            [[2.0, 1.0, 1.0], [1.0, 1.0, np.nan]],
+        ],
+        ids=[
+            "fractions",
+            "signed-zero",
+            "reach",
+            "below-reach",
+            "past-reach",
+            "float32-max",
+            "nan",
+            "infinity",
+            "negative-infinity",
+            "late-nan",
+        ],
+    )
+    def test_matches_numpy(self, mesh_kernel, monkeypatch, coordinates, unit):
+        vertices = np.array(coordinates, dtype=np.float32)
+
+        native, portable = _widen_both(monkeypatch, vertices, _FACES, unit)
+
+        if isinstance(portable, NativeFallback):
+            assert native is portable is NativeFallback.GEOMETRY_PRECISION
+        else:
+            _assert_same_bits(native, portable)
+        assert mesh_kernel == [vertices.shape]
+
+    @pytest.mark.parametrize("unit", [0.001, 25.4])
+    def test_reach_is_inclusive_after_scaling(self, mesh_kernel, monkeypatch, unit):
+        exact = np.float32(_REACH / unit)
+        # The largest float32 whose scaled double stays within reach.
+        while float(np.float64(exact) * unit) > _REACH:
+            exact = np.nextafter(exact, np.float32(0))
+        beyond = np.nextafter(exact, np.float32(np.inf))
+        inside = np.array([[exact, -exact, 0.0]], dtype=np.float32)
+        outside = np.array([[0.0, -beyond, 0.0]], dtype=np.float32)
+
+        native, portable = _widen_both(monkeypatch, inside, _FACES, unit)
+        _assert_same_bits(native, portable)
+        assert (
+            _widen_both(monkeypatch, outside, _FACES, unit)
+            == [NativeFallback.GEOMETRY_PRECISION] * 2
+        )
+
+    def test_matches_numpy_across_blocks(self, mesh_kernel, monkeypatch):
+        rng = np.random.default_rng(7)
+        vertices = (rng.standard_normal((10_007, 3)) * 200).astype(np.float32)
+        vertices[::97] *= -0.0
+        faces = rng.integers(0, 2**32, (20_011, 3), dtype=np.uint32)
+
+        native, portable = _widen_both(monkeypatch, vertices, faces, 25.4)
+
+        _assert_same_bits(native, portable)
+
+    @pytest.mark.parametrize("at", [0, 4095, 4096, 9000])
+    def test_refuses_a_value_in_any_block(self, mesh_kernel, monkeypatch, at):
+        vertices = np.ones((3334, 3), dtype=np.float32)
+        vertices.reshape(-1)[at] = np.nan
+
+        assert (
+            _widen_both(monkeypatch, vertices, _FACES, 1.0)
+            == [NativeFallback.GEOMETRY_PRECISION] * 2
+        )
+
+    def test_widens_an_empty_mesh(self, mesh_kernel, monkeypatch):
+        vertices = np.empty((0, 3), dtype=np.float32)
+        faces = np.empty((0, 3), dtype=np.uint32)
+
+        native, portable = _widen_both(monkeypatch, vertices, faces, 1.0)
+
+        _assert_same_bits(native, portable)
+
+    def test_numpy_widens_without_the_extension(
+        self, without_native_extension, monkeypatch
+    ):
+        entry = NativeEntry("widen_mesh", "MESH_BUFFER_ABI", 1)
+        monkeypatch.setattr(three_mf_native, "_MESH_BUFFERS", entry)
+        vertices = np.array([[-0.0, 1.5, _REACH / 25.4]], dtype=np.float32)
+
+        scaled, indices = three_mf_native._widened(vertices, _FACES, 25.4)
+
+        assert entry.module() is None
+        assert scaled.tobytes() == (vertices.astype(np.float64) * 25.4).tobytes()
+        assert indices.tobytes() == _FACES.astype(np.int64).tobytes()
+
+    def test_numpy_widens_for_another_kernel_contract(self, monkeypatch):
+        module = ModuleType("printstash_native")
+        module.MESH_BUFFER_ABI = 2  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "printstash_native", module)
+        entry = NativeEntry("widen_mesh", "MESH_BUFFER_ABI", 1)
+        monkeypatch.setattr(three_mf_native, "_MESH_BUFFERS", entry)
+
+        scaled, _ = three_mf_native._widened(
+            np.array([[1.0, 2.0, 3.0]], dtype=np.float32), _FACES, 10.0
+        )
+
+        assert entry.module() is None
+        np.testing.assert_array_equal(scaled, [[10.0, 20.0, 30.0]])
+
+
+def _buffers(vertex_rows: int = 2, face_rows: int = 2):
+    return (
+        np.ones((vertex_rows, 3), dtype=np.float32),
+        np.zeros((face_rows, 3), dtype=np.uint32),
+        np.empty((vertex_rows, 3), dtype=np.float64),
+        np.empty((face_rows, 3), dtype=np.int64),
+    )
+
+
+def _kernel() -> ModuleType:
+    module = three_mf_native._MESH_BUFFERS.module()
+    assert module is not None
+    return module
+
+
+def _over_input(buffers):
+    """Positions written over the storage that holds the vertices."""
+    storage = np.zeros(48, dtype=np.uint8)
+    vertices = storage[:24].view(np.float32).reshape(2, 3)
+    positions = storage.view(np.float64).reshape(2, 3)
+    return vertices, buffers[1], positions, buffers[3]
+
+
+def _readonly(array):
+    array.flags.writeable = False
+    return array
+
+
+class TestMeshKernelBuffers:
+    """The kernel refuses buffers that do not describe one mesh's outputs."""
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            lambda b: (b[0], b[1], b[2][:1], b[3]),
+            lambda b: (b[0], b[1], b[2], b[3][:1]),
+            lambda b: (b[0][:, :2].copy(), b[1], b[2][:, :2].copy(), b[3]),
+            lambda b: (np.asfortranarray(np.ones((2, 3), np.float32)), *b[1:]),
+            lambda b: (b[0], b[1], b[2][::-1], b[3]),
+            lambda b: (b[0], b[1], _readonly(b[2]), b[3]),
+            lambda b: (b[0], b[1], b[2], _readonly(b[3])),
+            lambda b: _over_input(b),
+            lambda b: (b[0], b[1], b[2], b[2].view(np.int64)),
+        ],
+        ids=[
+            "position-rows",
+            "index-rows",
+            "position-columns",
+            "fortran-order",
+            "reversed-output",
+            "readonly-positions",
+            "readonly-indices",
+            "output-over-input",
+            "outputs-overlap",
+        ],
+    )
+    def test_refuses_mismatched_buffers(self, mesh_kernel, change):
+        module = _kernel()
+        vertices, faces, positions, indices = change(_buffers())
+
+        with pytest.raises(ValueError, match="invalid_mesh_buffers"):
+            module.widen_mesh(vertices, faces, 1.0, _REACH, positions, indices)
+
+    @pytest.mark.parametrize(
+        ("unit", "reach"),
+        [
+            (0.0, _REACH),
+            (-1.0, _REACH),
+            (np.nan, _REACH),
+            (np.inf, _REACH),
+            (1.0, -1.0),
+            (1.0, np.inf),
+            (1.0, np.nan),
+        ],
+    )
+    def test_refuses_an_invalid_scale(self, mesh_kernel, unit, reach):
+        module = _kernel()
+
+        with pytest.raises(ValueError, match="invalid_mesh_buffers"):
+            module.widen_mesh(*_buffers()[:2], unit, reach, *_buffers()[2:])
+
+    def test_refuses_more_rows_than_analysis_admits(self, mesh_kernel):
+        module = _kernel()
+        # Pages of an untouched np.empty are never committed.
+        rows = MAX_ANALYSIS_VERTICES + 1
+        vertices, faces, positions, indices = _buffers(vertex_rows=rows)
+
+        with pytest.raises(ValueError, match="invalid_mesh_buffers"):
+            module.widen_mesh(vertices, faces, 1.0, _REACH, positions, indices)
+
+    def test_refuses_buffers_of_other_types(self, mesh_kernel):
+        module = _kernel()
+        vertices, faces, positions, indices = _buffers()
+
+        with pytest.raises(BufferError):
+            module.widen_mesh(
+                vertices.astype(np.float64), faces, 1.0, _REACH, positions, indices
+            )
+
+
+class TestReadSceneThroughTheMeshKernel:
+    """lib3mf's buffers reach the scene through the kernel, bit for bit."""
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param(lambda: three_mf(), id="tetrahedron"),
+            pytest.param(lambda: three_mf(unit="inch"), id="inch"),
+            pytest.param(lambda: three_mf(unit="micron"), id="micron"),
+            pytest.param(
+                lambda: three_mf(
+                    meshes={1: tetrahedron(), 3: trimesh.creation.icosphere(4)},
+                    assemblies={2: [(1, None), (3, "1 0 0 0 1 0 0 0 1 5 6 7")]},
+                    build=((2, None), (3, "0 1 0 -1 0 0 0 0 1 0 0 0")),
+                    unit="centimeter",
+                ),
+                id="components",
+            ),
+        ],
+    )
+    def test_reads_the_scene_numpy_reads(
+        self, mesh_kernel, monkeypatch, tmp_path, payload
+    ):
+        path = _write(tmp_path, payload())
+
+        native = read_scene(path, max_faces=FACE_BUDGET)
+        with monkeypatch.context() as scoped:
+            _portable(scoped)
+            portable = read_scene(path, max_faces=FACE_BUDGET)
+
+        assert len(mesh_kernel) == len(native.resources)
+        assert [r.resource_id for r in native.resources] == [
+            r.resource_id for r in portable.resources
+        ]
+        for ours, theirs in zip(native.resources, portable.resources, strict=True):
+            _assert_same_bits(
+                (ours.vertices, ours.faces), (theirs.vertices, theirs.faces)
+            )
+        assert [(i.resource_id, i.transform.tobytes()) for i in native.instances] == [
+            (i.resource_id, i.transform.tobytes()) for i in portable.instances
+        ]
+
+    def test_leaves_geometry_beyond_single_precision_to_the_xml_reader(
+        self, mesh_kernel, tmp_path
+    ):
+        mesh = tetrahedron()
+        mesh.vertices[2] = [0, 0, 65_536.01]
+
+        with pytest.raises(NativeUnavailable) as raised:
+            read_scene(
+                _write(tmp_path, three_mf(meshes={1: mesh})), max_faces=FACE_BUDGET
+            )
+
+        assert raised.value.reason is NativeFallback.GEOMETRY_PRECISION
+        assert len(mesh_kernel) == 1
+
+    def test_keeps_a_coordinate_at_the_reach(self, mesh_kernel, tmp_path):
+        mesh = tetrahedron()
+        mesh.vertices[2] = [0, -65_536, 65_536]
+
+        scene = read_scene(
+            _write(tmp_path, three_mf(meshes={1: mesh})), max_faces=FACE_BUDGET
+        )
+
+        assert scene.resources[0].vertices[2].tolist() == [0.0, -65_536.0, 65_536.0]
+
+    @pytest.mark.parametrize("headroom_mib", [8, 16], ids=["lib3mf", "arrays"])
+    def test_reports_running_out_of_memory_as_a_resource_limit(
+        self, with_native_extension, tmp_path, headroom_mib
+    ):
+        assert _read_large_under_ceiling(tmp_path, headroom_mib) == (
+            "resource_limit",
+            True,
+        )
