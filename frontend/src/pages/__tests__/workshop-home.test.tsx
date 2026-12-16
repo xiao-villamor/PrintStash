@@ -5,6 +5,8 @@ import { rememberVaultView } from "@/lib/last-collection";
 import { AppShell } from "@/components/app-shell";
 import { rememberCollectionId, setStartupPage } from "@/features/workshop-home/entry";
 import type { FleetHistory } from "@/lib/api/analytics";
+import type { HomeLayout, HomeWidget } from "@/lib/api/home";
+import { ADDED_SIZE } from "@/features/workshop-home/grid/layout";
 import type { FleetSummary, PrintStatisticsRead } from "@/types";
 import type { WorkshopFleet } from "@/types/fleet-overview";
 import { aUser } from "@/test-support/account";
@@ -109,8 +111,34 @@ const busyMonth = month({
   top_printers: [{ printer_id: 8, name: "Test printer", print_count: 30, print_time_s: 36_000 }],
 });
 
+/** Widgets stacked one per row at their added size, as `GET /api/v1/home/layout` answers. */
+function layout(...widgets: HomeWidget[]): HomeLayout {
+  let y = 0;
+  return {
+    customized: true,
+    widgets: widgets.map((widget) => {
+      const placed = { widget, x: 0, y, ...ADDED_SIZE[widget] };
+      y += placed.h;
+      return placed;
+    }),
+  };
+}
+
+/** What the old fixed Home showed, which most of these tests read. */
+const everyWorkshopWidget = layout(
+  "print_month",
+  "printers",
+  "utilization",
+  "continue",
+  "recent_models",
+  "attention",
+  "most_printed",
+  "printer_activity",
+);
+
 function routes(overrides: RouteTable = {}) {
   return {
+    "GET /api/v1/home/layout": json(everyWorkshopWidget),
     "GET /api/v1/fleet/overview": json(fleet),
     "GET /api/v1/inbox/attention": json([]),
     "GET /api/v1/fleet/summary": json(noPrinters),
@@ -239,69 +267,92 @@ describe("Workshop Home", () => {
     }
   });
 
-  it("gives recent models the page when there is no visible activity", async () => {
+  it("draws only the widgets the account's layout places", async () => {
     renderApp(<WorkshopHome />, {
       at: "/home",
       auth: adminSession({ verified: true }),
-      routes: routes(),
+      routes: routes({ "GET /api/v1/home/layout": json(layout("recent_models")) }),
     });
-    const models = screen.getByRole("region", { name: "Models" });
+    const models = await screen.findByRole("region", { name: "Models" });
     expect(await within(models).findByRole("link", { name: "Printed bracket" })).toBeVisible();
     expect(within(models).getByRole("tab", { name: "Recently added" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    // A month without finished jobs and a quiet workshop leave nothing beside the models.
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
       /^Good (morning|afternoon|evening), admin$/,
     );
+    // Every other widget carries a titled header; none was placed.
     expect(screen.queryAllByRole("heading", { level: 2 })).toEqual([]);
-    expect(
-      screen.queryByRole("complementary", { name: "Workshop overview" }),
-    ).toBeEmptyDOMElement();
-    expect(screen.queryByRole("link", { name: "Print queue" })).not.toBeInTheDocument();
   });
 
-  it("holds no place for workshop summaries until their reads answer", async () => {
+  it("holds each widget's cell while its read is out", async () => {
     const held: (() => void)[] = [];
-    const later = (payload: PrintStatisticsRead | FleetSummary | FleetHistory) => () =>
+    const later = (payload: PrintStatisticsRead | FleetSummary) => () =>
       new Promise<Response>((resolve) => held.push(() => resolve(json(payload))));
     renderApp(<WorkshopHome />, {
       at: "/home",
       auth: adminSession({ verified: true }),
       routes: routes({
+        "GET /api/v1/home/layout": json(layout("print_month", "printers")),
         "GET /api/v1/models/stats/prints": later(busyMonth),
         "GET /api/v1/fleet/summary": later({
           ...noPrinters,
           total_printers: 1,
           printers: [summaryRow()],
         }),
-        "GET /api/v1/analytics/fleet/history": later(quietWeek),
       }),
     });
-    const models = screen.getByRole("region", { name: "Models" });
-    expect(await within(models).findByRole("link", { name: "Printed bracket" })).toBeVisible();
-    await waitFor(() => expect(held).toHaveLength(3));
-    // A workshop with no printers or prints would see these blocks vanish again.
-    expect(screen.queryAllByRole("status", { name: "Loading…" })).toEqual([]);
-    expect(screen.queryByRole("region", { name: "Last 30 days" })).not.toBeInTheDocument();
+    const summary = await screen.findByRole("region", { name: "Last 30 days" });
+    const printers = screen.getByRole("region", { name: "Printers" });
+    await waitFor(() => expect(held).toHaveLength(2));
+    // The layout sized the cells, so an answer fills them without moving anything.
+    expect(within(summary).getByRole("status", { name: "Loading…" })).toBeVisible();
+    expect(within(printers).getByRole("status", { name: "Loading…" })).toBeVisible();
 
     act(() => held.forEach((answer) => answer()));
 
-    expect(await screen.findByRole("region", { name: "Last 30 days" })).toBeVisible();
-    const printers = await screen.findByRole("table");
-    expect(within(printers).getByRole("link", { name: "Test printer" })).toHaveAttribute(
+    expect(await within(summary).findByRole("region", { name: "Period summary" })).toBeVisible();
+    const table = await within(printers).findByRole("table");
+    expect(within(table).getByRole("link", { name: "Test printer" })).toHaveAttribute(
       "href",
       "/printers/8",
     );
+    expect(screen.queryByRole("status", { name: "Loading…" })).not.toBeInTheDocument();
   });
 
-  it("puts the last collection above the models with no rail beside them", async () => {
+  it("says what an empty widget is waiting for", async () => {
+    renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes(),
+    });
+    for (const [region, note] of [
+      ["Last 30 days", "No prints finished in the last 30 days."],
+      ["Printers", "No printers yet. Add one on the Printers page."],
+      ["Printer utilization", "No printer readings this week."],
+      ["Requires attention", "Nothing needs your attention."],
+      ["Continue", "Open a collection in the library to come back to it here."],
+    ]) {
+      expect(
+        await within(await screen.findByRole("region", { name: region })).findByText(note),
+      ).toBeVisible();
+    }
+  });
+
+  it("places each widget in the grid cell its layout names", async () => {
     rememberCollectionId(1, 23);
     renderApp(<WorkshopHome />, {
       at: "/home",
       auth: adminSession({ verified: true }),
       routes: routes({
+        "GET /api/v1/home/layout": json({
+          customized: true,
+          widgets: [
+            { widget: "recent_models", x: 0, y: 1, w: 8, h: 6 },
+            { widget: "continue", x: 8, y: 0, w: 4, h: 1 },
+          ],
+        }),
         "GET /api/v1/collections/lookup": json({
           collection: aCollectionNode({ id: 23, name: "Gridfinity", path: "Gridfinity" }),
           ancestors: [],
@@ -314,12 +365,9 @@ describe("Workshop Home", () => {
       "/?c=Gridfinity&cid=23",
     );
     const models = screen.getByRole("region", { name: "Models" });
-    expect(
-      continuing.compareDocumentPosition(models) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      screen.queryByRole("complementary", { name: "Workshop overview" }),
-    ).toBeEmptyDOMElement();
+    const cell = (region: HTMLElement) => region.closest<HTMLElement>("[data-widget]")?.style;
+    expect(cell(continuing)).toMatchObject({ gridColumn: "9 / span 4", gridRow: "1 / span 1" });
+    expect(cell(models)).toMatchObject({ gridColumn: "1 / span 8", gridRow: "2 / span 6" });
   });
 
   it("summarizes the month's printing and ranks what it printed", async () => {
@@ -360,7 +408,10 @@ describe("Workshop Home", () => {
     const { route } = renderApp(<WorkshopHome />, {
       at: "/home",
       auth: adminSession({ verified: true }),
-      routes: routes({ "GET /api/v1/models/stats/prints": json({}, 503) }),
+      routes: routes({
+        "GET /api/v1/home/layout": json(layout("print_month", "recent_models")),
+        "GET /api/v1/models/stats/prints": json({}, 503),
+      }),
     });
     const failure = await screen.findByRole("alert");
     expect(failure).toHaveTextContent("Print totals are unavailable.");
@@ -401,7 +452,7 @@ describe("Workshop Home", () => {
           }),
       }),
     });
-    const models = screen.getByRole("region", { name: "Models" });
+    const models = await screen.findByRole("region", { name: "Models" });
     await within(models).findByRole("link", { name: "Printed bracket" });
     within(models).getByRole("tab", { name: "Recently printed" }).click();
     const card = await within(models).findByRole("link", { name: /Cable clip/ });
@@ -431,7 +482,7 @@ describe("Workshop Home", () => {
           }),
       }),
     });
-    const models = screen.getByRole("region", { name: "Models" });
+    const models = await screen.findByRole("region", { name: "Models" });
     await within(models).findByRole("link", { name: "Printed bracket" });
     within(models).getByRole("tab", { name: "Recently printed" }).click();
     expect(await within(models).findByText("No printed models yet.")).toBeVisible();
@@ -515,11 +566,10 @@ describe("Workshop Home", () => {
         } satisfies FleetHistory),
       }),
     });
-    const heatmap = await screen.findByRole("region", { name: "Printer utilization" });
-    expect(within(heatmap).getByRole("link", { name: "Test printer" })).toHaveAttribute(
-      "href",
-      "/printers/8?tab=telemetry",
-    );
+    const printer = await screen.findByRole("link", { name: "Test printer" });
+    const heatmap = screen.getByRole("region", { name: "Printer utilization" });
+    expect(within(heatmap).getByRole("link", { name: "Test printer" })).toBe(printer);
+    expect(printer).toHaveAttribute("href", "/printers/8?tab=telemetry");
     expect(heatmap).toHaveTextContent("50%");
   });
 
@@ -547,8 +597,9 @@ describe("Workshop Home", () => {
     // A second account already exists, so inviting reads as done and offers nothing.
     expect(within(setup).getByText("Invite people")).toHaveClass("line-through");
     expect(within(setup).queryByRole("link", { name: "Invite" })).not.toBeInTheDocument();
-    // An empty library has no list to show beneath the steps that fill it.
-    expect(screen.queryByRole("region", { name: "Models" })).not.toBeInTheDocument();
+    // The steps say how to fill the library; its list says it is empty for now.
+    const models = await screen.findByRole("region", { name: "Models" });
+    expect(await within(models).findByText("No recent models.")).toBeVisible();
     within(setup).getByRole("button", { name: "Don’t show this" }).click();
     await waitFor(() => expect(setup).not.toBeInTheDocument());
     expect(localStorage.getItem(ADMIN_GUIDE)).toBe("true");
@@ -764,7 +815,11 @@ describe("Workshop Home", () => {
     route({ "GET /api/v1/inbox/attention": json([]) });
     within(failure).getByRole("button", { name: "Retry" }).click();
     await waitFor(() => expect(failure).not.toBeInTheDocument());
-    expect(screen.queryByRole("region", { name: "Requires attention" })).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Requires attention" })).getByText(
+        "Nothing needs your attention.",
+      ),
+    ).toBeVisible();
   });
 
   it("keeps the Home shell on bounded reads for a member", async () => {
@@ -776,6 +831,7 @@ describe("Workshop Home", () => {
         at: "/home",
         auth: memberSession({ verified: true }),
         routes: routes({
+          "GET /api/v1/home/layout": json(layout("recent_models", "attention", "printers")),
           "GET /api/v1/collections/search": json({ items: [], next_cursor: null }),
         }),
       },
@@ -794,6 +850,7 @@ describe("Workshop Home", () => {
         ({ url, method }) =>
           method === "GET" &&
           [
+            "/api/v1/home/layout",
             "/api/v1/fleet/overview",
             "/api/v1/fleet/summary",
             "/api/v1/inbox/attention",

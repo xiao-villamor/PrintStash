@@ -7,15 +7,15 @@ import { UtilizationHeatmap } from "@/components/fleet-analytics";
 import { useAuth } from "@/lib/auth-context";
 import { useI18n } from "@/lib/i18n";
 import { fleetHistoryOptions, isFleetHistory } from "@/lib/queries/fleet-history";
-import { Panel, ReadError } from "./panel";
+import { Note, Panel, ReadError } from "../panel";
+import { WidgetLoading } from "./row-link";
 
-export function WorkshopUtilization() {
+export function UtilizationWidget() {
   const { t } = useI18n();
   const { user, verified } = useAuth();
   const enabled = verified === true && !!user?.is_superuser;
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const history = useQuery({ ...fleetHistoryOptions("7d", tz), enabled });
-  if (!enabled) return null;
   if (history.isError) {
     return (
       <Panel title={t("fleet.utilization")}>
@@ -23,9 +23,24 @@ export function WorkshopUtilization() {
       </Panel>
     );
   }
-  // The week appears only with printers and telemetry; nothing holds its place.
-  if (history.isPending) return null;
-  // Without telemetry, or without printers, the week has nothing to show.
-  if (!isFleetHistory(history.data) || history.data.rows.length === 0) return null;
-  return <UtilizationHeatmap data={history.data} period="7d" tz={tz} />;
+  if (history.isPending) {
+    return (
+      <Panel title={t("fleet.utilization")}>
+        <WidgetLoading />
+      </Panel>
+    );
+  }
+  // Without telemetry, or without printers, the week has nothing to draw.
+  if (!isFleetHistory(history.data) || history.data.rows.length === 0) {
+    return (
+      <Panel title={t("fleet.utilization")}>
+        <Note>{t("workshop.noUtilization")}</Note>
+      </Panel>
+    );
+  }
+  return (
+    <div className="h-full min-h-0 min-w-0 overflow-y-auto rounded-lg">
+      <UtilizationHeatmap data={history.data} period="7d" tz={tz} />
+    </div>
+  );
 }

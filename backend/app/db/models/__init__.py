@@ -120,6 +120,7 @@ from .expense_catalog import ExpenseItem as ExpenseItem
 from .expense_catalog import ExpensePeriod as ExpensePeriod
 from .expense_catalog import ExpensePeriodLine as ExpensePeriodLine
 from .expense_catalog import ExpenseVersion as ExpenseVersion
+from .home import HomeLayout as HomeLayout
 from .identity import (
     ApiKey as ApiKey,
 )

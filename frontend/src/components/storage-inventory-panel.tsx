@@ -39,6 +39,7 @@ import {
 import { useI18n } from "@/lib/i18n";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { bytesByWhere, placeKind } from "@/lib/storage-locations";
+import { capacityState, freeBytes, storageUses } from "@/lib/storage-usage";
 import { formatBytes } from "@printstash/domain/format";
 import { knownUiText } from "@/lib/locale";
 
@@ -229,41 +230,17 @@ export function StorageInventoryPanel() {
   }
 
   const current = report?.inventory;
-  const liveBytes =
-    current?.buckets.reduce(
-      (total, bucket) =>
-        total +
-        (bucket.lifecycle === "live"
-          ? Math.max(0, bucket.logical_bytes - bucket.external_bytes)
-          : 0),
-      0,
-    ) ?? 0;
-  const generatedBytes =
-    current?.buckets.reduce(
-      (total, bucket) => total + (bucket.lifecycle === "owned" ? bucket.logical_bytes : 0),
-      0,
-    ) ?? 0;
-  const trashBytes =
-    current?.buckets.reduce(
-      (total, bucket) =>
-        total +
-        (bucket.lifecycle === "trash"
-          ? Math.max(0, bucket.logical_bytes - bucket.external_bytes)
-          : 0),
-      0,
-    ) ?? 0;
-  const groups = [
-    { label: t("Model and print files"), value: liveBytes, Icon: Box },
-    { label: t("Previews and generated files"), value: generatedBytes, Icon: Images },
-    { label: t("Files in trash"), value: trashBytes, Icon: Trash2 },
-    { label: t("Backup copies"), value: current?.backup_bytes ?? 0, Icon: Archive },
-  ];
-  const otherBytes = Math.max(
-    0,
-    (current?.unique_owned_bytes ?? 0) - groups.reduce((total, group) => total + group.value, 0),
-  );
-  if (otherBytes > 0)
-    groups.push({ label: t("Other stored files"), value: otherBytes, Icon: Database });
+  const useLabels = {
+    library: { label: t("Model and print files"), Icon: Box },
+    generated: { label: t("Previews and generated files"), Icon: Images },
+    trash: { label: t("Files in trash"), Icon: Trash2 },
+    backups: { label: t("Backup copies"), Icon: Archive },
+    other: { label: t("Other stored files"), Icon: Database },
+  };
+  const groups = (current ? storageUses(current) : []).map((entry) => ({
+    ...useLabels[entry.use],
+    value: entry.bytes,
+  }));
   const visibleGroups = groups.filter((group) => group.value > 0);
   const largestGroup = Math.max(1, ...visibleGroups.map((group) => group.value));
   const actionableCleanup = cleanupPreviews
@@ -276,14 +253,8 @@ export function StorageInventoryPanel() {
     backups: t("Backups ready for review"),
   };
   const cleanupIcons = { staging: Clock3, cache: Images, trash: Trash2, backups: Archive };
-  const capacityStatus = current?.volumes.some((volume) => volume.status === "blocked")
-    ? "blocked"
-    : current?.volumes.length && current.volumes.every((volume) => volume.status === "available")
-      ? "available"
-      : "unknown";
-  const availableBytes =
-    current?.provider_capacity.available_bytes ??
-    (current?.volumes.length === 1 ? current.volumes[0].free_bytes : null);
+  const capacityStatus = current ? capacityState(current) : "unknown";
+  const availableBytes = current ? freeBytes(current) : null;
   const samples = [...(report?.history ?? [])].sort((a, b) =>
     a.sampled_at.localeCompare(b.sampled_at),
   );

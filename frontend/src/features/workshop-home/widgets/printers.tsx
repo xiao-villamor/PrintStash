@@ -2,22 +2,21 @@
  * The printers the viewer can use, one row each: what it is doing, how far
  * along, and which filament it holds. The Printers page keeps the controls.
  */
-import { ArrowRight } from "lucide-react";
 import { useId } from "react";
 import { PrinterProgress } from "@/components/printer-progress";
 import { PrinterStatusBadge } from "@/components/printer-status-badge";
-import { buttonVariants } from "@/components/ui/button";
 import { spoolDisplayColor } from "@/features/printers/spool-display";
 import { formatDuration, formatNumber } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { Link } from "@/lib/link";
 import type { FleetSummary, PrinterStatus } from "@/types";
-import { Panel, ReadError } from "./panel";
-import { useWorkshopPrinters } from "./reads";
+import { Note, Panel, PanelLink, ReadError } from "../panel";
+import { useWorkshopPrinters } from "../reads";
+import { WidgetLoading } from "./row-link";
 
 type FleetRow = FleetSummary["printers"][number];
 
-const PRINTER_LIMIT = 6;
+const PRINTER_LIMIT = 12;
 
 /** Busy printers first, then the ones that need a look, then the idle and the absent. */
 const STATUS_ORDER = {
@@ -38,7 +37,7 @@ function printerStatus(value: string): PrinterStatus {
   return isPrinterStatus(value) ? value : "unknown";
 }
 
-export function WorkshopPrinters() {
+export function PrintersWidget() {
   const { t } = useI18n();
   const summary = useWorkshopPrinters();
   if (summary.isError) {
@@ -51,10 +50,24 @@ export function WorkshopPrinters() {
       </Panel>
     );
   }
-  // A workshop without printers shows no table, so nothing holds its place.
-  if (!summary.data) return null;
+  if (!summary.data) {
+    return (
+      <Panel title={t("nav.printers")}>
+        <WidgetLoading />
+      </Panel>
+    );
+  }
   const fleet = summary.data;
-  if (fleet.total_printers === 0) return null;
+  if (fleet.total_printers === 0) {
+    return (
+      <Panel
+        title={t("nav.printers")}
+        action={<PanelLink href="/printers" label={t("nav.printers")} />}
+      >
+        <Note>{t("workshop.noPrinters")}</Note>
+      </Panel>
+    );
+  }
   const rows = [...fleet.printers]
     .sort(
       (a, b) =>
@@ -77,12 +90,10 @@ export function WorkshopPrinters() {
       title={t("nav.printers")}
       status={status}
       action={
-        <Link href="/printers" className={buttonVariants({ variant: "outline", size: "sm" })}>
-          {fleet.total_printers > rows.length
-            ? t("workshop.allPrinters", { value1: formatNumber(fleet.total_printers) })
-            : t("nav.printers")}
-          <ArrowRight className="size-4" aria-hidden />
-        </Link>
+        <PanelLink
+          href="/printers"
+          label={t("workshop.allPrinters", { value1: formatNumber(fleet.total_printers) })}
+        />
       }
     >
       <div className="overflow-x-auto">

@@ -1,0 +1,275 @@
+/**
+ * What the workshop is doing: what needs a look, the month's prints, and
+ * which models and printers carried them.
+ */
+import { TriangleAlert } from "lucide-react";
+import { RankingList, type RankedItem } from "@/components/statistics/ranking-list";
+import { SummaryStrip, type SummaryItem } from "@/components/statistics/summary-strip";
+import { formatCurrency } from "@/lib/currency";
+import { formatDuration, formatNumber } from "@/lib/format";
+import { useI18n, type MessageKey } from "@/lib/i18n";
+import type { PrintStatisticsRead } from "@/types";
+import type { WorkshopIncident } from "@/types/fleet-overview";
+import { Note, Panel, PanelLink, ReadError } from "../panel";
+import { useWorkshopFleet, useWorkshopPrintSummary, useWorkshopReads } from "../reads";
+import { RowLink, WidgetLoading } from "./row-link";
+
+const incidentText = {
+  dispatch_outcome_unknown: "workshop.dispatchUnknown",
+  paused: "workshop.paused",
+  error: "workshop.printerError",
+  pending_release: "workshop.releaseBed",
+  blocked: "workshop.blocked",
+} satisfies Record<WorkshopIncident["kind"], MessageKey>;
+
+const incidentPriority = {
+  dispatch_outcome_unknown: 0,
+  error: 1,
+  paused: 2,
+  pending_release: 3,
+  blocked: 4,
+} satisfies Record<WorkshopIncident["kind"], number>;
+
+const ATTENTION_LIMIT = 12;
+
+/** Printer incidents first, by urgency, then the imports waiting for a decision. */
+export function AttentionWidget() {
+  const { t } = useI18n();
+  const fleet = useWorkshopFleet(true, { joining: true });
+  const { inbox } = useWorkshopReads();
+  // The page asked on this visit; the widget reads that answer once it is in.
+  const fleetLoading = fleet.isPending && !fleet.isError;
+  const inboxLoading = !inbox.isError && !inbox.isFetchedAfterMount;
+  const inboxItems = inbox.isError || inboxLoading ? [] : (inbox.data ?? []);
+  const incidents = [...(fleet.isError || fleetLoading ? [] : (fleet.data?.attention ?? []))]
+    .sort((a, b) => incidentPriority[a.kind] - incidentPriority[b.kind])
+    .slice(0, ATTENTION_LIMIT - (inboxItems.length ? 1 : 0));
+  const imports = inboxItems.slice(0, ATTENTION_LIMIT - incidents.length);
+  const count = incidents.length + imports.length;
+  const settled = !fleetLoading && !inboxLoading;
+  return (
+    <Panel title={t("workshop.attention")} status={count > 0 ? formatNumber(count) : undefined}>
+      {fleet.isError && (
+        <ReadError message={t("workshop.printersUnavailable")} retry={() => void fleet.refetch()} />
+      )}
+      {inbox.isError && (
+        <ReadError message={t("workshop.inboxUnavailable")} retry={() => void inbox.refetch()} />
+      )}
+      {!settled && count === 0 && <WidgetLoading />}
+      {count > 0 ? (
+        <ul className="divide-y divide-border">
+          {incidents.map((incident) => {
+            const { kind, job, printer, updated_at } = incident;
+            const canFocus = kind !== "paused" && kind !== "error" && job?.model;
+            const href = canFocus
+              ? `/printers?tab=queue&job=${job.id}`
+              : printer
+                ? `/printers/${printer.id}`
+                : null;
+            const subject = job?.model?.name ?? (job ? t("build.attempt", { id: job.id }) : null);
+            const title = printer?.name ?? subject ?? t("workshop.queuedPrint");
+            const reason = t(incidentText[kind]);
+            const caption = printer && subject ? `${subject} · ${reason}` : reason;
+            return (
+              <li key={`${kind}:${printer?.id ?? ""}:${job?.id ?? ""}`}>
+                {href ? (
+                  <RowLink
+                    href={href}
+                    title={title}
+                    caption={caption}
+                    timestamp={updated_at}
+                    attention
+                  />
+                ) : (
+                  <div className="flex items-center gap-3 px-4 py-2 text-sm">
+                    <TriangleAlert aria-hidden className="size-4 shrink-0 text-warning" />
+                    <div className="min-w-0">
+                      <p>{title}</p>
+                      <p className="text-xs text-muted-foreground">{caption}</p>
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+          {imports.map((item) => (
+            <li key={`import:${item.id}`}>
+              <RowLink
+                href={`/inbox/${item.id}`}
+                title={item.display_title ?? t("workshop.pendingImport")}
+                caption={t(
+                  item.state === "review" ? "workshop.reviewImport" : "workshop.failedImport",
+                )}
+                timestamp={item.updated_at}
+                attention
+              />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        settled && !fleet.isError && !inbox.isError && <Note>{t("workshop.nothingNeedsYou")}</Note>
+      )}
+    </Panel>
+  );
+}
+
+function hasPrints(month: PrintStatisticsRead) {
+  const { failed, cancelled } = month.outcomes;
+  return month.total_prints + failed + cancelled > 0;
+}
+
+/** Finished jobs in the month: what was printed, how reliably, and what it used. */
+export function PrintMonthWidget() {
+  const { t } = useI18n();
+  const { stats, currency } = useWorkshopPrintSummary();
+  return (
+    <Panel
+      title={t("workshop.lastMonth")}
+      action={<PanelLink href="/statistics" label={t("Statistics")} />}
+    >
+      {stats.isError && (
+        <ReadError message={t("workshop.printsUnavailable")} retry={() => void stats.refetch()} />
+      )}
+      {stats.isPending && !stats.isError && <WidgetLoading />}
+      {stats.data &&
+        (hasPrints(stats.data) ? (
+          <SummaryStrip framed={false} items={monthFigures(stats.data, currency, t)} />
+        ) : (
+          <Note>{t("workshop.noPrintsMonth")}</Note>
+        ))}
+    </Panel>
+  );
+}
+
+function monthFigures(
+  month: PrintStatisticsRead,
+  currency: string | null,
+  t: ReturnType<typeof useI18n>["t"],
+): SummaryItem[] {
+  const { failed } = month.outcomes;
+  const decided = month.total_prints + failed;
+  const days = month.cost_over_time;
+  return [
+    {
+      label: t("Completed prints"),
+      value: formatNumber(month.total_prints),
+      change: null,
+      better: "up",
+      series: days.map((day) => day.print_count),
+      seriesMax: Math.max(1, ...days.map((day) => day.print_count)),
+    },
+    {
+      label: t("Success rate"),
+      value:
+        decided === 0
+          ? null
+          : formatNumber(month.total_prints / decided, {
+              style: "percent",
+              maximumFractionDigits: 1,
+            }),
+      change: null,
+      better: "up",
+    },
+    { label: t("Failed"), value: formatNumber(failed), change: null, better: "down" },
+    {
+      label: t("Print time"),
+      value: formatDuration(month.total_print_time_s),
+      change: null,
+      better: "neither",
+    },
+    {
+      label: t("Filament used"),
+      // Statistics reads the month's filament in kilograms, so both screens agree.
+      value:
+        month.total_filament_g === null
+          ? null
+          : `${formatNumber(month.total_filament_g / 1000, { maximumFractionDigits: 2 })} kg`,
+      change: null,
+      better: "neither",
+      series: days.map((day) => day.filament_g),
+      seriesMax: Math.max(1, ...days.map((day) => day.filament_g ?? 0)),
+    },
+    {
+      label: t("Total cost"),
+      value:
+        currency === null
+          ? t("stats.costUnavailable")
+          : month.total_cost === null
+            ? null
+            : formatCurrency(month.total_cost, currency),
+      change: null,
+      better: "neither",
+    },
+  ];
+}
+
+const RANKING_LIMIT = 8;
+
+function Ranking({
+  title,
+  items,
+  empty,
+}: {
+  title: string;
+  items: (stats: PrintStatisticsRead) => RankedItem[];
+  empty: MessageKey;
+}) {
+  const { t } = useI18n();
+  const { stats } = useWorkshopPrintSummary();
+  const ranked = stats.data ? items(stats.data) : [];
+  return (
+    <Panel title={title} status={t("workshop.lastMonth")}>
+      {stats.isError && (
+        <ReadError message={t("workshop.printsUnavailable")} retry={() => void stats.refetch()} />
+      )}
+      {stats.isPending && !stats.isError && <WidgetLoading />}
+      {stats.data &&
+        (ranked.length ? (
+          <div className="p-4">
+            <RankingList items={ranked} label={title} />
+          </div>
+        ) : (
+          <Note>{t(empty)}</Note>
+        ))}
+    </Panel>
+  );
+}
+
+export function MostPrintedWidget() {
+  const { t } = useI18n();
+  return (
+    <Ranking
+      title={t("workshop.mostPrinted")}
+      empty="workshop.noPrintsMonth"
+      items={(stats) =>
+        stats.top_models.slice(0, RANKING_LIMIT).map((model) => ({
+          key: String(model.model_id),
+          label: model.name,
+          value: model.print_count,
+          shown: formatNumber(model.print_count),
+          href: `/models/${model.model_id}`,
+        }))
+      }
+    />
+  );
+}
+
+export function PrinterActivityWidget() {
+  const { t } = useI18n();
+  return (
+    <Ranking
+      title={t("workshop.printerActivity")}
+      empty="workshop.noPrintsMonth"
+      items={(stats) =>
+        stats.top_printers.slice(0, RANKING_LIMIT).map((printer) => ({
+          key: String(printer.printer_id ?? printer.name),
+          label: printer.name,
+          detail: formatDuration(printer.print_time_s),
+          value: printer.print_count,
+          shown: formatNumber(printer.print_count),
+          href: printer.printer_id === null ? null : `/printers/${printer.printer_id}`,
+        }))
+      }
+    />
+  );
+}
