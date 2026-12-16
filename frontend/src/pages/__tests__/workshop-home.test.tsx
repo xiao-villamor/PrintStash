@@ -262,6 +262,66 @@ describe("Workshop Home", () => {
     expect(screen.queryByRole("link", { name: "Print queue" })).not.toBeInTheDocument();
   });
 
+  it("holds no place for workshop summaries until their reads answer", async () => {
+    const held: (() => void)[] = [];
+    const later = (payload: unknown) => () =>
+      new Promise<Response>((resolve) => held.push(() => resolve(json(payload))));
+    renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes({
+        "GET /api/v1/models/stats/prints": later(busyMonth),
+        "GET /api/v1/fleet/summary": later({
+          ...noPrinters,
+          total_printers: 1,
+          printers: [summaryRow()],
+        }),
+        "GET /api/v1/analytics/fleet/history": later(quietWeek),
+      }),
+    });
+    const models = screen.getByRole("region", { name: "Models" });
+    expect(await within(models).findByRole("link", { name: "Printed bracket" })).toBeVisible();
+    await waitFor(() => expect(held).toHaveLength(3));
+    // A workshop with no printers or prints would see these blocks vanish again.
+    expect(screen.queryAllByRole("status", { name: "Loading…" })).toEqual([]);
+    expect(screen.queryByRole("region", { name: "Last 30 days" })).not.toBeInTheDocument();
+
+    act(() => held.forEach((answer) => answer()));
+
+    expect(await screen.findByRole("region", { name: "Last 30 days" })).toBeVisible();
+    const printers = await screen.findByRole("table");
+    expect(within(printers).getByRole("link", { name: "Test printer" })).toHaveAttribute(
+      "href",
+      "/printers/8",
+    );
+  });
+
+  it("puts the last collection above the models and leaves the rail out", async () => {
+    rememberCollectionId(1, 23);
+    renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes({
+        "GET /api/v1/collections/lookup": json({
+          collection: aCollectionNode({ id: 23, name: "Gridfinity", path: "Gridfinity" }),
+          ancestors: [],
+        }),
+      }),
+    });
+    const continuing = await screen.findByRole("region", { name: "Continue" });
+    expect(await within(continuing).findByRole("link", { name: /Gridfinity/ })).toHaveAttribute(
+      "href",
+      "/?c=Gridfinity&cid=23",
+    );
+    const models = screen.getByRole("region", { name: "Models" });
+    expect(
+      continuing.compareDocumentPosition(models) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("complementary", { name: "Workshop overview" }),
+    ).toBeEmptyDOMElement();
+  });
+
   it("summarizes the month's printing and ranks what it printed", async () => {
     renderApp(<WorkshopHome />, {
       at: "/home",
@@ -728,7 +788,7 @@ describe("Workshop Home", () => {
     );
     expect(requests().filter(({ url }) => url === "/api/v1/fleet/overview")).toHaveLength(1);
     const browse = requests().find(({ url }) => url.startsWith("/api/v1/models/browse?"));
-    expect(browse?.url).toContain("limit=8");
+    expect(browse?.url).toContain("limit=12");
     expect(
       requests().every(
         ({ url, method }) =>

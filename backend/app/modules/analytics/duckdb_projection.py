@@ -2,6 +2,7 @@
 
 import atexit
 import json
+import logging
 import shutil
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -88,6 +89,30 @@ def _close_analytics_database() -> None:
             _open_vault = None
 
 
+logger = logging.getLogger(__name__)
+
+# DuckDB replays the whole write-ahead log whenever a process opens the file,
+# before its first read. The default 16 MiB threshold let telemetry writes keep
+# about 11 MiB there, several seconds of replay for the first analytics read
+# after every restart. A short log keeps that replay cheap.
+VAULT_SETTINGS = {**DUCKDB_SETTINGS, "checkpoint_threshold": "1MiB"}
+
+
+def _open_engine(path: Path) -> duckdb.DuckDBPyConnection:
+    pending_log = path.with_name(f"{path.name}.wal").exists()
+    engine = duckdb.connect(str(path), config=VAULT_SETTINGS)
+    if pending_log:
+        # Closing does not reliably fold a replayed log back into the file,
+        # and an unclean exit never does, so the next open would replay it
+        # again. Checkpoint once while no cursor exists. The replayed rows are
+        # already readable, so a failed checkpoint only defers the saving.
+        try:
+            engine.execute("CHECKPOINT")
+        except duckdb.Error:
+            logger.warning("analytics: could not checkpoint %s", path, exc_info=True)
+    return engine
+
+
 @contextmanager
 def connect(path: Path) -> Iterator[duckdb.DuckDBPyConnection]:
     """Reuse the vault's connection and give each caller an independent cursor."""
@@ -101,7 +126,7 @@ def connect(path: Path) -> Iterator[duckdb.DuckDBPyConnection]:
             if _open_vault is not None:
                 _open_vault.engine.close()
                 _open_vault = None
-            engine = duckdb.connect(str(path), config=DUCKDB_SETTINGS)
+            engine = _open_engine(path)
             _open_vault = _OpenVault(path, _file_identity(path), engine)
         cursor = _open_vault.engine.cursor()
     with cursor:

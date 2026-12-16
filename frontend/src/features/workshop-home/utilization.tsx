@@ -4,7 +4,6 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { UtilizationHeatmap } from "@/components/fleet-analytics";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/lib/auth-context";
 import { useI18n } from "@/lib/i18n";
 import { fleetHistoryOptions, isFleetHistory } from "@/lib/queries/fleet-history";
@@ -24,9 +23,8 @@ export function WorkshopUtilization() {
       </Panel>
     );
   }
-  if (history.isPending) {
-    return <Skeleton role="status" aria-label={t("Loading…")} className="h-52 rounded-lg" />;
-  }
+  // The week appears only with printers and telemetry; nothing holds its place.
+  if (history.isPending) return null;
   // Without telemetry, or without printers, the week has nothing to show.
   if (!isFleetHistory(history.data) || history.data.rows.length === 0) return null;
   return <UtilizationHeatmap data={history.data} period="7d" tz={tz} />;

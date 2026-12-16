@@ -1,5 +1,7 @@
 """DuckDB projection preserves committed facts across replay and deletion."""
 
+import subprocess
+import sys
 from datetime import datetime
 
 import duckdb
@@ -132,6 +134,83 @@ class TestProjectPrintJobs:
                 assert reader.execute("SELECT value FROM example").fetchone() is None
                 writer.commit()
                 assert reader.execute("SELECT value FROM example").fetchone() == (7,)
+
+    def test_folds_a_log_left_by_an_unclean_exit_into_the_file(self, tmp_path):
+        # A process that stops without checkpointing leaves its writes in the
+        # log, which every later open would replay before its first read.
+        path = tmp_path / "analytics.duckdb"
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import duckdb, os, sys\n"
+                "engine = duckdb.connect(sys.argv[1])\n"
+                "engine.execute('CREATE TABLE example AS SELECT range AS value"
+                " FROM range(50000)')\n"
+                "os._exit(0)",
+                str(path),
+            ],
+            check=True,
+        )
+        wal = path.with_name(f"{path.name}.wal")
+        assert wal.exists()
+
+        with connect(path) as stored:
+            assert stored.execute("SELECT count(*) FROM example").fetchone() == (50000,)
+            assert not wal.exists()
+
+    def test_reads_a_replayed_log_when_the_checkpoint_fails(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        path = tmp_path / "analytics.duckdb"
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import duckdb, os, sys\n"
+                "engine = duckdb.connect(sys.argv[1])\n"
+                "engine.execute('CREATE TABLE example AS SELECT 7 AS value')\n"
+                "os._exit(0)",
+                str(path),
+            ],
+            check=True,
+        )
+        open_engine = duckdb.connect
+
+        class NoCheckpoint:
+            def __init__(self, engine):
+                self._engine = engine
+
+            def execute(self, query, *args):
+                if query == "CHECKPOINT":
+                    raise duckdb.IOException("disk full")
+                return self._engine.execute(query, *args)
+
+            def __getattr__(self, name):
+                return getattr(self._engine, name)
+
+        monkeypatch.setattr(
+            duckdb, "connect", lambda *a, **kw: NoCheckpoint(open_engine(*a, **kw))
+        )
+
+        with connect(path) as stored:
+            assert stored.execute("SELECT value FROM example").fetchone() == (7,)
+        assert "could not checkpoint" in caplog.text
+        assert path.with_name(f"{path.name}.wal").exists()
+
+    def test_keeps_the_log_short_between_checkpoints(self, tmp_path):
+        path = tmp_path / "analytics.duckdb"
+        wal = path.with_name(f"{path.name}.wal")
+        with connect(path) as stored:
+            stored.execute("CREATE TABLE example (id INT PRIMARY KEY, label VARCHAR)")
+            for batch in range(60):
+                stored.execute(
+                    "INSERT INTO example SELECT range + ?, repeat('x', 40)"
+                    " FROM range(1000)",
+                    [batch * 1000],
+                )
+
+            assert not wal.exists() or wal.stat().st_size < 2 * 1024 * 1024
 
     def test_reads_older_projections_without_a_monthly_table(
         self, db_session, make_model, make_file, make_print_job, tmp_path

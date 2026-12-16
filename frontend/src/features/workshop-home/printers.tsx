@@ -7,7 +7,6 @@ import { useId } from "react";
 import { PrinterProgress } from "@/components/printer-progress";
 import { PrinterStatusBadge } from "@/components/printer-status-badge";
 import { buttonVariants } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { spoolDisplayColor } from "@/features/printers/spool-display";
 import { formatDuration, formatNumber } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
@@ -52,9 +51,8 @@ export function WorkshopPrinters() {
       </Panel>
     );
   }
-  if (!summary.data) {
-    return <Skeleton role="status" aria-label={t("Loading…")} className="h-40 rounded-lg" />;
-  }
+  // A workshop without printers shows no table, so nothing holds its place.
+  if (!summary.data) return null;
   const fleet = summary.data;
   if (fleet.total_printers === 0) return null;
   const rows = [...fleet.printers]

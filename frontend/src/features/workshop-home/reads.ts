@@ -11,7 +11,8 @@ import type { StatsRange } from "@/lib/stats-range";
 import type { ModelSort } from "@/types";
 import { useWorkshopCollection } from "./collection-read";
 
-export const RECENT_MODEL_LIMIT = 8;
+// Twelve fills whole rows at two, three, four and six columns.
+export const RECENT_MODEL_LIMIT = 12;
 /** Home summarizes the rolling month Statistics opens on, so both share one read. */
 const WORKSHOP_RANGE: StatsRange = { kind: "preset", preset: "30d" };
 

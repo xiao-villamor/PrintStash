@@ -214,8 +214,12 @@ export default function WorkshopHome() {
     </Panel>
   );
 
+  // One row, so it sits above the models instead of holding a column open.
   const continuing = (lastCollection || collectionUnavailable) && (
-    <Panel title={t("workshop.continue")}>
+    <section
+      aria-label={t("workshop.continue")}
+      className="min-w-0 overflow-hidden rounded-lg border border-border bg-card"
+    >
       {lastCollection && (
         <RowLink
           href={`/?${new URLSearchParams({ c: lastCollection.path, cid: String(lastCollection.id) })}`}
@@ -230,7 +234,7 @@ export default function WorkshopHome() {
           retry={() => void collection.refetch()}
         />
       )}
-    </Panel>
+    </section>
   );
 
   const facts = [
@@ -285,6 +289,7 @@ export default function WorkshopHome() {
         <div className="grid w-full min-w-0 flex-1 gap-4">
           <WorkshopPrinters />
           <WorkshopUtilization />
+          {continuing}
           {/* An empty library has nothing to list; the guides above say how to fill it. */}
           {libraryTotal !== 0 && <ModelsPanel />}
         </div>
@@ -293,7 +298,6 @@ export default function WorkshopHome() {
           className="grid w-full min-w-0 gap-4 empty:hidden lg:w-88 lg:shrink-0"
         >
           {attention}
-          {continuing}
           <PrintRankings />
         </aside>
       </div>
@@ -311,9 +315,9 @@ function PrintMonth() {
       <ReadError message={t("workshop.printsUnavailable")} retry={() => void stats.refetch()} />
     );
   }
-  if (!stats.data) {
-    return <Skeleton role="status" aria-label={t("Loading…")} className="h-[118px] rounded-lg" />;
-  }
+  // The summary exists only once the month has prints, so a placeholder would
+  // hold space that an empty month gives back. It appears when the read answers.
+  if (!stats.data) return null;
   const month = stats.data;
   const { failed, cancelled } = month.outcomes;
   if (month.total_prints + failed + cancelled === 0) return null;
@@ -455,7 +459,7 @@ function ModelsPanel() {
   return (
     <section
       aria-label={t("workshop.models")}
-      className="min-w-0 overflow-hidden rounded-lg border border-border bg-card"
+      className="@container/models min-w-0 overflow-hidden rounded-lg border border-border bg-card"
     >
       <div className="border-b border-border px-4">
         <TabBar
@@ -471,7 +475,7 @@ function ModelsPanel() {
         <div
           role="status"
           aria-label={t("Loading…")}
-          className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 xl:grid-cols-4"
+          className="grid grid-cols-2 gap-3 p-4 @lg/models:grid-cols-3 @3xl/models:grid-cols-4 @5xl/models:grid-cols-6"
         >
           {Array.from({ length: RECENT_MODEL_LIMIT }, (_, index) => (
             <Skeleton key={index} className="aspect-[4/3]" />
@@ -484,7 +488,7 @@ function ModelsPanel() {
       {models.isSuccess &&
         !loading &&
         (items.length > 0 ? (
-          <ul className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 xl:grid-cols-4">
+          <ul className="grid grid-cols-2 gap-3 p-4 @lg/models:grid-cols-3 @3xl/models:grid-cols-4 @5xl/models:grid-cols-6">
             {items.map((item) => (
               <ModelCard key={`${item.kind}:${modelOf(item).id}`} item={item} view={view} />
             ))}
