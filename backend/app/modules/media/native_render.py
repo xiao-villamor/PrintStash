@@ -30,7 +30,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
-from enum import STRICT, IntFlag, auto
+from enum import STRICT, Enum, IntFlag, auto
 from functools import cache
 from importlib import import_module
 from pathlib import Path
@@ -100,6 +100,11 @@ class NativeStats:
     # ASCII STL sources read by the native reader or the Python reader.
     ascii_native_reads: int = 0
     ascii_reference_reads: int = 0
+    # OBJ preview sources read natively, declined to the Python reader, or
+    # read by it without a compatible module.
+    obj_native_reads: int = 0
+    obj_declined_reads: int = 0
+    obj_reference_reads: int = 0
     # Hits on a verdict another process (the worker template) computed.
     inherited_shader_hits: int = 0
 
@@ -144,6 +149,25 @@ def record_ascii(*, native: bool) -> None:
         _stats.ascii_native_reads += 1
     else:
         _stats.ascii_reference_reads += 1
+
+
+class ObjRead(Enum):
+    """How ``native_obj`` handled one OBJ preview source."""
+
+    NATIVE = "native"
+    DECLINED = "declined"
+    REFERENCE = "reference"
+
+
+def record_obj(read: ObjRead) -> None:
+    """Count one OBJ preview source read (``native_obj``)."""
+    match read:
+        case ObjRead.NATIVE:
+            _stats.obj_native_reads += 1
+        case ObjRead.DECLINED:
+            _stats.obj_declined_reads += 1
+        case ObjRead.REFERENCE:
+            _stats.obj_reference_reads += 1
 
 
 def counters() -> NativeStats:

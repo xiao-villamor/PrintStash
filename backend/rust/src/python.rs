@@ -743,6 +743,7 @@ mod cloud;
 mod creases;
 mod matte;
 mod mesh_buffers;
+mod obj;
 mod streaming;
 mod studio;
 
@@ -989,6 +990,9 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("MESH_BUFFER_ABI", 1)?;
     module.add_function(wrap_pyfunction!(mesh_buffers::widen_mesh, module)?)?;
     module.add_class::<AsciiStlReader>()?;
+    module.add("OBJ_PREVIEW_ABI", obj::OBJ_PREVIEW_ABI)?;
+    module.add_class::<obj::ObjPreview>()?;
+    module.add_function(wrap_pyfunction!(obj::read_obj_preview, module)?)?;
     module.add_function(wrap_pyfunction!(streaming::decode_binary_into, module)?)?;
     module.add_class::<streaming::BinaryStlScan>()?;
     module.add_class::<streaming::StreamingDepth>()?;

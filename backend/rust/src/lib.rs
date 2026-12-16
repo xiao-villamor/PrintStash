@@ -25,6 +25,7 @@ pub mod floor_grid;
 pub mod matte;
 pub mod mesh_buffers;
 pub mod mesh_window;
+pub mod obj_preview;
 pub mod proximity;
 pub mod rotation;
 pub mod streaming_depth;

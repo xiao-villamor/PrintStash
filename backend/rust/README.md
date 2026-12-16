@@ -6,7 +6,7 @@ prototypes separate from the application.
 
 | Feature | Contents |
 | --- | --- |
-| default | The ASCII STL reader, facet measurement topology, canonical geometry keys, cover spans and depth, ordered normals, the floor grid, the preview shader and the closest-surface index |
+| default | The ASCII STL and OBJ preview readers, facet measurement topology, canonical geometry keys, cover spans and depth, ordered normals, the floor grid, the preview shader and the closest-surface index |
 | `python` | The PyO3 module over the default kernels; the image builds `--features python` |
 | `prototypes` | The C entry points `stl_weld`, `stl_group_corners`, `stl_edge_roots`, `stl_face_frame`, `stl_cover_visibility` and `stl_depth_boxes`, `indexed_binary_stl`, and the PyO3 ZIP pilots `visit_zip_fixture` and `verify_zip_selection` |
 
@@ -15,6 +15,7 @@ prototypes separate from the application.
 | `MeshWindows` | Keep a split 3MF tag across reads. Admission receives counts for mesh-only windows and original bytes otherwise. Scene and plate readers request only markup, including declarations and unknown tags. |
 | `DeflatedMeshWindows` | Inflate bounded blocks from a ZIP member opened by Python. Check size, CRC and end of stream before yielding the final window. |
 | `AsciiStlReader` | ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
+| `read_obj_preview`, `ObjPreview` | OBJ preview positions and triangle indices with the Python reader's grammar, limits and deadline, or a code to decline to that reader |
 | `measure_arrays` | Measure referenced STL and OBJ positions, check original closure, weld only open seams and return extents with a signed integral or a topology verdict |
 | `translated_scene` | Measure an admitted translation-only build in one call using referenced source extrema and signed resource volumes |
 | `indexed_volume` | Check the original indexed surface and integrate closed components without exporting edge or component arrays |
@@ -36,8 +37,8 @@ prototypes separate from the application.
 | `cover_depth_normals` | One cover depth call, then hits ordered by pixel with interpolated unit normals |
 | `cover_depth_shade`, `preview_shade` | The same, shaded with the studio preview shader into the frame |
 
-`app/modules/media/native_render.py`, `native_camera.py`, `native_stl.py` and
-`native_proximity.py` adapt the kernels to
+`app/modules/media/native_render.py`, `native_camera.py`, `native_stl.py`,
+`native_obj.py` and `native_proximity.py` adapt the kernels to
 the `printstash_core` callbacks and load them only when the module's `ABI`
 matches. Covers stay byte-identical: the floor grid evaluates its per-axis
 vectors with the reference NumPy expressions, and native shading is used only
@@ -76,6 +77,19 @@ The 3MF mesh widening has its own ABI. It writes each scene array once
 with the reference's IEEE double product and checks every coordinate as it
 writes it, accepting the reach itself and keeping signed zeros. It needs no
 CPU feature. Without a matching module, NumPy builds the same arrays.
+
+The OBJ preview reader reads only `v` and `f` records, as the Python reader
+does, and keeps vertex order, face order, the quad split and fan
+triangulation. It reads a private duplicate of the caller's descriptor with
+positioned reads, so a declined read leaves the source at offset zero for the
+Python reader, which then reads the whole source against the same deadline.
+It declines line continuations and number tokens outside the plain decimal
+alphabet, which covers underscores, `inf` and `nan`. Indices longer than 19
+digits go to Python so its configured integer limit also covers leading
+zeros. Both readers check the deadline on every line. Arrays grow in fixed blocks
+and move into exactly sized NumPy arrays one block at a time. The caller
+keeps the source snapshot, forward-reference and empty-array checks. The
+adapter checks `OBJ_PREVIEW_ABI`; an older module keeps the Python reader.
 
 Independent STL corners keep the first source coordinate in each weld.
 The visual loader validates the complete read and retains the source snapshot

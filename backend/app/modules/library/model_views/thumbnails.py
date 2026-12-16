@@ -2,9 +2,20 @@
 
 import hashlib
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Protocol
 
-from app.db.models import Model
+
+class CoverSource(Protocol):
+    """The Model columns its cover references are derived from."""
+
+    @property
+    def id(self) -> int | None: ...
+    @property
+    def cover_filename(self) -> str | None: ...
+    @property
+    def thumbnail_file_id(self) -> int | None: ...
+    @property
+    def thumbnail_path(self) -> str | None: ...
 
 
 def thumbnail_version(file_id: int, thumbnail_path: str | None) -> Optional[str]:
@@ -18,7 +29,7 @@ def thumbnail_version(file_id: int, thumbnail_path: str | None) -> Optional[str]
     return hashlib.sha256(thumbnail_path.encode()).hexdigest()[:12]
 
 
-def thumb_url(model: Model) -> Optional[str]:
+def thumb_url(model: CoverSource) -> Optional[str]:
     """Stable URL for the model's thumbnail, or None.
 
     Prefers a chosen Model cover, then ``thumbnail_file_id``; falls back to the legacy
