@@ -264,7 +264,7 @@ describe("Workshop Home", () => {
 
   it("holds no place for workshop summaries until their reads answer", async () => {
     const held: (() => void)[] = [];
-    const later = (payload: unknown) => () =>
+    const later = (payload: PrintStatisticsRead | FleetSummary | FleetHistory) => () =>
       new Promise<Response>((resolve) => held.push(() => resolve(json(payload))));
     renderApp(<WorkshopHome />, {
       at: "/home",
