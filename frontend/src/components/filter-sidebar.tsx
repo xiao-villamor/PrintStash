@@ -55,6 +55,7 @@ import {
   Box,
   Boxes,
   ChevronRight,
+  CircleAlert,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -65,7 +66,6 @@ import {
   Search,
   Trash2,
   X,
-  RefreshCw,
 } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
 import {
@@ -364,6 +364,8 @@ function revealId(parentId: number | null, nodes: CollectionNodeRead[]): number 
 interface PageState {
   isPending: boolean;
   isError: boolean;
+  isFetching: boolean;
+  errorUpdatedAt: number;
   isFetchNextPageError: boolean;
   isFetchingNextPage: boolean;
   hasNextPage: boolean;
@@ -371,34 +373,69 @@ interface PageState {
   fetchNextPage: () => Promise<object>;
 }
 
+function showLoadError(query: Pick<PageState, "isError" | "isPending" | "errorUpdatedAt">) {
+  // An initial read goes back to pending during a retry. Keep its error and
+  // action in place until the retry returns data.
+  return query.isError || (query.isPending && query.errorUpdatedAt > 0);
+}
+
+/**
+ * A failed tree read reads as one quiet row of the tree: the cause beside the
+ * branch it belongs to, and a compact Retry that stays in place while it runs.
+ */
+function TreeLoadError({
+  message,
+  retry,
+  retrying,
+}: {
+  message: string;
+  retry: () => Promise<object>;
+  retrying: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      role="alert"
+      className="flex min-w-0 items-start gap-1.5 px-1 py-1.5 text-xs leading-4 text-muted-foreground"
+    >
+      <CircleAlert aria-hidden className="mt-px size-3.5 shrink-0 text-destructive" />
+      {/* Retry follows the cause as words do, so a long cause wraps without a gap. */}
+      <p className="min-w-0 flex-1">
+        {message}{" "}
+        <button
+          type="button"
+          disabled={retrying}
+          onClick={() => void retry()}
+          className="inline-flex items-center gap-1 rounded-sm font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:text-muted-foreground disabled:no-underline"
+        >
+          {retrying && <LoaderCircle aria-hidden className="size-3 animate-spin" />}
+          {t("Retry")}
+        </button>
+      </p>
+    </div>
+  );
+}
+
 function PageControls({
   query,
   label,
+  loadError,
   initial,
 }: {
   query: PageState;
   label: string;
+  loadError: string;
   initial: boolean;
 }) {
-  useUiLocale();
-  if (initial && query.isPending) return <Skeleton className="my-1 h-4 w-3/4" />;
-  if (query.isError)
+  if (showLoadError(query))
     return (
-      <div role="status" className="py-1 text-xs text-muted-foreground">
-        {uiText("Could not load this list.")}
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={query.isFetchingNextPage}
-          onClick={() =>
-            void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())
-          }
-        >
-          <RefreshCw className="h-4 w-4" aria-hidden />
-          {uiText("Retry")}
-        </Button>
-      </div>
+      <TreeLoadError
+        message={loadError}
+        retry={query.isFetchNextPageError ? query.fetchNextPage : query.refetch}
+        retrying={query.isFetching}
+      />
     );
+  if (initial && query.isPending) return <Skeleton className="my-1 h-4 w-3/4" />;
   if (!query.hasNextPage) return null;
   return (
     <Button
@@ -449,6 +486,7 @@ function EntryLevel({ collectionId, ctx }: { collectionId: number | null; ctx: T
         query={query}
         initial={query.data === undefined}
         label={uiText("Show more models")}
+        loadError={uiText("Could not load Models.")}
       />
     </>
   );
@@ -502,12 +540,13 @@ function CollectionLevel({ parentId, ctx }: { parentId: number | null; ctx: Tree
         query={query}
         initial={query.data === undefined}
         label={uiText("Show more folders")}
+        loadError={uiText("Could not load collections.")}
       />
-      {needsReveal && reveal.isError && (
-        <PageControls
-          query={{ ...reveal, hasNextPage: false }}
-          initial={false}
-          label={uiText("Show more folders")}
+      {needsReveal && showLoadError(reveal) && (
+        <TreeLoadError
+          message={uiText("Could not show the selected collection.")}
+          retry={reveal.refetch}
+          retrying={reveal.isFetching}
         />
       )}
     </>
@@ -583,6 +622,7 @@ function SearchResults({
         query={query}
         initial={query.data === undefined}
         label={uiText("Show more results")}
+        loadError={uiText("Could not load search results.")}
       />
     </div>
   );
@@ -1395,24 +1435,18 @@ export function FilterSidebarContent({
                   )
                 ) : (
                   <>
-                    {restoreEnabled && restore.isError && (
-                      <div role="status" className="py-1 text-xs text-muted-foreground">
-                        {t("Could not load this list.")}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={restore.isFetching}
-                          onClick={() => void restore.refetch()}
-                        >
-                          {t("Retry")}
-                        </Button>
-                      </div>
+                    {restoreEnabled && showLoadError(restore) && (
+                      <TreeLoadError
+                        message={t("Could not restore the collection tree.")}
+                        retry={restore.refetch}
+                        retrying={restore.isFetching}
+                      />
                     )}
-                    {!levelsVisible && roots.isError && (
-                      <PageControls
-                        query={roots}
-                        initial={roots.data === undefined}
-                        label={t("Show more folders")}
+                    {!levelsVisible && showLoadError(roots) && (
+                      <TreeLoadError
+                        message={t("Could not load collections.")}
+                        retry={roots.refetch}
+                        retrying={roots.isFetching}
                       />
                     )}
                     {levelsVisible && (

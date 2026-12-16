@@ -35,6 +35,7 @@
 
 ### Changed
 
+- **Home** greets you by name with today's date and the size of your library. A new workshop gets a **Set up your workshop** checklist that ticks itself off as models, a printer, filament profiles, a first print and a second account arrive, with a button for each remaining step. A new member gets a short welcome listing the library, search, imports and printers they can reach, and is told when nothing is shared with them yet. Either guide can be put away. Administrators then see the last 30 days of printing (completed prints, success rate, failures, print time, filament and cost) and the week's **Printer utilization**, drawn with the same heatmap as **Printers** analytics. A **Printers** table shows each printer's status, current or next job, progress, time left and loaded filament. Recent models show as larger previews under **Recently added** and **Recently printed**, beside **Most printed**, **Printer activity**, attention items and the last collection.
 - **Files** lists the newest version of each source file first, and source file cards no longer repeat the notice that processing is turned off. [#756](https://github.com/xiao-villamor/PrintStash/issues/756)
 - **Prepare print** selects the only printer that can take the selected revision, for sending and for the queue, and follows the revision until you change the destination. With several eligible printers you still choose one. [#747](https://github.com/xiao-villamor/PrintStash/issues/747)
 - The printer's **Telemetry** tab places the temperature history across the top, then the outlet's power and energy beside its outlet, tariff and alert setup. Each reading shows its latest value above its chart, and charts pick their window from **1h / 24h / 7d** buttons.
@@ -43,6 +44,7 @@
 
 ### Fixed
 
+- A collection tree that cannot load says so in one quiet line inside the tree, followed by a **Retry** link that shows a spinner while it runs.
 - Materials opens immediately after first-run account creation without requiring an account verification retry.
 - Choosing a cover from **Edit Model details** and then pressing **Save changes** saves the draft instead of reporting that the Model changed elsewhere. The drawer now says that a cover change is saved right away. An edit made by someone else before the cover change is still reported. [#816](https://github.com/xiao-villamor/PrintStash/issues/816)
 - Collections whose different names share a URL segment, such as Cyrillic or Chinese names, can be created, renamed and moved beside each other. This includes a typed path such as `Workshop/工具`. Creating a collection no longer restores a trashed collection with a different name, and moving a collection keeps its URL when it is free. Imports, model edits and uploads that name a collection by path find it by name or by URL segment, so they no longer file a model into a different collection that shares the segment. [#785](https://github.com/xiao-villamor/PrintStash/issues/785)

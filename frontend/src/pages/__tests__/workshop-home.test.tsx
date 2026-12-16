@@ -1,11 +1,14 @@
 /** Home presents independently authorized workshop reads through the normal application links. */
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { rememberVaultView } from "@/lib/last-collection";
 import { AppShell } from "@/components/app-shell";
 import { rememberCollectionId, setStartupPage } from "@/features/workshop-home/entry";
-import type { WorkshopFleet, WorkshopRun } from "@/types/fleet-overview";
-import { aCollectionNode, aModelListItem } from "@/test-support/factories";
+import type { FleetHistory } from "@/lib/api/analytics";
+import type { FleetSummary, PrintStatisticsRead } from "@/types";
+import type { WorkshopFleet } from "@/types/fleet-overview";
+import { aUser } from "@/test-support/account";
+import { aCollectionNode, aModelListItem, aVaultConfig } from "@/test-support/factories";
 import {
   adminSession,
   json,
@@ -17,28 +20,124 @@ import WorkshopHome from "@/pages/workshop-home";
 
 const fleet: WorkshopFleet = { has_printers: false, attention: [], running: [] };
 const instant = "2026-03-11T12:23:00Z";
-const run: WorkshopRun = {
-  status: "printing",
-  printer: { id: 8, name: "Test printer" },
-  progress: 0.62,
-  observed_at: instant,
-  estimated_finish_at: null,
-  current_job: null,
-  next_job: null,
+const noPrinters: FleetSummary = {
+  total_printers: 0,
+  queued_jobs: 0,
+  active_jobs: 0,
+  draining_printers: 0,
+  maintenance_printers: 0,
+  attention_jobs: 0,
+  printers: [],
 };
+type SummaryRow = FleetSummary["printers"][number];
+function summaryRow(over: Partial<SummaryRow> = {}): SummaryRow {
+  return {
+    printer_id: 8,
+    name: "Test printer",
+    status: "ready",
+    progress: null,
+    remaining_minutes: null,
+    group: null,
+    loaded_slots: [],
+    loaded_material_slots: [],
+    nozzle_diameter_mm: 0.4,
+    current_job_id: null,
+    current_job_name: null,
+    current_priority: null,
+    next_job_id: null,
+    next_job_name: null,
+    next_priority: null,
+    drain_mode: false,
+    maintenance: false,
+    pending_operator_release: false,
+    ...over,
+  };
+}
+const quietWeek: FleetHistory = {
+  starts_at: "2026-03-04T12:00:00Z",
+  ends_at: "2026-03-11T12:00:00Z",
+  t: [],
+  rows: [],
+};
+const ADMIN_GUIDE = "printstash.home.setup.dismissed.1";
+const MEMBER_GUIDE = "printstash.home.welcome.dismissed.2";
+
+/** A month of finished jobs as `GET /api/v1/models/stats/prints` reports it. */
+function month(over: Partial<PrintStatisticsRead> = {}): PrintStatisticsRead {
+  return {
+    period: "30d",
+    start_at: "2026-02-09T12:00:00Z",
+    end_at: "2026-03-11T12:00:00Z",
+    total_prints: 0,
+    total_cost: null,
+    total_filament_g: null,
+    avg_filament_g: null,
+    total_print_time_s: 0,
+    top_collections: [],
+    top_filaments: [],
+    top_models: [],
+    top_printers: [],
+    cost_over_time: [],
+    outcomes: { failed: 0, cancelled: 0 },
+    printer_failures: [],
+    data_coverage: {
+      recorded_time: 0,
+      slicer_time: 0,
+      recorded_filament: 0,
+      slicer_filament: 0,
+      known_cost: 0,
+    },
+    printer_filaments: [],
+    ...over,
+  };
+}
+
+const busyMonth = month({
+  total_prints: 30,
+  total_cost: 42.5,
+  total_filament_g: 2500,
+  total_print_time_s: 36_000,
+  outcomes: { failed: 3, cancelled: 2 },
+  cost_over_time: [
+    { bucket: "2026-03-10", cost: 20, filament_g: 1200, print_count: 14 },
+    { bucket: "2026-03-11", cost: 22.5, filament_g: 1300, print_count: 16 },
+  ],
+  top_models: [
+    { model_id: 9, name: "Printed bracket", print_count: 12, total_g: 300 },
+    { model_id: 4, name: "Cable clip", print_count: 7, total_g: 40 },
+  ],
+  top_printers: [{ printer_id: 8, name: "Test printer", print_count: 30, print_time_s: 36_000 }],
+});
 
 function routes(overrides: RouteTable = {}) {
   return {
     "GET /api/v1/fleet/overview": json(fleet),
     "GET /api/v1/inbox/attention": json([]),
+    "GET /api/v1/fleet/summary": json(noPrinters),
+    "GET /api/v1/analytics/fleet/history": json(quietWeek),
     "GET /api/v1/models/browse": json({
       items: [{ kind: "model", model: aModelListItem({ id: 9, name: "Printed bracket" }) }],
+      total: 1,
     }),
+    "GET /api/v1/models/stats/prints": json(month()),
+    "GET /api/v1/config": json(aVaultConfig({ currency: "EUR" })),
     ...overrides,
   };
 }
 
+/** The first-visit guides, which the tests about the daily page put away first. */
+function showGuides() {
+  localStorage.removeItem(ADMIN_GUIDE);
+  localStorage.removeItem(MEMBER_GUIDE);
+}
+
 describe("Workshop Home", () => {
+  beforeEach(() => {
+    localStorage.setItem(ADMIN_GUIDE, "true");
+    localStorage.setItem(MEMBER_GUIDE, "true");
+  });
+  afterEach(showGuides);
+
   it("keeps a native Library link explicit when Home is the startup page", async () => {
     setStartupPage(1, "/home");
     try {
@@ -140,17 +239,374 @@ describe("Workshop Home", () => {
     }
   });
 
-  it("prioritizes Continue when the visible fleet is empty", async () => {
+  it("gives recent models the page when there is no visible activity", async () => {
     renderApp(<WorkshopHome />, {
       at: "/home",
       auth: adminSession({ verified: true }),
       routes: routes(),
     });
-    await screen.findByText("No items need attention.");
-    expect(screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent)).toEqual([
-      "Continue",
-      "Requires attention",
-    ]);
+    const models = screen.getByRole("region", { name: "Models" });
+    expect(await within(models).findByRole("link", { name: "Printed bracket" })).toBeVisible();
+    expect(within(models).getByRole("tab", { name: "Recently added" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    // A month without finished jobs and a quiet workshop leave nothing beside the models.
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      /^Good (morning|afternoon|evening), admin$/,
+    );
+    expect(screen.queryAllByRole("heading", { level: 2 })).toEqual([]);
+    expect(
+      screen.queryByRole("complementary", { name: "Workshop overview" }),
+    ).toBeEmptyDOMElement();
+    expect(screen.queryByRole("link", { name: "Print queue" })).not.toBeInTheDocument();
+  });
+
+  it("summarizes the month's printing and ranks what it printed", async () => {
+    renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes({ "GET /api/v1/models/stats/prints": json(busyMonth) }),
+    });
+    const summary = await screen.findByRole("region", { name: "Last 30 days" });
+    const figures = within(summary).getByRole("region", { name: "Period summary" });
+    for (const [label, value] of [
+      ["Completed prints", "30"],
+      ["Success rate", "90.9%"],
+      ["Failed", "3"],
+      ["Print time", "10h"],
+      ["Filament used", "2.5 kg"],
+      ["Total cost", "€42.50"],
+    ]) {
+      expect(within(figures).getByText(label).parentElement).toHaveTextContent(value);
+    }
+    expect(within(summary).getByRole("link", { name: "Statistics" })).toHaveAttribute(
+      "href",
+      "/statistics",
+    );
+    const mostPrinted = screen.getByRole("list", { name: "Most printed" });
+    expect(within(mostPrinted).getByRole("link", { name: /Printed bracket/ })).toHaveAttribute(
+      "href",
+      "/models/9",
+    );
+    const printers = screen.getByRole("list", { name: "Printer activity" });
+    expect(within(printers).getByRole("link", { name: /Test printer/ })).toHaveAttribute(
+      "href",
+      "/printers/8",
+    );
+  });
+
+  it("keeps the models usable when the month's totals cannot be read", async () => {
+    const { route } = renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes({ "GET /api/v1/models/stats/prints": json({}, 503) }),
+    });
+    const failure = await screen.findByRole("alert");
+    expect(failure).toHaveTextContent("Print totals are unavailable.");
+    expect(await screen.findByRole("link", { name: "Printed bracket" })).toBeVisible();
+    route({ "GET /api/v1/models/stats/prints": json(busyMonth) });
+    within(failure).getByRole("button", { name: "Retry" }).click();
+    expect(await screen.findByRole("region", { name: "Last 30 days" })).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows when each recently printed model last printed, with its success rate", async () => {
+    const printed = aModelListItem({
+      id: 4,
+      name: "Cable clip",
+      print_summary: {
+        layer_height_mm: null,
+        estimated_time_s: null,
+        filament_weight_g: null,
+        material_type: null,
+        slicer_name: null,
+        success_rate: 0.75,
+        last_printed_at: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+      },
+    });
+    const neverPrinted = aModelListItem({ id: 5, name: "Unprinted lid" });
+    const { requests } = renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes({
+        "GET /api/v1/models/browse": (url) =>
+          json({
+            items: url.includes("sort=printed-desc")
+              ? [
+                  { kind: "model", model: printed },
+                  { kind: "model", model: neverPrinted },
+                ]
+              : [{ kind: "model", model: aModelListItem({ id: 9, name: "Printed bracket" }) }],
+          }),
+      }),
+    });
+    const models = screen.getByRole("region", { name: "Models" });
+    await within(models).findByRole("link", { name: "Printed bracket" });
+    within(models).getByRole("tab", { name: "Recently printed" }).click();
+    const card = await within(models).findByRole("link", { name: /Cable clip/ });
+    expect(card).toHaveAttribute("href", "/models/4");
+    expect(card).toHaveTextContent("Printed 2h ago");
+    expect(card).toHaveTextContent("75% success");
+    // The printed order ends with models never printed; they stay in the other list.
+    expect(within(models).queryByRole("link", { name: /Unprinted lid/ })).not.toBeInTheDocument();
+    expect(within(models).queryByRole("link", { name: /Printed bracket/ })).not.toBeInTheDocument();
+    expect(
+      requests().some(
+        ({ url }) => url.startsWith("/api/v1/models/browse?") && url.includes("sort=printed-desc"),
+      ),
+    ).toBe(true);
+  });
+
+  it("says so when nothing has been printed yet", async () => {
+    renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes({
+        "GET /api/v1/models/browse": (url) =>
+          json({
+            items: url.includes("sort=printed-desc")
+              ? [{ kind: "model", model: aModelListItem({ id: 5, name: "Unprinted lid" }) }]
+              : [{ kind: "model", model: aModelListItem({ id: 9, name: "Printed bracket" }) }],
+          }),
+      }),
+    });
+    const models = screen.getByRole("region", { name: "Models" });
+    await within(models).findByRole("link", { name: "Printed bracket" });
+    within(models).getByRole("tab", { name: "Recently printed" }).click();
+    expect(await within(models).findByText("No printed models yet.")).toBeVisible();
+  });
+
+  it("shows each visible printer's job, progress and loaded filament", async () => {
+    renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes({
+        "GET /api/v1/fleet/overview": json({ ...fleet, has_printers: true }),
+        "GET /api/v1/fleet/summary": json({
+          ...noPrinters,
+          total_printers: 2,
+          active_jobs: 1,
+          queued_jobs: 3,
+          printers: [
+            summaryRow({ printer_id: 9, name: "Idle printer", next_job_name: "Lid" }),
+            summaryRow({
+              status: "printing",
+              progress: 0.62,
+              remaining_minutes: 95,
+              current_job_name: "Gear",
+              loaded_material_slots: [
+                {
+                  slot_key: "t0",
+                  label: "T0",
+                  material_type: "PETG",
+                  material_brand: null,
+                  spool_filament_id: null,
+                  color_hex: "#FF0000",
+                  spool_id: null,
+                  spool_name: null,
+                  remain_percent: null,
+                },
+              ],
+            }),
+          ],
+        } satisfies FleetSummary),
+      }),
+    });
+    const panel = await screen.findByRole("region", { name: "Printers" });
+    expect(panel).toHaveTextContent("1 printing · 3 queued");
+    const [busy, idle] = within(panel).getAllByRole("row").slice(1);
+    // The printing printer leads, whatever its name.
+    expect(within(busy!).getByRole("link", { name: "Test printer" })).toHaveAttribute(
+      "href",
+      "/printers/8",
+    );
+    expect(busy).toHaveTextContent("Gear");
+    expect(busy).toHaveTextContent("1h 35m left");
+    expect(within(busy!).getByRole("progressbar", { name: "Test printer" })).toHaveAttribute(
+      "aria-valuenow",
+      "62",
+    );
+    expect(busy).toHaveTextContent("PETG");
+    expect(idle).toHaveTextContent("Next: Lid");
+    expect(idle).toHaveTextContent("None loaded");
+    expect(within(idle!).queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("draws the week's utilization with the Printers analytics heatmap", async () => {
+    renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes({
+        "GET /api/v1/analytics/fleet/history": json({
+          ...quietWeek,
+          t: ["2026-03-10T00:00:00Z", "2026-03-11T00:00:00Z"],
+          rows: [
+            {
+              printer_id: 8,
+              name: "Test printer",
+              utilization: [
+                { printing_seconds: 0, available_seconds: 86_400, rate: 0 },
+                { printing_seconds: 43_200, available_seconds: 86_400, rate: 0.5 },
+              ],
+              state: [],
+            },
+          ],
+        } satisfies FleetHistory),
+      }),
+    });
+    const heatmap = await screen.findByRole("region", { name: "Printer utilization" });
+    expect(within(heatmap).getByRole("link", { name: "Test printer" })).toHaveAttribute(
+      "href",
+      "/printers/8?tab=telemetry",
+    );
+    expect(heatmap).toHaveTextContent("50%");
+  });
+
+  it("checks off the setup steps a new workshop has already done", async () => {
+    showGuides();
+    renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes({
+        "GET /api/v1/models/browse": json({ items: [], total: 0 }),
+        "GET /api/v1/filament-profiles": json([]),
+        "GET /api/v1/admin/users": json([aUser({ id: 1 }), aUser({ id: 2, username: "maker" })]),
+      }),
+    });
+    const setup = await screen.findByRole("region", { name: "Set up your workshop" });
+    expect(setup).toHaveTextContent("1 of 5 done");
+    for (const [name, href] of [
+      ["Add models", "/getting-started"],
+      ["Add printer", "/printers"],
+      ["Add filament", "/profiles"],
+      ["Open queue", "/printers?tab=queue"],
+    ]) {
+      expect(within(setup).getByRole("link", { name })).toHaveAttribute("href", href);
+    }
+    // A second account already exists, so inviting reads as done and offers nothing.
+    expect(within(setup).getByText("Invite people")).toHaveClass("line-through");
+    expect(within(setup).queryByRole("link", { name: "Invite" })).not.toBeInTheDocument();
+    // An empty library has no list to show beneath the steps that fill it.
+    expect(screen.queryByRole("region", { name: "Models" })).not.toBeInTheDocument();
+    within(setup).getByRole("button", { name: "Don’t show this" }).click();
+    await waitFor(() => expect(setup).not.toBeInTheDocument());
+    expect(localStorage.getItem(ADMIN_GUIDE)).toBe("true");
+  });
+
+  it("leaves out a setup step whose read failed", async () => {
+    showGuides();
+    renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes({
+        "GET /api/v1/filament-profiles": json({}, 503),
+        "GET /api/v1/admin/users": json([aUser({ id: 1 })]),
+      }),
+    });
+    const setup = await screen.findByRole("region", { name: "Set up your workshop" });
+    expect(setup).toHaveTextContent("1 of 4 done");
+    expect(within(setup).queryByText("Add your filaments")).not.toBeInTheDocument();
+    expect(within(setup).getByRole("link", { name: "Invite" })).toHaveAttribute(
+      "href",
+      "/settings?section=access",
+    );
+  });
+
+  it("keeps the other setup steps when the library cannot be read", async () => {
+    showGuides();
+    renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes({
+        "GET /api/v1/models/browse": json({}, 503),
+        "GET /api/v1/filament-profiles": json([]),
+        "GET /api/v1/admin/users": json([aUser({ id: 1 })]),
+      }),
+    });
+    const setup = await screen.findByRole("region", { name: "Set up your workshop" });
+    expect(within(setup).queryByText("Add your first models")).not.toBeInTheDocument();
+    expect(within(setup).getByRole("link", { name: "Add printer" })).toBeVisible();
+  });
+
+  it("drops the setup checklist once every step is done", async () => {
+    showGuides();
+    const printedAt = new Date(Date.now() - 3_600_000).toISOString();
+    const { requests } = renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: adminSession({ verified: true }),
+      routes: routes({
+        "GET /api/v1/fleet/overview": json({ ...fleet, has_printers: true }),
+        "GET /api/v1/filament-profiles": json([{ id: 1, name: "PLA" }]),
+        "GET /api/v1/admin/users": json([aUser({ id: 1 }), aUser({ id: 2 })]),
+        "GET /api/v1/models/browse": json({
+          items: [
+            {
+              kind: "model",
+              model: aModelListItem({
+                id: 9,
+                name: "Printed bracket",
+                print_summary: {
+                  layer_height_mm: null,
+                  estimated_time_s: null,
+                  filament_weight_g: null,
+                  material_type: null,
+                  slicer_name: null,
+                  success_rate: 1,
+                  last_printed_at: printedAt,
+                },
+              }),
+            },
+          ],
+          total: 1,
+        }),
+      }),
+    });
+    await screen.findByRole("link", { name: /Printed bracket/ });
+    await waitFor(() =>
+      expect(requests().some(({ url }) => url.startsWith("/api/v1/admin/users"))).toBe(true),
+    );
+    await waitFor(() =>
+      expect(requests().some(({ url }) => url.includes("sort=printed-desc"))).toBe(true),
+    );
+    expect(screen.queryByRole("region", { name: "Set up your workshop" })).not.toBeInTheDocument();
+  });
+
+  it("welcomes a member with the places their access reaches", async () => {
+    showGuides();
+    renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: memberSession({ verified: true }),
+      routes: routes({
+        "GET /api/v1/fleet/overview": json({ ...fleet, has_printers: true }),
+        "GET /api/v1/collections/search": json({ items: [], next_cursor: null }),
+        "GET /api/v1/models/browse": json({ items: [], total: 0 }),
+      }),
+    });
+    const welcome = await screen.findByRole("region", { name: "Welcome to PrintStash" });
+    expect(within(welcome).getByRole("link", { name: "Open library" })).toHaveAttribute(
+      "href",
+      "/",
+    );
+    expect(within(welcome).getByRole("link", { name: "Search" })).toHaveAttribute(
+      "href",
+      "/search",
+    );
+    expect(await within(welcome).findByRole("link", { name: "Printers" })).toHaveAttribute(
+      "href",
+      "/printers",
+    );
+    // Without an editable collection there is nowhere to import into.
+    expect(within(welcome).queryByRole("link", { name: "Import" })).not.toBeInTheDocument();
+    expect(
+      await within(welcome).findByText(
+        "Nothing is shared with you yet. Ask an administrator for access to a collection.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Set up your workshop" })).not.toBeInTheDocument();
+    within(welcome).getByRole("button", { name: "Don’t show this" }).click();
+    await waitFor(() => expect(welcome).not.toBeInTheDocument());
+    expect(localStorage.getItem(MEMBER_GUIDE)).toBe("true");
   });
 
   it("uses the current collection path after looking up its remembered identity", async () => {
@@ -233,22 +689,6 @@ describe("Workshop Home", () => {
     );
   });
 
-  it("shows reported progress without manufacturing a finish time", async () => {
-    renderApp(<WorkshopHome />, {
-      at: "/home",
-      auth: adminSession({ verified: true }),
-      routes: routes({
-        "GET /api/v1/fleet/overview": json({ has_printers: true, running: [run], attention: [] }),
-      }),
-    });
-    const panel = await screen.findByRole("region", { name: "In progress" });
-    expect(await within(panel).findByRole("progressbar", { name: "Test printer" })).toHaveAttribute(
-      "aria-valuenow",
-      "62",
-    );
-    expect(within(panel).queryByText(/Estimated finish/)).not.toBeInTheDocument();
-  });
-
   it("keeps recent models usable when Inbox attention fails", async () => {
     const { route } = renderApp(<WorkshopHome />, {
       at: "/home",
@@ -263,7 +703,8 @@ describe("Workshop Home", () => {
     );
     route({ "GET /api/v1/inbox/attention": json([]) });
     within(failure).getByRole("button", { name: "Retry" }).click();
-    expect(await screen.findByText("No items need attention.")).toBeInTheDocument();
+    await waitFor(() => expect(failure).not.toBeInTheDocument());
+    expect(screen.queryByRole("region", { name: "Requires attention" })).not.toBeInTheDocument();
   });
 
   it("keeps the Home shell on bounded reads for a member", async () => {
@@ -286,12 +727,15 @@ describe("Workshop Home", () => {
       ),
     );
     expect(requests().filter(({ url }) => url === "/api/v1/fleet/overview")).toHaveLength(1);
+    const browse = requests().find(({ url }) => url.startsWith("/api/v1/models/browse?"));
+    expect(browse?.url).toContain("limit=8");
     expect(
       requests().every(
         ({ url, method }) =>
           method === "GET" &&
           [
             "/api/v1/fleet/overview",
+            "/api/v1/fleet/summary",
             "/api/v1/inbox/attention",
             "/api/v1/models/browse?",
             "/api/v1/collections/search?",

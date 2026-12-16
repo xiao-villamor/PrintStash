@@ -3,7 +3,24 @@ import { getFleetOverview } from "@/lib/api/fleet";
 import { listInboxAttention } from "@/lib/api/inbox";
 import { listLibraryPage } from "@/lib/api/library-browse";
 import { useAuth } from "@/lib/auth-context";
+import { useFleetSummary, useVaultConfig } from "@/lib/queries";
+import { filamentProfilesOptions } from "@/lib/queries/profiles";
+import { adminUsersOptions } from "@/lib/queries/settings-account";
+import { printStatisticsOptions } from "@/lib/queries/statistics";
+import type { StatsRange } from "@/lib/stats-range";
+import type { ModelSort } from "@/types";
 import { useWorkshopCollection } from "./collection-read";
+
+export const RECENT_MODEL_LIMIT = 8;
+/** Home summarizes the rolling month Statistics opens on, so both share one read. */
+const WORKSHOP_RANGE: StatsRange = { kind: "preset", preset: "30d" };
+
+/** The two model lists Home offers: newest in the library, and newest on a printer. */
+export type WorkshopModelsView = "added" | "printed";
+const MODEL_SORT = {
+  added: "date-desc",
+  printed: "printed-desc",
+} as const satisfies Record<WorkshopModelsView, ModelSort>;
 
 export function useWorkshopFleet(enabled = true) {
   const { user, verified } = useAuth();
@@ -15,6 +32,55 @@ export function useWorkshopFleet(enabled = true) {
     staleTime: 0,
     refetchOnMount: "always",
   });
+}
+
+/** Every printer the viewer may see, with its job and loaded filament. */
+export function useWorkshopPrinters() {
+  const { user, verified } = useAuth();
+  return useFleetSummary({ enabled: user !== null && verified === true, refetchInterval: 10_000 });
+}
+
+export function useWorkshopModels(view: WorkshopModelsView, enabled = true) {
+  const { user, verified } = useAuth();
+  const userId = user?.id;
+  return useQuery({
+    queryKey: ["models", "workshop-recent", userId, view],
+    queryFn: ({ signal }) =>
+      listLibraryPage(
+        { view: "all", sort: MODEL_SORT[view], limit: RECENT_MODEL_LIMIT, direct: false },
+        { signal },
+      ),
+    enabled: enabled && userId !== undefined && verified === true,
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+}
+
+/**
+ * What the setup checklist checks off. Only an administrator sets up the
+ * workshop, and only while the checklist is still on Home.
+ */
+export function useWorkshopSetupReads(enabled: boolean) {
+  const { user, verified } = useAuth();
+  const admin = enabled && verified === true && !!user?.is_superuser;
+  return {
+    filaments: useQuery({ ...filamentProfilesOptions(), enabled: admin, retry: false }),
+    users: useQuery({ ...adminUsersOptions(admin && user ? user.id : null) }),
+    printed: useWorkshopModels("printed", admin),
+  };
+}
+
+/**
+ * The month's print totals. The server answers them for administrators only,
+ * so other accounts never send the read and Home leaves the summary out.
+ */
+export function useWorkshopPrintSummary() {
+  const { user, verified } = useAuth();
+  const enabled = verified === true && !!user?.is_superuser;
+  const stats = useQuery({ ...printStatisticsOptions(WORKSHOP_RANGE), enabled, staleTime: 30_000 });
+  const config = useVaultConfig({ enabled, retry: false });
+  const currency = config.isError ? null : (config.data?.currency ?? null);
+  return { enabled, stats, currency };
 }
 
 export function useWorkshopReads() {
@@ -30,17 +96,8 @@ export function useWorkshopReads() {
     staleTime: 0,
     refetchOnMount: "always",
   });
-  const recent = useQuery({
-    queryKey: ["models", "workshop-recent", userId],
-    queryFn: ({ signal }) =>
-      listLibraryPage({ view: "all", sort: "date-desc", limit: 4, direct: false }, { signal }),
-    enabled,
-    staleTime: 0,
-    refetchOnMount: "always",
-  });
   return {
     inbox,
-    recent,
     collection: last.query,
     collectionUnavailable: last.unavailable,
     lastCollection: last.collection,

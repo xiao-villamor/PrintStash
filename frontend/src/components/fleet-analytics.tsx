@@ -5,7 +5,8 @@ import { StatsPanel } from "@/components/statistics/stats-panel";
 import { SummaryStrip, type SummaryItem } from "@/components/statistics/summary-strip";
 import { TabBar } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getFleetHistory, type FleetHistory, type FleetPeriod } from "@/lib/api/analytics";
+import { type FleetHistory, type FleetPeriod } from "@/lib/api/analytics";
+import { fleetHistoryOptions, isFleetHistory } from "@/lib/queries/fleet-history";
 import { Link } from "@/lib/link";
 import { duration, stateSeconds } from "@/features/printers/state-timeline";
 import { StateSegments, StateLegend } from "@/features/printers/state-segments";
@@ -41,20 +42,12 @@ function share(rate: number) {
   return rate > 0 && rate < 0.005 ? `<${percent.format(0.01)}` : percent.format(rate);
 }
 
-function isFleetHistory(
-  value: Awaited<ReturnType<typeof getFleetHistory>> | undefined,
-): value is FleetHistory {
-  return value !== undefined && "t" in value;
-}
-
 export function FleetAnalytics() {
   const [period, setPeriod] = useState<FleetPeriod>("24h");
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const query = useQuery({
-    queryKey: ["fleet-analytics-history", period, tz],
-    queryFn: ({ signal }) => getFleetHistory(period, tz, signal),
+    ...fleetHistoryOptions(period, tz),
     placeholderData: keepPreviousData,
-    staleTime: 30_000,
   });
   const result = query.data;
   const data = isFleetHistory(result) ? result : undefined;
@@ -205,7 +198,8 @@ function PrinterActivity({
   );
 }
 
-function UtilizationHeatmap({
+/** Printing share of each printer's available time, per hour or per day. Home shows it too. */
+export function UtilizationHeatmap({
   data,
   period,
   tz,
