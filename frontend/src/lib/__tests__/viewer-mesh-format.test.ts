@@ -111,4 +111,17 @@ describe("decodeViewerMesh", () => {
 
     expect(() => decodeViewerMesh(changed.slice().buffer, MeshoptDecoder)).toThrow(reason);
   });
+
+  it("refuses an index past the last vertex", () => {
+    // The index stream is entropy coded, so stand in for a decoder that yields a bad index.
+    const pastTheEnd = {
+      decodeVertexBuffer: MeshoptDecoder.decodeVertexBuffer,
+      decodeIndexBuffer: (...args: Parameters<typeof MeshoptDecoder.decodeIndexBuffer>) => {
+        MeshoptDecoder.decodeIndexBuffer(...args);
+        new DataView(args[0].buffer).setUint32(0, 0xffff_ffff, true);
+      },
+    };
+
+    expect(() => decodeViewerMesh(bytes(), pastTheEnd)).toThrow("viewer_mesh_index_out_of_range");
+  });
 });
