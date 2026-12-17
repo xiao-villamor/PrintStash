@@ -1,7 +1,9 @@
 /** Library controls fit the available pane without sacrificing titles or access to actions. */
 import { expect, test } from "@playwright/test";
 
+import { localeDefinitions } from "../../src/locales/catalogs";
 import { aCollectionNode, aModelListItem } from "../../src/test-support/factories";
+import { PIXEL_9 } from "../playwright-mobile";
 import { useMockApi } from "./_setup";
 
 useMockApi();
@@ -38,6 +40,209 @@ test.beforeEach(async ({ page }) => {
       },
     }),
   );
+});
+
+test.describe("Phone collection layout", () => {
+  test.use(PIXEL_9);
+  test.beforeEach(async ({ page }) => {
+    await page.route("**/api/v1/collections/children?**", (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            aCollectionNode({ id: 1, name: collectionName, path: "maraio", parent_id: null }),
+          ],
+          next_cursor: null,
+        },
+      }),
+    );
+  });
+
+  test("keeps Upload anchored during the first phone folder request", async ({ page }) => {
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/v1/collections/children?**", async (route) => {
+      requested.resolve();
+      await release.promise;
+      await route.fallback();
+    });
+    await page.goto("/");
+    const main = page.getByRole("main");
+    const upload = main.getByRole("button", { name: "Upload", exact: true });
+    try {
+      await requested.promise;
+      await expect(upload).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      const loading = await upload.boundingBox();
+      await expect(main.getByRole("button", { name: "Filters", exact: true })).toBeHidden();
+      release.resolve();
+      await expect(main.getByRole("button", { name: /^aw11-mr2/ })).toBeVisible();
+      expect(await upload.boundingBox()).toEqual(loading);
+    } finally {
+      release.resolve();
+    }
+  });
+
+  test("reserves the phone collection actions while models load", async ({ page }) => {
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/v1/models/browse?**", async (route) => {
+      await release.promise;
+      await route.fallback();
+    });
+    await page.goto("/");
+    const main = page.getByRole("main");
+    const filters = main.getByRole("button", { name: "Filters", exact: true });
+    const upload = main.getByRole("button", { name: "Upload", exact: true });
+    const positions = () => Promise.all([filters.boundingBox(), upload.boundingBox()]);
+    try {
+      await expect(main.locator(".library-collection-placeholder").first()).toBeVisible();
+      await expect(filters).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      const loading = await positions();
+      release.resolve();
+      await expect(main.getByRole("button", { name: /^aw11-mr2/ })).toBeVisible();
+      await expect(main.getByRole("button", { name: "New collection" })).toBeVisible();
+      expect(await positions()).toEqual(loading);
+    } finally {
+      release.resolve();
+    }
+  });
+
+  test("keeps the previous phone folder steady until its replacement arrives", async ({ page }) => {
+    await page.goto("/");
+    const main = page.getByRole("main");
+    const folder = main.getByRole("button", { name: /^aw11-mr2/ });
+    await expect(folder).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const initial = await folder.boundingBox();
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/v1/models/browse?**", async (route) => {
+      requested.resolve();
+      await release.promise;
+      await route.fallback();
+    });
+    try {
+      await folder.tap();
+      await requested.promise;
+      await expect(page).toHaveURL(/c=maraio/);
+      // The press briefly scales the tile. The response is still held while
+      // the tile returns to its resting size and position.
+      await expect.poll(() => folder.boundingBox()).toEqual(initial);
+    } finally {
+      release.resolve();
+    }
+    await expect(main.getByRole("heading", { name: collectionName, level: 1 })).toBeVisible();
+  });
+});
+
+test.describe("Touch controls in collection headers", () => {
+  test.use(PIXEL_9);
+
+  for (const locale of Object.keys(localeDefinitions)) {
+    test(`keeps the collection actions on one phone row in ${locale}`, async ({ page }) => {
+      await page.addInitScript((code) => localStorage.setItem("printstash.locale", code), locale);
+      await page.goto("/?c=maraio");
+      const header = page.locator(".library-collection-header");
+      await expect(header.getByRole("heading", { name: collectionName })).toBeVisible();
+      await expect(header.getByRole("button")).toHaveCount(6);
+      await page.evaluate(() => document.fonts.ready);
+      for (const width of [412, 320]) {
+        await page.setViewportSize({ width, height: 923 });
+        const buttons = await header.getByRole("button").evaluateAll((buttons) =>
+          buttons.map((el) => {
+            const { left, right, width, height, top } = el.getBoundingClientRect();
+            return { left, right, width, height, top };
+          }),
+        );
+        expect(buttons).toHaveLength(6);
+        for (const box of buttons) {
+          expect(box.width).toBeGreaterThanOrEqual(44);
+          expect(box.height).toBeGreaterThanOrEqual(44);
+          expect(box.left).toBeGreaterThanOrEqual(0);
+          expect(box.right).toBeLessThanOrEqual(width);
+        }
+        const actions = buttons.slice(1);
+        expect(new Set(actions.map(({ top }) => top)).size).toBe(1);
+      }
+    });
+  }
+
+  test("restores focus on leaving the phone metadata editors", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.addInitScript(() => localStorage.setItem("printstash.locale", "es"));
+    await page.goto("/?c=maraio");
+    const header = page.locator(".library-collection-header");
+    const tag = header.getByRole("button", { name: "Añadir etiqueta" });
+    const description = header.getByRole("button", { name: "Añadir una descripción" });
+    await tag.tap();
+    const field = header.getByRole("textbox");
+    await expect(field).toBeFocused();
+    await expect(field).toHaveCSS("font-size", "16px");
+    await field.press("Escape");
+    await expect(tag).toBeFocused();
+    await description.tap();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("textbox")).toHaveCSS("font-size", "16px");
+    for (const button of await dialog.getByRole("button").all()) {
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    await dialog.getByRole("button", { name: "Cancelar" }).tap();
+    await expect(description).toBeFocused();
+  });
+
+  test("makes the phone folder expander easy to tap in both states", async ({ page }) => {
+    await page.route("**/api/v1/collections/children?**", (route) =>
+      route.fulfill({
+        json: {
+          items: ["Parts", "Tools"].map((name, index) =>
+            aCollectionNode({ id: index + 2, name, path: name.toLowerCase(), parent_id: null }),
+          ),
+          next_cursor: null,
+        },
+      }),
+    );
+    await page.goto("/");
+    const folders = page.getByRole("region", { name: "Library" });
+    const more = folders.getByRole("button", { name: "1 more", exact: true });
+    const fewer = folders.getByRole("button", { name: "Show fewer" });
+    await expect(more).toBeVisible();
+    await expect.poll(async () => (await more.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await more.tap();
+    await expect(folders.getByText("Tools", { exact: true })).toBeVisible();
+    await expect.poll(async () => (await fewer.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await fewer.tap();
+    await expect(folders.getByText("Tools", { exact: true })).toBeHidden();
+  });
+
+  test("returns to the selected phone folder beyond the first row", async ({ page }) => {
+    await page.route("**/api/v1/collections/children?**", (route) =>
+      route.fulfill({
+        json: {
+          items: new URL(route.request().url()).searchParams.has("parent_id")
+            ? []
+            : [
+                aCollectionNode({ id: 2, name: "Parts", path: "parts", parent_id: null }),
+                aCollectionNode({ id: 1, name: collectionName, path: "maraio", parent_id: null }),
+              ],
+          next_cursor: null,
+        },
+      }),
+    );
+    await page.goto("/");
+    const folders = page.getByRole("region", { name: "Library" });
+    await folders.getByRole("button", { name: "1 more", exact: true }).tap();
+    const selected = folders.getByRole("button", { name: /^aw11-mr2/ });
+    await selected.tap();
+    await expect(page.getByRole("heading", { name: collectionName, level: 1 })).toBeVisible();
+    // Let the departing collection strip unmount, as it does while reading the child.
+    await expect(page.getByText("Parts", { exact: true })).toHaveCount(0);
+    await page.goBack();
+    await expect(page.getByRole("heading", { name: "Library", level: 1 })).toBeVisible();
+    await expect(selected).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText(/previous reading position could not be restored/)).toHaveCount(0);
+    await folders.getByRole("button", { name: "Show fewer" }).tap();
+    await expect(selected).toBeHidden();
+  });
 });
 
 test.describe("Library responsive layout", () => {

@@ -68,6 +68,16 @@ const animate = HTMLElement.prototype.animate;
 
 const grid = () => document.querySelector<HTMLElement>(".library-virtual-row")!;
 
+function mockVirtualRows() {
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(900);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      return this.hasAttribute("data-index") ? new DOMRect(0, 0, width, 320) : new DOMRect();
+    },
+  );
+}
+
 function enableCardMotion() {
   const matchMedia = window.matchMedia;
   vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
@@ -275,12 +285,7 @@ describe("LibraryItems", () => {
   });
 
   it("keeps retained card positions untouched when scrolling the grid", () => {
-    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
-      function (this: HTMLElement) {
-        return this.hasAttribute("data-index") ? 320 : 900;
-      },
-    );
+    mockVirtualRows();
     render(<Grid count={2000} virtualize />);
     const scroller = grid().parentElement!.parentElement!;
     const retained = screen.getByText("Card 15").closest("[data-library-key]")!;
@@ -297,29 +302,24 @@ describe("LibraryItems", () => {
   });
 
   it("keeps the scrolled window mounted while restoring a resized grid", () => {
-    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
-      function (this: HTMLElement) {
-        return this.hasAttribute("data-index") ? 320 : 900;
-      },
-    );
+    mockVirtualRows();
     width = 1250;
     render(<Grid count={2000} virtualize />);
     const root = grid().parentElement!;
     const scroller = root.parentElement!;
     const offset = 30 * (320 + 16) - 10;
-    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, width, 900));
-    vi.spyOn(root, "getBoundingClientRect").mockReturnValue(new DOMRect(0, -offset, width, 200000));
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, width, 900);
+    root.getBoundingClientRect = () => new DOMRect(0, -offset, width, 200000);
     scroller.scrollTop = offset;
     fireEvent.scroll(scroller);
 
     // The reading edge is in the gap above card 120. It moves from row
     // 30 to row 40 while the preceding overscan row stays in the window.
     const anchor = screen.getByText("Card 120").closest<HTMLElement>("[data-library-key]")!;
-    vi.spyOn(anchor, "getBoundingClientRect").mockImplementation(() => {
+    anchor.getBoundingClientRect = () => {
       const row = grid().style.gridTemplateColumns.startsWith("repeat(4,") ? 30 : 40;
       return new DOMRect(0, row * (320 + 16) - scroller.scrollTop, 300, 320);
-    });
+    };
     const preceding = screen.getByText("Card 108");
     const last = screen.getByText("Card 128");
     width = 1000;

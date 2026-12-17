@@ -1,5 +1,5 @@
 import { useId, useRef, useState, useSyncExternalStore } from "react";
-import { X } from "lucide-react";
+import { Tag, X } from "lucide-react";
 import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
 import { uiText } from "@/lib/locale";
@@ -169,12 +169,14 @@ export function CollectionHeaderTags({
               size="xs"
               disabled={saving}
               className="collection-add-tag"
+              title={uiText("Add tag")}
               onClick={() => {
                 setError(null);
                 setEditing(true);
               }}
             >
-              {uiText("Add tag")}
+              <Tag aria-hidden className="size-4 sm:hidden" />
+              <span className="max-sm:sr-only">{uiText("Add tag")}</span>
             </Button>
           ))}
       </div>

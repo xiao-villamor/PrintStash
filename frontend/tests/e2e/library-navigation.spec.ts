@@ -2,7 +2,7 @@
 import { expect, test, type WebSocketRoute } from "@playwright/test";
 import { useMockApi } from "./_setup";
 import { scrollToEnd, scrollToLibraryEntry } from "./_scroll";
-import { settleLibraryRead } from "./_library";
+import { settleLibraryRead, settledTop } from "./_library";
 import { aModel, aModelListItem, aMultipartModel } from "../../src/test-support/factories";
 
 useMockApi();
@@ -326,6 +326,10 @@ test.describe("Library navigation", () => {
         await expect
           .poll(async () => link.evaluate((node) => node.getBoundingClientRect().top))
           .toBeCloseTo(before, 0);
+        // A transient match while only the first screen of rows has mounted
+        // must survive the final window expansion, too.
+        await expect(page.getByRole("main")).toHaveAttribute("aria-busy", "false");
+        expect(await settledTop(link)).toBeCloseTo(before, 0);
       } else {
         await expect(
           page.getByText(

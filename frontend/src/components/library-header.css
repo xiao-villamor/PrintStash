@@ -380,6 +380,69 @@
   margin-right: 8px;
 }
 
+@media (width < 40rem), (pointer: coarse) {
+  .library-collection-header button,
+  .collection-description-actions button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .collection-header-tag,
+  .collection-header-tag-input {
+    height: auto;
+  }
+  .collection-header-tag-input > input {
+    height: 44px;
+    font-size: 16px;
+  }
+  .collection-description-editor > textarea {
+    font-size: 16px;
+  }
+}
+
+@media (width < 40rem) {
+  /* The title and counts keep their own lines. The metadata controls share
+     the next row with creation and upload in keyboard order. */
+  .library-collection-header[data-folder] > div {
+    gap: 4px;
+  }
+  .library-collection-header[data-folder]
+    :is(.library-collection-identity, .library-collection-meta) {
+    display: contents;
+  }
+  .library-collection-header[data-folder] .library-collection-title {
+    flex-basis: 100%;
+  }
+  .library-collection-header[data-folder] .library-collection-title > button {
+    margin-left: auto;
+  }
+  .library-collection-header[data-folder] .library-collection-counts {
+    display: flex;
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    margin-bottom: 4px;
+  }
+  .library-collection-header .library-description {
+    order: initial;
+  }
+  .collection-header-tags .collection-add-tag,
+  .collection-header-readme .collection-description-empty {
+    display: inline-flex;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--card);
+    color: var(--card-foreground);
+  }
+  .collection-header-tags .collection-add-tag:hover,
+  .collection-header-readme .collection-description-empty:hover {
+    background: var(--muted);
+  }
+}
+
 @container library (width < 1250px) {
   .library-folder-search {
     flex-basis: 9rem;

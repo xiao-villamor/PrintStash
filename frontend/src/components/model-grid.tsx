@@ -9,7 +9,11 @@ import { LibraryFilterControl } from "@/components/library-filter-control";
 import { LibraryFindBar } from "@/components/library-find-bar";
 import { LibraryCollectionsRegion } from "@/components/library-collections-region";
 import { ModelGalleryDrag } from "@/components/model-gallery-drag";
-import { NewCollectionCard, type CollectionCreateOutcome } from "@/components/new-collection-card";
+import {
+  NewCollectionCard,
+  NewCollectionPlaceholder,
+  type CollectionCreateOutcome,
+} from "@/components/new-collection-card";
 
 import { arrivingKeys, entryKeys } from "@/lib/library-arrivals";
 import { FOLDER_ENTRANCE_MS } from "@/lib/folder-transition";
@@ -340,12 +344,14 @@ function CollectionStrip({
   total,
   overview,
   hasCreateCard = false,
+  restoreIndex = -1,
   resetKey,
   children,
 }: {
   total: number;
   overview: boolean;
   hasCreateCard?: boolean;
+  restoreIndex?: number;
   resetKey: string;
   children: (
     singleRow: boolean,
@@ -361,10 +367,15 @@ function CollectionStrip({
       previous.columns === columns && previous.width === width ? previous : { columns, width },
     );
   }, []);
-  const expanded = expandedFor === resetKey;
+  // LibraryItems starts with one column until its first measurement. Let the
+  // reader see the target even if the last known row width was wider.
+  const expanded = expandedFor === resetKey || (restoreIndex > 0 && rowWidth === 0);
   // How many collections the resting row leaves out, so "N more" fades in or
   // out together with the pane motion rather than after it.
   const visibleInRow = hasCreateCard ? Math.max(1, rowSize - 1) : rowSize;
+  // Back can target a collection outside the resting row. Mount its card
+  // before the reader tries to restore the saved scroll offset.
+  if (!overview && !expanded && restoreIndex >= visibleInRow) setExpandedFor(resetKey);
   const hidden = Math.max(0, total - visibleInRow);
   return (
     <>
@@ -386,7 +397,7 @@ function CollectionStrip({
             aria-hidden={!expanded && hidden === 0 ? true : undefined}
             tabIndex={!expanded && hidden === 0 ? -1 : undefined}
             onClick={() => setExpandedFor(expanded ? null : resetKey)}
-            className={`h-6 transition-opacity duration-press ease-out ${!expanded && hidden === 0 ? "pointer-events-none opacity-0" : "opacity-100"}`}
+            className={`h-6 transition-opacity duration-press ease-out max-sm:h-11 pointer-coarse:h-11 ${!expanded && hidden === 0 ? "pointer-events-none opacity-0" : "opacity-100"}`}
           >
             {expanded
               ? uiText("Show fewer")
@@ -398,7 +409,7 @@ function CollectionStrip({
       {children(
         !overview && !expanded && (!hasCreateCard || rowSize > 1),
         updateRowFit,
-        overview || expanded ? total : visibleInRow,
+        overview || expanded ? total : Math.min(total, visibleInRow),
       )}
     </>
   );
@@ -3015,12 +3026,17 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     </div>
   ) : null;
 
-  // Creating a collection acts on the folder, not on the models being filtered.
+  // On phones the collection count determines where Create and the model
+  // toolbar belong. Don't expose either at a temporary tap position.
+  const awaitingFolderLayout = loading && !capacityReady && !foldersHidden && docView === "models";
   const newCollectionButton = (
     <Button
       variant="outline"
       size="xs"
-      className="shrink-0 max-sm:size-10 max-sm:p-0 @3xl/library:h-8"
+      className={cn(
+        "shrink-0 @max-[40rem]/library:size-11 @max-[40rem]/library:p-0 @3xl/library:h-8",
+        awaitingFolderLayout && "max-sm:hidden",
+      )}
       disabled={!canCreateCollection}
       title={
         canAdminSelectedCollection
@@ -3030,7 +3046,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       onClick={handleOpenCreateCollection}
     >
       <FolderPlus className="h-4 w-4" aria-hidden />
-      <span className="max-sm:sr-only">{uiText("New collection")}</span>
+      <span className="@max-[40rem]/library:sr-only">{uiText("New collection")}</span>
     </Button>
   );
   function openMultipartDraft(models: ModelListItem[] = []) {
@@ -3056,19 +3072,25 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     <Button
       variant="outline"
       size="xs"
-      className="shrink-0 max-sm:size-10 max-sm:p-0 @3xl/library:h-8"
+      className="shrink-0 @max-[40rem]/library:size-11 @max-[40rem]/library:p-0 @3xl/library:h-8"
       title={t("multipart.new")}
       onClick={() => openMultipartDraft()}
     >
       <MultipartSet className="h-4 w-4" aria-hidden />
-      <span className="max-sm:sr-only">{t("multipart.new")}</span>
+      <span className="@max-[40rem]/library:sr-only">{t("multipart.new")}</span>
     </Button>
   ) : null;
-  const showNewCollectionCard = canCreateCollection && !loading && visibleCollections.length > 0;
-
+  // Keep the header and the create row with the displayed folder until the
+  // destination commits. A pending lookup must not move an action under a tap.
+  const displayedParent = snapshot ? (displayedCollection?.path ?? null) : selectedCollection;
+  const showNewCollectionCard =
+    (visibleCollections.length > 0 || reservedCollections > 0) &&
+    (snapshot
+      ? !!user?.is_superuser || displayedCollection?.effective_role === "admin"
+      : canCreateCollection);
   const compactLibraryHeader =
-    selectedCollection === null &&
-    (showNewCollectionCard || !canCreateCollection || !canCreateMultipart);
+    displayedParent === null &&
+    (awaitingFolderLayout || showNewCollectionCard || !canCreateCollection || !canCreateMultipart);
 
   const libraryMoreActions = (
     <>
@@ -3614,7 +3636,10 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           </LibraryBreadcrumbs>
 
           {/* The pane owns breakpoints: an open outliner also consumes horizontal room. */}
-          <div className="library-collection-header px-4 sm:px-6">
+          <div
+            className="library-collection-header px-4 sm:px-6"
+            data-folder={displayedCollection ? true : undefined}
+          >
             <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-2 sm:justify-between sm:gap-x-4 sm:gap-y-1">
               <div
                 className={`library-collection-identity min-w-0 flex-[1_1_100%] @2xl/library:flex-1 ${compactLibraryHeader ? "max-sm:flex-[1_1_7rem]" : ""}`}
@@ -3639,31 +3664,36 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                   busy={collectionRenameBusy}
                 />
                 <div className="library-collection-meta flex flex-wrap items-center">
-                  {collectionOverview && !displayedCollection && (
-                    <span className="library-meta-part">
-                      {uiText("library.header.collections", { count: visibleCollections.length })}
-                    </span>
-                  )}
-                  {displayedCollection && displayedCollection.child_count > 0 && (
-                    <span className="library-meta-part">
-                      {uiText("library.header.collections", {
-                        count: displayedCollection.child_count,
-                      })}
-                    </span>
-                  )}
-                  {browseTotal !== undefined &&
-                    (displayedCollection?.path ?? null) === selectedCollection && (
+                  <div className="library-collection-counts contents">
+                    {collectionOverview && !displayedCollection && (
                       <span className="library-meta-part">
-                        {displayedCollection && (searchQuery || foldersHidden)
-                          ? uiText("library.header.filteredCount", {
-                              count: browseTotal,
-                              total: displayedCollection.model_count,
-                            })
-                          : uiText(hasMultipartResults ? "library.header.items" : "counts.models", {
-                              count: browseTotal,
-                            })}
+                        {uiText("library.header.collections", { count: visibleCollections.length })}
                       </span>
                     )}
+                    {displayedCollection && displayedCollection.child_count > 0 && (
+                      <span className="library-meta-part">
+                        {uiText("library.header.collections", {
+                          count: displayedCollection.child_count,
+                        })}
+                      </span>
+                    )}
+                    {browseTotal !== undefined &&
+                      (displayedCollection?.path ?? null) === selectedCollection && (
+                        <span className="library-meta-part">
+                          {displayedCollection && (searchQuery || foldersHidden)
+                            ? uiText("library.header.filteredCount", {
+                                count: browseTotal,
+                                total: displayedCollection.model_count,
+                              })
+                            : uiText(
+                                hasMultipartResults ? "library.header.items" : "counts.models",
+                                {
+                                  count: browseTotal,
+                                },
+                              )}
+                        </span>
+                      )}
+                  </div>
                   {displayedCollection && (
                     <>
                       <CollectionHeaderTags
@@ -3682,7 +3712,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                       />
                     </>
                   )}
-                  {selectedCollection !== null && loading && (
+                  {loading && (selectedCollection !== null || awaitingFolderLayout) && (
                     <CollectionHeaderSkeleton hasDescription={destinationCollection?.has_readme} />
                   )}
                 </div>
@@ -3703,9 +3733,9 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                     ? uiText("Upload artifacts")
                     : uiText("Sign in and get edit access to upload")
                 }
-                className="shrink-0 max-sm:ml-auto max-sm:h-10 @3xl/library:h-8 @3xl/library:text-xs"
+                className="shrink-0 @max-[40rem]/library:ml-auto @max-[40rem]/library:h-11 @max-[23rem]/library:px-2 @3xl/library:h-8 @3xl/library:text-xs"
               >
-                <Upload className="h-4 w-4" aria-hidden />
+                <Upload className="size-4 @max-[23rem]/library:hidden" aria-hidden />
                 {uiText("Upload")}
               </Button>
             </div>
@@ -3918,13 +3948,23 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                     <CollectionStrip
                       total={reservedCollections}
                       overview={false}
+                      hasCreateCard={showNewCollectionCard}
                       resetKey={selectedCollection ?? ""}
                     >
-                      {(singleRow, onColumns) => (
+                      {(singleRow, onColumns, visibleCount) => (
                         <LibraryItems
-                          items={Array.from({ length: reservedCollections }, (_, index) => index)}
+                          items={[
+                            ...Array.from({ length: visibleCount }, (_, index) => index),
+                            ...(showNewCollectionCard ? ["create" as const] : []),
+                          ]}
                           itemKey={(index) => `collection-placeholder:${index}`}
-                          renderItem={() => <div className="library-collection-placeholder" />}
+                          renderItem={(index) =>
+                            index === "create" ? (
+                              <NewCollectionPlaceholder />
+                            ) : (
+                              <div className="library-collection-placeholder" />
+                            )
+                          }
                           scrollRef={startupContent}
                           readingRenderers={readingRenderers}
                           readingId="collections-placeholder"
@@ -3949,6 +3989,14 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                     <CollectionStrip
                       total={visibleCollections.length}
                       overview={collectionOverview}
+                      restoreIndex={
+                        reading.restoringKey
+                          ? visibleCollections.findIndex(
+                              (collection) =>
+                                `collection:${collection.id}` === reading.restoringKey,
+                            )
+                          : undefined
+                      }
                       hasCreateCard={showNewCollectionCard}
                       resetKey={displayedPath ?? ""}
                     >
@@ -3966,10 +4014,14 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                           }
                           renderItem={(collection) =>
                             collection === "create" ? (
-                              <NewCollectionCard
-                                maxLength={COLLECTION_NAME_LIMIT}
-                                onCreate={(name) => saveNewCollection(name, true)}
-                              />
+                              canCreateCollection && displayedParent === selectedCollection ? (
+                                <NewCollectionCard
+                                  maxLength={COLLECTION_NAME_LIMIT}
+                                  onCreate={(name) => saveNewCollection(name, true)}
+                                />
+                              ) : (
+                                <NewCollectionPlaceholder />
+                              )
                             ) : (
                               <LibraryCardFill
                                 identity={cardIdentity}
@@ -4055,7 +4107,13 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                 <FolderArchives collectionId={displayedCollection?.id ?? null} />
               )}
 
-              <div ref={modelsContent} className="library-model-content flex flex-1 flex-col">
+              <div
+                ref={modelsContent}
+                className={cn(
+                  "library-model-content flex flex-1 flex-col",
+                  awaitingFolderLayout && "max-sm:invisible",
+                )}
+              >
                 {!collectionOverview && (
                   <div className="library-model-toolbar-wrap px-4 sm:px-6">{libraryToolbar}</div>
                 )}
