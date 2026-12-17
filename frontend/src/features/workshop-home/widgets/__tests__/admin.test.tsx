@@ -1,12 +1,14 @@
 /**
  * The Storage widget states what PrintStash keeps against the disk, and lists
- * what the kept bytes are for with each use's share, largest first.
+ * what the kept bytes are for with each use's share, largest first. The Spools
+ * widget shows each Spoolman spool as a card, the emptiest first.
  */
 import "@testing-library/jest-dom/vitest";
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { StorageInventoryReport } from "@/lib/api/storage-inventory";
-import { StorageWidget } from "@/features/workshop-home/widgets/admin";
+import { SpoolsWidget, StorageWidget } from "@/features/workshop-home/widgets/admin";
+import { aSpool, aSpoolmanStatus } from "@/test-support/factories";
 import { adminSession, json, renderApp } from "@/test-support/render";
 
 const MB = 1024 ** 2;
@@ -91,5 +93,48 @@ describe("StorageWidget", () => {
         .getAllByRole("listitem")
         .map((row) => row.textContent),
     ).toEqual(["Model and print files300 MB75%", "Previews and generated files100 MB25%"]);
+  });
+});
+
+describe("SpoolsWidget", () => {
+  function shelf(spools: ReturnType<typeof aSpool>[]) {
+    renderApp(<SpoolsWidget />, {
+      auth: adminSession({ verified: true }),
+      routes: {
+        "GET /api/v1/spoolman": json(aSpoolmanStatus()),
+        "GET /api/v1/spoolman/spools": json(spools),
+      },
+    });
+    return screen.findByRole("region", { name: "Spools" });
+  }
+
+  it("lists each spool with what is left on it, the emptiest first", async () => {
+    const widget = await shelf([
+      aSpool({
+        id: 1,
+        name: "PLA Azul",
+        material: "PLA",
+        vendor_name: "Acme",
+        remaining_weight: 850,
+        used_weight: 150,
+      }),
+      aSpool({
+        id: 2,
+        name: "PETG Naranja",
+        material: "PETG",
+        vendor_name: null,
+        remaining_weight: 100,
+        used_weight: 900,
+      }),
+    ]);
+
+    const cards = await within(widget).findAllByRole("listitem");
+    expect(cards.map((card) => card.textContent)).toEqual([
+      "PETG NaranjaPETG100g10%",
+      "PLA AzulPLA · Acme850g85%",
+    ]);
+    // A spool running low says so in its frame.
+    expect(cards[0]).toHaveClass("border-warning/60");
+    expect(cards[1]).not.toHaveClass("border-warning/60");
   });
 });

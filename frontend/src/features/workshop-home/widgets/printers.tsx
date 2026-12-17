@@ -6,6 +6,7 @@ import { Printer } from "lucide-react";
 import { useId } from "react";
 import { PrinterProgress } from "@/components/printer-progress";
 import { PrinterStatusBadge } from "@/components/printer-status-badge";
+import { SpoolMark } from "@/features/printers/spool-mark";
 import { spoolDisplayColor } from "@/features/printers/spool-display";
 import { formatDuration, formatNumber } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
@@ -196,11 +197,7 @@ function PrinterRow({ row }: { row: FleetRow }) {
                 .join(" · ");
               return (
                 <li key={slot.slot_key} title={name} className="flex items-center gap-1">
-                  <span
-                    aria-hidden
-                    className="size-3.5 rounded-full ring-1 ring-border-strong"
-                    style={color ? { backgroundColor: color.hex } : undefined}
-                  />
+                  <SpoolMark color={color?.hex ?? null} percent={null} className="size-4" />
                   {slots.length <= 2 ? (
                     <span className="text-xs text-muted-foreground">
                       {slot.material_type ?? slot.label}

@@ -4,6 +4,8 @@
  */
 import { Disc3 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
+import { cn } from "@/lib/utils";
+import type { SpoolRead } from "@/types";
 import { spoolDisplayColor, spoolFillPercent, isLowSpool } from "@/features/printers/spool-display";
 import { SpoolFillMeter } from "@/features/printers/spool-fill-meter";
 import { SpoolMark } from "@/features/printers/spool-mark";
@@ -181,7 +183,7 @@ export function SpoolsWidget() {
 }
 
 function Spools({ session }: { session: number }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const status = useMaterialsSpoolmanStatus(session);
   const base = status.data?.enabled && status.data.base_url ? status.data : null;
   const inventory = useConfirmedSpools(session, base);
@@ -212,30 +214,48 @@ function Spools({ session }: { session: number }) {
       )}
       {inventory.data?.kind === "available" &&
         (rows.length ? (
-          <ul className="divide-y divide-border">
-            {rows.map(({ spool, percent }) => {
-              const color = spoolDisplayColor(spool.color_hex, locale);
-              return (
-                <li key={spool.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
-                  <SpoolMark color={color?.hex ?? null} percent={percent} />
-                  <span className="grid min-w-0 flex-1 gap-1.5">
-                    <span className="flex items-baseline gap-2">
-                      <span className="min-w-0 flex-1 truncate font-medium">
-                        {spool.name ?? spool.filament_name}
-                      </span>
-                      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                        {formatGrams(spool.remaining_weight)}
-                      </span>
-                    </span>
-                    {percent !== null && <SpoolFillMeter percent={percent} />}
-                  </span>
-                </li>
-              );
-            })}
+          <ul className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3 p-4">
+            {rows.map(({ spool, percent }) => (
+              <SpoolCard key={spool.id} spool={spool} percent={percent} />
+            ))}
           </ul>
         ) : (
           <Note icon={Disc3}>{t("workshop.noSpools")}</Note>
         ))}
     </Panel>
+  );
+}
+
+/**
+ * One spool as it sits on the shelf: the spool in its filament colour, its
+ * name and material, then what is left. A spool running low says so in its frame.
+ */
+function SpoolCard({ spool, percent }: { spool: SpoolRead; percent: number | null }) {
+  const { locale } = useI18n();
+  const color = spoolDisplayColor(spool.color_hex, locale);
+  const low = percent !== null && isLowSpool(percent);
+  const kind = [spool.material, spool.vendor_name].filter(Boolean).join(" · ");
+  return (
+    <li
+      className={cn(
+        "flex min-w-0 items-center gap-3 rounded-md border bg-muted/20 p-3",
+        low ? "border-warning/60" : "border-border",
+      )}
+    >
+      <SpoolMark color={color?.hex ?? null} percent={percent} className="size-12" />
+      <span className="grid min-w-0 flex-1 gap-1">
+        <span className="truncate text-sm font-medium">{spool.name ?? spool.filament_name}</span>
+        {kind && <span className="truncate text-xs text-muted-foreground">{kind}</span>}
+        <span className="flex items-baseline justify-between gap-2 text-xs tabular-nums">
+          <span className="font-medium text-foreground">{formatGrams(spool.remaining_weight)}</span>
+          {percent !== null && (
+            <span className={low ? "font-medium text-warning" : "text-muted-foreground"}>
+              {formatPercent(Math.round(percent))}
+            </span>
+          )}
+        </span>
+        {percent !== null && <SpoolFillMeter percent={percent} />}
+      </span>
+    </li>
   );
 }

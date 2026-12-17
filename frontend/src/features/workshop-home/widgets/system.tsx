@@ -3,9 +3,26 @@
  * for administrators, how busy the machine running PrintStash is.
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { MeasureBar } from "@/components/statistics/measure-bar";
-import { Sparkline } from "@/components/statistics/sparkline";
+import { useEffect, useId, useState } from "react";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { ChartFill, ChartTooltipCard, ChartTooltipRow, SeriesKey } from "@/components/ui/chart";
+import {
+  activeDot,
+  CHART_GRID,
+  CHART_LINE_CURSOR,
+  CHART_MARGIN,
+  CHART_STROKE_WIDTH,
+  CHART_TICK,
+  chartId,
+} from "@/lib/chart-style";
 import { getHostLoad } from "@/lib/api/system";
 import { formatBytes, formatDuration, formatNumber, formatPercent } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
@@ -84,11 +101,16 @@ export function ClockWidget() {
   );
 }
 
-/** How often the host is read, and how many readings the trend keeps: five minutes. */
-const LOAD_INTERVAL = 5_000;
-const LOAD_SAMPLES = 60;
+/** How often the host is read, and the span the trend keeps: five minutes. */
+const LOAD_INTERVAL = 3_000;
+const LOAD_WINDOW = 5 * 60_000;
+const CPU_COLOR = "var(--chart-1)";
+const MEMORY_COLOR = "var(--chart-3)";
+/** A share above this draws in the warning colour. */
+const STRAINED = 0.9;
 
 interface LoadSample {
+  at: number;
   /** The one-minute load as a share of the CPUs; above one means work is waiting. */
   cpu: number | null;
   memory: number | null;
@@ -99,8 +121,9 @@ interface LoadHistory {
   samples: LoadSample[];
 }
 
-function sample(reading: HostLoad): LoadSample {
+function sample(reading: HostLoad, at: number): LoadSample {
   return {
+    at,
     cpu: reading.load ? reading.load.one / reading.cpus : null,
     memory: reading.memory ? reading.memory.used_bytes / reading.memory.total_bytes : null,
   };
@@ -117,14 +140,22 @@ function useHostLoad() {
     queryKey: key,
     queryFn: async ({ signal }): Promise<LoadHistory> => {
       const latest = await getHostLoad({ signal });
+      const at = Date.now();
       const before = client.getQueryData<LoadHistory>(key)?.samples ?? [];
-      return { latest, samples: [...before, sample(latest)].slice(-LOAD_SAMPLES) };
+      return {
+        latest,
+        samples: [...before, sample(latest, at)].filter((one) => one.at > at - LOAD_WINDOW),
+      };
     },
     refetchInterval: LOAD_INTERVAL,
     staleTime: 0,
   });
 }
 
+/**
+ * The host at a glance: processor load and memory as rings with their
+ * figures, then both over the last five minutes, filling the rest of the cell.
+ */
 export function SystemLoadWidget() {
   const { t } = useI18n();
   const load = useHostLoad();
@@ -142,78 +173,185 @@ export function SystemLoadWidget() {
       )}
       {load.isPending && !load.isError && <WidgetLoading />}
       {load.data && latest && (
-        <div className="grid h-full grid-cols-2 content-start gap-x-6 gap-y-4 p-4">
-          <LoadFigure
-            label={t("workshop.cpuLoad")}
-            share={latest.load ? latest.load.one / latest.cpus : null}
-            detail={
-              latest.load
-                ? t("workshop.loadAverages", {
-                    one: formatNumber(latest.load.one, { maximumFractionDigits: 2 }),
-                    five: formatNumber(latest.load.five, { maximumFractionDigits: 2 }),
-                    fifteen: formatNumber(latest.load.fifteen, { maximumFractionDigits: 2 }),
-                    count: latest.cpus,
-                    cpus: formatNumber(latest.cpus),
-                  })
-                : null
-            }
-            trend={load.data.samples.map((one) => one.cpu)}
-          />
-          <LoadFigure
-            label={t("workshop.memory")}
-            share={latest.memory ? latest.memory.used_bytes / latest.memory.total_bytes : null}
-            detail={
-              latest.memory
-                ? t("workshop.memoryUsed", {
-                    used: formatBytes(latest.memory.used_bytes),
-                    total: formatBytes(latest.memory.total_bytes),
-                  })
-                : null
-            }
-            trend={load.data.samples.map((one) => one.memory)}
-          />
+        <div className="flex h-full min-h-0 flex-col gap-4 p-4">
+          <div className="grid shrink-0 grid-cols-2 gap-4">
+            <LoadGauge
+              label={t("workshop.cpuLoad")}
+              color={CPU_COLOR}
+              share={latest.load ? latest.load.one / latest.cpus : null}
+              detail={
+                latest.load
+                  ? t("workshop.loadAverages", {
+                      one: formatNumber(latest.load.one, { maximumFractionDigits: 2 }),
+                      five: formatNumber(latest.load.five, { maximumFractionDigits: 2 }),
+                      fifteen: formatNumber(latest.load.fifteen, { maximumFractionDigits: 2 }),
+                      count: latest.cpus,
+                      cpus: formatNumber(latest.cpus),
+                    })
+                  : null
+              }
+            />
+            <LoadGauge
+              label={t("workshop.memory")}
+              color={MEMORY_COLOR}
+              share={latest.memory ? latest.memory.used_bytes / latest.memory.total_bytes : null}
+              detail={
+                latest.memory
+                  ? t("workshop.memoryUsed", {
+                      used: formatBytes(latest.memory.used_bytes),
+                      total: formatBytes(latest.memory.total_bytes),
+                    })
+                  : null
+              }
+            />
+          </div>
+          <LoadTrend samples={load.data.samples} />
         </div>
       )}
     </Panel>
   );
 }
 
-function LoadFigure({
+/** A share as a ring around its percentage, with what it measures beside it. */
+function LoadGauge({
   label,
+  color,
   share,
   detail,
-  trend,
 }: {
   label: string;
+  color: string;
   share: number | null;
   detail: string | null;
-  trend: (number | null)[];
 }) {
   const { t } = useI18n();
-  if (share === null) {
-    return (
-      <div className="grid content-start gap-1">
-        <span className="text-xs text-muted-foreground">{label}</span>
-        <span className="text-sm text-muted-foreground">{t("workshop.notReported")}</span>
-      </div>
-    );
-  }
+  const radius = 26;
+  const length = 2 * Math.PI * radius;
+  const drawn = share === null ? 0 : Math.min(1, Math.max(0, share));
+  const strained = share !== null && share >= STRAINED;
   return (
-    <div className="grid min-w-0 content-start gap-2">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <span className="text-2xl font-semibold tracking-tight tabular-nums">
-        {formatPercent(Math.round(share * 100))}
-      </span>
-      <MeasureBar fraction={Math.min(1, share)} />
-      {detail && <span className="truncate text-xs text-muted-foreground">{detail}</span>}
-      {trend.length > 1 && (
-        <Sparkline
-          values={trend}
-          max={Math.max(1, ...trend.map((value) => value ?? 0))}
-          label={t("workshop.lastMinutes", { label, minutes: formatNumber(5) })}
-          className="h-8"
-        />
-      )}
+    <div className="flex min-w-0 items-center gap-3">
+      <div className="relative grid size-16 shrink-0 place-items-center">
+        <svg viewBox="0 0 64 64" aria-hidden className="absolute inset-0 size-full -rotate-90">
+          <circle cx={32} cy={32} r={radius} fill="none" className="stroke-muted" strokeWidth={6} />
+          {share !== null && (
+            <circle
+              cx={32}
+              cy={32}
+              r={radius}
+              fill="none"
+              stroke={strained ? "var(--warning)" : color}
+              strokeWidth={6}
+              strokeLinecap="round"
+              strokeDasharray={`${drawn * length} ${length}`}
+              className="transition-[stroke-dasharray] duration-slow ease-out motion-reduce:transition-none"
+            />
+          )}
+        </svg>
+        <span className="text-sm font-semibold tabular-nums">
+          {share === null ? "—" : formatPercent(Math.round(share * 100))}
+        </span>
+      </div>
+      <div className="grid min-w-0 gap-0.5">
+        <span className="flex items-center gap-1.5 text-sm font-medium">
+          <SeriesKey color={color} />
+          {label}
+        </span>
+        <span className="truncate text-xs text-muted-foreground">
+          {detail ?? t("workshop.notReported")}
+        </span>
+      </div>
     </div>
+  );
+}
+
+/**
+ * Both shares since the widget began reading, up to five minutes. The readings
+ * span the plot from the first, so the trend fills the cell from its second reading.
+ */
+function LoadTrend({ samples }: { samples: LoadSample[] }) {
+  const { t, locale } = useI18n();
+  const id = useId();
+  const points = samples.map((one) => ({
+    at: one.at,
+    cpu: one.cpu === null ? null : one.cpu * 100,
+    memory: one.memory === null ? null : one.memory * 100,
+  }));
+  const top = Math.max(100, ...points.map((point) => point.cpu ?? 0));
+  const clock = new Intl.DateTimeFormat(locale, { timeStyle: "medium" });
+  const cpuName = t("workshop.cpuLoad");
+  const memoryName = t("workshop.memory");
+  return (
+    <figure className="flex min-h-16 flex-1 flex-col gap-1">
+      <figcaption className="text-xs text-muted-foreground">
+        {t("workshop.lastMinutesShort", { minutes: formatNumber(5) })}
+      </figcaption>
+      <div
+        role="img"
+        aria-label={t("workshop.loadTrend", {
+          cpu: formatPercent(Math.round(points.at(-1)?.cpu ?? 0)),
+          memory: formatPercent(Math.round(points.at(-1)?.memory ?? 0)),
+        })}
+        className="min-h-0 flex-1"
+      >
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={points} margin={CHART_MARGIN}>
+            <ChartFill id={chartId("load-cpu", id)} color={CPU_COLOR} />
+            <ChartFill id={chartId("load-memory", id)} color={MEMORY_COLOR} />
+            <CartesianGrid {...CHART_GRID} />
+            <XAxis dataKey="at" type="number" domain={["dataMin", "dataMax"]} hide />
+            <YAxis
+              domain={[0, top]}
+              ticks={[0, 50, 100]}
+              tick={CHART_TICK}
+              tickFormatter={(value: number) => formatPercent(value)}
+              axisLine={false}
+              tickLine={false}
+              width={40}
+            />
+            <Tooltip
+              cursor={CHART_LINE_CURSOR}
+              isAnimationActive={false}
+              content={({ active, label }) => {
+                const point = points.find((one) => one.at === label);
+                if (!active || !point) return null;
+                return (
+                  <ChartTooltipCard title={clock.format(point.at)}>
+                    <ChartTooltipRow
+                      color={CPU_COLOR}
+                      label={cpuName}
+                      value={point.cpu === null ? "—" : formatPercent(Math.round(point.cpu))}
+                    />
+                    <ChartTooltipRow
+                      color={MEMORY_COLOR}
+                      label={memoryName}
+                      value={point.memory === null ? "—" : formatPercent(Math.round(point.memory))}
+                    />
+                  </ChartTooltipCard>
+                );
+              }}
+            />
+            <Area
+              dataKey="memory"
+              type="monotone"
+              stroke={MEMORY_COLOR}
+              strokeWidth={CHART_STROKE_WIDTH}
+              fill={`url(#${chartId("load-memory", id)})`}
+              activeDot={activeDot(MEMORY_COLOR)}
+              isAnimationActive={false}
+            />
+            <Area
+              dataKey="cpu"
+              type="monotone"
+              stroke={CPU_COLOR}
+              strokeWidth={CHART_STROKE_WIDTH}
+              fill={`url(#${chartId("load-cpu", id)})`}
+              activeDot={activeDot(CPU_COLOR)}
+              isAnimationActive={false}
+            />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+    </figure>
   );
 }
