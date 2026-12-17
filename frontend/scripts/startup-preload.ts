@@ -176,6 +176,14 @@ export function startupManifest(
   };
 }
 
+/** The manifest a built `startup-preload.js` carries. */
+export function readStartupManifest(script: string): StartupManifest {
+  const json = /^ {2}const manifest = (\{.*\});$/m.exec(script)?.[1];
+  if (json === undefined) throw new Error("startup_preload_without_manifest");
+  // SAFETY: startupPreloadScript wrote this JSON from a StartupManifest.
+  return JSON.parse(json) as StartupManifest;
+}
+
 /** The classic script the document runs before any module. */
 export function startupPreloadScript(manifest: StartupManifest): string {
   return `(() => {
@@ -223,31 +231,37 @@ export function startupPreload(): Plugin {
         response.end("");
       });
     },
-    generateBundle(_, bundle) {
-      const modules = [...this.getModuleIds()];
-      const routes = modules
-        .filter((module) => /[\\/]src[\\/]routes[\\/][^\\/?]+\.tsx$/.test(module))
-        .map((file): RouteSource => {
-          const split = modules.includes(file + SPLIT_COMPONENT) ? file + SPLIT_COMPONENT : null;
-          return {
-            id: routeId(readFileSync(file, "utf8"), file),
-            component: split,
-            lazyImports:
-              split === null ? [] : (this.getModuleInfo(split)?.dynamicallyImportedIds ?? []),
-          };
+    // After Vite's own bundle hooks, which fold CSS-only chunks into their importers.
+    enforce: "post",
+    generateBundle: {
+      order: "post",
+      handler(_, bundle) {
+        const modules = [...this.getModuleIds()];
+        const routes = modules
+          .filter((module) => /[\\/]src[\\/]routes[\\/][^\\/?]+\.tsx$/.test(module))
+          .map((file): RouteSource => {
+            const split = modules.includes(file + SPLIT_COMPONENT) ? file + SPLIT_COMPONENT : null;
+            return {
+              id: routeId(readFileSync(file, "utf8"), file),
+              component: split,
+              lazyImports:
+                split === null ? [] : (this.getModuleInfo(split)?.dynamicallyImportedIds ?? []),
+            };
+          });
+        const catalogs = Object.fromEntries(
+          modules.flatMap((module) => {
+            const locale = /[\\/]src[\\/]locales[\\/]([^\\/]+)\.json$/.exec(module)?.[1];
+            return locale === undefined ? [] : [[locale, module]];
+          }),
+        );
+        if (!(DEFAULT_LOCALE in catalogs))
+          throw new Error("startup_preload_without_default_catalog");
+        this.emitFile({
+          type: "asset",
+          fileName: STARTUP_PRELOAD_PATH.slice(1),
+          source: startupPreloadScript(startupManifest(bundle, routes, catalogs, base)),
         });
-      const catalogs = Object.fromEntries(
-        modules.flatMap((module) => {
-          const locale = /[\\/]src[\\/]locales[\\/]([^\\/]+)\.json$/.exec(module)?.[1];
-          return locale === undefined ? [] : [[locale, module]];
-        }),
-      );
-      if (!(DEFAULT_LOCALE in catalogs)) throw new Error("startup_preload_without_default_catalog");
-      this.emitFile({
-        type: "asset",
-        fileName: STARTUP_PRELOAD_PATH.slice(1),
-        source: startupPreloadScript(startupManifest(bundle, routes, catalogs, base)),
-      });
+      },
     },
   };
 }

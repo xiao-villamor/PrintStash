@@ -28,6 +28,7 @@
     "review:model-detail": "playwright test --config=playwright.review.config.ts",
     "test:e2e:critical": "playwright test --config=playwright.real.config.ts --grep @critical && playwright test --config=playwright.storage.config.ts --grep @critical && playwright test --config=playwright.critical-backup.config.ts --grep @critical",
     "test:e2e:storage": "playwright test --config=playwright.storage.config.ts && playwright test --config=playwright.storage-presets.config.ts && playwright test --config=playwright.delivery.config.ts",
+    "budget:startup": "node scripts/startup-budget.ts",
     "perf:accept": "node scripts/library-performance/accept.mjs",
     "test:startup": "playwright test --config=playwright.startup.config.ts",
     "test:perf": "playwright test --config=playwright.performance.config.ts",
