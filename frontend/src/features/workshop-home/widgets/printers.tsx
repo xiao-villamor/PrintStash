@@ -98,10 +98,11 @@ export function PrintersWidget() {
         />
       }
     >
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-xl text-sm">
+      {/* The rows share the cell's height, so a short fleet fills its widget instead of leaving a gap. */}
+      <div className="h-full overflow-x-auto">
+        <table className="h-full w-full min-w-xl text-sm">
           <thead>
-            <tr className="border-b border-border text-xs text-muted-foreground">
+            <tr className="h-9 border-b border-border text-xs text-muted-foreground">
               <th scope="col" className="px-4 py-2 text-start font-medium">
                 {t("Printer")}
               </th>

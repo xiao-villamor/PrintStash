@@ -214,7 +214,8 @@ function Spools({ session }: { session: number }) {
       )}
       {inventory.data?.kind === "available" &&
         (rows.length ? (
-          <ul className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3 p-4">
+          // The cards' rows share the cell's height, so a short shelf fills its widget.
+          <ul className="grid h-full auto-rows-[minmax(min-content,1fr)] grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3 p-4">
             {rows.map(({ spool, percent }) => (
               <SpoolCard key={spool.id} spool={spool} percent={percent} />
             ))}
@@ -238,14 +239,16 @@ function SpoolCard({ spool, percent }: { spool: SpoolRead; percent: number | nul
   return (
     <li
       className={cn(
-        "flex min-w-0 items-center gap-3 rounded-md border bg-muted/20 p-3",
+        "flex min-w-0 flex-col items-center justify-center gap-3 rounded-md border bg-muted/20 p-3 text-center",
         low ? "border-warning/60" : "border-border",
       )}
     >
-      <SpoolMark color={color?.hex ?? null} percent={percent} className="size-12" />
-      <span className="grid min-w-0 flex-1 gap-1">
+      <SpoolMark color={color?.hex ?? null} percent={percent} className="size-14" />
+      <span className="grid w-full min-w-0 gap-1">
         <span className="truncate text-sm font-medium">{spool.name ?? spool.filament_name}</span>
         {kind && <span className="truncate text-xs text-muted-foreground">{kind}</span>}
+      </span>
+      <span className="grid w-full gap-1.5">
         <span className="flex items-baseline justify-between gap-2 text-xs tabular-nums">
           <span className="font-medium text-foreground">{formatGrams(spool.remaining_weight)}</span>
           {percent !== null && (

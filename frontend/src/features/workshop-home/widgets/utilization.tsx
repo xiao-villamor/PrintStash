@@ -40,8 +40,8 @@ export function UtilizationWidget() {
     );
   }
   return (
-    <div className="h-full min-h-0 min-w-0 overflow-y-auto rounded-lg">
-      <UtilizationHeatmap data={history.data} period="7d" tz={tz} />
+    <div className="h-full min-h-0 min-w-0 overflow-hidden rounded-lg">
+      <UtilizationHeatmap data={history.data} period="7d" tz={tz} fill />
     </div>
   );
 }
