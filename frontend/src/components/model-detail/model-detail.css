@@ -307,21 +307,16 @@
   min-height: 0;
   height: 100%;
 }
-/* The grid row owns the canvas height; the shared toolpath layout must not
-   extend its larger standalone minimum into the camera dock. */
-.detail-preview-canvas .toolpath-workspace,
+/* Let the toolpath decide when to stack its controls. An independent width
+   check here can collapse the canvas between the two breakpoints. */
+.model-detail-preview:has(.toolpath-layout) {
+  flex: 1 0 auto;
+}
+.detail-preview-canvas .toolpath-workspace {
+  min-height: 100%;
+}
 .detail-preview-canvas .toolpath-viewport {
   min-height: 0;
-}
-@container model-preview (max-width: 28rem) {
-  .model-detail-preview:has(.toolpath-layout) {
-    flex: 1 0 auto;
-    grid-template-rows: auto auto auto minmax(20rem, max-content) auto auto;
-  }
-  .detail-preview-canvas:has(.toolpath-layout),
-  .detail-preview-canvas .toolpath-layout {
-    height: auto;
-  }
 }
 .detail-viewer-controls {
   display: contents;
@@ -427,7 +422,7 @@
     overflow-wrap: anywhere;
   }
 }
-@container model-preview (width < 35rem) {
+@media (width < 80rem), (pointer: coarse) {
   .detail-viewer-commandbar select,
   .detail-viewer-commandbar button,
   .detail-viewer-dock button {
@@ -435,6 +430,8 @@
     min-height: 44px;
     height: auto;
   }
+}
+@container model-preview (width < 35rem) {
   .detail-viewer-commandbar {
     gap: 4px;
   }

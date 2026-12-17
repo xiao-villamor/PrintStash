@@ -1,4 +1,5 @@
-/** Phone model navigation, previews and Library inspectors retain their actions through rotation. */
+/** Touch navigation, previews and Library inspectors retain their actions through rotation. */
+import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { aBuild, aMetadata, aModel, aRevision } from "../../src/test-support/factories";
 import type { DocumentRead } from "../../src/types";
@@ -326,6 +327,41 @@ test.describe("Pixel 9", () => {
     await retry.scrollIntoViewIfNeeded();
     await expect(retry).toBeInViewport({ ratio: 1 });
     expect(await alert.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  });
+
+  test("recovers a toolpath beside the tablet collections pane", async ({ page }) => {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await page.addInitScript(() => localStorage.setItem("ps-sidebar-width", "520"));
+    const source = "**/api/v1/files/2/toolpath";
+    await page.route(source, (route) =>
+      route.fulfill({ status: 410, json: { detail: "file_blob_unavailable" } }),
+    );
+    await page.goto("/models/1");
+    await expect(page.getByRole("complementary", { name: "Library" })).toBeInViewport();
+    const preview = page.getByRole("region", { name: "Preview", exact: true });
+    await preview.getByRole("button", { name: "G-code", exact: true }).tap();
+    const retry = preview.getByRole("button", { name: "Try preview again" });
+    await expect(retry).toBeInViewport({ ratio: 1 });
+    const gcode = await readFile(
+      new URL("../../../backend/tests/fixtures/bgcode/prusaslicer.gcode", import.meta.url),
+    );
+    await page.route(source, (route) => route.fulfill({ contentType: "text/plain", body: gcode }));
+    await retry.tap();
+    const canvas = preview.locator("canvas");
+    await expect(canvas).toBeInViewport({ ratio: 1 });
+    const current = preview.getByRole("slider", { name: "Current layer" });
+    await expect(current).toHaveValue("30");
+    await preview.getByRole("button", { name: "Previous layer" }).tap();
+    await expect(current).toHaveValue("29");
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect(current).toHaveValue("29");
+    const controls = preview.getByRole("complementary", { name: "Toolpath controls" });
+    const heights = await controls
+      .locator("button:visible, input:visible, select:visible")
+      .evaluateAll((items) => items.map((item) => item.getBoundingClientRect().height));
+    expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
+    await preview.getByRole("button", { name: "Next layer" }).tap();
+    await expect(current).toHaveValue("30");
   });
 
   test("keeps keyboard navigation out of the covered phone Library", async ({ page }) => {

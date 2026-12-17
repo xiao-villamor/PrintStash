@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 
-const HEX = /^#[0-9a-f]{6}$/i;
+const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 /**
  * The resolved hex of a colour role, for a renderer that cannot read CSS
@@ -11,6 +11,12 @@ const HEX = /^#[0-9a-f]{6}$/i;
 export function readColorToken(name: `--${string}`): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   if (!HEX.test(value)) throw new Error(`Colour token ${name} is not a hex colour: "${value}"`);
+  // CSS minification can shorten #rrggbb to #rgb. The toolpath worker and
+  // the 3D scene share the same six-digit representation in both builds.
+  if (value.length === 4) {
+    const [, r, g, b] = value;
+    return `#${r}${r}${g}${g}${b}${b}`;
+  }
   return value;
 }
 

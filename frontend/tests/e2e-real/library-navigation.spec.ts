@@ -136,7 +136,12 @@ test.describe("Library navigation", () => {
         expect(Math.max(...before.offsets)).toBeGreaterThan(100);
         await openPage.click();
         await expect(page).toHaveURL(new RegExp(`${targetHref}\\?return=`));
-        await page.getByRole("link", { name: "Back", exact: true }).click();
+        await page
+          .getByRole("link", {
+            name: viewport === "mobile" ? "Back to Library" : "Back",
+            exact: true,
+          })
+          .click();
 
         await expect(page).toHaveURL(origin);
         expect(await page.evaluate(() => history.state.__TSR_key)).toBe(originKey);

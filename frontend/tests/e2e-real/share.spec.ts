@@ -6,8 +6,16 @@
  * page immediately**. A revoked link that keeps working is the failure that cannot be
  * undone after the fact.
  */
+import { PIXEL_9 } from "../playwright-mobile";
 import { test, expect } from "./helpers";
-import { openModelPage, clickModelAction, ingestModelFixture, uploadGcodeModel } from "./util";
+import {
+  openModelPage,
+  clickModelAction,
+  gcodeFor,
+  ingestModelFixture,
+  uploadGcodeModel,
+  uploadModel,
+} from "./util";
 
 async function openShareDialog(page: import("@playwright/test").Page, name: string) {
   await page.goto("/"); // may be coming back from a public /share page
@@ -26,6 +34,49 @@ async function createLinkAndGetUrl(page: import("@playwright/test").Page): Promi
 }
 
 test.describe("share links", () => {
+  test("keeps shared preview controls clear of long filenames on touch screens", async ({
+    page,
+    browser,
+  }) => {
+    const name = `workbench-device-mount-extra-long-arm-${Date.now()}`;
+    await uploadModel(page, name, {
+      mesh: true,
+      gcodeFile: {
+        name: `${name}.gcode`,
+        mimeType: "text/plain",
+        buffer: Buffer.from(`${gcodeFor(name)}\nG1 X10 Y10 E1\nG1 Z0.4\nG1 X20 Y10 E2`),
+      },
+    });
+    await openShareDialog(page, name);
+    await page.getByRole("switch", { name: "Allow file download" }).click();
+    const url = await createLinkAndGetUrl(page);
+    const visitor = await browser.newPage(PIXEL_9);
+    try {
+      await visitor.goto(url);
+      const title = visitor.getByRole("heading", { name, exact: true });
+      await expect(title).toBeVisible();
+      expect(await visitor.evaluate(() => document.documentElement.scrollWidth)).toBe(
+        PIXEL_9.viewport.width,
+      );
+      expect(await title.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      const rotate = visitor.getByRole("button", { name: "Rotate preview" });
+      await rotate.tap();
+      await visitor.getByRole("button", { name: "Done", exact: true }).tap();
+      const wire = visitor.getByRole("button", { name: /^wire$/i });
+      await wire.tap();
+      await expect(wire).toHaveAttribute("aria-pressed", "true");
+      await visitor.getByRole("button", { name: /^fit$/i }).tap();
+      await visitor.getByRole("button", { name: "G-code", exact: true }).tap();
+      await visitor.setViewportSize({ width: 768, height: 1024 });
+      await visitor.getByRole("tab", { name: "View", exact: true }).tap();
+      await visitor.getByRole("tab", { name: "Layers", exact: true }).tap();
+      await visitor.getByRole("button", { name: "Previous layer" }).tap();
+      await expect(visitor.getByRole("spinbutton", { name: "Layer number" })).toHaveValue("1");
+    } finally {
+      await visitor.close();
+    }
+  });
+
   test("keeps anonymous share access separate from the private library", async ({
     page,
     browser,
