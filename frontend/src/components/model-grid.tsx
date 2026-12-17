@@ -187,9 +187,9 @@ import {
   ScanSearch,
   FolderTree,
   FolderPlus,
-  Boxes,
   Upload,
 } from "lucide-react";
+import { MultipartSet } from "@/components/ui/multipart-set";
 import {
   listCollectionChildren,
   searchCollections,
@@ -3057,7 +3057,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       className="shrink-0 @3xl/library:h-8"
       onClick={() => openMultipartDraft()}
     >
-      <Boxes className="h-4 w-4" aria-hidden />
+      <MultipartSet className="h-4 w-4" aria-hidden />
       {t("multipart.new")}
     </Button>
   ) : null;

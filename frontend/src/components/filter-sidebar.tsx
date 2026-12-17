@@ -53,7 +53,6 @@ import { Localized } from "@/components/ui/localized";
 import { useCollectionDragAccessibility, useI18n } from "@/lib/i18n";
 import {
   Box,
-  Boxes,
   ChevronRight,
   CircleAlert,
   Folder,
@@ -67,6 +66,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { MultipartSet } from "@/components/ui/multipart-set";
 import { Printer3D } from "@/components/ui/printer-3d";
 import {
   DndContext,
@@ -260,7 +260,7 @@ function MultipartLeaf({
         title={uiText("{value1} · Multipart set", { value1: String(multipart.name) })}
         data-outliner-entry={`/multipart-models/${multipart.id}`}
       >
-        <Boxes className="h-3.5 w-3.5 flex-shrink-0 text-primary" />
+        <MultipartSet className="h-3.5 w-3.5 flex-shrink-0 text-primary" />
         <span className="truncate">{multipart.name}</span>
       </div>
     </Localized>
@@ -598,7 +598,7 @@ function SearchResults({
             ) : entry.kind === "model" ? (
               <Box className="h-3 w-3 shrink-0" />
             ) : (
-              <Boxes className="h-3 w-3 shrink-0" />
+              <MultipartSet className="h-3 w-3 shrink-0" />
             )}
             <span className="truncate">{entry.name}</span>
           </Button>
@@ -1692,7 +1692,7 @@ export function FilterSidebarContent({
                 {dragging.type === "collection" ? (
                   <Folder className="size-4 shrink-0" />
                 ) : dragging.type === "multipart" ? (
-                  <Boxes className="size-4 shrink-0" />
+                  <MultipartSet className="size-4 shrink-0" />
                 ) : (
                   <Box className="size-4 shrink-0" />
                 )}

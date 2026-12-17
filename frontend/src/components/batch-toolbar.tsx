@@ -4,7 +4,8 @@ import { uiText } from "@/lib/locale";
 import { useI18n, useUiLocale } from "@/lib/i18n";
 
 import { useId, useMemo, useState } from "react";
-import { Boxes, FolderInput, Pencil, Plus, Tag, Trash2, X } from "lucide-react";
+import { FolderInput, Pencil, Plus, Tag, Trash2, X } from "lucide-react";
+import { MultipartSet } from "@/components/ui/multipart-set";
 import { CollectionNodeRead, TagRead } from "@/types";
 import { CollectionPicker } from "@/components/collection-picker";
 import { FormField } from "@/components/ui/form-field";
@@ -103,7 +104,7 @@ export function BatchToolbar({
                 disabled={busy}
                 className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted transition-colors disabled:opacity-50"
               >
-                <Boxes className="h-4 w-4 text-muted-foreground" />
+                <MultipartSet className="h-4 w-4 text-muted-foreground" />
                 {t("multipart.groupSelection")}
               </button>
             )}

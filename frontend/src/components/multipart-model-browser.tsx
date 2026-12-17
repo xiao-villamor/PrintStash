@@ -18,7 +18,6 @@ import {
   CircleX,
   Layers,
   type LucideIcon,
-  Boxes,
   CheckSquare,
   Square,
   ArrowDown,
@@ -26,6 +25,7 @@ import {
   FileText,
   Trash2,
 } from "lucide-react";
+import { MultipartSet } from "@/components/ui/multipart-set";
 
 import { Chip } from "@/components/ui/chip";
 import { Modal } from "@/components/ui/modal";
@@ -531,7 +531,7 @@ function MultipartOverview({
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
             <div className="flex min-w-0 flex-1 items-start gap-3">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center bg-muted/70 text-muted-foreground">
-                <Boxes className="h-4 w-4" aria-hidden />
+                <MultipartSet className="h-4 w-4" aria-hidden />
               </span>
               <div>
                 <h2 id="multipart-overview-parts" className="text-sm font-semibold">

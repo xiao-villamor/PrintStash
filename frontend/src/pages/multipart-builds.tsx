@@ -1,12 +1,5 @@
-import {
-  ArrowLeft,
-  ArrowRight,
-  Boxes,
-  CheckCircle2,
-  Clock3,
-  History,
-  RefreshCw,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, History, RefreshCw } from "lucide-react";
+import { MultipartSet } from "@/components/ui/multipart-set";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -170,7 +163,7 @@ function BuildList() {
             <FieldErrors errors={validation.errors}>
               <div className="flex items-center gap-3 border-b px-4 py-4 sm:px-5">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted">
-                  <Boxes className="h-4 w-4" aria-hidden />
+                  <MultipartSet className="h-4 w-4" aria-hidden />
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-sm font-semibold">{t("build.plan")}</h2>
@@ -338,7 +331,7 @@ function BuildList() {
                     className="flex flex-wrap items-center gap-3 px-4 py-4 transition-colors duration-press hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-5"
                   >
                     <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
-                      <Boxes className="h-4 w-4 text-muted-foreground" aria-hidden />
+                      <MultipartSet className="h-4 w-4 text-muted-foreground" aria-hidden />
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="break-words text-sm font-semibold">{build.name}</p>

@@ -2,7 +2,6 @@
 import {
   Activity,
   Award,
-  Boxes,
   CalendarDays,
   Clock,
   Cpu,
@@ -10,6 +9,7 @@ import {
   Disc3,
   FolderClosed,
   FolderOpen,
+  History,
   Inbox,
   Library,
   ListOrdered,
@@ -64,7 +64,7 @@ export const WIDGETS = {
   recent_models: {
     title: "workshop.widget.recent_models",
     description: "workshop.about.recent_models",
-    icon: Boxes,
+    icon: History,
     topic: "library",
     admin: false,
     Component: RecentModelsWidget,
