@@ -18,6 +18,7 @@ import {
   similarityTargetsOptions,
   useSimilarityCommands,
 } from "@/lib/queries/similarity";
+import { newRequestId } from "@/lib/request-id";
 import { getSessionVersion } from "@/lib/session-transport";
 import { useI18n } from "@/lib/i18n";
 import { parseApiError } from "@/lib/errors";
@@ -76,7 +77,7 @@ function CandidateReview({
   const request = (action: SimilarityAction): SimilarityDecision => {
     const proposal: SimilarityDecision = {
       action,
-      request_id: crypto.randomUUID(),
+      request_id: newRequestId(),
       version: candidate.version,
     };
     if (action === "create_multipart")
@@ -371,7 +372,7 @@ function CandidateReview({
                 setTargetId(event.target.value ? Number(event.target.value) : undefined);
                 setTargetName(event.target.selectedOptions[0].text);
                 setConfirmation(
-                  confirmation ? { ...confirmation, request_id: crypto.randomUUID() } : null,
+                  confirmation ? { ...confirmation, request_id: newRequestId() } : null,
                 );
               }}
             >
@@ -431,7 +432,7 @@ function CandidateReview({
                 onChange={(event) => {
                   setMultipartName(event.target.value);
                   setConfirmation(
-                    confirmation ? { ...confirmation, request_id: crypto.randomUUID() } : null,
+                    confirmation ? { ...confirmation, request_id: newRequestId() } : null,
                   );
                 }}
               />

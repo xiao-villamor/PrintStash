@@ -44,6 +44,7 @@
 
 ### Fixed
 
+- On local networks using plain HTTP, you can now confirm multipart build results and review Similar models.
 - A collection tree that cannot load says so in one quiet line inside the tree, followed by a **Retry** link that shows a spinner while it runs.
 - Materials opens immediately after first-run account creation without requiring an account verification retry.
 - Choosing a cover from **Edit Model details** and then pressing **Save changes** saves the draft instead of reporting that the Model changed elsewhere. The drawer now says that a cover change is saved right away. An edit made by someone else before the cover change is still reported. [#816](https://github.com/xiao-villamor/PrintStash/issues/816)
