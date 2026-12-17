@@ -42,7 +42,7 @@ dependencies = [
     "starlette>=1.6,<2",
     "trimesh>=5.2.2,<6",
     # Rhino .3dm meshes; ships amd64 and arm64 Linux wheels.
-    "rhino3dm>=8.35,<9",
+    "rhino3dm>=8.35,<10",
     # FBX through assimp; the scene's unit and axes are read separately.
     "assimp-py>=1.2,<2",
     # 7z and RAR archives are transcoded to ZIP before review. RAR extraction
