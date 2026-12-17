@@ -13,6 +13,8 @@
       content="A self-hosted 3D printing workspace, from model library to printer"
     />
     <script defer src="/locale-shell.js"></script>
+    <!-- Preloads this URL's code and language catalog before the shell has run. -->
+    <script async src="/startup-preload.js"></script>
     <!-- Blocking pre-paint bootstrap: external so the production CSP permits it. -->
     <script src="/theme-bootstrap.js"></script>
   </head>

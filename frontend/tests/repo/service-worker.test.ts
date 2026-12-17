@@ -34,7 +34,7 @@ function worker({
     },
     caches: {
       open,
-      keys: async () => ["printstash-shell-v9", "printstash-shell-v10", "unrelated"],
+      keys: async () => ["printstash-shell-v10", "printstash-shell-v11", "unrelated"],
       delete: async (key: string) => {
         deletions.push(key);
       },
@@ -117,17 +117,19 @@ describe("bootstrap service worker", () => {
     expect(await (await response!).text()).toBe("network bootstrap");
     await done();
   });
-  it.each(["/theme-bootstrap.js", "/locale-shell.js", "/assets/index-hashed.js"])(
-    "delivers %s without waiting for Cache Storage",
-    async (path) => {
-      const open = vi
-        .fn<() => Promise<ReturnType<typeof cache>>>()
-        .mockReturnValue(new Promise(() => {}));
-      const network = async () => new Response("network bootstrap");
-      const { response } = worker({ open, network }).invoke("fetch", path);
-      expect(await (await response!).text()).toBe("network bootstrap");
-    },
-  );
+  it.each([
+    "/theme-bootstrap.js",
+    "/locale-shell.js",
+    "/startup-preload.js",
+    "/assets/index-hashed.js",
+  ])("delivers %s without waiting for Cache Storage", async (path) => {
+    const open = vi
+      .fn<() => Promise<ReturnType<typeof cache>>>()
+      .mockReturnValue(new Promise(() => {}));
+    const network = async () => new Response("network bootstrap");
+    const { response } = worker({ open, network }).invoke("fetch", path);
+    expect(await (await response!).text()).toBe("network bootstrap");
+  });
   it.each(Object.keys(localeDefinitions))(
     "serves the %s manifest from cache offline",
     async (locale) => {
@@ -181,7 +183,7 @@ describe("bootstrap service worker", () => {
       },
     }).invoke("fetch");
     expect(await (await response!).text()).toBe("offline bootstrap");
-    expect(open).toHaveBeenCalledWith("printstash-shell-v10");
+    expect(open).toHaveBeenCalledWith("printstash-shell-v11");
     await done();
   });
   it("reuses HTTP-cached immutable assets during reload", async () => {
@@ -197,7 +199,7 @@ describe("bootstrap service worker", () => {
     await done();
   });
 
-  it.each(["/theme-bootstrap.js", "/locale-shell.js"])(
+  it.each(["/theme-bootstrap.js", "/locale-shell.js", "/startup-preload.js"])(
     "preserves revalidation for mutable bootstrap: %s",
     async (path) => {
       const network = vi.fn<(request: Request, init?: RequestInit) => Promise<Response>>(
@@ -224,19 +226,19 @@ describe("bootstrap service worker", () => {
     await done();
     expect(stored.put).not.toHaveBeenCalled();
   });
-  it("precaches both bootstrap scripts on first installation", async () => {
+  it("precaches every bootstrap script on first installation", async () => {
     const stored = cache();
     await worker({ open: async () => stored, network: async () => new Response() })
       .invoke("install")
       .done();
     expect(stored.addAll).toHaveBeenCalledWith(
-      expect.arrayContaining(["/theme-bootstrap.js", "/locale-shell.js"]),
+      expect.arrayContaining(["/theme-bootstrap.js", "/locale-shell.js", "/startup-preload.js"]),
     );
   });
   it("updates the shell without deleting unrelated caches", async () => {
     const runtime = worker({ open: async () => cache(), network: async () => new Response() });
     await runtime.invoke("activate").done();
-    expect(runtime.deletions).toEqual(["printstash-shell-v9"]);
+    expect(runtime.deletions).toEqual(["printstash-shell-v10"]);
   });
   it("precaches the active brand icons on installation", async () => {
     const stored = cache();
