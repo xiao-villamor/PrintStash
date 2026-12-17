@@ -7,7 +7,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import { FleetAnalytics } from "@/components/fleet-analytics";
+import { FleetAnalytics, UtilizationHeatmap } from "@/components/fleet-analytics";
 import type { FleetHistory } from "@/lib/api/analytics";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
 
@@ -195,5 +195,26 @@ describe("FleetAnalytics", () => {
     renderAnalytics({ [HISTORY]: json({ status: "unavailable", reason: "disabled" }) });
 
     expect(await screen.findByText("Analytics series are unavailable.")).toBeVisible();
+  });
+});
+
+// jsdom lays nothing out, so this reads the layout the heatmap asks the browser for.
+describe("UtilizationHeatmap", () => {
+  it("shares a fixed box's height between its rows when filling it", () => {
+    renderApp(<UtilizationHeatmap data={history(7, 24)} period="7d" tz="UTC" fill />);
+    const panel = screen.getByRole("region", { name: "Printer utilization" });
+    const table = within(panel).getByRole("table");
+
+    expect(panel).toHaveClass("h-full");
+    expect(table).toHaveClass("flex-1");
+    expect(within(table).getByText("50%")).toHaveClass("h-full");
+  });
+
+  it("keeps its own height in a page", () => {
+    renderApp(<UtilizationHeatmap data={history(7, 24)} period="7d" tz="UTC" />);
+    const panel = screen.getByRole("region", { name: "Printer utilization" });
+
+    expect(panel).not.toHaveClass("h-full");
+    expect(within(panel).getByText("50%")).toHaveClass("h-7");
   });
 });

@@ -89,6 +89,7 @@ import { BackupRunHistory } from "@/components/backup-run-history";
 import { CollectionPicker } from "@/components/collection-picker";
 import {
   Bell,
+  Box,
   Boxes,
   Check,
   CircleArrowUp,
@@ -122,6 +123,7 @@ import {
   RefreshCw,
   ClipboardCheck,
 } from "lucide-react";
+import { MultipartSet } from "@/components/ui/multipart-set";
 import { Printer3D } from "@/components/ui/printer-3d";
 import { FilamentSpool } from "@/components/ui/filament-spool";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
@@ -2672,8 +2674,10 @@ export function SettingsPanel() {
                 >
                   {item.kind === "collection" ? (
                     <Folder className="h-5 w-5" />
+                  ) : item.kind === "multipart" ? (
+                    <MultipartSet className="h-5 w-5" />
                   ) : (
-                    <Boxes className="h-5 w-5" />
+                    <Box className="h-5 w-5" />
                   )}
                 </div>
                 <div className="min-w-0">

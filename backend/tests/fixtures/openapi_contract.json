@@ -7609,6 +7609,35 @@
         "title": "CollectionSelectRequest",
         "type": "object"
       },
+      "CollectionSizeRead": {
+        "description": "A collection and how many viewable Models it holds directly.",
+        "properties": {
+          "collection_id": {
+            "title": "Collection Id",
+            "type": "integer"
+          },
+          "model_count": {
+            "title": "Model Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "collection_id",
+          "name",
+          "path",
+          "model_count"
+        ],
+        "title": "CollectionSizeRead",
+        "type": "object"
+      },
       "CollectionStatRead": {
         "properties": {
           "collection_id": {
@@ -14466,6 +14495,35 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HeaviestModelRead": {
+        "description": "A Model and the bytes its live files take.",
+        "properties": {
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model_id",
+          "name",
+          "size_bytes",
+          "file_count"
+        ],
+        "title": "HeaviestModelRead",
+        "type": "object"
+      },
       "HeldPlanReceipt": {
         "properties": {
           "etag": {
@@ -14547,6 +14605,116 @@
           }
         },
         "title": "HomeAxes",
+        "type": "object"
+      },
+      "HomeLayoutRead": {
+        "properties": {
+          "customized": {
+            "title": "Customized",
+            "type": "boolean"
+          },
+          "widgets": {
+            "items": {
+              "$ref": "#/components/schemas/Placement"
+            },
+            "title": "Widgets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "widgets",
+          "customized"
+        ],
+        "title": "HomeLayoutRead",
+        "type": "object"
+      },
+      "HomeLayoutUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "widgets": {
+            "items": {
+              "$ref": "#/components/schemas/Placement"
+            },
+            "maxItems": 16,
+            "title": "Widgets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "widgets"
+        ],
+        "title": "HomeLayoutUpdate",
+        "type": "object"
+      },
+      "HomeWidget": {
+        "enum": [
+          "recent_models",
+          "continue",
+          "attention",
+          "library_figures",
+          "collections",
+          "heaviest_models",
+          "inbox",
+          "printers",
+          "storage",
+          "print_month",
+          "utilization",
+          "most_printed",
+          "printer_activity",
+          "spools",
+          "clock",
+          "system_load"
+        ],
+        "title": "HomeWidget",
+        "type": "string"
+      },
+      "HostLoad": {
+        "properties": {
+          "cpus": {
+            "exclusiveMinimum": 0.0,
+            "title": "Cpus",
+            "type": "integer"
+          },
+          "load": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoadAverage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryUse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "uptime_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Seconds"
+          }
+        },
+        "required": [
+          "cpus",
+          "load",
+          "memory",
+          "uptime_seconds"
+        ],
+        "title": "HostLoad",
         "type": "object"
       },
       "IdlePrinterEvidence": {
@@ -16541,6 +16709,57 @@
         "title": "LibraryCreate",
         "type": "object"
       },
+      "LibraryGrowthRead": {
+        "description": "What the caller can view, and how many Models arrived each week.",
+        "properties": {
+          "collection_count": {
+            "title": "Collection Count",
+            "type": "integer"
+          },
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
+          "model_count": {
+            "title": "Model Count",
+            "type": "integer"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryGrowthWeek"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "model_count",
+          "file_count",
+          "collection_count",
+          "weeks"
+        ],
+        "title": "LibraryGrowthRead",
+        "type": "object"
+      },
+      "LibraryGrowthWeek": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "starts_on": {
+            "format": "date",
+            "title": "Starts On",
+            "type": "string"
+          }
+        },
+        "required": [
+          "starts_on",
+          "added"
+        ],
+        "title": "LibraryGrowthWeek",
+        "type": "object"
+      },
       "LibraryPathScan": {
         "additionalProperties": false,
         "properties": {
@@ -17020,6 +17239,33 @@
         ],
         "title": "ListSort",
         "type": "string"
+      },
+      "LoadAverage": {
+        "description": "Runnable tasks averaged over the last one, five and fifteen minutes.",
+        "properties": {
+          "fifteen": {
+            "minimum": 0.0,
+            "title": "Fifteen",
+            "type": "number"
+          },
+          "five": {
+            "minimum": 0.0,
+            "title": "Five",
+            "type": "number"
+          },
+          "one": {
+            "minimum": 0.0,
+            "title": "One",
+            "type": "number"
+          }
+        },
+        "required": [
+          "one",
+          "five",
+          "fifteen"
+        ],
+        "title": "LoadAverage",
+        "type": "object"
       },
       "LoginRequest": {
         "additionalProperties": false,
@@ -20507,6 +20753,27 @@
           "n"
         ],
         "title": "Measurement",
+        "type": "object"
+      },
+      "MemoryUse": {
+        "description": "Memory in use, not counting what the kernel would give back on demand.",
+        "properties": {
+          "total_bytes": {
+            "exclusiveMinimum": 0.0,
+            "title": "Total Bytes",
+            "type": "integer"
+          },
+          "used_bytes": {
+            "minimum": 0.0,
+            "title": "Used Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used_bytes",
+          "total_bytes"
+        ],
+        "title": "MemoryUse",
         "type": "object"
       },
       "MeshWorkersRead": {
@@ -26917,6 +27184,48 @@
           "final_price"
         ],
         "title": "PieceCosts",
+        "type": "object"
+      },
+      "Placement": {
+        "additionalProperties": false,
+        "description": "One widget's cell: column and row of its top-left corner, then its span.",
+        "properties": {
+          "h": {
+            "maximum": 24.0,
+            "minimum": 1.0,
+            "title": "H",
+            "type": "integer"
+          },
+          "w": {
+            "maximum": 12.0,
+            "minimum": 1.0,
+            "title": "W",
+            "type": "integer"
+          },
+          "widget": {
+            "$ref": "#/components/schemas/HomeWidget"
+          },
+          "x": {
+            "exclusiveMaximum": 12.0,
+            "minimum": 0.0,
+            "title": "X",
+            "type": "integer"
+          },
+          "y": {
+            "exclusiveMaximum": 96.0,
+            "minimum": 0.0,
+            "title": "Y",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "widget",
+          "x",
+          "y",
+          "w",
+          "h"
+        ],
+        "title": "Placement",
         "type": "object"
       },
       "PlanRequest": {
@@ -56157,6 +56466,100 @@
         ]
       }
     },
+    "/api/v1/home/layout": {
+      "delete": {
+        "operationId": "reset_layout_api_v1_home_layout_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeLayoutRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Return the current account's Home to the default layout",
+        "tags": [
+          "home"
+        ]
+      },
+      "get": {
+        "operationId": "read_layout_api_v1_home_layout_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeLayoutRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read the current account's Home layout",
+        "tags": [
+          "home"
+        ]
+      },
+      "put": {
+        "operationId": "save_layout_api_v1_home_layout_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomeLayoutUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeLayoutRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Replace the current account's Home layout",
+        "tags": [
+          "home"
+        ]
+      }
+    },
     "/api/v1/inbox": {
       "get": {
         "operationId": "list_items_api_v1_inbox_get",
@@ -62031,6 +62434,167 @@
           }
         ],
         "summary": "Vault library and storage summary",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/models/stats/collections": {
+      "get": {
+        "description": "Lists collections by how many viewable live Models they hold directly.",
+        "operationId": "largest_collections_api_v1_models_stats_collections_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 6,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CollectionSizeRead"
+                  },
+                  "title": "Response Largest Collections Api V1 Models Stats Collections Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Collections holding the most Models",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/models/stats/growth": {
+      "get": {
+        "description": "Counts the viewable live Models, their files and their collections, and the Models added in each of the last weeks (Monday to Sunday, UTC).",
+        "operationId": "library_growth_api_v1_models_stats_growth_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "weeks",
+            "required": false,
+            "schema": {
+              "default": 12,
+              "maximum": 52,
+              "minimum": 1,
+              "title": "Weeks",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryGrowthRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Library totals and Models added per week",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/models/stats/heaviest": {
+      "get": {
+        "description": "Lists the viewable live Models by the total size of their live files, largest first.",
+        "operationId": "heaviest_models_api_v1_models_stats_heaviest_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 8,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HeaviestModelRead"
+                  },
+                  "title": "Response Heaviest Models Api V1 Models Stats Heaviest Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Models whose files take the most space",
         "tags": [
           "models"
         ]
@@ -78838,6 +79402,33 @@
           }
         ],
         "summary": "Compute Status",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/api/v1/system/load": {
+      "get": {
+        "description": "The host's load average, memory in use and uptime, read as asked.",
+        "operationId": "read_load_api_v1_system_load_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostLoad"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read how busy the host machine is",
         "tags": [
           "system"
         ]

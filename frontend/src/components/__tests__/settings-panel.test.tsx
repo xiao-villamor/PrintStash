@@ -3151,6 +3151,32 @@ describe("SettingsPanel", () => {
       expect(await screen.findByText("Review dismissed")).toBeVisible();
     });
 
+    it("tells a trashed multipart set from a trashed model at a glance", async () => {
+      renderSettings({
+        at: "/settings?section=trash",
+        routes: {
+          "GET /api/v1/models/trash": json([TRASHED_MODEL]),
+          "GET /api/v1/multipart-models/trash": json([
+            {
+              id: 9,
+              name: "Desk lamp",
+              slug: "desk-lamp",
+              collection: null,
+              part_count: 3,
+              deleted_at: "2026-01-02T00:00:00Z",
+              expires_at: "2026-02-02T00:00:00Z",
+            },
+          ]),
+        },
+      });
+
+      const glyph = (name: string) =>
+        screen.getByText(name).closest(".grid")?.querySelector("[aria-hidden] svg");
+      expect(await screen.findByText("Desk lamp")).toBeVisible();
+      expect(glyph("Desk lamp")).toHaveClass("lucide-blocks");
+      expect(glyph("Old bracket")).toHaveClass("lucide-box");
+    });
+
     it("restores a model out of the trash", async () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderSettings({

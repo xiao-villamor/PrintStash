@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getFleetOverview } from "@/lib/api/fleet";
+import { getHomeLayout } from "@/lib/api/home";
 import { listInboxAttention } from "@/lib/api/inbox";
 import { listLibraryPage } from "@/lib/api/library-browse";
 import { useAuth } from "@/lib/auth-context";
@@ -11,7 +12,8 @@ import type { StatsRange } from "@/lib/stats-range";
 import type { ModelSort } from "@/types";
 import { useWorkshopCollection } from "./collection-read";
 
-export const RECENT_MODEL_LIMIT = 8;
+// Twelve fills whole rows at two, three, four and six columns.
+export const RECENT_MODEL_LIMIT = 12;
 /** Home summarizes the rolling month Statistics opens on, so both share one read. */
 const WORKSHOP_RANGE: StatsRange = { kind: "preset", preset: "30d" };
 
@@ -22,7 +24,12 @@ const MODEL_SORT = {
   printed: "printed-desc",
 } as const satisfies Record<WorkshopModelsView, ModelSort>;
 
-export function useWorkshopFleet(enabled = true) {
+/**
+ * The workshop's incidents and whether it has printers. The page asks once per
+ * visit; a widget that joins later shares that read and its polling instead of
+ * asking again.
+ */
+export function useWorkshopFleet(enabled = true, { joining = false } = {}) {
   const { user, verified } = useAuth();
   return useQuery({
     queryKey: ["fleet", "overview", user?.id],
@@ -30,7 +37,7 @@ export function useWorkshopFleet(enabled = true) {
     enabled: enabled && user !== null && verified === true,
     refetchInterval: 5_000,
     staleTime: 0,
-    refetchOnMount: "always",
+    refetchOnMount: joining ? false : "always",
   });
 }
 
@@ -102,4 +109,21 @@ export function useWorkshopReads() {
     collectionUnavailable: last.unavailable,
     lastCollection: last.collection,
   };
+}
+
+/** The account's Home arrangement; the server answers the default until it is customized. */
+export function useHomeLayout() {
+  const { user, verified } = useAuth();
+  return useQuery({
+    queryKey: homeLayoutKey(user?.id),
+    queryFn: ({ signal }) => getHomeLayout({ signal }),
+    enabled: user !== null && verified === true,
+    // The default follows the workshop, such as a first printer, so each visit asks again.
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+}
+
+export function homeLayoutKey(userId: number | undefined) {
+  return ["home", "layout", userId] as const;
 }

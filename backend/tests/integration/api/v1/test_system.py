@@ -108,3 +108,23 @@ class TestComputeStatus:
             "runtime_missing"
         }
         assert response.json()["reserved_bytes"] == 0
+
+
+class TestHostLoad:
+    def test_reports_the_host_to_an_administrator(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        response = client.get("/api/v1/system/load", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "no-store"
+        body = response.json()
+        assert set(body) == {"cpus", "load", "memory", "uptime_seconds"}
+        assert body["cpus"] >= 1
+
+    def test_rejects_a_non_superuser(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        response = client.get("/api/v1/system/load", headers=user_headers("operator"))
+
+        assert response.status_code == 403, response.text

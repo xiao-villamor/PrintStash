@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { type FleetHistory, type FleetPeriod } from "@/lib/api/analytics";
 import { fleetHistoryOptions, isFleetHistory } from "@/lib/queries/fleet-history";
 import { Link } from "@/lib/link";
+import { cn } from "@/lib/utils";
 import { duration, stateSeconds } from "@/features/printers/state-timeline";
 import { StateSegments, StateLegend } from "@/features/printers/state-segments";
 import { currentLocale, uiText } from "@/lib/locale";
@@ -203,10 +204,13 @@ export function UtilizationHeatmap({
   data,
   period,
   tz,
+  fill = false,
 }: {
   data: FleetHistory;
   period: FleetPeriod;
   tz: string;
+  /** Fill a fixed-height box: the rows share its height instead of leaving it empty below. */
+  fill?: boolean;
 }) {
   const columns = data.t.length;
   // Label about eight columns so the axis never runs into itself.
@@ -241,7 +245,8 @@ export function UtilizationHeatmap({
       return (
         <td
           key={data.t[index]}
-          className="p-0.5"
+          // A one-pixel cell height lets the chip take the whole row when the rows stretch.
+          className={fill ? "h-px p-0.5" : "p-0.5"}
           title={uiText("fleet.utilizationCell", {
             time: time.format(new Date(data.t[index]!)),
             share: shown,
@@ -249,7 +254,11 @@ export function UtilizationHeatmap({
           })}
         >
           <span
-            className={`flex h-7 items-center justify-center rounded-sm font-mono tabular-nums ${cell.rate === null ? "bg-muted/60" : ""}`}
+            className={cn(
+              "flex items-center justify-center rounded-sm font-mono tabular-nums",
+              fill ? "h-full min-h-7" : "h-7",
+              cell.rate === null && "bg-muted/60",
+            )}
             style={cell.rate === null ? undefined : heat(cell.rate)}
           >
             {wide ? shown : <span className="sr-only">{shown}</span>}
@@ -265,6 +274,7 @@ export function UtilizationHeatmap({
   return (
     <StatsPanel
       title={uiText("fleet.utilization")}
+      className={fill ? "flex h-full flex-col" : undefined}
       status={
         <span className="flex items-center gap-2">
           {uiText("fleet.lessBusy")}
@@ -277,9 +287,12 @@ export function UtilizationHeatmap({
         </span>
       }
     >
-      <table className="w-full table-fixed text-xs" aria-label={uiText("fleet.utilization")}>
+      <table
+        className={cn("w-full table-fixed text-xs", fill && "min-h-0 flex-1")}
+        aria-label={uiText("fleet.utilization")}
+      >
         <thead>
-          <tr className="text-muted-foreground">
+          <tr className={cn("text-muted-foreground", fill && "h-9")}>
             <th scope="col" className="w-48 px-4 py-2 text-start font-medium">
               {uiText("Printer")}
             </th>

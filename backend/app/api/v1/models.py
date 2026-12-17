@@ -42,6 +42,7 @@ from starlette.background import BackgroundTask
 import app.modules.library.model_views.detail as models_detail
 import app.modules.library.model_views.exports as models_exports
 import app.modules.library.model_views.facets as models_facets
+import app.modules.library.model_views.library_insights as library_insights
 import app.modules.library.model_views.listing as models_listing
 import app.modules.library.model_views.pagination as models_pagination
 import app.modules.library.model_views.profiles as models_profiles
@@ -161,9 +162,12 @@ from app.schemas.library_browse import (
 )
 from app.schemas.models import (
     ArtifactOutcomeRead,
+    CollectionSizeRead,
     FileRevisionUpdate,
+    HeaviestModelRead,
     ImportedPrintJobRead,
     LibraryCountsRead,
+    LibraryGrowthRead,
     ManualPrintJobCreate,
     ModelBatchDelete,
     ModelBatchMove,
@@ -867,6 +871,54 @@ def library_counts(
     session: Session = Depends(get_session),
 ) -> LibraryCountsRead:
     return models_statistics.library_counts(session, current_user)
+
+
+@router.get(
+    "/stats/heaviest",
+    response_model=list[HeaviestModelRead],
+    summary="Models whose files take the most space",
+    description=(
+        "Lists the viewable live Models by the total size of their live files, "
+        "largest first."
+    ),
+)
+def heaviest_models(
+    limit: int = Query(8, ge=1, le=50),
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> list[HeaviestModelRead]:
+    return library_insights.heaviest_models(session, current_user, limit)
+
+
+@router.get(
+    "/stats/growth",
+    response_model=LibraryGrowthRead,
+    summary="Library totals and Models added per week",
+    description=(
+        "Counts the viewable live Models, their files and their collections, "
+        "and the Models added in each of the last weeks (Monday to Sunday, UTC)."
+    ),
+)
+def library_growth(
+    weeks: int = Query(12, ge=1, le=52),
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> LibraryGrowthRead:
+    return library_insights.library_growth(session, current_user, weeks)
+
+
+@router.get(
+    "/stats/collections",
+    response_model=list[CollectionSizeRead],
+    summary="Collections holding the most Models",
+    description="Lists collections by how many viewable live Models they hold directly.",
+)
+def largest_collections(
+    limit: int = Query(6, ge=1, le=50),
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> list[CollectionSizeRead]:
+    return library_insights.largest_collections(session, current_user, limit)
 
 
 @router.get(

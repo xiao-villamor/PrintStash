@@ -1,5 +1,6 @@
 import { useViewportAssetUrl } from "@/lib/use-viewport-admission";
-import { Box, Boxes, FileText, Folder } from "lucide-react";
+import { Box, FileText, Folder } from "lucide-react";
+import { MultipartSet } from "@/components/ui/multipart-set";
 import "./library-items.css";
 import { cn } from "@/lib/utils";
 import { cardDimensions } from "@/features/library/card-detail";
@@ -25,7 +26,7 @@ export function SearchSubjectPreview({
     subjectType === "collection"
       ? Folder
       : subjectType === "multipart_model"
-        ? Boxes
+        ? MultipartSet
         : subjectType === "document"
           ? FileText
           : Box;

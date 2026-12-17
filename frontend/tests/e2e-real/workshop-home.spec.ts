@@ -329,6 +329,38 @@ test.describe("Workshop Home", () => {
     });
   });
 
+  test("keeps widgets added from the dialog on Home", async ({
+    interactivePage: page,
+    adminApi,
+  }) => {
+    try {
+      await page.goto("/login");
+      await signIn(page);
+      await page.goto("/home");
+      await expectHome(page);
+      await page.getByRole("button", { name: "Customize", exact: true }).click();
+      await page.getByRole("button", { name: "Add widget", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Add widgets" });
+      await dialog.getByRole("button", { name: /^Workshop/ }).click();
+      await dialog.getByRole("checkbox", { name: "Clock", exact: true }).check();
+      await dialog.getByRole("checkbox", { name: "System load", exact: true }).check();
+      await dialog.getByRole("button", { name: "Add 2 widgets", exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      await page.getByRole("button", { name: "Done", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Customize", exact: true })).toBeVisible();
+
+      // The arrangement is the account's: it comes back from the server on the next visit.
+      await page.reload();
+      const main = page.getByRole("main");
+      await expect(main.getByRole("region", { name: "Clock", exact: true })).toBeVisible();
+      const load = main.getByRole("region", { name: "System load", exact: true });
+      await expect(load.getByText("Processor load", { exact: true })).toBeVisible();
+      await expect(load.getByText("Memory", { exact: true })).toBeVisible();
+    } finally {
+      expect((await adminApi.delete("/api/v1/home/layout")).ok()).toBe(true);
+    }
+  });
+
   test("isolates Home between accounts sharing a browser", async ({
     interactivePage: page,
     adminApi,

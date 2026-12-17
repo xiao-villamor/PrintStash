@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from typing import List, Literal, Optional
 from urllib.parse import urlparse
@@ -598,6 +598,38 @@ class LibraryCountsRead(BaseModel):
 
     model_count: int
     file_count: int
+
+
+class HeaviestModelRead(BaseModel):
+    """A Model and the bytes its live files take."""
+
+    model_id: int
+    name: str
+    size_bytes: int
+    file_count: int
+
+
+class LibraryGrowthWeek(BaseModel):
+    starts_on: date
+    added: int
+
+
+class LibraryGrowthRead(BaseModel):
+    """What the caller can view, and how many Models arrived each week."""
+
+    model_count: int
+    file_count: int
+    collection_count: int
+    weeks: list[LibraryGrowthWeek]
+
+
+class CollectionSizeRead(BaseModel):
+    """A collection and how many viewable Models it holds directly."""
+
+    collection_id: int
+    name: str
+    path: str
+    model_count: int
 
 
 class CollectionStatRead(BaseModel):

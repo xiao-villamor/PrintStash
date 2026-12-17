@@ -23,6 +23,7 @@ from app.api.v1 import (
     files,
     fleet,
     health,
+    home,
     inbox,
     ingest,
     jobs,
@@ -65,6 +66,7 @@ api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(health.router)
 api_router.include_router(analytics.router)
 api_router.include_router(statistics_dashboards.router)
+api_router.include_router(home.router)
 api_router.include_router(setup.router)
 api_router.include_router(storage.router)
 api_router.include_router(vault_migration.router)

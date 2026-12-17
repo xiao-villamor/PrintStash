@@ -2,23 +2,23 @@
  * The printers the viewer can use, one row each: what it is doing, how far
  * along, and which filament it holds. The Printers page keeps the controls.
  */
-import { ArrowRight } from "lucide-react";
+import { Printer } from "lucide-react";
 import { useId } from "react";
 import { PrinterProgress } from "@/components/printer-progress";
 import { PrinterStatusBadge } from "@/components/printer-status-badge";
-import { buttonVariants } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { SpoolMark } from "@/features/printers/spool-mark";
 import { spoolDisplayColor } from "@/features/printers/spool-display";
 import { formatDuration, formatNumber } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { Link } from "@/lib/link";
 import type { FleetSummary, PrinterStatus } from "@/types";
-import { Panel, ReadError } from "./panel";
-import { useWorkshopPrinters } from "./reads";
+import { Note, Panel, PanelLink, ReadError } from "../panel";
+import { useWorkshopPrinters } from "../reads";
+import { WidgetLoading } from "./row-link";
 
 type FleetRow = FleetSummary["printers"][number];
 
-const PRINTER_LIMIT = 6;
+const PRINTER_LIMIT = 12;
 
 /** Busy printers first, then the ones that need a look, then the idle and the absent. */
 const STATUS_ORDER = {
@@ -39,7 +39,7 @@ function printerStatus(value: string): PrinterStatus {
   return isPrinterStatus(value) ? value : "unknown";
 }
 
-export function WorkshopPrinters() {
+export function PrintersWidget() {
   const { t } = useI18n();
   const summary = useWorkshopPrinters();
   if (summary.isError) {
@@ -53,10 +53,23 @@ export function WorkshopPrinters() {
     );
   }
   if (!summary.data) {
-    return <Skeleton role="status" aria-label={t("Loading…")} className="h-40 rounded-lg" />;
+    return (
+      <Panel title={t("nav.printers")}>
+        <WidgetLoading />
+      </Panel>
+    );
   }
   const fleet = summary.data;
-  if (fleet.total_printers === 0) return null;
+  if (fleet.total_printers === 0) {
+    return (
+      <Panel
+        title={t("nav.printers")}
+        action={<PanelLink href="/printers" label={t("nav.printers")} />}
+      >
+        <Note icon={Printer}>{t("workshop.noPrinters")}</Note>
+      </Panel>
+    );
+  }
   const rows = [...fleet.printers]
     .sort(
       (a, b) =>
@@ -79,18 +92,17 @@ export function WorkshopPrinters() {
       title={t("nav.printers")}
       status={status}
       action={
-        <Link href="/printers" className={buttonVariants({ variant: "outline", size: "sm" })}>
-          {fleet.total_printers > rows.length
-            ? t("workshop.allPrinters", { value1: formatNumber(fleet.total_printers) })
-            : t("nav.printers")}
-          <ArrowRight className="size-4" aria-hidden />
-        </Link>
+        <PanelLink
+          href="/printers"
+          label={t("workshop.allPrinters", { value1: formatNumber(fleet.total_printers) })}
+        />
       }
     >
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-xl text-sm">
+      {/* The rows share the cell's height, so a short fleet fills its widget instead of leaving a gap. */}
+      <div className="h-full overflow-x-auto">
+        <table className="h-full w-full min-w-xl text-sm">
           <thead>
-            <tr className="border-b border-border text-xs text-muted-foreground">
+            <tr className="h-9 border-b border-border text-xs text-muted-foreground">
               <th scope="col" className="px-4 py-2 text-start font-medium">
                 {t("Printer")}
               </th>
@@ -186,11 +198,7 @@ function PrinterRow({ row }: { row: FleetRow }) {
                 .join(" · ");
               return (
                 <li key={slot.slot_key} title={name} className="flex items-center gap-1">
-                  <span
-                    aria-hidden
-                    className="size-3.5 rounded-full ring-1 ring-border-strong"
-                    style={color ? { backgroundColor: color.hex } : undefined}
-                  />
+                  <SpoolMark color={color?.hex ?? null} percent={null} className="size-4" />
                   {slots.length <= 2 ? (
                     <span className="text-xs text-muted-foreground">
                       {slot.material_type ?? slot.label}

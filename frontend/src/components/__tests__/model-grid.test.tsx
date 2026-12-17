@@ -437,6 +437,13 @@ describe("ModelBrowser", () => {
       expect(upload.parentElement).toBe(multipart.parentElement);
       expect(upload).toBeEnabled();
     });
+    it("marks New multipart set with the multipart set glyph", async () => {
+      renderVault({ models: [aModelListItem({ name: "Benchy" })] });
+      const main = screen.getByRole("main");
+      await within(main).findByText("Benchy");
+      const multipart = within(main).getByRole("button", { name: "New multipart set" });
+      expect(multipart.querySelector("svg")).toHaveClass("lucide-blocks");
+    });
     it("opens Upload from keyboard focus on the Library header", async () => {
       const user = userEvent.setup();
       renderVault({ models: [aModelListItem({ name: "Benchy" })] });
