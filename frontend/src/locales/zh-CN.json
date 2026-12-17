@@ -8719,5 +8719,7 @@
   "workshop.grid.unavailable": "无法加载首页。",
   "workshop.grid.empty": "首页没有小组件。自定义即可添加。",
   "workshop.grid.emptyNarrow": "首页没有小组件。请在更宽的屏幕上自定义。",
-  "workshop.welcome.nothingShared": "还没有与你共享的内容。请向管理员申请访问收藏集。"
+  "workshop.welcome.nothingShared": "还没有与你共享的内容。请向管理员申请访问收藏集。",
+  "Compact 3D viewer meshes": "3D 查看器的紧凑网格",
+  "Compact 3D mesh": "紧凑 3D 网格"
 }

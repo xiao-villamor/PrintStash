@@ -8815,5 +8815,7 @@
   "workshop.grid.unavailable": "No se pudo cargar el Inicio.",
   "workshop.grid.empty": "El Inicio no tiene widgets. Personalízalo para añadir alguno.",
   "workshop.grid.emptyNarrow": "El Inicio no tiene widgets. Personalízalo en una pantalla más ancha.",
-  "workshop.welcome.nothingShared": "Todavía no se ha compartido nada contigo. Pide acceso a una colección a un administrador."
+  "workshop.welcome.nothingShared": "Todavía no se ha compartido nada contigo. Pide acceso a una colección a un administrador.",
+  "Compact 3D viewer meshes": "Mallas compactas del visor 3D",
+  "Compact 3D mesh": "Malla 3D compacta"
 }

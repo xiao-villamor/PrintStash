@@ -8719,5 +8719,7 @@
   "workshop.grid.unavailable": "ホームを読み込めませんでした。",
   "workshop.grid.empty": "ホームにウィジェットがありません。カスタマイズで追加できます。",
   "workshop.grid.emptyNarrow": "ホームにウィジェットがありません。広い画面でカスタマイズしてください。",
-  "workshop.welcome.nothingShared": "まだ共有されているものはありません。管理者にコレクションへのアクセスを依頼してください。"
+  "workshop.welcome.nothingShared": "まだ共有されているものはありません。管理者にコレクションへのアクセスを依頼してください。",
+  "Compact 3D viewer meshes": "3Dビューアー用のコンパクトなメッシュ",
+  "Compact 3D mesh": "コンパクトな3Dメッシュ"
 }

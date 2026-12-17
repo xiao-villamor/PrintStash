@@ -34,10 +34,16 @@ export default defineConfig(({ mode }) => ({
       "three",
       "three/webgpu",
       "three/addons/loaders/STLLoader.js",
+      "meshoptimizer/decoder",
       "three-stdlib",
       "@react-three/fiber",
       "@react-three/drei",
     ],
+  },
+  // Workers are module workers (`{ type: "module" }`), so their bundles may
+  // split: the mesh worker loads three's STL reader only for an STL.
+  worker: {
+    format: "es",
   },
   server: {
     port: 3000,

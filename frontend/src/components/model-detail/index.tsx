@@ -120,6 +120,7 @@ import { ModelCoverEditor } from "./cover-editor";
 import { PlatePicker } from "./plate-picker";
 import { useFilePlates, useGcodePlates } from "@/lib/queries/file-plates";
 import { matchSlicedPlate } from "./plate-mapping";
+import { prefetchViewerMesh } from "@/lib/viewer-mesh-prefetch";
 import { Localized } from "@/components/ui/localized";
 
 const STLViewer = lazy(() =>
@@ -829,6 +830,11 @@ function ModelDetailPresentation({
   const gcodeOnly =
     !meshFile && toolpathFiles.some((file) => file.sliced_geometry === "gcode_only");
   const viewerMode = gcodeOnly ? "gcode" : hasToolpathPreview ? requestedViewerMode : "model";
+  // Start the compact mesh with the viewer's code, not after it.
+  const compactMesh = viewerMode === "model" ? (meshFile?.viewer_mesh_url ?? null) : null;
+  useEffect(() => {
+    if (compactMesh !== null) prefetchViewerMesh(compactMesh);
+  }, [compactMesh]);
   const previewSourceId =
     toolpathSource?.modelId === model.id &&
     toolpathSource.revisionId === (inspectedGcode?.id ?? null)
@@ -1476,6 +1482,7 @@ function ModelDetailPresentation({
                   <Suspense key={meshFile.id} fallback={ViewerFallback}>
                     <STLViewer
                       url={getAssetUrl(`/api/v1/files/${meshFile.id}/stl`)}
+                      meshUrl={meshFile.viewer_mesh_url}
                       modelId={model.id}
                       onControlsReady={(api) => {
                         viewerControls.current = api;

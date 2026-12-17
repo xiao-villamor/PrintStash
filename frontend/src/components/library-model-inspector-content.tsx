@@ -393,6 +393,7 @@ export function InspectorContent({
               {!showImages && sourceFile ? (
                 <STLViewer
                   url={getAssetUrl(`/api/v1/files/${sourceFile.id}/stl`)}
+                  meshUrl={sourceFile.viewer_mesh_url}
                   modelId={model.id}
                 />
               ) : (

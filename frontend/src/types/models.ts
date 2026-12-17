@@ -117,6 +117,8 @@ export interface FileRead {
   is_external?: boolean;
   uploaded_at: string;
   metadata: MetadataRead | null;
+  /** The compact mesh the 3D viewer reads, once derived. */
+  viewer_mesh_url?: string;
   tags: string[];
 }
 
@@ -566,6 +568,7 @@ export type JobKind =
   | "derivatives.plates"
   | "derivatives.project_profile"
   | "derivatives.toolpath"
+  | "derivatives.viewer_mesh"
   | "derivatives.viewer_stl"
   | "identity.retention"
   | "inference.model_download"
@@ -630,6 +633,7 @@ export type DerivativeKind =
   | "thumbnail"
   | "toolpath"
   | "viewer_stl"
+  | "viewer_mesh"
   | "canonical_3mf"
   | "project_conversion";
 
@@ -975,6 +979,8 @@ export interface PublicFileRead {
   filament_cost: number | null;
   material_type: string | null;
   material_brand: string | null;
+  /** The compact mesh the public 3D viewer reads, once derived. */
+  viewer_mesh_url?: string;
 }
 
 export interface PublicModelRead {

@@ -1,15 +1,22 @@
 /** STL parsing owns a disposable worker and transfers the downloaded buffer. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parseStl, type StlParserWorker, type StlParseReply } from "../stl-parser";
+import {
+  parseStl,
+  type StlParserWorker,
+  type StlParseReply,
+  type StlParseRequest,
+} from "../stl-parser";
 
 class ParserWorker implements StlParserWorker {
   onmessage: ((event: MessageEvent<StlParseReply>) => void) | null = null;
   onerror: ((event: ErrorEvent) => void) | null = null;
   terminated = 0;
   buffer: ArrayBuffer | null = null;
+  format: StlParseRequest["format"] | null = null;
   transfer: Transferable[] = [];
-  postMessage(buffer: ArrayBuffer, transfer: Transferable[]) {
+  postMessage({ buffer, format }: StlParseRequest, transfer: Transferable[]) {
     this.buffer = buffer;
+    this.format = format;
     this.transfer = transfer;
   }
   terminate() {
@@ -28,13 +35,29 @@ class ParserWorker implements StlParserWorker {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("parseStl", () => {
+  it("tells its worker which format the bytes are in", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>().mockResolvedValue(new Response(new Uint8Array([1, 2, 3]))),
+    );
+    const worker = new ParserWorker();
+    const promise = parseStl(
+      "blob:compact",
+      new AbortController().signal,
+      "viewer-mesh",
+      () => worker,
+    );
+    await vi.waitFor(() => expect(worker.format).toBe("viewer-mesh"));
+    worker.complete();
+    await expect(promise).resolves.toMatchObject({ state: "parsed" });
+  });
   it("transfers source bytes to its worker", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof fetch>().mockResolvedValue(new Response(new Uint8Array([1, 2, 3]))),
     );
     const worker = new ParserWorker();
-    const promise = parseStl("blob:source", new AbortController().signal, () => worker);
+    const promise = parseStl("blob:source", new AbortController().signal, "stl", () => worker);
     await vi.waitFor(() => expect(worker.buffer).not.toBeNull());
     expect(worker.transfer).toEqual([worker.buffer]);
     worker.complete();
@@ -48,7 +71,7 @@ describe("parseStl", () => {
     );
     const worker = new ParserWorker();
     const controller = new AbortController();
-    const promise = parseStl("blob:source", controller.signal, () => worker);
+    const promise = parseStl("blob:source", controller.signal, "stl", () => worker);
     await vi.waitFor(() => expect(worker.buffer).not.toBeNull());
     controller.abort();
     await expect(promise).rejects.toThrow("STL parsing cancelled");
@@ -61,7 +84,7 @@ describe("parseStl", () => {
       vi.fn<typeof fetch>().mockResolvedValue(new Response(new Uint8Array([1]))),
     );
     const worker = new ParserWorker();
-    const promise = parseStl("blob:source", new AbortController().signal, () => worker);
+    const promise = parseStl("blob:source", new AbortController().signal, "stl", () => worker);
     await vi.waitFor(() => expect(worker.buffer).not.toBeNull());
     worker.onerror?.(new ErrorEvent("error"));
     await expect(promise).rejects.toThrow("stl_worker_failed");
@@ -73,9 +96,9 @@ describe("parseStl", () => {
       vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 403 })),
     );
     const createWorker = vi.fn<() => StlParserWorker>();
-    await expect(parseStl("/denied", new AbortController().signal, createWorker)).rejects.toThrow(
-      "stl_download_failed:403",
-    );
+    await expect(
+      parseStl("/denied", new AbortController().signal, "stl", createWorker),
+    ).rejects.toThrow("stl_download_failed:403");
     expect(createWorker).not.toHaveBeenCalled();
   });
   it("rejects a worker parser refusal after releasing its worker", async () => {
@@ -84,7 +107,7 @@ describe("parseStl", () => {
       vi.fn<typeof fetch>().mockResolvedValue(new Response(new Uint8Array([1]))),
     );
     const worker = new ParserWorker();
-    const promise = parseStl("blob:source", new AbortController().signal, () => worker);
+    const promise = parseStl("blob:source", new AbortController().signal, "stl", () => worker);
     await vi.waitFor(() => expect(worker.buffer).not.toBeNull());
 
     worker.onmessage?.(
@@ -106,9 +129,9 @@ describe("parseStl", () => {
       throw failure;
     };
 
-    await expect(parseStl("blob:source", new AbortController().signal, () => worker)).rejects.toBe(
-      failure,
-    );
+    await expect(
+      parseStl("blob:source", new AbortController().signal, "stl", () => worker),
+    ).rejects.toBe(failure);
     expect(worker.terminated).toBe(1);
     expect(worker.onerror).toBeNull();
   });
@@ -118,7 +141,7 @@ describe("parseStl", () => {
     const controller = new AbortController();
     controller.abort();
 
-    await expect(parseStl("blob:source", controller.signal)).rejects.toMatchObject({
+    await expect(parseStl("blob:source", controller.signal, "stl")).rejects.toMatchObject({
       name: "AbortError",
     });
     expect(fetcher).not.toHaveBeenCalled();
@@ -128,7 +151,7 @@ describe("parseStl", () => {
     vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockReturnValue(download.promise));
     const create = vi.fn<() => StlParserWorker>();
     const controller = new AbortController();
-    const parsing = parseStl("blob:source", controller.signal, create);
+    const parsing = parseStl("blob:source", controller.signal, "stl", create);
 
     controller.abort();
     download.resolve(new Response(new Uint8Array([1])));
@@ -148,7 +171,7 @@ describe("parseStl", () => {
       return worker;
     };
 
-    await expect(parseStl("blob:source", controller.signal, create)).rejects.toMatchObject({
+    await expect(parseStl("blob:source", controller.signal, "stl", create)).rejects.toMatchObject({
       name: "AbortError",
     });
     expect(worker.buffer).toBeNull();

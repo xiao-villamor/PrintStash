@@ -8815,5 +8815,7 @@
   "workshop.grid.unavailable": "Die Startseite konnte nicht geladen werden.",
   "workshop.grid.empty": "Die Startseite hat keine Widgets. Passe sie an, um welche hinzuzufügen.",
   "workshop.grid.emptyNarrow": "Die Startseite hat keine Widgets. Passe sie auf einem breiteren Bildschirm an.",
-  "workshop.welcome.nothingShared": "Mit dir ist noch nichts geteilt. Bitte eine Administratorin oder einen Administrator um Zugriff auf eine Sammlung."
+  "workshop.welcome.nothingShared": "Mit dir ist noch nichts geteilt. Bitte eine Administratorin oder einen Administrator um Zugriff auf eine Sammlung.",
+  "Compact 3D viewer meshes": "Kompakte Netze für die 3D-Ansicht",
+  "Compact 3D mesh": "Kompaktes 3D-Netz"
 }

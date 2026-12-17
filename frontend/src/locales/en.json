@@ -8815,5 +8815,7 @@
   "workshop.grid.unavailable": "Home could not be loaded.",
   "workshop.grid.empty": "Home has no widgets. Customize it to add some.",
   "workshop.grid.emptyNarrow": "Home has no widgets. Customize it on a wider screen.",
-  "workshop.welcome.nothingShared": "Nothing is shared with you yet. Ask an administrator for access to a collection."
+  "workshop.welcome.nothingShared": "Nothing is shared with you yet. Ask an administrator for access to a collection.",
+  "Compact 3D viewer meshes": "Compact 3D viewer meshes",
+  "Compact 3D mesh": "Compact 3D mesh"
 }
