@@ -39,13 +39,17 @@ def producer_group(request):
 
 
 @pytest.fixture
-def artifact(producer_group, make_model, make_file):
+def artifact(request, producer_group, make_model, make_file):
+    if producer_group.definition is JobKind.DERIVATIVES_VIEWER_MESH:
+        # The group owes viewer meshes only where the encoder is installed.
+        request.getfixturevalue("native_viewer_mesh")
     filename = {
         JobKind.DERIVATIVES_MESH: "part.stl",
         JobKind.DERIVATIVES_PREVIEWS: "part.stl",
         JobKind.DERIVATIVES_GCODE: "part.gcode",
         JobKind.DERIVATIVES_TOOLPATH: "part.bgcode",
         JobKind.DERIVATIVES_VIEWER_STL: "part.3mf",
+        JobKind.DERIVATIVES_VIEWER_MESH: "part.stl",
         JobKind.DERIVATIVES_PLATES: "part.3mf",
         JobKind.DERIVATIVES_PROJECT_PROFILE: "part.3mf",
         JobKind.DERIVATIVES_CANONICAL_3MF: "part.stl",
@@ -299,6 +303,7 @@ class TestAdmission:
             JobKind.DERIVATIVES_GCODE: producers.derive_gcode,
             JobKind.DERIVATIVES_TOOLPATH: producers.derive_toolpath,
             JobKind.DERIVATIVES_VIEWER_STL: producers.derive_viewer_stl,
+            JobKind.DERIVATIVES_VIEWER_MESH: producers.derive_viewer_mesh,
             JobKind.DERIVATIVES_PLATES: producers.derive_plates,
             JobKind.DERIVATIVES_PROJECT_PROFILE: producers.derive_project_profile,
             JobKind.DERIVATIVES_CANONICAL_3MF: producers.derive_canonical_3mf,

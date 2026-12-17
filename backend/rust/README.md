@@ -6,7 +6,7 @@ prototypes separate from the application.
 
 | Feature | Contents |
 | --- | --- |
-| default | The ASCII STL and OBJ preview readers, facet measurement topology, canonical geometry keys, cover spans and depth, ordered normals, the floor grid, the preview shader and the closest-surface index |
+| default | The ASCII STL and OBJ preview readers, facet measurement topology, canonical geometry keys, cover spans and depth, ordered normals, the floor grid, the preview shader, the closest-surface index and the viewer mesh encoder |
 | `python` | The PyO3 module over the default kernels; the image builds `--features python` |
 | `prototypes` | The C entry points `stl_weld`, `stl_group_corners`, `stl_edge_roots`, `stl_face_frame`, `stl_cover_visibility` and `stl_depth_boxes`, `indexed_binary_stl`, and the PyO3 ZIP pilots `visit_zip_fixture` and `verify_zip_selection` |
 
@@ -36,6 +36,7 @@ prototypes separate from the application.
 | `cover_spans` | Candidate spans of a face block inside its clipped bounds |
 | `cover_depth_normals` | One cover depth call, then hits ordered by pixel with interpolated unit normals |
 | `cover_depth_shade`, `preview_shade` | The same, shaded with the studio preview shader into the frame |
+| `encode_viewer_mesh` | Weld, order and quantize float32 triangles into the compact mesh the browser viewer decodes; `src/viewer_mesh.rs` documents the format and `VIEWER_MESH_ABI` gates it |
 
 `app/modules/media/native_render.py`, `native_camera.py`, `native_stl.py`,
 `native_obj.py` and `native_proximity.py` adapt the kernels to

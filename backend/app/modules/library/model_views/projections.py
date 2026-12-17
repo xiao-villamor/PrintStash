@@ -55,6 +55,7 @@ from app.schemas.orca import OrcaNativeContext
 
 from .extensions import similarity_summaries
 from .thumbnails import thumb_url
+from .viewer_meshes import viewer_mesh_urls
 
 # ---------------------------------------------------------------------------
 # Shared building blocks
@@ -145,6 +146,7 @@ def _file_reads_with_revisions(
     )
     meshless = meshless_archives(session, [model_id])
     profiles = cost_profiles(session)
+    viewer_meshes = viewer_mesh_urls(session, model_id)
     return [
         FileRead(
             sliced_geometry=SlicedGeometry.GCODE_ONLY if f.id in meshless else None,
@@ -165,6 +167,7 @@ def _file_reads_with_revisions(
             uploaded_at=f.uploaded_at,
             tags=tags_by_file.get(f.id, []),
             metadata=metadata_read(session, md, profiles) if md else None,
+            viewer_mesh_url=viewer_meshes.get(f.id),
         )
         for f, md in files_with_meta
     ]

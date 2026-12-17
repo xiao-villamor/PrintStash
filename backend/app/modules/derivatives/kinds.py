@@ -29,7 +29,17 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import ColumnElement, Integer, and_, case, func, literal, or_
+from sqlalchemy import (
+    ColumnElement,
+    Integer,
+    and_,
+    case,
+    false,
+    func,
+    literal,
+    or_,
+    true,
+)
 from sqlmodel import col
 
 from app.db.models import SENTINEL_FILE_HASH, DerivativeKind, File, FileType, JobKind
@@ -52,6 +62,8 @@ GCODE_METADATA_RECIPE = 13
 GCODE_THUMBNAIL_RECIPE = 8
 TOOLPATH_RECIPE = 1
 VIEWER_STL_RECIPE = 3
+# The browser viewer's compact mesh (backend/rust/src/viewer_mesh.rs FORMAT 1).
+VIEWER_MESH_RECIPE = 1
 PLATES_RECIPE = 1
 # Adds the slicer that saved the project.
 PROJECT_PROFILE_RECIPE = 3
@@ -149,6 +161,13 @@ def _real() -> Any:
     return col(File.sha256) != SENTINEL_FILE_HASH
 
 
+def _viewer_mesh_encoder() -> bool:
+    """Whether this server's native module can encode viewer meshes."""
+    from app.modules.media.viewer_mesh import available
+
+    return available()
+
+
 def _is_binary_gcode(file: File) -> bool:
     return file.file_type == FileType.GCODE and file.original_filename.lower().endswith(
         BINARY_GCODE_SUFFIXES
@@ -236,6 +255,24 @@ GROUPS: tuple[DerivativeGroup, ...] = (
             and file.viewer_requested_at is not None
         ),
         demand="viewer_requested_at",
+    ),
+    DerivativeGroup(
+        # Every mesh, ahead of the first view: opening a Model downloads this
+        # instead of the source STL or a converted one. A server built without
+        # the native encoder owes none, and its viewer keeps reading the STL.
+        definition=JobKind.DERIVATIVES_VIEWER_MESH,
+        recipes={DerivativeKind.VIEWER_MESH: VIEWER_MESH_RECIPE},
+        label="Compact 3D viewer meshes",
+        applies=lambda: and_(
+            _real(),
+            col(File.file_type).in_(MESH_TYPES),
+            true() if _viewer_mesh_encoder() else false(),
+        ),
+        applies_to=lambda file: (
+            file.sha256 != SENTINEL_FILE_HASH
+            and file.file_type in MESH_TYPES
+            and _viewer_mesh_encoder()
+        ),
     ),
     DerivativeGroup(
         definition=JobKind.DERIVATIVES_CANONICAL_3MF,

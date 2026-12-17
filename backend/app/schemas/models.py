@@ -102,6 +102,11 @@ class FileRead(BaseModel):
     uploaded_at: datetime
     tags: List[str] = []
     metadata: Optional[MetadataRead] = None
+    # The compact mesh the 3D viewer downloads, once derived. Without it the
+    # viewer reads ``/files/{id}/stl``.
+    viewer_mesh_url: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class TrashedSourceFileRead(BaseModel):

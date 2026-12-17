@@ -44,8 +44,9 @@ FROM rust:1.91-slim-bookworm AS native-builder
 # Optional CPU render kernels (backend/rust) as a PyO3 abi3 module for CPython
 # 3.11+. The application renders identical bytes with NumPy when the module is
 # absent or incompatible, so the module is an accelerator, never a dependency.
+# The meshoptimizer crate compiles its vendored C++ library, hence g++.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends python3 \
+ && apt-get install -y --no-install-recommends g++ python3 \
  && rm -rf /var/lib/apt/lists/*
 # The canonical 3MF writer is a path dependency of the module's `python` feature.
 COPY packages/printstash-3mf /src/packages/printstash-3mf

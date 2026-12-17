@@ -742,6 +742,33 @@ def native_3mf(native_extension_dir: Path, monkeypatch) -> Iterator[ModuleType]:
 
 
 @pytest.fixture
+def native_viewer_mesh(native_extension_dir: Path, monkeypatch) -> Iterator[ModuleType]:
+    """The native viewer mesh encoder, for this test and the workers it starts.
+
+    Like ``native_3mf``, only this test sees the module; every other test runs
+    without it, as the PR lanes' environment does, so the viewer mesh group
+    applies to no Artifact there.
+    """
+    import importlib
+
+    from app.modules.media import viewer_mesh
+    from tests.fixtures.native_extension import importable
+
+    with importable(monkeypatch, native_extension_dir):
+        module = importlib.import_module("printstash_native")
+        monkeypatch.setattr(viewer_mesh.ENCODER, "_module", module)
+        yield module
+
+
+@pytest.fixture
+def without_native_viewer_mesh(monkeypatch) -> None:
+    """This test's process runs without the native viewer mesh encoder."""
+    from app.modules.media import viewer_mesh
+
+    monkeypatch.setattr(viewer_mesh.ENCODER, "_module", None)
+
+
+@pytest.fixture
 def without_native_3mf(monkeypatch) -> None:
     """This test's process runs without a compatible native module."""
     from app.modules.media import canonical_3mf, project_conversion

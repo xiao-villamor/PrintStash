@@ -21,12 +21,16 @@ Dockerfile and invisible until somebody scans the host.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
 import yaml
 
 from tests.paths import REPO_ROOT
+
+# The regex location that lets mesh payloads out of the uncompressed JSON API.
+MESH_PATHS = r"^/api/v1/(files/\d+|share/[^/]+/files/\d+)/(stl|viewer-mesh)$"
 
 
 def _root() -> Path:
@@ -62,23 +66,43 @@ class TestFrontendNginxConf:
         api_location = conf.split("location /api/v1/ {", 1)[1].split("}", 1)[0]
         assert "gzip off;" in api_location
 
-    def test_viewer_meshes_are_compressed_at_the_proxy(self) -> None:
-        """STL bytes halve or better under gzip; the JSON API stays uncompressed."""
+    @pytest.mark.parametrize(
+        ("path", "matches"),
+        [
+            ("/api/v1/files/7/stl", True),
+            ("/api/v1/files/7/viewer-mesh", True),
+            ("/api/v1/share/token/files/7/stl", True),
+            ("/api/v1/share/token/files/7/viewer-mesh", True),
+            ("/api/v1/files/7/download", False),
+            ("/api/v1/files/7/viewer-mesh/extra", False),
+            ("/api/v1/models/7", False),
+        ],
+    )
+    def test_viewer_mesh_location_names_only_mesh_payloads(
+        self, path: str, matches: bool
+    ) -> None:
+        """Only mesh bytes leave the uncompressed API; JSON never matches."""
         conf = (_root() / "frontend" / "nginx.conf").read_text()
-        mesh_location = conf.split(
-            r"location ~ ^/api/v1/(files/\d+|share/[^/]+/files/\d+)/stl$ {", 1
-        )[1].split("}", 1)[0]
+
+        assert f"location ~ {MESH_PATHS} {{" in conf
+        assert bool(re.match(MESH_PATHS, path)) is matches
+
+    def test_viewer_meshes_are_compressed_at_the_proxy(self) -> None:
+        """Mesh bytes still shrink under gzip; the JSON API stays uncompressed."""
+        conf = (_root() / "frontend" / "nginx.conf").read_text()
+        mesh_location = conf.split(f"location ~ {MESH_PATHS} {{", 1)[1].split("}", 1)[0]
 
         assert "gzip on;" in mesh_location
-        assert "gzip_types application/sla;" in mesh_location
+        assert (
+            "gzip_types application/sla application/vnd.printstash.viewer-mesh;"
+            in mesh_location
+        )
         assert "gzip_proxied any;" in mesh_location
 
     def test_viewer_meshes_stream_without_proxy_temp_files(self) -> None:
         """A slow client must not make nginx spool a large mesh to disk."""
         conf = (_root() / "frontend" / "nginx.conf").read_text()
-        mesh_location = conf.split(
-            r"location ~ ^/api/v1/(files/\d+|share/[^/]+/files/\d+)/stl$ {", 1
-        )[1].split("}", 1)[0]
+        mesh_location = conf.split(f"location ~ {MESH_PATHS} {{", 1)[1].split("}", 1)[0]
 
         assert "proxy_buffering off;" in mesh_location
         assert "proxy_pass http://api:8000;" in mesh_location
@@ -90,7 +114,7 @@ class TestFrontendNginxConf:
         """Both are matched for a mesh path; the regex must be the one declared."""
         conf = (_root() / "frontend" / "nginx.conf").read_text()
 
-        assert conf.index("/stl$ {") < conf.index("location /api/v1/ {")
+        assert conf.index(MESH_PATHS) < conf.index("location /api/v1/ {")
 
     def test_pdf_worker_modules_revalidate_their_response_headers(self) -> None:
         """A corrected module MIME type must not stay stale in browser caches."""
@@ -115,6 +139,19 @@ class TestFrontendNginxConf:
         assert 'X-Content-Type-Options "nosniff"' in conf
         assert 'Referrer-Policy "strict-origin-when-cross-origin"' in conf
         assert "Permissions-Policy" in conf
+
+    def test_frontend_csp_compiles_webassembly_but_never_evaluates_script(
+        self,
+    ) -> None:
+        """The viewer's mesh decoder is WebAssembly; script eval stays refused."""
+        conf = (_root() / "frontend" / "security-headers.conf").read_text()
+        (policy,) = re.findall(r'Content-Security-Policy "([^"]*)"', conf)
+        directives = dict(
+            directive.strip().split(" ", 1) for directive in policy.split(";")
+        )
+
+        assert directives["script-src"] == "'self' 'wasm-unsafe-eval'"
+        assert "'unsafe-eval'" not in policy.split()
 
     def test_preview_blobs_are_allowed_by_frontend_csp(self) -> None:
         conf = (_root() / "frontend" / "security-headers.conf").read_text()

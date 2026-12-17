@@ -891,6 +891,7 @@ fn indexed_faces(
 }
 
 mod translated;
+mod viewer_mesh;
 mod volume;
 
 /// Measure indexed topology without retaining a Python buffer across detach.
@@ -988,7 +989,9 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.py().get_type::<ProjectConversionError>(),
     )?;
     module.add("MESH_BUFFER_ABI", 1)?;
+    module.add("VIEWER_MESH_ABI", 1)?;
     module.add_function(wrap_pyfunction!(mesh_buffers::widen_mesh, module)?)?;
+    module.add_function(wrap_pyfunction!(viewer_mesh::encode_viewer_mesh, module)?)?;
     module.add_class::<AsciiStlReader>()?;
     module.add("OBJ_PREVIEW_ABI", obj::OBJ_PREVIEW_ABI)?;
     module.add_class::<obj::ObjPreview>()?;
