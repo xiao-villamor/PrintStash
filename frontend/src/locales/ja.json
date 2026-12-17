@@ -2346,6 +2346,7 @@
   "Automatic physical deletion requires a Verified probe.": "データを自動で物理削除できるのは、ストレージの検証結果が「検証済み」の場合のみです。",
   "nav.vault": "ライブラリ",
   "nav.inbox": "インポート待ち",
+  "nav.inboxCompact": "取込待ち",
   "nav.similar": "類似モデル",
   "nav.model": "モデル",
   "nav.multipart": "マルチパートモデル",
@@ -2651,6 +2652,7 @@
   "nav.logOut": "ログアウト",
   "repro.previewToolpath": "ツールパスをプレビュー",
   "repro.toolpathPreview": "ツールパスプレビュー",
+  "viewer.rotatePreview": "プレビューを回転",
   "viewer.loadingToolpath": "ツールパスを読み込み中…",
   "viewer.preparingToolpath": "ツールパスを準備中… 準備ができるとここに表示されます。",
   "viewer.renderFailed": "G-code の描画に失敗しました",
@@ -8122,18 +8124,18 @@
     "other": "{count}件の印刷に電気代がありません。"
   },
   "costReports.setup.review": {
-    "other": "{count}件の印刷で材料の確認が必要です。下の記録から開いてください。"
+    "other": "{count}件の印刷で材料の確認が必要です。"
   },
   "costReports.setup.other": {
-    "other": "{count}件の印刷で他の価格情報が不足しています。下の記録から開いてください。"
+    "other": "{count}件の印刷で他の価格情報が不足しています。"
   },
   "costReports.setup.energy": {
-    "other": "{count}件の印刷に電力量の記録がありません。プリンターにプラグがありません。"
+    "other": "{count}件の印刷に電力量の記録がありません。"
   },
   "costReports.setup.setRates": "プリンター料金を設定",
   "costReports.setup.setPrices": "フィラメント価格を設定",
   "costReports.setup.setTariff": "電気料金を設定",
-  "costReports.setup.assignPlug": "プラグを割り当て",
+  "costReports.setup.checkPrinter": "プリンター設定を確認",
   "costReports.energy": "印刷時の電力量",
   "costReports.powerHelp": "プリンターのテレメトリでコンセントを割り当てる",
   "costReports.pricingHelp": "明細の通貨とプリンターの稼働費を確認",
@@ -8638,6 +8640,7 @@
   "workshop.openInbox": "受信トレイ",
   "workshop.noLastCollection": "ライブラリでコレクションを開くと、ここから戻れます。",
   "workshop.noPrinters": "プリンターはまだありません。プリンターページで追加してください。",
+  "workshop.noSharedPrinters": "共有されているプリンターはありません。",
   "workshop.noPrintsMonth": "過去30日間に完了した印刷はありません。",
   "workshop.noUtilization": "今週のプリンターの記録はありません。",
   "workshop.nothingNeedsYou": "対応が必要なものはありません。",

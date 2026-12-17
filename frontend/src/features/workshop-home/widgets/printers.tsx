@@ -8,6 +8,7 @@ import { PrinterProgress } from "@/components/printer-progress";
 import { PrinterStatusBadge } from "@/components/printer-status-badge";
 import { SpoolMark } from "@/features/printers/spool-mark";
 import { spoolDisplayColor } from "@/features/printers/spool-display";
+import { useAuth } from "@/lib/auth-context";
 import { formatDuration, formatNumber } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { Link } from "@/lib/link";
@@ -41,6 +42,7 @@ function printerStatus(value: string): PrinterStatus {
 
 export function PrintersWidget() {
   const { t } = useI18n();
+  const { user } = useAuth();
   const summary = useWorkshopPrinters();
   if (summary.isError) {
     return (
@@ -64,9 +66,13 @@ export function PrintersWidget() {
     return (
       <Panel
         title={t("nav.printers")}
-        action={<PanelLink href="/printers" label={t("nav.printers")} />}
+        action={
+          user?.is_superuser ? <PanelLink href="/printers" label={t("nav.printers")} /> : undefined
+        }
       >
-        <Note icon={Printer}>{t("workshop.noPrinters")}</Note>
+        <Note icon={Printer}>
+          {user?.is_superuser ? t("workshop.noPrinters") : t("workshop.noSharedPrinters")}
+        </Note>
       </Panel>
     );
   }
@@ -77,10 +83,13 @@ export function PrintersWidget() {
         a.name.localeCompare(b.name),
     )
     .slice(0, PRINTER_LIMIT);
+  // Active jobs also include uploads and pauses. Count the printers actually
+  // printing before the widget takes its display slice.
+  const printing = fleet.printers.filter((printer) => printer.status === "printing").length;
   const status = [
     t("workshop.printingCount", {
-      value1: formatNumber(fleet.active_jobs),
-      count: fleet.active_jobs,
+      value1: formatNumber(printing),
+      count: printing,
     }),
     t("workshop.queuedCount", {
       value1: formatNumber(fleet.queued_jobs),
@@ -99,9 +108,9 @@ export function PrintersWidget() {
       }
     >
       {/* The rows share the cell's height, so a short fleet fills its widget instead of leaving a gap. */}
-      <div className="h-full overflow-x-auto">
-        <table className="h-full w-full min-w-xl text-sm">
-          <thead>
+      <div className="@container/fleet relative h-full overflow-x-auto">
+        <table className="w-full text-sm @min-[43rem]/fleet:h-full">
+          <thead className="@max-[43rem]/fleet:sr-only">
             <tr className="h-9 border-b border-border text-xs text-muted-foreground">
               <th scope="col" className="px-4 py-2 text-start font-medium">
                 {t("Printer")}
@@ -138,8 +147,11 @@ function PrinterRow({ row }: { row: FleetRow }) {
   const slots = row.loaded_material_slots ?? [];
   const running = row.current_job_name !== null && row.progress !== null;
   return (
-    <tr className="hover:bg-muted/40">
-      <th scope="row" className="max-w-56 px-4 py-2.5 text-start font-medium">
+    <tr className="hover:bg-muted/40 @max-[43rem]/fleet:grid @max-[43rem]/fleet:grid-cols-[minmax(0,1fr)_auto] @max-[43rem]/fleet:items-center @max-[43rem]/fleet:gap-2 @max-[43rem]/fleet:px-4 @max-[43rem]/fleet:py-3 @max-[43rem]/fleet:[&>*]:p-0">
+      <th
+        scope="row"
+        className="min-w-0 px-4 py-2.5 text-start font-medium @min-[43rem]/fleet:max-w-56"
+      >
         <Link
           id={nameId}
           href={`/printers/${row.printer_id}`}
@@ -156,7 +168,7 @@ function PrinterRow({ row }: { row: FleetRow }) {
       <td className="px-3 py-2.5">
         <PrinterStatusBadge status={status} />
       </td>
-      <td className="max-w-64 px-3 py-2.5">
+      <td className="min-w-0 px-3 py-2.5 text-xs @min-[43rem]/fleet:max-w-64 @min-[43rem]/fleet:text-sm">
         {row.current_job_name ? (
           <span className="block truncate">{row.current_job_name}</span>
         ) : (
@@ -167,7 +179,7 @@ function PrinterRow({ row }: { row: FleetRow }) {
           </span>
         )}
       </td>
-      <td className="px-3 py-2.5">
+      <td className="px-3 py-2.5 @max-[43rem]/fleet:col-span-full @max-[43rem]/fleet:row-start-3">
         {running ? (
           <div className="grid gap-1">
             <PrinterProgress value={(row.progress ?? 0) * 100} labelledBy={nameId} />
@@ -186,7 +198,7 @@ function PrinterRow({ row }: { row: FleetRow }) {
           <span className="text-muted-foreground">—</span>
         )}
       </td>
-      <td className="px-4 py-2.5">
+      <td className="px-4 py-2.5 @max-[43rem]/fleet:max-w-24 @max-[43rem]/fleet:wrap-anywhere">
         {slots.length === 0 ? (
           <span className="text-xs text-muted-foreground">{t("workshop.noFilament")}</span>
         ) : (

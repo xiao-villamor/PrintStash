@@ -13,13 +13,9 @@ import { useI18n } from "@/lib/i18n";
 import { AddWidgetsModal } from "./add-widgets-modal";
 import { Note, ReadError } from "./panel";
 import { WIDGETS } from "./widgets/registry";
-import { GAP, ROW, addWidget, inReadingOrder } from "./grid/layout";
+import { addWidget } from "./grid/layout";
 import type { HomeEditor } from "./use-home-editor";
 import { WidgetGrid } from "./grid/widget-grid";
-
-function span(rows: number) {
-  return rows * ROW + (rows - 1) * GAP;
-}
 
 /** Customize while viewing; while editing, add widgets, restore the default, and finish. */
 export function HomeEditActions({ editor }: { editor: HomeEditor }) {
@@ -118,19 +114,8 @@ export function HomeDashboard({ editor }: { editor: HomeEditor }) {
             {t(wide ? "workshop.grid.empty" : "workshop.grid.emptyNarrow")}
           </Note>
         </div>
-      ) : wide ? (
-        <WidgetGrid editor={editor} />
       ) : (
-        <div className="grid gap-4">
-          {inReadingOrder(shown).map((item) => {
-            const { Component } = WIDGETS[item.widget];
-            return (
-              <div key={item.widget} className="min-w-0" style={{ height: span(item.h) }}>
-                <Component />
-              </div>
-            );
-          })}
-        </div>
+        <WidgetGrid editor={editor} />
       )}
     </>
   );

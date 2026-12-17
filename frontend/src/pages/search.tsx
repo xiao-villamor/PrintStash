@@ -1,11 +1,12 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, LayoutGrid, List, Search } from "lucide-react";
+import { ArrowLeft, ImageIcon, LayoutGrid, List, Search } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import { SearchFilterControls } from "@/components/search-filter-controls";
 import { SearchPreferences } from "@/components/search-preferences";
 import { SearchSavedViews } from "@/components/search-saved-views";
 import { LibrarySearch } from "@/components/library-search";
+import { useCollectionsPane } from "@/lib/collections-pane-context";
 import { useMediaQuery } from "@/lib/use-media-query";
 import {
   readSearchFilters,
@@ -46,6 +47,8 @@ export default function SearchPage() {
 
 function SearchContent() {
   const desktop = useMediaQuery("(min-width: 768px)");
+  const pane = useCollectionsPane();
+  const sidebarSearch = desktop && pane?.open && pane.mode === "search";
   const { t } = useI18n();
   const { user } = useAuth();
   const router = useRouter();
@@ -155,18 +158,19 @@ function SearchContent() {
     router.push(`/search?${updated}`);
   }
   return (
-    <div className="relative flex h-full flex-col overflow-y-auto bg-background pb-24 md:overflow-hidden md:pb-0">
+    <div className="@container/search relative flex h-full flex-col overflow-y-auto bg-background md:[@media(min-height:32rem)]:overflow-hidden">
       <div className="shrink-0 px-4 pb-3 pt-6 sm:ps-6 sm:pe-8.5 [&>div]:flex-row [&>div]:justify-between [&_p]:truncate">
         <PageHeader
           actions={
             <Button
               variant="outline"
               size="xs"
-              className="shrink-0"
+              className="shrink-0 @max-[26rem]/search:size-10 @max-[26rem]/search:p-0"
+              title={t("aiSearch.backToLibrary")}
               onClick={() => router.push("/")}
             >
               <ArrowLeft className="h-4 w-4" aria-hidden />
-              {t("aiSearch.backToLibrary")}
+              <span className="@max-[26rem]/search:sr-only">{t("aiSearch.backToLibrary")}</span>
             </Button>
           }
           title={uiText("Search")}
@@ -182,8 +186,11 @@ function SearchContent() {
         />
       </div>
       {!imageMode && !modelId && (
-        <section aria-label={t("aiSearch.searchOptions")} className="shrink-0 px-4 sm:px-6">
-          {!desktop && (
+        <section
+          aria-label={t("aiSearch.searchOptions")}
+          className="@container/options shrink-0 px-4 sm:px-6"
+        >
+          {!sidebarSearch && (
             <div className="mb-4">
               <LibrarySearch />
             </div>
@@ -226,16 +233,18 @@ function SearchContent() {
               showQuery={false}
               onChange={applySearch}
               actions={
-                <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-xs text-muted-foreground">
+                <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground @min-[34rem]/options:ml-auto @min-[34rem]/options:w-auto @min-[34rem]/options:justify-end">
                   <Button
                     type="button"
                     variant="outline"
                     size="xs"
-                    className="h-9"
+                    className="h-9 @max-[21rem]/options:w-9 @max-[21rem]/options:p-0"
+                    title={uiText("Image search")}
                     disabled={!visualReady}
                     onClick={() => router.push("/search?image=1")}
                   >
-                    {uiText("Image search")}
+                    <ImageIcon className="size-4 @min-[21rem]/options:hidden" aria-hidden />
+                    <span className="@max-[21rem]/options:sr-only">{uiText("Image search")}</span>
                   </Button>
                   {user && (
                     <SearchSavedViews
@@ -244,25 +253,33 @@ function SearchContent() {
                       onSelect={(value) => router.push(`/search?${writeSearchFilters(value)}`)}
                     />
                   )}
-                  {!!items.length && (
-                    <span role="status" className="whitespace-nowrap">
-                      {resultCount}
-                    </span>
-                  )}
-                  <div className="flex gap-1" role="group" aria-label={t("aiSearch.resultView")}>
-                    {(["grid", "list"] as const).map((mode) => (
-                      <Button
-                        key={mode}
-                        variant="ghost"
-                        size="xs"
-                        className={view === mode ? "bg-accent text-accent-foreground" : undefined}
-                        aria-label={t(mode === "grid" ? "aiSearch.gridView" : "aiSearch.listView")}
-                        aria-pressed={view === mode}
-                        onClick={() => setView(mode)}
-                      >
-                        {uiText(mode === "grid" ? "Grid" : "List")}
-                      </Button>
-                    ))}
+                  <div className="flex w-full items-center gap-2 @min-[34rem]/options:w-auto">
+                    {!!items.length && (
+                      <span role="status" className="whitespace-nowrap">
+                        {resultCount}
+                      </span>
+                    )}
+                    <div
+                      className="ml-auto flex gap-1"
+                      role="group"
+                      aria-label={t("aiSearch.resultView")}
+                    >
+                      {(["grid", "list"] as const).map((mode) => (
+                        <Button
+                          key={mode}
+                          variant="ghost"
+                          size="xs"
+                          className={view === mode ? "bg-accent text-accent-foreground" : undefined}
+                          aria-label={t(
+                            mode === "grid" ? "aiSearch.gridView" : "aiSearch.listView",
+                          )}
+                          aria-pressed={view === mode}
+                          onClick={() => setView(mode)}
+                        >
+                          {uiText(mode === "grid" ? "Grid" : "List")}
+                        </Button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               }
@@ -270,7 +287,7 @@ function SearchContent() {
           </div>
         </section>
       )}
-      <div className="relative px-4 py-4 sm:px-6 md:min-h-0 md:flex-1 md:overflow-y-auto md:overscroll-y-contain">
+      <div className="relative px-4 py-4 sm:px-6 shrink-0 md:[@media(min-height:32rem)]:min-h-0 md:[@media(min-height:32rem)]:flex-1 md:[@media(min-height:32rem)]:overflow-y-auto md:[@media(min-height:32rem)]:overscroll-y-contain">
         {imageMode && (
           <SearchImageInput
             image={image}

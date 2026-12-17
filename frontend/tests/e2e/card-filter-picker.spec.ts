@@ -176,7 +176,12 @@ test.describe("Library filters and card actions", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto("/");
-    const picker = await openFilters(page);
+    const trigger = page.getByRole("button", { name: "Filters", exact: true });
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    const picker = page.getByRole("dialog", { name: "Filter Models" });
+    await expect(picker).toHaveAttribute("aria-modal", "true");
+    await expect(picker.getByRole("searchbox")).toBeFocused();
     await picker.getByRole("searchbox").fill("pla");
     await expect(picker.getByRole("checkbox", { name: "PLA", exact: true })).toBeVisible();
     await page.keyboard.press("Tab");
@@ -187,6 +192,8 @@ test.describe("Library filters and card actions", () => {
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
     expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(844);
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
   });
 
   test("failed filter values offer retry without discarding active filters", async ({ page }) => {

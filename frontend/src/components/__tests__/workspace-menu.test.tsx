@@ -269,10 +269,13 @@ describe("WorkspaceMenu", () => {
     await userEvent.click(within(languages).getByRole("menuitemradio", { name: "Español" }));
     expect(await screen.findByRole("menuitem", { name: "Cerrar sesión" })).toBeVisible();
   });
-  it("opens the shared keyboard help from mobile More", async () => {
+  it("keeps keyboard help off mobile More but available from a keyboard", async () => {
     renderMenu({ mobile: true });
     const menu = await openMenu(true);
-    await userEvent.click(within(menu).getByRole("menuitem", { name: "Keyboard shortcuts" }));
+    expect(within(menu).queryByRole("menuitem", { name: "Keyboard shortcuts" })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(menu).not.toBeInTheDocument());
+    await userEvent.keyboard("?");
     expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).toHaveTextContent(
       "Find and move around",
     );

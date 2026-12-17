@@ -69,8 +69,8 @@ function StorageFigures({ inventory }: { inventory: StorageInventory }) {
     <div className="grid content-start gap-3 p-4">
       <div className="grid gap-2.5">
         <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
-          <p className="flex items-baseline gap-2">
-            <span className="text-2xl font-semibold tracking-tight tabular-nums">
+          <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <span className="text-2xl font-semibold tracking-tight whitespace-nowrap tabular-nums">
               {formatBytes(stored)}
             </span>
             <span className="text-xs text-muted-foreground">{t("workshop.keptByPrintStash")}</span>
@@ -101,7 +101,9 @@ function StorageFigures({ inventory }: { inventory: StorageInventory }) {
                   aria-hidden
                   className={`size-2 rounded-full ${USE_SWATCH[Math.min(index, USE_SWATCH.length - 1)]}`}
                 />
-                <span className="truncate">{t(USE_LABEL[entry.use])}</span>
+                <span className="wrap-anywhere @min-[72rem]/page:truncate">
+                  {t(USE_LABEL[entry.use])}
+                </span>
                 <span className="font-mono text-xs tabular-nums">{formatBytes(entry.bytes)}</span>
                 <span className="text-end font-mono text-xs text-muted-foreground tabular-nums">
                   {formatPercent(stored > 0 ? Math.round((entry.bytes / stored) * 100) : 0)}

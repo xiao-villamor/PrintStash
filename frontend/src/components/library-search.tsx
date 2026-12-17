@@ -129,6 +129,10 @@ export function LibrarySearch({
   const AiModeIcon = aiActive ? Check : Sparkles;
   const showAi = sidebar || aiEnabled;
   const showCamera = !sidebar && visualReady;
+  const searchHint =
+    desktop && !sidebar
+      ? t("Search Models, files and tags")
+      : t(showAi ? "Search" : "aiSearch.searchLibrary");
 
   useEffect(() => {
     const next = value.trim();
@@ -213,7 +217,7 @@ export function LibrarySearch({
       }}
     >
       <form
-        className={`flex h-9 min-w-0 items-center gap-1 rounded-md border border-input bg-field-surface px-1.5 hover:border-border-strong focus-within:border-muted-foreground ${sidebar ? "w-full shrink-0" : "flex-1"}`}
+        className={`@container/search-field flex h-9 min-w-0 items-center gap-1 rounded-md border border-input bg-field-surface px-1.5 hover:border-border-strong focus-within:border-muted-foreground ${sidebar ? "w-full shrink-0" : "flex-1"}`}
         role="search"
         onSubmit={(event) => {
           event.preventDefault();
@@ -241,14 +245,14 @@ export function LibrarySearch({
           spellCheck={false}
           aria-label={t("aiSearch.searchLibrary")}
           className="h-full flex-1 rounded-none border-0 bg-transparent px-1 py-0 text-field focus:ring-0 [&::-webkit-search-cancel-button]:hidden"
-          placeholder={t(aiActive ? "aiSearch.describeModel" : "Search Models, files and tags")}
+          placeholder={aiActive ? t("aiSearch.describeModel") : searchHint}
           value={value}
           onChange={(event) => changeValue(event.target.value)}
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={() => setComposing(false)}
         />
         <div className="flex shrink-0 items-center gap-0.5">
-          {!value && !showAi && !showCamera && (
+          {desktop && !value && !showAi && !showCamera && (
             <kbd
               aria-hidden
               className="pointer-events-none mr-1 rounded-md border border-border bg-muted px-1 font-mono text-2xs text-muted-foreground"
@@ -275,7 +279,9 @@ export function LibrarySearch({
               onClick={toggleAi}
             >
               <AiModeIcon className={aiActive ? "size-3.5 text-success" : "size-3.5"} aria-hidden />
-              {t(aiActive ? "aiSearch.activeLabel" : "aiSearch.settingsTitle")}
+              <span className="sr-only @min-[16rem]/search-field:not-sr-only">
+                {t(aiActive ? "aiSearch.activeLabel" : "aiSearch.settingsTitle")}
+              </span>
             </Button>
           )}
           {showCamera && (

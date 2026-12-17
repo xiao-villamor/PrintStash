@@ -70,9 +70,10 @@
 
 .settings-safety-rows > div {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 4px 16px;
   padding: 12px 0;
   border-bottom: 1px solid var(--border);
 }
@@ -82,12 +83,15 @@
 }
 
 .settings-safety-rows dt {
+  flex: 1 1 11rem;
+  min-width: 0;
   font-weight: 500;
 }
 
 .settings-safety-rows dd {
+  max-width: 100%;
   text-align: right;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .settings-overview-pair {
@@ -189,7 +193,17 @@
   width: fit-content;
 }
 
-@container (max-width: 38rem) {
+@container (width < 46rem) {
+  .settings-access-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .settings-access-fields :is(button, select) {
+    min-height: 2.75rem;
+  }
+}
+
+@container (width < 30rem) {
   .settings-access-fields {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -242,6 +256,12 @@
   font-size: 14px;
   font-weight: 400;
   line-height: 20px;
+}
+
+/* Localized option names can wrap in a base-select trigger. */
+:where(.settings-main, .settings-dialog) select {
+  height: auto;
+  overflow-wrap: anywhere;
 }
 
 :where(.settings-main, .settings-dialog) textarea {
@@ -569,6 +589,7 @@ div:has(> .settings-page) {
 }
 
 .settings-main {
+  position: relative;
   min-height: 0;
   overflow-y: auto;
   padding-inline-end: 8px;
@@ -589,18 +610,6 @@ div:has(> .settings-page .settings-layout-single) {
   /* Its own scrollbar sits in the frame's reserved gutter, not over the cards. */
   margin-inline-end: -8px;
   padding-inline-end: 0;
-}
-
-/* Phones have overlay scrollbars: reserving a gutter only shifts the cards left. */
-@media (max-width: 767px) {
-  .settings-layout-single > .settings-main {
-    margin-inline-end: 0;
-  }
-
-  .settings-main {
-    padding-inline-end: 0;
-    scrollbar-gutter: auto;
-  }
 }
 
 .settings-main:has(> .settings-ai-subpage) {
@@ -631,6 +640,45 @@ div:has(> .settings-page .settings-layout-single) {
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   container-type: size;
+}
+
+/* Keep one scroll position across phone rotations. A fixed heading plus
+   two nested scrolling panels can leave only the border of an AI card. */
+@container page (width < 56rem) {
+  .settings-frame {
+    gap: 16px;
+    overflow-y: auto;
+    scroll-padding-top: 4.5rem;
+  }
+
+  .settings-frame > .settings-layout {
+    flex: none;
+  }
+
+  /* The frame now scrolls. A second gutter would push Trash beyond it. */
+  .settings-layout-single > .settings-main {
+    margin-inline-end: 0;
+  }
+
+  .settings-main {
+    padding-inline-end: 0;
+  }
+
+  .settings-section-picker {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--background);
+  }
+
+  .settings-main,
+  .settings-main:has(> .settings-ai-subpage),
+  .settings-ai-subpage > .settings-card > .settings-card-box {
+    container-type: inline-size;
+    overflow: visible;
+    overscroll-behavior: auto;
+    scrollbar-gutter: auto;
+  }
 }
 
 @media (forced-colors: none) {

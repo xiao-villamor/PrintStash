@@ -173,7 +173,7 @@ export function DocumentBrowser({
         aria-labelledby={headingId}
         className={
           modelId === undefined
-            ? "mx-4 my-5 overflow-hidden rounded-lg border border-border bg-card sm:mx-6"
+            ? "mx-4 my-5 shrink-0 overflow-hidden rounded-lg border border-border bg-card sm:mx-6"
             : "min-w-0"
         }
       >

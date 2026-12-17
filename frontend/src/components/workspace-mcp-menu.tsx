@@ -11,7 +11,7 @@ import {
 } from "@/lib/mcp-setup";
 
 const itemClass =
-  "flex min-h-9 w-full items-center gap-2.5 rounded-md px-2.5 py-1 text-start text-field hover:bg-muted focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "flex min-h-9 w-full items-center gap-2.5 rounded-md px-2.5 py-1 text-start text-field hover:bg-muted focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-md:min-h-11 pointer-coarse:min-h-11";
 
 export function WorkspaceMcpMenu({
   userId,
@@ -46,6 +46,7 @@ export function WorkspaceMcpMenu({
       submenu
       portal
       align="start"
+      className="col-span-full"
       contentClassName="w-max min-w-52 border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
       trigger={
         <button

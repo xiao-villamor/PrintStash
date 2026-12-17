@@ -439,12 +439,15 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                 </Button>
               </CardHeader>
               <CardContent className="p-0">
-                <fieldset aria-label={t("inbox.filesToImport")}>
+                <fieldset
+                  aria-label={t("inbox.filesToImport")}
+                  className="@container/files min-w-0"
+                >
                   <div className="divide-y divide-border/70">
                     {choices.map((file) => (
                       <label
                         key={file.id}
-                        className="flex cursor-action items-center gap-3 px-5 py-4 hover:bg-muted/50"
+                        className="grid cursor-action grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-5 py-4 hover:bg-muted/50 @min-[24rem]/files:grid-cols-[auto_minmax(0,1fr)_auto]"
                       >
                         <Checkbox
                           checked={selected.includes(file.id)}
@@ -452,14 +455,14 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                           ariaLabel={t("inbox.selectFile", { name: file.name })}
                         />
 
-                        <div className="min-w-0 flex-1 text-sm font-medium">
-                          <span className="block truncate">{file.name}</span>
+                        <div className="min-w-0 text-sm font-medium">
+                          <span className="block wrap-anywhere">{file.name}</span>
                           {item.manifest.schema_version === 3 &&
                             item.manifest.profiles[file.id] && (
                               <ProfileFacts profile={item.manifest.profiles[file.id]} />
                             )}
                         </div>
-                        <span className="shrink-0 text-xs uppercase text-muted-foreground">
+                        <span className="text-xs uppercase text-muted-foreground @max-[24rem]/files:col-start-2">
                           {[file.file_type, file.size === null ? null : formatBytes(file.size)]
                             .filter(Boolean)
                             .join(" · ")}

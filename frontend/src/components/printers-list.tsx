@@ -447,7 +447,7 @@ export function PrintersPage() {
                     }
                   />
                 </div>
-                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3 @max-[24rem]/fleet:w-full">
                   <Button
                     type="button"
                     variant="outline"
@@ -467,7 +467,7 @@ export function PrintersPage() {
                     aria-label={uiText("Group")}
                     value={selectedGroup ?? ""}
                     onChange={(event) => setSelectedGroup(event.target.value || null)}
-                    className="h-8 w-37.5 min-w-0 px-2.5 text-sm text-foreground"
+                    className="min-h-8 w-44 min-w-0 px-2.5 py-1 text-sm text-foreground wrap-anywhere @max-[24rem]/fleet:flex-[1_1_10rem]"
                   >
                     <option value="">{uiText("All groups")}</option>
                     {printerGroups.map(([name]) => (
@@ -830,9 +830,9 @@ function FleetPrinterCard({
               <PrinterCardArtwork key={artworkUrl} url={artworkUrl} model={model} />
             )}
             <div className="grid min-w-0 flex-1 grid-cols-1 content-start gap-3 px-4 py-4 text-xs">
-              <div className="flex min-w-0 items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <Heading className="truncate text-lg font-semibold leading-tight tracking-tight">
+              <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-2">
+                <div className="min-w-0 grow basis-40">
+                  <Heading className="wrap-anywhere text-lg font-semibold leading-tight tracking-tight">
                     <Link
                       href={`/printers/${printer.id}`}
                       title={printer.name}
@@ -845,13 +845,13 @@ function FleetPrinterCard({
                       />
                     </Link>
                   </Heading>
-                  <p className="mt-1 truncate text-xs text-muted-foreground">
+                  <p className="mt-1 wrap-anywhere text-xs text-muted-foreground">
                     {providerLabel(printer)}
                     {printer.capabilities.support_level === "beta" ? ` · ${uiText("Beta")}` : ""}
                     {!grouped && printer.group ? ` · ${printer.group}` : ""}
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {onCamera && (
                     <Button
                       variant="outline"
@@ -868,10 +868,10 @@ function FleetPrinterCard({
                 </div>
               </div>
               <div className="@container/printer-details">
-                <div className="flex flex-col gap-3 @min-[16rem]/printer-details:flex-row @min-[16rem]/printer-details:items-start">
+                <div className="flex flex-col gap-3 @min-[18rem]/printer-details:flex-row @min-[18rem]/printer-details:items-start">
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex min-h-5 items-center justify-between gap-2">
-                      <span className="truncate text-muted-foreground">
+                      <span className="min-w-0 wrap-anywhere text-muted-foreground">
                         {uiText("Current job")}
                       </span>
                       {progress !== null && (
@@ -881,7 +881,7 @@ function FleetPrinterCard({
                       )}
                     </div>
                     <p
-                      className="truncate text-sm font-semibold"
+                      className="min-h-[2lh] line-clamp-2 wrap-anywhere text-sm font-semibold"
                       title={row?.current_job_name ?? undefined}
                     >
                       {row?.current_job_name ??
@@ -1004,11 +1004,11 @@ function FleetTelemetryReadings({ telemetry }: { telemetry: FleetPrinterTelemetr
   if (readings.every(({ value }) => value == null)) return null;
 
   return (
-    <dl className="grid min-w-0 gap-y-1 border-s border-border ps-2 @min-[16rem]/printer-details:w-36 @min-[16rem]/printer-details:shrink-0">
+    <dl className="grid min-w-0 gap-y-1 border-border @min-[18rem]/printer-details:w-36 @min-[18rem]/printer-details:shrink-0 @min-[18rem]/printer-details:border-s @min-[18rem]/printer-details:ps-2">
       {readings.map(({ label, value, unit }) =>
         value == null ? null : (
           <div key={label} className="flex items-baseline justify-between gap-1.5">
-            <dt className="min-w-0 truncate text-muted-foreground" title={label}>
+            <dt className="min-w-0 wrap-anywhere text-muted-foreground">
               {unit === "%" && (
                 <Fan
                   aria-hidden="true"

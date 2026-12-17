@@ -15,7 +15,6 @@ import {
   useWorkshopReads,
   type WorkshopModelsView,
 } from "../reads";
-import { useFitItems } from "../grid/use-fit-items";
 import { RowLink } from "./row-link";
 
 const MODEL_VIEWS = ["added", "printed"] as const satisfies readonly WorkshopModelsView[];
@@ -88,11 +87,12 @@ export function RecentModelsWidget() {
   const loading = !models.isError && !models.isFetchedAfterMount;
   const body = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLUListElement>(null);
-  useFitItems(body);
   // The printed order puts never-printed models last; they belong to the other list.
   const items =
     models.data?.items.filter((item) => view === "added" || lastPrinted(item) !== null) ?? [];
-  const rack = useCardRows(body, grid, items.length);
+  // Only measure mounted cards. A cached result can already have the final count
+  // while its refresh still shows skeletons with no list to observe.
+  const rack = useCardRows(body, grid, loading ? 0 : items.length);
   const shown = rack ? items.slice(0, rack.rows * rack.columns) : items;
   return (
     <section
@@ -104,6 +104,7 @@ export function RecentModelsWidget() {
           variant="section"
           label={t("workshop.models")}
           className="-mb-px"
+          tabClassName="@max-[28rem]/models:h-auto @max-[28rem]/models:min-h-11 @max-[28rem]/models:flex-1 @max-[28rem]/models:justify-center @max-[28rem]/models:whitespace-normal @max-[28rem]/models:text-balance @max-[28rem]/models:text-field"
           active={view}
           tabs={MODEL_VIEWS.map((key) => ({ key, label: t(MODEL_VIEW_LABEL[key]) }))}
           onChange={setView}

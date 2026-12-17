@@ -144,7 +144,7 @@ export function SearchFilterControls({
             {uiText("Filters")}
           </Button>
           <label className="flex items-center gap-2 text-xs">
-            {t("aiSearch.sort")}
+            <span className="@max-[23rem]/options:sr-only">{t("aiSearch.sort")}</span>
             <select
               aria-label={t("aiSearch.sort")}
               className={FILTER_SELECT}

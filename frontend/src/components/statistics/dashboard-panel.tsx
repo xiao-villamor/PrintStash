@@ -124,6 +124,7 @@ function HeaderPicker<T extends string | number | null>({
       portal
       returnFocusRef={opener}
       aria-label={label}
+      className="min-w-0 max-w-full @max-[30rem]/panel:flex @max-[30rem]/panel:flex-[1_1_9rem] @max-[30rem]/panel:self-stretch"
       contentClassName="flex max-h-80 w-56 flex-col overflow-y-auto border border-border bg-popover p-1 text-popover-foreground shadow-lg"
       trigger={
         <Button
@@ -133,7 +134,7 @@ function HeaderPicker<T extends string | number | null>({
           variant={strong ? "outline" : "ghost"}
           size="xs"
           className={cn(
-            "h-7 gap-1 px-2",
+            "h-auto min-h-7 max-w-full gap-1 px-2 whitespace-normal wrap-anywhere pointer-coarse:min-h-11 @max-[30rem]/panel:w-full @max-[30rem]/panel:justify-between @max-[30rem]/panel:text-start",
             strong ? "text-sm font-semibold" : "bg-muted text-foreground hover:bg-border",
           )}
           aria-haspopup="menu"
@@ -204,7 +205,7 @@ function ChartToggle({
           aria-checked={value === chart}
           onClick={() => onChange(chart)}
           className={cn(
-            "h-6 rounded px-2 text-xs font-medium text-muted-foreground",
+            "h-6 rounded px-2 text-xs font-medium text-muted-foreground pointer-coarse:h-11",
             value === chart && "bg-accent text-foreground",
           )}
         >
@@ -259,7 +260,7 @@ function PanelMenu({
           type="button"
           variant="ghost"
           size="icon-sm"
-          className="size-7"
+          className="size-7 pointer-coarse:size-11"
           aria-haspopup="menu"
           aria-expanded={open}
           aria-label={label}
@@ -382,7 +383,9 @@ function EditingHeader({
       )}
       {printer !== undefined && (
         <>
-          <span className="text-sm text-muted-foreground">{uiText("dashboards.on")}</span>
+          <span className="text-sm text-muted-foreground @max-[30rem]/panel:hidden">
+            {uiText("dashboards.on")}
+          </span>
           <HeaderPicker
             label={uiText("Printer")}
             value={printer}
@@ -401,7 +404,9 @@ function EditingHeader({
       )}
       {scopes.includes("collection") && (
         <>
-          <span className="text-sm text-muted-foreground">{uiText("dashboards.in")}</span>
+          <span className="text-sm text-muted-foreground @max-[30rem]/panel:hidden">
+            {uiText("dashboards.in")}
+          </span>
           <HeaderPicker
             label={uiText("dashboards.collection")}
             value={panel.collection_id}
@@ -511,16 +516,18 @@ export function DashboardPanelCard({
       role="region"
       aria-labelledby={titleId}
       className={cn(
-        "group/panel flex h-full min-w-0 flex-col overflow-hidden",
+        "@container/panel group/panel flex h-full min-w-0 flex-col overflow-hidden",
         isEditing && "border-primary ring-2 ring-ring/20",
         dragging && "opacity-50",
       )}
     >
-      <div className="flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1 border-b bg-muted/30 py-1.5 pr-2 pl-4">
+      <div className="flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1 border-b bg-muted/30 py-1.5 pr-2 pl-4 pointer-coarse:py-1">
         <h2
           id={titleId}
           className={
-            isEditing && !costPanel ? "sr-only" : "min-w-0 flex-1 truncate text-sm font-semibold"
+            isEditing && !costPanel
+              ? "sr-only"
+              : "min-w-0 flex-[1_1_9rem] wrap-anywhere text-sm font-semibold @min-[30rem]/panel:truncate"
           }
         >
           {title}
@@ -528,11 +535,16 @@ export function DashboardPanelCard({
         {isEditing && !costPanel ? (
           <EditingHeader panel={panel} choices={choices} onChange={onChange} />
         ) : (
-          summary && <span className="text-xs text-muted-foreground">{summary}</span>
+          summary && (
+            <span className="min-w-0 wrap-anywhere text-xs text-muted-foreground @max-[26rem]/panel:order-last @max-[26rem]/panel:w-full">
+              {summary}
+            </span>
+          )
         )}
         <div
           className={cn(
             "flex items-center gap-0.5",
+            isEditing && !costPanel && "@max-[30rem]/panel:w-full @max-[30rem]/panel:justify-end",
             // The tools wait out of sight until the panel is pointed at or focused.
             !isEditing &&
               "ml-1 opacity-0 transition-opacity duration-press group-hover/panel:opacity-100 group-focus-within/panel:opacity-100 has-[[aria-expanded=true]]:opacity-100 pointer-coarse:opacity-100",
@@ -543,13 +555,14 @@ export function DashboardPanelCard({
               type="button"
               size="xs"
               variant={costPanel ? "outline" : "default"}
-              className="h-7"
+              className="h-7 pointer-coarse:h-11"
               onClick={onDone}
             >
               {uiText(costPanel ? "Cancel" : "Done")}
             </Button>
           ) : (
             <>
+              {/* On touch screens the menu moves panels without competing with vertical scrolling. */}
               <button
                 type="button"
                 draggable
@@ -557,7 +570,7 @@ export function DashboardPanelCard({
                 onDragEnd={onDragEnd}
                 aria-label={uiText("dashboards.dragPanel", { title })}
                 title={uiText("dashboards.dragHint")}
-                className="flex size-7 cursor-grab items-center justify-center rounded-md text-muted-foreground hover:bg-muted active:cursor-grabbing"
+                className="flex size-7 cursor-grab items-center justify-center rounded-md text-muted-foreground hover:bg-muted active:cursor-grabbing pointer-coarse:hidden"
               >
                 <GripVertical aria-hidden className="size-4" />
               </button>
@@ -566,7 +579,7 @@ export function DashboardPanelCard({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  className="size-7"
+                  className="size-7 pointer-coarse:size-11"
                   aria-label={uiText("dashboards.editPanel", { title })}
                   onClick={onEdit}
                 >

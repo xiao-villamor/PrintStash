@@ -1,3 +1,11 @@
+.model-detail-page {
+  /* The shell gives the page both dimensions. Stacked tabs can use the entire
+     inspector height on a landscape phone even when two columns would fit. */
+  container: model-detail / size;
+  overflow-y: auto;
+  position: relative;
+}
+
 .model-detail-layout {
   display: flex;
   gap: 1rem;
@@ -84,7 +92,6 @@
     flex-direction: column;
     padding: 0.5rem;
     gap: 0.5rem;
-    padding-bottom: 5.5rem;
   }
   .model-detail-visual {
     min-width: 0;
@@ -212,10 +219,11 @@
 .detail-printer-summary [data-status="ready"] i {
   background: var(--success);
 }
-@media (max-width: 1099px) {
+@container model-detail (width < 56rem) or (height < 32rem) {
   .model-detail-layout {
+    flex: none;
     flex-direction: column;
-    overflow: auto;
+    overflow: visible;
   }
   .model-detail-visual {
     flex: none;
@@ -238,9 +246,9 @@
     overflow: visible;
   }
 }
-@media (max-width: 699px) {
+@container model-detail (width < 44rem) {
   .model-detail-layout {
-    padding: 12px 12px 80px;
+    padding: 12px;
   }
   .model-detail-inspector {
     --detail-inspector-padding: 16px;
@@ -268,9 +276,12 @@
 .model-detail-preview .model-plate-picker {
   grid-area: plates;
 }
-@media (min-width: 1100px) {
+@container model-detail (width >= 56rem) and (height >= 32rem) {
   .model-detail-layout {
     overflow: clip;
+  }
+  .model-detail-inspector {
+    height: 100%;
   }
   .model-detail-tabs,
   .model-detail-print-tabs,
@@ -279,11 +290,6 @@
   }
   .model-detail-content {
     overscroll-behavior: contain;
-  }
-  .model-detail-heading .library-collection-title h1 {
-    font-size: 1.5rem;
-    font-weight: 600;
-    letter-spacing: -0.015em;
   }
   /* Reserve intrinsic rows for the dock and complete plate tray. Only the canvas shrinks. */
   .model-detail-preview {
@@ -301,21 +307,16 @@
   min-height: 0;
   height: 100%;
 }
-/* The grid row owns the canvas height; the shared toolpath layout must not
-   extend its larger standalone minimum into the camera dock. */
-.detail-preview-canvas .toolpath-workspace,
+/* Let the toolpath decide when to stack its controls. An independent width
+   check here can collapse the canvas between the two breakpoints. */
+.model-detail-preview:has(.toolpath-layout) {
+  flex: 1 0 auto;
+}
+.detail-preview-canvas .toolpath-workspace {
+  min-height: 100%;
+}
 .detail-preview-canvas .toolpath-viewport {
   min-height: 0;
-}
-@container model-preview (max-width: 28rem) {
-  .model-detail-preview:has(.toolpath-layout) {
-    flex: 1 0 auto;
-    grid-template-rows: auto auto auto minmax(20rem, max-content) auto auto;
-  }
-  .detail-preview-canvas:has(.toolpath-layout),
-  .detail-preview-canvas .toolpath-layout {
-    height: auto;
-  }
 }
 .detail-viewer-controls {
   display: contents;
@@ -323,6 +324,8 @@
 .detail-preview-heading {
   grid-area: heading;
   display: flex;
+  align-items: baseline;
+  column-gap: 12px;
   min-width: 0;
   padding: 10px 12px;
   background: var(--card);
@@ -331,6 +334,9 @@
   font-size: 0.875rem;
   font-weight: 600;
   white-space: nowrap;
+}
+.detail-preview-format {
+  display: none;
 }
 .detail-viewer-commandbar {
   grid-area: toolbar;
@@ -388,12 +394,57 @@
   color: var(--muted-foreground);
   font-size: 0.75rem;
 }
-@media (max-width: 699px) {
+@container model-preview (width < 56rem) {
+  .detail-preview-heading {
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    min-height: 44px;
+    padding-block: 0;
+  }
+  .detail-preview-heading h2 {
+    flex: 1;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .detail-preview-format {
+    display: inline-flex;
+    margin-inline-end: -8px;
+  }
+  .detail-preview-format[aria-expanded="false"] + .detail-preview-filename {
+    display: none;
+  }
+  .detail-preview-filename {
+    flex-basis: 100%;
+    padding-bottom: 10px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@media (width < 80rem), (pointer: coarse) {
+  .detail-viewer-commandbar select,
   .detail-viewer-commandbar button,
   .detail-viewer-dock button {
     min-width: 44px;
     min-height: 44px;
     height: auto;
+  }
+}
+@container model-preview (width < 35rem) {
+  .detail-viewer-commandbar {
+    gap: 4px;
+  }
+  .detail-viewer-overlays {
+    flex-basis: 100%;
+    order: 1;
+    border: 0;
+    padding: 0;
+  }
+  .detail-viewer-overlays button,
+  .detail-viewer-dock > div,
+  .detail-viewer-dock button {
+    flex: 1 0 auto;
   }
   .detail-viewer-dock {
     display: flex;
@@ -401,9 +452,19 @@
     justify-content: space-between;
     gap: 4px;
   }
+}
+@container model-preview (width < 21rem) {
+  .detail-mode-switch svg {
+    display: none;
+  }
+}
+/* The touch viewer offers an explicit rotate mode instead of wheel gestures. */
+@media (width < 54rem), (pointer: coarse) {
   .detail-viewer-dock p {
-    width: 100%;
-    order: 1;
+    display: none;
+  }
+  .detail-viewer-dock > div:last-child {
+    grid-column: -2;
   }
 }
 
@@ -476,11 +537,11 @@
   min-height: 36px;
   align-items: center;
 }
-.model-detail-heading > div:last-child > button {
+.model-detail-actions > button {
   height: 34px;
   padding-inline: 14px;
 }
-.model-detail-heading > div:last-child > .model-detail-favorite {
+.model-detail-actions > :is(.model-detail-favorite, .model-detail-edit) {
   width: 36px;
   padding: 0;
 }
@@ -495,11 +556,59 @@
 .model-detail-tabs [role="tab"] {
   line-height: 1.4;
 }
-/* One h1 scale at every width: the page title is 24px/600, never body text. */
 .model-detail-heading .library-collection-title h1 {
   font-size: 1.5rem;
   font-weight: 600;
   letter-spacing: -0.015em;
+}
+.model-detail-action-label {
+  display: none;
+}
+@container model-detail (width < 72rem) or (height < 32rem) {
+  /* The single Edit action includes the name. Keep inline rename for F2. */
+  .model-detail-heading .library-collection-title > button {
+    display: none;
+  }
+  .model-detail-actions > button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+@container model-detail (width < 56rem) or (height < 32rem) {
+  .model-detail-heading {
+    padding: 14px 16px 0;
+    gap: 6px;
+  }
+  .model-detail-heading .library-collection-title h1 {
+    width: 100%;
+    font-size: clamp(1.25rem, 5.5cqi, 1.5rem);
+    line-height: 1.2;
+    text-wrap: balance;
+  }
+  .model-detail-actions {
+    width: 100%;
+    gap: 4px;
+  }
+  .model-detail-action-label {
+    display: inline;
+  }
+  .model-detail-actions > button {
+    flex: 1 0 auto;
+    padding-inline: 6px;
+    font-size: 0.875rem;
+    box-shadow: none;
+    border: 0;
+  }
+  .model-detail-actions > button:is(.model-detail-favorite, .model-detail-edit) {
+    width: auto;
+  }
+  .model-detail-actions > button svg {
+    width: 18px;
+    height: 18px;
+  }
+  .model-detail-layout {
+    padding-top: 4px;
+  }
 }
 /* Immediate press feedback; the filled segment marks the selection. */
 .model-detail-tabs [role="tab"] {
@@ -515,11 +624,6 @@
 }
 .model-detail-tab-body {
   transform-origin: center top;
-}
-@media (min-width: 1100px) {
-  .model-detail-inspector {
-    height: 100%;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .model-detail-tabs [role="tab"]:active {
@@ -615,5 +719,25 @@
   .detail-delivery-layout > :nth-child(2) {
     padding-left: 32px;
     border-left: 1px solid var(--border);
+  }
+}
+
+/* The selected plate's name and the total each sit above the measurements. */
+@container plates (width < 28rem) {
+  .plate-estimates tr {
+    display: grid;
+    gap: 4px;
+    padding: 8px 12px;
+  }
+
+  .plate-estimates :is(th, td) {
+    padding: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+
+  .plate-estimates th[scope="row"] {
+    grid-column: 1 / -1;
   }
 }

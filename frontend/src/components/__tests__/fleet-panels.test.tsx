@@ -236,6 +236,7 @@ beforeEach(() => {
 });
 
 describe("FleetQueuePanel", () => {
+  afterEach(() => vi.unstubAllGlobals());
   it.each([
     { label: "member", auth: memberSession({ verified: true }) },
     { label: "unverified administrator", auth: adminSession({ verified: false }) },

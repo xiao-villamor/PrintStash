@@ -107,7 +107,7 @@ export function Modal({
       type="button"
       onClick={dismiss}
       disabled={!dismissible}
-      className="-mr-1.5 -mt-1 flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+      className="-mr-1.5 -mt-1 flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 max-lg:-my-2 max-lg:-mr-2 max-lg:size-11"
       aria-label={closeLabel}
     >
       <X className="h-4 w-4" />
@@ -120,7 +120,7 @@ export function Modal({
       labelledBy={labelledBy ?? (title ? titleId : undefined)}
       describedBy={description ? descriptionId : undefined}
       className={cn(
-        "flex max-h-[calc(100dvh-32px)] w-full flex-col overflow-hidden rounded-lg border border-border-strong bg-card text-card-foreground shadow-dialog",
+        "flex max-h-[calc(100dvh-32px)] w-full flex-col overflow-hidden rounded-lg border border-border-strong bg-card text-card-foreground shadow-dialog [--dialog-inset:1rem] lg:[--dialog-inset:1.5rem]",
         confirmation ? "max-w-120" : "max-w-160",
         className,
       )}
@@ -128,10 +128,10 @@ export function Modal({
       {title ? (
         <div
           className={cn(
-            "flex items-start gap-4 px-6",
+            "flex items-start gap-4 px-(--dialog-inset) max-lg:gap-2",
             confirmation
               ? "min-h-0 overflow-y-auto py-4"
-              : "shrink-0 border-b border-border pb-5 pt-6",
+              : "shrink-0 border-b border-border pb-5 pt-6 max-lg:py-4",
           )}
         >
           <div className="min-w-0 flex-1">
@@ -165,7 +165,7 @@ export function Modal({
         <div
           className={cn(
             "min-h-0 overflow-y-auto",
-            confirmation ? "px-6 pb-5" : "p-6",
+            confirmation ? "px-(--dialog-inset) pb-5" : "p-(--dialog-inset)",
             bodyClassName,
           )}
         >
@@ -175,8 +175,8 @@ export function Modal({
       {footer && (
         <div
           className={cn(
-            "flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-6",
-            confirmation ? "bg-card py-3" : "bg-plate py-4",
+            "flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-(--dialog-inset) max-lg:[&>button]:min-h-11 max-lg:[&>button]:px-3",
+            confirmation ? "bg-card py-3" : "bg-plate py-4 max-lg:py-3",
           )}
         >
           {footer}

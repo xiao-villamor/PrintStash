@@ -86,7 +86,7 @@ export function ModelSourceSummary({
                   type="button"
                   variant="ghost"
                   size="xs"
-                  className="-my-1 -me-2 h-auto min-h-7 px-2 text-sm"
+                  className="-my-1 -me-2 h-auto min-h-7 px-2 text-sm @max-[48rem]/model-detail:min-h-11"
                   onClick={onAddSource}
                 >
                   {uiText("modelDetail.addSourceLink")}

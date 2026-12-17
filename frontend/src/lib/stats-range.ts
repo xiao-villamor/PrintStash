@@ -47,9 +47,19 @@ export function readStatsRange(params: URLSearchParams): StatsRange {
   return preset ? { kind: "preset", preset } : DEFAULT_STATS_RANGE;
 }
 
+/**
+ * Older report bookmarks paired `from` with `through`. Statistics also uses
+ * `from` for custom ranges, so reserve that pair before editing either range.
+ */
+export function reportStartDay(params: URLSearchParams) {
+  return params.get("reportFrom") ?? (params.has("through") ? params.get("from") : null);
+}
+
 /** `params` with `range` in place of whatever range they named. */
 export function writeStatsRange(params: URLSearchParams, range: StatsRange) {
   const next = new URLSearchParams(params);
+  const reportStart = reportStartDay(params);
+  if (reportStart !== null) next.set("reportFrom", reportStart);
   next.delete("from");
   next.delete("to");
   if (range.kind === "custom") {

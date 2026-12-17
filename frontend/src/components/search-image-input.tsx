@@ -50,7 +50,7 @@ export function SearchImageInput({
   return (
     <section
       aria-label={t("aiSearch.imageDropZone")}
-      className={`mb-5 rounded-lg border bg-muted/30 p-4 ${dragging && enabled ? "border-primary" : "border-border"}`}
+      className={`@container mb-5 rounded-lg border bg-muted/30 p-4 ${dragging && enabled ? "border-primary" : "border-border"}`}
       onDragEnter={(event) => {
         if (event.dataTransfer.types.includes("Files")) {
           event.preventDefault();
@@ -77,7 +77,7 @@ export function SearchImageInput({
         select(event.dataTransfer.files);
       }}
     >
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+      <div className="flex flex-col gap-4 @min-[36rem]:flex-row @min-[36rem]:items-center">
         <div className="flex min-w-0 flex-1 items-start gap-3">
           {preview?.file === image && (
             <img

@@ -34,8 +34,9 @@
 }
 .fleet-plain-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 20px;
+  gap: 12px 20px;
   border-bottom: 1px solid var(--border);
   padding: 18px 20px;
 }
@@ -43,7 +44,8 @@
   border-bottom: 0;
 }
 .fleet-plain-row > div:first-child {
-  min-width: 0;
+  /* Move actions below a narrow routing summary before it wraps to one letter. */
+  min-width: min(100%, 14rem);
   flex: 1;
 }
 .fleet-plain-row p {
@@ -52,12 +54,18 @@
 .fleet-plain-row > div:last-child {
   display: flex;
   flex-wrap: wrap;
+  max-width: 100%;
   justify-content: flex-end;
   gap: 8px;
 }
 .fleet-panels .fleet-plain-row button {
-  height: 34px;
+  height: auto;
+  min-height: 34px;
   min-width: 34px;
+  max-width: 100%;
+  padding-block: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-size: 13px;
 }
 @media (max-width: 767px) {
@@ -65,8 +73,8 @@
     gap: 10px;
   }
   .fleet-filter-row > label {
-    flex: 1;
-    min-width: 130px;
+    flex: 1 1 12rem;
+    min-width: 0;
     flex-direction: column;
     align-items: stretch;
   }
@@ -87,6 +95,7 @@
 }
 
 .farm-dispatch-board {
+  container: dispatch / inline-size;
   overflow-x: auto;
   background: var(--card);
   border: 1px solid var(--border);
@@ -120,16 +129,21 @@
   font-size: 12px;
   padding-block: 7px;
 }
-.farm-dispatch-board th:first-child {
+.farm-dispatch-board thead th:first-child {
   width: 22%;
 }
-.farm-dispatch-board th:last-child {
+.farm-dispatch-board thead th:last-child {
   width: 20%;
 }
 .farm-dispatch-board tr[data-selected="true"] {
   background: var(--accent);
 }
 .farm-dispatch-board th button {
+  height: auto;
+  min-height: 32px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
   margin-inline-start: -8px;
   color: var(--primary);
 }
@@ -233,4 +247,59 @@
 }
 .farm-job-progress progress::-moz-progress-bar {
   background: var(--primary);
+}
+
+@container dispatch (width < 44rem) {
+  .farm-dispatch-board :is(table, caption, tbody) {
+    display: block;
+    min-width: 0;
+  }
+  .farm-board-title,
+  .farm-capacity,
+  .farm-job-progress {
+    flex-wrap: wrap;
+  }
+  .farm-dispatch-board thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .farm-dispatch-board tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+  }
+  .farm-dispatch-board tbody :is(th, td) {
+    width: auto;
+    border: 0;
+    padding: 0;
+  }
+  .farm-dispatch-board td {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr);
+    gap: 4px 12px;
+    align-items: start;
+  }
+  .farm-dispatch-board td::before {
+    content: attr(data-label) / "";
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+  .farm-dispatch-board td > * {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .farm-job-progress progress {
+    max-width: 100%;
+  }
+  .farm-dispatch-board td > button {
+    white-space: normal;
+    text-align: start;
+    height: auto;
+    min-height: 32px;
+  }
 }

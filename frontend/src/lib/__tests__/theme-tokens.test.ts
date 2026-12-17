@@ -35,15 +35,13 @@ describe("readColorToken", () => {
     expect(readColorToken("--chart-1")).toBe("#4682b8");
   });
 
-  // The production stylesheet is minified: `#ffffff` reaches the page as `#fff`
-  // and `#ff0000` as `red`. Every scene failed to open when the reader saw those.
-  it("normalizes the shorter forms a minified stylesheet emits", () => {
-    root.style.setProperty("--scene-light-sky", "#fff");
-    expect(readColorToken("--scene-light-sky")).toBe("#ffffff");
+  it("reports a hex colour in lower case", () => {
     root.style.setProperty("--chart-1", "#4682B8");
     expect(readColorToken("--chart-1")).toBe("#4682b8");
   });
 
+  // The production stylesheet is minified: `#ff0000` reaches the page as `red`.
+  // Every scene failed to open when the reader saw it.
   it("resolves a named colour through the browser's colour parser", () => {
     // A 2D context keeps its previous style when it rejects a value and reports
     // an accepted opaque colour as six-digit hex. Only these names are known here.
@@ -75,6 +73,19 @@ describe("readColorToken", () => {
     } finally {
       getContext.mockRestore();
     }
+  });
+
+  it("expands shorthand hex colours from minified scene styles", () => {
+    root.style.setProperty("--scene-light-sky", "#fff");
+    root.style.setProperty("--scene-height-low", " #0aC ");
+    root.style.setProperty("--scene-height-high", "#add0e8");
+    expect(readColorToken("--scene-light-sky")).toBe("#ffffff");
+    expect(readHeightRamp()).toEqual(["#00aacc", "#add0e8"]);
+  });
+
+  it("rejects hex colours with an alpha channel", () => {
+    root.style.setProperty("--scene-grid", "#fff8");
+    expect(() => readColorToken("--scene-grid")).toThrow("not a hex colour");
   });
 
   it("throws for a role that is missing or not a hex colour", () => {

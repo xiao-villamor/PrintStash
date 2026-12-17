@@ -62,7 +62,7 @@ export function MobileFilterDrawer({ open, onClose, ...filterProps }: MobileFilt
       side="left"
       ariaLabel={uiText("Library")}
       containerClassName="md:hidden"
-      className="bottom-[calc(64px+env(safe-area-inset-bottom))] flex w-64 max-w-[calc(100vw-32px)] flex-col border-r border-border bg-sidebar"
+      className="bottom-(--shell-bottom-nav-height) flex w-64 max-w-[calc(100vw-32px)] flex-col border-r border-border bg-sidebar"
     >
       <div className="flex h-12 shrink-0 items-center justify-between pl-4 pr-2">
         <h3 className="font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">

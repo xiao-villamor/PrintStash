@@ -69,13 +69,13 @@ export default function WorkshopHome() {
   return (
     <PageContainer className="mx-auto max-w-7xl 2xl:max-w-none">
       <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0">
+        <div className="min-w-0 wrap-anywhere">
           <h1 className="text-2xl font-semibold tracking-tight">
             {t(greetingKey(now.getHours()), { name: user.username })}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">{facts.join(" · ")}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 @max-[24rem]/page:w-full @max-[24rem]/page:[&>a]:h-10 @max-[24rem]/page:[&>a]:flex-auto @max-[24rem]/page:[&>a]:px-2 @max-[24rem]/page:[&>a>svg]:hidden">
           {!editor.editing && (
             <>
               <Link href={libraryHref} className={actionStyle}>

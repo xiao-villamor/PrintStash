@@ -142,8 +142,8 @@ export function AddPanelsModal({
       open={open}
       onClose={close}
       title={uiText("dashboards.addPanels")}
-      className="max-w-5xl"
-      bodyClassName="p-0"
+      className="max-w-5xl [@media(max-height:32rem)]:overflow-y-auto"
+      bodyClassName="p-0 [@media(max-height:32rem)]:shrink-0 [@media(max-height:32rem)]:overflow-visible"
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-3">
           <span className={cn("text-sm text-muted-foreground", tooMany && "text-destructive")}>
@@ -151,7 +151,7 @@ export function AddPanelsModal({
               ? uiText("dashboards.roomLeft", { count: room })
               : uiText("dashboards.previewNote")}
           </span>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" onClick={close}>
               {uiText("Cancel")}
             </Button>
@@ -169,15 +169,15 @@ export function AddPanelsModal({
         </div>
       }
     >
-      <div className="grid h-[34rem] max-h-[70vh] md:grid-cols-[13rem_minmax(0,1fr)]">
-        <div className="flex flex-col gap-0.5 border-b bg-muted/30 p-3 md:border-r md:border-b-0">
+      <div className="grid md:grid-cols-[13rem_minmax(0,1fr)] md:[@media(height>32rem)]:h-[34rem] md:[@media(height>32rem)]:max-h-[70dvh]">
+        <div className="grid grid-cols-2 content-start gap-0.5 border-b bg-muted/30 p-3 min-[480px]:grid-cols-3 md:flex md:flex-col md:border-r md:border-b-0">
           <Input
             type="search"
             aria-label={uiText("dashboards.searchPanels")}
             placeholder={uiText("dashboards.searchPanels")}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            className="mb-2 h-8"
+            className="col-span-full mb-2 h-8"
           />
           {TOPICS.map((key) => (
             <button
@@ -189,7 +189,7 @@ export function AddPanelsModal({
                 setTopic(key);
               }}
               className={cn(
-                "flex h-8 items-center justify-between rounded-md px-2.5 text-sm font-medium hover:bg-muted",
+                "flex min-h-9 items-center justify-between gap-1 rounded-md px-2 py-1 text-start text-field font-medium wrap-anywhere hover:bg-muted md:min-h-8 md:px-2.5 md:text-sm",
                 !query && topic === key && "bg-accent",
               )}
             >
@@ -200,7 +200,7 @@ export function AddPanelsModal({
             </button>
           ))}
         </div>
-        <div className="grid min-h-0 content-start gap-3 overflow-y-auto bg-background p-4 sm:grid-cols-2">
+        <div className="grid min-h-0 content-start gap-3 bg-background p-4 sm:grid-cols-2 md:[@media(height>32rem)]:overflow-y-auto">
           {shown.length ? (
             shown.map((template) => (
               <TemplateCard

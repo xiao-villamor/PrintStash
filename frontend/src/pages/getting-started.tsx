@@ -119,7 +119,7 @@ export default function GettingStartedPage() {
         <div
           className={
             !folder && !choosing && storage === "ready"
-              ? "grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]"
+              ? "grid items-start gap-5 @min-[54rem]/page:grid-cols-[minmax(0,1fr)_20rem]"
               : "grid items-start gap-4"
           }
         >
@@ -276,14 +276,14 @@ export default function GettingStartedPage() {
                       <div className="space-y-5">
                         <section className="flex flex-wrap items-center gap-4 rounded-md border border-dashed border-border bg-muted/30 p-5">
                           <Upload className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
-                          <div className="min-w-0 flex-1">
+                          <div className="min-w-0 flex-1 basis-40">
                             <h3 className="text-sm font-semibold">{t("setup.upload")}</h3>
                             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                               {t("setup.fileFormats")}
                             </p>
                           </div>
                           <Button
-                            className="h-11 max-sm:w-full"
+                            className="h-11 @max-[32rem]/page:w-full"
                             aria-label={t("setup.upload")}
                             disabled={uploading}
                             onClick={() => setUpload(true)}
@@ -296,7 +296,7 @@ export default function GettingStartedPage() {
                             className="h-5 w-5 shrink-0 text-muted-foreground"
                             aria-hidden
                           />
-                          <span className="min-w-0 flex-1">
+                          <span className="min-w-0 flex-1 basis-40">
                             <span className="block text-sm font-medium">{t("setup.connect")}</span>
                             <span className="mt-1 block text-xs font-normal leading-relaxed text-muted-foreground">
                               {t("setup.connectHelp")}

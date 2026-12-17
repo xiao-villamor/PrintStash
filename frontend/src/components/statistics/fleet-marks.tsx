@@ -1,3 +1,7 @@
+import { useRef, useState } from "react";
+import { DropdownMenu } from "@/components/ui/dropdown-menu";
+import { IntervalDetails } from "./interval-details";
+import { dayLabel } from "./chart-format";
 import { dayCounts, daysPerMark } from "@/components/statistics/day-marks";
 import { OUTCOME_STYLE } from "@/lib/chart-style";
 import { currentLocale, uiText } from "@/lib/locale";
@@ -42,6 +46,13 @@ const DAY_FILL = {
   failed: OUTCOME_STYLE.failed.swatch,
 } as const;
 
+function describeDay(state: Day, date: string) {
+  return uiText(
+    state === "none" ? "stats.dayNone" : state === "failed" ? "stats.dayFailed" : "stats.dayClean",
+    { date },
+  );
+}
+
 /**
  * The window as a strip of days, so a failure reads as a mark on the day it
  * happened rather than as a dip in a noisy daily rate. Long windows fold
@@ -59,53 +70,110 @@ export function DayStrip({
   days: readonly string[];
   name: string;
 }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [day, setDay] = useState<string | null>(null);
+  const selected = day === null ? -1 : days.indexOf(day);
   const size = daysPerMark(values.length);
-  const cells: { key: string; state: Day; title: string }[] = [];
-  const format = (day: string | undefined) =>
-    day
-      ? new Date(`${day}T00:00:00`).toLocaleDateString(currentLocale(), {
-          month: "short",
-          day: "numeric",
-        })
-      : "";
+  const cells = [];
   for (let start = 0; start < values.length; start += size) {
     const slice = values.slice(start, start + size);
     const state = dayState(slice);
-    const first = format(days[start]);
-    const last = format(days[Math.min(start + size, values.length) - 1]);
-    const when = size > 1 && first !== last ? `${first} – ${last}` : first;
+    const first = days[start];
+    const last = days[start + slice.length - 1];
+    if (!first || !last) continue;
+    const when =
+      first === last
+        ? dayLabel(first, "short")
+        : `${dayLabel(first, "short")} – ${dayLabel(last, "short")}`;
+    // A folded mark opens on a failed day if possible. The reader can then
+    // step through the actual dates, not just the boundaries of that mark.
+    const failure = slice.findIndex((rate) => rate !== null && rate < 1);
+    const landing = days[start + Math.max(0, failure)];
     cells.push({
-      key: String(start),
+      first,
       state,
-      title: uiText(
-        state === "none"
-          ? "stats.dayNone"
-          : state === "failed"
-            ? "stats.dayFailed"
-            : "stats.dayClean",
-        { date: when },
-      ),
+      landing,
+      title: describeDay(state, when),
+      active: selected >= start && selected < start + slice.length,
     });
   }
   const { printed, failed } = dayCounts(values);
+  const open = selected >= 0;
+  const initial = cells.find((cell) => cell.state === "failed")?.landing ?? days[0];
   return (
-    <span className="flex items-center gap-3">
-      <span
-        role="img"
-        aria-label={uiText("stats.dayStripOf", { name, failed, printed })}
-        className="flex h-4 min-w-0 flex-1 items-stretch gap-px"
-      >
-        {cells.map((cell) => (
-          <span
-            key={cell.key}
-            title={cell.title}
-            className={cn("min-w-0.5 flex-1 rounded-xs", DAY_FILL[cell.state])}
-          />
-        ))}
-      </span>
-      <span aria-hidden className="shrink-0 text-xs text-muted-foreground tabular-nums">
-        {uiText("stats.dayStripCount", { failed, printed })}
-      </span>
-    </span>
+    <DropdownMenu
+      portal
+      animate={false}
+      role="dialog"
+      aria-label={uiText("stats.failureDays")}
+      open={open}
+      onOpenChange={(show) => setDay(show ? (initial ?? null) : null)}
+      className="block min-w-0"
+      contentClassName="w-72 border border-border bg-popover p-2 text-sm text-popover-foreground shadow-md"
+      trigger={
+        <button
+          type="button"
+          ref={trigger}
+          data-menu-trigger
+          aria-label={uiText("stats.dayStripOf", { name, failed, printed })}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          disabled={!initial}
+          className="flex min-h-11 w-full items-center gap-3 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={(event) => {
+            const mark =
+              event.target instanceof Element
+                ? event.target.closest<HTMLElement>("[data-day]")?.dataset.day
+                : undefined;
+            const day = mark ?? initial;
+            event.currentTarget.focus({ preventScroll: true });
+            setDay((current) =>
+              current !== null && (!mark || current === day) ? null : (day ?? null),
+            );
+          }}
+        >
+          <span aria-hidden className="flex min-w-0 flex-1 items-stretch gap-px">
+            {cells.map((cell) => (
+              <span
+                key={cell.first}
+                data-day={cell.landing}
+                title={cell.title}
+                className="flex h-11 min-w-0.5 flex-1 items-center"
+              >
+                <span
+                  className={cn(
+                    "block h-4 w-full rounded-xs",
+                    DAY_FILL[cell.state],
+                    cell.active && "ring-2 ring-ring",
+                  )}
+                />
+              </span>
+            ))}
+          </span>
+          <span aria-hidden className="shrink-0 text-xs text-muted-foreground tabular-nums">
+            {uiText("stats.dayStripCount", { failed, printed })}
+          </span>
+        </button>
+      }
+    >
+      {open && day && (
+        <IntervalDetails
+          name={name}
+          index={selected}
+          count={days.length}
+          description={describeDay(
+            dayState(values.slice(selected, selected + 1)),
+            new Date(`${day}T00:00:00`).toLocaleDateString(currentLocale(), {
+              dateStyle: "medium",
+            }),
+          )}
+          onClose={() => {
+            trigger.current?.focus({ preventScroll: true });
+            setDay(null);
+          }}
+          onStep={(offset) => setDay(days[selected + offset] ?? null)}
+        />
+      )}
+    </DropdownMenu>
   );
 }

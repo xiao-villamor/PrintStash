@@ -341,6 +341,17 @@ describe("Workshop Home", () => {
     }
   });
 
+  it("omits the printer setup link for a member without shared printers", async () => {
+    renderApp(<WorkshopHome />, {
+      at: "/home",
+      auth: memberSession({ verified: true }),
+      routes: routes(),
+    });
+    const printers = within(await screen.findByRole("region", { name: "Printers" }));
+    expect(await printers.findByText("No printers are shared with you.")).toBeVisible();
+    expect(printers.queryByRole("link")).not.toBeInTheDocument();
+  });
+
   it("counts the imports waiting in Inbox only when some are", async () => {
     const waiting: InboxItem = {
       id: 7,
@@ -551,10 +562,16 @@ describe("Workshop Home", () => {
         "GET /api/v1/fleet/overview": json({ ...fleet, has_printers: true }),
         "GET /api/v1/fleet/summary": json({
           ...noPrinters,
-          total_printers: 2,
-          active_jobs: 1,
+          total_printers: 3,
+          active_jobs: 2,
           queued_jobs: 3,
           printers: [
+            summaryRow({
+              printer_id: 10,
+              name: "Paused printer",
+              status: "paused",
+              current_job_name: "Post",
+            }),
             summaryRow({ printer_id: 9, name: "Idle printer", next_job_name: "Lid" }),
             summaryRow({
               status: "printing",
@@ -581,7 +598,7 @@ describe("Workshop Home", () => {
     });
     const panel = await screen.findByRole("region", { name: "Printers" });
     expect(panel).toHaveTextContent("1 printing · 3 queued");
-    const [busy, idle] = within(panel).getAllByRole("row").slice(1);
+    const [busy, paused, idle] = within(panel).getAllByRole("row").slice(1);
     // The printing printer leads, whatever its name.
     expect(within(busy!).getByRole("link", { name: "Test printer" })).toHaveAttribute(
       "href",
@@ -594,6 +611,7 @@ describe("Workshop Home", () => {
       "62",
     );
     expect(busy).toHaveTextContent("PETG");
+    expect(paused).toHaveTextContent("Paused");
     expect(idle).toHaveTextContent("Next: Lid");
     expect(idle).toHaveTextContent("None loaded");
     expect(within(idle!).queryByRole("progressbar")).not.toBeInTheDocument();

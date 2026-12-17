@@ -100,7 +100,13 @@ export function OverviewDashboard({
   const { panels, customized } = overview.data;
   const room = MAX_PANELS - panels.length;
   const addPanels = (
-    <Button type="button" size="sm" disabled={room <= 0} onClick={() => setAdding(true)}>
+    <Button
+      type="button"
+      size="sm"
+      className="pointer-coarse:h-11"
+      disabled={room <= 0}
+      onClick={() => setAdding(true)}
+    >
       <Plus aria-hidden className="size-4" />
       {uiText("dashboards.addPanels")}
     </Button>
@@ -110,7 +116,13 @@ export function OverviewDashboard({
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap justify-end gap-2">
         {customized && (
-          <Button type="button" variant="outline" size="sm" onClick={() => setResetting(true)}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="pointer-coarse:h-11"
+            onClick={() => setResetting(true)}
+          >
             {uiText("dashboards.resetOverview")}
           </Button>
         )}

@@ -8,12 +8,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  defaultRangeExtractor,
-  measureElement as measureRow,
-  useVirtualizer,
-  type Virtualizer,
-} from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { PANE_SETTLED_EVENT } from "@/components/use-collections-pane-motion";
 import {
   libraryEntryControl,
@@ -162,7 +157,7 @@ export function LibraryItems<T>({
   const [pinned, setPinned] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
   const focusedEntry = useRef<{ key: string; index: number } | null>(null);
-  const focusRestore = useRef<{ key: string; index: number } | null>(null);
+  const focusRestore = useRef<{ key: string; index: number; reveal: boolean } | null>(null);
   const restore = useRef<{ key: string; offset: number } | null>(null);
   const readyGeometry = useRef<typeof geometry | null>(null);
   const paneCards = useRef<PaneCardSnapshot | null>(null);
@@ -216,12 +211,10 @@ export function LibraryItems<T>({
   // measurement moved them all, and a restored reading anchor with them.
   const measuredRow = useRef<{ columns: number; size: number } | null>(null);
   const measureRowHeight = useCallback(
-    (
-      element: Element,
-      entry: ResizeObserverEntry | undefined,
-      instance: Virtualizer<HTMLElement, Element>,
-    ) => {
-      const size = measureRow(element, entry, instance);
+    (element: Element, entry: ResizeObserverEntry | undefined) => {
+      // CSS lays out adjacent tracks at fractional heights. Rounding each
+      // virtual row moves the reading anchor when overscan replaces the spacer.
+      const size = entry?.borderBoxSize?.[0]?.blockSize ?? element.getBoundingClientRect().height;
       const rowColumns = Number(element.getAttribute("data-columns"));
       if (size > 0 && rowColumns > 0 && measuredRow.current?.columns !== rowColumns)
         measuredRow.current = { columns: rowColumns, size };
@@ -455,13 +448,19 @@ export function LibraryItems<T>({
         // Opening hands focus to the inspector heading. A virtual row remount
         // must not take it back on the following frame.
         if (docked && !previous.docked) focusRestore.current = null;
-        else if (resized && focusedCard?.dataset.libraryKey)
+        else if (resized && focusedCard?.dataset.libraryKey && focused instanceof HTMLElement) {
+          // A focused card can move several rows away from the reading edge on
+          // rotation. Only follow a control the reader had not scrolled past.
+          const bounds = focused.getBoundingClientRect();
+          const top = bounds.top - scroll.getBoundingClientRect().top - (margin - previous.margin);
           focusRestore.current = {
             key: focusedCard.dataset.libraryKey,
             index: Array.from(focusedCard.querySelectorAll("button,a,input,[tabindex]")).indexOf(
-              focused!,
+              focused,
             ),
+            reveal: top < previous.height && top + bounds.height > 0,
           };
+        }
         // Several collection grids can share this scroller. Only the grid at
         // the reading edge can restore an anchor, and the top stays at zero.
         if (resized && !restore.current && scroll.scrollTop > 0) {
@@ -732,10 +731,12 @@ export function LibraryItems<T>({
       alignCard();
       const focused = focusRestore.current;
       if (focused) {
-        root.current
+        const control = root.current
           ?.querySelector<HTMLElement>(`[data-library-key="${CSS.escape(focused.key)}"]`)
-          ?.querySelectorAll<HTMLElement>("button,a,input,[tabindex]")
-          [focused.index]?.focus({ preventScroll: true });
+          ?.querySelectorAll<HTMLElement>("button,a,input,[tabindex]")[focused.index];
+        control?.focus({ preventScroll: true });
+        if (focused.reveal)
+          control?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
         focusRestore.current = null;
       }
       restore.current = null;

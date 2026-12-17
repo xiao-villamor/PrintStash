@@ -136,9 +136,12 @@ export function PrintSummary({ totals, currency }: { totals: ReportTotals; curre
   if (!count) return null;
   const hasCosts = attempts.known_cost !== null;
   const hasEnergy = energy.known_kwh !== null;
+  const outcomeCell =
+    "@max-[32rem]/costs:flex @max-[32rem]/costs:justify-between @max-[32rem]/costs:gap-3";
+  const outcomeLabel = "text-start text-muted-foreground @min-[32rem]/costs:hidden";
   return (
     <>
-      <div className="grid divide-border rounded-lg border bg-card sm:grid-cols-2 xl:grid-flow-col xl:auto-cols-fr xl:grid-cols-none xl:divide-x">
+      <div className="grid divide-border rounded-lg border bg-card @min-[36rem]/costs:grid-cols-2 @min-[66rem]/costs:grid-flow-col @min-[66rem]/costs:auto-cols-fr @min-[66rem]/costs:grid-cols-none @min-[66rem]/costs:divide-x">
         <Headline
           title={t("attemptCost")}
           value={attempts.known_cost === null ? null : formatMoney(attempts.known_cost, currency)}
@@ -163,7 +166,7 @@ export function PrintSummary({ totals, currency }: { totals: ReportTotals; curre
           />
         )}
       </div>
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 @min-[60rem]/costs:grid-cols-2">
         <StatsPanel title={t("outcomes")} status={t("finishedClock")}>
           <div className="grid gap-4 p-4">
             <div className="flex h-4 overflow-hidden rounded-full bg-muted" aria-hidden>
@@ -176,7 +179,7 @@ export function PrintSummary({ totals, currency }: { totals: ReportTotals; curre
               ))}
             </div>
             <table className="w-full text-right text-sm tabular-nums">
-              <thead className="text-muted-foreground">
+              <thead className="text-muted-foreground @max-[32rem]/costs:sr-only">
                 <tr>
                   <th scope="col" className="text-left font-normal">
                     {t("outcome")}
@@ -201,21 +204,43 @@ export function PrintSummary({ totals, currency }: { totals: ReportTotals; curre
                   const row = by_outcome[key];
                   const n = row.cost_coverage.eligible;
                   return (
-                    <tr key={key} className="border-b">
-                      <th scope="row" className="py-3 text-left font-medium">
+                    <tr
+                      key={key}
+                      className="border-b @max-[32rem]/costs:grid @max-[32rem]/costs:gap-1 @max-[32rem]/costs:py-3"
+                    >
+                      <th scope="row" className="text-left font-medium @min-[32rem]/costs:py-3">
                         <span
                           className={"me-2 inline-block size-2.5 rounded-full " + colors[key]}
                         />
                         {t(key)}
                       </th>
-                      <td>
-                        {formatNumber(n)}{" "}
-                        <span className="text-muted-foreground">
-                          ({formatNumber(n / count, { style: "percent" })})
+                      <td className={outcomeCell}>
+                        <span className={outcomeLabel} aria-hidden>
+                          {t("attempts")}
+                        </span>
+                        <span>
+                          {formatNumber(n)}{" "}
+                          <span className="text-muted-foreground">
+                            ({formatNumber(n / count, { style: "percent" })})
+                          </span>
                         </span>
                       </td>
-                      {hasCosts && <td>{formatMoney(row.known_cost, currency)}</td>}
-                      {hasEnergy && <td>{energyText(row.energy.known_kwh)}</td>}
+                      {hasCosts && (
+                        <td className={outcomeCell}>
+                          <span className={outcomeLabel} aria-hidden>
+                            {t("attemptCost")}
+                          </span>
+                          {formatMoney(row.known_cost, currency)}
+                        </td>
+                      )}
+                      {hasEnergy && (
+                        <td className={outcomeCell}>
+                          <span className={outcomeLabel} aria-hidden>
+                            {t("energy")}
+                          </span>
+                          {energyText(row.energy.known_kwh)}
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -259,7 +284,7 @@ export function PrintSummary({ totals, currency }: { totals: ReportTotals; curre
               <p className="text-sm text-muted-foreground">{t("noEnergy")}</p>
             )}
             <Energy energy={scope.energy} />
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-4 @min-[36rem]/costs:grid-cols-2">
               <Meter name="counterCoverage" value={scope.counter_coverage} />
               <Meter name="powerCoverage" value={scope.power_coverage} />
             </div>

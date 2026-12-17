@@ -1795,6 +1795,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
   }, [desktop, props.collectionsOnly]);
 
   const preferredWidth = pane?.width ?? localWidth;
+  const maximumWidth = pane?.maximumWidth ?? 520;
   const minimumWidth = props.collectionsOnly ? (measuredWidth ?? preferredWidth) : 180;
   const sidebarWidth = Math.max(minimumWidth, preferredWidth);
   const setSidebarWidth = pane?.setWidth ?? setLocalWidth;
@@ -1815,7 +1816,9 @@ export function FilterSidebar(props: FilterSidebarProps) {
     const startX = e.clientX;
     const startWidth = sidebarWidth;
     const onMove = (ev: MouseEvent) => {
-      setSidebarWidth(Math.min(520, Math.max(minimumWidth, startWidth + ev.clientX - startX)));
+      setSidebarWidth(
+        Math.min(maximumWidth, Math.max(minimumWidth, startWidth + ev.clientX - startX)),
+      );
     };
     const onUp = () => {
       document.removeEventListener("mousemove", onMove);
@@ -1990,7 +1993,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
           aria-label={uiText("Resize collections sidebar")}
           aria-orientation="vertical"
           aria-valuemin={minimumWidth}
-          aria-valuemax={520}
+          aria-valuemax={maximumWidth}
           aria-valuenow={sidebarWidth}
           tabIndex={0}
           onMouseDown={handleResizeStart}
@@ -1999,10 +2002,10 @@ export function FilterSidebar(props: FilterSidebarProps) {
             if (event.key === "ArrowLeft") width = sidebarWidth - 16;
             else if (event.key === "ArrowRight") width = sidebarWidth + 16;
             else if (event.key === "Home") width = minimumWidth;
-            else if (event.key === "End") width = 520;
+            else if (event.key === "End") width = maximumWidth;
             else return;
             event.preventDefault();
-            setSidebarWidth(Math.min(520, Math.max(minimumWidth, width)));
+            setSidebarWidth(Math.min(maximumWidth, Math.max(minimumWidth, width)));
           }}
           className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-primary/50 transition-colors z-dropdown focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />

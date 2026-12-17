@@ -1,5 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { IntervalDetails } from "@/components/statistics/interval-details";
+import { DropdownMenu } from "@/components/ui/dropdown-menu";
 
 import { StatsPanel } from "@/components/statistics/stats-panel";
 import { SummaryStrip, type SummaryItem } from "@/components/statistics/summary-strip";
@@ -12,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { duration, stateSeconds } from "@/features/printers/state-timeline";
 import { StateSegments, StateLegend } from "@/features/printers/state-segments";
 import { currentLocale, uiText } from "@/lib/locale";
+import "./fleet-analytics.css";
 
 type Row = FleetHistory["rows"][number];
 // Few enough columns to print each rate inside its cell.
@@ -157,12 +160,16 @@ function PrinterActivity({
     minute: "2-digit",
   });
   return (
-    <StatsPanel title={uiText("fleet.activity")} status={<StateLegend />}>
-      <div className="grid grid-cols-[10rem_minmax(0,1fr)] items-center gap-x-4 gap-y-3 px-4 py-4">
-        <span aria-hidden />
+    <StatsPanel
+      title={uiText("fleet.activity")}
+      status={<StateLegend />}
+      className="@container/activity"
+    >
+      <div className="grid grid-cols-1 items-center gap-x-4 gap-y-2 p-4 @min-[32rem]/activity:grid-cols-[10rem_minmax(0,1fr)] @min-[32rem]/activity:gap-y-3">
+        <span aria-hidden className="hidden @min-[32rem]/activity:block" />
         <div
           aria-hidden
-          className="@container relative flex justify-between text-xs whitespace-nowrap text-muted-foreground tabular-nums"
+          className="@container relative flex flex-wrap justify-between gap-x-2 text-xs text-muted-foreground tabular-nums"
         >
           <span>{ends.format(from)}</span>
           {ticks.map((at) => (
@@ -215,12 +222,21 @@ export function UtilizationHeatmap({
   const columns = data.t.length;
   // Label about eight columns so the axis never runs into itself.
   const every = Math.max(1, Math.ceil(columns / 8));
+  const compactEvery = every * Math.ceil(columns / (3 * every));
+  const buckets = { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` };
   const time = new Intl.DateTimeFormat(
     currentLocale(),
     period === "24h"
       ? { timeZone: tz, hour: "2-digit", minute: "2-digit" }
       : { timeZone: tz, weekday: "short", day: "numeric" },
   );
+  const dayLabels =
+    period === "7d"
+      ? {
+          weekday: new Intl.DateTimeFormat(currentLocale(), { timeZone: tz, weekday: "short" }),
+          day: new Intl.DateTimeFormat(currentLocale(), { timeZone: tz, day: "numeric" }),
+        }
+      : null;
 
   const wide = data.t.length <= WIDE_COLUMNS;
   const fleet = data.t.map((_, index) => {
@@ -239,33 +255,70 @@ export function UtilizationHeatmap({
   const fleetPrinting = fleet.reduce((sum, cell) => sum + cell.printing_seconds, 0);
   const fleetAvailable = fleet.reduce((sum, cell) => sum + cell.available_seconds, 0);
   const fleetRate = fleetAvailable > 0 ? fleetPrinting / fleetAvailable : null;
-  const cells = (row: Row["utilization"]) =>
+  const [detail, setDetail] = useState<{
+    printer: number | "fleet";
+    instant: string;
+    anchor: HTMLButtonElement;
+  } | null>(null);
+  const selectedRow =
+    detail?.printer === "fleet"
+      ? { name: uiText("fleet.allPrinters"), utilization: fleet }
+      : data.rows.find((row) => row.printer_id === detail?.printer);
+  const selectedIndex = detail ? data.t.indexOf(detail.instant) : -1;
+  const selected = selectedRow?.utilization[selectedIndex];
+  const describe = (cell: Row["utilization"][number], index: number) =>
+    uiText("fleet.utilizationCell", {
+      time: time.format(new Date(data.t[index]!)),
+      share: cell.rate === null ? "—" : share(cell.rate),
+      printing: duration(cell.printing_seconds),
+    });
+
+  // One tab stop per strip. The detail has full-size controls to step through
+  // adjacent hours without having to hit another narrow bucket.
+  const cells = (printer: number | "fleet", row: Row["utilization"]) =>
     row.map((cell, index) => {
       const shown = cell.rate === null ? "—" : share(cell.rate);
+      const label = describe(cell, index);
+      const active = printer === detail?.printer && index === selectedIndex;
       return (
         <td
           key={data.t[index]}
           // A one-pixel cell height lets the chip take the whole row when the rows stretch.
           className={fill ? "h-px p-0.5" : "p-0.5"}
-          title={uiText("fleet.utilizationCell", {
-            time: time.format(new Date(data.t[index]!)),
-            share: shown,
-            printing: duration(cell.printing_seconds),
-          })}
+          title={label}
         >
-          <span
+          <button
+            type="button"
+            tabIndex={index === 0 ? 0 : -1}
+            aria-label={label}
+            aria-haspopup="dialog"
+            aria-expanded={active}
+            onClick={({ currentTarget }) => {
+              currentTarget.focus({ preventScroll: true });
+              setDetail({ printer, instant: data.t[index]!, anchor: currentTarget });
+            }}
             className={cn(
-              "flex items-center justify-center rounded-sm font-mono tabular-nums",
+              "flex w-full items-center justify-center rounded-sm font-mono tabular-nums focus-visible:ring-2 focus-visible:ring-ring @max-[52rem]/heatmap:min-h-11",
+              wide && "@max-[20rem]/heatmap:text-2xs @max-[20rem]/heatmap:tracking-tighter",
               fill ? "h-full min-h-7" : "h-7",
+              active && "ring-2 ring-ring",
               cell.rate === null && "bg-muted/60",
             )}
             style={cell.rate === null ? undefined : heat(cell.rate)}
           >
             {wide ? shown : <span className="sr-only">{shown}</span>}
-          </span>
+          </button>
         </td>
       );
     });
+  const move = (offset: number) => {
+    const instant = data.t[selectedIndex + offset];
+    if (instant && detail) setDetail({ ...detail, instant });
+  };
+  function close() {
+    detail?.anchor.focus({ preventScroll: true });
+    setDetail(null);
+  }
   const total = (rate: number | null) => (
     <td className="px-3 text-end font-mono font-medium tabular-nums">
       {rate === null ? "—" : share(rate)}
@@ -287,60 +340,121 @@ export function UtilizationHeatmap({
         </span>
       }
     >
-      <table
-        className={cn("w-full table-fixed text-xs", fill && "min-h-0 flex-1")}
+      <DropdownMenu
+        role="dialog"
         aria-label={uiText("fleet.utilization")}
-      >
-        <thead>
-          <tr className={cn("text-muted-foreground", fill && "h-9")}>
-            <th scope="col" className="w-48 px-4 py-2 text-start font-medium">
-              {uiText("Printer")}
-            </th>
-            {data.t.map((instant, index) => {
-              const label = time.format(new Date(instant));
-              return (
+        portal
+        animate={false}
+        open={!!selected}
+        onOpenChange={(open) => {
+          if (!open) setDetail(null);
+        }}
+        anchorElement={detail?.anchor}
+        className={cn("@container/heatmap overflow-auto", fill && "min-h-0 flex-1")}
+        contentClassName="w-72 border border-border bg-popover p-2 text-sm text-popover-foreground shadow-md"
+        trigger={
+          <table
+            className={cn("fleet-heatmap w-full table-fixed text-xs", fill && "h-full")}
+            aria-label={uiText("fleet.utilization")}
+          >
+            <thead>
+              <tr
+                style={buckets}
+                className={cn("text-muted-foreground", fill && "@min-[32rem]/heatmap:h-9")}
+              >
                 <th
-                  key={instant}
                   scope="col"
-                  className="overflow-visible px-0 py-2 text-start font-mono font-normal whitespace-nowrap"
+                  className="w-48 px-4 py-2 text-start font-medium @max-[52rem]/heatmap:sr-only"
                 >
-                  {index % every === 0 ? label : <span className="sr-only">{label}</span>}
+                  {uiText("Printer")}
                 </th>
-              );
-            })}
-            <th scope="col" className="w-20 px-3 py-2 text-end font-medium">
-              {uiText("fleet.periodTotal")}
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.rows.map((row) => (
-            <tr key={row.printer_id} className="border-t border-border">
-              <th scope="row" className="truncate px-4 py-1.5 text-start font-medium">
-                <Link
-                  href={`/printers/${row.printer_id}?tab=telemetry`}
-                  className="hover:underline"
+                {data.t.map((instant, index) => {
+                  const date = new Date(instant);
+                  const label = time.format(date);
+                  return (
+                    <th
+                      key={instant}
+                      scope="col"
+                      aria-label={label}
+                      className={cn(
+                        "overflow-visible px-0 py-2 text-start font-mono font-normal",
+                        wide ? "text-center" : "whitespace-nowrap",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          (index % every !== 0 || (!wide && columns - index < every)) && "sr-only",
+                          !wide &&
+                            (index % compactEvery !== 0 || columns - index < compactEvery / 2) &&
+                            "@max-[35rem]/heatmap:sr-only",
+                        )}
+                      >
+                        {dayLabels ? (
+                          <>
+                            <span className="@max-[32rem]/heatmap:hidden">{label}</span>
+                            <span className="hidden flex-col items-center @max-[32rem]/heatmap:inline-flex">
+                              <span>{dayLabels.weekday.format(date)}</span>
+                              <span className="font-medium text-foreground">
+                                {dayLabels.day.format(date)}
+                              </span>
+                            </span>
+                          </>
+                        ) : (
+                          label
+                        )}
+                      </span>
+                    </th>
+                  );
+                })}
+                <th
+                  scope="col"
+                  className="w-20 px-3 py-2 text-end font-medium @max-[52rem]/heatmap:sr-only"
                 >
-                  {row.name}
-                </Link>
-              </th>
-              {cells(row.utilization)}
-              {total(usage(row).rate)}
-            </tr>
-          ))}
-        </tbody>
-        {data.rows.length > 1 && (
-          <tfoot>
-            <tr className="border-t-2 border-border">
-              <th scope="row" className="truncate px-4 py-1.5 text-start font-semibold">
-                {uiText("fleet.allPrinters")}
-              </th>
-              {cells(fleet)}
-              {total(fleetRate)}
-            </tr>
-          </tfoot>
+                  {uiText("fleet.periodTotal")}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((row) => (
+                <tr key={row.printer_id} style={buckets} className="border-t border-border">
+                  <th scope="row" className="truncate px-4 py-1.5 text-start font-medium">
+                    <Link
+                      href={`/printers/${row.printer_id}?tab=telemetry`}
+                      className="hover:underline"
+                    >
+                      {row.name}
+                    </Link>
+                  </th>
+                  {cells(row.printer_id, row.utilization)}
+                  {total(usage(row).rate)}
+                </tr>
+              ))}
+            </tbody>
+            {data.rows.length > 1 && (
+              <tfoot>
+                <tr style={buckets} className="border-t-2 border-border">
+                  <th scope="row" className="truncate px-4 py-1.5 text-start font-semibold">
+                    {uiText("fleet.allPrinters")}
+                  </th>
+                  {cells("fleet", fleet)}
+                  {total(fleetRate)}
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        }
+      >
+        {selected && selectedRow && (
+          <IntervalDetails
+            name={selectedRow.name}
+            index={selectedIndex}
+            count={columns}
+            description={describe(selected, selectedIndex)}
+            onClose={close}
+            onStep={move}
+          />
         )}
-      </table>
+      </DropdownMenu>
     </StatsPanel>
   );
 }

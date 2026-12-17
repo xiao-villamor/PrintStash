@@ -1,11 +1,11 @@
 import { CircleAlert } from "lucide-react";
 
 import { StatsPanel } from "@/components/statistics/stats-panel";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import type { CountCoverage } from "@/lib/api/cost-reports";
 import { formatNumber } from "@/lib/format";
 import { Link } from "@/lib/link";
-import { setupSteps } from "./setup-steps";
+import { setupSteps, type RecordGap } from "./setup-steps";
 import { reportText as t } from "./text";
 
 /**
@@ -18,7 +18,9 @@ export function SetupChecklist({
   priced,
   measured,
   missing,
+  onRecords,
 }: {
+  onRecords: (filter: RecordGap) => void;
   /** Prints with a complete price. */
   priced: CountCoverage;
   /** Prints with an energy reading. */
@@ -38,16 +40,29 @@ export function SetupChecklist({
               className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2"
             >
               <CircleAlert aria-hidden className="size-4 shrink-0 text-warning" />
-              <span className="min-w-0 flex-1 text-sm">
+              <span className="min-w-0 flex-1 basis-36 text-sm wrap-anywhere">
                 {t(step.text, { count: formatNumber(step.count) })}
               </span>
-              {step.href && step.action && (
+              {step.href !== null ? (
                 <Link
                   href={step.href}
-                  className={buttonVariants({ variant: "outline", size: "xs" })}
+                  className={buttonVariants({
+                    variant: "outline",
+                    size: "xs",
+                    className: "h-auto min-h-8 max-w-full py-1.5 whitespace-normal",
+                  })}
                 >
                   {t(step.action)}
                 </Link>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => onRecords(step.key)}
+                >
+                  {t(step.action)}
+                </Button>
               )}
             </li>
           ))}

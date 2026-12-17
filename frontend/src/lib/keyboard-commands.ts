@@ -53,6 +53,18 @@ export function keyboardOverlayOpen(): boolean {
   );
 }
 
+// Changing the camera moves focus away from the action that entered a
+// preview mode. Escape must leave that mode before it can leave the Model.
+export function dismissPreviewAction(preview: HTMLElement | null): boolean {
+  const actions = preview?.querySelectorAll<HTMLButtonElement>("button[data-preview-dismiss]");
+  const action =
+    actions && Array.from(actions).find((button) => button.getClientRects().length > 0);
+  if (!action) return false;
+  action.click();
+  action.focus();
+  return true;
+}
+
 export function modalOverlayOpen(): boolean {
   // Transition state is closed both before entry and during exit. Actual open
   // ownership blocks shortcuts immediately on entry and releases it on close.

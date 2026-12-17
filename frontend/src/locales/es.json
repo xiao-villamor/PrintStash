@@ -2356,6 +2356,7 @@
   "Automatic physical deletion requires a Verified probe.": "La eliminación automática estará disponible cuando PrintStash verifique este almacenamiento.",
   "nav.vault": "Biblioteca",
   "nav.inbox": "Pendientes",
+  "nav.inboxCompact": "Pendientes",
   "nav.similar": "Similares",
   "nav.model": "Modelo",
   "nav.multipart": "Modelo multiparte",
@@ -2661,6 +2662,7 @@
   "nav.logOut": "Cerrar sesión",
   "repro.previewToolpath": "Previsualizar trayectoria",
   "repro.toolpathPreview": "Vista previa de la trayectoria",
+  "viewer.rotatePreview": "Girar vista",
   "viewer.loadingToolpath": "Cargando trayectoria…",
   "viewer.preparingToolpath": "Preparando la trayectoria… aparecerá aquí cuando esté lista.",
   "viewer.renderFailed": "No se pudo renderizar el G-code",
@@ -8204,21 +8206,21 @@
     "other": "{count} impresiones no tienen coste de electricidad."
   },
   "costReports.setup.review": {
-    "one": "{count} impresión necesita revisar su material. Ábrela en los registros de abajo.",
-    "other": "{count} impresiones necesitan revisar su material. Ábrelas en los registros de abajo."
+    "one": "{count} impresión necesita revisar su material.",
+    "other": "{count} impresiones necesitan revisar su material."
   },
   "costReports.setup.other": {
-    "one": "A {count} impresión le falta otro dato de precio. Ábrela en los registros de abajo.",
-    "other": "A {count} impresiones les falta otro dato de precio. Ábrelas en los registros de abajo."
+    "one": "A {count} impresión le falta otro dato de precio.",
+    "other": "A {count} impresiones les falta otro dato de precio."
   },
   "costReports.setup.energy": {
-    "one": "{count} impresión no tiene lectura de energía: su impresora no tiene enchufe.",
-    "other": "{count} impresiones no tienen lectura de energía: su impresora no tiene enchufe."
+    "one": "{count} impresión no tiene lectura de energía.",
+    "other": "{count} impresiones no tienen lectura de energía."
   },
   "costReports.setup.setRates": "Fijar tarifas de impresora",
   "costReports.setup.setPrices": "Fijar precios de filamento",
   "costReports.setup.setTariff": "Fijar una tarifa eléctrica",
-  "costReports.setup.assignPlug": "Asignar un enchufe",
+  "costReports.setup.checkPrinter": "Revisar ajustes de impresoras",
   "costReports.energy": "Energía de impresión",
   "costReports.powerHelp": "Asignar una toma en Telemetría de la impresora",
   "costReports.pricingHelp": "Revisar moneda y costes de la impresora",
@@ -8734,6 +8736,7 @@
   "workshop.openInbox": "Bandeja",
   "workshop.noLastCollection": "Abre una colección en la biblioteca para volver a ella desde aquí.",
   "workshop.noPrinters": "Todavía no hay impresoras. Añade una en la página Impresoras.",
+  "workshop.noSharedPrinters": "No han compartido ninguna impresora contigo.",
   "workshop.noPrintsMonth": "Ninguna impresión terminó en los últimos 30 días.",
   "workshop.noUtilization": "No hay lecturas de impresoras esta semana.",
   "workshop.nothingNeedsYou": "Nada requiere tu atención.",

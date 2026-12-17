@@ -1872,7 +1872,10 @@ describe("SettingsPanel", () => {
 
       const migration = await screen.findByRole("button", { name: "Plan migration" });
       expect(migration).toBeVisible();
+      // jsdom has no layout. The phone browser test checks the revealed form's position.
+      migration.scrollIntoView = vi.fn<typeof migration.scrollIntoView>();
       await userEvent.click(migration);
+      expect(migration).toHaveAttribute("aria-expanded", "true");
       expect(await screen.findByRole("region", { name: "Move Vault storage" })).toBeVisible();
       expect(screen.queryByRole("button", { name: /Backup now/ })).toBeNull();
       await userEvent.click(screen.getByRole("tab", { name: "Usage" }));

@@ -352,7 +352,7 @@ export function AiSearchSetup({
           )}
           <fieldset className="min-w-0 space-y-2" disabled={!!building || !!downloading}>
             <legend className="mb-2 text-sm font-semibold">{t("Location")}</legend>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid gap-2 @min-[32rem]:grid-cols-2">
               {locations.map((option) => (
                 <label
                   key={option.id}
@@ -603,16 +603,16 @@ export function AiSearchSetup({
           )}
         </section>
       )}
-      <fieldset disabled={settingsReview !== null} className="min-w-0">
+      <fieldset disabled={settingsReview !== null} className="@container/steps min-w-0">
         <ol
           aria-label={t("AI setup progress")}
-          className="grid grid-cols-3 gap-2 border-b border-border py-3 text-xs"
+          className="grid gap-2 border-b border-border py-3 text-xs @min-[18rem]/steps:grid-cols-3"
         >
           {[t("Choose location"), t("Prepare search"), t("Start searching")].map((label, index) => (
             <li
               key={label}
               aria-current={step === index + 1 ? "step" : undefined}
-              className={`flex items-center gap-2 ${step === index + 1 ? "font-semibold text-foreground" : "text-muted-foreground"}`}
+              className={`flex items-center gap-2 text-balance @min-[18rem]/steps:@max-[24rem]/steps:flex-col @min-[18rem]/steps:@max-[24rem]/steps:gap-1 @min-[18rem]/steps:@max-[24rem]/steps:text-center ${step === index + 1 ? "font-semibold text-foreground" : "text-muted-foreground"}`}
             >
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border">
                 {step > index + 1 ? <Check className="h-3 w-3" aria-hidden /> : index + 1}
@@ -715,10 +715,10 @@ export function AiSearchSetup({
                   {locations.map((option) => (
                     <div
                       key={option.id}
-                      className="flex flex-col items-start gap-3 p-4 sm:flex-row sm:items-center sm:gap-4"
+                      className="flex flex-col items-start gap-3 p-4 @min-[32rem]:flex-row @min-[32rem]:items-center @min-[32rem]:gap-4"
                     >
                       <option.icon
-                        className="hidden h-5 w-5 shrink-0 text-muted-foreground sm:block"
+                        className="hidden h-5 w-5 shrink-0 text-muted-foreground @min-[32rem]:block"
                         aria-hidden
                       />
                       <div className="min-w-0 flex-1">
@@ -808,7 +808,7 @@ export function AiSearchSetup({
                           <legend className="text-sm font-semibold">
                             {t("Choose a different AI model")}
                           </legend>
-                          <div className="grid gap-2 sm:grid-cols-2">
+                          <div className="grid gap-2 @min-[32rem]:grid-cols-2">
                             {path === "local"
                               ? choices.map((model) => (
                                   <label

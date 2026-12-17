@@ -118,6 +118,28 @@ test.describe("AI Search preparation", () => {
     { action: "Add a server", url: /ai-view=servers&server=new/, heading: "Add a server" },
     { action: "Technical settings", url: /ai-view=technical/, heading: "Technical settings" },
   ]) {
+    test(`keeps ${action} usable on a landscape phone`, async ({ page }) => {
+      await page.setViewportSize({ width: 412, height: 923 });
+      await serveSearch(page, aSearchGeneration({ state: "active" }));
+      await page.goto("/settings?section=ai-search");
+      await page.getByRole("link", { name: action, exact: true }).click();
+      await expect(page).toHaveURL(url);
+      const back = page.getByRole("link", { name: "Back to AI Search" });
+      await expect(back).toBeFocused();
+      await page.setViewportSize({ width: 923, height: 412 });
+      const group = page.getByRole("group", { name: heading, exact: true });
+      const body = group.locator(".settings-card-box");
+      await expect(body).toBeVisible();
+      await expect.poll(() => body.evaluate((el) => el.clientHeight)).toBeGreaterThan(80);
+      const last = body.locator("button:visible, input:visible, a:visible").last();
+      await last.scrollIntoViewIfNeeded();
+      await expect(last).toBeInViewport();
+      await back.click();
+      const origin = page.getByRole("link", { name: action, exact: true });
+      await expect(origin).toBeFocused();
+      await expect(origin).toBeInViewport({ ratio: 1 });
+    });
+
     test(`opens ${action} as a reloadable Settings view`, async ({ page }) => {
       await serveSearch(page, aSearchGeneration({ state: "active" }));
       await page.goto("/settings?section=ai-search");
@@ -133,6 +155,17 @@ test.describe("AI Search preparation", () => {
       await expect(page.getByRole("link", { name: action, exact: true })).toBeVisible();
     });
   }
+  test("opens AI Search at its overview after leaving the server form", async ({ page }) => {
+    await page.setViewportSize({ width: 412, height: 923 });
+    await serveSearch(page, aSearchGeneration({ state: "active" }));
+    await page.goto("/settings?section=ai-search&ai-view=servers&server=new");
+    await expect(page.getByRole("form", { name: "Inference server" })).toBeVisible();
+    await page.getByRole("tab", { name: "Appearance" }).click();
+    await expect(page).toHaveURL(/section=design$/);
+    await page.getByRole("tab", { name: "AI Search", exact: true }).click();
+    await expect(page.getByRole("link", { name: "Manage indexes" })).toBeVisible();
+  });
+
   test("keeps the technical settings chrome in place during scrolling", async ({
     page,
   }, testInfo) => {

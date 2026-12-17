@@ -1,5 +1,6 @@
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowUp,
   Ban,
   ChevronDown,
   ChevronRight,
@@ -11,7 +12,7 @@ import {
   Folder,
   type LucideIcon,
 } from "lucide-react";
-import { lazy, Suspense, useId, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { StatePill } from "@/components/state-pill";
 import { PrintJobReproducibility } from "@/components/print-job-reproducibility";
@@ -182,6 +183,63 @@ function Details({ fields }: { fields: readonly (readonly [string, ReactNode])[]
   );
 }
 
+function useExplorerFocus(label: string) {
+  const explorer = useRef<HTMLElement>(null);
+  const selectedButton = useRef<HTMLButtonElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    // The tablet tree can open after the viewport resizes, rewrapping every
+    // row above the inspector. Follow the actual available width.
+    const host = explorer.current;
+    if (!host || !("ResizeObserver" in globalThis)) return;
+    let width = host.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (host.clientWidth === width) return;
+      width = host.clientWidth;
+      const button = back.current;
+      if (
+        button?.getClientRects().length &&
+        (document.activeElement === button || document.activeElement === heading.current)
+      ) {
+        button.scrollIntoView({ block: "start" });
+      }
+    });
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, []);
+
+  function revealDetails(row: HTMLTableRowElement) {
+    // The container query exposes a return action only when the inspector
+    // moves below the full list. Keep focus in the row for side-by-side panes.
+    if (!back.current?.getClientRects().length) {
+      row.querySelector("button")?.focus();
+      return;
+    }
+    heading.current?.focus({ preventScroll: true });
+    back.current.scrollIntoView({ block: "start" });
+  }
+
+  const returnAction = (
+    <Button
+      type="button"
+      variant="ghost"
+      ref={back}
+      className="printer-explorer-back mb-2 min-h-11 max-w-full scroll-mt-3 whitespace-normal"
+      onClick={() => {
+        selectedButton.current?.focus({ preventScroll: true });
+        selectedButton.current?.scrollIntoView({ block: "center" });
+      }}
+    >
+      <ArrowUp className="size-4 shrink-0" aria-hidden />
+      {label}
+    </Button>
+  );
+
+  return { explorer, selectedButton, heading, revealDetails, returnAction };
+}
+
 function TableState({ message }: { message: string }) {
   return (
     <tr>
@@ -283,6 +341,9 @@ export function PrinterFiles({
   const folders = useMemo(() => buildFolders(inventory), [inventory]);
   const [path, setPath] = useState("");
   const [search, setSearch] = useState("");
+  const { explorer, selectedButton, heading, revealDetails, returnAction } = useExplorerFocus(
+    uiText("Printer files"),
+  );
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadedFilename, setUploadedFilename] = useState<string | null>(null);
@@ -314,7 +375,7 @@ export function PrinterFiles({
     selected?.model_id &&
     (selected.matched_by === "upload_history" || selected.matched_by === "vault_marker");
   return (
-    <section className="printer-explorer" aria-labelledby={id}>
+    <section ref={explorer} className="printer-explorer" aria-labelledby={id}>
       <WorkHeader
         id={id}
         title={uiText("Printer files")}
@@ -448,7 +509,7 @@ export function PrinterFiles({
                         data-selected={file.id === selected?.id}
                         onClick={({ currentTarget }) => {
                           setSelectedId(file.id);
-                          currentTarget.querySelector("button")?.focus();
+                          revealDetails(currentTarget);
                         }}
                       >
                         <td>
@@ -456,6 +517,7 @@ export function PrinterFiles({
                             <button
                               type="button"
                               className="printer-explorer-pick focus-visible:ring-2 focus-visible:ring-ring"
+                              ref={file.id === selected?.id ? selectedButton : undefined}
                               aria-pressed={file.id === selected?.id}
                             >
                               {title}
@@ -494,7 +556,10 @@ export function PrinterFiles({
               </table>
             </div>
             <aside className="printer-explorer-inspector" aria-label={uiText("Selected file")}>
-              <h3 className="printer-explorer-secondary">{uiText("Selected file")}</h3>
+              {selected && returnAction}
+              <h3 ref={heading} tabIndex={-1} className="printer-explorer-secondary">
+                {uiText("Selected file")}
+              </h3>
               {selected ? (
                 <>
                   <p className="printer-explorer-title">{printerFileTitle(selected)}</p>
@@ -689,6 +754,9 @@ export function PrinterJobHistory({
   const status = useReadStatus(printerKeys.jobs(printer.id));
   const [search, setSearch] = useState("");
   const [outcome, setOutcome] = useState<PrintJobState | "">("");
+  const { explorer, selectedButton, heading, revealDetails, returnAction } = useExplorerFocus(
+    uiText("Print history"),
+  );
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [evidenceId, setEvidenceId] = useState<number | null>(null);
   const inventory = useMemo(() => printerArtifactInventory(files), [files]);
@@ -709,7 +777,7 @@ export function PrinterJobHistory({
     job.model_id > 0 && isArchivedPrintArtifact(job.artifact_evidence);
 
   return (
-    <section className="printer-explorer" aria-labelledby={id}>
+    <section ref={explorer} className="printer-explorer" aria-labelledby={id}>
       <WorkHeader
         id={id}
         title={uiText("Print history")}
@@ -758,7 +826,7 @@ export function PrinterJobHistory({
                   data-selected={job.id === selected?.job.id}
                   onClick={({ currentTarget }) => {
                     setSelectedId(job.id);
-                    currentTarget.querySelector("button")?.focus();
+                    revealDetails(currentTarget);
                   }}
                 >
                   <td>
@@ -766,6 +834,7 @@ export function PrinterJobHistory({
                       <button
                         type="button"
                         className="printer-explorer-pick focus-visible:ring-2 focus-visible:ring-ring"
+                        ref={job.id === selected?.job.id ? selectedButton : undefined}
                         aria-pressed={job.id === selected?.job.id}
                         aria-describedby={`${id}-run-${job.id} ${id}-outcome-${job.id}`}
                       >
@@ -811,7 +880,10 @@ export function PrinterJobHistory({
           </table>
         </div>
         <aside className="printer-explorer-inspector" aria-label={uiText("Selected run")}>
-          <h3 className="printer-explorer-secondary">{uiText("Selected run")}</h3>
+          {selected && returnAction}
+          <h3 ref={heading} tabIndex={-1} className="printer-explorer-secondary">
+            {uiText("Selected run")}
+          </h3>
           {selected ? (
             <>
               <p className="printer-explorer-title">{selected.title}</p>

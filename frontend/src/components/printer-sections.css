@@ -54,7 +54,37 @@
 .printer-check-table tbody th {
   font-weight: 550;
 }
-@media (min-width: 1024px) {
+.printer-check-table tbody td:first-of-type {
+  white-space: nowrap;
+}
+@container checks (width < 28rem) {
+  .printer-check-table,
+  .printer-check-table tbody {
+    display: block;
+  }
+  .printer-check-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .printer-check-table tbody tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px 12px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+  }
+  .printer-check-table tbody th {
+    grid-column: 1 / -1;
+  }
+  .printer-check-table tbody :is(th, td) {
+    padding: 0;
+    border: 0;
+  }
+}
+@container page (width >= 64rem) {
   .printer-sections-split {
     grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
   }
@@ -78,6 +108,12 @@
 .printer-sections-panel .printer-materials-nozzle {
   grid-template-columns: minmax(0, 1fr) minmax(70px, 115px);
   padding: 0 0 12px;
+}
+
+@container page (width < 22rem) {
+  .printer-sections-panel .printer-materials-nozzle {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .printer-sections-panel .printer-materials-reference > .printer-desk-section {

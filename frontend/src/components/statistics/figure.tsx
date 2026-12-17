@@ -72,6 +72,7 @@ export function Reading({ shown, size }: { shown: string; size: keyof typeof REA
  */
 export function Figure({
   label,
+  wrapLabel = false,
   shown,
   change,
   better = "neither",
@@ -84,6 +85,7 @@ export function Figure({
   className,
 }: {
   label?: string;
+  wrapLabel?: boolean;
   /** The formatted reading, or null when nothing was measured. */
   shown: string | null;
   change?: Change | null;
@@ -104,13 +106,22 @@ export function Figure({
   return (
     <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
       {label && (
-        <div className="truncate text-sm text-muted-foreground" title={label}>
+        <div
+          className={cn("text-sm text-muted-foreground", wrapLabel ? "wrap-anywhere" : "truncate")}
+          title={label}
+        >
           {label}
         </div>
       )}
       {/* The change always sits on its own line under the number, so a row of
           figures keeps its numbers and chips aligned however wide it is. */}
-      <div className="whitespace-nowrap">
+      <div
+        className={
+          wrapLabel
+            ? "text-balance wrap-anywhere @max-[22rem]:[&>span]:text-xl"
+            : "whitespace-nowrap"
+        }
+      >
         {shown === null ? (
           <span className={cn("font-semibold text-muted-foreground", READING_SIZE[size].number)}>
             —

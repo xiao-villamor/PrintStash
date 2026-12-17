@@ -69,25 +69,19 @@ describe("LibrarySearch", () => {
   it("discards a late response after clearing search", async () => {
     const user = userEvent.setup();
     const pending = Promise.withResolvers<Response>();
-    const app = renderApp(
-      <>
-        <LibrarySearch />
-        <Outlet />
-      </>,
-      {
-        at: "/search?q=bracket",
-        routerRoutes: [
-          { path: "/", element: <h1>Library</h1> },
-          { path: "/search", element: <SearchPage /> },
-        ],
-        routes: {
-          "GET /api/v1/search?": () => pending.promise.then((response) => response.clone()),
-          "GET /api/v1/search/status": json(searchStatus()),
-          "GET /api/v1/saved-views": json([]),
-          "GET /api/v1/search/availability": json({ available: false, nl_filters_enabled: false }),
-        },
+    const app = renderApp(<Outlet />, {
+      at: "/search?q=bracket",
+      routerRoutes: [
+        { path: "/", element: <h1>Library</h1> },
+        { path: "/search", element: <SearchPage /> },
+      ],
+      routes: {
+        "GET /api/v1/search?": () => pending.promise.then((response) => response.clone()),
+        "GET /api/v1/search/status": json(searchStatus()),
+        "GET /api/v1/saved-views": json([]),
+        "GET /api/v1/search/availability": json({ available: false, nl_filters_enabled: false }),
       },
-    );
+    });
     await user.type(screen.getByRole("searchbox"), " new{Enter}");
     await waitFor(() =>
       expect(app.requests().some((request) => request.url.includes("/search?"))).toBe(true),

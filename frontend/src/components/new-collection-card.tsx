@@ -10,6 +10,13 @@ export type CollectionCreateOutcome =
   | { status: "reported" }
   | { status: "invalid"; message: string };
 
+// On a one-column phone the create action occupies its own, shorter row.
+const frame = "h-full min-h-11 w-full rounded-lg border border-dashed border-border sm:min-h-20";
+
+export function NewCollectionPlaceholder() {
+  return <div aria-hidden className={frame} />;
+}
+
 export function NewCollectionCard({
   maxLength,
   onCreate,
@@ -45,10 +52,10 @@ export function NewCollectionCard({
           node.focus();
         }}
         variant="outline"
-        className="h-full min-h-20 w-full justify-start gap-3 rounded-lg border-dashed px-3 text-muted-foreground hover:border-ring hover:text-foreground"
+        className={`${frame} justify-start gap-3 px-3 text-muted-foreground hover:border-ring hover:text-foreground`}
         onClick={() => setEditing(true)}
       >
-        <span className="grid size-10 shrink-0 place-items-center rounded-md bg-muted">
+        <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted sm:size-10">
           <Plus className="size-5" aria-hidden />
         </span>
         {uiText("New collection")}

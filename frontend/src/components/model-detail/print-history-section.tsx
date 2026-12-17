@@ -271,12 +271,12 @@ export function PrintHistorySection({
       <section>
         {showHistory && (
           <>
-            <div className="flex h-8 items-center justify-between gap-3 px-0.5">
+            <div className="flex min-h-8 flex-wrap items-center justify-between gap-3 px-0.5">
               <h2 className="text-sm font-medium text-muted-foreground">
                 {uiText("Print history")} · {visibleJobs.length}
               </h2>
               {gcodeFiles.length > 0 ? (
-                <div className="flex gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
                   <Button
                     size="sm"
                     variant="ghost"
@@ -685,13 +685,13 @@ export function PrintHistorySection({
                 return (
                   <article
                     key={job.id}
-                    className="flex items-start gap-3 border-t border-border px-3.5 py-3 text-sm first:border-t-0"
+                    className="flex flex-wrap items-start gap-3 border-t border-border px-3.5 py-3 text-sm first:border-t-0"
                   >
                     <Badge variant="outline" className="min-w-24 gap-1.5 text-sm">
                       <span aria-hidden className={`size-2 shrink-0 rounded-full ${outcomeDot}`} />
                       {job.state === "completed" ? uiText("Success") : present.label}
                     </Badge>
-                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <div className="flex min-w-0 flex-1 basis-52 flex-col gap-1 wrap-anywhere">
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
                         <span className="break-words">
                           {job.source === "external"

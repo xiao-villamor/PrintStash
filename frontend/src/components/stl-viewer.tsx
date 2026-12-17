@@ -1,6 +1,7 @@
 "use client";
 
 import { uiText } from "@/lib/locale";
+import { ViewerGestures } from "@/components/viewer-gestures";
 import { useUiLocale } from "@/lib/i18n";
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -859,7 +860,7 @@ export function STLViewer({
     );
 
   return (
-    <div className="relative h-full w-full touch-none overscroll-contain">
+    <div className="relative h-full w-full">
       <MeshCanvas
         key={`${preview.url}:${previewPreferences.meshRenderer}`}
         url={preview.url}
@@ -884,6 +885,7 @@ export function STLViewer({
             : undefined
         }
       />
+      {meshLoaded && <ViewerGestures />}
       {/* Keep a loading indicator until the mounted scene has fitted the mesh. */}
       {!meshLoaded && (
         <div

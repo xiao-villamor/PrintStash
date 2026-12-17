@@ -1,5 +1,5 @@
 import { Modal } from "@/components/ui/modal";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { StatsPanel } from "@/components/statistics/stats-panel";
 import { Button } from "@/components/ui/button";
 import { inputClasses } from "@/components/ui/input";
@@ -16,6 +16,8 @@ import { materialReviewNotice } from "../attempts/material-review";
 import { creditLineName } from "../shipments/presentation";
 import { kwhFromMilliwattHours } from "@/lib/electricity";
 import { exactMoneyTitle, formatMinorMoney, formatMoney } from "@/lib/currency";
+import { matchesRecordGap, type RecordGap } from "./setup-steps";
+import { formatNumber } from "@/lib/format";
 import { timestamp, energyText, valueText } from "./presentation";
 import { useReportRead } from "./access";
 import { Loading, ReportError } from "./status";
@@ -57,10 +59,25 @@ function PagedList<T>({
   const [offset, setOffset] = useState(0);
   const position = Math.min(offset, Math.max(0, Math.ceil(items.length / size) - 1) * size);
   const end = Math.min(position + size, items.length);
+  const list = useRef<HTMLUListElement>(null);
+  const paginating = useRef(false);
+  function showPage(next: number) {
+    paginating.current = true;
+    setOffset(next);
+  }
+  useLayoutEffect(() => {
+    // Only an explicit page change moves the reader, never a data refresh.
+    if (!paginating.current) return;
+    paginating.current = false;
+    const target =
+      list.current?.querySelector<HTMLButtonElement>("li:first-child button") ?? list.current;
+    target?.focus({ preventScroll: true });
+    list.current?.scrollIntoView?.({ block: "start" });
+  }, [position]);
   if (!items.length) return <p className="text-sm text-muted-foreground">{t("noReferences")}</p>;
   return (
     <div className="grid gap-3">
-      <ul className="divide-y divide-border rounded-md border">
+      <ul ref={list} tabIndex={-1} className="scroll-mt-3 divide-y divide-border rounded-md border">
         {items.slice(position, end).map((item) => (
           <li key={id(item)}>{render(item)}</li>
         ))}
@@ -72,7 +89,7 @@ function PagedList<T>({
             variant="outline"
             type="button"
             disabled={position === 0}
-            onClick={() => setOffset(position - size)}
+            onClick={() => showPage(position - size)}
           >
             {t("previous")}
           </Button>
@@ -81,7 +98,7 @@ function PagedList<T>({
             variant="outline"
             type="button"
             disabled={end === items.length}
-            onClick={() => setOffset(end)}
+            onClick={() => showPage(end)}
           >
             {t("next")}
           </Button>
@@ -101,10 +118,10 @@ function RecordDetail({ title, children }: { title: string; children: ReactNode 
       <Button
         variant="ghost"
         type="button"
-        className="h-auto w-full justify-between gap-4 py-3 text-left whitespace-normal"
+        className="h-auto w-full flex-wrap justify-between gap-x-4 gap-y-1 py-3 text-left whitespace-normal"
         onClick={() => setOpen(true)}
       >
-        <span className="wrap-anywhere">{title}</span>
+        <span className="min-w-0 flex-[1_1_12rem] wrap-anywhere">{title}</span>
         <span className="shrink-0 text-muted-foreground">{t("view")}</span>
       </Button>
       {open && (
@@ -604,9 +621,37 @@ function Records({ group, report }: { group: ReferenceGroup; report: CostReport 
   }
 }
 
-export function References({ report }: { report: CostReport }) {
+export function References({
+  report,
+  gap,
+  onClear,
+}: {
+  report: CostReport;
+  gap: RecordGap | null;
+  onClear: () => void;
+}) {
   const selector = useId();
   const [group, setGroup] = useState<ReferenceGroup>("attempts");
+  if (gap) {
+    const affected = report.attempts.filter((attempt) => matchesRecordGap(attempt.missing, gap));
+    return (
+      <StatsPanel title={t("attempts")}>
+        <div className="grid gap-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <p>
+              {t(gap === "review" ? "setup.review" : "setup.other", {
+                count: formatNumber(affected.length),
+              })}
+            </p>
+            <Button type="button" variant="outline" size="sm" onClick={onClear}>
+              {t("allPrints")}
+            </Button>
+          </div>
+          <Attempts items={affected} zone={report.cut.timezone} />
+        </div>
+      </StatsPanel>
+    );
+  }
   return (
     <StatsPanel title={t("references")}>
       <div className="grid gap-3 p-4">

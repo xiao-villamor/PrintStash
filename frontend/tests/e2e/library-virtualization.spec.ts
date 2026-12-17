@@ -1,5 +1,5 @@
 /** Loaded pages keep their cursor order while measured rows bound the mounted cards. */
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import {
   aModel,
   aModelListItem,
@@ -7,30 +7,11 @@ import {
   aCollectionNode,
 } from "../../src/test-support/factories";
 import { useMockApi, collectPageProblems } from "./_setup";
+import { PIXEL_9, PIXEL_9_LANDSCAPE } from "../playwright-mobile";
+import { settledTop } from "./_library";
 import { scrollToLibraryEntry } from "./_scroll";
 
 useMockApi();
-
-/**
- * Rows are measured on the frames after they mount and move what follows them.
- * Return the entry's top once it and the scroll position hold for three frames,
- * so the test reads the same position the Library captures next.
- */
-async function settledTop(entry: Locator): Promise<number> {
-  return entry.evaluate(async (node) => {
-    const main = node.closest("main");
-    if (!main) throw new Error("Library entry outside main");
-    let settled = 0;
-    let last = "";
-    while (settled < 3) {
-      await new Promise(requestAnimationFrame);
-      const now = `${main.scrollTop}:${node.getBoundingClientRect().top}`;
-      settled = now === last ? settled + 1 : 0;
-      last = now;
-    }
-    return node.getBoundingClientRect().top;
-  });
-}
 
 // These specs supply synthetic list pages. Supply their matching detail reads
 // too, since visible cards now display revision/geometry evidence from them.
@@ -47,6 +28,83 @@ async function scrollLibrary(page: Page, offset: "start" | "end") {
     scroll.scrollTop = end === "end" ? scroll.scrollHeight : 0;
   }, offset);
 }
+
+async function openFocusGallery(page: Page) {
+  await page.route("**/api/v1/collections/children?**", (route) =>
+    route.fulfill({ json: { items: [], next_cursor: null } }),
+  );
+  await page.route("**/api/v1/models/browse?**", (route) =>
+    route.fulfill({
+      json: {
+        items: Array.from({ length: 192 }, (_, index) => ({
+          kind: "model",
+          model: aModelListItem({ id: 100 + index, name: `Focus Model ${index + 1}` }),
+        })),
+        total: 192,
+        next_cursor: null,
+        browse_revision: "r1",
+        authorization_revision: "a1",
+        geometry_revision: null,
+      },
+    }),
+  );
+  await page.goto("/?type=all");
+}
+
+test.describe("Phone gallery focus", () => {
+  test.use({ ...PIXEL_9, viewport: PIXEL_9_LANDSCAPE });
+
+  test("keeps a focused second-column card visible when rotating the phone", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openFocusGallery(page);
+    const library = page
+      .getByRole("navigation", { name: "Navigation" })
+      .getByRole("link", { name: "Library", exact: true });
+    if ((await library.getAttribute("aria-expanded")) === "true") await library.click();
+    const card = page.getByRole("link", { name: "Focus Model 40", exact: true });
+    await scrollToLibraryEntry(page, card);
+    const columnStart = () => card.evaluate((node) => node.getBoundingClientRect().left);
+    await expect.poll(columnStart).toBeGreaterThan(PIXEL_9_LANDSCAPE.width / 2);
+    await card.focus();
+    await card.evaluate((node) => {
+      const main = node.closest("main")!;
+      main.scrollTop +=
+        node.getBoundingClientRect().top - main.getBoundingClientRect().top - main.clientHeight / 2;
+    });
+    await settledTop(card);
+    await expect(card).toBeFocused();
+    await expect(card).toBeInViewport();
+    await page.setViewportSize(PIXEL_9.viewport);
+    await expect.poll(columnStart).toBeLessThan(PIXEL_9.viewport.width / 2);
+    await settledTop(card);
+    await expect(card).toBeInViewport({ ratio: 1 });
+    await expect(card).toBeFocused();
+    await page.setViewportSize(PIXEL_9_LANDSCAPE);
+    await expect.poll(columnStart).toBeGreaterThan(PIXEL_9_LANDSCAPE.width / 2);
+    await settledTop(card);
+    await expect(card).toBeInViewport();
+    await expect(card).toBeFocused();
+  });
+
+  test("does not scroll back to an offscreen focus target on rotation", async ({ page }) => {
+    await openFocusGallery(page);
+    const first = page.getByRole("link", { name: "Focus Model 1", exact: true });
+    await first.focus();
+    await scrollLibrary(page, "end");
+    const last = page.getByRole("link", { name: "Focus Model 192", exact: true });
+    await expect(last).toBeVisible();
+    await settledTop(last);
+    await expect(first).not.toBeInViewport();
+    await page.setViewportSize(PIXEL_9.viewport);
+    await settledTop(first);
+    await expect(first).toBeFocused();
+    await expect(first).not.toBeInViewport();
+    const main = page.getByRole("main");
+    await expect
+      .poll(() => main.evaluate((node) => node.scrollTop / (node.scrollHeight - node.clientHeight)))
+      .toBeGreaterThan(0.9);
+  });
+});
 
 test.describe("Loaded Library surfaces", () => {
   test("bounds loaded cards while retaining the final Model", async ({ page }) => {
@@ -113,25 +171,7 @@ test.describe("Loaded Library surfaces", () => {
   });
 
   test("retains a focused card while its row leaves the viewport", async ({ page }) => {
-    await page.route("**/api/v1/collections/children?**", (route) =>
-      route.fulfill({ json: { items: [], next_cursor: null } }),
-    );
-    await page.route("**/api/v1/models/browse?**", (route) =>
-      route.fulfill({
-        json: {
-          items: Array.from({ length: 192 }, (_, index) => ({
-            kind: "model",
-            model: aModelListItem({ id: 100 + index, name: `Focus Model ${index + 1}` }),
-          })),
-          total: 192,
-          next_cursor: null,
-          browse_revision: "r1",
-          authorization_revision: "a1",
-          geometry_revision: null,
-        },
-      }),
-    );
-    await page.goto("/?type=all");
+    await openFocusGallery(page);
     const anchor = page.getByRole("link", { name: /Focus Model 3\b/ }).first();
     await anchor.focus();
     await scrollLibrary(page, "end");

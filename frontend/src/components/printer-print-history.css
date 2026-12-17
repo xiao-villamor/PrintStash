@@ -1,0 +1,55 @@
+/* Keep every sort control available when the records no longer fit in columns. */
+@container history (width < 44rem) {
+  .history-revisions thead tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+    gap: 4px 12px;
+    padding: 8px 16px;
+  }
+
+  .history-revisions thead th[aria-sort] {
+    width: auto;
+    padding: 0;
+    text-align: start;
+  }
+
+  .history-revisions thead button {
+    min-height: 32px;
+    flex-direction: row;
+    text-align: start;
+  }
+
+  :is(.history-revisions, .history-jobs) tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+    padding: 12px 16px;
+  }
+
+  :is(.history-revisions, .history-jobs) tbody :is(th, td) {
+    min-width: 0;
+    padding: 0;
+    text-align: start;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  :is(.history-revisions, .history-jobs) tbody tr > :nth-child(-n + 2) {
+    flex-basis: 100%;
+  }
+
+  .history-jobs tbody td:first-child {
+    font-weight: 500;
+  }
+
+  .history-jobs tbody td:nth-child(2) {
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+
+  .history-revisions tbody td:last-child {
+    margin-inline-start: auto;
+  }
+}

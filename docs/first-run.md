@@ -84,15 +84,22 @@ On a shared browser, PrintStash remembers the Library tab and collection
 separately for each account. After upgrading, open your preferred collection
 and tab once. Earlier versions saved these choices without an account name.
 
-Open **Home** in the navigation rail to review a paused print, a bed waiting
-for release, a queue problem, or an import that needs a decision. Select a row
+On a phone, **Home** is first in the bottom bar, next to **Library**. You can
+start a **Search** from Home or tap the magnifying glass in the Library
+header. Open **More** for **Settings**, **Favorites** and other destinations.
+You can change the theme or language in the same menu. On wider screens,
+use the navigation rail on the left. With a keyboard connected, press `?`
+to see the available shortcuts.
+
+Open **Home** to review a paused print, a bed waiting for release,
+a queue problem, or an import that needs a decision. Select a row
 to inspect it. You decide what to do on the destination page. Opening Home
 never starts or resumes a print.
 
 **In progress** shows the progress and finish time when the printer reports
 them. The next assigned job can still be waiting for material or an operator.
 **Continue** leads with your last accessible collection and recently updated
-Models when you have no visible printers. Use **Library** in the rail to
+Models when you have no visible printers. Use **Library** to
 browse the full collection.
 
 ## Share your collections

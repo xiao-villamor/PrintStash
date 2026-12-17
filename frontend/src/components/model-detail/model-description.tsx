@@ -26,9 +26,11 @@ export function ModelDescription({
 export function ModelDescriptionEditor({
   description,
   onChange,
+  standalone = false,
 }: {
   description: string;
   onChange: (description: string) => void;
+  standalone?: boolean;
 }) {
   useUiLocale();
   const id = useId();
@@ -55,12 +57,14 @@ export function ModelDescriptionEditor({
         <div role="tabpanel" aria-label={write} hidden={mode !== "write"}>
           <textarea
             id={id}
+            data-autofocus={standalone ? "" : undefined}
+            required={standalone}
             aria-describedby={`${id}-hint`}
             value={description}
             onChange={(event) => onChange(event.target.value)}
             rows={7}
             className={cn(inputClasses, "rounded-none border-0 py-3 [&:is(textarea)]:h-auto")}
-            placeholder={uiText("Optional description")}
+            placeholder={standalone ? undefined : uiText("Optional description")}
           />
         </div>
         {mode === "preview" && (

@@ -1,5 +1,5 @@
 import { formatMoney } from "@/lib/currency";
-import { useId, useState } from "react";
+import { useId } from "react";
 import {
   Area,
   AreaChart,
@@ -121,9 +121,19 @@ const measures: Measure[] = [
   },
 ];
 
-export function Series({ days, currency }: { days: ReportDay[]; currency: string }) {
+export function Series({
+  days,
+  currency,
+  indicator,
+  onIndicator,
+}: {
+  days: ReportDay[];
+  currency: string;
+  indicator: string | null;
+  onIndicator: (metric: ReportMessage) => void;
+}) {
   const selector = useId();
-  const [selected, setSelected] = useState(measures[0]);
+  const selected = measures.find((item) => item.metric === indicator) ?? measures[0];
   const fillId = chartId("cost-series", selector);
   const unit =
     selected.unit === "currency" ? currency : selected.unit === "energy" ? ENERGY_UNIT : null;
@@ -165,7 +175,7 @@ export function Series({ days, currency }: { days: ReportDay[]; currency: string
             value={selected.metric}
             onChange={(event) => {
               const measure = measures.find((item) => item.metric === event.target.value);
-              if (measure) setSelected(measure);
+              if (measure) onIndicator(measure.metric);
             }}
           >
             {measures.map(({ metric: label }) => (
@@ -251,21 +261,24 @@ export function Series({ days, currency }: { days: ReportDay[]; currency: string
             </ResponsiveContainer>
           </div>
         )}
-        <div className="max-h-80 overflow-auto">
-          <table className="w-full text-sm">
+        <div className="@container/series max-h-80 overflow-auto">
+          <table className="w-full text-xs @min-[22rem]/series:text-sm">
             <caption className="pb-2 text-left text-muted-foreground">
               {title} · {t(selected.clock)}
             </caption>
             <thead className="sticky top-0 border-b bg-card">
               <tr>
-                <th scope="col" className="px-3 py-2 text-left">
+                <th scope="col" className="px-1.5 @min-[22rem]/series:px-3 py-2 text-left">
                   {t("day")}
                 </th>
-                <th scope="col" className="px-3 py-2 text-right">
+                <th scope="col" className="px-1.5 @min-[22rem]/series:px-3 py-2 text-right">
                   {t("value")}
                 </th>
                 {selected.coverage && (
-                  <th scope="col" className="px-3 py-2 text-right">
+                  <th
+                    scope="col"
+                    className="px-1.5 @min-[22rem]/series:px-3 py-2 text-right wrap-anywhere"
+                  >
                     {t("coverage")}
                   </th>
                 )}
@@ -274,16 +287,25 @@ export function Series({ days, currency }: { days: ReportDay[]; currency: string
             <tbody className="divide-y divide-border tabular-nums">
               {rows.map(({ day, exact, coverage }) => (
                 <tr key={day}>
-                  <th scope="row" className="px-3 py-1.5 text-left font-medium">
-                    <time dateTime={day}>{dayLabel(day, "short")}</time>
+                  <th
+                    scope="row"
+                    className="px-1.5 @min-[22rem]/series:px-3 py-1.5 text-left font-medium"
+                  >
+                    <time className="whitespace-nowrap" dateTime={day}>
+                      {dayLabel(day, "short")}
+                    </time>
                   </th>
                   <td
-                    className="px-3 py-1.5 text-right"
+                    className="px-1.5 @min-[22rem]/series:px-3 py-1.5 text-right whitespace-nowrap"
                     title={exact === null ? undefined : exact + " " + (unit ?? "")}
                   >
                     {shown(exact)}
                   </td>
-                  {coverage && <td className="px-3 py-1.5 text-right">{coverageText(coverage)}</td>}
+                  {coverage && (
+                    <td className="px-1.5 @min-[22rem]/series:px-3 py-1.5 text-right">
+                      {coverageText(coverage)}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

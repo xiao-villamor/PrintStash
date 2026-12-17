@@ -7,8 +7,13 @@ import {
   settingsSection,
   type SettingsSection,
 } from "@/lib/settings-sections";
-import { SettingsNav, type SettingsNavGroup } from "@/components/settings-nav";
+import {
+  SettingsNav,
+  SettingsSectionsDrawer,
+  type SettingsNavGroup,
+} from "@/components/settings-nav";
 import { SettingsToc } from "@/components/settings-toc";
+import { useSettingsFrame } from "@/components/use-settings-frame";
 import { CardMetricsEditor, ThemeTiles } from "@/components/settings-appearance-parts";
 
 import { useContentReveal } from "@/lib/use-content-reveal";
@@ -84,7 +89,7 @@ import {
 } from "@/lib/queries/settings-access";
 import { onAuthChange } from "@/lib/auth-store";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BackupRunHistory } from "@/components/backup-run-history";
 import { CollectionPicker } from "@/components/collection-picker";
 import {
@@ -140,6 +145,7 @@ import { TabBar } from "@/components/ui/tabs";
 import { FormField } from "@/components/ui/form-field";
 import { Input, inputClasses } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { BackupDestinationRow } from "@/components/settings-backup-destination";
 import { Localized } from "@/components/ui/localized";
 import { translateUiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
@@ -648,6 +654,10 @@ export function SettingsPanel() {
   const themeMode = useThemeMode();
   const [storageTab, setStorageTab] = useState<"location" | "usage" | "cache">("location");
   const [migrationOpen, setMigrationOpen] = useState(false);
+  const migrationTrigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (migrationOpen) migrationTrigger.current?.scrollIntoView({ block: "start" });
+  }, [migrationOpen]);
   const [spoolmanActionHost, setSpoolmanActionHost] = useState<HTMLDivElement | null>(null);
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -657,16 +667,12 @@ export function SettingsPanel() {
   // deep link, back button, and replace.
   const activeSection = settingsSection(searchParams.get("section"));
   const sectionMotion = useContentReveal<HTMLElement>(activeSection, { scroll: "self" });
+  const frame = useSettingsFrame(
+    activeSection,
+    searchParams.get("ai-view"),
+    searchParams.get("server"),
+  );
   const trashPage = activeSection === "trash";
-  const settingsTabsRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const tabs = settingsTabsRef.current?.querySelector<HTMLElement>('[role="tablist"]');
-    const selected = tabs?.querySelector<HTMLElement>('[data-active="true"]');
-    if (tabs && selected) {
-      tabs.scrollLeft = selected.offsetLeft - (tabs.clientWidth - selected.clientWidth) / 2;
-    }
-  }, [activeSection, user?.is_superuser]);
   const client = useQueryClient();
   const computeRead = useQuery({
     ...settingsComputeOptions(),
@@ -981,6 +987,14 @@ export function SettingsPanel() {
   const manualLocalBackupEnabled = backupPolicy.values?.manual_local_backup_enabled ?? true;
   const automaticLocalBackupEnabled = backupPolicy.values?.automatic_local_backup_enabled ?? true;
   const [backupPolicyBusy, setBackupPolicyBusy] = useState(false);
+  const backupDestinationsDisabled =
+    !user?.is_superuser ||
+    backupPolicyBusy ||
+    backupConnectionCommand.blocked ||
+    backupsLoading ||
+    backupConfigUnavailable ||
+    backupConnectionRead.isError ||
+    !backupConnectionRead.data;
   const [restoreTarget, setRestoreTarget] = useState<BackupMeta | null>(null);
   const [deleteBackupTarget, setDeleteBackupTarget] = useState<BackupMeta | null>(null);
   const [adoptTarget, setAdoptTarget] = useState<UnownedBackupCandidate | null>(null);
@@ -1064,6 +1078,8 @@ export function SettingsPanel() {
     if (section === "overview") params.delete("section");
     else params.set("section", section);
     params.delete("view");
+    params.delete("ai-view");
+    params.delete("server");
     const query = params.toString();
     router.replace(query ? `/settings?${query}` : "/settings");
   }
@@ -2726,7 +2742,7 @@ export function SettingsPanel() {
 
   return (
     <Localized>
-      <div className="settings-frame">
+      <div ref={frame} className="settings-frame">
         <ConfirmModal
           open={revokeKeyId !== null}
           onClose={() => setRevokeKeyId(null)}
@@ -2956,24 +2972,33 @@ export function SettingsPanel() {
         />
 
         {!trashPage && (
-          <div ref={settingsTabsRef} className="border-b border-border pb-3 lg:hidden">
+          <div className="settings-section-picker flex items-center gap-2 border-b border-border pb-3 @min-[56rem]/page:hidden">
+            <SettingsSectionsDrawer
+              groups={settingsNavGroups}
+              active={activeSection}
+              onChange={(id) => changeSection(settingsSection(id))}
+            />
             <TabBar
+              label={uiText("Settings sections")}
               tabs={visibleSettingsSections.map((section) => {
                 const Icon = section.icon;
                 return {
                   key: section.id,
                   label: (
                     <>
-                      <Icon className="h-4 w-4" />
-                      {t(section.labelKey)}
+                      <Icon
+                        className="hidden size-4 shrink-0 @min-[32rem]/page:block"
+                        aria-hidden
+                      />
+                      <span className="min-w-min text-balance">{t(section.labelKey)}</span>
                     </>
                   ),
                 };
               })}
               active={activeSection}
               onChange={changeSection}
-              className="gap-1 overflow-x-auto"
-              tabClassName="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-[color,background-color,transform] duration-press active:scale-[0.99] hover:bg-popover-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              className="min-w-0 flex-1 snap-x snap-mandatory overflow-x-auto [mask-image:none] [scrollbar-width:none]"
+              tabClassName="inline-flex min-h-10 min-w-min shrink-0 basis-1/2 snap-start items-center justify-center gap-1.5 rounded-md px-1 py-1 text-field font-medium text-muted-foreground hover:bg-popover-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset @min-[30rem]/page:basis-1/3 @min-[42rem]/page:basis-1/4"
               activeTabClassName="bg-accent text-accent-foreground"
               showIndicator={false}
             />
@@ -2984,7 +3009,7 @@ export function SettingsPanel() {
           className={
             trashPage
               ? "settings-layout settings-layout-single flex flex-col"
-              : "settings-layout flex flex-col lg:grid lg:grid-cols-[14.5rem_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-8 xl:grid-cols-[14.5rem_minmax(0,1fr)_10.5rem]"
+              : "settings-layout flex flex-col @min-[56rem]/page:grid @min-[56rem]/page:grid-cols-[14.5rem_minmax(0,1fr)] @min-[56rem]/page:grid-rows-[minmax(0,1fr)] @min-[56rem]/page:gap-8 @min-[70rem]/page:grid-cols-[14.5rem_minmax(0,1fr)_10.5rem]"
           }
         >
           {!trashPage && (
@@ -3152,15 +3177,18 @@ export function SettingsPanel() {
                     </SettingsNotice>
                   )}
                 <div className="space-y-6">
-                  <div className="grid grid-cols-2 gap-y-4 rounded-lg border border-border bg-card p-4 sm:p-5 lg:grid-cols-4">
+                  <div className="grid grid-cols-2 gap-y-4 rounded-lg border border-border bg-card p-4 sm:p-5 @min-[40rem]:grid-cols-4">
                     {kpiItems.map((item) => (
                       <div
                         key={item.label}
-                        className="min-w-0 border-l border-border px-4 first:border-l-0 first:pl-0 max-lg:odd:border-l-0 max-lg:odd:pl-0"
+                        className="min-w-0 border-l border-border px-4 first:border-l-0 first:pl-0 @max-[40rem]:odd:border-l-0 @max-[40rem]:odd:pl-0"
                       >
                         <p className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
                           {item.label}
-                          <item.icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                          <item.icon
+                            className="hidden h-3.5 w-3.5 shrink-0 @min-[20rem]:block"
+                            aria-hidden
+                          />
                         </p>
                         <p className="mt-1 break-words text-2xl font-semibold text-foreground">
                           {item.value}
@@ -4162,7 +4190,7 @@ export function SettingsPanel() {
                           user={Number(printerAccessUserId)}
                         />
                       )}
-                      <dl className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                      <dl className="grid gap-2 @min-[32rem]:grid-cols-2 @min-[60rem]:grid-cols-4">
                         {[
                           {
                             key: "view",
@@ -4312,7 +4340,7 @@ export function SettingsPanel() {
                       </p>
                     ) : (
                       <>
-                        <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+                        <div className="grid gap-2 @min-[40rem]:grid-cols-[repeat(3,minmax(0,1fr))_auto] @min-[40rem]:items-end">
                           <FormField htmlFor="api-key-name" label={uiText("Key name")}>
                             <Input
                               id="api-key-name"
@@ -4516,6 +4544,7 @@ export function SettingsPanel() {
                         <Button
                           variant="outline"
                           size="sm"
+                          ref={migrationTrigger}
                           aria-expanded={migrationOpen}
                           onClick={() => setMigrationOpen((open) => !open)}
                         >
@@ -4797,124 +4826,63 @@ export function SettingsPanel() {
                       </label>
                     </div>
 
-                    <div className="overflow-hidden">
-                      <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] gap-2 border-b py-2 text-xs text-muted-foreground">
+                    <div className="@container/destinations">
+                      <div className="hidden grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] gap-2 border-b py-2 text-xs text-muted-foreground @min-[21rem]/destinations:grid">
                         <span>{t("settings.backupDestination")}</span>
                         <span className="text-center">{t("settings.backupManualColumn")}</span>
                         <span className="text-center">{t("settings.backupAutomaticColumn")}</span>
                       </div>
                       <div className="divide-y divide-border">
-                        <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] items-center gap-2 py-3">
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-foreground">
-                              {t("settings.backupLocalDestination")}
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                              {t("settings.backupLocalRequired")}
-                            </p>
-                          </div>
-                          <div className="flex justify-center">
-                            <Checkbox
-                              checked={manualLocalBackupEnabled}
-                              onChange={(value) =>
-                                backupPolicy.edit("manual_local_backup_enabled", value)
-                              }
-                              ariaLabel={t("settings.backupLocalManual")}
-                              disabled={
-                                !user?.is_superuser ||
-                                backupPolicyBusy ||
-                                backupConnectionCommand.blocked ||
-                                backupsLoading ||
-                                backupConfigUnavailable ||
-                                backupConnectionRead.isError ||
-                                !backupConnectionRead.data
-                              }
-                            />
-                          </div>
-                          <div className="flex justify-center">
-                            <Checkbox
-                              checked={automaticLocalBackupEnabled}
-                              onChange={(value) =>
-                                backupPolicy.edit("automatic_local_backup_enabled", value)
-                              }
-                              ariaLabel={t("settings.backupLocalAutomatic")}
-                              disabled={
-                                !user?.is_superuser ||
-                                backupPolicyBusy ||
-                                backupConnectionCommand.blocked ||
-                                backupsLoading ||
-                                backupConfigUnavailable ||
-                                backupConnectionRead.isError ||
-                                !backupConnectionRead.data
-                              }
-                            />
-                          </div>
-                        </div>
+                        <BackupDestinationRow
+                          name={t("settings.backupLocalDestination")}
+                          description={t("settings.backupLocalRequired")}
+                          disabled={backupDestinationsDisabled}
+                          manual={{
+                            checked: manualLocalBackupEnabled,
+                            onChange: (value) =>
+                              backupPolicy.edit("manual_local_backup_enabled", value),
+                            ariaLabel: t("settings.backupLocalManual"),
+                          }}
+                          automatic={{
+                            checked: automaticLocalBackupEnabled,
+                            onChange: (value) =>
+                              backupPolicy.edit("automatic_local_backup_enabled", value),
+                            ariaLabel: t("settings.backupLocalAutomatic"),
+                          }}
+                        />
                         {backupConnections.map((connection) => (
-                          <div
+                          <BackupDestinationRow
                             key={connection.id}
-                            className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] items-center gap-2 py-3"
-                          >
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-medium text-foreground">
-                                {connection.name}
-                              </p>
-                              <p className="text-xs text-muted-foreground">
-                                {connection.kind}
-                                {!connection.enabled
-                                  ? ` · ${t("settings.backupDestinationPaused")}`
-                                  : ""}
-                              </p>
-                            </div>
-                            <div className="flex justify-center">
-                              <Checkbox
-                                checked={connection.manual_backup_enabled}
-                                onChange={(value) =>
-                                  setBackupConnectionSelection(
-                                    connection.id,
-                                    "manual_backup_enabled",
-                                    value,
-                                  )
-                                }
-                                ariaLabel={t("settings.backupUseManual", {
-                                  name: connection.name,
-                                })}
-                                disabled={
-                                  !user?.is_superuser ||
-                                  backupPolicyBusy ||
-                                  backupConnectionCommand.blocked ||
-                                  backupsLoading ||
-                                  backupConfigUnavailable ||
-                                  backupConnectionRead.isError ||
-                                  !backupConnectionRead.data
-                                }
-                              />
-                            </div>
-                            <div className="flex justify-center">
-                              <Checkbox
-                                checked={connection.automatic_backup_enabled}
-                                onChange={(value) =>
-                                  setBackupConnectionSelection(
-                                    connection.id,
-                                    "automatic_backup_enabled",
-                                    value,
-                                  )
-                                }
-                                ariaLabel={t("settings.backupUseAutomatic", {
-                                  name: connection.name,
-                                })}
-                                disabled={
-                                  !user?.is_superuser ||
-                                  backupPolicyBusy ||
-                                  backupConnectionCommand.blocked ||
-                                  backupsLoading ||
-                                  backupConfigUnavailable ||
-                                  backupConnectionRead.isError ||
-                                  !backupConnectionRead.data
-                                }
-                              />
-                            </div>
-                          </div>
+                            name={connection.name}
+                            description={
+                              connection.enabled
+                                ? connection.kind
+                                : `${connection.kind} · ${t("settings.backupDestinationPaused")}`
+                            }
+                            disabled={backupDestinationsDisabled}
+                            manual={{
+                              checked: connection.manual_backup_enabled,
+                              onChange: (value) =>
+                                setBackupConnectionSelection(
+                                  connection.id,
+                                  "manual_backup_enabled",
+                                  value,
+                                ),
+                              ariaLabel: t("settings.backupUseManual", { name: connection.name }),
+                            }}
+                            automatic={{
+                              checked: connection.automatic_backup_enabled,
+                              onChange: (value) =>
+                                setBackupConnectionSelection(
+                                  connection.id,
+                                  "automatic_backup_enabled",
+                                  value,
+                                ),
+                              ariaLabel: t("settings.backupUseAutomatic", {
+                                name: connection.name,
+                              }),
+                            }}
+                          />
                         ))}
                         {backupConnections.length === 0 ? (
                           <SettingsEmptyRow>
@@ -5391,7 +5359,7 @@ export function SettingsPanel() {
                     "Each connection can serve library sources, backup replicas, or both.",
                   )}
                 >
-                  <ul className="grid gap-3 py-4 sm:grid-cols-2">
+                  <ul className="grid gap-3 py-4 @min-[32rem]:grid-cols-2">
                     {[
                       {
                         key: "s3",
@@ -5538,7 +5506,10 @@ export function SettingsPanel() {
                     void savePricingDefaults();
                   }}
                 >
-                  <fieldset disabled={pricingDisabled} className="grid gap-4 sm:grid-cols-2">
+                  <fieldset
+                    disabled={pricingDisabled}
+                    className="grid gap-4 @min-[32rem]:grid-cols-2"
+                  >
                     <FormField
                       label={uiText("Default profit margin (%)")}
                       hint={uiText("Profit as a share of the price before tax.")}
@@ -5825,7 +5796,7 @@ export function SettingsPanel() {
                         value2: String(METADATA_FIELDS.length),
                       })}
                     </p>
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid gap-2 @min-[32rem]:grid-cols-2 @min-[48rem]:grid-cols-3">
                       {METADATA_FIELDS.map((field) => (
                         <label
                           key={field.id}

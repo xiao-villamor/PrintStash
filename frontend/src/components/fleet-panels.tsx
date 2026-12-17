@@ -82,6 +82,7 @@ import { Localized } from "@/components/ui/localized";
 import { FleetRoutingCanvas } from "./fleet-routing-canvas";
 import { FleetReservationReview } from "./fleet-reservation-review";
 import { DURATION, useMountTransition } from "@printstash/ui";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { feedHoldLabel, useProjectFeeds } from "./project-feed-picker";
 import "./fleet-panels.css";
@@ -234,7 +235,7 @@ function FarmDispatchBoard({
                   </Button>
                   <small>{row.group}</small>
                 </th>
-                <td>
+                <td data-label={uiText("Current job")}>
                   <span
                     className={row.current_job_name ? "farm-job-name" : "text-muted-foreground"}
                   >
@@ -265,7 +266,7 @@ function FarmDispatchBoard({
                     </div>
                   )}
                 </td>
-                <td>
+                <td data-label={uiText("Next job")}>
                   <span className={row.next_job_name ? "farm-job-name" : "text-muted-foreground"}>
                     {row.next_job_name ? (
                       <span title={row.next_job_name}>{dispatchName(row.next_job_name)}</span>
@@ -285,7 +286,7 @@ function FarmDispatchBoard({
                     </small>
                   )}
                 </td>
-                <td>
+                <td data-label={uiText("Routing")}>
                   <strong className="farm-routing-state" data-state={hold ? "held" : row.status}>
                     {hold ?? knownUiText(row.status)}
                   </strong>
@@ -325,7 +326,11 @@ export function FleetQueuePanel({
     ...REAL_FLEET_QUEUE_DEPS,
     ...deps,
   };
-  const [mapView, setMapView] = useState(true);
+  // Fitting the full map on a phone makes the stations too small to read or tap.
+  // An explicit choice stays in effect through rotation.
+  const phone = useMediaQuery("(max-width: 767px)");
+  const [selectedMapView, setMapView] = useState<boolean | null>(null);
+  const mapView = selectedMapView ?? !phone;
   const [queueView, setQueueView] = useState<FleetQueueView>(initialView);
   const [printerFilter, setPrinterFilter] = useState("all");
   const [groupFilter, setGroupFilter] = useState("all");
@@ -348,6 +353,7 @@ export function FleetQueuePanel({
   const reviewTrigger = useRef<HTMLElement | null>(null);
   const reviewFallback = useRef<HTMLButtonElement>(null);
   const focusedQueue = useRef<HTMLDivElement>(null);
+  const queueHeading = useRef<HTMLHeadingElement>(null);
   const stockReviewOpen = !!(
     canReviewStock &&
     stockReview?.open &&
@@ -456,6 +462,21 @@ export function FleetQueuePanel({
   const groups = [
     ...new Set(printers.flatMap((printer) => (printer.group ? [printer.group] : []))),
   ].sort();
+  function showPrinterJobs(id: string, view?: FleetQueueView) {
+    setPrinterFilter(id);
+    // Toggling a table row only changes the filter. An explicit link to a
+    // queue view should take the user to the results, even on a second click.
+    if (!view) return;
+    setQueueView(view);
+    const heading = queueHeading.current;
+    if (!heading) return;
+    heading.focus({ preventScroll: true });
+    // The empty state can be much shorter than the new result list.
+    requestAnimationFrame(() => {
+      if (document.activeElement === heading) heading.scrollIntoView({ block: "start" });
+    });
+  }
+
   function matchesFilters(job: PrintJobRead) {
     const group =
       job.target_group ?? printers.find((printer) => printer.id === job.printer_id)?.group;
@@ -1118,27 +1139,21 @@ export function FleetQueuePanel({
                     jobs={queued.filter(matchesFilters)}
                     onEdit={beginEdit}
                     onAdd={onAdd}
-                    onJobs={(id, running) => {
-                      setPrinterFilter(id);
-                      setQueueView(running ? "active" : "queued");
-                    }}
+                    onJobs={(id, running) => showPrinterJobs(id, running ? "active" : "queued")}
                   />
                 ) : (
                   <FarmDispatchBoard
                     queued={queued}
                     rows={farmRows}
                     selected={printerFilter}
-                    onSelect={(id, view) => {
-                      setPrinterFilter(id);
-                      if (view) setQueueView(view);
-                    }}
+                    onSelect={showPrinterJobs}
                   />
                 )}
               </section>
             )}
             <div className="queue-register">
               <div className="fleet-filter-row queue-register-toolbar">
-                <h2>
+                <h2 ref={queueHeading} tabIndex={-1} className="scroll-mt-3">
                   <ListOrdered size={19} />
                   {uiText("Print queue")}
                 </h2>

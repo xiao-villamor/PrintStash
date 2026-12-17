@@ -226,11 +226,16 @@ export function NewMultipartModelModal({
             <p role="status" className="text-sm text-muted-foreground">
               {t("multipart.selectedCount", { count: String(selected.size) })}
             </p>
-            <div className="flex w-full justify-end gap-2 sm:w-auto">
+            <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto">
               <Button type="button" variant="outline" onClick={closeModal} disabled={busy}>
                 {t("multipart.cancel")}
               </Button>
-              <Button type="submit" loading={busy} disabled={selectingFolder}>
+              <Button
+                type="submit"
+                className="h-auto min-h-9 max-w-full whitespace-normal py-2"
+                loading={busy}
+                disabled={selectingFolder}
+              >
                 {t("multipart.create")}
               </Button>
             </div>

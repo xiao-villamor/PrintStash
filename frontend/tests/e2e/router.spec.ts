@@ -6,6 +6,30 @@ import { useMockApi } from "./_setup";
 useMockApi();
 
 test.describe("Router boundaries", () => {
+  for (const [path, title] of [
+    ["/builds", "Builds"],
+    ["/documents/new", "Document"],
+  ] as const) {
+    test(`returns to Getting started from ${title} with browser Back`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.route("**/api/v1/setup/prepare-storage", (route) =>
+        route.fulfill({ json: { ready: true, storage_provider: "local", checks: [] } }),
+      );
+      await page.goto("/getting-started");
+      const guide = page.getByText("Account and storage ready");
+      await expect(guide).toBeVisible();
+      // These routes have no direct link in the guide. Keep both entries in the same document.
+      await page.evaluate((href) => history.pushState(null, "", href), path);
+      await expect(page).toHaveTitle(`${title} · PrintStash`);
+      await expect(page.getByRole("main").getByRole("button").first()).toBeVisible();
+
+      await page.goBack();
+
+      await expect(page).toHaveURL(/\/getting-started$/);
+      await expect(guide).toBeVisible();
+    });
+  }
+
   test("opens a public share route without probing the private session", async ({ page }) => {
     const privateReads: string[] = [];
     page.on("request", (request) => {

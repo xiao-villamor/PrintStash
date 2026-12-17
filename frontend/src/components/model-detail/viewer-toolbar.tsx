@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react";
-import { Camera, Grid2X2, Minus, Plus, Ruler } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import { Camera, ChevronDown, Grid2X2, Minus, Plus, Ruler } from "lucide-react";
 import {
   readPreviewPreferences,
   usePreviewPreferences,
   writePreviewPreferences,
 } from "@/lib/preview-preferences";
 import { Button } from "@/components/ui/button";
+import { formatNumber } from "@/lib/format";
+import { filterValueText } from "@/lib/filter-labels";
+import type { ArtifactFileType } from "@/types";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import { toast } from "sonner";
@@ -17,6 +20,76 @@ import type { ToolpathAvailability } from "@/lib/toolpath-preview";
 export type { ViewerMode } from "@/components/viewer-mode-switch";
 const CAMERA_PRESETS: readonly ViewerCameraPreset[] = ["isometric", "front", "top"];
 
+export function ViewerDimensions({
+  label,
+  x,
+  y,
+  z,
+}: {
+  label: string;
+  x: number;
+  y: number;
+  z: number;
+}) {
+  useUiLocale();
+  const options = { maximumFractionDigits: 1 };
+  return (
+    <div className="pointer-events-none absolute bottom-4 left-4 z-10 flex max-w-[calc(100%-2rem)] flex-wrap items-baseline gap-x-2 rounded-md border border-outline-variant bg-surface-container-lowest/90 px-2 py-1 text-xs text-on-surface backdrop-blur">
+      <span>{label}:</span>
+      <span className="wrap-anywhere font-mono text-field">
+        {uiText("{value1}×{value2}×{value3} mm", {
+          value1: formatNumber(x, options),
+          value2: formatNumber(y, options),
+          value3: formatNumber(z, options),
+        })}
+      </span>
+    </div>
+  );
+}
+
+type PreviewSource = { type: ArtifactFileType; label: string };
+
+function PreviewHeading({ source }: { source?: PreviewSource }) {
+  const [expanded, setExpanded] = useState(false);
+  const labelId = useId();
+  return (
+    <div className="detail-preview-heading">
+      <h2>{uiText("Model preview")}</h2>
+      {source && (
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="detail-preview-format group min-h-11 min-w-11 gap-1 px-2 text-xs text-muted-foreground"
+            data-preview-dismiss={expanded || undefined}
+            aria-expanded={expanded}
+            aria-controls={labelId}
+            onClick={() => setExpanded(!expanded)}
+            onKeyDown={(event) => {
+              if (!expanded || event.key !== "Escape") return;
+              event.preventDefault();
+              event.stopPropagation();
+              setExpanded(false);
+            }}
+          >
+            <span className="sr-only">{uiText("Original filename")}</span>
+            {filterValueText("file_type", source.type)}
+            <ChevronDown className="size-4 group-aria-expanded:rotate-180" aria-hidden />
+          </Button>
+          <span
+            id={labelId}
+            className="detail-preview-filename min-w-0 truncate text-xs text-muted-foreground"
+            title={source.label}
+          >
+            {source.label}
+          </span>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function ViewerToolbar({
   showGrid,
   setShowGrid,
@@ -27,7 +100,7 @@ export function ViewerToolbar({
   availability,
   gcodeOnly = false,
   viewerReady,
-  filename,
+  source,
   showDimensions = true,
   onDimensions,
   notifyScreenshotError = toast.error,
@@ -43,7 +116,7 @@ export function ViewerToolbar({
   availability?: ToolpathAvailability;
   gcodeOnly?: boolean;
   viewerReady: boolean;
-  filename?: string;
+  source?: PreviewSource;
   showDimensions?: boolean;
   onDimensions?: (visible: boolean) => void;
   notifyScreenshotError?: (message: string) => void;
@@ -64,16 +137,7 @@ export function ViewerToolbar({
       : "text-foreground hover:bg-muted hover:text-foreground";
   return (
     <div className="detail-viewer-controls" data-viewer-mode={viewerMode}>
-      <div className="detail-preview-heading">
-        <div className="flex min-w-0 flex-1 items-baseline gap-3">
-          <h2>{uiText("Model preview")}</h2>
-          {filename && (
-            <span className="min-w-0 truncate text-xs text-muted-foreground" title={filename}>
-              {filename}
-            </span>
-          )}
-        </div>
-      </div>
+      <PreviewHeading key={source?.label} source={source} />
       <div
         className="detail-viewer-commandbar"
         data-preview-controls
