@@ -6,6 +6,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { LibraryModelInspector } from "@/components/library-model-inspector";
 import { aModel, aModelListItem, aPrinter, aRevision } from "@/test-support/factories";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
+import { NO_PREVIEWS } from "@/types/previews";
 
 const file = aRevision({ id: 7, model_id: 1, gcode_revision_number: 1, is_recommended: true });
 const model = aModel({ name: "Bracket", description: "Original description", files: [file] });
@@ -262,6 +263,48 @@ describe("Library model inspector", () => {
       app.rerender(<LibraryModelInspector id={2} open canWrite onClose={vi.fn<() => void>()} />);
       await screen.findByRole("heading", { name: "Hinge" });
       expect(scroll.scrollTop).toBe(0);
+    });
+  });
+
+  describe("while the panel opens", () => {
+    const mesh = "/api/v1/files/9/viewer-mesh?v=compact";
+    const stl = aRevision({
+      id: 9,
+      file_type: "stl",
+      original_filename: "bracket.stl",
+      viewer_mesh_url: mesh,
+    });
+    function opening(override: Parameters<typeof aModel>[0]) {
+      const app = renderApp(
+        <LibraryModelInspector id={1} open motionLocked canWrite onClose={vi.fn<() => void>()} />,
+        {
+          routes: {
+            "GET /api/v1/models/1": json(aModel({ ...model, files: [stl, file], ...override })),
+          },
+        },
+      );
+      return {
+        ...app,
+        meshRequests: () => app.requests().filter((request) => request.url.includes(mesh)),
+      };
+    }
+
+    it("downloads the compact mesh its preview opens on before the body mounts", async () => {
+      const app = opening({});
+
+      await screen.findByRole("heading", { name: "Bracket" });
+      expect(app.meshRequests()).toHaveLength(1);
+      expect(screen.queryByRole("region", { name: "Print this revision" })).not.toBeInTheDocument();
+    });
+
+    it("downloads no mesh when its preview opens on a photographed cover", async () => {
+      const app = opening({
+        thumbnail_url: "/api/v1/models/1/cover/content",
+        previews: { ...NO_PREVIEWS, cover_image_kind: "photo" },
+      });
+
+      await screen.findByRole("heading", { name: "Bracket" });
+      expect(app.meshRequests()).toEqual([]);
     });
   });
 });
