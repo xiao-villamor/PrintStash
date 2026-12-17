@@ -6,13 +6,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { FolderClosed, HardDrive, Inbox, TriangleAlert } from "lucide-react";
 import { RankingList, type RankedItem } from "@/components/statistics/ranking-list";
-import { SummaryStrip } from "@/components/statistics/summary-strip";
-import { getHeaviestModels, getLargestCollections, getLibraryGrowth } from "@/lib/api/home";
+import {
+  getHeaviestModels,
+  getLargestCollections,
+  getLibraryGrowth,
+  type LibraryGrowth,
+} from "@/lib/api/home";
 import { listPendingImports } from "@/lib/api/inbox";
 import { useAuth } from "@/lib/auth-context";
 import { formatBytes, formatNumber, timeAgo } from "@/lib/format";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { Link } from "@/lib/link";
+import { cn } from "@/lib/utils";
 import type { InboxItemState } from "@/types/inbox";
 import { Note, Panel, PanelLink, ReadError } from "../panel";
 import { WidgetLoading } from "./row-link";
@@ -35,50 +40,133 @@ export function LibraryFiguresWidget() {
     enabled,
     staleTime: 30_000,
   });
-  const weeks = growth.data?.weeks ?? [];
-  const added = weeks.reduce((sum, week) => sum + week.added, 0);
   return (
     <Panel title={t("workshop.widget.library_figures")}>
       {growth.isError && (
         <ReadError message={t("workshop.libraryUnavailable")} retry={() => void growth.refetch()} />
       )}
       {growth.isPending && !growth.isError && <WidgetLoading />}
-      {growth.data && (
-        <SummaryStrip
-          framed={false}
-          fill
-          columns={2}
-          items={[
-            {
-              label: t("workshop.models"),
-              value: formatNumber(growth.data.model_count),
-              change: null,
-              better: "neither",
-            },
-            {
-              label: t("Files"),
-              value: formatNumber(growth.data.file_count),
-              change: null,
-              better: "neither",
-            },
-            {
-              label: t("Collections"),
-              value: formatNumber(growth.data.collection_count),
-              change: null,
-              better: "neither",
-            },
-            {
-              label: t("workshop.addedInWeeks", { weeks: formatNumber(GROWTH_WEEKS) }),
-              value: formatNumber(added),
-              change: null,
-              better: "up",
-              series: weeks.map((week) => week.added),
-              seriesMax: Math.max(1, ...weeks.map((week) => week.added)),
-            },
-          ]}
-        />
-      )}
+      {growth.data && <LibraryFigures growth={growth.data} />}
     </Panel>
+  );
+}
+
+/**
+ * The library's counts first, then how it grew week by week. A tall cell
+ * gives the weeks the room.
+ */
+function LibraryFigures({ growth }: { growth: LibraryGrowth }) {
+  const { t } = useI18n();
+  const added = growth.weeks.reduce((sum, week) => sum + week.added, 0);
+  return (
+    <div className="flex h-full flex-col gap-3 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <ul className="flex flex-wrap items-end gap-x-6 gap-y-2">
+          <LibraryCount label={t("workshop.models")} value={growth.model_count} lead />
+          <LibraryCount label={t("Files")} value={growth.file_count} />
+          <LibraryCount label={t("Collections")} value={growth.collection_count} />
+        </ul>
+        <span
+          className={cn(
+            "rounded-full px-2 py-0.5 text-xs font-medium tabular-nums",
+            added > 0 ? "bg-success/15 text-success" : "bg-muted text-muted-foreground",
+          )}
+        >
+          {added > 0
+            ? t("workshop.addedLately", {
+                count: added,
+                value1: formatNumber(added),
+                weeks: formatNumber(GROWTH_WEEKS),
+              })
+            : t("workshop.noneAddedLately", { weeks: formatNumber(GROWTH_WEEKS) })}
+        </span>
+      </div>
+      <WeekColumns weeks={growth.weeks} />
+    </div>
+  );
+}
+
+/** One count of the library; the models lead, the rest follow at a smaller size. */
+function LibraryCount({
+  label,
+  value,
+  lead = false,
+}: {
+  label: string;
+  value: number;
+  lead?: boolean;
+}) {
+  return (
+    <li className="grid">
+      <span
+        className={cn(
+          "font-semibold tracking-tight tabular-nums",
+          lead ? "text-3xl" : "text-xl text-foreground/90",
+        )}
+      >
+        {formatNumber(value)}
+      </span>
+      <span className="text-xs text-muted-foreground">{label}</span>
+    </li>
+  );
+}
+
+/**
+ * Models added each week as columns from the baseline, this week last. The
+ * busiest and the latest week carry their count; every week is in the label.
+ */
+function WeekColumns({ weeks }: { weeks: LibraryGrowth["weeks"] }) {
+  const { t, locale } = useI18n();
+  const top = Math.max(1, ...weeks.map((week) => week.added));
+  const peak = weeks.findIndex((week) => week.added === top);
+  const day = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" });
+  const startsOn = (week: { starts_on: string }) =>
+    day.format(new Date(`${week.starts_on}T00:00Z`));
+  const summary = weeks
+    .map((week) =>
+      t("workshop.weekAdded", { week: startsOn(week), value1: formatNumber(week.added) }),
+    )
+    .join(", ");
+  if (weeks.length === 0) return null;
+  return (
+    <figure className="flex min-h-16 flex-1 flex-col gap-1.5">
+      <div role="img" aria-label={summary} className="flex min-h-0 flex-1 items-end gap-1">
+        {weeks.map((week, index) => {
+          const labelled = week.added > 0 && (index === peak || index === weeks.length - 1);
+          return (
+            <span key={week.starts_on} className="relative flex h-full min-w-0 flex-1 items-end">
+              <span
+                className={cn(
+                  "w-full rounded-t-sm",
+                  week.added === 0
+                    ? "h-0.5 bg-muted"
+                    : index === weeks.length - 1
+                      ? "bg-chart-1"
+                      : "bg-chart-1/60",
+                )}
+                style={week.added > 0 ? { height: `${(week.added / top) * 100}%` } : undefined}
+              />
+              {labelled && (
+                <span
+                  aria-hidden
+                  className="absolute inset-x-0 text-center font-mono text-2xs text-muted-foreground tabular-nums"
+                  style={{ bottom: `calc(${(week.added / top) * 100}% + 2px)` }}
+                >
+                  {formatNumber(week.added)}
+                </span>
+              )}
+            </span>
+          );
+        })}
+      </div>
+      <figcaption
+        aria-hidden
+        className="flex justify-between font-mono text-2xs text-muted-foreground"
+      >
+        <span>{startsOn(weeks[0])}</span>
+        <span>{t("workshop.thisWeek")}</span>
+      </figcaption>
+    </figure>
   );
 }
 

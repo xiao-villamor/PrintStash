@@ -4,10 +4,10 @@
  */
 import { Disc3 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { RankingList, type RankedItem } from "@/components/statistics/ranking-list";
 import { spoolDisplayColor, spoolFillPercent, isLowSpool } from "@/features/printers/spool-display";
 import { SpoolFillMeter } from "@/features/printers/spool-fill-meter";
-import { formatBytes, formatGrams, formatNumber } from "@/lib/format";
+import { SpoolMark } from "@/features/printers/spool-mark";
+import { formatBytes, formatGrams, formatNumber, formatPercent } from "@/lib/format";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { useConfirmedSpools, useMaterialsSpoolmanStatus } from "@/lib/queries";
 import { useSpoolmanAdministrator } from "@/lib/queries/settings-spoolman";
@@ -52,28 +52,27 @@ export function StorageWidget() {
   );
 }
 
+/** A colour slot per use, in the order the uses are listed. */
+const USE_SWATCH = ["bg-chart-1", "bg-chart-2", "bg-chart-3", "bg-chart-4", "bg-muted-foreground"];
+
 function StorageFigures({ inventory }: { inventory: StorageInventory }) {
   const { t } = useI18n();
   const free = freeBytes(inventory);
   const total = totalBytes(inventory);
   const state = capacityState(inventory);
   const stored = inventory.unique_owned_bytes;
-  const uses: RankedItem[] = storageUses(inventory).map((entry) => ({
-    key: entry.use,
-    label: t(USE_LABEL[entry.use]),
-    value: entry.bytes,
-    shown: formatBytes(entry.bytes),
-  }));
+  const uses = storageUses(inventory);
   const disk = total !== null && free !== null && total > 0 ? { total, free } : null;
-  // The disk heads the cell and what PrintStash keeps closes it, so a tall cell
-  // opens the space between the two groups rather than under them.
   return (
-    <div className="flex h-full flex-col justify-between gap-4 p-4">
+    <div className="grid content-start gap-3 p-4">
       <div className="grid gap-2.5">
-        <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <span className="text-2xl font-semibold tracking-tight tabular-nums">
-            {formatBytes(stored)}
-          </span>
+        <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
+          <p className="flex items-baseline gap-2">
+            <span className="text-2xl font-semibold tracking-tight tabular-nums">
+              {formatBytes(stored)}
+            </span>
+            <span className="text-xs text-muted-foreground">{t("workshop.keptByPrintStash")}</span>
+          </p>
           {state === "blocked" ? (
             <span className="text-xs text-destructive">{t("New allocations blocked")}</span>
           ) : (
@@ -85,11 +84,30 @@ function StorageFigures({ inventory }: { inventory: StorageInventory }) {
               </span>
             )
           )}
-        </p>
+        </div>
         {disk && <DiskMeter total={disk.total} free={disk.free} stored={stored} />}
       </div>
       {uses.length > 0 ? (
-        <RankingList items={uses} label={t("workshop.storageByUse")} links={false} />
+        <div className="border-t pt-3">
+          <ul aria-label={t("workshop.storageByUse")} className="grid gap-1 text-sm">
+            {uses.map((entry, index) => (
+              <li
+                key={entry.use}
+                className="grid grid-cols-[auto_minmax(0,1fr)_auto_2.75rem] items-center gap-2"
+              >
+                <span
+                  aria-hidden
+                  className={`size-2 rounded-full ${USE_SWATCH[Math.min(index, USE_SWATCH.length - 1)]}`}
+                />
+                <span className="truncate">{t(USE_LABEL[entry.use])}</span>
+                <span className="font-mono text-xs tabular-nums">{formatBytes(entry.bytes)}</span>
+                <span className="text-end font-mono text-xs text-muted-foreground tabular-nums">
+                  {formatPercent(stored > 0 ? Math.round((entry.bytes / stored) * 100) : 0)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : (
         <p className="text-sm text-muted-foreground">{t("workshop.noStoredFiles")}</p>
       )}
@@ -198,21 +216,19 @@ function Spools({ session }: { session: number }) {
             {rows.map(({ spool, percent }) => {
               const color = spoolDisplayColor(spool.color_hex, locale);
               return (
-                <li key={spool.id} className="grid gap-1.5 px-4 py-2.5 text-sm">
-                  <span className="flex items-center gap-2">
-                    <span
-                      aria-hidden
-                      className="size-3.5 shrink-0 rounded-full ring-1 ring-border-strong"
-                      style={color ? { backgroundColor: color.hex } : undefined}
-                    />
-                    <span className="min-w-0 flex-1 truncate font-medium">
-                      {spool.name ?? spool.filament_name}
+                <li key={spool.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
+                  <SpoolMark color={color?.hex ?? null} percent={percent} />
+                  <span className="grid min-w-0 flex-1 gap-1.5">
+                    <span className="flex items-baseline gap-2">
+                      <span className="min-w-0 flex-1 truncate font-medium">
+                        {spool.name ?? spool.filament_name}
+                      </span>
+                      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                        {formatGrams(spool.remaining_weight)}
+                      </span>
                     </span>
-                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                      {formatGrams(spool.remaining_weight)}
-                    </span>
+                    {percent !== null && <SpoolFillMeter percent={percent} />}
                   </span>
-                  {percent !== null && <SpoolFillMeter percent={percent} />}
                 </li>
               );
             })}

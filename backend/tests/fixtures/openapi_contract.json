@@ -14635,7 +14635,7 @@
             "items": {
               "$ref": "#/components/schemas/Placement"
             },
-            "maxItems": 14,
+            "maxItems": 16,
             "title": "Widgets",
             "type": "array"
           }
@@ -14661,10 +14661,61 @@
           "utilization",
           "most_printed",
           "printer_activity",
-          "spools"
+          "spools",
+          "clock",
+          "system_load"
         ],
         "title": "HomeWidget",
         "type": "string"
+      },
+      "HostLoad": {
+        "properties": {
+          "cpus": {
+            "exclusiveMinimum": 0.0,
+            "title": "Cpus",
+            "type": "integer"
+          },
+          "load": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoadAverage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryUse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "uptime_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Seconds"
+          }
+        },
+        "required": [
+          "cpus",
+          "load",
+          "memory",
+          "uptime_seconds"
+        ],
+        "title": "HostLoad",
+        "type": "object"
       },
       "IdlePrinterEvidence": {
         "properties": {
@@ -17188,6 +17239,33 @@
         ],
         "title": "ListSort",
         "type": "string"
+      },
+      "LoadAverage": {
+        "description": "Runnable tasks averaged over the last one, five and fifteen minutes.",
+        "properties": {
+          "fifteen": {
+            "minimum": 0.0,
+            "title": "Fifteen",
+            "type": "number"
+          },
+          "five": {
+            "minimum": 0.0,
+            "title": "Five",
+            "type": "number"
+          },
+          "one": {
+            "minimum": 0.0,
+            "title": "One",
+            "type": "number"
+          }
+        },
+        "required": [
+          "one",
+          "five",
+          "fifteen"
+        ],
+        "title": "LoadAverage",
+        "type": "object"
       },
       "LoginRequest": {
         "additionalProperties": false,
@@ -20675,6 +20753,27 @@
           "n"
         ],
         "title": "Measurement",
+        "type": "object"
+      },
+      "MemoryUse": {
+        "description": "Memory in use, not counting what the kernel would give back on demand.",
+        "properties": {
+          "total_bytes": {
+            "exclusiveMinimum": 0.0,
+            "title": "Total Bytes",
+            "type": "integer"
+          },
+          "used_bytes": {
+            "minimum": 0.0,
+            "title": "Used Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used_bytes",
+          "total_bytes"
+        ],
+        "title": "MemoryUse",
         "type": "object"
       },
       "MeshWorkersRead": {
@@ -79303,6 +79402,33 @@
           }
         ],
         "summary": "Compute Status",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/api/v1/system/load": {
+      "get": {
+        "description": "The host's load average, memory in use and uptime, read as asked.",
+        "operationId": "read_load_api_v1_system_load_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostLoad"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read how busy the host machine is",
         "tags": [
           "system"
         ]

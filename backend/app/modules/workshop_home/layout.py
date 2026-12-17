@@ -41,6 +41,8 @@ class HomeWidget(StrEnum):
     MOST_PRINTED = "most_printed"
     PRINTER_ACTIVITY = "printer_activity"
     SPOOLS = "spools"
+    CLOCK = "clock"
+    SYSTEM_LOAD = "system_load"
 
 
 # The server answers these reads for administrators only.
@@ -52,6 +54,7 @@ ADMIN_WIDGETS = frozenset(
         HomeWidget.MOST_PRINTED,
         HomeWidget.PRINTER_ACTIVITY,
         HomeWidget.SPOOLS,
+        HomeWidget.SYSTEM_LOAD,
     }
 )
 
@@ -78,6 +81,8 @@ MIN_SIZE: dict[HomeWidget, _Size] = {
     HomeWidget.MOST_PRINTED: _Size(3, 3),
     HomeWidget.PRINTER_ACTIVITY: _Size(3, 3),
     HomeWidget.SPOOLS: _Size(3, 3),
+    HomeWidget.CLOCK: _Size(2, 2),
+    HomeWidget.SYSTEM_LOAD: _Size(3, 3),
 }
 
 

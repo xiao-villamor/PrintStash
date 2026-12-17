@@ -42,6 +42,7 @@ export function useHomeEditor() {
     announcement,
     announce: setAnnouncement,
     customized: layout.data?.customized ?? false,
+    admin,
     addable: HOME_WIDGETS.filter(
       (widget) => (admin || !WIDGETS[widget].admin) && !shown.some((one) => one.widget === widget),
     ),

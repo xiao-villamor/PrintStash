@@ -227,17 +227,29 @@ class TestSaveLayout:
         assert response.status_code == 422
         assert client.get(URL, headers=auth_headers).json()["customized"] is False
 
+    @pytest.mark.parametrize("widget", ["storage", "system_load"])
     def test_refuses_an_administrator_widget_from_a_member(
-        self, client: TestClient, user_headers: UserHeaders
+        self, client: TestClient, user_headers: UserHeaders, widget: str
     ):
         headers = user_headers()
 
         response = client.put(
-            URL, headers=headers, json={"widgets": [cell("storage", 0, 0, 4, 3)]}
+            URL, headers=headers, json={"widgets": [cell(widget, 0, 0, 4, 3)]}
         )
 
         assert response.status_code == 403
         assert response.json()["detail"] == "home_widget_unavailable"
+
+    def test_lets_a_member_place_the_clock(
+        self, client: TestClient, user_headers: UserHeaders
+    ):
+        headers = user_headers()
+        layout = [cell("clock", 0, 0, 2, 2)]
+
+        response = client.put(URL, headers=headers, json={"widgets": layout})
+
+        assert response.status_code == 200, response.text
+        assert response.json()["widgets"] == layout
 
     def test_requires_write_access(self, client: TestClient, user_headers: UserHeaders):
         headers = user_headers(scope="read")

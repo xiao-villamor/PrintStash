@@ -5,12 +5,12 @@
  * Cancel drops it. Narrow screens stack the widgets in reading order and
  * offer no editing.
  */
-import { ChevronDown, LayoutGrid, Plus } from "lucide-react";
+import { LayoutGrid, Plus } from "lucide-react";
 import { useState } from "react";
-import { DropdownMenu } from "@printstash/ui";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { useI18n } from "@/lib/i18n";
+import { AddWidgetsModal } from "./add-widgets-modal";
 import { Note, ReadError } from "./panel";
 import { WIDGETS } from "./widgets/registry";
 import { GAP, ROW, addWidget, inReadingOrder } from "./grid/layout";
@@ -37,48 +37,31 @@ export function HomeEditActions({ editor }: { editor: HomeEditor }) {
   }
   return (
     <>
-      <DropdownMenu
-        open={adding}
-        onOpenChange={setAdding}
-        aria-label={t("workshop.grid.add")}
-        portal
-        align="end"
-        trigger={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            data-menu-trigger
-            aria-haspopup="menu"
-            aria-expanded={adding}
-            disabled={editor.addable.length === 0}
-            onClick={() => setAdding(!adding)}
-          >
-            <Plus className="size-4" aria-hidden />
-            {t("workshop.grid.add")}
-            <ChevronDown className="size-3.5" aria-hidden />
-          </Button>
-        }
-        contentClassName="min-w-56 border border-border-strong bg-popover p-1 text-popover-foreground shadow-lg"
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-haspopup="dialog"
+        disabled={editor.addable.length === 0}
+        onClick={() => setAdding(true)}
       >
-        {editor.addable.map((widget) => (
-          <Button
-            key={widget}
-            type="button"
-            role="menuitem"
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start"
-            onClick={() => {
-              setAdding(false);
-              editor.change(addWidget(editor.shown, widget));
-              editor.announce(t("workshop.grid.added", { name: t(WIDGETS[widget].title) }));
-            }}
-          >
-            {t(WIDGETS[widget].title)}
-          </Button>
-        ))}
-      </DropdownMenu>
+        <Plus className="size-4" aria-hidden />
+        {t("workshop.grid.add")}
+      </Button>
+      <AddWidgetsModal
+        open={adding}
+        admin={editor.admin}
+        placed={editor.shown.map((item) => item.widget)}
+        onClose={() => setAdding(false)}
+        onAdd={(widgets) => {
+          editor.change(widgets.reduce(addWidget, editor.shown));
+          editor.announce(
+            t("workshop.grid.added", {
+              name: widgets.map((widget) => t(WIDGETS[widget].title)).join(", "),
+            }),
+          );
+        }}
+      />
       {editor.customized && (
         <Button type="button" variant="outline" size="sm" onClick={() => setRestoring(true)}>
           {t("workshop.grid.restore")}
