@@ -69,7 +69,7 @@ describe("startup manifest", () => {
   const route = (path: string) =>
     manifest.routes.find((candidate) => new RegExp(candidate.pattern).test(path));
 
-  it("preloads a route's layout, its own code and its page, but not what the document loads", () => {
+  it("preloads a route's layout, code with its page, never what the document loads", () => {
     expect(route("/models/7")?.scripts.toSorted()).toEqual([
       "/assets/app.js",
       "/assets/cards.js",

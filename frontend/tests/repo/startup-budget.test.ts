@@ -58,7 +58,7 @@ describe("startup budget", () => {
     expect(readStartupManifest(startupPreloadScript(manifest))).toEqual(manifest);
   });
 
-  it("counts the document's assets, the catalog and the route's code and stylesheets", () => {
+  it("counts every file a cold visit to the route downloads", () => {
     const [cost] = startupCosts(dist, { "/models/1": 1 });
     const expected = compressed(
       "assets/index.js",

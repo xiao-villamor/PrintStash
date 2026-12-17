@@ -133,7 +133,7 @@ fn keeps_the_uniform_colour() {
 }
 
 #[test]
-fn drops_collapsed_triangles_and_their_corners() {
+fn drops_collapsed_triangles_with_their_corners() {
     // A line ahead of the cube, so the corners it alone used come first.
     let mut source = vec![-50.0, -50.0, 0.0, -40.0, -40.0, 0.0, -30.0, -30.0, 0.0];
     source.extend(cube());
