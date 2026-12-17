@@ -17,6 +17,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { onAuthChange } from "@/lib/auth-store";
+import { newRequestId } from "@/lib/request-id";
 import { getSessionVersion } from "@/lib/session-transport";
 import { ApiError } from "@/lib/errors";
 import { usePrinters } from "@/lib/queries";
@@ -819,7 +820,7 @@ function Result({
         validation.handle(event, () => {
           event.preventDefault();
           if (disabled || changed) return;
-          const submitted = draft ?? { base: attempt, valid, key: crypto.randomUUID() };
+          const submitted = draft ?? { base: attempt, valid, key: newRequestId() };
           setDraft(submitted);
           void mutate(() =>
             confirmBuildResult(buildId, attempt.id, {
@@ -858,7 +859,7 @@ function Result({
                   setDraft({
                     base: draft?.base ?? attempt,
                     valid: Number(event.target.value),
-                    key: crypto.randomUUID(),
+                    key: newRequestId(),
                   });
                 }}
               />
@@ -873,7 +874,7 @@ function Result({
                   type="button"
                   variant="outline"
                   disabled={disabled}
-                  onClick={() => setDraft({ base: attempt, valid, key: crypto.randomUUID() })}
+                  onClick={() => setDraft({ base: attempt, valid, key: newRequestId() })}
                 >
                   {t("library.reviewLatest")}
                 </Button>
