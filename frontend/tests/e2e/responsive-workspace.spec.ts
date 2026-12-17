@@ -68,6 +68,12 @@ test.describe("Pixel 9", () => {
       "aria-current",
       "page",
     );
+    await expect(sheet.getByRole("menuitem", { name: "Atajos de teclado" })).toHaveCount(0);
+    const mcp = (await sheet.getByRole("menuitem", { name: "Conectar MCP" }).boundingBox())!;
+    const trash = (await sheet.getByRole("menuitem", { name: "Papelera" }).boundingBox())!;
+    const docs = (await sheet.getByRole("menuitem", { name: "Documentación" }).boundingBox())!;
+    expect(mcp.width).toBeCloseTo(trash.width + docs.width, 0);
+    expect(trash.y).toBe(docs.y);
     await sheet.getByRole("menuitemradio", { name: "Claro" }).tap();
     await expect(sheet.getByRole("menuitemradio", { name: "Claro" })).toBeChecked();
     await sheet.getByRole("menuitem", { name: /Idioma/ }).tap();
@@ -77,6 +83,24 @@ test.describe("Pixel 9", () => {
     await sheet.getByRole("menuitem", { name: "Cerrar", exact: true }).tap();
     await expect(more).toBeFocused();
     await expect(sheet).toHaveCount(0);
+  });
+
+  test("leaves keyboard help out of touch navigation after rotating", async ({ page }) => {
+    await page.goto("/materials");
+    const shortcuts = page.getByRole("button", { name: "Keyboard shortcuts" });
+    const workspace = page.getByRole("button", { name: "My workspace" });
+    for (const viewport of [
+      PIXEL_9_LANDSCAPE,
+      { width: 768, height: 1024 },
+      { width: 1024, height: 768 },
+      { width: 1366, height: 1024 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await expect(workspace).toBeVisible();
+      await expect(shortcuts).toBeHidden();
+    }
+    await page.keyboard.press("Shift+?");
+    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
   });
 
   test("dismisses More over the header without activating the page underneath", async ({
@@ -376,6 +400,17 @@ test.describe("Workspace navigation", () => {
     await page.getByRole("menuitem", { name: "Materials" }).click();
     await expect(page.getByRole("heading", { name: "Materials", exact: true })).toBeVisible();
     await expect(more).toHaveAttribute("aria-current", "page");
+  });
+
+  test("offers the keyboard help button on the desktop rail only", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.goto("/materials");
+    await expect(page.getByRole("button", { name: "My workspace" })).toBeVisible();
+    const shortcuts = page.getByRole("button", { name: "Keyboard shortcuts" });
+    await expect(shortcuts).toBeHidden();
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await shortcuts.click();
+    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
   });
 
   test("keeps a search field when the tablet sidebar closes", async ({ page }) => {

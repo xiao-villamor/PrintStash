@@ -262,7 +262,7 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
             type="button"
             title={uiText("Keyboard shortcuts")}
             aria-label={uiText("Keyboard shortcuts")}
-            className={railClass(false)}
+            className={`${railClass(false)} max-xl:hidden pointer-coarse:hidden`}
             onClick={openKeyboardShortcuts}
           >
             <Keyboard className="h-5 w-5" strokeWidth={1.6} aria-hidden />

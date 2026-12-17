@@ -5,7 +5,6 @@ import { useCollectionsPane } from "@/lib/collections-pane-context";
 import {
   BarChart3,
   ExternalLink,
-  Keyboard,
   Layers,
   LogOut,
   Monitor,
@@ -24,7 +23,6 @@ import { APP_VERSION } from "@/lib/app-version";
 import { cn } from "@/lib/utils";
 import { uiText } from "@/lib/locale";
 import { useThemeMode, setThemeMode, type ThemeMode } from "@/lib/theme";
-import { openKeyboardShortcuts } from "@/lib/keyboard-commands";
 import { WorkspaceMcpMenu } from "@/components/workspace-mcp-menu";
 import { FilamentSpool } from "@/components/ui/filament-spool";
 import { LocaleToggle } from "@/components/locale-toggle";
@@ -237,9 +235,9 @@ export function WorkspaceMenu({
       </div>
       <LocaleToggle variant="submenu" />
       <div role="separator" className="mx-0.5 my-1 border-t border-border" />
-      <div className={mobile ? "workspace-tools grid grid-cols-2" : undefined}>
-        {mobile && isAdmin && destination(trash, false)}
+      <div className={cn(mobile && "workspace-tools grid", mobile && isAdmin && "grid-cols-2")}>
         {userId !== null && <WorkspaceMcpMenu userId={userId} onNavigate={onNavigate} />}
+        {mobile && isAdmin && destination(trash, false)}
         <a
           href="https://www.printstash.org/docs/"
           role="menuitem"
@@ -254,20 +252,6 @@ export function WorkspaceMenu({
             <small className="text-xs text-muted-foreground">{uiText("printstash.org")}</small>
           )}
         </a>
-        {mobile && (
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onNavigate();
-              openKeyboardShortcuts();
-            }}
-            className="flex min-h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-field hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          >
-            <Keyboard className="h-4 w-4 text-muted-foreground" strokeWidth={1.6} aria-hidden />
-            {uiText("Keyboard shortcuts")}
-          </button>
-        )}
       </div>
       <div role="separator" className="mx-0.5 my-1 border-t border-border" />
       <button

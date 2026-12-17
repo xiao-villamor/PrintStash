@@ -292,10 +292,9 @@ describe("BottomNavBar", () => {
         "Similar models",
         "Settings",
         "Language: English",
-        "Trash",
         "Connect MCP",
+        "Trash",
         "Docs",
-        "Keyboard shortcuts",
         "Log out",
       ]);
     });

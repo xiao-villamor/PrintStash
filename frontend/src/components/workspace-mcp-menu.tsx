@@ -46,6 +46,7 @@ export function WorkspaceMcpMenu({
       submenu
       portal
       align="start"
+      className="col-span-full"
       contentClassName="w-max min-w-52 border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
       trigger={
         <button

@@ -88,7 +88,8 @@ On a phone, **Home** is first in the bottom bar, next to **Library**. You can
 start a **Search** from Home or tap the magnifying glass in the Library
 header. Open **More** for **Settings**, **Favorites** and other destinations.
 You can change the theme or language in the same menu. On wider screens,
-use the navigation rail on the left.
+use the navigation rail on the left. With a keyboard connected, press `?`
+to see the available shortcuts.
 
 Open **Home** to review a paused print, a bed waiting for release,
 a queue problem, or an import that needs a decision. Select a row
