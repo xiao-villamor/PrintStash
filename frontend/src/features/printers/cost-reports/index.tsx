@@ -24,6 +24,7 @@ import { useAuth } from "@/lib/auth-context";
 import { ApiError, parseApiError } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import { reportStartDay } from "@/lib/stats-range";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { authorized, ReportAccessContext, useReportAccess, useReportRead } from "./access";
 import { defaultDraft, resolveFilters, type ReportDraft } from "./filters";
@@ -32,6 +33,7 @@ import { timestamp } from "./presentation";
 import { References } from "./references";
 import { Series } from "./series";
 import { Loading, ReportError } from "./status";
+import type { RecordGap } from "./setup-steps";
 import { SetupChecklist } from "./setup";
 import { PrintSummary, Reconcile } from "./summary";
 import { ReportOverview } from "./overview";
@@ -79,6 +81,7 @@ function Export({ cut }: { cut: ReportCut }) {
         size="sm"
         variant="outline"
         type="button"
+        className="pointer-coarse:h-11"
         loading={pending}
         onClick={() => void download()}
       >
@@ -110,13 +113,19 @@ function Results({
   filters,
   period,
   view,
+  gap,
   onView,
+  indicator,
+  onIndicator,
 }: {
   filters: ReportFilters;
   /** The period control, set in the report's bar. */
   period: ReactNode;
   view: ReportView;
-  onView: (view: ReportView) => void;
+  gap: RecordGap | null;
+  onView: (view: ReportView, gap?: RecordGap) => void;
+  indicator: string | null;
+  onIndicator: (metric: ReportMessage) => void;
 }) {
   useUiLocale();
   const query = useReportRead(["summary", filters], (signal) => readCostReport(filters, signal));
@@ -124,21 +133,21 @@ function Results({
   const heading = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const origin = useRef<ReportView | null>(null);
-  const shown = useRef(view);
+  const shown = useRef({ view, gap });
   // Opening a detail moves focus to its heading; Back returns it to the row
   // that opened it. A report loaded straight onto a view keeps focus alone.
   useEffect(() => {
-    if (shown.current === view) return;
-    shown.current = view;
+    if (shown.current.view === view && shown.current.gap === gap) return;
+    shown.current = { view, gap };
     if (view !== "summary") heading.current?.focus();
     else
       body.current
         ?.querySelector<HTMLElement>(`[data-report-view="${origin.current ?? ""}"]`)
         ?.focus();
-  }, [view]);
-  const open = (next: ReportView) => {
+  }, [view, gap]);
+  const open = (next: ReportView, filter?: RecordGap) => {
     if (next !== "summary") origin.current = next;
-    onView(next);
+    onView(next, filter);
   };
   // The period stays reachable while a read is pending or failed: a capacity
   // error asks for a shorter range, and a slow read can be superseded.
@@ -168,7 +177,7 @@ function Results({
                 size="sm"
                 variant="ghost"
                 type="button"
-                className="self-center"
+                className="self-center pointer-coarse:h-11"
                 onClick={() => open("summary")}
               >
                 <ArrowLeft className="size-4" aria-hidden />
@@ -192,6 +201,7 @@ function Results({
             size="sm"
             variant="outline"
             type="button"
+            className="pointer-coarse:size-11"
             aria-label={t("refresh")}
             title={t("refresh")}
             loading={query.isFetching}
@@ -215,6 +225,7 @@ function Results({
           {view === "prints" && (
             <>
               <SetupChecklist
+                onRecords={(filter) => open("records", filter)}
                 priced={totals.attempts.cost_coverage}
                 measured={totals.attempts.energy.coverage}
                 missing={query.data.attempts.map((attempt) => attempt.missing)}
@@ -222,10 +233,17 @@ function Results({
               <PrintSummary totals={totals} currency={cut.currency} />
             </>
           )}
-          {view === "trends" && <Series days={days} currency={cut.currency} />}
+          {view === "trends" && (
+            <Series
+              days={days}
+              currency={cut.currency}
+              indicator={indicator}
+              onIndicator={onIndicator}
+            />
+          )}
           {view === "records" && (
             <>
-              <References report={query.data} />
+              <References report={query.data} gap={gap} onClear={() => open("records")} />
               <Reconcile ledger={totals.ledger} currency={cut.currency} />
             </>
           )}
@@ -239,7 +257,7 @@ function Results({
 function draftFrom(params: URLSearchParams, currency: string | null): ReportDraft {
   const fallback = defaultDraft(currency);
   return {
-    start: params.get("from") ?? fallback.start,
+    start: reportStartDay(params) ?? fallback.start,
     through: params.get("through") ?? fallback.through,
     currency: params.get("currency") ?? fallback.currency,
   };
@@ -251,6 +269,7 @@ function Workspace({ currency }: { currency: string | null }) {
   const path = usePathname();
   const applied = draftFrom(params, currency);
   const view = views.find((key) => key === params.get("report")) ?? "summary";
+  const gap = params.get("reportGap");
   const [picking, setPicking] = useState(false);
   const [timezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const resolved = resolveFilters(applied, timezone);
@@ -270,7 +289,8 @@ function Workspace({ currency }: { currency: string | null }) {
       onOpenChange={setPicking}
       onApply={(draft) =>
         navigate((next) => {
-          next.set("from", draft.start);
+          if (next.get("range") !== "custom") next.delete("from");
+          next.set("reportFrom", draft.start);
           next.set("through", draft.through);
           next.set("currency", draft.currency);
         })
@@ -279,7 +299,7 @@ function Workspace({ currency }: { currency: string | null }) {
   );
 
   return (
-    <section aria-labelledby={title} className="grid min-w-0 gap-4">
+    <section aria-labelledby={title} className="grid min-w-0 grid-cols-1 gap-4">
       <h2 className="sr-only" id={title}>
         {t("title")}
       </h2>
@@ -297,7 +317,16 @@ function Workspace({ currency }: { currency: string | null }) {
           filters={resolved.filters}
           period={period}
           view={view}
-          onView={(next) => navigate((search) => search.set("report", next))}
+          indicator={params.get("reportMetric")}
+          onIndicator={(metric) => navigate((search) => search.set("reportMetric", metric))}
+          gap={view === "records" && (gap === "review" || gap === "other") ? gap : null}
+          onView={(next, filter) =>
+            navigate((search) => {
+              search.set("report", next);
+              if (filter) search.set("reportGap", filter);
+              else search.delete("reportGap");
+            })
+          }
         />
       )}
     </section>

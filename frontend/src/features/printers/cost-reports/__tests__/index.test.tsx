@@ -280,6 +280,44 @@ describe("CostReportsPanel", () => {
     vi.unstubAllGlobals();
   });
 
+  it("reads the report days independently of a later custom Statistics range", async () => {
+    const app = renderCostReportsPanel({
+      at: reportAt(
+        "summary",
+        "range=custom&from=2026-04-04&to=2026-04-10&reportFrom=2026-03-07&through=2026-03-15",
+      ),
+    });
+    await app.ready();
+    const params = new URL(app.reads()[0].url, "http://localhost").searchParams;
+    expect(params.get("start")).toBe(new Date(2026, 2, 7).toISOString());
+    expect(params.get("end")).toBe(new Date(2026, 2, 16).toISOString());
+  });
+
+  it.each(["material_review", "other_input"])(
+    "opens the affected records from a %s setup notice",
+    async (code) => {
+      const app = renderCostReportsPanel({
+        view: "prints",
+        routes: {
+          [`GET ${path}?`]: (url) =>
+            json({
+              ...payload(url),
+              attempts: [attempt, { ...attempt, attempt_id: 4, missing: [code] }],
+            }),
+        },
+      });
+      await app.ready();
+      const setup = within(screen.getByRole("region", { name: "Finish setting up cost reports" }));
+      await app.user.click(setup.getByRole("button", { name: "Records" }));
+      expect(await screen.findByRole("heading", { name: "Records" })).toHaveFocus();
+      expect(screen.getByText(/^Attempt #4 ·/)).toBeVisible();
+      expect(screen.queryByText(/^Attempt #3 ·/)).toBeNull();
+      await app.user.click(screen.getByRole("button", { name: "All prints" }));
+      expect(await screen.findByText(/^Attempt #3 ·/)).toBeVisible();
+      expect(app.reads()).toHaveLength(1);
+    },
+  );
+
   it("keeps local report days on their original calendar dates across DST", async () => {
     const app = renderCostReportsPanel({ view: "trends" });
     await app.ready();

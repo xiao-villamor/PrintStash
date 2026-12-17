@@ -2,7 +2,7 @@
  * The shared navigation must remain usable while the shell changes its geometry.
  * The rail keeps native route links and a keyboard-operated account menu; phones
  * retain access through the bottom navigation. The approved theme also separates
- * the blue command fill from neutral selection in both color schemes.
+ * the ink command fill from neutral selection in both color schemes.
  */
 import { expect, test } from "@playwright/test";
 
@@ -56,9 +56,11 @@ test.describe("OpenDesign shell", () => {
         .getByRole("navigation", { name: "Navigation" })
         .getByRole("link", { name: "Library" });
 
-      await expect(upload).toHaveCSS("background-color", "rgb(77, 111, 155)");
+      await expect(upload).toBeVisible();
+      const ink = await page.locator("body").evaluate((body) => getComputedStyle(body).color);
+      await expect(upload).toHaveCSS("background-color", ink);
       await expect(upload).toHaveCSS("border-radius", "6px");
-      await expect(current).not.toHaveCSS("background-color", "rgb(77, 111, 155)");
+      await expect(current).not.toHaveCSS("background-color", ink);
     });
   }
 

@@ -810,15 +810,14 @@ export function UploadModal({
                         ? "upload-field h-10 w-full rounded-md border border-input bg-field-surface px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                         : "upload-field"
                     }
-                    placeholder={
-                      onboarding ? uiText("e.g. Bracket v2") : uiText("Uses the filename if blank")
-                    }
+                    placeholder={uiText("e.g. Bracket v2")}
+                    aria-describedby="upload-name-hint"
                   />
-                  {onboarding && (
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      {uiText("Optional. Uses the selected filename when left blank.")}
-                    </p>
-                  )}
+                  <p id="upload-name-hint" className="mt-1 text-xs text-muted-foreground">
+                    {onboarding
+                      ? uiText("Optional. Uses the selected filename when left blank.")
+                      : uiText("Uses the filename if blank")}
+                  </p>
                 </div>
               )}
 

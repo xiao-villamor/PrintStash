@@ -62,7 +62,7 @@ export function MachineIdentity({
       </div>
       <div className="printer-machine-identity">
         <MachinePortrait printer={printer} />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-28">
           <div className="break-words text-sm font-semibold">
             {model ?? uiText("Model unknown")}
           </div>

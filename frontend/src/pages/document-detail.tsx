@@ -89,9 +89,9 @@ export default function DocumentDetailPage({
   embeddedDocumentId?: number;
 } = {}) {
   const locale = useUiLocale();
-  const routeParams = useParams({ strict: false });
+  const routeParams = useParams({ strict: false, shouldThrow: false });
   const embedded = embeddedDocumentId !== undefined;
-  const id = embedded ? String(embeddedDocumentId) : routeParams.id;
+  const id = embedded ? String(embeddedDocumentId) : routeParams?.id;
   const isNew = id === "new";
   const docId = Number(id);
   const { user } = useAuth();
@@ -384,6 +384,8 @@ export default function DocumentDetailPage({
     }
   }
 
+  // During a setup check the hidden editor can outlive its route match.
+  if (!embedded && !routeParams) return null;
   if (notFound && !liveDraft) return <NotFound />;
   if (accessDenied && !liveDraft) {
     return (
@@ -430,7 +432,7 @@ export default function DocumentDetailPage({
       (draftName !== liveDraft.base.name || draftBody !== (liveDraft.base.body ?? "")));
 
   return (
-    <div className="h-full flex flex-col bg-background">
+    <div className="@container/document flex h-full flex-col overflow-y-auto bg-background">
       {documentQuery.isError && !accessDenied && !activeRecovery && (
         <div role="alert" className="p-4 text-sm text-destructive">
           <p>{userMessage(documentQuery.error)}</p>
@@ -487,7 +489,7 @@ export default function DocumentDetailPage({
         className={
           embedded
             ? "flex min-h-0 flex-1 flex-col overflow-hidden bg-card"
-            : `mx-4 my-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card sm:mx-6 lg:mx-auto lg:w-[calc(100%-3rem)] ${hasMediaPreview ? "lg:max-w-448" : isMarkdown ? "lg:max-w-384" : "lg:max-w-5xl"}`
+            : `mx-4 my-4 flex min-h-0 flex-1 flex-col overflow-y-auto rounded-lg border border-border bg-card sm:mx-6 lg:mx-auto lg:w-[calc(100%-3rem)] ${hasMediaPreview ? "lg:max-w-448" : isMarkdown ? "lg:max-w-384" : "lg:max-w-5xl"}`
         }
       >
         <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-surface-container-low px-4 py-3">
@@ -501,7 +503,9 @@ export default function DocumentDetailPage({
             </Link>
           )}
           {embedded ? (
-            <h3 className="min-w-0 flex-1 break-words text-sm font-semibold">{doc.name}</h3>
+            <h3 className="min-w-0 flex-1 basis-40 wrap-anywhere text-sm font-semibold">
+              {doc.name}
+            </h3>
           ) : mode === "edit" ? (
             <Input
               type="text"
@@ -513,7 +517,7 @@ export default function DocumentDetailPage({
               className="min-w-40 flex-1 text-base font-semibold"
             />
           ) : (
-            <h1 className="min-w-0 flex-1 break-words text-2xl font-semibold leading-tight text-foreground">
+            <h1 className="min-w-0 flex-1 basis-40 wrap-anywhere text-2xl font-semibold leading-tight text-foreground">
               {doc.name}
             </h1>
           )}
@@ -588,15 +592,15 @@ export default function DocumentDetailPage({
           }
           className={
             editing || hasMediaPreview
-              ? "flex min-h-0 flex-1 flex-col"
-              : "min-h-0 flex-1 overflow-auto px-4 py-5 pb-24 sm:px-6 md:pb-6"
+              ? "flex min-h-52 flex-1 flex-col"
+              : "min-h-32 flex-1 overflow-auto px-4 py-5 sm:px-6 md:pb-6"
           }
         >
           {/* Markdown: edit or preview */}
           {isMarkdown &&
             (mode === "edit" ? (
               <>
-                <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-2">
+                <div className="grid min-h-0 flex-1 grid-cols-1 @min-[60rem]/document:grid-cols-2">
                   <section
                     className="flex min-h-0 min-w-0 flex-col bg-background"
                     aria-label={uiText("Markdown source")}
@@ -632,7 +636,7 @@ export default function DocumentDetailPage({
                   </section>
                   <section
                     aria-label={uiText("Live preview")}
-                    className="hidden min-h-0 min-w-0 flex-col border-s border-border bg-card lg:flex"
+                    className="hidden min-h-0 min-w-0 flex-col border-s border-border bg-card @min-[60rem]/document:flex"
                   >
                     <div className="flex items-center gap-2 border-b border-border px-4 py-2 text-xs font-medium text-muted-foreground">
                       <Eye className="size-3.5" aria-hidden />

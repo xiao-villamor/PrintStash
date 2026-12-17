@@ -164,12 +164,12 @@ export function StorageProviderPicker(props: {
   );
 
   return (
-    <div className="space-y-5">
-      <fieldset className="space-y-2">
+    <div className="@container/providers space-y-5">
+      <fieldset className="min-w-0 space-y-2">
         <legend className={props.onboarding ? "sr-only" : "text-field font-medium text-foreground"}>
           {props.onboarding ? uiText("setup.storageChoice") : uiText("Storage category")}
         </legend>
-        <div className={props.onboarding ? "grid grid-cols-2 gap-2" : "grid gap-2 sm:grid-cols-2"}>
+        <div className="grid gap-2 @min-[26rem]/providers:grid-cols-2">
           {CATEGORIES.map((category) => {
             const Icon = category.icon;
             const hasProviders = props.providers.some(
@@ -200,7 +200,7 @@ export function StorageProviderPicker(props: {
                 }}
                 className={cn(
                   props.onboarding
-                    ? "h-14 min-w-0 justify-start gap-2 px-2 text-left sm:px-3"
+                    ? "h-auto min-h-14 min-w-0 justify-start gap-2 px-3 py-2 text-left whitespace-normal"
                     : "h-auto justify-start gap-2 whitespace-normal px-3 py-3 text-left",
                   active && "border-transparent bg-accent text-accent-foreground hover:bg-muted",
                 )}
@@ -208,10 +208,10 @@ export function StorageProviderPicker(props: {
                 <Icon className="h-4 w-4 shrink-0" aria-hidden />
                 {props.onboarding ? (
                   <span className="min-w-0">
-                    <span className="block truncate text-xs font-medium">
+                    <span className="block wrap-anywhere text-xs font-medium">
                       {ONBOARDING_CATEGORIES[category.id].title}
                     </span>
-                    <span className="mt-0.5 block truncate text-xs font-normal text-muted-foreground">
+                    <span className="mt-0.5 block wrap-anywhere text-xs font-normal text-muted-foreground">
                       {category.id === "this_machine" && props.values.data_dir
                         ? `${String(props.values.data_dir)} · `
                         : ""}

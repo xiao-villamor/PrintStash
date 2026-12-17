@@ -1,4 +1,6 @@
 /** Verifies saved per-piece costs using real profiles, print history and pricing templates. */
+import { DESKTOP_CHROMIUM } from "../playwright-desktop";
+import { PIXEL_9 } from "../playwright-mobile";
 import { ADMIN, authBundleFor, expect, test } from "./helpers";
 import {
   clickModelAction,
@@ -228,19 +230,25 @@ test.describe("production costing", () => {
       expect(savedEstimate.estimate.pricing).toEqual({ margin_percent: 20, tax_percent: 10 });
       expect(savedEstimate.estimate.printer.name).toBe(`Machine ${name}`);
       const cost = page.getByLabel("Cost per piece");
-      await expect(cost.getByText("$4.55", { exact: true })).toBeVisible();
+      const finalPrice = cost.getByText("4.55 USD", { exact: true });
+      await expect(finalPrice).toBeVisible();
+      await page.setViewportSize(PIXEL_9.viewport);
       await page.reload();
       await expect(printerChoice).toHaveValue(`printer-${printer.id}`);
-      await expect(cost.getByText("$4.55", { exact: true })).toBeVisible();
-      await expect(cost.getByText("$3.31 to make · $0.83 profit per piece")).toBeVisible();
+      await finalPrice.scrollIntoViewIfNeeded();
+      await expect(finalPrice).toBeInViewport({ ratio: 1 });
+      await expect(cost.getByText("3.31 USD to make · 0.83 USD profit per piece")).toBeVisible();
       await expect(cost.getByText("Tax (10%)")).toBeVisible();
-      await expect(cost.getByText("$0.41", { exact: true })).toBeVisible();
+      await expect(cost.getByText("0.41 USD", { exact: true })).toBeVisible();
       await expect(cost.getByText("Expected reprints")).toBeVisible();
       const legend = cost
         .getByText("Additional hourly costs", { exact: true })
         .locator("xpath=../..");
-      await expect(legend.getByText("$1.00")).toBeVisible();
+      await expect(legend.getByText("1.00 USD", { exact: true })).toBeVisible();
       await expect(legend.getByText("30%")).toBeVisible();
+      expect(
+        await cost.evaluate((breakdown) => breakdown.scrollWidth <= breakdown.clientWidth),
+      ).toBe(true);
       const segmentColors = await cost
         .locator(".h-3 > span")
         .evaluateAll((segments) =>
@@ -249,6 +257,7 @@ test.describe("production costing", () => {
       expect(new Set(segmentColors).size).toBe(6);
       await cost.screenshot({ path: testInfo.outputPath("costing-breakdown.png") });
 
+      await page.setViewportSize(DESKTOP_CHROMIUM.viewport);
       await expect(form.getByLabel("Filament per copy")).toHaveValue("100");
       await form.getByRole("link", { name: "Manage profiles" }).click();
       await page.getByRole("tab", { name: "Pricing templates" }).click();
@@ -260,7 +269,7 @@ test.describe("production costing", () => {
       await expect(page.getByRole("main").getByText(name, { exact: true })).toHaveCount(0);
       await restorePricing();
       await page.goto(`${modelPath}?tab=costing`);
-      await expect(cost.getByText("$4.55", { exact: true })).toBeVisible();
+      await expect(finalPrice).toBeVisible();
 
       await clickModelAction(page, "Delete model");
       await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
@@ -408,13 +417,13 @@ test.describe("production costing", () => {
       await purchase.fill("500");
       await editor.getByLabel("Expected lifetime (print hours)").fill("1000");
       await editor.getByRole("button", { name: "Close", exact: true }).click();
-      await expect(details.getByRole("status", { name: "Machine cost per print hour" })).toHaveText(
-        "$0.50",
-      );
+      const hourlyCost = details.getByRole("status", { name: "Machine cost per print hour" });
+      await expect(hourlyCost).toHaveText("0.50 USD");
+      await opened.setViewportSize(PIXEL_9.viewport);
       await opened.reload();
-      await expect(details.getByRole("status", { name: "Machine cost per print hour" })).toHaveText(
-        "$0.50",
-      );
+      await expect(hourlyCost).toHaveText("0.50 USD");
+      await hourlyCost.scrollIntoViewIfNeeded();
+      await expect(hourlyCost).toBeInViewport({ ratio: 1 });
       await opened.screenshot({ path: testInfo.outputPath("profiles-after.png") });
       await opened.close();
       opened = undefined;

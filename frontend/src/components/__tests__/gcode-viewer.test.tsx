@@ -479,6 +479,29 @@ describe("GcodeViewer", () => {
     await user.click(screen.getByRole("button", { name: "Try preview again" }));
     expect(await screen.findByRole("slider", { name: "Current layer" })).toBeVisible();
   });
+  it.each(["file_blob_missing", "file_blob_unavailable"])(
+    "recovers after the toolpath source becomes readable (%s)",
+    async (code) => {
+      const user = userEvent.setup();
+      fetchMock
+        .mockResolvedValueOnce(textResponse(JSON.stringify({ detail: code }), 410))
+        .mockResolvedValueOnce(textResponse(TOOLPATH));
+      render(
+        <I18nProvider>
+          <GcodeViewer
+            url="/api/v1/files/7/toolpath"
+            canvasRenderer={TestCanvas}
+            toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
+          />
+        </I18nProvider>,
+      );
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "The source file could not be read. Check that its storage is reachable.",
+      );
+      await user.click(screen.getByRole("button", { name: "Try preview again" }));
+      expect(await screen.findByRole("slider", { name: "Current layer" })).toBeVisible();
+    },
+  );
   it.each([413, 504])("explains a server resource limit (%s)", async (status) => {
     fetchMock.mockResolvedValue(textResponse('{"detail":"toolpath_limit"}', status));
     render(

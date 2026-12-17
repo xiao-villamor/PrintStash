@@ -467,5 +467,10 @@ export function useLibraryReadingPosition(
   }, [router, current, entry, layout, recovery, mainRef, capturePosition]);
   const status =
     recovery?.entry === entry && recovery.layout === layout ? recovery.status : "ready";
-  return { status: status === "refreshing" ? "restoring" : status, refresh, rememberAnchor };
+  return {
+    status: status === "refreshing" ? "restoring" : status,
+    restoringKey: recovery.status === "restoring" ? recovery.saved.anchor?.key : undefined,
+    refresh,
+    rememberAnchor,
+  };
 }

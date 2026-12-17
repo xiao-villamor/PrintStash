@@ -44,7 +44,7 @@ export function PrinterSpoolmanOwnership({
 
   return (
     <div className="printer-sections-body flex flex-wrap items-start justify-between gap-3 border-t border-border">
-      <div className="min-w-0 flex-1 space-y-1">
+      <div className="min-w-0 grow basis-48 space-y-1">
         <h3 className="text-sm font-semibold">{uiText("spoolman.ownership.title")}</h3>
         <div role="status" className="space-y-1 text-xs text-muted-foreground">
           {result ? (
@@ -81,6 +81,7 @@ export function PrinterSpoolmanOwnership({
       </div>
       <Button
         type="button"
+        className="h-auto min-h-8 max-w-full whitespace-normal"
         size="sm"
         variant="outline"
         disabled={denied}

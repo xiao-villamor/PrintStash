@@ -32,7 +32,7 @@ export function Panel({
       className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card"
     >
       <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border px-4 py-1">
-        <div className="flex min-w-0 items-baseline gap-2">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 @min-[72rem]/page:flex-nowrap">
           <h2 id={id} className="truncate text-sm font-semibold text-foreground">
             {title}
           </h2>

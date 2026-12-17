@@ -13,6 +13,7 @@
 
 .printer-desk-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   padding: 18px 20px;
 }
@@ -38,6 +39,7 @@
 
 .printer-machine-identity {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
 }
@@ -166,7 +168,7 @@
   grid-column: 1 / -1;
 }
 
-@media (min-width: 1024px) {
+@container page (min-width: 1024px) {
   .printer-desk {
     grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
   }
@@ -187,7 +189,7 @@
   }
 }
 
-@media (min-width: 1280px) {
+@container page (min-width: 1280px) {
   .printer-settings-fields {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -197,7 +199,7 @@
   }
 }
 
-@media (max-width: 639px) {
+@container page (max-width: 639px) {
   .printer-settings-fields {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -306,6 +308,41 @@
   text-align: end;
 }
 
+@container page (width < 64rem) {
+  .printer-workbench :is(button, a) {
+    min-width: 2.75rem;
+    max-width: 100%;
+    min-height: 2.75rem;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .printer-workbench label:has(> input[type="radio"]) {
+    min-height: 2.75rem;
+    align-items: center;
+  }
+
+  .printer-workbench input:not([type="radio"], [type="checkbox"]) {
+    min-height: 2.75rem;
+    font-size: 1rem;
+  }
+}
+
+@container page (width < 30rem) {
+  /* Keep the current reading beside its label, above the new target and its action. */
+  .printer-tuning-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.5rem;
+    padding-block: 0.5rem;
+  }
+
+  .printer-tuning-fields {
+    display: contents;
+  }
+}
+
 .printer-workbench .printer-machine-portrait {
   flex-basis: 72px;
   width: 72px;
@@ -325,13 +362,13 @@
   align-items: stretch;
 }
 
-@media (min-width: 640px) {
+@container page (min-width: 640px) {
   .printer-heater-lane {
     grid-template-columns: minmax(0, 9rem) minmax(0, 1fr);
   }
 }
 
-@media (min-width: 1024px) {
+@container page (min-width: 1024px) {
   .printer-workbench {
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   }
@@ -341,7 +378,7 @@
   }
 }
 
-@media (min-width: 1440px) {
+@container page (min-width: 1440px) {
   .printer-workbench[data-layout="klipper"] {
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 0.67fr);
   }
@@ -364,7 +401,7 @@
   grid-column: 1 / -1;
 }
 
-@media (min-width: 1024px) {
+@container page (min-width: 1024px) {
   .printer-workbench[data-layout="telemetry"] {
     grid-template-columns: minmax(0, 1.6fr) minmax(20rem, 1fr);
   }
@@ -400,7 +437,7 @@
   font-size: 0.8125rem;
 }
 
-@media (min-width: 1024px) {
+@container page (min-width: 1024px) {
   .printer-workbench[data-layout="bambu"] {
     grid-template-columns: clamp(21rem, 28%, 27rem) minmax(0, 1fr);
   }

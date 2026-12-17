@@ -173,7 +173,7 @@ export function SystemLoadWidget() {
       )}
       {load.isPending && !load.isError && <WidgetLoading />}
       {load.data && latest && (
-        <div className="flex h-full min-h-0 flex-col gap-4 p-4">
+        <div className="@container/load flex h-full min-h-0 flex-col gap-2 p-3 @min-[72rem]/page:gap-4 @min-[72rem]/page:p-4">
           <div className="grid shrink-0 grid-cols-2 gap-4">
             <LoadGauge
               label={t("workshop.cpuLoad")}
@@ -230,7 +230,7 @@ function LoadGauge({
   const drawn = share === null ? 0 : Math.min(1, Math.max(0, share));
   const strained = share !== null && share >= STRAINED;
   return (
-    <div className="flex min-w-0 items-center gap-3">
+    <div className="flex min-w-0 flex-col items-center gap-1 @min-[23rem]/load:flex-row @min-[23rem]/load:gap-3">
       <div className="relative grid size-16 shrink-0 place-items-center">
         <svg viewBox="0 0 64 64" aria-hidden className="absolute inset-0 size-full -rotate-90">
           <circle cx={32} cy={32} r={radius} fill="none" className="stroke-muted" strokeWidth={6} />
@@ -252,12 +252,12 @@ function LoadGauge({
           {share === null ? "—" : formatPercent(Math.round(share * 100))}
         </span>
       </div>
-      <div className="grid min-w-0 gap-0.5">
-        <span className="flex items-center gap-1.5 text-sm font-medium">
+      <div className="grid min-w-0 max-w-full gap-0.5 @max-[23rem]/load:text-center">
+        <span className="flex items-center gap-1.5 text-sm font-medium wrap-anywhere @max-[20rem]/load:text-xs @max-[23rem]/load:justify-center">
           <SeriesKey color={color} />
           {label}
         </span>
-        <span className="truncate text-xs text-muted-foreground">
+        <span className="text-xs text-muted-foreground @min-[72rem]/page:truncate">
           {detail ?? t("workshop.notReported")}
         </span>
       </div>

@@ -1,5 +1,6 @@
 import { feedHoldLabel } from "./project-feed-picker";
-import { useEffect, useRef, useState } from "react";
+import { routingLayout, type StationKind } from "./fleet-routing-layout";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Background,
   getViewportForBounds,
@@ -40,7 +41,6 @@ import "@xyflow/react/dist/style.css";
 import "./fleet-routing-canvas.css";
 
 type Machine = FleetSummary["printers"][number];
-type StationKind = "job" | "rule" | "printer" | "inlet";
 type Station = Node<
   {
     kind: StationKind;
@@ -54,7 +54,7 @@ type Station = Node<
     printing?: boolean;
     progress?: number | null;
     remaining?: number | null;
-    select: () => void;
+    select: (button: HTMLButtonElement) => void;
   },
   "station"
 >;
@@ -81,7 +81,7 @@ function machineState(row: Machine) {
   return knownUiText(row.status);
 }
 
-function StationNode({ data }: NodeProps<Station>) {
+function StationNode({ data, sourcePosition, targetPosition }: NodeProps<Station>) {
   const Icon = icons[data.kind];
   return (
     <div
@@ -93,9 +93,17 @@ function StationNode({ data }: NodeProps<Station>) {
       data-printing={data.printing}
     >
       {data.kind !== "job" && data.kind !== "inlet" && (
-        <Handle type="target" position={Position.Left} isConnectable={data.kind === "printer"} />
+        <Handle
+          type="target"
+          position={targetPosition ?? Position.Left}
+          isConnectable={data.kind === "printer"}
+        />
       )}
-      <button type="button" aria-pressed={data.chosen} onClick={data.select}>
+      <button
+        type="button"
+        aria-pressed={data.chosen}
+        onClick={({ currentTarget }) => data.select(currentTarget)}
+      >
         <span className="routing-station-glyph">
           {data.image ? (
             <img
@@ -133,7 +141,11 @@ function StationNode({ data }: NodeProps<Station>) {
         </div>
       )}
       {data.kind !== "printer" && (
-        <Handle type="source" position={Position.Right} isConnectable={data.kind === "job"} />
+        <Handle
+          type="source"
+          position={sourcePosition ?? Position.Right}
+          isConnectable={data.kind === "job"}
+        />
       )}
     </div>
   );
@@ -151,8 +163,36 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
   const flow = useReactFlow();
   const store = useStoreApi();
   const manualCamera = useRef(false);
+  const stage = useRef<HTMLDivElement>(null);
+  const inspector = useRef<HTMLElement>(null);
+  const [width, setWidth] = useState(0);
+  const [zoomStep, setZoomStep] = useState(0);
+  useLayoutEffect(() => {
+    const element = stage.current;
+    if (!element) return;
+    const measure = () => setWidth(element.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const artwork = usePrinterArtworkPreference();
-  const [selected, setSelected] = useState("");
+  const [selection, setSelection] = useState<{ id: string; trigger?: HTMLButtonElement } | null>(
+    null,
+  );
+  const selected = selection?.id;
+  // The inspector changes height with the selection. Scroll after that
+  // commit so the old content cannot anchor a short viewport past Back.
+  useLayoutEffect(() => {
+    if (!selection?.trigger || !inspector.current || !stage.current) return;
+    if (
+      inspector.current.getBoundingClientRect().top <
+      stage.current.getBoundingClientRect().bottom - 1
+    )
+      return;
+    inspector.current.focus({ preventScroll: true });
+    inspector.current.scrollIntoView({ block: "start" });
+  }, [selection]);
   const [page, setPage] = useState(0);
   const pages = Math.max(1, Math.ceil(jobs.length / pageSize));
   const currentPage = Math.min(page, pages - 1);
@@ -170,11 +210,16 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
   const running = rows.filter((r) => r.status === "printing" || r.status === "paused");
   const activeRoute = running.length > 0;
   const queueLanes = visible.length + Number(activeRoute);
-  const rowCount = Math.max(1, queueLanes, rows.length);
   const visibleLanes = Math.max(1, queueLanes);
   const stationCount = visibleLanes * 2 + rows.length;
+  const layout = routingLayout(width, visibleLanes, rows.length, 1 + zoomStep / 5);
+  const compact = layout.mode !== "wide";
 
   useEffect(() => {
+    if (compact) {
+      manualCamera.current = false;
+      return;
+    }
     if (manualCamera.current) return;
     // React Flow measures new stations after committing them to the DOM.
     let frame: number | undefined;
@@ -207,26 +252,29 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
       unsubscribe();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [flow, stationCount, store]);
+  }, [compact, flow, stationCount, store, width]);
 
-  const ypos = (index: number, count: number) => ((rowCount - count) / 2 + index) * 142;
-  function node(
-    id: string,
-    x: number,
-    y: number,
-    data: Omit<Station["data"], "select" | "chosen">,
-  ) {
+  function node(id: string, index: number, data: Omit<Station["data"], "select" | "chosen">) {
     nodes.push({
       id,
       type: "station",
-      position: { x, y },
+      position: layout.position(data.kind, index),
+      style: compact ? { width: layout.stationWidth } : undefined,
+      sourcePosition: !compact
+        ? Position.Right
+        : data.kind !== "rule"
+          ? Position.Bottom
+          : layout.mode === "stacked"
+            ? Position.Left
+            : Position.Right,
+      targetPosition: compact && data.kind === "rule" ? Position.Top : Position.Left,
       data: {
         ...data,
         chosen: id === selected,
-        select: () => {
+        select: (button) => {
           if (id === "running") onJobs("all", true);
           else if (id === "inlet" && onAdd) onAdd();
-          else setSelected(id);
+          else setSelection(id === "dispatcher" ? null : { id, trigger: button });
         },
       },
     });
@@ -242,7 +290,7 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
       id: source + ":" + target,
       source,
       target,
-      type: "default",
+      type: layout.mode === "stacked" ? "smoothstep" : "default",
       className: flowing
         ? "routing-link-printing"
         : registered
@@ -254,8 +302,7 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
   }
   if (activeRoute || !visible.length) {
     const input = activeRoute ? "running" : "inlet";
-    const y = ypos(0, visibleLanes);
-    node(input, 0, y, {
+    node(input, 0, {
       kind: "inlet",
       label: uiText("Queue input"),
       title: activeRoute ? uiText("Active jobs") : uiText("No queued jobs"),
@@ -263,7 +310,7 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
         ? uiText("{count} running", { count: running.length })
         : uiText("Add a saved Revision"),
     });
-    node("dispatcher", 325, y, {
+    node("dispatcher", 0, {
       kind: "rule",
       label: uiText("Routing"),
       title: uiText("Farm dispatcher"),
@@ -288,16 +335,16 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
   visible.forEach((job, index) => {
     const id = "job-" + job.id;
     const rule = "rule-" + job.id;
-    const y = ypos(index + Number(activeRoute), queueLanes);
+    const lane = index + Number(activeRoute);
     const target = "printer-" + job.printer_id;
     const chosen = selected === id || selected === rule || selected === target;
-    node(id, 0, y, {
+    node(id, lane, {
       kind: "job",
       label: uiText("Queued job") + " · #" + job.id,
       title: dispatchName(job.remote_filename),
       detail: uiText("Priority") + " · " + knownUiText(job.priority ?? "normal"),
     });
-    node(rule, 325, y, {
+    node(rule, lane, {
       kind: "rule",
       label: uiText("Routing rule"),
       title: strategyLabel(job.routing_strategy),
@@ -319,7 +366,7 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
   rows.forEach((row, index) => {
     const printer = printers.find((p) => p.id === row.printer_id);
     const active = row.status === "printing" || row.status === "paused";
-    node("printer-" + row.printer_id, 650, ypos(index, rows.length), {
+    node("printer-" + row.printer_id, index, {
       kind: "printer",
       printerStatus: row.status,
       label: machineState(row),
@@ -358,32 +405,42 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
   return (
     <div className="routing-workspace">
       <div className="routing-grid">
-        <div className="routing-stage">
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={nodeTypes}
-            fitView
-            fitViewOptions={fitOptions}
-            minZoom={0.18}
-            maxZoom={2}
-            nodesDraggable={false}
-            nodesFocusable={false}
-            edgesFocusable={false}
-            elementsSelectable={false}
-            deleteKeyCode={null}
-            zoomOnScroll={false}
-            panOnScroll={false}
-            preventScrolling={false}
-            onConnect={connect}
-            isValidConnection={canConnect}
-            onMoveStart={(event) => {
-              if (event) manualCamera.current = true;
-            }}
-            onPaneClick={() => setSelected("")}
-          >
-            <Background gap={19} size={1} color="var(--border)" />
-          </ReactFlow>
+        <div ref={stage} className="routing-stage" data-layout={layout.mode}>
+          <div className="routing-scroll">
+            <div className="routing-canvas" style={layout.canvas}>
+              <ReactFlow
+                viewport={layout.viewport}
+                panOnDrag={!compact}
+                zoomOnPinch={!compact}
+                zoomOnDoubleClick={!compact}
+                autoPanOnNodeFocus={!compact}
+                autoPanOnConnect={!compact}
+                nodes={nodes}
+                edges={edges}
+                nodeTypes={nodeTypes}
+                fitView={!compact}
+                fitViewOptions={fitOptions}
+                minZoom={0.18}
+                maxZoom={2}
+                nodesDraggable={false}
+                nodesFocusable={false}
+                edgesFocusable={false}
+                elementsSelectable={false}
+                deleteKeyCode={null}
+                zoomOnScroll={false}
+                panOnScroll={false}
+                preventScrolling={false}
+                onConnect={connect}
+                isValidConnection={canConnect}
+                onMoveStart={(event) => {
+                  if (event) manualCamera.current = true;
+                }}
+                onPaneClick={() => setSelection(null)}
+              >
+                <Background gap={19} size={1} color="var(--border)" />
+              </ReactFlow>
+            </div>
+          </div>
           <div className="routing-key">
             <div>
               <i />
@@ -400,7 +457,9 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
               variant="ghost"
               size="icon"
               aria-label={uiText("Zoom out")}
+              disabled={compact && zoomStep <= -1}
               onClick={() => {
+                if (compact) return setZoomStep((step) => step - 1);
                 manualCamera.current = true;
                 void flow.zoomOut();
               }}
@@ -412,6 +471,7 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
               size="icon"
               aria-label={uiText("Fit map")}
               onClick={() => {
+                if (compact) return setZoomStep(0);
                 manualCamera.current = false;
                 void flow.fitView(fitOptions);
               }}
@@ -422,7 +482,9 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
               variant="ghost"
               size="icon"
               aria-label={uiText("Zoom in")}
+              disabled={compact && zoomStep >= 5}
               onClick={() => {
+                if (compact) return setZoomStep((step) => step + 1);
                 manualCamera.current = true;
                 void flow.zoomIn();
               }}
@@ -456,9 +518,22 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
             </div>
           )}
         </div>
-        <aside className="routing-inspector" aria-label={uiText("Route inspector")}>
+        <aside
+          ref={inspector}
+          tabIndex={-1}
+          className="routing-inspector"
+          aria-label={uiText("Route inspector")}
+        >
           {!overview && (
-            <Button size="xs" variant="ghost" onClick={() => setSelected("")}>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                setSelection(null);
+                selection?.trigger?.focus({ preventScroll: true });
+                selection?.trigger?.scrollIntoView({ block: "center" });
+              }}
+            >
               <ChevronLeft />
               {uiText("Farm dispatcher")}
             </Button>
@@ -566,7 +641,7 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
                   <button
                     key={row.printer_id}
                     type="button"
-                    onClick={() => setSelected("printer-" + row.printer_id)}
+                    onClick={() => setSelection({ id: "printer-" + row.printer_id })}
                   >
                     <Printer3D size={16} />
                     <span>

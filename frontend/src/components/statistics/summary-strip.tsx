@@ -6,6 +6,7 @@ import type { Change } from "@/lib/statistics-overview";
 
 export interface SummaryItem {
   label: string;
+  note?: string;
   /** The formatted reading, or null when nothing was measured. */
   value: string | null;
   change: Change | null;
@@ -36,16 +37,20 @@ export function SummaryStrip({
       <section
         aria-label={uiText("stats.periodSummary")}
         className={cn(
-          "grid overflow-hidden",
-          fill && "h-full auto-rows-[minmax(min-content,1fr)]",
+          "grid grid-cols-2 overflow-hidden",
+          fill && "h-full auto-rows-[minmax(min-content,1fr)] overflow-y-auto",
           framed && "rounded-lg border bg-card",
-          columns === 2 ? "grid-cols-2" : "grid-cols-2 @xl:grid-cols-3 @5xl:grid-cols-6",
+          !columns && items.length === 4 && "@min-[42rem]:grid-cols-4",
+          !columns && items.length === 5 && "@min-[52rem]:grid-cols-5",
+          !columns && items.length === 6 && "@xl:grid-cols-3 @5xl:grid-cols-6",
         )}
       >
         {items.map((item) => (
           <Figure
             key={item.label}
             label={item.label}
+            note={item.note}
+            wrapLabel={!columns}
             shown={item.value}
             change={item.change}
             better={item.better}
@@ -54,7 +59,13 @@ export function SummaryStrip({
             size="md"
             // A filled strip is a panel's body, so its cells keep the panel's inset
             // and line up with its title; a fixed preview packs tighter.
-            className={cn("-ms-px -mt-px border-s border-t p-4", columns && !fill && "px-3 py-3")}
+            className={cn(
+              "-ms-px -mt-px border-s border-t p-4",
+              columns && !fill && "px-3 py-3",
+              !columns && "@max-[22rem]:px-2.5",
+              !columns && items.length === 5 && "@max-[52rem]:last:col-span-2",
+              fill && !columns && "@5xl:py-1.5",
+            )}
           />
         ))}
       </section>

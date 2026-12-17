@@ -91,7 +91,7 @@ function ReportDetails({
   return (
     <nav
       aria-label={t("reportDetails")}
-      className="grid divide-y rounded-lg border bg-card sm:grid-cols-3 sm:divide-x sm:divide-y-0"
+      className="grid divide-y rounded-lg border bg-card @min-[44rem]/costs:grid-cols-3 @min-[44rem]/costs:divide-x @min-[44rem]/costs:divide-y-0"
     >
       {rows.map(({ view, title, note, icon: Icon }) => (
         <div key={view} className="min-w-0 p-1">
@@ -105,7 +105,7 @@ function ReportDetails({
             onClick={() => onView(view)}
           >
             <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="grid gap-0.5">
+            <span className="grid min-w-0 gap-0.5 wrap-anywhere">
               <span className="font-semibold">{title}</span>
               <span className="font-normal text-muted-foreground">{note}</span>
             </span>
@@ -236,11 +236,11 @@ export function ReportOverview({
       <div
         className={cn(
           "grid items-start gap-4",
-          breakdown && "xl:grid-cols-[minmax(0,2fr)_minmax(22rem,1fr)]",
+          breakdown && "@min-[70rem]/costs:grid-cols-[minmax(0,2fr)_minmax(22rem,1fr)]",
         )}
       >
         <StatsPanel title={t("closedLots")}>
-          <div className="grid divide-y divide-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          <div className="grid divide-y divide-border @min-[44rem]/costs:grid-cols-3 @min-[44rem]/costs:divide-x @min-[44rem]/costs:divide-y-0">
             <Headline>
               <Figure
                 size="md"

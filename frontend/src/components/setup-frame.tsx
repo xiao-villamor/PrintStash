@@ -28,13 +28,13 @@ export function SetupFrame({
   return (
     <AuthFrame
       layout="setup"
-      cardClassName="max-w-2xl overflow-hidden rounded-lg"
+      cardClassName="@container/setup max-w-2xl overflow-hidden rounded-lg"
       label={t("setup.welcome")}
     >
       {step && (
         <ol
           aria-label={t("setup.progress")}
-          className="grid grid-cols-2 gap-1 border-b border-border p-3 sm:flex sm:gap-1 sm:px-5"
+          className="flex flex-wrap gap-1 border-b border-border p-3 @min-[39rem]/setup:px-5"
         >
           {STEPS.map((key, index) => {
             const position = index + 1;
@@ -45,9 +45,8 @@ export function SetupFrame({
                 key={key}
                 aria-current={current ? "step" : undefined}
                 className={cn(
-                  // Content-sized on wider screens, so a long label such as
-                  // "Almacenamiento" keeps its word whole beside short ones.
-                  "flex min-w-0 items-center gap-1.5 rounded-md px-2 py-2 text-sm sm:flex-auto sm:gap-2",
+                  // Wrap whole steps together with their numbers when the sign-in art shares the row.
+                  "flex min-w-0 flex-auto items-center gap-1.5 rounded-md p-1.5 text-sm @min-[29rem]/setup:@max-[36rem]/setup:gap-1 @min-[29rem]/setup:@max-[36rem]/setup:text-xs @min-[39rem]/setup:gap-2 @min-[39rem]/setup:p-2",
                   current && "bg-accent font-semibold text-accent-foreground",
                   done && "text-foreground",
                   !current && !done && "text-muted-foreground",

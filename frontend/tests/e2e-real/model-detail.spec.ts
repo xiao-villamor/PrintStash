@@ -30,8 +30,10 @@ test.describe("model detail", () => {
     await details.getByRole("button", { name: "Add description", exact: true }).press("Enter");
     const description =
       "## Assembly instructions\n\n- Fit **both** clips.\n- Check [the source](https://www.printables.com/).\n\n| Part | Count |\n| --- | --- |\n| Clip | 2 |";
-    const editor = page.getByRole("dialog", { name: "Edit Model details" });
+    const editor = page.getByRole("dialog", { name: "Add description" });
     const input = editor.getByRole("textbox", { name: "Description", exact: true });
+    await expect(input).toBeFocused();
+    await expect(editor.getByRole("textbox", { name: "Name", exact: true })).toHaveCount(0);
     await input.fill(description);
     await editor.getByRole("tab", { name: "Write", exact: true }).press("ArrowRight");
     const preview = editor.getByRole("tabpanel", { name: "Preview", exact: true });
@@ -49,7 +51,7 @@ test.describe("model detail", () => {
       "https://www.printables.com/",
     );
     const saved = await (await page.request.get(`/api/v1/models/${modelId}`)).json();
-    expect(saved.description).toBe(description);
+    expect(saved).toMatchObject({ name, description });
     expect((await page.request.delete(`/api/v1/models/${modelId}`)).status()).toBe(204);
   });
 

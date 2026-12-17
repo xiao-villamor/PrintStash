@@ -1,4 +1,5 @@
 .printer-explorer {
+  container: explorer / inline-size;
   border: 1px solid var(--border);
   border-radius: var(--radius-popover);
   overflow: hidden;
@@ -113,6 +114,7 @@
 }
 
 .printer-explorer-table {
+  container: records / inline-size;
   min-width: 0;
   overflow-x: auto;
 }
@@ -233,9 +235,17 @@
   border-top: 1px solid var(--border);
 }
 
-@media (max-width: 1050px) {
+.printer-explorer-back {
+  display: none;
+}
+
+@container explorer (max-width: 1050px) {
   .printer-explorer-files {
     grid-template-columns: minmax(120px, 0.55fr) minmax(0, 2.2fr);
+  }
+
+  .printer-explorer-files .printer-explorer-back {
+    display: inline-flex;
   }
 
   .printer-explorer-files .printer-explorer-inspector {
@@ -245,7 +255,7 @@
   }
 }
 
-@media (max-width: 650px) {
+@container explorer (max-width: 800px) {
   .printer-explorer-files,
   .printer-explorer-jobs {
     grid-template-columns: minmax(0, 1fr);
@@ -254,6 +264,10 @@
   .printer-explorer-folders {
     border-inline-end: 0;
     border-bottom: 1px solid var(--border);
+  }
+
+  .printer-explorer-jobs .printer-explorer-back {
+    display: inline-flex;
   }
 
   .printer-explorer-jobs .printer-explorer-inspector {
@@ -267,4 +281,37 @@
   gap: 8px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border);
+}
+
+/* The name is the selection target. Give it its own line before the metadata
+   when a table shares space with the inspector or fills a phone. */
+@container records (width < 36rem) {
+  .printer-explorer-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  .printer-explorer-table tr[data-selected] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .printer-explorer-table tr[data-selected] td {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    font-size: 12px;
+    white-space: normal;
+  }
+
+  .printer-explorer-table tr[data-selected] td:first-child {
+    flex-basis: 100%;
+  }
 }

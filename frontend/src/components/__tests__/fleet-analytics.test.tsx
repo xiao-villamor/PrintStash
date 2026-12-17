@@ -206,7 +206,8 @@ describe("UtilizationHeatmap", () => {
     const table = within(panel).getByRole("table");
 
     expect(panel).toHaveClass("h-full");
-    expect(table).toHaveClass("flex-1");
+    expect(table.parentElement).toHaveClass("flex-1");
+    expect(table).toHaveClass("h-full");
     expect(within(table).getByText("50%")).toHaveClass("h-full");
   });
 

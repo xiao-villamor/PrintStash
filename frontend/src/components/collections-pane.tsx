@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   CollectionsPaneContext,
@@ -39,6 +46,18 @@ function storedWidth() {
   }
 }
 
+function watchViewport(notify: () => void) {
+  window.addEventListener("resize", notify);
+  return () => window.removeEventListener("resize", notify);
+}
+
+function maximumPaneWidth() {
+  // Give the tree at most a third of a tablet. On larger screens it can grow
+  // further as long as a tablet's width remains for the rail and the page.
+  const width = window.innerWidth;
+  return Math.min(520, Math.max(256, Math.floor(width / 3), width - 768));
+}
+
 function storedPreference(key: string): boolean | null {
   try {
     const value = localStorage.getItem(key);
@@ -56,18 +75,20 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
   const searchParams = useSearchParams();
   if (!user) throw new Error("Collections pane requires a private session");
   const storageKey = `printstash.collections-pane.${user.id}`;
-  const [width, updateWidth] = useState(storedWidth);
+  const [preferredWidth, updateWidth] = useState(storedWidth);
+  const maximumWidth = useSyncExternalStore(watchViewport, maximumPaneWidth);
+  const width = Math.min(preferredWidth, maximumWidth);
   const setWidth = useCallback(
-    (value: number) => updateWidth(Math.max(0, Math.min(520, value))),
-    [],
+    (value: number) => updateWidth(Math.max(0, Math.min(maximumWidth, value))),
+    [maximumWidth],
   );
   useEffect(() => {
     try {
-      localStorage.setItem("ps-sidebar-width", String(width));
+      localStorage.setItem("ps-sidebar-width", String(preferredWidth));
     } catch {
       /* Session preference remains usable. */
     }
-  }, [width]);
+  }, [preferredWidth]);
   const [preference, setPreference] = useState(() => storedPreference(storageKey));
   const [host, attach] = useState<HTMLDivElement | null>(null);
   const [breadcrumbHost, attachBreadcrumbs] = useState<HTMLDivElement | null>(null);
@@ -110,6 +131,7 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
       attachBreadcrumbs,
       open,
       width,
+      maximumWidth,
       setWidth,
       toggle: () => {
         if (home) {
@@ -157,6 +179,7 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
       mode,
       routeScope,
       width,
+      maximumWidth,
       setWidth,
       pathname,
       searchParams,

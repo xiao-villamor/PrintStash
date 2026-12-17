@@ -20,7 +20,8 @@ const ROW_PER_COLUMN = 0.535;
 
 export function rowHeight(gridWidth: number): number {
   const column = (gridWidth - GAP * (COLUMNS - 1)) / COLUMNS;
-  return Math.round(column * ROW_PER_COLUMN);
+  // Two rows must still fit a heading and one row of readings at laptop widths.
+  return Math.max(ROW, Math.round(column * ROW_PER_COLUMN));
 }
 /** The server refuses a widget that starts below this row. */
 const MAX_ROWS = 96;

@@ -7,6 +7,7 @@ export interface CollectionsPaneState {
   attachBreadcrumbs: (node: HTMLDivElement | null) => void;
   open: boolean;
   width: number;
+  maximumWidth: number;
   setWidth: (width: number) => void;
   toggle: () => void;
   mode: "collections" | "search" | "pending" | "views";

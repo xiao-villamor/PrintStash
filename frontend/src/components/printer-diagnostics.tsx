@@ -138,7 +138,7 @@ export function PrinterDiagnosticsPanel({
           )}
         </div>
         {result?.checks.length ? (
-          <div className="overflow-x-auto">
+          <div className="@container/checks overflow-x-auto">
             <table className="printer-check-table" aria-label={uiText("Connection check results")}>
               <thead>
                 <tr>

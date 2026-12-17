@@ -23,6 +23,7 @@ import { InlineTitleEditor } from "@/components/inline-title-editor";
 import { GeometryFacts } from "./geometry-facts";
 import { cn } from "@/lib/utils";
 import { ModelInformation } from "./model-information";
+import { ModelDescriptionEditor } from "./model-description";
 import { ModelSourceSummary } from "./source-summary";
 import { RelatedProfiles } from "./related-profiles";
 import { useRelatedProfiles } from "./use-related-profiles";
@@ -36,7 +37,6 @@ import "./model-detail.css";
 import { ModelSearchAction } from "@/components/model-search-action";
 
 import { uiText } from "@/lib/locale";
-import { formatNumber } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 
 import {
@@ -78,7 +78,12 @@ import { toast } from "@/lib/toast";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthenticatedAssetUrl } from "@/lib/use-authenticated-asset-url";
 import { useRequireAuth } from "@/lib/use-require-auth";
-import { keyboardOverlayOpen, modalOverlayOpen } from "@/lib/keyboard-commands";
+import {
+  dismissPreviewAction,
+  isTypingTarget,
+  keyboardOverlayOpen,
+  modalOverlayOpen,
+} from "@/lib/keyboard-commands";
 import { ModelPrinterFileRead, ModelRead, TagRead } from "@/types";
 import type { EditingBase } from "@/types/editing";
 
@@ -115,7 +120,7 @@ import { SourceTab } from "./source-tab";
 import { useContentReveal } from "@/lib/use-content-reveal";
 import { DetailTabLoading } from "./tab-loading";
 import { useDerivativeRefresh } from "./use-derivative-refresh";
-import { ViewerToolbar } from "./viewer-toolbar";
+import { ViewerDimensions, ViewerToolbar } from "./viewer-toolbar";
 import { ModelCoverEditor } from "./cover-editor";
 import { PlatePicker } from "./plate-picker";
 import { useFilePlates, useGcodePlates } from "@/lib/queries/file-plates";
@@ -134,6 +139,8 @@ const compareBackLabel = {
   files: "Back to files",
   settings: "Back to print settings",
 } as const;
+
+type EditMode = "details" | "name" | "source" | "description";
 
 const ViewerFallback = <Loader2 className="h-8 w-8 animate-spin text-on-surface-variant" />;
 
@@ -227,10 +234,16 @@ function ModelDetailPresentation({
   const auth = useRequireAuth();
   const { user } = useAuth();
   const [deleting, setDeleting] = useState(false);
-  const [editMode, setEditMode] = useState<"details" | "name" | "source" | null>(null);
-  const addingSource = editMode === "source";
-  const editing = editMode === "details" || addingSource;
-  const renaming = editMode === "name";
+  // The dialog stays mounted during its exit. Keep the closing form in place
+  // so a property editor never flashes the full drawer as it disappears.
+  const [editor, setEditor] = useState<{ mode: EditMode; open: boolean }>({
+    mode: "details",
+    open: false,
+  });
+  const addingSource = editor.mode === "source";
+  const addingDescription = editor.mode === "description";
+  const editing = editor.open && editor.mode !== "name";
+  const renaming = editor.open && editor.mode === "name";
   const editLifetime = useRef(0);
   useEffect(
     () => () => {
@@ -338,15 +351,28 @@ function ModelDetailPresentation({
     return () => window.removeEventListener("keydown", toggleDetails);
   }, []);
   useEffect(() => {
-    if (!previewExpanded) return;
     function collapse(event: KeyboardEvent) {
-      if (event.key !== "Escape" || event.defaultPrevented || keyboardOverlayOpen()) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        isTypingTarget(event.target) ||
+        keyboardOverlayOpen()
+      )
+        return;
+      if (dismissPreviewAction(detailLayout.current)) {
+        event.preventDefault();
+        return;
+      }
+      if (!previewExpanded) return;
       event.preventDefault();
       setPreviewExpanded(false);
       detailLayout.current?.querySelector<HTMLElement>("[data-preview-controls]")?.focus();
     }
-    window.addEventListener("keydown", collapse, true);
-    return () => window.removeEventListener("keydown", collapse, true);
+    // Let preview controls consume Escape before the page-level Back shortcut.
+    document.addEventListener("keydown", collapse);
+    return () => document.removeEventListener("keydown", collapse);
   }, [previewExpanded]);
   // The plate chosen for one 3MF; another mesh file shows its whole build.
   const [inspectedSlicedPlate, setInspectedSlicedPlate] = useState<{
@@ -406,8 +432,8 @@ function ModelDetailPresentation({
   useEffect(() => {
     if (!canEditModel) editLifetime.current += 1;
   }, [canEditModel]);
-  if (!canEditModel && editMode !== null) {
-    setEditMode(null);
+  if (!canEditModel && editor.open) {
+    setEditor({ ...editor, open: false });
     setEditProblem(null);
     setReviewedModel(null);
     setSaving(false);
@@ -527,8 +553,8 @@ function ModelDetailPresentation({
     }
   }
 
-  function enterEdit(mode: "details" | "name" | "source" = "details") {
-    if (saving || mode === editMode) return;
+  function enterEdit(mode: EditMode = "details") {
+    if (saving || (editor.open && mode === editor.mode)) return;
     editLifetime.current += 1;
     setEditBase(captureEditingBase(model));
     setEditProblem(null);
@@ -543,7 +569,7 @@ function ModelDetailPresentation({
     setEditTags([...model.tags]);
     setTagInput("");
     setCatOpen(false);
-    setEditMode(mode);
+    setEditor({ mode, open: true });
   }
 
   useEffect(() => {
@@ -560,7 +586,7 @@ function ModelDetailPresentation({
         keyboardOverlayOpen() ||
         !auth.isAuthenticated ||
         !canEditModel ||
-        editMode ||
+        editor.open ||
         saving ||
         (event.target instanceof HTMLElement &&
           event.target.closest('input, textarea, select, [contenteditable="true"]'))
@@ -578,19 +604,42 @@ function ModelDetailPresentation({
     : addingSource && !safeHttpUrl(editSourceUrl.trim())
       ? uiText("Enter a source URL starting with http:// or https://.")
       : null;
+  const invalidEdit = editReason !== null || (addingDescription && !editDescription.trim());
+
   function cancelEdit() {
     editLifetime.current += 1;
     setSaving(false);
     setReviewing(false);
     setEditProblem(null);
     setReviewedModel(null);
-    setEditMode(null);
+    setEditor({ ...editor, open: false });
+  }
+
+  // A property action can be retried against a newer version. Only send the
+  // field the user saw, so an unrelated change survives the retry.
+  function editPatch(mode: EditMode) {
+    switch (mode) {
+      case "name":
+        return { name: editName.trim() };
+      case "source":
+        return { source_url: editSourceUrl.trim() };
+      case "description":
+        return { description: editDescription.trim() };
+      case "details":
+        return {
+          name: editName.trim(),
+          description: editDescription.trim() || null,
+          source_url: editSourceUrl.trim() || null,
+          collection: editCollection,
+          tags: editTags,
+        };
+    }
   }
 
   async function saveEdit(version = editBase) {
     if (
-      !editName.trim() ||
-      (addingSource && !safeHttpUrl(editSourceUrl.trim())) ||
+      !editor.open ||
+      invalidEdit ||
       saving ||
       !canEditModel ||
       reviewedModel?.effective_role === "view"
@@ -601,26 +650,12 @@ function ModelDetailPresentation({
     const isCurrent = () => session === getSessionVersion() && lifetime === editLifetime.current;
     setSaving(true);
     try {
-      const updated = await updateModel(
-        model.id,
-        renaming
-          ? { name: editName.trim() }
-          : addingSource
-            ? { source_url: editSourceUrl.trim() }
-            : {
-                name: editName.trim() || undefined,
-                description: editDescription.trim() || null,
-                source_url: editSourceUrl.trim() || null,
-                collection: editCollection,
-                tags: editTags,
-              },
-        version,
-      );
+      const updated = await updateModel(model.id, editPatch(editor.mode), version);
       requireSessionVersion(session);
       if (!isCurrent() || !(await setModel(updated)) || !isCurrent()) return;
       setEditProblem(null);
       setReviewedModel(null);
-      setEditMode(null);
+      setEditor({ ...editor, open: false });
       toast.success(uiText("Model updated"));
     } catch (e) {
       if (!isCurrent()) return;
@@ -836,6 +871,7 @@ function ModelDetailPresentation({
       : inspectedGcode?.id;
   const previewSource =
     toolpathFiles.find((file) => file.id === previewSourceId) ?? inspectedGcode ?? toolpathFiles[0];
+  const previewFile = viewerMode === "gcode" ? previewSource : meshFile;
   function selectToolpathSource(fileId: number) {
     const file = sortedFiles.find((source) => source.id === fileId);
     if (file?.file_type === "gcode") {
@@ -1085,11 +1121,17 @@ function ModelDetailPresentation({
           onClose={() => {
             if (!saving) cancelEdit();
           }}
-          title={uiText(addingSource ? "Add source" : "Edit Model details")}
+          title={uiText(
+            addingDescription
+              ? "modelDetail.addDescription"
+              : addingSource
+                ? "Add source"
+                : "Edit Model details",
+          )}
           className={
-            addingSource
-              ? undefined
-              : "absolute inset-y-0 right-0 h-dvh max-h-none max-w-[680px] rounded-none"
+            editor.mode === "details"
+              ? "absolute inset-y-0 right-0 h-dvh max-h-none max-w-[680px] rounded-none"
+              : undefined
           }
           bodyClassName="flex-1"
           footer={
@@ -1109,12 +1151,7 @@ function ModelDetailPresentation({
                 aria-describedby={editReason ? "edit-save-reason" : undefined}
                 onClick={() => void saveEdit()}
                 loading={saving}
-                disabled={
-                  !editName.trim() ||
-                  (addingSource && !safeHttpUrl(editSourceUrl.trim())) ||
-                  editProblem !== null ||
-                  !canEditModel
-                }
+                disabled={invalidEdit || editProblem !== null || !canEditModel}
               >
                 {uiText("Save changes")}
               </Button>
@@ -1140,7 +1177,13 @@ function ModelDetailPresentation({
               </div>
             )}
 
-            {addingSource ? (
+            {addingDescription ? (
+              <ModelDescriptionEditor
+                standalone
+                description={editDescription}
+                onChange={setEditDescription}
+              />
+            ) : addingSource ? (
               <div className="space-y-1.5">
                 <label className="block space-y-1.5 text-sm font-medium">
                   {uiText("Source link")}
@@ -1310,9 +1353,7 @@ function ModelDetailPresentation({
                   )}
                 </div>
               </div>
-              <div
-                className={`ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2 ${editing ? "w-full md:w-auto md:self-start" : ""}`}
-              >
+              <div className="model-detail-actions ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 <>
                   <Button
                     type="button"
@@ -1337,17 +1378,19 @@ function ModelDetailPresentation({
                           : "h-5 w-5 text-muted-foreground"
                       }
                     />
+                    <span className="model-detail-action-label">{uiText("Favorite")}</span>
                   </Button>
-                  {canEditModel && auth.isAuthenticated && !editing && (
+                  {canEditModel && auth.isAuthenticated && (
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      className="model-detail-favorite"
+                      className="model-detail-edit"
                       aria-label={uiText("Edit details")}
                       title={uiText("Edit details")}
                       onClick={() => enterEdit()}
                     >
                       <Pencil className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+                      <span className="model-detail-action-label">{uiText("Edit")}</span>
                     </Button>
                   )}
                   <Button
@@ -1528,22 +1571,12 @@ function ModelDetailPresentation({
                   plateDimensions !== null &&
                   plateDimensions.fileId === meshFile?.id &&
                   plateDimensions.number === shownPlate.number && (
-                    <div className="absolute bottom-4 left-4 z-10 bg-surface-container-lowest/90 backdrop-blur border border-outline-variant rounded px-2 py-1 text-xs text-on-surface">
-                      <span>{uiText("Selected plate mesh bounds")}: </span>
-                      <span className="font-mono">
-                        {uiText("{value1}×{value2}×{value3} mm", {
-                          value1: formatNumber(plateDimensions.dimensions.x, {
-                            maximumFractionDigits: 1,
-                          }),
-                          value2: formatNumber(plateDimensions.dimensions.y, {
-                            maximumFractionDigits: 1,
-                          }),
-                          value3: formatNumber(plateDimensions.dimensions.z, {
-                            maximumFractionDigits: 1,
-                          }),
-                        })}
-                      </span>
-                    </div>
+                    <ViewerDimensions
+                      label={uiText("Selected plate mesh bounds")}
+                      x={plateDimensions.dimensions.x}
+                      y={plateDimensions.dimensions.y}
+                      z={plateDimensions.dimensions.z}
+                    />
                   )}
                 {/* Whole-source dimensions do not describe an individual plate. */}
                 {viewerMode === "model" &&
@@ -1553,25 +1586,12 @@ function ModelDetailPresentation({
                   meshFile?.metadata?.bbox_x_mm != null &&
                   meshFile?.metadata?.bbox_y_mm != null &&
                   meshFile?.metadata?.bbox_z_mm != null && (
-                    <div className="absolute bottom-4 left-4 z-10">
-                      <div className="bg-surface-container-lowest/90 backdrop-blur border border-outline-variant rounded px-2 py-1 flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-success" />
-                        <span>{uiText("Whole source geometry")}: </span>
-                        <span className="font-mono text-field text-on-surface">
-                          {uiText("{value1}×{value2}×{value3} mm", {
-                            value1: formatNumber(meshFile.metadata.bbox_x_mm, {
-                              maximumFractionDigits: 1,
-                            }),
-                            value2: formatNumber(meshFile.metadata.bbox_y_mm, {
-                              maximumFractionDigits: 1,
-                            }),
-                            value3: formatNumber(meshFile.metadata.bbox_z_mm, {
-                              maximumFractionDigits: 1,
-                            }),
-                          })}
-                        </span>
-                      </div>
-                    </div>
+                    <ViewerDimensions
+                      label={uiText("Whole source geometry")}
+                      x={meshFile.metadata.bbox_x_mm}
+                      y={meshFile.metadata.bbox_y_mm}
+                      z={meshFile.metadata.bbox_z_mm}
+                    />
                   )}
               </div>
               {(meshFile || hasToolpathPreview) && (
@@ -1588,12 +1608,18 @@ function ModelDetailPresentation({
                     availability={toolpathAvailability}
                     gcodeOnly={gcodeOnly}
                     viewerReady={viewerMode === "gcode" ? toolpathReady : viewerReady}
-                    filename={
-                      viewerMode === "gcode"
-                        ? toolpathLabel
-                        : shownPlate && meshFile
-                          ? `${meshFile.original_filename} · ${uiText("Plate {value1}", { value1: plateLabel(shownPlate) })}`
-                          : meshFile?.original_filename
+                    source={
+                      previewFile
+                        ? {
+                            type: previewFile.file_type,
+                            label:
+                              viewerMode === "gcode"
+                                ? toolpathLabel
+                                : shownPlate
+                                  ? `${previewFile.original_filename} · ${uiText("Plate {value1}", { value1: plateLabel(shownPlate) })}`
+                                  : previewFile.original_filename,
+                          }
+                        : undefined
                     }
                     showDimensions={showDimensions}
                     onDimensions={setShowDimensions}
@@ -1766,8 +1792,10 @@ function ModelDetailPresentation({
                             ...editVersion,
                           }));
                         }}
-                        onEditDetails={
-                          canEditModel && auth.isAuthenticated ? () => enterEdit() : undefined
+                        onAddDescription={
+                          canEditModel && auth.isAuthenticated
+                            ? () => enterEdit("description")
+                            : undefined
                         }
                       />
                       <ModelSourceSummary

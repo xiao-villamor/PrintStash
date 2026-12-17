@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useState, type PointerEvent } from "react";
 import { currentLocale, uiText } from "@/lib/locale";
 import { STATES, stateTimeline, type PrinterState, type StateInterval } from "./state-timeline";
 
@@ -93,6 +93,10 @@ export function StateSegments({
     const item = segments[index];
     if (item) setSelection({ index, position: at((item.startsAt + item.endsAt) / 2) });
   }
+  function pointAt(index: number, event: PointerEvent<HTMLSpanElement>) {
+    const rect = event.currentTarget.parentElement!.getBoundingClientRect();
+    setSelection({ index, position: (100 * (event.clientX - rect.left)) / rect.width });
+  }
   return (
     <div className="relative min-w-0">
       <div
@@ -105,7 +109,11 @@ export function StateSegments({
           if (!selection) select(0);
         }}
         onBlur={() => setSelection(null)}
-        onPointerLeave={() => setSelection(null)}
+        onPointerLeave={(event) => {
+          // Touch leaves the track as soon as the finger lifts. Keep that
+          // reading until another tap, blur or Escape.
+          if (event.pointerType !== "touch") setSelection(null);
+        }}
         onKeyDown={(event) => {
           if (event.key === "Escape") setSelection(null);
           if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
@@ -130,8 +138,12 @@ export function StateSegments({
                 width: `${at(item.endsAt) - at(item.startsAt)}%`,
               }}
               onPointerMove={(event) => {
-                const rect = event.currentTarget.parentElement!.getBoundingClientRect();
-                setSelection({ index, position: (100 * (event.clientX - rect.left)) / rect.width });
+                if (event.pointerType !== "touch") pointAt(index, event);
+              }}
+              onPointerUp={(event) => {
+                if (event.button !== 0) return;
+                event.currentTarget.parentElement?.focus({ preventScroll: true });
+                pointAt(index, event);
               }}
             >
               {/* A hairline locates subpixel events without widening their time range.

@@ -52,6 +52,8 @@ export function CollectionReadme({
   const [overflows, setOverflows] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const editTrigger = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   const focusEditor = useCallback((textarea: HTMLTextAreaElement | null) => {
     textareaRef.current = textarea;
     textarea?.focus();
@@ -95,13 +97,26 @@ export function CollectionReadme({
     setEditing(true);
   }
 
+  function finishEdit() {
+    restoreFocus.current = true;
+    setEditing(false);
+  }
+
+  // Saving the first description replaces Add with Edit. Resolve the trigger
+  // after that render, and leave outside-click focus to the clicked control.
+  useLayoutEffect(() => {
+    if (editing || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    editTrigger.current?.focus();
+  }, [editing]);
+
   async function save() {
     setSaving(true);
     try {
       const trimmed = draft.trim();
       const res = await setCollectionReadme(collectionId, trimmed || null);
       queryClient.setQueryData<string | null>(queryKeys.collectionReadme(collectionId), res.readme);
-      setEditing(false);
+      finishEdit();
     } catch (err) {
       toast.error(err);
     } finally {
@@ -173,7 +188,7 @@ export function CollectionReadme({
           } else if (event.key === "Escape" && !compact) {
             event.preventDefault();
             event.stopPropagation();
-            setEditing(false);
+            finishEdit();
           }
         }}
         aria-label={uiText("Description")}
@@ -186,13 +201,7 @@ export function CollectionReadme({
         <Button type="button" size="sm" onClick={save} loading={saving} disabled={uploading}>
           {uiText("Save")}
         </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => setEditing(false)}
-          disabled={saving}
-        >
+        <Button type="button" variant="outline" size="sm" onClick={finishEdit} disabled={saving}>
           {uiText("Cancel")}
         </Button>
         {uploading && (
@@ -250,6 +259,7 @@ export function CollectionReadme({
             )}
             {canEdit && (
               <Button
+                ref={editTrigger}
                 type="button"
                 variant="ghost"
                 size="xs"
@@ -267,6 +277,7 @@ export function CollectionReadme({
         </div>
       ) : (
         <Button
+          ref={editTrigger}
           type="button"
           variant="ghost"
           size="xs"
@@ -275,14 +286,24 @@ export function CollectionReadme({
           data-menu-trigger
           aria-haspopup={compact ? "dialog" : undefined}
           aria-expanded={compact ? editing : undefined}
+          title={compact ? uiText("Add a description") : undefined}
           className={
             compact
               ? "collection-description-empty max-w-full justify-start whitespace-normal text-left"
               : "h-auto min-h-8 max-w-full justify-start whitespace-normal text-left text-muted-foreground"
           }
         >
-          {!compact && <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden />}
-          {uiText(compact ? "Add a description" : " Add a description for this collection")}
+          {compact ? (
+            <>
+              <FileText className="size-4 sm:hidden" aria-hidden />
+              <span className="max-sm:sr-only">{uiText("Add a description")}</span>
+            </>
+          ) : (
+            <>
+              <FileText className="size-3.5 shrink-0" aria-hidden />
+              {uiText(" Add a description for this collection")}
+            </>
+          )}
         </Button>
       )}
     </div>

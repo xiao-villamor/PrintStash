@@ -2356,6 +2356,7 @@
   "Automatic physical deletion requires a Verified probe.": "Automatisches Löschen wird verfügbar, sobald PrintStash diesen Speicher verifiziert hat.",
   "nav.vault": "Bibliothek",
   "nav.inbox": "Ausstehende Importe",
+  "nav.inboxCompact": "Importe",
   "nav.similar": "Ähnliche Modelle",
   "nav.model": "Modell",
   "nav.multipart": "Mehrteiliges Modell",
@@ -2661,6 +2662,7 @@
   "nav.logOut": "Abmelden",
   "repro.previewToolpath": "Werkzeugpfad anzeigen",
   "repro.toolpathPreview": "Werkzeugpfad-Vorschau",
+  "viewer.rotatePreview": "Ansicht drehen",
   "viewer.loadingToolpath": "Werkzeugpfad wird geladen …",
   "viewer.preparingToolpath": "Werkzeugpfad wird vorbereitet … Er erscheint hier, sobald er fertig ist.",
   "viewer.renderFailed": "G-code-Rendering fehlgeschlagen",
@@ -8204,21 +8206,21 @@
     "other": "{count} Drucke haben keine Stromkosten."
   },
   "costReports.setup.review": {
-    "one": "Bei {count} Druck muss das Material geprüft werden. Öffne ihn unten in den Einträgen.",
-    "other": "Bei {count} Drucken muss das Material geprüft werden. Öffne sie unten in den Einträgen."
+    "one": "Bei {count} Druck muss das Material geprüft werden.",
+    "other": "Bei {count} Drucken muss das Material geprüft werden."
   },
   "costReports.setup.other": {
-    "one": "Bei {count} Druck fehlt eine weitere Preisangabe. Öffne ihn unten in den Einträgen.",
-    "other": "Bei {count} Drucken fehlt eine weitere Preisangabe. Öffne sie unten in den Einträgen."
+    "one": "Bei {count} Druck fehlt eine weitere Preisangabe.",
+    "other": "Bei {count} Drucken fehlt eine weitere Preisangabe."
   },
   "costReports.setup.energy": {
-    "one": "{count} Druck hat keinen Energiewert: Sein Drucker hat keine Steckdose.",
-    "other": "{count} Drucke haben keinen Energiewert: Ihr Drucker hat keine Steckdose."
+    "one": "{count} Druck hat keinen Energiewert.",
+    "other": "{count} Drucke haben keinen Energiewert."
   },
   "costReports.setup.setRates": "Druckersätze festlegen",
   "costReports.setup.setPrices": "Filamentpreise festlegen",
   "costReports.setup.setTariff": "Stromtarif festlegen",
-  "costReports.setup.assignPlug": "Steckdose zuweisen",
+  "costReports.setup.checkPrinter": "Druckereinstellungen prüfen",
   "costReports.energy": "Druckenergie",
   "costReports.powerHelp": "Steckdose unter Druckertelemetrie zuweisen",
   "costReports.pricingHelp": "Belegwährung und Druckerbetriebskosten prüfen",
@@ -8734,6 +8736,7 @@
   "workshop.openInbox": "Eingang",
   "workshop.noLastCollection": "Öffne eine Sammlung in der Bibliothek, um hier zu ihr zurückzukehren.",
   "workshop.noPrinters": "Noch keine Drucker. Füge einen auf der Seite Drucker hinzu.",
+  "workshop.noSharedPrinters": "Für dich sind keine Drucker freigegeben.",
   "workshop.noPrintsMonth": "In den letzten 30 Tagen wurde kein Druck beendet.",
   "workshop.noUtilization": "Diese Woche keine Druckerwerte.",
   "workshop.nothingNeedsYou": "Nichts erfordert deine Aufmerksamkeit.",

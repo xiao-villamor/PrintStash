@@ -2,7 +2,7 @@
 
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, Box, Download, Loader2, MoreHorizontal } from "lucide-react";
+import { ArrowUpRight, Box, Download, Loader2 } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
 import { modelPrinterFilesOptions, useModelDetail } from "@/features/library/model-detail";
 import { downloadAuthenticatedFile, getAssetUrl, getModel, updateModel } from "@/lib/api";
@@ -19,9 +19,8 @@ import {
   formatNumber,
 } from "@/lib/format";
 import { ApiError, userMessage } from "@/lib/errors";
-import { isTypingTarget, keyboardOverlayOpen } from "@/lib/keyboard-commands";
+import { dismissPreviewAction, isTypingTarget, keyboardOverlayOpen } from "@/lib/keyboard-commands";
 import { toast } from "@/lib/toast";
-import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { MarkdownView } from "@/components/markdown-view";
 import { TabBar } from "@/components/ui/tabs";
@@ -150,7 +149,6 @@ export function InspectorContent({
   }
   const [preview, setPreview] = useState<PreviewMode | null>(null);
   const [sourceId, setSourceId] = useState<number | null>(null);
-  const [fileMenu, setFileMenu] = useState<number | null>(null);
   const viewer = useRef<HTMLDivElement>(null);
   const meshFiles = files.filter(
     (item) => meshTypes.has(item.file_type) && item.sliced_geometry !== "gcode_only",
@@ -354,7 +352,7 @@ export function InspectorContent({
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        onClose();
+        if (!dismissPreviewAction(viewer.current)) onClose();
         return;
       }
     }
@@ -364,7 +362,13 @@ export function InspectorContent({
 
   return (
     <div className="library-inspector-body fade-in">
-      <div ref={viewer} role="region" aria-label={uiText("Preview")} className="relative">
+      <div
+        ref={viewer}
+        role="region"
+        tabIndex={-1}
+        aria-label={uiText("Preview")}
+        className="relative"
+      >
         {widthHandle}
         <div
           className="library-inspector-preview library-preview"
@@ -380,7 +384,7 @@ export function InspectorContent({
               onChange={setPreview}
               showIndicator={false}
               className="absolute left-3 top-3 z-10 w-fit max-w-full flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-0.5"
-              tabClassName="inline-flex h-7 items-center px-2.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              tabClassName="inline-flex h-7 items-center px-2.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-md:h-11 pointer-coarse:h-11"
               activeTabClassName="bg-accent text-accent-foreground"
             />
           )}
@@ -728,54 +732,23 @@ export function InspectorContent({
                   </span>
                   <Download className="h-4 w-4 shrink-0" aria-hidden />
                 </Button>
-                <DropdownMenu
-                  open={fileMenu === item.id}
-                  onOpenChange={(open) => setFileMenu(open ? item.id : null)}
-                  portal
-                  trigger={
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-haspopup="menu"
-                      aria-expanded={fileMenu === item.id}
-                      aria-label={uiText("Actions for {value1}", {
-                        value1: item.original_filename,
-                      })}
-                      onClick={() => setFileMenu(fileMenu === item.id ? null : item.id)}
-                    >
-                      <MoreHorizontal className="h-4 w-4" aria-hidden />
-                    </Button>
-                  }
-                >
-                  <button
+                {canPreview && (
+                  <Button
                     type="button"
-                    role="menuitem"
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted"
+                    variant="ghost"
+                    size="icon-sm"
+                    title={uiText("Open in viewer")}
+                    aria-label={`${uiText("Open in viewer")} ${item.original_filename}`}
                     onClick={() => {
-                      setFileMenu(null);
-                      download(item);
+                      setSourceId(item.id);
+                      setPreview("model");
+                      viewer.current?.focus({ preventScroll: true });
+                      viewer.current?.scrollIntoView({ block: "start" });
                     }}
                   >
-                    <Download className="h-4 w-4" aria-hidden />
-                    {uiText("Download")}
-                  </button>
-                  {canPreview && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted"
-                      onClick={() => {
-                        setFileMenu(null);
-                        setSourceId(item.id);
-                        setPreview("model");
-                        viewer.current?.scrollIntoView({ block: "nearest" });
-                      }}
-                    >
-                      <Box className="h-4 w-4" aria-hidden />
-                      {uiText("Open in viewer")}
-                    </button>
-                  )}
-                </DropdownMenu>
+                    <Box className="size-4" aria-hidden />
+                  </Button>
+                )}
               </li>
             );
           })}

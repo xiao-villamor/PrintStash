@@ -25,6 +25,7 @@ const collections = Array.from({ length: 12 }, (_, index) =>
 const viewports = [
   { width: 320, height: 844, theme: "dark" },
   { width: 390, height: 844, theme: "light" },
+  { width: 1024, height: 768, theme: "light" },
   { width: 1440, height: 1000, theme: "dark" },
   { width: 1440, height: 1000, theme: "light" },
 ];
@@ -61,9 +62,16 @@ test.describe("Settings collection access picker", () => {
         test("keeps the collection picker visible above the Settings card", async ({ page }) => {
           const problems = await collectPageProblems(page);
           await page.goto("/settings?section=access");
-          await page
-            .getByRole("button", { name: definition.messages["Select collection"], exact: true })
-            .click();
+          const trigger = page.getByRole("button", {
+            name: definition.messages["Select collection"],
+            exact: true,
+          });
+          await expect(trigger).toBeVisible();
+          await page.evaluate(() => document.fonts.ready);
+          expect(
+            await trigger.evaluate((el) => el.scrollWidth - el.clientWidth),
+          ).toBeLessThanOrEqual(1);
+          await trigger.click();
           const picker = page.getByRole("dialog");
           const lastOption = picker.getByRole("option", { name: /Workshop 12/ });
           await lastOption.scrollIntoViewIfNeeded();
@@ -108,6 +116,10 @@ test.describe("Settings collection access picker", () => {
             path: test.info().outputPath("access-picker.png"),
             animations: "disabled",
           });
+          await search.focus();
+          await page.keyboard.press("Escape");
+          await expect(picker).toHaveCount(0);
+          await expect(trigger).toBeFocused();
           expect(await page.evaluate(() => window.__printstashSettingsWindowErrors)).toEqual([]);
           expect(problems).toEqual([]);
         });
@@ -131,9 +143,11 @@ test.describe("Settings collection access picker", () => {
             .click();
 
           await expect(page.getByRole("dialog")).toHaveCount(0);
-          await expect(
-            card.getByRole("button", { name: "Workshop 12", exact: true }),
-          ).toBeVisible();
+          const selection = card.getByRole("button", { name: "Workshop 12", exact: true });
+          await expect(selection).toBeVisible();
+          expect(
+            await selection.evaluate((el) => el.scrollWidth - el.clientWidth),
+          ).toBeLessThanOrEqual(1);
           await expect(
             card.getByRole("combobox", { name: new RegExp("^" + definition.messages["Role"]) }),
           ).toBeEnabled();

@@ -24,29 +24,20 @@ export function ModelInformation({
   canEdit,
   tagSuggestions,
   onTagsSaved,
-  onEditDetails,
+  onAddDescription,
 }: {
   model: ModelRead;
   canEdit: boolean;
   tagSuggestions: TagRead[];
   onTagsSaved: (tags: string[], base: EditingBase) => void;
-  onEditDetails?: () => void;
+  onAddDescription?: () => void;
 }) {
   useUiLocale();
   const location = useLocation();
   const segments = model.collection_label ? collectionDisplaySegments(model.collection_label) : [];
   const description = getModelDescription(model);
   return (
-    <InspectorSection
-      title={uiText("Model details")}
-      actions={
-        onEditDetails && (
-          <Button type="button" variant="ghost" size="xs" onClick={onEditDetails}>
-            {uiText("Edit details")}
-          </Button>
-        )
-      }
-    >
+    <InspectorSection title={uiText("Model details")}>
       <SoftCard>
         <PropertyList>
           <PropertyRow
@@ -56,13 +47,13 @@ export function ModelInformation({
           >
             {description ? (
               <ModelDescription description={description} className="max-w-prose" />
-            ) : onEditDetails ? (
+            ) : onAddDescription ? (
               <Button
                 type="button"
                 variant="ghost"
                 size="xs"
-                className="-my-1 -ms-2 h-auto min-h-7 px-2 text-sm text-muted-foreground"
-                onClick={onEditDetails}
+                className="-my-1 -ms-2 h-auto min-h-7 px-2 text-sm text-muted-foreground @max-[48rem]/model-detail:min-h-11"
+                onClick={onAddDescription}
               >
                 {uiText("modelDetail.addDescription")}
               </Button>

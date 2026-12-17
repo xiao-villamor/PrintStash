@@ -265,14 +265,13 @@ test.describe("settings route", () => {
       await page.addInitScript((value) => localStorage.setItem("printstash.theme", value), theme);
       await page.goto("/settings?section=design");
       await collapseNavigationSidebar(page);
-      const token = theme === "dark" ? "--surface-container-high" : "--card";
       const dropdowns = [
         page.getByRole("combobox", { name: "Display currency", exact: true }),
         page.getByRole("combobox", { name: "Metric 1", exact: true }),
         page.getByRole("combobox", { name: "Metric 2", exact: true }),
         page.getByRole("combobox", { name: "Metric 3", exact: true }),
       ];
-      async function checkFill(field: (typeof dropdowns)[number], surface = token) {
+      async function checkFill(field: (typeof dropdowns)[number], surface = "--field-surface") {
         const { actual, expected } = await field.evaluate((element, surface) => {
           const style = getComputedStyle(element);
           const canvas = document.createElement("canvas").getContext("2d")!;

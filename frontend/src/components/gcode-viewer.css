@@ -253,7 +253,8 @@
   font-size: 0.75rem;
 }
 
-@container (max-width: 27rem) {
+/* Keep at least 20rem for the preview beside the 13rem control panel. */
+@container (width < 33rem) {
   .toolpath-workspace {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(20rem, 1fr) auto;
@@ -271,11 +272,16 @@
   .toolpath-control-content {
     overflow: visible;
   }
+}
 
-  .toolpath-sidebar button,
-  .toolpath-sidebar input,
-  .toolpath-sidebar select {
+@media (width < 80rem), (pointer: coarse) {
+  .toolpath-sidebar :is(button, input, select),
+  .toolpath-sidebar .toolpath-toggle {
     min-height: 2.75rem;
+  }
+
+  .toolpath-layer-entry {
+    gap: 0.25rem;
   }
 
   .toolpath-camera-actions button:first-child,

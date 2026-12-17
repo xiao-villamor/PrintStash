@@ -43,14 +43,18 @@ export function PlateEstimates({
     ...(showCost ? [{ key: "filament_cost" as const, label: uiText("Cost") }] : []),
   ];
   const total = plateTotal(data);
+  const metrics = { gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))` };
   const cell = (metadata: GcodePlateMetadata | undefined, key: GcodePlateEstimateMetric) =>
     formatPlateEstimate(key, metadata?.[key]);
   return (
-    <SoftCard className="divide-y-0">
-      <table className="w-full text-sm" aria-label={uiText("Plate estimates")}>
+    <SoftCard className="@container/plates relative divide-y-0">
+      <table className="plate-estimates w-full text-sm" aria-label={uiText("Plate estimates")}>
         <thead>
-          <tr className="text-start text-xs text-muted-foreground">
-            <th scope="col" className="px-4 py-2 text-start font-normal">
+          <tr style={metrics} className="text-start text-xs text-muted-foreground">
+            <th
+              scope="col"
+              className="px-4 py-2 text-start font-normal @max-[28rem]/plates:sr-only"
+            >
               {uiText("Plate")}
             </th>
             {columns.map((column) => (
@@ -72,12 +76,12 @@ export function PlateEstimates({
             const name = uiText("Plate {value1}", { value1: String(number).padStart(2, "0") });
             const plateName = data.identities?.find((plate) => plate.number === number)?.name;
             return (
-              <tr key={number} aria-label={name}>
+              <tr key={number} aria-label={name} style={metrics}>
                 <th scope="row" className="min-w-0 px-4 py-2.5 text-start font-normal">
-                  <span className="block whitespace-nowrap font-medium">
+                  <span className="flex flex-wrap items-baseline gap-x-2 font-medium">
                     {name}
                     {selected === number && (
-                      <span className="ms-2 text-xs font-normal text-muted-foreground">
+                      <span className="text-xs font-normal text-muted-foreground">
                         {uiText("Selected plate")}
                       </span>
                     )}
@@ -102,7 +106,7 @@ export function PlateEstimates({
         </tbody>
         {total && (
           <tfoot className="border-t border-foreground/20 font-semibold">
-            <tr>
+            <tr style={metrics}>
               <th scope="row" className="px-4 py-2.5 text-start font-semibold">
                 {uiText("All plates")}
               </th>

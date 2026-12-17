@@ -44,6 +44,24 @@ describe("readStatsRange", () => {
 });
 
 describe("writeStatsRange", () => {
+  it("preserves a bookmarked report when Statistics changes its start day", () => {
+    const saved = new URLSearchParams("tab=costs&from=2026-03-01&through=2026-03-31&currency=USD");
+    const range = { kind: "custom", start: "2026-04-04", through: "2026-04-10" } as const;
+    const updated = writeStatsRange(saved, range);
+    expect(readStatsRange(updated)).toEqual(range);
+    expect(updated.get("reportFrom")).toBe("2026-03-01");
+    expect(updated.get("through")).toBe("2026-03-31");
+    expect(saved.has("reportFrom")).toBe(false);
+    const reset = writeStatsRange(updated, { kind: "preset", preset: "7d" });
+    expect(Object.fromEntries(reset)).toEqual({
+      tab: "costs",
+      reportFrom: "2026-03-01",
+      through: "2026-03-31",
+      range: "7d",
+      currency: "USD",
+    });
+  });
+
   it("writes only a range that differs from the default", () => {
     const params = new URLSearchParams("tab=series&range=custom&from=2026-03-05&to=2026-03-07");
 

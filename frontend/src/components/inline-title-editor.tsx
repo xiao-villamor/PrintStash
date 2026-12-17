@@ -33,6 +33,7 @@ export function InlineTitleEditor({
   onValueChange: (value: string) => void;
   onSave: () => Promise<void>;
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const cancelled = useRef(false);
   const edit = useRef(0);
@@ -49,6 +50,9 @@ export function InlineTitleEditor({
     if (!open && restoreFocus.current) {
       restoreFocus.current = false;
       trigger.current?.focus();
+      // A compact record header can offer a single Edit action while the
+      // keyboard still opens this inline editor directly via F2.
+      if (document.activeElement !== trigger.current) heading.current?.focus();
     }
   }, [open]);
 
@@ -76,6 +80,8 @@ export function InlineTitleEditor({
   return (
     <div className="library-collection-title flex min-w-0 items-center gap-1.5">
       <h1
+        ref={heading}
+        tabIndex={-1}
         className={`${open ? "invisible" : ""} min-w-0 break-words text-foreground`}
         onDoubleClick={canEdit && !open ? onOpen : undefined}
       >

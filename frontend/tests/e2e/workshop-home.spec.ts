@@ -10,6 +10,11 @@ const modelName = "skadis_kitchen-roll_screw";
 
 test.describe("Workshop Home", () => {
   test("opens a recent model directly from Home", async ({ page }, testInfo) => {
+    await page.route("**/api/v1/home/layout", (route) =>
+      route.fulfill({
+        json: { customized: true, widgets: [{ widget: "recent_models", x: 0, y: 0, w: 12, h: 5 }] },
+      }),
+    );
     await page.route("**/api/v1/fleet/overview", (route) =>
       route.fulfill({ json: { has_printers: true, running: [], attention: [] } }),
     );
@@ -23,7 +28,7 @@ test.describe("Workshop Home", () => {
     if (process.env.PRINTSTASH_CAPTURE) {
       await page.screenshot({ path: testInfo.outputPath("workshop-home.png") });
     }
-    // The mock month has no finished jobs and the workshop is quiet: only the models remain.
+    // The saved layout shows just the workshop’s models.
     await expect(main.getByRole("region", { name: "Last 30 days" })).toHaveCount(0);
     await expect(main.getByRole("region", { name: "Requires attention" })).toHaveCount(0);
     await expect(main.getByRole("region", { name: "In progress" })).toHaveCount(0);
@@ -34,6 +39,18 @@ test.describe("Workshop Home", () => {
   });
 
   test("reopens a recently printed model from the month's summary", async ({ page }, testInfo) => {
+    await page.route("**/api/v1/home/layout", (route) =>
+      route.fulfill({
+        json: {
+          customized: true,
+          widgets: [
+            { widget: "print_month", x: 0, y: 0, w: 12, h: 2 },
+            { widget: "most_printed", x: 0, y: 2, w: 4, h: 5 },
+            { widget: "recent_models", x: 4, y: 2, w: 8, h: 5 },
+          ],
+        },
+      }),
+    );
     await page.route("**/api/v1/fleet/overview", (route) =>
       route.fulfill({ json: { has_printers: true, running: [], attention: [] } }),
     );
@@ -97,6 +114,10 @@ test.describe("Workshop Home", () => {
     await expect(summary.getByText("Completed prints").locator("..")).toContainText("18");
     await expect(summary.getByText("Success rate").locator("..")).toContainText("90");
     await expect(summary.getByText("Filament used").locator("..")).toContainText("1.25 kg");
+    const figures = summary.getByRole("region", { name: "Period summary" });
+    expect(await figures.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(
+      1,
+    );
     await expect(main.getByRole("list", { name: "Most printed" })).toContainText(modelName);
 
     const models = main.getByRole("region", { name: "Models", exact: true });

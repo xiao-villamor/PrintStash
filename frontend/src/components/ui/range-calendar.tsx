@@ -4,6 +4,35 @@ import { Button } from "@/components/ui/button";
 import { dayKey, firstWeekday, monthGrid } from "@/lib/calendar-days";
 import { cn } from "@/lib/utils";
 
+/** A whole period, shared by Statistics and the cost report's separate range picker. */
+export function RangePreset({
+  selected,
+  onSelect,
+  children,
+}: {
+  selected: boolean;
+  onSelect: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <li className="min-w-0 only:col-span-full">
+      <button
+        type="button"
+        aria-pressed={selected}
+        onClick={onSelect}
+        className={cn(
+          "h-full w-full rounded-md px-2.5 py-1.5 text-left text-sm wrap-anywhere transition-[color,background-color] duration-press focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11",
+          selected
+            ? "bg-accent text-accent-foreground"
+            : "text-muted-foreground hover:bg-muted hover:text-foreground",
+        )}
+      >
+        {children}
+      </button>
+    </li>
+  );
+}
+
 function Month({
   month,
   locale,
@@ -74,7 +103,7 @@ function Month({
                     aria-label={full.format(date)}
                     onClick={() => onPick(key)}
                     className={cn(
-                      "relative grid h-8 w-full min-w-8 place-items-center font-mono text-xs tabular-nums transition-[color,background-color] duration-press focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:text-muted-foreground/40",
+                      "relative grid h-8 w-full min-w-8 place-items-center font-mono text-xs tabular-nums transition-[color,background-color] duration-press focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:text-muted-foreground/40 pointer-coarse:h-11",
                       edge
                         ? "rounded-md bg-foreground font-semibold text-background"
                         : selected
@@ -135,6 +164,7 @@ export function RangeCalendar({
           variant="ghost"
           type="button"
           aria-label={previousLabel}
+          className="pointer-coarse:size-11"
           onClick={() => onAnchorChange(previous)}
         >
           <ChevronLeft className="size-4" aria-hidden />
@@ -147,6 +177,7 @@ export function RangeCalendar({
           variant="ghost"
           type="button"
           aria-label={nextLabel}
+          className="pointer-coarse:size-11"
           disabled={dayKey(next) > today}
           onClick={() => onAnchorChange(next)}
         >

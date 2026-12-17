@@ -329,6 +329,11 @@
 .library-card-menu-item:disabled {
   opacity: 0.5;
 }
+@media (pointer: coarse) {
+  .library-card-menu-item {
+    min-height: 44px;
+  }
+}
 
 .library-card-summary-container .library-card-facts > span + span::before {
   margin-left: 6px;

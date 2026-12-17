@@ -2356,6 +2356,7 @@
   "Automatic physical deletion requires a Verified probe.": "Automatic deletion becomes available once PrintStash verifies this storage.",
   "nav.vault": "Library",
   "nav.inbox": "Pending",
+  "nav.inboxCompact": "Pending",
   "nav.similar": "Similar",
   "nav.model": "Model",
   "nav.multipart": "Multipart model",
@@ -2661,6 +2662,7 @@
   "nav.logOut": "Log out",
   "repro.previewToolpath": "Preview toolpath",
   "repro.toolpathPreview": "Toolpath preview",
+  "viewer.rotatePreview": "Rotate preview",
   "viewer.loadingToolpath": "Loading toolpath…",
   "viewer.preparingToolpath": "Preparing toolpath… it appears here when ready.",
   "viewer.renderFailed": "G-code render failed",
@@ -8204,21 +8206,21 @@
     "other": "{count} prints have no electricity cost."
   },
   "costReports.setup.review": {
-    "one": "{count} print needs its material reviewed. Open it in the records below.",
-    "other": "{count} prints need their material reviewed. Open them in the records below."
+    "one": "{count} print needs its material reviewed.",
+    "other": "{count} prints need their material reviewed."
   },
   "costReports.setup.other": {
-    "one": "{count} print is missing another price input. Open it in the records below.",
-    "other": "{count} prints are missing another price input. Open them in the records below."
+    "one": "{count} print is missing another price input.",
+    "other": "{count} prints are missing another price input."
   },
   "costReports.setup.energy": {
-    "one": "{count} print has no energy reading: its printer has no plug.",
-    "other": "{count} prints have no energy reading: their printer has no plug."
+    "one": "{count} print has no energy reading.",
+    "other": "{count} prints have no energy reading."
   },
   "costReports.setup.setRates": "Set printer rates",
   "costReports.setup.setPrices": "Set filament prices",
   "costReports.setup.setTariff": "Set an electricity tariff",
-  "costReports.setup.assignPlug": "Assign a plug",
+  "costReports.setup.checkPrinter": "Check printer settings",
   "costReports.energy": "Print energy",
   "costReports.powerHelp": "Assign an outlet in the printer’s Telemetry tab",
   "costReports.pricingHelp": "Check receipt currency and printer operating costs",
@@ -8734,6 +8736,7 @@
   "workshop.openInbox": "Inbox",
   "workshop.noLastCollection": "Open a collection in the library to come back to it here.",
   "workshop.noPrinters": "No printers yet. Add one on the Printers page.",
+  "workshop.noSharedPrinters": "No printers are shared with you.",
   "workshop.noPrintsMonth": "No prints finished in the last 30 days.",
   "workshop.noUtilization": "No printer readings this week.",
   "workshop.nothingNeedsYou": "Nothing needs your attention.",

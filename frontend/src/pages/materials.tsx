@@ -41,19 +41,36 @@ function SpoolRow({ spool }: { spool: SpoolRead }) {
   const name = spool.name?.trim();
   const filament = spool.filament_name?.trim();
   const fill = spoolFillPercent(spool);
-  const cell = "px-3 py-2 align-top wrap-anywhere";
+  const cell = "min-w-0 align-top wrap-anywhere @min-[56rem]/page:px-3 @min-[56rem]/page:py-2";
+  const label = "block text-xs text-muted-foreground @min-[56rem]/page:hidden";
   return (
-    <tr className="border-t border-border">
-      <th scope="row" className={`${cell} text-start font-normal`}>
+    <tr className="border-t border-border @max-[56rem]/page:grid @max-[56rem]/page:grid-cols-2 @max-[56rem]/page:gap-3 @max-[56rem]/page:p-4">
+      <th
+        scope="row"
+        className={`${cell} col-span-full text-start font-medium @min-[56rem]/page:font-normal`}
+      >
         <span className="block font-mono text-xs text-muted-foreground">#{spool.id}</span>
         {name || filament || t("Spool")}
         {name && filament && name !== filament && (
           <span className="block text-xs text-muted-foreground">{filament}</span>
         )}
       </th>
-      <td className={cell}>{spool.material?.trim() || "—"}</td>
-      <td className={cell}>{spool.vendor_name?.trim() || "—"}</td>
       <td className={cell}>
+        <span aria-hidden className={label}>
+          {t("Material")}
+        </span>
+        {spool.material?.trim() || "—"}
+      </td>
+      <td className={cell}>
+        <span aria-hidden className={label}>
+          {t("Manufacturer")}
+        </span>
+        {spool.vendor_name?.trim() || "—"}
+      </td>
+      <td className={cell}>
+        <span aria-hidden className={label}>
+          {t("Color")}
+        </span>
         {color ? (
           <span className="flex items-center gap-2">
             <span
@@ -67,11 +84,19 @@ function SpoolRow({ spool }: { spool: SpoolRead }) {
           t("Unknown")
         )}
       </td>
-      <td className={cell}>{spool.location?.trim() || t("Unknown")}</td>
-      <td className={`${cell} text-end`}>
+      <td className={cell}>
+        <span aria-hidden className={label}>
+          {t("materials.storageLocation")}
+        </span>
+        {spool.location?.trim() || t("Unknown")}
+      </td>
+      <td className={`${cell} @min-[56rem]/page:text-end`}>
+        <span aria-hidden className={label}>
+          {t("materials.remaining")}
+        </span>
         <span className="block tabular-nums">{spoolWeight(spool.remaining_weight)}</span>
         {fill !== null && (
-          <span className="ms-auto mt-1.5 flex max-w-36 items-center gap-2">
+          <span className="@min-[56rem]/page:ms-auto mt-1.5 flex max-w-36 items-center gap-2">
             <SpoolFillMeter percent={fill} className="min-w-0 flex-1" />
             <span
               className={`w-9 shrink-0 text-end font-mono text-2xs tabular-nums ${
@@ -83,7 +108,12 @@ function SpoolRow({ spool }: { spool: SpoolRead }) {
           </span>
         )}
       </td>
-      <td className={`${cell} text-end tabular-nums`}>{formatCost(spool.cost_per_kg)}</td>
+      <td className={`${cell} @min-[56rem]/page:text-end tabular-nums`}>
+        <span aria-hidden className={label}>
+          {t("Cost per kg")}
+        </span>
+        {formatCost(spool.cost_per_kg)}
+      </td>
     </tr>
   );
 }
@@ -174,9 +204,9 @@ function Catalog({
               {t("Loading…")}
             </p>
           )}
-          <table aria-busy={loading} className="w-full min-w-xl table-fixed text-sm">
+          <table aria-busy={loading} className="w-full table-fixed text-sm">
             <caption className="sr-only">{t("materials.inventory")}</caption>
-            <thead className="bg-muted/40 font-mono text-xs uppercase text-muted-foreground">
+            <thead className="@max-[56rem]/page:sr-only bg-muted/40 text-xs wrap-anywhere text-muted-foreground">
               <tr className="text-start">
                 <th scope="col" className="w-1/5 px-3 py-2 text-start font-medium">
                   {t("Spool")}
@@ -184,7 +214,7 @@ function Catalog({
                 <th scope="col" className="px-3 py-2 text-start font-medium">
                   {t("Material")}
                 </th>
-                <th scope="col" className="px-3 py-2 text-start font-medium">
+                <th scope="col" className="w-36 px-3 py-2 text-start font-medium">
                   {t("Manufacturer")}
                 </th>
                 <th scope="col" className="px-3 py-2 text-start font-medium">
@@ -193,7 +223,7 @@ function Catalog({
                 <th scope="col" className="w-1/5 px-3 py-2 text-start font-medium">
                   {t("materials.storageLocation")}
                 </th>
-                <th scope="col" className="px-3 py-2 text-end font-medium">
+                <th scope="col" className="w-32 px-3 py-2 text-end font-medium">
                   {t("materials.remaining")}
                 </th>
                 <th scope="col" className="px-3 py-2 text-end font-medium">

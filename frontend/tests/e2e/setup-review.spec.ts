@@ -55,7 +55,9 @@ const providers = [
 test.describe("first-run setup review", () => {
   for (const [label, width, height] of [
     ["desktop", 1366, 900],
+    ["tablet", 1024, 768],
     ["phone", 390, 844],
+    ["small phone", 320, 568],
   ] as const) {
     test(`checks storage when continuing to review on ${label}`, async ({ page }) => {
       let completionRequests = 0;
@@ -78,11 +80,29 @@ test.describe("first-run setup review", () => {
         return route.fulfill({ status: 500, json: { detail: "not_expected" } });
       });
       await page.goto("/setup");
+      const progress = page.getByRole("list", { name: "Setup progress" });
+      const steps = progress.getByRole("listitem");
+      await expect(steps).toHaveCount(5);
+      await page.evaluate(() => document.fonts.ready);
+      for (const name of ["Account", "Storage", "Appearance", "Telemetry", "Review"]) {
+        const label = progress.getByText(name, { exact: true });
+        const lines = await label.evaluate(
+          (el) => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight),
+        );
+        expect(lines, name).toBe(1);
+      }
       await page.getByLabel("Username").fill("studio");
       await page.getByLabel("Password", { exact: true }).fill("example-password-123");
       await page.getByLabel("Confirm password", { exact: true }).fill("example-password-123");
       await page.getByRole("button", { name: "Continue" }).click();
       await expect(page.getByRole("heading", { name: "Your files" })).toBeVisible();
+      const local = page.getByRole("button", { name: "Local folder", exact: true });
+      const description = local.getByText(/On this server/);
+      await description.scrollIntoViewIfNeeded();
+      expect(
+        await description.evaluate((el) => el.scrollWidth - el.clientWidth),
+      ).toBeLessThanOrEqual(1);
+      await expect(description).toBeInViewport({ ratio: 1 });
       await page.getByRole("button", { name: "Continue" }).click();
       await expect(page.getByRole("heading", { name: "Customize previews" })).toBeVisible();
       await page.getByRole("button", { name: "Continue" }).click();

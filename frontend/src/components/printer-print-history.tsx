@@ -30,6 +30,7 @@ import { overviewWindows } from "@/lib/statistics-overview";
 import { statsRangeKey, statsWindow, type StatsRange } from "@/lib/stats-range";
 import { nextSort, sortRows, type SortState } from "@/lib/table-sort";
 import { cn } from "@/lib/utils";
+import "./printer-print-history.css";
 
 function focusJobsHeading(heading: HTMLElement | null) {
   heading?.focus();
@@ -229,9 +230,9 @@ function HistoryJobs({
               {uiText("No matching jobs.")}
             </p>
           ) : (
-            <div className="overflow-x-auto">
-              <table aria-label={uiText("Print jobs")} className="w-full text-sm">
-                <thead>
+            <div className="@container/history relative overflow-x-auto">
+              <table aria-label={uiText("Print jobs")} className="history-jobs w-full text-sm">
+                <thead className="@max-[44rem]/history:sr-only">
                   <tr className="text-left text-xs text-muted-foreground">
                     <th scope="col" className="py-2.5 pl-4 pr-2 font-medium">
                       {uiText("Print jobs")}
@@ -274,6 +275,12 @@ function HistoryJobs({
                         </div>
                       </td>
                       <td className="pl-2 pr-4 text-right font-mono tabular-nums">
+                        <span
+                          aria-hidden
+                          className="font-sans text-xs text-muted-foreground @min-[44rem]/history:hidden"
+                        >
+                          {uiText("Frozen filament cost")}{" "}
+                        </span>
                         {job.state === "completed" ? costLabel(job.cost, currency) : "—"}
                       </td>
                     </tr>
@@ -446,17 +453,17 @@ function RevisionsPanel({
           ? uiText("stats.worstFirst")
           : uiText("stats.rankedBy", { measure: revisionSortLabel(sort.key) })
       }
-      className="lg:col-span-2"
+      className="@min-[68rem]/page:col-span-2"
     >
-      <div className="overflow-x-auto">
-        <table aria-label={uiText("G-code revisions")} className="w-full text-sm">
+      <div className="@container/history relative overflow-x-auto">
+        <table aria-label={uiText("G-code revisions")} className="history-revisions w-full text-sm">
           <thead>
             <tr className="text-left text-xs text-muted-foreground">
               {header("name", uiText("Revision"), "py-2.5 pl-4 pr-2", "start")}
               {header("rate", uiText("Success rate"), "w-2/5 px-2", "start")}
               {header("cancelled", uiText("Cancelled"), "px-2", "end")}
               {header("cost", uiText("Frozen filament cost"), "px-2", "end")}
-              <th scope="col" className="pl-2 pr-4">
+              <th scope="col" className="pl-2 pr-4 @max-[44rem]/history:sr-only">
                 <span className="sr-only">{uiText("Print jobs")}</span>
               </th>
             </tr>
@@ -493,10 +500,22 @@ function RevisionsPanel({
                     </div>
                   </td>
                   <td className="px-2 text-right font-mono tabular-nums">
+                    <span
+                      aria-hidden
+                      className="font-sans text-xs text-muted-foreground @min-[44rem]/history:hidden"
+                    >
+                      {uiText("Cancelled")}{" "}
+                    </span>
                     {formatNumber(row.cancelled)}
                   </td>
                   <td className="px-2 text-right">
                     <div className="font-mono tabular-nums">
+                      <span
+                        aria-hidden
+                        className="font-sans text-xs text-muted-foreground @min-[44rem]/history:hidden"
+                      >
+                        {uiText("Frozen filament cost")}{" "}
+                      </span>
                       {costLabel(row.total_cost, currency)}
                     </div>
                     <div className="text-xs text-muted-foreground">{coverageLabel(row)}</div>
@@ -600,18 +619,15 @@ function PrinterReport({
             better: "neither",
           },
           {
-            // Coverage only needs saying when some completed jobs lack a cost.
-            label:
-              totals.known_cost < totals.completed
-                ? `${uiText("Frozen filament cost")} · ${coverageLabel(totals)}`
-                : uiText("Frozen filament cost"),
+            label: uiText("Frozen filament cost"),
+            note: totals.known_cost < totals.completed ? coverageLabel(totals) : undefined,
             value: costLabel(totals.total_cost, currency),
             change: null,
             better: "neither",
           },
         ]}
       />
-      <div className="grid items-start gap-4 lg:grid-cols-3">
+      <div className="grid items-start gap-4 @min-[68rem]/page:grid-cols-3">
         <RevisionsPanel
           revisions={revisions}
           hasMore={hasMore}
@@ -678,7 +694,7 @@ export function PrinterPrintHistory({
   const selected = printers.data.find((printer) => printer.id === printerId) ?? printers.data[0];
   return (
     <div className="space-y-4">
-      <div className="w-72">
+      <div className="w-72 max-w-full">
         <OptionPicker
           label={uiText("Printer")}
           placeholder={uiText("build.choosePrinter")}

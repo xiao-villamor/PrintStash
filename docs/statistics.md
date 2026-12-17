@@ -7,6 +7,11 @@ totals. The dashboard and monthly export are administrator reports. This guide
 also describes the internal metrics catalog. Some catalog entries do not yet
 have a chart or a public endpoint.
 
+On a narrow screen, swipe the tabs or choose **More tabs** to jump to a
+section. In **Days with failures**, select a mark to see its date and
+outcome. Use **Previous** and **Next** to inspect individual days even
+when a single mark covers several days.
+
 ## Printer electricity
 
 An administrator can connect a smart plug under **Settings → Energy**. For a
@@ -101,6 +106,10 @@ In **Statistics → Costs**, administrators can do the following.
   cutoff. Unknown values stay blank. A report covers at most 93 elapsed days
   and has row and size limits. Shorten the range if it exceeds a limit.
 
+The period in **Costs → Reports** is independent of the Statistics time
+range. You can review last month's costs while keeping the dashboard on
+the last seven days.
+
 Add a cost panel in **Statistics → Dashboards** to save a metric, rolling
 period, currency and time zone. The figures cover the whole workspace and
 require administrator access on every read. Cost reports and receipts use
@@ -185,13 +194,16 @@ operational states and maintenance windows without reading job identities.
 The **Overview** is a dashboard too. Every user starts from the same panels
 (the period summary, daily completed prints against the period before, failure
 causes split by printer, and each printer against the fleet) and can add,
-move, resize or remove panels like on any dashboard. Their arrangement is kept
-for them alone; **Reset to default** brings the default panels back. Without
-print analytics, and for all history, the Overview shows the earlier totals.
+move, resize or remove panels like on any dashboard. On a touch screen, edit
+the dashboard and choose **Move earlier** or **Move later** from a panel’s
+menu. Each user has a separate layout. **Reset to default** brings the
+default panels back. Without print analytics, and for all history, the
+Overview shows the earlier totals.
 
 Each signed-in user can also keep their own dashboards under **Statistics →
 Dashboards**. Nobody else sees them, administrators included. A dashboard
-holds up to 24 panels in a three-column grid. A panel stores only what to read,
+holds up to 24 panels. The grid switches from three columns to one when
+space is limited. A panel stores only what to read,
 never figures. It can show completed or failed prints, success rate, print
 hours, filament use or filament cost by day, week, month or printer, or over
 the period. The other two kinds are failure causes and material use. Each panel

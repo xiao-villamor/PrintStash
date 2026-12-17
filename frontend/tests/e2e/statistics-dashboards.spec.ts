@@ -5,6 +5,41 @@ import { collectPageProblems, useMockApi } from "./_setup";
 useMockApi();
 
 test.describe("Statistics dashboards", () => {
+  for (const [width, height] of [
+    [320, 568],
+    [568, 320],
+  ] as const) {
+    test(`offers whole panel previews at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.goto("/statistics");
+      await page.getByRole("button", { name: "Add panels" }).click();
+      const dialog = page.getByRole("dialog", { name: "Add panels" });
+      await dialog.getByRole("button", { name: /Quality/ }).click();
+      const check = dialog.getByRole("checkbox", { name: "Failure causes" });
+      await check.scrollIntoViewIfNeeded();
+      await expect(check).toBeInViewport({ ratio: 1 });
+      const areas = await check.evaluate((el) => {
+        const heights = [];
+        for (let node = el.parentElement; node; node = node.parentElement) {
+          if (
+            node.scrollHeight > node.clientHeight + 1 &&
+            getComputedStyle(node).overflowY === "auto"
+          ) {
+            heights.push(node.clientHeight);
+          }
+          if (node.role === "dialog") break;
+        }
+        return heights;
+      });
+      expect(areas).toHaveLength(1);
+      expect(areas[0]).toBeGreaterThan(200);
+      await check.click();
+      await expect(dialog.getByRole("button", { name: "Add 1 panel" })).toBeEnabled();
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(dialog).toBeHidden();
+    });
+  }
+
   test("keeps a dashboard's panels after a reload", async ({ page }) => {
     const problems = await collectPageProblems(page);
     await page.goto("/statistics?tab=dashboards");
@@ -24,7 +59,7 @@ test.describe("Statistics dashboards", () => {
 
     await page.reload();
 
-    await expect(page.getByRole("combobox", { name: "Dashboard" })).toHaveValue("1");
+    await expect(page.getByRole("tab", { name: "Morning check 1", selected: true })).toBeVisible();
     await expect(page.getByRole("region", { name: "Failure causes" })).toBeVisible();
     expect(problems).toEqual([]);
   });

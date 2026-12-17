@@ -1,11 +1,11 @@
 /** The cost report says why prints have no price, and where each missing input is set. */
 import "@testing-library/jest-dom/vitest";
 import { screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { renderApp } from "@/test-support/render";
 import { SetupChecklist } from "../setup";
-import { setupSteps } from "../setup-steps";
+import { setupSteps, type RecordGap } from "../setup-steps";
 
 const ALL_MEASURED = { n: 4, eligible: 4 };
 
@@ -47,6 +47,7 @@ describe("SetupChecklist", () => {
   it("links every missing input to where it is set", () => {
     renderApp(
       <SetupChecklist
+        onRecords={vi.fn<(filter: RecordGap) => void>()}
         priced={{ n: 0, eligible: 4 }}
         measured={{ n: 3, eligible: 4 }}
         missing={[["currency"], ["currency"], ["currency"], ["currency"]]}
@@ -62,14 +63,22 @@ describe("SetupChecklist", () => {
       "href",
       "/profiles?tab=printers",
     );
-    expect(screen.getByRole("link", { name: "Assign a plug" })).toHaveAttribute(
+    expect(screen.getByText("1 print has no energy reading.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Check printer settings" })).toHaveAttribute(
       "href",
       "/printers",
     );
   });
 
   it("stays out of the way once nothing is missing", () => {
-    renderApp(<SetupChecklist priced={ALL_MEASURED} measured={ALL_MEASURED} missing={[[]]} />);
+    renderApp(
+      <SetupChecklist
+        onRecords={vi.fn<(filter: RecordGap) => void>()}
+        priced={ALL_MEASURED}
+        measured={ALL_MEASURED}
+        missing={[[]]}
+      />,
+    );
 
     expect(screen.queryByRole("region", { name: "Finish setting up cost reports" })).toBeNull();
   });

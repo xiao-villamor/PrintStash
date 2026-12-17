@@ -79,15 +79,16 @@ export function SavedRevisionPicker({
         trigger={
           <Button
             id={revisionId}
+            data-menu-trigger
             type="button"
             variant="outline"
-            className="dropdown-field w-full min-w-0 justify-between text-left text-field font-normal"
+            className="dropdown-field w-full min-w-0 justify-between text-left text-field font-normal max-sm:h-auto max-sm:min-h-9 max-sm:whitespace-normal"
             aria-haspopup="dialog"
             aria-expanded={pickerOpen}
             onClick={() => onOpenChange(!pickerOpen)}
           >
             <span
-              className="min-w-0 truncate"
+              className="min-w-0 wrap-anywhere sm:truncate"
               title={
                 file && chosen.data ? `${chosen.data.name} · ${revisionLabel(file)}` : undefined
               }

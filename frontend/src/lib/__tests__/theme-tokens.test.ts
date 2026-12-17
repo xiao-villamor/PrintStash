@@ -35,6 +35,19 @@ describe("readColorToken", () => {
     expect(readColorToken("--chart-1")).toBe("#4682b8");
   });
 
+  it("expands shorthand hex colours from minified scene styles", () => {
+    root.style.setProperty("--scene-light-sky", "#fff");
+    root.style.setProperty("--scene-height-low", " #0aC ");
+    root.style.setProperty("--scene-height-high", "#add0e8");
+    expect(readColorToken("--scene-light-sky")).toBe("#ffffff");
+    expect(readHeightRamp()).toEqual(["#00aaCC", "#add0e8"]);
+  });
+
+  it("rejects hex colours with an alpha channel", () => {
+    root.style.setProperty("--scene-grid", "#fff8");
+    expect(() => readColorToken("--scene-grid")).toThrow("not a hex colour");
+  });
+
   it("throws for a role that is missing or not a hex colour", () => {
     expect(() => readColorToken("--not-a-role")).toThrow("--not-a-role");
     root.style.setProperty("--chart-1", "color-mix(in srgb, red 10%, transparent)");

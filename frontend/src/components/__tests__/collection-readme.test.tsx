@@ -217,6 +217,7 @@ describe("CollectionReadme", () => {
       await user.type(input, " Print upright. ");
       await user.keyboard("{Control>}{Enter}{/Control}");
       expect(await screen.findByText("Print upright.")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Edit" })).toHaveFocus();
       expect(JSON.parse(app.requestsWithMethod("PUT")[0].body ?? "{}")).toEqual({
         readme: "Print upright.",
       });
