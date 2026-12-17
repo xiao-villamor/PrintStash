@@ -46,15 +46,21 @@ describe("readColorToken", () => {
 
   it("resolves a named colour through the browser's colour parser", () => {
     // A 2D context keeps its previous style when it rejects a value and reports
-    // an accepted opaque colour as six-digit hex. Only named "red" is known here.
+    // an accepted opaque colour as six-digit hex. Only these names are known here.
+    const named = new Map([
+      ["red", "#ff0000"],
+      ["black", "#000000"],
+      ["white", "#ffffff"],
+    ]);
     let style = "#000000";
     const parser: Pick<CanvasRenderingContext2D, "fillStyle"> = {
       get fillStyle() {
         return style;
       },
       set fillStyle(value) {
-        if (value === "red") style = "#ff0000";
-        else if (/^#[0-9a-f]{6}$/i.test(String(value))) style = String(value);
+        const text = String(value);
+        if (named.has(text)) style = named.get(text)!;
+        else if (/^#[0-9a-f]{6}$/i.test(text)) style = text;
       },
     };
     const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(

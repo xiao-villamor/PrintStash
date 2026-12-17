@@ -38,7 +38,7 @@ beforeAll(async () => {
 });
 
 describe("decodeViewerMesh", () => {
-  it("restores every triangle with its winding and drops the sliver", () => {
+  it("restores every triangle with its winding, without the sliver", () => {
     const mesh = decodeViewerMesh(bytes(), MeshoptDecoder);
 
     expect(triangles(mesh.positions).map(canonical).sort()).toEqual(

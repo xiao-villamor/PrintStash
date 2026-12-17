@@ -5,8 +5,8 @@ const SHORT_HEX = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i;
 
 /**
  * An opaque CSS colour as `#rrggbb`, or null. A custom property keeps the text
- * the stylesheet gave it, and the production build minifies that text: the
- * authored `#ffffff` arrives as `#fff` and `#ff0000` as `red`. Hex forms are
+ * the stylesheet gave it, and the production build minifies that text: an
+ * authored six-digit white arrives as three digits and pure red as `red`. Hex forms are
  * read directly; anything else goes through the browser's own colour parser,
  * which reports an opaque colour as six-digit hex.
  */
@@ -19,7 +19,7 @@ function opaqueHex(value: string): string | null {
   if (!context) return null;
   // A value the parser rejects leaves the previous style, so try two seeds:
   // only a colour it accepted reads back the same after both.
-  const parsed = ["#000000", "#ffffff"].map((seed) => {
+  const parsed = ["black", "white"].map((seed) => {
     context.fillStyle = seed;
     context.fillStyle = value;
     return String(context.fillStyle);

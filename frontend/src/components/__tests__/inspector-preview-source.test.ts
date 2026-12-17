@@ -13,7 +13,7 @@ const stl = (id: number, version: number) =>
 const photographed = { ...NO_PREVIEWS, cover_image_kind: "photo" as const };
 
 describe("inspector preview source", () => {
-  it("shows meshes oldest version first, leaving out G-code and G-code-only geometry", () => {
+  it("shows only meshes with geometry of their own, oldest version first", () => {
     const gcodeOnly = { ...stl(4, 1), sliced_geometry: "gcode_only" as const };
     const files = [stl(3, 3), aRevision({ id: 2, version: 2 }), gcodeOnly, stl(1, 2)];
 

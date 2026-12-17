@@ -25,7 +25,7 @@ describe("useViewerMesh", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("shows the published mesh and releases its blob URL", async () => {
+  it("shows the published mesh as a blob URL it releases on unmount", async () => {
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:compact");
     const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     const fetcher = vi

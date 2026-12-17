@@ -72,7 +72,7 @@ describe("viewerMeshDownload", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
-  it("asks again after a failure, and reports an unclaimed one to nobody", async () => {
+  it("retries a failed download without reporting it as unhandled", async () => {
     const failure = new Error("offline");
     const fetcher = vi
       .fn<ViewerMeshFetcher>()
