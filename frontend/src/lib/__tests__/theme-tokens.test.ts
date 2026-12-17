@@ -5,7 +5,7 @@
  * must reach a scene that is already open.
  */
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { readColorToken, readHeightRamp, useSceneColors } from "@/lib/theme-tokens";
 
@@ -35,12 +35,52 @@ describe("readColorToken", () => {
     expect(readColorToken("--chart-1")).toBe("#4682b8");
   });
 
+  it("reports a hex colour in lower case", () => {
+    root.style.setProperty("--chart-1", "#4682B8");
+    expect(readColorToken("--chart-1")).toBe("#4682b8");
+  });
+
+  // The production stylesheet is minified: `#ff0000` reaches the page as `red`.
+  // Every scene failed to open when the reader saw it.
+  it("resolves a named colour through the browser's colour parser", () => {
+    // A 2D context keeps its previous style when it rejects a value and reports
+    // an accepted opaque colour as six-digit hex. Only these names are known here.
+    const named = new Map([
+      ["red", "#ff0000"],
+      ["black", "#000000"],
+      ["white", "#ffffff"],
+    ]);
+    let style = "#000000";
+    const parser: Pick<CanvasRenderingContext2D, "fillStyle"> = {
+      get fillStyle() {
+        return style;
+      },
+      set fillStyle(value) {
+        const text = String(value);
+        if (named.has(text)) style = named.get(text)!;
+        else if (/^#[0-9a-f]{6}$/i.test(text)) style = text;
+      },
+    };
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      // SAFETY: readColorToken only assigns and reads `fillStyle` on the context.
+      () => parser as CanvasRenderingContext2D,
+    );
+    try {
+      root.style.setProperty("--chart-1", "red");
+      expect(readColorToken("--chart-1")).toBe("#ff0000");
+      root.style.setProperty("--chart-1", "notacolour");
+      expect(() => readColorToken("--chart-1")).toThrow("not a hex colour");
+    } finally {
+      getContext.mockRestore();
+    }
+  });
+
   it("expands shorthand hex colours from minified scene styles", () => {
     root.style.setProperty("--scene-light-sky", "#fff");
     root.style.setProperty("--scene-height-low", " #0aC ");
     root.style.setProperty("--scene-height-high", "#add0e8");
     expect(readColorToken("--scene-light-sky")).toBe("#ffffff");
-    expect(readHeightRamp()).toEqual(["#00aaCC", "#add0e8"]);
+    expect(readHeightRamp()).toEqual(["#00aacc", "#add0e8"]);
   });
 
   it("rejects hex colours with an alpha channel", () => {

@@ -3,6 +3,7 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { localizationAssets } from "./scripts/localization-assets.ts";
+import { startupPreload } from "./scripts/startup-preload.ts";
 
 const API_TARGET = process.env.VITE_API_URL || "http://localhost:8000";
 
@@ -12,6 +13,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     tanstackRouter({ target: "react", autoCodeSplitting: true }),
     localizationAssets(),
+    startupPreload(),
     tailwindcss(),
     // Only measured tree components opt in with "use memo". Broad compilation
     // remains a separate diagnostic mode for unsupported component patterns.
@@ -34,10 +36,16 @@ export default defineConfig(({ mode }) => ({
       "three",
       "three/webgpu",
       "three/addons/loaders/STLLoader.js",
+      "meshoptimizer/decoder",
       "three-stdlib",
       "@react-three/fiber",
       "@react-three/drei",
     ],
+  },
+  // Workers are module workers (`{ type: "module" }`), so their bundles may
+  // split: the mesh worker loads three's STL reader only for an STL.
+  worker: {
+    format: "es",
   },
   server: {
     port: 3000,

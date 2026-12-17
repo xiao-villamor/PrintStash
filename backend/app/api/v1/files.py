@@ -804,6 +804,61 @@ def stl_response(
 
 
 @router.get(
+    "/{file_id}/viewer-mesh",
+    summary="The compact mesh the 3D viewer reads",
+    description=(
+        "The meshoptimizer-encoded mesh derived for the 3D viewer "
+        "(`backend/rust/src/viewer_mesh.rs` documents the layout). A Model's "
+        "`files[].viewer_mesh_url` names it once it is derived; that versioned "
+        "URL, requested for the signed-in account, may be cached without "
+        "revalidation. 404 while none is ready: read `/files/{id}/stl` instead."
+    ),
+)
+def file_viewer_mesh(
+    file_id: int,
+    request: Request,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+):
+    f = _accessible_file(session, file_id, current_user)
+    return viewer_mesh_response(session, f, request, account=current_user.id)
+
+
+def viewer_mesh_response(
+    session: Session,
+    f: File,
+    request: Request,
+    purpose: DeliveryPurpose = DeliveryPurpose.TRANSFORMED,
+    *,
+    account: int | None = None,
+):
+    """Serve *f*'s compact viewer mesh, or 404 while none is ready.
+
+    No access checks: authorise the caller first. Only the current version's
+    URL, requested for ``account``, may be kept without revalidation; the
+    browser cache is keyed by URL alone. A public share passes no account.
+    """
+    from app.api.derived_response import stored_output, stored_response
+    from app.modules.library.model_views.viewer_meshes import viewer_mesh_version
+    from app.modules.media.viewer_mesh import MEDIA_TYPE
+
+    row = stored_output(session, f, DerivativeKind.VIEWER_MESH)
+    if row is None:
+        raise HTTPException(status_code=404, detail="viewer_mesh_not_ready")
+    assert row.storage_key is not None
+    return stored_response(
+        row,
+        request,
+        purpose,
+        filename=f"{Path(f.original_filename).stem}.psvm",
+        media_type=MEDIA_TYPE,
+        immutable=account is not None
+        and request.query_params.get("v") == viewer_mesh_version(row.storage_key)
+        and request.query_params.get("account") == str(account),
+    )
+
+
+@router.get(
     "/{file_id}/canonical-3mf",
     summary="Download an STL or 3MF Artifact as a compact canonical 3MF",
     description=(

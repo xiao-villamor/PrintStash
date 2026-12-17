@@ -78,6 +78,11 @@ class PublicFileRead(BaseModel):
     filament_cost: Optional[float] = None
     material_type: Optional[str] = None
     material_brand: Optional[str] = None
+    # The compact mesh the public viewer downloads, once derived. Without it
+    # the viewer reads ``/share/{token}/files/{id}/stl``.
+    viewer_mesh_url: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class PublicModelRead(BaseModel):

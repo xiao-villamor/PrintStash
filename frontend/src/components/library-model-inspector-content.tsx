@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, Box, Download, Loader2 } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
@@ -31,17 +31,14 @@ import {
   useMeshGeometryMeasurement,
 } from "@/components/model-detail/use-mesh-geometry-facts";
 import { InspectorPreviewImages } from "@/components/model-preview";
-import { coverImageKind, NO_PREVIEWS, publishedViews } from "@/types/previews";
+import { NO_PREVIEWS } from "@/types/previews";
+import { STLViewer } from "@/components/stl-viewer-preload";
+import { hasPreviewImages, inspectorMeshFiles, opensOnImages } from "./inspector-preview-source";
 import { normalizeRecommendedGcodeFiles } from "@/components/model-detail/presentation";
 import { useRevisionUpdater } from "@/components/model-detail/use-revision-updater";
 import type { FileRead, MetadataRead, ModelRead } from "@/types";
 
-const STLViewer = lazy(() =>
-  import("@/components/stl-viewer").then((m) => ({ default: m.STLViewer })),
-);
 type PreviewMode = "model" | "images";
-
-const meshTypes = new Set(["stl", "3mf", "obj", "step", "glb", "gltf", "ply", "3dm", "fbx"]);
 
 const sectionAction = "px-0 text-muted-foreground hover:bg-transparent hover:text-foreground";
 const descriptionText = "text-field leading-5 text-muted-foreground";
@@ -150,17 +147,14 @@ export function InspectorContent({
   const [preview, setPreview] = useState<PreviewMode | null>(null);
   const [sourceId, setSourceId] = useState<number | null>(null);
   const viewer = useRef<HTMLDivElement>(null);
-  const meshFiles = files.filter(
-    (item) => meshTypes.has(item.file_type) && item.sliced_geometry !== "gcode_only",
-  );
+  const meshFiles = inspectorMeshFiles(files);
   const sourceFile = meshFiles.find((item) => item.id === sourceId) ?? meshFiles[0];
   const previews = model.previews ?? NO_PREVIEWS;
-  const hasImages = Boolean(
-    previews.large_cover_url || model.thumbnail_url || publishedViews(previews).length,
-  );
-  const imagesFirst = coverImageKind(previews, "full") === "photo";
+  const hasImages = hasPreviewImages(model);
   const showImages =
-    !sourceFile || (hasImages && (preview === "images" || (!preview && imagesFirst)));
+    !sourceFile ||
+    (hasImages && preview === "images") ||
+    (preview === null && opensOnImages(model));
   const showTabs = Boolean(sourceFile && hasImages);
   const viewerLoading = (
     <span role="status" className="flex items-center justify-center">
@@ -397,6 +391,7 @@ export function InspectorContent({
               {!showImages && sourceFile ? (
                 <STLViewer
                   url={getAssetUrl(`/api/v1/files/${sourceFile.id}/stl`)}
+                  meshUrl={sourceFile.viewer_mesh_url}
                   modelId={model.id}
                 />
               ) : (

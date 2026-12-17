@@ -210,6 +210,11 @@ def definitions() -> list[JobDefinition]:
             producers.derive_viewer_stl,
         ),
         _definition(
+            JobKind.DERIVATIVES_VIEWER_MESH,
+            LaneName.DERIVE_NATIVE,
+            producers.derive_viewer_mesh,
+        ),
+        _definition(
             JobKind.DERIVATIVES_CANONICAL_3MF,
             LaneName.DERIVE_NATIVE,
             producers.derive_canonical_3mf,

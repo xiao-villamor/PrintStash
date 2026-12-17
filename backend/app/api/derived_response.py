@@ -1,6 +1,7 @@
 """Serve a persisted on-demand derivative or report its durable preparation."""
 
 from collections.abc import Callable
+from dataclasses import replace
 
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
@@ -81,10 +82,16 @@ def stored_response(
     *,
     filename: str,
     media_type: str,
+    immutable: bool = False,
 ) -> Response:
-    """Deliver the object of a ready record."""
+    """Deliver the object of a ready record.
+
+    ``immutable`` when the URL names this exact content for this caller.
+    """
     assert row.storage_key is not None
-    delivery = delivery_request(request, filename, media_type, purpose)
+    delivery = replace(
+        delivery_request(request, filename, media_type, purpose), immutable=immutable
+    )
     return render_delivery(
         plan_stored_representation(get_backend(), row.storage_key, delivery)
     )

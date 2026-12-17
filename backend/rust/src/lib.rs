@@ -31,6 +31,7 @@ pub mod rotation;
 pub mod streaming_depth;
 pub mod studio;
 pub mod topology;
+pub mod viewer_mesh;
 mod volume;
 pub mod weld;
 

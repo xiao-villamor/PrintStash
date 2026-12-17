@@ -154,8 +154,12 @@ def public_detail(
     link: ShareLink,
     previews: ModelPreviewRead,
     preview_look: PreviewLook,
+    viewer_meshes: dict[int, str],
 ) -> PublicModelRead:
-    """Build the read-only projection for the model behind *link*."""
+    """Build the read-only projection for the model behind *link*.
+
+    ``viewer_meshes`` names each Artifact's compact viewer mesh by share URL.
+    """
     model = session.get(Model, link.model_id)
     assert model is not None  # resolve_share already validated liveness
     selected_ids = _selected_file_ids(link)
@@ -200,6 +204,7 @@ def public_detail(
             filament_cost=md.filament_cost if md else None,
             material_type=md.material_type if md else None,
             material_brand=md.material_brand if md else None,
+            viewer_mesh_url=viewer_meshes.get(f.id),  # type: ignore[arg-type]
         )
         for f, md in rows
         if _file_allowed(link, f, selected_ids)

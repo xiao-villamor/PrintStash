@@ -24,6 +24,8 @@ import {
 import { Button } from "@/components/ui/button";
 import type { ModelListItem } from "@/types";
 import { RevisionStatusBadge } from "@/components/revision-status-badge";
+import { preloadMeshPreview } from "@/components/stl-viewer-preload";
+import { openingMesh } from "./inspector-preview-source";
 import "./library-model-inspector.css";
 
 const InspectorContent = lazyImport(() =>
@@ -91,6 +93,13 @@ export function LibraryModelInspector({
   // body after opening settles, retaining an existing body through close.
   const [bodyId, setBodyId] = useState<number | null>(null);
   if (open && !motionLocked && bodyId !== id) setBodyId(id);
+  // Start the 3D preview while the panel slides in; its body mounts only after.
+  const opening = detail.data ? openingMesh(detail.data) : null;
+  const openingId = opening?.id ?? null;
+  const openingCompact = opening?.viewer_mesh_url ?? null;
+  useEffect(() => {
+    if (open && openingId !== null) preloadMeshPreview(openingCompact);
+  }, [open, openingId, openingCompact]);
   const name = detail.data?.name ?? summary?.name;
   const loading = <InspectorLoading height={previewSize.height} />;
   const [downloading, setDownloading] = useState(false);

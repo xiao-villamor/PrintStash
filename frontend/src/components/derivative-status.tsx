@@ -46,6 +46,8 @@ function kindLabel(kind: string): string {
       return uiText("Metadata");
     case "viewer_stl":
       return uiText("3D preview");
+    case "viewer_mesh":
+      return uiText("Compact 3D mesh");
     case "canonical_3mf":
       return uiText("Compact 3MF");
     case "project_conversion":

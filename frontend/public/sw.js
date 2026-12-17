@@ -1,6 +1,6 @@
 /* global self, caches */
-const CACHE = "printstash-shell-v10";
-const BOOTSTRAP = ["/theme-bootstrap.js", "/locale-shell.js"];
+const CACHE = "printstash-shell-v11";
+const BOOTSTRAP = ["/theme-bootstrap.js", "/locale-shell.js", "/startup-preload.js"];
 const PUBLIC_FILES = [
   "/logo.svg",
   "/logo-dark.svg",

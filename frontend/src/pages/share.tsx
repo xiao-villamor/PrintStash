@@ -22,11 +22,9 @@ import { parseApiError } from "@/lib/errors";
 import { sharedModelOptions } from "@/lib/queries/share";
 import { PageFailure } from "@/components/page-failure";
 import { MeshPreviewGate } from "@/components/mesh-preview-gate";
+import { meshLoadPolicy } from "@/lib/mesh-load-policy";
+import { preloadMeshPreview, STLViewer } from "@/components/stl-viewer-preload";
 import { getPublicDerivedBlob, getPublicDerivedText } from "@/lib/api/request";
-
-const STLViewer = lazy(() =>
-  import("@/components/stl-viewer").then((m) => ({ default: m.STLViewer })),
-);
 
 const GcodeViewer = lazy(() =>
   import("@/components/gcode-viewer").then((m) => ({ default: m.GcodeViewer })),
@@ -94,6 +92,15 @@ function ShareContent({ token }: { token: string }) {
     [gcodeFiles],
   );
   const canShowModel = !!meshFile;
+  // Start the viewer's code and its compact mesh together, unless the gate will ask first.
+  const automaticMesh =
+    meshFile !== null && meshLoadPolicy(meshFile.size_bytes) === "automatic" ? meshFile : null;
+  const automaticMeshId = automaticMesh?.id ?? null;
+  const compactMesh = automaticMesh?.viewer_mesh_url ?? null;
+  useEffect(() => {
+    if (automaticMeshId !== null && viewerMode === "model")
+      preloadMeshPreview(compactMesh, getPublicDerivedBlob);
+  }, [automaticMeshId, compactMesh, viewerMode]);
   const canShowGcode = !!selectedGcode && model?.allow_download === true;
   const activeViewerMode: ShareViewerMode | null =
     viewerMode === "gcode" && canShowGcode
@@ -283,6 +290,7 @@ function ShareContent({ token }: { token: string }) {
                 >
                   <STLViewer
                     url={getAssetUrl(sharedStlUrl(token, meshFile.id))}
+                    meshUrl={meshFile.viewer_mesh_url}
                     look={model.preview_look}
                     previewFetcher={getPublicDerivedBlob}
                     onControlsReady={(api) => {

@@ -8818,5 +8818,7 @@
   "workshop.grid.unavailable": "L’accueil n’a pas pu être chargé.",
   "workshop.grid.empty": "L’accueil n’a aucun widget. Personnalisez-le pour en ajouter.",
   "workshop.grid.emptyNarrow": "L’accueil n’a aucun widget. Personnalisez-le sur un écran plus large.",
-  "workshop.welcome.nothingShared": "Rien n’est encore partagé avec vous. Demandez l’accès à une collection à un administrateur."
+  "workshop.welcome.nothingShared": "Rien n’est encore partagé avec vous. Demandez l’accès à une collection à un administrateur.",
+  "Compact 3D viewer meshes": "Maillages compacts de la visionneuse 3D",
+  "Compact 3D mesh": "Maillage 3D compact"
 }

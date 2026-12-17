@@ -15,7 +15,7 @@ import tempfile
 import time
 import zipfile
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -1413,14 +1413,29 @@ derive_plates = _announced(_derive_plates)
 derive_toolpath = _announced(_derive_toolpath)
 
 
-def _derive_viewer_stl(
-    file_id: int, *, execution: JobExecution | None = None
+def _viewer_output(
+    file_id: int,
+    *,
+    execution: JobExecution | None,
+    definition: JobKind,
+    kind: DerivativeKind,
+    name: str,
+    suffix: str,
+    encode: Callable[[PreparedSTL, Path], AbstractContextManager[PreparedSTL]]
+    | None = None,
 ) -> Outcome:
-    begun = _begin(file_id, JobKind.DERIVATIVES_VIEWER_STL, execution=execution)
-    if begun is None or DerivativeKind.VIEWER_STL not in begun[1]:
+    """Publish what the 3D viewer reads for one Artifact.
+
+    The source is prepared as STL in a supervised worker (an STL source is
+    copied as uploaded). ``encode`` turns that STL into the published output in
+    a second worker; without it the STL itself is published. ``name`` spells
+    the storage key and the capacity roles.
+    """
+    begun = _begin(file_id, definition, execution=execution)
+    if begun is None or kind not in begun[1]:
         return Outcome({})
     file, attempts = begun
-    attempt = attempts[DerivativeKind.VIEWER_STL]
+    attempt = attempts[kind]
     started = time.monotonic()
 
     def failed(reason: ThumbnailFailureReason, *, deterministic: bool) -> Outcome:
@@ -1430,7 +1445,7 @@ def _derive_viewer_stl(
             deterministic=deterministic,
             duration_ms=int((time.monotonic() - started) * 1000),
         )
-        return Outcome({DerivativeKind.VIEWER_STL: DerivativeState.FAILED})
+        return Outcome({kind: DerivativeState.FAILED})
 
     def require_current_execution() -> None:
         checkpoint(force=True)
@@ -1439,18 +1454,25 @@ def _derive_viewer_stl(
                 records.require_execution(session, execution)
 
     output_limit = stl_isolation.MAX_STL_BYTES
+    # The prepared STL and, when encoded, the output beside it.
+    staged = output_limit * (2 if encode is not None else 1)
+    preparation, publication = (
+        ("mesh source preparation and conversion", "derived STL publication")
+        if encode is None
+        else ("mesh source preparation and encoding", "viewer mesh publication")
+    )
     try:
         with (
             reserve_sources((resolve(file),), output_bytes=output_limit) as prepared,
             CapacityManager(get_session_factory()).hold(
-                f"derive:viewer-stl:{file_id}:{time.monotonic_ns()}",
+                f"derive:{name}:{file_id}:{time.monotonic_ns()}",
                 [
                     CapacityResource.for_path(
                         prepared.directory,
-                        file.size_bytes * 2 + output_limit,
-                        role="mesh source preparation and conversion",
+                        file.size_bytes * 2 + staged,
+                        role=preparation,
                     ),
-                    vault_allocation(output_limit, role="derived STL publication"),
+                    vault_allocation(output_limit, role=publication),
                 ],
                 transient=True,
             ),
@@ -1462,19 +1484,26 @@ def _derive_viewer_stl(
                 file.file_type is FileType.THREE_MF
                 and _sliced_archive(source) is not None
             ):
-                return Outcome({DerivativeKind.VIEWER_STL: _skip_meshless(attempt)})
-            with stl_isolation.prepare_stl(
-                source,
-                file_type=file.file_type.value,
-                expected_sha256=file.sha256,
-                workspace=prepared.directory,
-            ) as output:
+                return Outcome({kind: _skip_meshless(attempt)})
+            with (
+                stl_isolation.prepare_stl(
+                    source,
+                    file_type=file.file_type.value,
+                    expected_sha256=file.sha256,
+                    workspace=prepared.directory,
+                ) as stl,
+                (
+                    encode(stl, prepared.directory)
+                    if encode is not None
+                    else nullcontext(stl)
+                ) as output,
+            ):
                 require_current_execution()
                 backend = get_backend()
                 key = backend.blob_key(
                     "_derivatives",
                     0,
-                    f"{file.sha256}-viewer-stl-r{attempt.recipe}-{attempt.token}.stl",
+                    f"{file.sha256}-{name}-r{attempt.recipe}-{attempt.token}{suffix}",
                 )
                 with get_session_factory().scoped_session() as session:
                     candidate = prepare_stream(
@@ -1484,7 +1513,7 @@ def _derive_viewer_stl(
                         output.stream,
                         expected_size=output.size,
                         sha256=output.sha256,
-                        object_kind="viewer_stl",
+                        object_kind=kind.value,
                     )
                     receipt = candidate.receipt
                     output.verify()
@@ -1522,10 +1551,40 @@ def _derive_viewer_stl(
         return failed(ThumbnailFailureReason.INVALID_SOURCE, deterministic=True)
     except OSError, StorageCollisionError:
         return failed(ThumbnailFailureReason.STORAGE, deterministic=False)
-    return Outcome({DerivativeKind.VIEWER_STL: DerivativeState.READY})
+    return Outcome({kind: DerivativeState.READY})
+
+
+def _derive_viewer_stl(
+    file_id: int, *, execution: JobExecution | None = None
+) -> Outcome:
+    return _viewer_output(
+        file_id,
+        execution=execution,
+        definition=JobKind.DERIVATIVES_VIEWER_STL,
+        kind=DerivativeKind.VIEWER_STL,
+        name="viewer-stl",
+        suffix=".stl",
+    )
+
+
+def _derive_viewer_mesh(
+    file_id: int, *, execution: JobExecution | None = None
+) -> Outcome:
+    from app.modules.media.viewer_mesh import prepare_viewer_mesh
+
+    return _viewer_output(
+        file_id,
+        execution=execution,
+        definition=JobKind.DERIVATIVES_VIEWER_MESH,
+        kind=DerivativeKind.VIEWER_MESH,
+        name="viewer-mesh",
+        suffix=".psvm",
+        encode=lambda stl, workspace: prepare_viewer_mesh(stl, workspace=workspace),
+    )
 
 
 derive_viewer_stl = _announced(_derive_viewer_stl)
+derive_viewer_mesh = _announced(_derive_viewer_mesh)
 
 
 def _derive_native_package(

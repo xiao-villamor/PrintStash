@@ -195,6 +195,8 @@ jobs:
       - run: pnpm lint
       # build already runs typecheck, so there is no second typecheck pass.
       - run: pnpm build
+      # What a cold visit downloads before its first screen, against its budget.
+      - run: pnpm budget:startup
       - run: pnpm --filter @printstash/ui test
       - run: pnpm --filter @printstash/domain test
 

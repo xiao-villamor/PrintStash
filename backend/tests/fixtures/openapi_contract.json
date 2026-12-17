@@ -9695,6 +9695,7 @@
           "thumbnail",
           "toolpath",
           "viewer_stl",
+          "viewer_mesh",
           "canonical_3mf",
           "project_conversion"
         ],
@@ -12579,6 +12580,17 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "viewer_mesh_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewer Mesh Url"
           }
         },
         "required": [
@@ -15940,6 +15952,7 @@
           "derivatives.plates",
           "derivatives.project_profile",
           "derivatives.toolpath",
+          "derivatives.viewer_mesh",
           "derivatives.viewer_stl",
           "identity.retention",
           "inference.model_download",
@@ -54992,6 +55005,52 @@
         ]
       }
     },
+    "/api/v1/files/{file_id}/viewer-mesh": {
+      "get": {
+        "description": "The meshoptimizer-encoded mesh derived for the 3D viewer (`backend/rust/src/viewer_mesh.rs` documents the layout). A Model's `files[].viewer_mesh_url` names it once it is derived; that versioned URL, requested for the signed-in account, may be cached without revalidation. 404 while none is ready: read `/files/{id}/stl` instead.",
+        "operationId": "file_viewer_mesh_api_v1_files__file_id__viewer_mesh_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "The compact mesh the 3D viewer reads",
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/api/v1/fleet/batches": {
       "post": {
         "operationId": "create_batch_api_v1_fleet_batches_post",
@@ -74952,6 +75011,56 @@
           }
         },
         "summary": "Toolpath only for download-authorized shares",
+        "tags": [
+          "share"
+        ]
+      }
+    },
+    "/api/v1/share/{token}/files/{file_id}/viewer-mesh": {
+      "get": {
+        "description": "The public viewer's counterpart of `/files/{id}/viewer-mesh`, named by `files[].viewer_mesh_url`; never stored by the browser. 404 while none is ready: read `/share/{token}/files/{id}/stl` instead.",
+        "operationId": "get_shared_viewer_mesh_api_v1_share__token__files__file_id__viewer_mesh_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Serve a shared mesh file's compact viewer mesh",
         "tags": [
           "share"
         ]

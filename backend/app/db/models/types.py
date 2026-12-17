@@ -262,6 +262,7 @@ class JobKind(StrEnum):
     DERIVATIVES_PLATES = "derivatives.plates"
     DERIVATIVES_PROJECT_PROFILE = "derivatives.project_profile"
     DERIVATIVES_TOOLPATH = "derivatives.toolpath"
+    DERIVATIVES_VIEWER_MESH = "derivatives.viewer_mesh"
     DERIVATIVES_VIEWER_STL = "derivatives.viewer_stl"
     IDENTITY_RETENTION = "identity.retention"
     INFERENCE_MODEL_DOWNLOAD = "inference.model_download"
@@ -330,6 +331,7 @@ class DerivativeKind(StrEnum):
     THUMBNAIL = "thumbnail"
     TOOLPATH = "toolpath"
     VIEWER_STL = "viewer_stl"
+    VIEWER_MESH = "viewer_mesh"
     CANONICAL_3MF = "canonical_3mf"
     PROJECT_CONVERSION = "project_conversion"
 

@@ -125,11 +125,8 @@ import { ModelCoverEditor } from "./cover-editor";
 import { PlatePicker } from "./plate-picker";
 import { useFilePlates, useGcodePlates } from "@/lib/queries/file-plates";
 import { matchSlicedPlate } from "./plate-mapping";
+import { preloadMeshPreview, STLViewer } from "@/components/stl-viewer-preload";
 import { Localized } from "@/components/ui/localized";
-
-const STLViewer = lazy(() =>
-  import("@/components/stl-viewer").then((m) => ({ default: m.STLViewer })),
-);
 
 const GcodePreview = lazy(() =>
   import("./gcode-preview").then((m) => ({ default: m.GcodePreview })),
@@ -864,6 +861,13 @@ function ModelDetailPresentation({
   const gcodeOnly =
     !meshFile && toolpathFiles.some((file) => file.sliced_geometry === "gcode_only");
   const viewerMode = gcodeOnly ? "gcode" : hasToolpathPreview ? requestedViewerMode : "model";
+  // Start the viewer's code and its compact mesh together, not one after the other.
+  const previewMesh = viewerMode === "model" ? (meshFile ?? null) : null;
+  const previewMeshId = previewMesh?.id ?? null;
+  const compactMesh = previewMesh?.viewer_mesh_url ?? null;
+  useEffect(() => {
+    if (previewMeshId !== null) preloadMeshPreview(compactMesh);
+  }, [previewMeshId, compactMesh]);
   const previewSourceId =
     toolpathSource?.modelId === model.id &&
     toolpathSource.revisionId === (inspectedGcode?.id ?? null)
@@ -1519,6 +1523,7 @@ function ModelDetailPresentation({
                   <Suspense key={meshFile.id} fallback={ViewerFallback}>
                     <STLViewer
                       url={getAssetUrl(`/api/v1/files/${meshFile.id}/stl`)}
+                      meshUrl={meshFile.viewer_mesh_url}
                       modelId={model.id}
                       onControlsReady={(api) => {
                         viewerControls.current = api;

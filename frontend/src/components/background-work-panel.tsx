@@ -76,6 +76,7 @@ const JOB_LABELS = {
   "derivatives.plates": "3MF plates",
   "derivatives.project_profile": "3MF project settings",
   "derivatives.toolpath": "Toolpath previews",
+  "derivatives.viewer_mesh": "Compact 3D viewer meshes",
   "derivatives.viewer_stl": "3D viewer previews",
   "identity.retention": "Session token retention",
   "inference.model_download": "Model downloads",
@@ -135,6 +136,8 @@ function derivativeLabel(kind: DerivativeKind): string {
       return uiText("Model images");
     case "viewer_stl":
       return uiText("3D preview");
+    case "viewer_mesh":
+      return uiText("Compact 3D mesh");
     case "previews":
       return uiText("modelPreview.gallery");
     case "project_profile":
@@ -154,6 +157,7 @@ const POLICY_SETTINGS = {
   "derivatives.mesh": "derivatives_mesh_enabled",
   "derivatives.previews": "derivatives_previews_enabled",
   "derivatives.viewer_stl": "derivatives_mesh_enabled",
+  "derivatives.viewer_mesh": "derivatives_mesh_enabled",
   "derivatives.canonical_3mf": "derivatives_mesh_enabled",
   "derivatives.project_conversion": "derivatives_mesh_enabled",
   "derivatives.plates": "derivatives_mesh_enabled",
