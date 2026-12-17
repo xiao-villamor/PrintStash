@@ -21,16 +21,34 @@ Dockerfile and invisible until somebody scans the host.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
-from tests.paths import REPO_ROOT
+from tests.paths import FIXTURES_DIR, REPO_ROOT
 
 # The regex location that lets mesh payloads out of the uncompressed JSON API.
 MESH_PATHS = r"^/api/v1/(files/\d+|share/[^/]+/files/\d+)/(stl|viewer-mesh)$"
+# The regex location of the JSON reads the proxy compresses.
+COMPRESSED_READS = (
+    r"^/api/v1/(models/(browse|facets|\d+)|outliner/collections"
+    r"|collections/children|tags)$"
+)
+# Raising this list is the review this file exists to force: each entry was
+# checked to name no secret and to set no validator a later write must match.
+ASSESSED_COMPRESSED_READS = {
+    "/api/v1/collections/children",
+    "/api/v1/models/browse",
+    "/api/v1/models/facets",
+    "/api/v1/models/{model_id}",
+    "/api/v1/outliner/collections",
+    "/api/v1/tags",
+}
+SECRET_FIELD = re.compile(r"token|secret|password|credential|api_?key|private", re.I)
 
 
 def _root() -> Path:
@@ -115,6 +133,42 @@ class TestFrontendNginxConf:
         conf = (_root() / "frontend" / "nginx.conf").read_text()
 
         assert conf.index(MESH_PATHS) < conf.index("location /api/v1/ {")
+
+    def test_compressed_reads_are_exactly_the_assessed_routes(self) -> None:
+        """Widening the pattern to an unassessed route fails here, not in review."""
+        conf = (_root() / "frontend" / "nginx.conf").read_text()
+        spec = json.loads((FIXTURES_DIR / "openapi_contract.json").read_text())
+
+        assert f"location ~ {COMPRESSED_READS} {{" in conf
+        assert {
+            path
+            for path in spec["paths"]
+            if re.match(COMPRESSED_READS, re.sub(r"\{[^}]+\}", "7", path))
+        } == ASSESSED_COMPRESSED_READS
+
+    @pytest.mark.parametrize("path", sorted(ASSESSED_COMPRESSED_READS))
+    def test_compressed_reads_name_no_secret(self, path: str) -> None:
+        """BREACH needs a secret in the compressed body; none of these has one."""
+        spec = json.loads((FIXTURES_DIR / "openapi_contract.json").read_text())
+        fields: set[str] = set()
+        for operation in spec["paths"][path].values():
+            for response in operation["responses"].values():
+                for media in response.get("content", {}).values():
+                    _collect_fields(spec, media.get("schema", {}), fields, set())
+
+        assert fields, path
+        assert sorted(f for f in fields if SECRET_FIELD.search(f)) == []
+
+    def test_compressed_reads_compress_json_behind_another_proxy(self) -> None:
+        conf = (_root() / "frontend" / "nginx.conf").read_text()
+        opening = f"location ~ {COMPRESSED_READS} {{"
+        location = conf.split(opening, 1)[1].split("}", 1)[0]
+
+        assert "gzip on;" in location
+        assert "gzip_types application/json;" in location
+        assert "gzip_proxied any;" in location
+        assert "proxy_pass http://api:8000;" in location
+        assert "proxy_set_header X-Forwarded-Proto $ps_forwarded_proto;" in location
 
     def test_pdf_worker_modules_revalidate_their_response_headers(self) -> None:
         """A corrected module MIME type must not stay stale in browser caches."""
@@ -346,3 +400,27 @@ class TestBackendDockerfile:
         )
         assert "useradd" in backend
         assert "nginxinc/nginx-unprivileged:alpine" in frontend
+
+
+def _collect_fields(
+    spec: dict[str, Any], schema: dict[str, Any], fields: set[str], seen: set[str]
+) -> None:
+    """Every property name a response schema can carry, through references."""
+    reference = schema.get("$ref")
+    if reference is not None:
+        if reference in seen:
+            return
+        seen.add(reference)
+        name = reference.rsplit("/", 1)[-1]
+        _collect_fields(spec, spec["components"]["schemas"][name], fields, seen)
+        return
+    for name, child in schema.get("properties", {}).items():
+        fields.add(name)
+        _collect_fields(spec, child, fields, seen)
+    for key in ("items", "additionalProperties"):
+        child = schema.get(key)
+        if isinstance(child, dict):
+            _collect_fields(spec, child, fields, seen)
+    for key in ("anyOf", "oneOf", "allOf"):
+        for child in schema.get(key, []):
+            _collect_fields(spec, child, fields, seen)
