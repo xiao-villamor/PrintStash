@@ -21,7 +21,13 @@ from sqlmodel import Session
 
 from app.core.time import utcnow
 from app.db.models import CollectionRole, FileType, Model, PrintJobState
-from tests.factories import bearer, build_file, build_model, grant_collection_role
+from tests.factories import (
+    bearer,
+    build_design_version,
+    build_file,
+    build_model,
+    grant_collection_role,
+)
 
 OUTLINER_FIELDS = {
     "id",
@@ -201,6 +207,46 @@ class TestPageModels:
 
         assert response.status_code == 200, response.text
         assert [item["name"] for item in response.json()["items"]] == ["API Page Alpha"]
+
+    def test_a_card_shows_only_the_active_design_version(
+        self, client: TestClient, db_session: Session, auth_headers, make_model
+    ) -> None:
+        model = make_model("API Page Versioned")
+        v1 = build_design_version(db_session, model)
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        for version, size, label, minutes in (
+            (v1, 20.0, "v1 plate", 30),
+            (v2, 80.0, "v2 plate", 90),
+        ):
+            build_file(
+                db_session,
+                model,
+                design_version=version,
+                file_type=FileType.STL,
+                metadata={"bbox_x_mm": size, "bbox_y_mm": size, "bbox_z_mm": size},
+            )
+            build_file(
+                db_session,
+                model,
+                design_version=version,
+                file_type=FileType.GCODE,
+                recommended=True,
+                revision_label=label,
+                metadata={"estimated_time_s": minutes * 60},
+            )
+
+        response = client.get(
+            "/api/v1/models/page",
+            headers=auth_headers,
+            params={"q": "API Page Versioned"},
+        )
+
+        [card] = response.json()["items"]
+        assert card["file_count"] == 4
+        assert card["gcode_file_count"] == 1
+        assert card["bounding_box"] == {"x_mm": 20.0, "y_mm": 20.0, "z_mm": 20.0}
+        assert card["recommended_revision_label"] == "v1 plate"
+        assert card["print_summary"]["estimated_time_s"] == 30 * 60
 
     def test_reports_the_total_behind_the_page(
         self, client: TestClient, auth_headers, make_model

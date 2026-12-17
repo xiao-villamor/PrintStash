@@ -9,7 +9,7 @@ from typing import Optional
 
 from printstash_core.mesh.measurements import encode_volume
 from pydantic import ValidationError
-from sqlalchemy import Select, bindparam, case, func, text
+from sqlalchemy import Select, and_, bindparam, case, func, text
 from sqlmodel import Session, select
 
 from app.core.time import ensure_utc
@@ -135,11 +135,11 @@ def _file_reads_with_revisions(
         ).all()
     )
     gcode_revision_numbers: dict[int, int] = {}
-    gcode_index = 1
+    gcode_counts: dict[int, int] = defaultdict(int)
     for f, _md in files_with_meta:
         if f.file_type == FileType.GCODE and f.id is not None:
-            gcode_revision_numbers[f.id] = gcode_index
-            gcode_index += 1
+            gcode_counts[f.design_version_id] += 1
+            gcode_revision_numbers[f.id] = gcode_counts[f.design_version_id]
     tags_by_file = _file_tag_names(
         session,
         [f.id for f, _md in files_with_meta if f.id is not None],
@@ -152,6 +152,7 @@ def _file_reads_with_revisions(
             sliced_geometry=SlicedGeometry.GCODE_ONLY if f.id in meshless else None,
             id=f.id,  # type: ignore[arg-type]
             model_id=f.model_id,
+            design_version_id=f.design_version_id,
             original_filename=f.original_filename,
             file_type=f.file_type,
             version=f.version,
@@ -213,6 +214,16 @@ def _model_tag_names(session: Session, model_ids: list[int]) -> dict[int, list[s
     return dict(tags_by_model)
 
 
+# A library card shows its Model's active Design Version: its geometry, its
+# recommended Revision and its slicer estimates. Other versions stay in the
+# Model's history and never leak into the card. The page's active version ids
+# are bound as a parameter rather than joined from ``models``: a join lets the
+# planner scan the whole library through the active-version index.
+_ACTIVE_FILES = File.design_version_id.in_(  # type: ignore[attr-defined]
+    bindparam("version_ids", expanding=True)
+)
+
+
 @lru_cache(maxsize=1)
 def _list_related_queries():
     """Immutable statement structure; each execution binds its page and reader.
@@ -228,7 +239,12 @@ def _list_related_queries():
         select(
             File.model_id,
             func.count(File.id),
-            func.sum(case((File.file_type == FileType.GCODE, 1), else_=0)),
+            # G-code a card can print: the active Design Version's only.
+            func.sum(
+                case(
+                    (and_(File.file_type == FileType.GCODE, _ACTIVE_FILES), 1), else_=0
+                )
+            ),
         )
         .where(File.model_id.in_(bindparam("model_ids", expanding=True)), live(File))  # type: ignore[union-attr]
         .group_by(File.model_id),
@@ -241,12 +257,14 @@ def _list_related_queries():
         )
         .outerjoin(Metadata, Metadata.file_id == File.id)  # type: ignore[arg-type]
         .where(
+            _ACTIVE_FILES,
             File.model_id.in_(bindparam("model_ids", expanding=True)),  # type: ignore[union-attr]
             File.file_type.in_(MESH_TYPES),  # type: ignore[attr-defined]
             live(File),
         )
         .order_by(File.model_id.asc(), File.version.desc()),
         select(File.model_id, File.revision_status, File.revision_label).where(
+            _ACTIVE_FILES,
             File.model_id.in_(bindparam("model_ids", expanding=True)),  # type: ignore[union-attr]
             live(File),
             File.is_recommended == True,  # noqa: E712
@@ -271,6 +289,7 @@ def _list_related_queries():
         select(File.model_id, Metadata)
         .join(File, File.id == Metadata.file_id)
         .where(
+            _ACTIVE_FILES,
             File.model_id.in_(bindparam("model_ids", expanding=True)),  # type: ignore[union-attr]
             File.file_type == FileType.GCODE,
             live(File),
@@ -307,18 +326,20 @@ def _list_related_queries():
 
 
 def mesh_facts(
-    session: Session, model_ids: list[int]
+    session: Session, active_versions: dict[int, int | None]
 ) -> tuple[dict[int, int], dict[int, ModelBoundingBoxRead]]:
     """Each Model's newest mesh File and the extent its card shows.
 
-    The extent is the newest mesh measured on all three axes. The library
-    arrival read uses the same rule to fill a card measured after its page.
+    ``active_versions`` maps each Model to its active Design Version; only that
+    version's meshes count. The extent is the newest mesh measured on all three
+    axes. The library arrival read uses the same rule to fill a card measured
+    after its page.
     """
     mesh_query = _list_related_queries()[2]
     mesh_file_ids: dict[int, int] = {}
     bounding_boxes: dict[int, ModelBoundingBoxRead] = {}
     for model_id, file_id, x_mm, y_mm, z_mm in session.exec(
-        mesh_query, params={"model_ids": model_ids}
+        mesh_query, params=_page_parameters(active_versions)
     ).all():
         mesh_file_ids.setdefault(int(model_id), int(file_id))
         # Newest mesh first: the first one measured on all three axes wins.
@@ -328,6 +349,13 @@ def mesh_facts(
                 ModelBoundingBoxRead(x_mm=x_mm, y_mm=y_mm, z_mm=z_mm),
             )
     return mesh_file_ids, bounding_boxes
+
+
+def _page_parameters(active_versions: dict[int, int | None]) -> dict[str, object]:
+    return {
+        "model_ids": list(active_versions),
+        "version_ids": [v for v in active_versions.values() if v is not None],
+    }
 
 
 def _hydrate_list_rows(
@@ -346,7 +374,10 @@ def _hydrate_list_rows(
         summaries_query,
         history_query,
     ) = _list_related_queries()
-    parameters = {"model_ids": model_ids, "user_id": user.id}
+    active_versions = {
+        m.id: m.active_design_version_id for m in rows if m.id is not None
+    }
+    parameters = {**_page_parameters(active_versions), "user_id": user.id}
     tags_by_model = _model_tag_names(session, model_ids)
     from .previews import summaries as preview_summaries
 
@@ -360,7 +391,7 @@ def _hydrate_list_rows(
         file_counts[int(model_id)] = int(count)
         gcode_counts[int(model_id)] = int(gcode or 0)
 
-    mesh_file_ids, bounding_boxes = mesh_facts(session, model_ids)
+    mesh_file_ids, bounding_boxes = mesh_facts(session, active_versions)
 
     recommended: dict[int, tuple[FileRevisionStatus | None, str | None]] = {}
     for model_id, rev_status, rev_label in session.exec(

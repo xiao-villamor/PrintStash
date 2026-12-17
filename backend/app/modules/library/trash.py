@@ -27,6 +27,9 @@ from app.db.models import (
     Collection,
     CollectionPermission,
     CollectionTagLink,
+    DesignSourceHash,
+    DesignVersion,
+    DesignVersionParent,
     Document,
     ExternalLibrary,
     ExternalLibraryTombstone,
@@ -983,7 +986,9 @@ def hard_delete_file(
         replacement = session.exec(
             select(File)
             .where(
-                File.model_id == file_row.model_id,
+                # The recommendation belongs to the purged Revision's own
+                # Design Version; another version's G-code never inherits it.
+                File.design_version_id == file_row.design_version_id,
                 File.id != file_id,
                 File.file_type == FileType.GCODE,
                 live(File),
@@ -1500,6 +1505,18 @@ def hard_delete_model(
     # ModelTagLink rows. Doing both makes the ORM's cascade try to delete rows
     # this manual DELETE already removed -> StaleDataError on commit (purging any
     # *tagged* model, including the expired-trash cron, would 500).
+    # The Model's design history goes with it. Clear the active pointer first:
+    # it references a version of this Model until the very end.
+    model.active_design_version_id = None
+    session.add(model)
+    session.flush()
+    session.exec(
+        delete(DesignSourceHash).where(col(DesignSourceHash.model_id) == model.id)
+    )
+    session.exec(
+        delete(DesignVersionParent).where(col(DesignVersionParent.model_id) == model.id)
+    )
+    session.exec(delete(DesignVersion).where(col(DesignVersion.model_id) == model.id))
     session.delete(model)
     content_changed(session, "model", [model.id])
 

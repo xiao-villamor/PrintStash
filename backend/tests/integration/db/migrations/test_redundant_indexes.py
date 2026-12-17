@@ -44,7 +44,7 @@ class TestRedundantIndexes:
             for revision in ("fresh", "1abdc2e1a5b7", "f495a54a8a1a"):
                 if revision == "1abdc2e1a5b7":
                     command.downgrade(config, revision)
-                    with Session(engine) as session:
+                    with orm_writable(engine), Session(engine) as session:
                         build_multipart_model(session, "Assembly")
                         source = build_provenance_source(session, build_model(session))
                         for i in range(3):

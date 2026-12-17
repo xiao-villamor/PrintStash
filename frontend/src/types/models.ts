@@ -106,6 +106,8 @@ export interface FileRead {
     | "dxf"
     | "resin";
   version: number;
+  /** The Design Version this file belongs to; G-code numbering restarts in each. */
+  design_version_id: number;
   gcode_revision_number?: number | null;
   size_bytes: number;
   sha256: string;
@@ -121,6 +123,59 @@ export interface FileRead {
   viewer_mesh_url?: string;
   tags: string[];
 }
+
+/** How a Design Version came to exist: recorded on upload or reconstructed by the upgrade. */
+export type DesignVersionOrigin = "created" | "migrated";
+
+export interface DesignVersionParentRead {
+  id: number;
+  number: number;
+}
+
+export interface DesignVersionRead {
+  id: number;
+  model_id: number;
+  number: number;
+  label: string | null;
+  notes: string | null;
+  origin: DesignVersionOrigin;
+  created_at: string;
+  created_by: number | null;
+  created_by_name: string | null;
+  archived_at: string | null;
+  is_active: boolean;
+  /** In recorded order. A parent may lie outside the returned page. */
+  parents: DesignVersionParentRead[];
+  file_count: number;
+  gcode_count: number;
+  primary_file_id: number | null;
+  recommended_file_id: number | null;
+  prints: { completed: number; failed: number; last_printed_at: string | null };
+  /** Slicer estimates of the recommended Revision; null when it has none. */
+  estimated_filament_g: number | null;
+  estimated_time_s: number | null;
+  /** Measured extent of the primary geometry; null until measured. */
+  dimensions: { x_mm: number; y_mm: number; z_mm: number } | null;
+}
+
+export interface DesignVersionPage {
+  model_id: number;
+  active_design_version_id: number | null;
+  total: number;
+  items: DesignVersionRead[];
+  next_before: number | null;
+}
+
+export interface DesignVersionUpdate {
+  label?: string | null;
+  notes?: string | null;
+  archived?: boolean;
+}
+
+export type DesignVersionPreflightRead =
+  | { status: "available" }
+  | { status: "duplicate"; design_version_id: number; design_version_number: number }
+  | { status: "conflict"; model_id: number | null; model_name: string | null };
 
 export interface TrashedSourceFileRead {
   id: number;
@@ -172,6 +227,9 @@ export interface ModelRead {
   starred: boolean;
   /** Opaque; equal to a later `subscribed` acknowledgement's `revision` when no derivative changed. */
   derivatives_revision: string;
+  /** The version printed by default. Null only while the Model has no files. */
+  active_design_version_id: number | null;
+  design_version_count: number;
 }
 
 export interface ModelPrinterFileRead {
@@ -1000,6 +1058,8 @@ export interface ShareLinkRead {
   revoked_at: string | null;
   allow_download: boolean;
   revision_file_ids: number[] | null;
+  /** The one Design Version the link shows; later versions stay private. */
+  design_version_id: number | null;
   access_count: number;
   created_at: string;
   is_active: boolean;
@@ -1014,6 +1074,8 @@ export interface ShareLinkCreate {
   expires_in_days: number;
   allow_download: boolean;
   revision_file_ids?: number[] | null;
+  /** Defaults to the active version. */
+  design_version_id?: number;
 }
 
 export interface ListModelsParams {

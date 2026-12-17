@@ -12,7 +12,7 @@ most misleading. Three traps the builders take away:
   state the app cannot produce. `build_file` advances the counter the way
   ingestion does.
 * **`is_recommended` is an invariant, not a column.** At most one live G-code
-  revision per model is the recommended one. `build_file(recommended=True)`
+  revision per Design Version is the recommended one. `build_file(recommended=True)`
   clears the previous holder, so a test setting up "three revisions, the newest
   recommended" gets the state the app would actually be in.
 """
@@ -35,6 +35,10 @@ from app.core.time import utcnow
 from app.db.models import (
     Collection,
     CollectionTagLink,
+    DesignSourceHash,
+    DesignVersion,
+    DesignVersionOrigin,
+    DesignVersionParent,
     File,
     FileRevisionStatus,
     FileTagLink,
@@ -82,6 +86,7 @@ def detached_file(**overrides: Any) -> File:
     reach those branches at all.
     """
     overrides.setdefault("model_id", 1)
+    overrides.setdefault("design_version_id", 1)
     overrides.setdefault("original_filename", "detached.stl")
     overrides.setdefault("path", "detached/detached.stl")
     overrides.setdefault("file_type", FileType.STL)
@@ -124,7 +129,78 @@ def build_model(
         )
     overrides.setdefault("slug", f"model-{index}")
     overrides.setdefault("hash", f"{index:064d}")
-    return save(session, Model(name=name, **overrides))
+    model = save(session, Model(name=name, **overrides))
+    # Ingestion records the creation key with the Model; v1 binds it later.
+    save(session, DesignSourceHash(sha256=model.hash, model_id=model.id))
+    return model
+
+
+def design_version_id_for(session: Session, model: Model) -> int:
+    """The version a new artifact joins by default: the active one.
+
+    A Model without versions gets v1, made active and bound to its creation
+    key, exactly as its first ingested Artifact would create it.
+    """
+    if model.active_design_version_id is not None:
+        return model.active_design_version_id
+    version = build_design_version(session, model)
+    assert version.id is not None
+    return version.id
+
+
+def build_design_version(
+    session: Session,
+    model: Model,
+    *,
+    parents: tuple[DesignVersion, ...] = (),
+    label: str | None = None,
+    notes: str | None = None,
+    activate: bool | None = None,
+    archived: bool = False,
+    **overrides: Any,
+) -> DesignVersion:
+    """One Design Version under *model*, at the model's next number.
+
+    The first version of a Model is made active (pass ``activate=False`` to
+    build the unusual state of a Model with no active version). Later versions
+    stay inactive unless ``activate=True``, as an upload leaves them.
+    """
+    assert model.id is not None
+    session.refresh(model)
+    first = model.active_design_version_id is None and not parents
+    number = overrides.pop("number", None)
+    if number is None:
+        number = model.next_design_version_number
+    model.next_design_version_number = max(model.next_design_version_number, number + 1)
+    if archived:
+        overrides.setdefault("archived_at", utcnow())
+    overrides.setdefault("origin", DesignVersionOrigin.CREATED)
+    version = save(
+        session,
+        DesignVersion(
+            model_id=model.id, number=number, label=label, notes=notes, **overrides
+        ),
+    )
+    for position, parent in enumerate(parents):
+        session.add(
+            DesignVersionParent(
+                model_id=model.id,
+                version_id=version.id,
+                parent_version_id=parent.id,
+                position=position,
+            )
+        )
+    if activate or (activate is None and first):
+        model.active_design_version_id = version.id
+        unbound = session.get(DesignSourceHash, model.hash)
+        if unbound is not None and unbound.design_version_id is None:
+            unbound.design_version_id = version.id
+            session.add(unbound)
+    session.add(model)
+    session.commit()
+    session.refresh(version)
+    session.refresh(model)
+    return version
 
 
 def build_multipart_model(
@@ -180,6 +256,9 @@ def build_file(
 ) -> File:
     """One artifact under *model*, at the model's next version.
 
+    It joins ``design_version=`` when given, otherwise the active Design
+    Version (v1 is created for a Model that has none).
+
     `recommended=True` also demotes whatever revision held the recommendation, so
     the "exactly one recommended live G-code" invariant holds without the test
     having to know about it.
@@ -200,6 +279,12 @@ def build_file(
         },
     )
     file_type = file_type or _type_from(filename)
+    design_version = overrides.pop("design_version", None)
+    design_version_id = (
+        design_version.id
+        if design_version is not None
+        else design_version_id_for(session, model)
+    )
     index = nth("file")
     version = overrides.pop("version", None)
     if version is None:
@@ -212,7 +297,7 @@ def build_file(
             "deleted_at", trashed if isinstance(trashed, datetime) else utcnow()
         )
     if recommended:
-        _demote_current_recommendation(session, model)
+        _demote_current_recommendation(session, model, design_version_id)
     overrides.setdefault("path", f"{model.slug}/v{version}/{name}")
     overrides.setdefault("size_bytes", 1)
     overrides.setdefault("sha256", unique_hash("file_sha"))
@@ -221,6 +306,7 @@ def build_file(
         session,
         File(
             model_id=model.id,
+            design_version_id=design_version_id,
             original_filename=name,
             file_type=file_type,
             version=version,
@@ -255,9 +341,15 @@ def _type_from(filename: str | None) -> FileType:
         return FileType.GCODE
 
 
-def _demote_current_recommendation(session: Session, model: Model) -> None:
+def _demote_current_recommendation(
+    session: Session, model: Model, design_version_id: int
+) -> None:
     for row in session.exec(
-        select(File).where(File.model_id == model.id, File.is_recommended == True)  # noqa: E712
+        select(File).where(
+            File.model_id == model.id,
+            File.design_version_id == design_version_id,
+            File.is_recommended == True,  # noqa: E712
+        )
     ).all():
         row.is_recommended = False
         session.add(row)

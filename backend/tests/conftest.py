@@ -301,6 +301,7 @@ def _ensure_test_sentinels(engine: Engine = _test_engine) -> None:
         FileType,
         Model,
     )
+    from app.db.session import ensure_sentinel_version
 
     with Session(engine) as session:
         sm = session.exec(
@@ -317,6 +318,7 @@ def _ensure_test_sentinels(engine: Engine = _test_engine) -> None:
         if sf is None:
             sf = File(
                 model_id=sm.id,
+                design_version_id=ensure_sentinel_version(session, sm),
                 path="/dev/null",
                 original_filename="__external__",
                 file_type=FileType.GCODE,

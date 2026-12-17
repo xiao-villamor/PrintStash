@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy import Engine
 from sqlmodel import Session, create_engine, select
 
 from alembic import command
@@ -13,6 +14,7 @@ from app.db.migrate import _alembic_config, run_migrations
 from app.db.models import (
     DispatchResolution,
     File,
+    FileType,
     PrintDispatchResolution,
     PrinterDispatchLease,
     PrintJob,
@@ -38,13 +40,55 @@ from app.modules.printing import (
 )
 from tests.containers import fresh_postgres_database
 from tests.factories import (
-    a_gcode_artifact,
     build_print_job,
     build_printer,
     build_system_config,
     build_user,
+    detached_file,
 )
+from tests.factories.migration_rows import seed_schema_row
 from tests.factories.stock_reservations import build_plain_demand
+
+
+def _legacy_artifact(engine: Engine) -> File:
+    """A G-code artifact written at a revision before Design Versions.
+
+    The current factories also write the version tables, which this revision
+    lacks, so the rows go through the schema the database actually has. The
+    returned row is detached and carries only what a job needs; the upgrade
+    gives the artifact its Model's first version.
+    """
+    with engine.begin() as connection:
+        seed_schema_row(
+            connection,
+            "models",
+            id=1,
+            name="Legacy direct send",
+            slug="legacy-direct-send",
+            hash="1" * 64,
+            edit_version=1,
+            next_file_version=2,
+        )
+        seed_schema_row(
+            connection,
+            "files",
+            id=1,
+            model_id=1,
+            original_filename="legacy-direct-send.gcode",
+            path="legacy-direct-send/v1/legacy-direct-send.gcode",
+            file_type="GCODE",
+            version=1,
+            size_bytes=1,
+            sha256="2" * 64,
+            is_recommended=False,
+            is_external=False,
+        )
+    return detached_file(
+        id=1,
+        model_id=1,
+        original_filename="legacy-direct-send.gcode",
+        file_type=FileType.GCODE,
+    )
 
 
 class TestSettleUnknown:
@@ -82,6 +126,7 @@ class TestSettleUnknown:
             ),
         )
         try:
+            artifact = _legacy_artifact(engine)
             with Session(engine) as session:
                 user = build_user(session, superuser=True)
                 system = build_system_config(
@@ -89,7 +134,6 @@ class TestSettleUnknown:
                     spoolman_enabled=True,
                     spoolman_base_url="http://stock.test",
                 )
-                artifact = a_gcode_artifact(session, "Legacy direct send")
                 printer = build_printer(session)
                 job = build_print_job(
                     session,

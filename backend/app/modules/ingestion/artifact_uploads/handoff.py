@@ -13,27 +13,33 @@ from pathlib import Path
 
 from sqlmodel import Session, select
 
+from app.core.errors import ErrorKind, OperationError
 from app.core.metrics import record_artifact_upload_event
 from app.core.time import utcnow
 from app.db.models import (
     SUFFIX_TO_FILE_TYPE,
     ArtifactUploadSession,
     ArtifactUploadState,
+    CollectionRole,
     FileRevisionStatus,
     FileType,
     JobKind,
     JobState,
     Model,
     StagingLease,
+    User,
 )
 from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
+from app.modules.identity import rbac
 from app.modules.ingestion import staging_leases
 from app.modules.ingestion.ingestion import (
     StagedArtifact,
+    add_design_version_to_model,
     add_gcode_revision_to_model,
     ingest_staged_file,
 )
+from app.modules.library import design_versions
 from app.modules.work.contracts import JobContext, JobOutcome
 from app.modules.work.jobs import TERMINAL_STATES, status_of
 from app.modules.work.jobs import jobs as registry
@@ -52,6 +58,24 @@ def _staged_path(session: Session, job_id: str) -> Path | None:
         select(StagingLease).where(StagingLease.job_id == job_id)
     ).first()
     return Path(lease.path) if lease is not None else None
+
+
+def _authorized_model(
+    session: Session, target_id: str | None, owner_user_id: int | None
+) -> Model:
+    """The target Model, checked against the uploader's access at apply time."""
+    model = session.exec(
+        select(Model).where(Model.id == int(target_id or ""), live(Model))
+    ).first()
+    if model is None:
+        raise OperationError("model_not_found", kind=ErrorKind.NOT_FOUND)
+    owner = session.get(User, owner_user_id) if owner_user_id is not None else None
+    if owner is None:
+        raise OperationError("forbidden", kind=ErrorKind.FORBIDDEN)
+    rbac.require_model_collection_role(
+        session, owner, model.collection_id, CollectionRole.EDIT
+    )
+    return model
 
 
 def run_verified_upload_ingestion(
@@ -88,33 +112,59 @@ def run_verified_upload_ingestion(
 
     if staged_path is None or not staged_path.exists():
         job_context.finish(JobOutcome.FAILED, error="staging_expired", retryable=False)
-    elif purpose == "revision":
-        job_context.update(label="Attaching revision")
+    elif purpose in {"revision", "design_version"}:
+        job_context.update(
+            label="Attaching revision"
+            if purpose == "revision"
+            else "Publishing design version"
+        )
         try:
             with session_factory.scoped_session() as session:
-                model = session.exec(
-                    select(Model).where(Model.id == int(target_id or ""), live(Model))
-                ).first()
-                if model is None:
-                    raise ValueError("model_not_found")
-                file_row = add_gcode_revision_to_model(
-                    session=session,
-                    model=model,
-                    staged_path=staged_path,
-                    staged_origin=staged_origin,
-                    original_filename=filename,
-                    revision_label=options.get("revision_label"),
-                    revision_status=FileRevisionStatus(
-                        options.get("revision_status") or FileRevisionStatus.NEEDS_TEST
-                    ),
-                    revision_notes=options.get("revision_notes"),
-                    is_recommended=bool(options.get("is_recommended", False)),
-                )
+                model = _authorized_model(session, target_id, owner_user_id)
+                ingestion_key = f"artifact-upload:{upload_id}"
+                if purpose == "revision":
+                    file_row = add_gcode_revision_to_model(
+                        session=session,
+                        model=model,
+                        staged_path=staged_path,
+                        staged_origin=staged_origin,
+                        original_filename=filename,
+                        revision_label=options.get("revision_label"),
+                        revision_status=FileRevisionStatus(
+                            options.get("revision_status")
+                            or FileRevisionStatus.NEEDS_TEST
+                        ),
+                        revision_notes=options.get("revision_notes"),
+                        is_recommended=bool(options.get("is_recommended", False)),
+                        design=design_versions.revision_target(
+                            session, model.id, options.get("design_version_id")
+                        ),
+                        ingestion_key=ingestion_key,
+                    )
+                else:
+                    file_row = add_design_version_to_model(
+                        session=session,
+                        model=model,
+                        staged_path=staged_path,
+                        staged_origin=staged_origin,
+                        original_filename=filename,
+                        parent_ids=tuple(options.get("parent_version_ids") or ()),
+                        label=options.get("version_label"),
+                        notes=options.get("version_notes"),
+                        created_by=owner_user_id,
+                        ingestion_key=ingestion_key,
+                    )
                 job_context.finish(
                     JobOutcome.COMPLETED,
                     model_id=model.id,
                     file_id=file_row.id,
+                    design_version_id=file_row.design_version_id,
                 )
+        except OperationError as exc:
+            # The request no longer fits the Model (a permission was revoked,
+            # a parent archived, the geometry claimed meanwhile): retrying
+            # cannot change the answer.
+            job_context.finish(JobOutcome.FAILED, error=exc.code, retryable=False)
         except Exception:
             job_context.finish(
                 JobOutcome.FAILED,

@@ -61,6 +61,7 @@ from app.modules.ingestion.archive_walk import RefusedArchive
 from app.modules.ingestion.ingestion import (
     ArtifactCommand,
     ExternalIndexed,
+    SourceDesign,
     persist_artifact,
     resolve_or_create_model,
 )
@@ -637,6 +638,7 @@ def _index_external_file(
             original_filename=source_path.name,
             file_type=file_type,
             blob_hash=blob_hash,
+            design=SourceDesign(blob_hash),
             destination=ExternalIndexed(
                 str(source_path),
                 library.id,
@@ -956,6 +958,7 @@ def _index_remote_file(
                 original_filename=source_name.name,
                 file_type=file_type,
                 blob_hash=blob_hash,
+                design=SourceDesign(blob_hash),
                 destination=ExternalIndexed(
                     _remote_uri(library, entry.key),
                     library.id,

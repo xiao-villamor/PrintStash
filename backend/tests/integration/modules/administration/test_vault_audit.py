@@ -49,10 +49,12 @@ from app.modules.storage.storage_utils import (
 )
 from tests.factories import (
     build_collection,
+    build_design_version,
     build_job,
     build_model,
     build_owned_storage_object,
     build_user,
+    design_version_id_for,
     detached_collection,
     detached_file,
 )
@@ -93,6 +95,8 @@ def _make_file(session: Session, model: Model, **overrides) -> File:
         sha256="a" * 64,
     )
     defaults.update(overrides)
+    if "design_version_id" not in defaults:
+        defaults["design_version_id"] = design_version_id_for(session, model)
     row = detached_file(**defaults)
     session.add(row)
     session.commit()
@@ -1149,6 +1153,46 @@ class TestCheckDatabase:
         ).all()
         assert any(f.code == "recommended_revision_missing" for f in findings)
 
+    def test_check_database_checks_the_recommendation_of_each_design_version(
+        self, db_session: Session
+    ) -> None:
+        user = _make_user(db_session, "db-owner-versions")
+        run = _make_run(db_session, user)
+        model = _make_model(db_session, "versioned-rec")
+        v1 = build_design_version(db_session, model)
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        _make_file(
+            db_session,
+            model,
+            design_version_id=v1.id,
+            file_type=FileType.GCODE,
+            is_recommended=True,
+            path="v1.gcode",
+        )
+        _make_file(
+            db_session,
+            model,
+            design_version_id=v2.id,
+            file_type=FileType.GCODE,
+            is_recommended=False,
+            path="v2.gcode",
+            version=2,
+        )
+
+        vault_audit._check_database(db_session, run)
+
+        from sqlmodel import select
+
+        findings = db_session.exec(
+            select(VaultAuditFinding).where(
+                VaultAuditFinding.run_id == run.id,
+                VaultAuditFinding.code == "recommended_revision_missing",
+            )
+        ).all()
+        assert [json.loads(f.details_json)["design_version_id"] for f in findings] == [
+            v2.id
+        ]
+
     def test_check_database_flags_metadata_missing(self, db_session: Session) -> None:
         user = _make_user(db_session, "db-owner3")
         run = _make_run(db_session, user)
@@ -1634,6 +1678,62 @@ class TestRestoreRecommended:
         db_session.refresh(older)
         assert newer.is_recommended is True
         assert older.is_recommended is False
+
+    def test_repair_restores_a_recommendation_within_each_design_version(
+        self, db_session: Session
+    ) -> None:
+        user = _make_user(db_session, "repair-owner-versions")
+        model = _make_model(db_session, "repair-versions")
+        v1 = build_design_version(db_session, model)
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        kept = _make_file(
+            db_session,
+            model,
+            design_version_id=v1.id,
+            file_type=FileType.GCODE,
+            path="v1-old.gcode",
+            version=1,
+            is_recommended=True,
+        )
+        v1_newer = _make_file(
+            db_session,
+            model,
+            design_version_id=v1.id,
+            file_type=FileType.GCODE,
+            path="v1-new.gcode",
+            version=3,
+            is_recommended=False,
+        )
+        v2_only = _make_file(
+            db_session,
+            model,
+            design_version_id=v2.id,
+            file_type=FileType.GCODE,
+            path="v2.gcode",
+            version=2,
+            is_recommended=False,
+        )
+        finding = VaultAuditFinding(
+            run_id=_make_run(db_session, user).id,
+            code="recommended_revision_missing",
+            severity=VaultAuditSeverity.WARNING,
+            resource_type="model",
+            resource_identifier=model.name,
+            repair_action="restore_recommended_revision",
+            details_json=json.dumps({"model_id": model.id, "design_version_id": v2.id}),
+        )
+        db_session.add(finding)
+        db_session.commit()
+        db_session.refresh(finding)
+
+        vault_audit.repair_finding(db_session, finding.id, user.id)
+
+        for row in (kept, v1_newer, v2_only):
+            db_session.refresh(row)
+        # v1 already had its one recommendation; only v2 gains one, from its
+        # own G-code, never from v1's newer file.
+        assert (kept.is_recommended, v1_newer.is_recommended) == (True, False)
+        assert v2_only.is_recommended is True
 
     def test_repair_finding_restore_recommended_revision_no_files_leaves_unresolved(
         self,

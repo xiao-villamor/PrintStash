@@ -1177,6 +1177,18 @@
             ],
             "title": "Collection"
           },
+          "design_version_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design Version Id"
+          },
           "filename": {
             "maxLength": 512,
             "minLength": 1,
@@ -1206,11 +1218,27 @@
             ],
             "title": "Model Name"
           },
+          "parent_version_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 8,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Version Ids"
+          },
           "purpose": {
             "enum": [
               "model",
               "gcode",
               "revision",
+              "design_version",
               "archive",
               "browser_capture",
               "url_import",
@@ -1325,6 +1353,30 @@
             "minLength": 1,
             "title": "Target Role",
             "type": "string"
+          },
+          "version_label": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Label"
+          },
+          "version_notes": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Notes"
           }
         },
         "required": [
@@ -2930,6 +2982,19 @@
       },
       "Body_add_gcode_revision_api_v1_models__model_id__gcode_revisions_post": {
         "properties": {
+          "design_version_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Design Version the revision was sliced from; required when the model has several.",
+            "title": "Design Version Id"
+          },
           "file": {
             "contentMediaType": "application/octet-stream",
             "description": "The .gcode revision file",
@@ -9782,6 +9847,443 @@
         "title": "DerivativeStatus",
         "type": "string"
       },
+      "DesignVersionActivate": {
+        "properties": {
+          "expected_active_version_id": {
+            "minimum": 1.0,
+            "title": "Expected Active Version Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_active_version_id"
+        ],
+        "title": "DesignVersionActivate",
+        "type": "object"
+      },
+      "DesignVersionDimensionsRead": {
+        "description": "Measured extent of the version's primary geometry.",
+        "properties": {
+          "x_mm": {
+            "title": "X Mm",
+            "type": "number"
+          },
+          "y_mm": {
+            "title": "Y Mm",
+            "type": "number"
+          },
+          "z_mm": {
+            "title": "Z Mm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x_mm",
+          "y_mm",
+          "z_mm"
+        ],
+        "title": "DesignVersionDimensionsRead",
+        "type": "object"
+      },
+      "DesignVersionOrigin": {
+        "description": "How a Design Version came to exist.",
+        "enum": [
+          "created",
+          "migrated"
+        ],
+        "title": "DesignVersionOrigin",
+        "type": "string"
+      },
+      "DesignVersionPage": {
+        "description": "Newest first. ``next_before`` continues with older numbers.",
+        "properties": {
+          "active_design_version_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Design Version Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DesignVersionRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model_id",
+          "total",
+          "items"
+        ],
+        "title": "DesignVersionPage",
+        "type": "object"
+      },
+      "DesignVersionParentRead": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "number"
+        ],
+        "title": "DesignVersionParentRead",
+        "type": "object"
+      },
+      "DesignVersionPreflight": {
+        "properties": {
+          "parent_version_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 8,
+            "title": "Parent Version Ids",
+            "type": "array"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-fA-F]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha256"
+        ],
+        "title": "DesignVersionPreflight",
+        "type": "object"
+      },
+      "DesignVersionPreflightRead": {
+        "description": "Whether geometry with this digest can found a new version here.\n\n``duplicate`` names the version of this Model that already holds it.\n``conflict`` names another Model only when the caller may view it.",
+        "properties": {
+          "design_version_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design Version Id"
+          },
+          "design_version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design Version Number"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "status": {
+            "enum": [
+              "available",
+              "duplicate",
+              "conflict"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "DesignVersionPreflightRead",
+        "type": "object"
+      },
+      "DesignVersionPrintsRead": {
+        "description": "Recorded print outcomes of the version's own G-code Revisions.",
+        "properties": {
+          "completed": {
+            "default": 0,
+            "title": "Completed",
+            "type": "integer"
+          },
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "last_printed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Printed At"
+          }
+        },
+        "title": "DesignVersionPrintsRead",
+        "type": "object"
+      },
+      "DesignVersionRead": {
+        "properties": {
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name"
+          },
+          "dimensions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DesignVersionDimensionsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estimated_filament_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Filament G"
+          },
+          "estimated_time_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Time S"
+          },
+          "file_count": {
+            "default": 0,
+            "title": "File Count",
+            "type": "integer"
+          },
+          "gcode_count": {
+            "default": 0,
+            "title": "Gcode Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/DesignVersionOrigin"
+          },
+          "parents": {
+            "items": {
+              "$ref": "#/components/schemas/DesignVersionParentRead"
+            },
+            "title": "Parents",
+            "type": "array"
+          },
+          "primary_file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary File Id"
+          },
+          "prints": {
+            "$ref": "#/components/schemas/DesignVersionPrintsRead"
+          },
+          "recommended_file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommended File Id"
+          }
+        },
+        "required": [
+          "id",
+          "model_id",
+          "number",
+          "origin",
+          "created_at",
+          "is_active"
+        ],
+        "title": "DesignVersionRead",
+        "type": "object"
+      },
+      "DesignVersionUpdate": {
+        "properties": {
+          "archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "title": "DesignVersionUpdate",
+        "type": "object"
+      },
       "DeviceInfo": {
         "additionalProperties": false,
         "properties": {
@@ -12457,6 +12959,10 @@
       },
       "FileRead": {
         "properties": {
+          "design_version_id": {
+            "title": "Design Version Id",
+            "type": "integer"
+          },
           "file_type": {
             "$ref": "#/components/schemas/FileType"
           },
@@ -12596,6 +13102,7 @@
         "required": [
           "id",
           "model_id",
+          "design_version_id",
           "original_filename",
           "file_type",
           "version",
@@ -23343,6 +23850,17 @@
       },
       "ModelRead": {
         "properties": {
+          "active_design_version_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Design Version Id"
+          },
           "collection": {
             "anyOf": [
               {
@@ -23395,6 +23913,11 @@
               }
             ],
             "title": "Description"
+          },
+          "design_version_count": {
+            "default": 0,
+            "title": "Design Version Count",
+            "type": "integer"
           },
           "edit_epoch": {
             "pattern": "^[0-9a-f]{32}$",
@@ -29026,6 +29549,17 @@
             "title": "Currency",
             "type": "string"
           },
+          "design_version_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design Version Id"
+          },
           "excluded": {
             "additionalProperties": {
               "type": "integer"
@@ -29071,6 +29605,7 @@
         },
         "required": [
           "model_id",
+          "design_version_id",
           "printer_id",
           "printer_status",
           "currency",
@@ -37065,6 +37600,18 @@
             "title": "Allow Download",
             "type": "boolean"
           },
+          "design_version_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design Version Id"
+          },
           "expires_in_days": {
             "default": 7,
             "maximum": 365.0,
@@ -37105,6 +37652,17 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "design_version_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design Version Id"
           },
           "expires_at": {
             "format": "date-time",
@@ -37187,6 +37745,17 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "design_version_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design Version Id"
           },
           "expires_at": {
             "format": "date-time",
@@ -55208,6 +55777,25 @@
               ],
               "title": "Plate Index"
             }
+          },
+          {
+            "description": "Design Version to print; defaults to the active one",
+            "in": "query",
+            "name": "design_version_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Design Version to print; defaults to the active one",
+              "title": "Design Version Id"
+            }
           }
         ],
         "responses": {
@@ -63738,6 +64326,328 @@
         ]
       }
     },
+    "/api/v1/models/{model_id}/design-versions": {
+      "get": {
+        "operationId": "list_design_versions_api_v1_models__model_id__design_versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Continue with version numbers below this one",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 2,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Continue with version numbers below this one",
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignVersionPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List a model's Design Versions, newest first",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/models/{model_id}/design-versions/preflight": {
+      "post": {
+        "operationId": "preflight_design_version_api_v1_models__model_id__design_versions_preflight_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesignVersionPreflight"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignVersionPreflightRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Check geometry and parents before uploading a new Design Version",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/models/{model_id}/design-versions/{version_id}": {
+      "get": {
+        "operationId": "get_design_version_api_v1_models__model_id__design_versions__version_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignVersionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read one Design Version",
+        "tags": [
+          "models"
+        ]
+      },
+      "patch": {
+        "operationId": "update_design_version_api_v1_models__model_id__design_versions__version_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesignVersionUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignVersionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Edit a Design Version's label or notes, or archive it",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/models/{model_id}/design-versions/{version_id}/activate": {
+      "post": {
+        "description": "Only this request changes the active version. Uploading a version or printing one never does. Fails with 409 when the active version is no longer the expected one.",
+        "operationId": "activate_design_version_api_v1_models__model_id__design_versions__version_id__activate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesignVersionActivate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignVersionPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Make a Design Version the one the library shows",
+        "tags": [
+          "models"
+        ]
+      }
+    },
     "/api/v1/models/{model_id}/files/{file_id}": {
       "delete": {
         "operationId": "trash_source_file_api_v1_models__model_id__files__file_id__delete",
@@ -63907,7 +64817,7 @@
         ]
       },
       "patch": {
-        "description": "Updates G-code revision fields for a file under a model. Only G-code files are supported. Marking a file recommended clears the marker from other G-code files on the same model.",
+        "description": "Updates G-code revision fields for a file under a model. Only G-code files are supported. Marking a file recommended clears the marker from the other G-code files of its Design Version. The marker is never simply removed: unmarking the recommended Revision returns 409 recommended_revision_required; mark another Revision instead.",
         "operationId": "update_file_revision_api_v1_models__model_id__files__file_id__revision_patch",
         "parameters": [
           {

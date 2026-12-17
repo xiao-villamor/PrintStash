@@ -49,6 +49,7 @@ from app.modules.ingestion.artifact_uploads import (
 )
 from app.modules.ingestion.artifact_uploads import handoff as upload_handoff
 from app.modules.ingestion.artifact_uploads.api_chunks import CHUNK_SIZE, ApiChunkError
+from app.modules.library import design_versions
 from app.modules.work import service as work_service
 from app.schemas.artifact_uploads import (
     ArtifactUploadChunkRead,
@@ -167,6 +168,13 @@ def _validate_purpose_file(request: ArtifactUploadCreate) -> None:
         allowed = suffix in ingest_background.GCODE_SUFFIXES or is_sliced_filename(
             request.filename
         )
+    elif request.purpose == "design_version":
+        # A version is founded by geometry; sliced output joins one as a Revision.
+        from app.modules.media.sliced_gcode import is_sliced_filename
+
+        allowed = suffix in ingest_background.MESH_SUFFIXES and not is_sliced_filename(
+            request.filename
+        )
     elif request.purpose in {"model", "external_writeback"}:
         allowed = suffix in ingest_background.SOURCE_SUFFIXES
     elif request.purpose == "archive":
@@ -177,12 +185,25 @@ def _validate_purpose_file(request: ArtifactUploadCreate) -> None:
         raise HTTPException(status_code=400, detail="unsupported_file_type")
 
 
-def _require_revision_target(
+_MODEL_TARGETS = {
+    "revision": "model_revision",
+    "design_version": "model_design_version",
+}
+
+
+def _require_model_target(
     session: Session, user: User, request: ArtifactUploadCreate
 ) -> None:
-    if request.purpose != "revision":
+    """Check a Model-bound upload against the Model as it is now.
+
+    Runs when the session is created and again when it is finalized, so a
+    revoked permission or a parent that no longer fits refuses the upload
+    before its bytes are handed to the Job (which checks once more).
+    """
+    role = _MODEL_TARGETS.get(request.purpose)
+    if role is None:
         return
-    if request.target_role != "model_revision" or request.target_id is None:
+    if request.target_role != role or request.target_id is None:
         raise HTTPException(status_code=422, detail="revision_target_required")
     try:
         model_id = int(request.target_id)
@@ -194,6 +215,19 @@ def _require_revision_target(
     rbac.require_model_collection_role(
         session, user, model.collection_id, CollectionRole.EDIT
     )
+    if request.purpose == "revision":
+        design_versions.revision_target(session, model_id, request.design_version_id)
+        if request.design_version_id is not None:
+            design_versions.require_open_version(
+                session, model_id, request.design_version_id
+            )
+    else:
+        design_versions.check_new_version(
+            session,
+            model_id,
+            tuple(request.parent_version_ids or ()),
+            request.sha256.lower() if request.sha256 else None,
+        )
 
 
 @router.post(
@@ -217,8 +251,8 @@ def create_artifact_upload(
         if request.size_bytes > settings.max_upload_bytes:
             raise HTTPException(status_code=413, detail="upload_too_large")
         _validate_purpose_file(request)
-        _require_revision_target(session, current_user, request)
-        if request.purpose != "revision":
+        _require_model_target(session, current_user, request)
+        if request.purpose not in _MODEL_TARGETS:
             _require_ingest_collection(session, current_user, request.collection)
             _validate_target_library(session, request.target_library_id)
         manager = _manager(session)
@@ -244,6 +278,10 @@ def create_artifact_upload(
                         else None,
                         "revision_notes": request.revision_notes,
                         "is_recommended": request.is_recommended,
+                        "design_version_id": request.design_version_id,
+                        "parent_version_ids": request.parent_version_ids,
+                        "version_label": request.version_label,
+                        "version_notes": request.version_notes,
                         "_idempotency_key": idempotency_key,
                     },
                 ),
@@ -495,12 +533,12 @@ def finalize_artifact_upload(
                     sha256=pending.client_sha256,
                     **options,
                 )
-                _require_revision_target(
+                _require_model_target(
                     session,
                     current_user,
                     pending_request,
                 )
-                if pending.purpose != "revision":
+                if pending.purpose not in _MODEL_TARGETS:
                     _require_ingest_collection(
                         session, current_user, options.get("collection")
                     )

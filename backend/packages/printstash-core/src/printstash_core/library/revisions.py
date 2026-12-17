@@ -1,4 +1,4 @@
-"""Delete a live G-code Revision without losing its Model's recommendation.
+"""Delete a live G-code Revision without losing its Design Version's recommendation.
 
 The adapter authorizes and locks the Model before supplying its live Artifacts.
 The operation owns the transaction; storage cleanup is deliberately not part of
@@ -26,6 +26,8 @@ class RevisionSnapshot:
     version: int
     file_type: str
     is_recommended: bool
+    # Recommendation is scoped to one Design Version; promotion never crosses it.
+    design_version_id: int
 
 
 @dataclass(frozen=True)
@@ -67,7 +69,11 @@ class RevisionUnitOfWork(Protocol):
 def delete_revision(
     model_id: int, file_id: int, *, uow: RevisionUnitOfWork
 ) -> RevisionDeletion:
-    """Soft-delete one Revision and promote the newest surviving G-code if needed."""
+    """Soft-delete one Revision and promote the newest surviving G-code if needed.
+
+    The successor comes from the deleted Revision's own Design Version: each
+    version keeps exactly one recommended Revision while it has live G-code.
+    """
     with uow:
         state = uow.load(model_id)
         target = next((file for file in state.files if file.id == file_id), None)
@@ -81,7 +87,9 @@ def delete_revision(
                 (
                     file
                     for file in state.files
-                    if file.id != file_id and file.file_type == "gcode"
+                    if file.id != file_id
+                    and file.file_type == "gcode"
+                    and file.design_version_id == target.design_version_id
                 ),
                 key=lambda file: file.version,
                 default=None,

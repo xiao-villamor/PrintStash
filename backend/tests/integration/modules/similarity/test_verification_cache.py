@@ -14,6 +14,7 @@ from app.db.models import (
     SimilarityEmptyVerification,
 )
 from app.modules.similarity import candidates, review, verification_cache
+from tests.factories import design_version_id_for
 from tests.factories.geometry import tetrahedron
 
 
@@ -113,7 +114,10 @@ class TestVerificationCache:
     def test_rechecks_reassigned_artifact(self, db_session, verified_pair, make_model):
         first, _ = verified_pair
         artifact = db_session.get(File, first.file_id)
-        artifact.model_id = make_model().id
+        target = make_model()
+        # An Artifact belongs to a version of its own Model, so it moves with one.
+        artifact.design_version_id = design_version_id_for(db_session, target)
+        artifact.model_id = target.id
         db_session.add(artifact)
         db_session.commit()
 

@@ -247,10 +247,8 @@ class TestRunVerifiedUploadIngestion:
 
         status = jobs.get(job_id)
         assert status is not None
-        assert (status.state, status.error) == (
-            "failed",
-            "artifact_revision_ingestion_failed",
-        )
+        # The Model is gone for good: the precise reason, and no retry.
+        assert (status.state, status.error) == ("failed", "model_not_found")
 
     def test_fails_an_unsupported_purpose_without_a_retry(
         self,

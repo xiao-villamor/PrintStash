@@ -86,9 +86,12 @@ class FileRead(BaseModel):
     )
     id: int
     model_id: int
+    # The Design Version this Artifact belongs to; never changes.
+    design_version_id: int
     original_filename: str
     file_type: FileType
     version: int
+    # 1-based among the G-code Revisions of the same Design Version.
     gcode_revision_number: Optional[int] = None
     size_bytes: int
     sha256: str
@@ -203,6 +206,9 @@ class ModelRead(EditingBase):
     created_at: datetime
     updated_at: datetime
     files: List[FileRead] = []
+    # The Design Version the library shows; None until the first Artifact.
+    active_design_version_id: Optional[int] = None
+    design_version_count: int = 0
     trashed_source_files: List[TrashedSourceFileRead] = []
     # Set on the detail read while Library sources are on and the Model has an
     # indexed file; None for a vault-only Model and in list reads.

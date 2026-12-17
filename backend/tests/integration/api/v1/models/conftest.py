@@ -24,6 +24,7 @@ from app.db.models import (
     User,
 )
 from tests import factories
+from tests.factories.library import design_version_id_for
 
 
 @pytest.fixture
@@ -61,8 +62,11 @@ def make_file(db_session: Session):
     ) -> File:
         made["n"] += 1
         name = filename or f"file-{made['n']}.gcode"
+        design_version_id = overrides.pop("design_version_id", None)
         row = File(
             model_id=model.id,
+            design_version_id=design_version_id
+            or design_version_id_for(db_session, model),
             path=f"/data/files/{model.slug}/v{made['n']}/{name}",
             original_filename=name,
             file_type=file_type,

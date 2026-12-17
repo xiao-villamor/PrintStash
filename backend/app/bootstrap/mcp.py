@@ -261,6 +261,21 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
         return {**response.json(), "etag": response.headers["etag"]}
 
     @server.tool(annotations=READ_ONLY)
+    async def list_design_versions(
+        model_id: ModelId,
+        limit: Annotated[int, Field(ge=1, le=200)] = 100,
+        before: Annotated[int, Field(ge=2)] | None = None,
+    ) -> dict[str, Any]:
+        """List a Model's Design Versions, newest first, with parents, the active version, recommended G-code and print outcomes per version."""
+        params: dict[str, Any] = {"limit": limit}
+        if before is not None:
+            params["before"] = before
+        response = await request(
+            "GET", f"models/{model_id}/design-versions", params=params
+        )
+        return response.json()
+
+    @server.tool(annotations=READ_ONLY)
     async def get_download_link(file_id: ModelId) -> dict[str, str]:
         """Get a short-lived source download URL for a file you can read."""
         result = await request("GET", f"files/{file_id}/slicer-url")

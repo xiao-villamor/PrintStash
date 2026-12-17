@@ -23,6 +23,7 @@ const artifact: FileRead = {
   original_filename: "bracket.stl",
   file_type: "stl",
   version: 1,
+  design_version_id: 1,
   gcode_revision_number: null,
   size_bytes: 1024,
   sha256: "b".repeat(64),
@@ -58,6 +59,8 @@ const updatedModel: ModelRead = {
   files: [{ ...artifact, tags: ["Existing", "Workshop"] }],
   starred: false,
   derivatives_revision: "0",
+  active_design_version_id: 1,
+  design_version_count: 1,
 };
 
 describe("FilesTab", () => {

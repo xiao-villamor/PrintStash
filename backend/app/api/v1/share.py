@@ -11,6 +11,8 @@ Two routers with very different trust levels:
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlmodel import Session
 
@@ -55,6 +57,17 @@ router = APIRouter(
 )
 
 
+@dataclass(frozen=True)
+class _PinnedCover:
+    """The cover columns of a shared Model, seen through its link's version."""
+
+    id: int | None
+    cover_filename: str | None
+    thumbnail_file_id: int | None
+    thumbnail_path: str | None
+    active_design_version_id: int | None
+
+
 @router.get("/{token}", summary="Public read-only view of a shared model")
 def get_shared_model(token: str, session: Session = Depends(get_session)):
     link = share.resolve_share(session, token)
@@ -66,7 +79,16 @@ def get_shared_model(token: str, session: Session = Depends(get_session)):
     if model is None:
         raise HTTPException(status_code=404, detail="not_found")
     root = f"/api/v1/share/{token}"
-    preview = previews.summaries(session, [model], root=root)[link.model_id]
+    # The preview stands for the pinned Design Version, never the active one.
+    shared_thumbnail = share.shared_thumbnail_file_id(session, link, model)
+    pinned = _PinnedCover(
+        id=model.id,
+        cover_filename=model.cover_filename,
+        thumbnail_file_id=shared_thumbnail,
+        thumbnail_path=None if shared_thumbnail is None else model.thumbnail_path,
+        active_design_version_id=link.design_version_id,
+    )
+    preview = previews.summaries(session, [pinned], root=root)[link.model_id]
     if preview.kind == "artifact":
         share.share_file_or_404(session, link, preview.file_id)
     from app.modules.derivatives.policy import render_appearance
@@ -102,10 +124,13 @@ def get_shared_thumbnail(
                 "X-Content-Type-Options": "nosniff",
             },
         )
-    if model is None or model.thumbnail_file_id is None:
+    thumbnail_file_id = (
+        None if model is None else share.shared_thumbnail_file_id(session, link, model)
+    )
+    if model is None or thumbnail_file_id is None:
         raise HTTPException(status_code=404, detail="not_found")
     return thumbnail_response(
-        model.thumbnail_file_id,
+        thumbnail_file_id,
         request,
         thumbnail_path=model.thumbnail_path,
         purpose=DeliveryPurpose.PUBLIC_SHARE,
@@ -224,6 +249,7 @@ def create_model_share(
         expires_in_days=body.expires_in_days,
         allow_download=body.allow_download,
         revision_file_ids=body.revision_file_ids,
+        design_version_id=body.design_version_id,
         created_by=current_user.id,
     )
     read = share.to_read(link)

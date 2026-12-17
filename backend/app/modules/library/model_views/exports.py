@@ -231,6 +231,7 @@ def export_payload(session: Session, user: User) -> dict:
                 tags_by_model[int(model_id)].append(tag_name)
 
         files_by_model: dict[int, list[dict]] = defaultdict(list)
+        # Revision numbers count within each Design Version, as in the detail.
         gcode_counts: dict[int, int] = defaultdict(int)
         profiles = cost_profiles(session)
         file_rows = session.exec(
@@ -253,12 +254,13 @@ def export_payload(session: Session, user: User) -> dict:
         for file_row, metadata in file_rows:
             gcode_revision_number = None
             if file_row.file_type == FileType.GCODE:
-                gcode_counts[file_row.model_id] += 1
-                gcode_revision_number = gcode_counts[file_row.model_id]
+                gcode_counts[file_row.design_version_id] += 1
+                gcode_revision_number = gcode_counts[file_row.design_version_id]
             files_by_model[file_row.model_id].append(
                 FileRead(
                     id=file_row.id,  # type: ignore[arg-type]
                     model_id=file_row.model_id,
+                    design_version_id=file_row.design_version_id,
                     original_filename=file_row.original_filename,
                     file_type=file_row.file_type,
                     version=file_row.version,
@@ -293,6 +295,7 @@ def export_payload(session: Session, user: User) -> dict:
                 "created_at": model.created_at.isoformat(),
                 "updated_at": model.updated_at.isoformat(),
                 "files": files_by_model.get(model.id or 0, []),
+                "active_design_version_id": model.active_design_version_id,
                 "provenance": {
                     "schema_version": 2,
                     "sources": provenance_by_model.get(model.id or 0, []),

@@ -1,3 +1,4 @@
+import { versionFiles } from "@/features/library/design-versions";
 /**
  * What the library inspector's preview shows when it opens.
  *
@@ -35,5 +36,5 @@ export function opensOnImages(model: ModelRead): boolean {
 /** The mesh the preview opens on, or null when it opens on images or has none. */
 export function openingMesh(model: ModelRead): FileRead | null {
   if (opensOnImages(model)) return null;
-  return inspectorMeshFiles(model.files)[0] ?? null;
+  return inspectorMeshFiles(versionFiles(model.files, model.active_design_version_id))[0] ?? null;
 }

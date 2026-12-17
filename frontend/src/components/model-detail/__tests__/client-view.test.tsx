@@ -36,6 +36,8 @@ function aModel(over: Partial<ModelRead> = {}): ModelRead {
     files: [],
     starred: false,
     derivatives_revision: "0",
+    active_design_version_id: 1,
+    design_version_count: 1,
     ...over,
   };
 }

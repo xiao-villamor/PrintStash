@@ -133,6 +133,7 @@ def _upload(ctx: JobContext) -> None:
                     request.original_filename or staged.name
                 ),
                 received_sha256=received,
+                design_version_id=selection.get("design_version_id"),
             ),
             actor_user_id=request.owner_user_id,
             ingestion_key=selection.get("ingestion_key"),

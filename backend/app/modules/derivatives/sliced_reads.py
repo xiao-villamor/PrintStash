@@ -41,6 +41,7 @@ def meshless_archive_rows(dialect: str, model_ids: BindParameter):
         select(
             col(File.id).label("file_id"),
             col(File.model_id).label("model_id"),
+            col(File.design_version_id).label("design_version_id"),
             col(File.sha256).label("sha256"),
             output.label("output"),
             col(File.version).label("file_version"),

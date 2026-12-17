@@ -44,6 +44,7 @@ function aFile(over: Partial<FileRead> = {}): FileRead {
     original_filename: "cube.stl",
     file_type: "stl",
     version: 1,
+    design_version_id: 1,
     size_bytes: 2048,
     sha256: "a".repeat(64),
     geometric_sha256: null,
@@ -80,6 +81,8 @@ function aModel(over: Partial<ModelRead> = {}): ModelRead {
     files: [aFile()],
     starred: false,
     derivatives_revision: "0",
+    active_design_version_id: 1,
+    design_version_count: 1,
     ...over,
   };
 }

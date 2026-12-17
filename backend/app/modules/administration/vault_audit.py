@@ -517,28 +517,26 @@ def _check_database(session: Session, run: VaultAuditRun) -> None:
                 details={"model_id": model.id},
             )
             continue
-        gcode = [item for item in files if item.file_type == FileType.GCODE]
-        recommended = [item for item in gcode if item.is_recommended]
-        if gcode and not recommended:
+        # The recommendation invariant holds per Design Version: each
+        # version with live G-code has exactly one recommended Revision.
+        gcode_by_version: dict[int, list[File]] = {}
+        for item in files:
+            if item.file_type == FileType.GCODE:
+                gcode_by_version.setdefault(item.design_version_id, []).append(item)
+        for version_id, gcode in sorted(gcode_by_version.items()):
+            recommended = [item for item in gcode if item.is_recommended]
+            if len(recommended) == 1:
+                continue
             _add(
                 session,
                 run,
-                code="recommended_revision_missing",
+                code="recommended_revision_missing"
+                if not recommended
+                else "recommended_revision_duplicate",
                 severity=VaultAuditSeverity.WARNING,
                 resource_type="model",
                 identifier=model.name,
-                details={"model_id": model.id},
-                repair_action="restore_recommended_revision",
-            )
-        elif len(recommended) > 1:
-            _add(
-                session,
-                run,
-                code="recommended_revision_duplicate",
-                severity=VaultAuditSeverity.WARNING,
-                resource_type="model",
-                identifier=model.name,
-                details={"model_id": model.id},
+                details={"model_id": model.id, "design_version_id": version_id},
                 repair_action="restore_recommended_revision",
             )
         for item in files:
@@ -1074,6 +1072,11 @@ def ignore_finding(
 
 
 def _restore_recommended(session: Session, model_id: int) -> bool:
+    """Give every Design Version with live G-code exactly one recommendation.
+
+    A version that already has exactly one keeps it; otherwise its newest
+    Revision takes the marker. No version borrows another version's G-code.
+    """
     files = session.exec(
         select(File)
         .where(File.model_id == model_id, File.file_type == FileType.GCODE, live(File))
@@ -1081,12 +1084,22 @@ def _restore_recommended(session: Session, model_id: int) -> bool:
     ).all()
     if not files:
         return False
+    by_version: dict[int, list[File]] = {}
     for row in files:
-        row.is_recommended = False
-        session.add(row)
+        by_version.setdefault(row.design_version_id, []).append(row)
+    broken = [
+        rows
+        for rows in by_version.values()
+        if sum(1 for row in rows if row.is_recommended) != 1
+    ]
+    for rows in broken:
+        for row in rows:
+            row.is_recommended = False
+            session.add(row)
     session.flush()
-    files[0].is_recommended = True
-    session.add(files[0])
+    for rows in broken:
+        rows[0].is_recommended = True
+        session.add(rows[0])
     session.commit()
     return True
 

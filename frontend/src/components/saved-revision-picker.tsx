@@ -1,3 +1,4 @@
+import { versionFiles } from "@/features/library/design-versions";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronLeft, RefreshCw } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
@@ -52,7 +53,12 @@ export function SavedRevisionPicker({
   });
   const revisions = browsed.isError
     ? []
-    : (browsed.data?.files.filter((file) => file.file_type === "gcode") ?? []);
+    : // The active Design Version's Revisions; numbering restarts in each version.
+      browsed.data
+      ? versionFiles(browsed.data.files, browsed.data.active_design_version_id).filter(
+          (file) => file.file_type === "gcode",
+        )
+      : [];
   const revisionTerm = revisionQuery.trim().toLocaleLowerCase();
   const matchingRevisions = revisions.filter((revision) =>
     `${revisionLabel(revision)} ${revision.original_filename}`

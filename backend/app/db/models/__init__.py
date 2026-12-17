@@ -103,6 +103,10 @@ from .captions import SubjectCaption as SubjectCaption
 from .cost_lots import CostLot as CostLot
 from .cost_lots import CostLotAttempt as CostLotAttempt
 from .cost_lots import CostLotCommand as CostLotCommand
+from .design_versions import DesignSourceHash as DesignSourceHash
+from .design_versions import DesignVersion as DesignVersion
+from .design_versions import DesignVersionOrigin as DesignVersionOrigin
+from .design_versions import DesignVersionParent as DesignVersionParent
 from .energy import EnergyBinding as EnergyBinding
 from .energy import EnergyConnection as EnergyConnection
 from .energy import EnergyCredential as EnergyCredential

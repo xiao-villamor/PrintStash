@@ -16,6 +16,10 @@ class CoverSource(Protocol):
     def thumbnail_file_id(self) -> int | None: ...
     @property
     def thumbnail_path(self) -> str | None: ...
+    # The Design Version whose geometry the preview shows: the active one in
+    # the library, the pinned one on a share link.
+    @property
+    def active_design_version_id(self) -> int | None: ...
 
 
 def thumbnail_version(file_id: int, thumbnail_path: str | None) -> Optional[str]:

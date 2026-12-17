@@ -38,6 +38,8 @@ class OrcaContextError(ValueError):
 class SourceResolution:
     status: str
     model: Model | None = None
+    # The Design Versions holding a live source file with that name.
+    design_version_ids: tuple[int, ...] = ()
 
 
 def parse_native_context(value: str | None) -> OrcaNativeContext | None:
@@ -90,7 +92,18 @@ def resolve_source_model(
         return SourceResolution("not_found")
     if len(editable) > 1:
         return SourceResolution("ambiguous")
-    return SourceResolution("matched", editable[0])
+    versions = session.exec(
+        select(File.design_version_id)
+        .where(
+            File.model_id == editable[0].id,
+            File.original_filename == filename,
+            File.file_type.in_(SOURCE_FILE_TYPES),  # type: ignore[union-attr]
+            live(File),
+        )
+        .distinct()
+        .order_by(File.design_version_id)
+    ).all()
+    return SourceResolution("matched", editable[0], tuple(versions))
 
 
 def display_name(

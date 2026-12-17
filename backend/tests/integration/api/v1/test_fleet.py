@@ -66,6 +66,7 @@ from tests._statements import StatementLog
 from tests.factories import (
     a_gcode_artifact,
     build_collection,
+    build_design_version,
     build_filament_profile,
     build_file,
     build_material_requirement,
@@ -3386,6 +3387,86 @@ def configured_printer(db_session):
 
 
 class TestGetPrintOptions:
+    @staticmethod
+    def _known_good(db_session, model, version, name):
+        artifact = build_file(
+            db_session,
+            model,
+            design_version=version,
+            filename=name,
+            status=FileRevisionStatus.KNOWN_GOOD,
+            metadata={
+                "material_type": "PLA",
+                "filament_weight_g": 100,
+                "filament_cost": 9,
+                "estimated_time_s": 3600,
+                "nozzle_diameter_mm": 0.4,
+            },
+        )
+        build_material_requirement(db_session, artifact)
+        return artifact
+
+    def test_ranks_only_the_active_design_versions_revisions(
+        self, client, auth_headers, db_session, configured_printer
+    ):
+        model = build_model(db_session)
+        v1 = build_design_version(db_session, model)
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        active = self._known_good(db_session, model, v1, "active.gcode")
+        other = self._known_good(db_session, model, v2, "draft.gcode")
+
+        default = client.get(
+            f"/api/v1/fleet/models/{model.id}/print-options",
+            params={"printer_id": configured_printer.id},
+            headers=auth_headers,
+        )
+        explicit = client.get(
+            f"/api/v1/fleet/models/{model.id}/print-options",
+            params={"printer_id": configured_printer.id, "design_version_id": v2.id},
+            headers=auth_headers,
+        )
+
+        assert default.status_code == 200, default.text
+        assert default.json()["design_version_id"] == v1.id
+        assert [row["file_id"] for row in default.json()["options"]] == [active.id]
+        assert [row["file_id"] for row in explicit.json()["options"]] == [other.id]
+
+    def test_an_active_version_without_g_code_offers_nothing_from_another(
+        self, client, auth_headers, db_session, configured_printer
+    ):
+        model = build_model(db_session)
+        v1 = build_design_version(db_session, model)
+        self._known_good(db_session, model, v1, "old.gcode")
+        build_design_version(db_session, model, parents=(v1,), activate=True)
+
+        response = client.get(
+            f"/api/v1/fleet/models/{model.id}/print-options",
+            params={"printer_id": configured_printer.id},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["options"] == []
+        assert response.json()["known_good_revisions"] == 0
+
+    def test_refuses_another_models_design_version(
+        self, client, auth_headers, db_session, configured_printer
+    ):
+        model, other = build_model(db_session), build_model(db_session)
+        build_design_version(db_session, model)
+        foreign = build_design_version(db_session, other)
+
+        response = client.get(
+            f"/api/v1/fleet/models/{model.id}/print-options",
+            params={
+                "printer_id": configured_printer.id,
+                "design_version_id": foreign.id,
+            },
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 404
+
     def test_requires_sign_in(self, client):
         response = client.get(
             "/api/v1/fleet/models/1/print-options", params={"printer_id": 1}

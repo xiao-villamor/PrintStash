@@ -64,6 +64,7 @@ from app.db.text_bounds import column_length
 from app.modules.identity import rbac
 from app.modules.ingestion import ingestion
 from app.modules.library import (
+    design_versions,
     part_options,
     provenance,
     source_covers,
@@ -80,6 +81,7 @@ from app.modules.work.jobs import jobs as registry
 from app.schemas.models import PartGroupWrite, PartOptionWrite
 
 FORMAT = "printstash-library-v2"
+HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 LEGACY_FORMAT = "printstash-library-v1"
 # Provenance has its own independent version; legacy readers remain supported.
 PROVENANCE_FORMAT = "printstash-provenance-v2"
@@ -115,6 +117,25 @@ class PortableArtifact(BaseModel):
     is_recommended: bool = False
     metadata: dict[str, Any] = PydanticField(default_factory=dict)
     tags: list[str] = PydanticField(default_factory=list)
+    # The exported Design Version holding the Artifact; absent in archives
+    # written before Design Versions existed.
+    design_version_source_id: int | None = None
+
+
+class PortableDesignVersion(BaseModel):
+    """One exported Design Version; ancestry is carried by source ids."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    source_id: int
+    number: int = PydanticField(gt=0)
+    label: str | None = PydanticField(default=None, max_length=128)
+    notes: str | None = PydanticField(default=None, max_length=4096)
+    origin: Literal["created", "migrated"] = "created"
+    archived: bool = False
+    parent_source_ids: list[int] = PydanticField(default_factory=list, max_length=8)
+    # Source digests the version owns, so a reimport recognises its geometry.
+    source_hashes: list[str] = PydanticField(default_factory=list, max_length=64)
 
 
 class PortablePartOption(BaseModel):
@@ -170,10 +191,52 @@ class PortableModel(BaseModel):
     tags: list[str] = PydanticField(default_factory=list)
     starred: bool = False
     artifacts: list[PortableArtifact] = PydanticField(default_factory=list)
+    # None for an archive written before Design Versions existed: its
+    # Artifacts become one version, as the upgrade migration does.
+    design_versions: list[PortableDesignVersion] | None = None
+    active_design_version_source_id: int | None = None
     # None distinguishes legacy manifests from a deliberate empty replacement.
     part_groups: list[PortablePartGroup] | None = PydanticField(
         default=None, max_length=50
     )
+
+    @model_validator(mode="after")
+    def valid_design_history(self) -> "PortableModel":
+        referenced = {
+            artifact.design_version_source_id
+            for artifact in self.artifacts
+            if artifact.design_version_source_id is not None
+        }
+        if self.design_versions is None:
+            if referenced or self.active_design_version_source_id is not None:
+                raise ValueError("design versions are referenced but not listed")
+            return self
+        numbers: dict[int, int] = {}
+        for version in sorted(self.design_versions, key=lambda row: row.number):
+            if version.source_id in numbers or version.number in numbers.values():
+                raise ValueError("design versions must be unique")
+            if len(set(version.parent_source_ids)) != len(version.parent_source_ids):
+                raise ValueError("design version parents must be unique")
+            # Parents are earlier versions of the same Model, so the history
+            # stays acyclic whatever order the archive lists it in.
+            if any(parent not in numbers for parent in version.parent_source_ids):
+                raise ValueError("design version parents must be earlier versions")
+            for digest in version.source_hashes:
+                if len(digest) != 64 or any(c not in HEX_DIGITS for c in digest):
+                    raise ValueError("design version source hash invalid")
+            numbers[version.source_id] = version.number
+        if not referenced <= set(numbers):
+            raise ValueError("artifacts reference an unlisted design version")
+        if any(
+            artifact.design_version_source_id is None for artifact in self.artifacts
+        ):
+            raise ValueError("artifacts must name their design version")
+        if (
+            self.active_design_version_source_id is not None
+            and self.active_design_version_source_id not in numbers
+        ):
+            raise ValueError("active design version is not listed")
+        return self
 
     @model_validator(mode="after")
     def valid_part_groups(self) -> "PortableModel":
@@ -423,6 +486,9 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
     ).all()
     visible_model_ids = {int(model.id) for model in models}
     visible_file_ids = {int(file.id) for file in files}
+    histories = (
+        design_versions.portable_histories(session, visible_ids) if version != 1 else {}
+    )
     portable_groups: dict[int, dict[int, dict[str, object]]] = {}
     incomplete_group_ids: set[int] = set()
     for group, option in session.exec(
@@ -548,6 +614,11 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
                     "revision_status": _json_value(artifact.revision_status),
                     "revision_notes": artifact.revision_notes,
                     "is_recommended": artifact.is_recommended,
+                    **(
+                        {"design_version_source_id": artifact.design_version_id}
+                        if version != 1
+                        else {}
+                    ),
                     "tags": tags_by_file.get(artifact.id, []),
                     "metadata": {
                         **{
@@ -585,6 +656,16 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
                 "tags": tags_by_model.get(model.id or 0, []),
                 "starred": model.id in stars,
                 "artifacts": artifacts,
+                **(
+                    {
+                        "design_versions": histories.get(model.id, []),
+                        "active_design_version_source_id": (
+                            model.active_design_version_id
+                        ),
+                    }
+                    if version != 1
+                    else {}
+                ),
                 "part_groups": [
                     group
                     for group_id, group in portable_groups.get(model.id, {}).items()
@@ -1962,11 +2043,26 @@ def import_archive(
                         created_by=user.id,
                     )
                     session.add(model)
+                    session.flush()
+                    design_versions.record_model_source(session, model)
                     session.commit()
                     session.refresh(model)
                     created_models += 1
                 assert model.id is not None
                 source_models[model_data["source_id"]] = model
+                imported_versions: dict[int, int] = {}
+                if model_data.get("design_versions") is not None:
+                    imported_versions = design_versions.import_history(
+                        session,
+                        model,
+                        model_data["design_versions"],
+                        active_source_id=model_data.get(
+                            "active_design_version_source_id"
+                        ),
+                        created_by=user.id,
+                    )
+                    session.commit()
+                    session.refresh(model)
                 if model.collection_id is not None:
                     collection_tags = taxonomy.resolve_or_create_tags(
                         session, model_data.get("collection_tags", [])
@@ -2071,6 +2167,13 @@ def import_archive(
                             original_filename=artifact_data["original_filename"],
                             file_type=FileType(artifact_data["file_type"]),
                             blob_hash=artifact_data["sha256"],
+                            design=design_versions.ExistingDesign(
+                                imported_versions[
+                                    artifact_data["design_version_source_id"]
+                                ]
+                            )
+                            if artifact_data.get("design_version_source_id") is not None
+                            else design_versions.SourceDesign(model.hash),
                             meta=artifact_data.get("metadata", {}),
                             revision=ingestion.Revision(
                                 label=artifact_data.get("revision_label"),

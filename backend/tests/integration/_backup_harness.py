@@ -36,6 +36,7 @@ from app.db.session import (
 from app.modules.identity.auth import create_access_token, hash_password
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import store_owned_bytes as _store_owned_bytes
+from tests.factories.library import design_version_id_for
 
 # Kept here as part of the file-based backup harness API used by router tests.
 store_owned_bytes = _store_owned_bytes
@@ -131,6 +132,7 @@ def seed_model_with_blob(
         session.add(
             File(
                 model_id=model.id,
+                design_version_id=design_version_id_for(session, model),
                 path=key,
                 original_filename=f"{slug}.stl",
                 file_type=FileType.STL,

@@ -63,3 +63,17 @@ class TestOrmWritable:
                 ).one() == (None,)
         finally:
             engine.dispose()
+
+    def test_leaves_no_lent_table_behind(self, tmp_path):
+        """Today's factories write tables an older revision does not have yet."""
+        url = f"sqlite:///{tmp_path / 'vault.db'}"
+        command.upgrade(_alembic_config(url), _BEFORE_CANONICAL_3MF)
+        engine = create_engine(url)
+        try:
+            before = set(inspect(engine).get_table_names())
+            assert "design_versions" not in before
+            with orm_writable(engine), Session(engine) as session:
+                build_file(session, build_model(session))
+            assert set(inspect(engine).get_table_names()) == before
+        finally:
+            engine.dispose()
