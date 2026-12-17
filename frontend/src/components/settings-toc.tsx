@@ -75,7 +75,10 @@ export function SettingsToc({ scope, section }: { scope: string; section: string
 
   if (items.length < 3) return null;
   return (
-    <aside aria-label={uiText("On this page")} className="sticky top-0 hidden self-start xl:block">
+    <aside
+      aria-label={uiText("On this page")}
+      className="sticky top-0 hidden self-start @min-[70rem]/page:block"
+    >
       <p className="mb-2.5 font-mono text-2xs font-medium uppercase tracking-wider text-muted-foreground [&:lang(ja)]:font-sans [&:lang(ja)]:tracking-normal">
         {uiText("On this page")}
       </p>

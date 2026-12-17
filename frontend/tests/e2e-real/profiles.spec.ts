@@ -8,13 +8,16 @@
 import { type Locator } from "@playwright/test";
 import { test, expect, authBundleFor, authedContext, ADMIN } from "./helpers";
 import { DESKTOP_CHROMIUM } from "../playwright-desktop";
+import { PIXEL_9 } from "../playwright-mobile";
 import { collapseNavigationSidebar } from "./util";
 
 // Resolve the unique name to the server-ID label in one DOM read. Retaining
 // an ordinal locator would follow a different row if the refreshed list sorts.
 async function inputByValue(scope: Locator, labelRe: RegExp, value: string): Promise<Locator> {
   const page = scope.page();
-  const existing = page.getByRole("dialog");
+  // The create dialog closes after the catalog refresh. Only dismiss an
+  // editor here, otherwise Close can race a successful submission.
+  const existing = page.getByRole("dialog", { name: /^Edit (filament|printer) preset$/ });
   if (await existing.count())
     await existing.getByRole("button", { name: "Close", exact: true }).click();
   const row = scope.getByRole("region", { name: `Preset: ${value}`, exact: true });
@@ -288,6 +291,7 @@ test.describe("profiles", () => {
       nozzle_diameter_mm: 0.6,
       expenses: { lifetime_hours: 5000, power_watts: 95 },
     });
+    await expect(create).toBeHidden();
 
     const nameInput = await inputByValue(section, /^Printer preset name/, name);
     const editor = rowOf(nameInput);
@@ -314,10 +318,12 @@ test.describe("profiles", () => {
       expenses: { lifetime_hours: 3000, power_watts: 132 },
     });
 
+    await page.setViewportSize(PIXEL_9.viewport);
     await page.reload();
     await page.getByRole("tab", { name: /Printers/ }).click();
     const reloaded = await inputByValue(section, /^Printer preset name/, name);
     const persisted = rowOf(reloaded);
+    await expect(reloaded).toBeInViewport({ ratio: 1 });
     await expect(persisted.getByLabel("Custom printer model", { exact: true })).toHaveValue(
       "Workshop CoreXY",
     );

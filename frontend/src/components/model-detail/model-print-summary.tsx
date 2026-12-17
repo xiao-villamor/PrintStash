@@ -242,7 +242,7 @@ export function ModelPrintSummary({
           </PropertyRow>
         </PropertyList>
         {(onPrepare || onRecordResult) && (
-          <div className="grid grid-cols-2 gap-2 bg-muted/30 px-4 py-3">
+          <div className="grid gap-2 bg-muted/30 px-4 py-3 @min-[20rem]:grid-cols-2">
             {onRecordResult ? (
               <Button size="sm" variant={sent ? "default" : "outline"} onClick={onRecordResult}>
                 {uiText("modelDetail.recordResult")}
@@ -258,8 +258,8 @@ export function ModelPrintSummary({
         {untested &&
           onMarkKnownGood &&
           jobs?.some((job) => job.file_id === revision.id && job.state === "completed") && (
-            <div className="flex items-center gap-3 border-t border-border px-3.5 py-2.5 text-sm">
-              <span className="text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-3 border-t border-border px-3.5 py-2.5 text-sm">
+              <span className="min-w-0 flex-1 basis-36 text-muted-foreground">
                 {uiText("Successful print recorded. Is Rev {value1} ready to reuse?", {
                   value1: String(revision.gcode_revision_number ?? revision.version),
                 })}

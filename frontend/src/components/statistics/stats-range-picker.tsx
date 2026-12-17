@@ -2,7 +2,7 @@ import { CalendarDays, ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
-import { RangeCalendar } from "@/components/ui/range-calendar";
+import { RangeCalendar, RangePreset } from "@/components/ui/range-calendar";
 import { dayKey, parseDay, pickRangeDay, type DayRange } from "@/lib/calendar-days";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
@@ -84,13 +84,16 @@ export function StatsRangePicker({
       portal
       role="dialog"
       align="end"
+      className="min-w-0 max-w-full"
       aria-label={uiText("stats.range.label")}
       contentClassName="w-max max-w-[calc(100vw-2rem)] overflow-hidden border border-border bg-popover text-popover-foreground shadow-lg"
       trigger={
         <Button
+          data-menu-trigger
           size="sm"
           variant="outline"
           type="button"
+          className="h-auto min-h-8 max-w-full py-1 pointer-coarse:min-h-11"
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-label={`${uiText("stats.range.label")}: ${[title, span].filter(Boolean).join(", ")}`}
@@ -99,7 +102,12 @@ export function StatsRangePicker({
           <CalendarDays className="size-4" aria-hidden />
           {title && <span className="font-semibold">{title}</span>}
           {span && (
-            <span className={cn("tabular-nums", title ? "text-muted-foreground" : "font-semibold")}>
+            <span
+              className={cn(
+                "text-balance whitespace-normal tabular-nums",
+                title ? "text-muted-foreground @max-[23rem]/page:hidden" : "font-semibold",
+              )}
+            >
               {span}
             </span>
           )}
@@ -107,36 +115,25 @@ export function StatsRangePicker({
         </Button>
       }
     >
-      <div className="grid sm:grid-cols-[11rem_auto]">
-        <div className="border-b p-2 sm:border-r sm:border-b-0">
+      <div className="grid md:grid-cols-[11rem_auto]">
+        <div className="border-b p-2 md:border-r md:border-b-0">
           <p className="px-2.5 pt-1 pb-2 text-xs font-medium text-muted-foreground">
             {uiText("stats.range.quick")}
           </p>
           {GROUPS.map((group) => (
             <ul
               key={group[0]}
-              className="grid gap-0.5 border-t border-border/60 py-1 first-of-type:border-t-0 first-of-type:pt-0"
+              className="grid grid-cols-2 gap-0.5 border-t md:grid-cols-1 border-border/60 py-1 first-of-type:border-t-0 first-of-type:pt-0"
             >
-              {group.map((preset) => {
-                const active = range.kind === "preset" && range.preset === preset;
-                return (
-                  <li key={preset}>
-                    <button
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => choose({ kind: "preset", preset })}
-                      className={cn(
-                        "w-full rounded-md px-2.5 py-1.5 text-left text-sm transition-[color,background-color] duration-press focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        active
-                          ? "bg-accent text-accent-foreground"
-                          : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                      )}
-                    >
-                      {uiText(PRESETS[preset].label)}
-                    </button>
-                  </li>
-                );
-              })}
+              {group.map((preset) => (
+                <RangePreset
+                  key={preset}
+                  selected={range.kind === "preset" && range.preset === preset}
+                  onSelect={() => choose({ kind: "preset", preset })}
+                >
+                  {uiText(PRESETS[preset].label)}
+                </RangePreset>
+              ))}
             </ul>
           ))}
         </div>
@@ -162,12 +159,19 @@ export function StatsRangePicker({
               {uiText("stats.range.zone", { timezone })}
             </p>
             <div className="ms-auto flex gap-2">
-              <Button size="sm" variant="ghost" type="button" onClick={() => setOpen(false)}>
+              <Button
+                size="sm"
+                variant="ghost"
+                type="button"
+                className="pointer-coarse:h-11"
+                onClick={() => setOpen(false)}
+              >
                 {uiText("Cancel")}
               </Button>
               <Button
                 size="sm"
                 type="button"
+                className="pointer-coarse:h-11"
                 disabled={draft.through === null}
                 onClick={() => {
                   if (draft.through === null) return;

@@ -25,10 +25,7 @@ test.describe("search clarity", () => {
     expect((await setup.boundingBox())!.height).toBeGreaterThanOrEqual(24);
   });
 
-  for (const [theme, fill] of [
-    ["light", "rgb(200, 210, 225)"],
-    ["dark", "rgb(54, 64, 78)"],
-  ] as const) {
+  for (const theme of ["light", "dark"] as const) {
     test(`makes active AI search distinct in the ${theme} theme`, async ({ page }) => {
       await page.addInitScript(
         (selectedTheme) => localStorage.setItem("printstash.theme", selectedTheme),
@@ -40,6 +37,17 @@ test.describe("search clarity", () => {
       await page.goto("/search?mode=lexical");
       const ai = page.getByRole("button", { name: "AI Search", exact: true });
       await expect(ai).toHaveText("AI Search");
+      const fill = await ai.evaluate(
+        (el, token) => {
+          const sample = document.createElement("span");
+          sample.style.backgroundColor = `var(${token})`;
+          el.append(sample);
+          const color = getComputedStyle(sample).backgroundColor;
+          sample.remove();
+          return color;
+        },
+        theme === "light" ? "--accent" : "--surface-bright",
+      );
       await expect(ai).not.toHaveCSS("background-color", fill);
       await ai.click();
 

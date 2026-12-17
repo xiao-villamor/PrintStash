@@ -32,6 +32,7 @@ import {
 import { filterValueText } from "@/lib/filter-labels";
 import { historyKeys } from "@/lib/search-filters";
 import { useI18n } from "@/lib/i18n";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { FILTER_SECTIONS, QUICK_FILTERS } from "@/features/library/filter-sections";
 import type { ModelFacetsRead, PrinterRead, SavedViewFilters, TagRead } from "@/types";
 
@@ -88,6 +89,7 @@ const facetsOrder: (keyof ModelFacetsRead)[] = [
 
 /** One searchable picker; URL-owned selections update results without a draft or Apply step. */
 export function LibraryFilterPicker({
+  inDrawer = false,
   filters,
   facets,
   tags,
@@ -100,6 +102,7 @@ export function LibraryFilterPicker({
   onReset,
   onClose,
 }: {
+  inDrawer?: boolean;
   filters: SavedViewFilters;
   facets?: ModelFacetsRead;
   tags: TagRead[];
@@ -116,6 +119,10 @@ export function LibraryFilterPicker({
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<Category | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const touch = useMediaQuery("(pointer: coarse)");
+  // Keep the choices visible until a touch user actually requests the keyboard.
+  const focusTarget = touch ? closeButton : input;
   const needle = query.trim().toLocaleLowerCase();
   const matches = (label: string) => label.toLocaleLowerCase().includes(needle);
   const groups: { id: Category; label: string; choices: Choice[] }[] = facetsOrder.map((key) => {
@@ -316,7 +323,7 @@ export function LibraryFilterPicker({
         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
           <Icon className="h-3.5 w-3.5" aria-hidden />
         </span>
-        <span className="min-w-0 flex-1 truncate">{group.label}</span>
+        <span className="min-w-0 flex-1 wrap-anywhere">{group.label}</span>
       </>
     );
     if (group.id === "favorites") {
@@ -334,12 +341,15 @@ export function LibraryFilterPicker({
       );
     }
     return (
-      <div key={group.id} className="flex min-h-9 items-center gap-2.5 px-2 py-1 text-sm">
+      <div
+        key={group.id}
+        className="flex min-h-9 flex-wrap items-center gap-x-2.5 gap-y-1.5 px-2 py-1 text-sm"
+      >
         {label}
         <div
           role="group"
           aria-label={group.label}
-          className="flex shrink-0 divide-x divide-border overflow-hidden rounded-md border border-border"
+          className="flex max-w-full shrink-0 divide-x divide-border overflow-hidden rounded-md border border-border max-sm:w-full"
         >
           {[null, ...group.choices].map((choice) => {
             const pressed = choice ? choice.checked : !group.choices.some((item) => item.checked);
@@ -352,7 +362,7 @@ export function LibraryFilterPicker({
                   if (choice) choice.select(true);
                   else clearGroup(group.id);
                 }}
-                className={`h-6 px-2 text-xs transition-colors duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${pressed ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-popover-hover hover:text-foreground"}`}
+                className={`min-h-6 px-2 text-xs transition-colors duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:min-h-9 max-sm:flex-1 ${pressed ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-popover-hover hover:text-foreground"}`}
               >
                 {choice?.label ?? t("library.filters.any")}
               </button>
@@ -365,7 +375,7 @@ export function LibraryFilterPicker({
   function choose(id: Category | null) {
     setCategory(id);
     setQuery("");
-    input.current?.focus();
+    focusTarget.current?.focus({ preventScroll: true });
   }
   return (
     <div id="library-filter-panel" className="flex min-h-0 flex-col">
@@ -386,7 +396,14 @@ export function LibraryFilterPicker({
             {t("Clear")}
           </Button>
         )}
-        <Button variant="ghost" size="icon-sm" aria-label={t("Close")} onClick={onClose}>
+        <Button
+          ref={closeButton}
+          autoFocus={!inDrawer && touch}
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("Close")}
+          onClick={onClose}
+        >
           <X className="h-4 w-4" aria-hidden />
         </Button>
       </div>
@@ -397,7 +414,8 @@ export function LibraryFilterPicker({
         />
         <Input
           ref={input}
-          autoFocus
+          autoFocus={!inDrawer && !touch}
+          data-autofocus={inDrawer && !touch ? "" : undefined}
           type="search"
           aria-label={t("library.filters.search")}
           placeholder={t("library.filters.search")}
@@ -516,7 +534,7 @@ export function LibraryFilterPicker({
           disabled={count === 0}
           onClick={() => {
             onReset();
-            input.current?.focus();
+            focusTarget.current?.focus({ preventScroll: true });
           }}
         >
           {t("Reset filters")}

@@ -86,6 +86,41 @@ const populatedMobileDetail: MultipartModelRead = {
 };
 
 test.describe("multipart models", () => {
+  test("fits the pieces section within the space left by the collection tree", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.addInitScript(() => localStorage.setItem("ps-sidebar-width", "520"));
+    await page.route("**/api/v1/multipart-models/90", (route) =>
+      route.fulfill({ json: populatedMobileDetail }),
+    );
+    await page.goto("/multipart-models/90");
+    const tree = page.getByRole("button", { name: "Toggle sidebar" });
+    await expect(tree).toBeVisible();
+    if ((await tree.getAttribute("aria-expanded")) === "false") await tree.click();
+    const pieces = page.getByRole("region", { name: "Pieces to print" });
+    const title = pieces.getByRole("heading", { name: "Pieces to print" });
+    const edit = pieces.getByRole("button", { name: "Edit multipart set" });
+    await expect(title).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [1024, 768, 412, 320]) {
+      await page.setViewportSize({ width, height: 768 });
+      await title.scrollIntoViewIfNeeded();
+      expect(await pieces.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      const heading = (await title.boundingBox())!;
+      const action = (await edit.boundingBox())!;
+      expect(heading.x + heading.width <= action.x || heading.y + heading.height <= action.y).toBe(
+        true,
+      );
+      expect(heading.height).toBeLessThan(30);
+      expect(action.height).toBeGreaterThanOrEqual(44);
+    }
+    await edit.click();
+    await page.setViewportSize({ width: 768, height: 1024 });
+    const name = page.getByRole("textbox", { name: "Part name", exact: true });
+    await name.scrollIntoViewIfNeeded();
+    await expect(name).toBeInViewport({ ratio: 1 });
+    expect((await name.boundingBox())!.width).toBeGreaterThan(180);
+  });
+
   test("aligns the multipart overview with the header actions", async ({ page }) => {
     await page.route("**/api/v1/multipart-models/90", (route) =>
       route.fulfill({ json: populatedMobileDetail }),

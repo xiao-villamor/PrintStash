@@ -37,6 +37,7 @@ import {
 } from "@/lib/statistics-overview";
 import { changeText } from "@/lib/statistics-readings";
 import { nextSort, sortRows, type SortState } from "@/lib/table-sort";
+import "./fleet-comparison.css";
 
 function percent(rate: number | null) {
   return rate === null ? "—" : `${formatNumber(rate * 100, { maximumFractionDigits: 1 })}%`;
@@ -233,6 +234,7 @@ function PrintersTable({
   // The widest gap reaches the edge; at least five points, so a fleet of
   // near-equal printers does not stretch a rounding difference across the bar.
   const span = Math.max(0.05, ...printers.map((printer) => Math.abs(deltaOf(printer) ?? 0)));
+  const comparison = fleetRate !== null && uiText("stats.vsFleet", { rate: percent(fleetRate) });
   const header = (key: PrinterSort, label: string, className: string, align: "start" | "end") => (
     <SortableHeader
       label={label}
@@ -248,14 +250,14 @@ function PrintersTable({
     />
   );
   return (
-    <div className="-mx-4 overflow-x-auto">
-      <table className="w-full text-sm">
+    <div className="@container/comparison -mx-4 overflow-x-auto">
+      <table className="fleet-comparison w-full text-sm">
         <thead>
           <tr className="text-left text-xs text-muted-foreground">
             {header("name", uiText("Printer"), "py-2.5 pl-4 pr-3", "start")}
             {header("rate", uiText("Success rate"), "w-0 whitespace-nowrap px-3", "end")}
             <th scope="col" className="min-w-40 px-3 font-medium">
-              {fleetRate !== null && uiText("stats.vsFleet", { rate: percent(fleetRate) })}
+              {comparison}
             </th>
             {header("finished", uiText("Finished"), "w-0 whitespace-nowrap px-3", "end")}
             {header("failed", uiText("Failed"), "w-0 whitespace-nowrap px-3", "end")}
@@ -284,7 +286,7 @@ function PrintersTable({
                     </Link>
                   )}
                 </th>
-                <td className={figure}>
+                <td className={figure} data-label={uiText("Success rate")}>
                   {printer.rate === null ? (
                     "—"
                   ) : (
@@ -296,13 +298,22 @@ function PrintersTable({
                     </span>
                   )}
                 </td>
-                <td className="px-3">
+                <td className="comparison-scale px-3" data-label={comparison || undefined}>
                   <FleetDeviation delta={delta} span={span} />
                 </td>
-                <td className={figure}>{formatNumber(printer.completed + printer.failed)}</td>
-                <td className={figure}>{formatNumber(printer.failed)}</td>
-                <td className={figure}>{money(printer.costPerPrint)}</td>
-                <td className="py-2 pl-3 pr-4">
+                <td className={figure} data-label={uiText("Finished")}>
+                  {formatNumber(printer.completed + printer.failed)}
+                </td>
+                <td className={figure} data-label={uiText("Failed")}>
+                  {formatNumber(printer.failed)}
+                </td>
+                <td className={figure} data-label={uiText("stats.filamentCostPerPrint")}>
+                  {money(printer.costPerPrint)}
+                </td>
+                <td
+                  className="comparison-days py-2 pl-3 pr-4"
+                  data-label={uiText("stats.failureDays")}
+                >
                   <DayStrip values={printer.daily} days={days} name={printer.name} />
                 </td>
               </tr>

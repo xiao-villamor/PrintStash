@@ -133,7 +133,7 @@ function DashboardMenu({ onRename, onDelete }: { onRename: () => void; onDelete:
           type="button"
           variant="outline"
           size="icon-sm"
-          className="size-8"
+          className="size-8 pointer-coarse:size-11"
           aria-haspopup="menu"
           aria-expanded={open}
           aria-label={label}
@@ -310,7 +310,7 @@ export function StatisticsDashboards({
           type="button"
           variant="ghost"
           size="sm"
-          className="text-muted-foreground"
+          className="text-muted-foreground pointer-coarse:h-11"
           onClick={() => setNaming("create")}
         >
           <Plus aria-hidden className="size-4" />
@@ -318,7 +318,13 @@ export function StatisticsDashboards({
         </Button>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <DashboardMenu onRename={() => setNaming("rename")} onDelete={() => setDeleting(true)} />
-          <Button type="button" size="sm" disabled={room <= 0} onClick={() => setAdding(true)}>
+          <Button
+            type="button"
+            size="sm"
+            className="pointer-coarse:h-11"
+            disabled={room <= 0}
+            onClick={() => setAdding(true)}
+          >
             <Plus aria-hidden className="size-4" />
             {uiText("dashboards.addPanels")}
           </Button>

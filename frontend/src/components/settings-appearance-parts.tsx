@@ -53,7 +53,7 @@ export function ThemeTiles({
     <div
       role="radiogroup"
       aria-label={uiText("Theme")}
-      className="grid grid-cols-[repeat(3,minmax(0,13rem))] gap-4"
+      className="@container/themes grid grid-cols-[repeat(3,minmax(0,13rem))] gap-2 sm:gap-4"
     >
       {tiles.map(({ value: tile, label, Icon }) => {
         const selected = tile === value;
@@ -82,7 +82,7 @@ export function ThemeTiles({
                 <ThemeLayer theme={tile} />
               )}
             </span>
-            <span className="mt-2 flex items-center gap-2 text-sm font-medium">
+            <span className="mt-2 flex items-center gap-1 text-xs font-medium @min-[24rem]/themes:gap-2 @min-[24rem]/themes:text-sm">
               <span
                 aria-hidden
                 className={cn(
@@ -92,7 +92,10 @@ export function ThemeTiles({
               >
                 {selected && <span className="size-2 rounded-full bg-primary" />}
               </span>
-              <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <Icon
+                className="hidden size-3.5 shrink-0 text-muted-foreground @min-[24rem]/themes:block"
+                aria-hidden
+              />
               {label}
             </span>
           </button>

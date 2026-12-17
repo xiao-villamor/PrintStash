@@ -45,10 +45,10 @@ export function NewCollectionCard({
           node.focus();
         }}
         variant="outline"
-        className="h-full min-h-20 w-full justify-start gap-3 rounded-lg border-dashed px-3 text-muted-foreground hover:border-ring hover:text-foreground"
+        className="h-full min-h-11 w-full justify-start gap-3 rounded-lg border-dashed px-3 text-muted-foreground hover:border-ring hover:text-foreground sm:min-h-20"
         onClick={() => setEditing(true)}
       >
-        <span className="grid size-10 shrink-0 place-items-center rounded-md bg-muted">
+        <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted sm:size-10">
           <Plus className="size-5" aria-hidden />
         </span>
         {uiText("New collection")}

@@ -1,8 +1,10 @@
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { NavigationShellContext, type SavedViewsRequest } from "./navigation-shell";
 
-/** Carries a rail request across routes without moving ownership of saved views. */
+/** Keep navigation controls connected across workspace layouts and routes. */
 export function NavigationShellProvider({ children }: { children: ReactNode }) {
+  const dock = useRef<HTMLButtonElement>(null);
+  const rail = useRef<HTMLButtonElement>(null);
   const [savedViewsRequest, setRequested] = useState<SavedViewsRequest | null>(null);
   const [savedViewsOpen, setSavedViewsOpen] = useState(false);
   const [savedViewsHost, attachSavedViews] = useState<HTMLDivElement | null>(null);
@@ -17,6 +19,7 @@ export function NavigationShellProvider({ children }: { children: ReactNode }) {
   const consumeSavedViewsRequest = useCallback(() => setRequested(null), []);
   const value = useMemo(
     () => ({
+      workspaceTriggers: { dock, rail },
       savedViewsRequest,
       savedViewsOpen,
       savedViewsHost,

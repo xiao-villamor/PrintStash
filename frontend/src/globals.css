@@ -352,6 +352,9 @@
       display: inline-flex;
       align-items: center;
       gap: 8px;
+      /* A long filename can wrap in the trigger even when the field has a fixed height. */
+      min-height: min-content;
+      overflow-wrap: anywhere;
       min-width: 0;
       cursor: var(--_control-cursor, var(--cursor-action));
     }
@@ -383,6 +386,7 @@
       align-self: start;
       justify-self: start;
       min-width: anchor-size(width);
+      max-width: calc(100dvw - 1rem);
       max-height: min(20rem, 60vh);
       margin: 4px 0;
       padding: 4px;

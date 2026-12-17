@@ -129,6 +129,13 @@
   .library-model-toolbar .library-status-filters {
     flex-basis: 100%;
   }
+  .library-model-toolbar .library-status-filters > button {
+    flex-grow: 1;
+    height: 36px;
+    padding-inline: 6px;
+    gap: 4px;
+    font-size: 12px;
+  }
   .library-model-toolbar .library-toolbar-filters > button {
     width: 40px;
     height: 40px;
@@ -138,14 +145,26 @@
     display: none;
   }
   .library-model-toolbar .library-display-controls {
-    width: max-content;
+    flex: 1 0 9rem;
     flex-wrap: nowrap;
+    justify-content: flex-end;
   }
   .library-model-toolbar .library-toolbar-sort {
-    width: 112px;
+    min-width: 0;
+    width: 100%;
+    max-width: 9rem;
   }
   .library-model-toolbar :is(button[data-menu-trigger], .library-toolbar-sort) {
     min-height: 40px;
+  }
+}
+@media (max-width: 359px) {
+  .library-model-toolbar .library-toolbar-filter-label {
+    display: none;
+  }
+  .library-model-toolbar button:has(> .library-toolbar-filter-label) {
+    min-width: 40px;
+    padding-inline: 8px;
   }
 }
 .collection-overview-toolbar-wrap {

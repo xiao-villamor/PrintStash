@@ -8,6 +8,8 @@ import {
   moveTo,
   removeWidget,
   resizeTo,
+  rowHeight,
+  ROW,
 } from "@/features/workshop-home/grid/layout";
 
 const storage: Placement = { widget: "storage", x: 0, y: 0, w: 4, h: 3 };
@@ -27,6 +29,11 @@ function cells(items: Placement[]) {
 }
 
 describe("Home grid layout", () => {
+  it("preserves space for readings when the work area narrows", () => {
+    expect(rowHeight(920)).toBe(ROW);
+    expect(rowHeight(2200)).toBeGreaterThan(ROW);
+  });
+
   it("lifts a widget into the empty rows above it", () => {
     expect(compact([{ ...models, y: 9 }])).toEqual([{ ...models, y: 0 }]);
   });

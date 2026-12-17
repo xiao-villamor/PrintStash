@@ -858,7 +858,7 @@ export default function StatisticsPage() {
           "Cost, filament and print activity from completed jobs",
         )}
         actions={
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
             {section !== "insights" && section !== "costs" && (
               <StatsRangePicker range={range} onChange={setRange} />
             )}
@@ -909,6 +909,7 @@ export default function StatisticsPage() {
 
       <TabBar
         variant="framed"
+        overflowLabel={uiText("More tabs")}
         tabs={[
           { key: "overview", label: t("Overview") },
           { key: "rankings", label: t("Rankings") },

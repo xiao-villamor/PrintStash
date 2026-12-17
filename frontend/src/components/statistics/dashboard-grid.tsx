@@ -7,7 +7,11 @@ import { movePanel, removePanel, replacePanel } from "@/lib/dashboard-panels";
 import type { OverviewWindows } from "@/lib/statistics-overview";
 import { cn } from "@/lib/utils";
 
-const SPAN = { 1: "", 2: "lg:col-span-2", 3: "lg:col-span-3" } as const;
+const SPAN = {
+  1: "",
+  2: "@min-[54rem]/page:col-span-2",
+  3: "@min-[54rem]/page:col-span-3",
+} as const;
 
 /**
  * A dashboard's panels in a three-column grid: each edited in its header,
@@ -42,7 +46,7 @@ export function DashboardGrid({
   };
   return (
     <CostDashboardAccess>
-      <ol aria-label={label} className="grid gap-4 lg:grid-cols-3">
+      <ol aria-label={label} className="grid gap-4 @min-[54rem]/page:grid-cols-3">
         {panels.slice(0, shown ?? panels.length).map((panel, index) => {
           return (
             <li

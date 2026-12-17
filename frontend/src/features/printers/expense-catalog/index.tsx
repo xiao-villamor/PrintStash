@@ -58,7 +58,7 @@ function Catalog() {
   };
 
   return (
-    <div className="grid min-w-0 gap-4">
+    <div className="grid min-w-0 grid-cols-1 gap-4">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-lg font-semibold">
@@ -153,7 +153,7 @@ function SearchBox({
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="grid w-80 max-w-full gap-1 text-sm">
+    <label className="grid w-full max-w-80 min-w-0 grid-cols-1 gap-1 text-sm">
       {label}
       <span className="relative">
         <Search
@@ -195,7 +195,7 @@ function Templates({ at, onAction }: { at: string; onAction: (action: TemplateAc
     <section
       id="expense-templates"
       aria-label={catalogText("templates")}
-      className="grid min-w-0 gap-4"
+      className="grid min-w-0 grid-cols-1 gap-4"
     >
       <div className="flex flex-wrap items-end gap-3">
         <SearchBox label={catalogText("searchTemplates")} value={search} onChange={setSearch} />
@@ -452,7 +452,7 @@ function Periods({ onOpen }: { onOpen: (period: ExpensePeriod) => void }) {
     <section
       id="period-expenses"
       aria-label={catalogText("periods")}
-      className="grid min-w-0 gap-4"
+      className="grid min-w-0 grid-cols-1 gap-4"
     >
       <div className="flex flex-wrap items-end gap-3">
         <SearchBox label={catalogText("searchPeriods")} value={search} onChange={setSearch} />

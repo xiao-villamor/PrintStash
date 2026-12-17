@@ -10,61 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { StorageInventoryPanel } from "@/components/storage-inventory-panel";
 import { adminSession, json, renderApp } from "@/test-support/render";
-import type { StorageInventoryReport } from "@/lib/api/storage-inventory";
-
-const report: StorageInventoryReport = {
-  inventory: {
-    schema_version: 1,
-    generated_at: "2026-09-07T00:00:00Z",
-    measured_at: null,
-    target_ref: "test",
-    logical_bytes: 0,
-    external_referenced_bytes: 0,
-    unique_owned_bytes: 0,
-    unknown_object_count: 2,
-    temporary_bytes: 0,
-    backup_bytes: 0,
-    measured_provider_bytes: null,
-    method: "database ownership census",
-    confidence: "known sizes only",
-    provider_capacity: {
-      status: "unknown",
-      total_bytes: null,
-      used_bytes: null,
-      available_bytes: null,
-      quota_bytes: null,
-      measured_at: null,
-      method: "unsupported",
-      reliability: "unknown",
-      error: null,
-    },
-    latest_audit: null,
-    buckets: [],
-    volumes: [
-      {
-        domain_id: "test",
-        roles: ["vault"],
-        total_bytes: null,
-        free_bytes: null,
-        reserved_bytes: 0,
-        headroom_bytes: 0,
-        status: "unknown",
-        method: "unavailable",
-      },
-    ],
-    locations: [],
-  },
-  history: [],
-  forecast: {
-    status: "insufficient_data",
-    days_remaining: null,
-    bytes_per_day: null,
-    sample_count: 0,
-    window_days: 0,
-    confidence: "insufficient",
-    threshold_at: null,
-  },
-};
+import { storageInventoryReport as report } from "@/test-support/storage-inventory";
 
 function setup(response = report) {
   return renderApp(<StorageInventoryPanel />, {

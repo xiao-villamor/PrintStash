@@ -3,12 +3,11 @@ import { materialReviewNotice } from "../attempts/material-review";
 import type { ReportMessage } from "./text";
 
 /** What a missing price input means, and where it is set. */
-interface Gap {
-  key: string;
-  text: ReportMessage;
-  href: string | null;
-  action: ReportMessage | null;
-}
+export type RecordGap = "review" | "other";
+
+type Gap =
+  | { key: string; text: ReportMessage; href: string; action: ReportMessage }
+  | { key: RecordGap; text: ReportMessage; href: null; action: "viewRecords" };
 
 const PRINTER_RATES = "/profiles?tab=printers";
 const PRINTERS = "/printers";
@@ -31,15 +30,19 @@ function gapFor(code: string, missing: readonly string[]): Gap {
       return { key: code, text: "setup.electricity", href: PRINTERS, action: "setup.setTariff" };
     default:
       return materialReviewNotice(missing)?.code === code
-        ? { key: "review", text: "setup.review", href: null, action: null }
-        : { key: "other", text: "setup.other", href: null, action: null };
+        ? { key: "review", text: "setup.review", href: null, action: "viewRecords" }
+        : { key: "other", text: "setup.other", href: null, action: "viewRecords" };
   }
 }
 
-export interface SetupStep extends Gap {
+export function matchesRecordGap(codes: readonly string[], filter: RecordGap) {
+  return codes.some((code) => gapFor(code, codes).key === filter);
+}
+
+export type SetupStep = Gap & {
   /** How many prints this step would price. */
   count: number;
-}
+};
 
 /**
  * Why prints in the report have no price, most common first: one step per
@@ -69,7 +72,7 @@ export function setupSteps(
       key: "energy",
       text: "setup.energy",
       href: PRINTERS,
-      action: "setup.assignPlug",
+      action: "setup.checkPrinter",
       count: measured.eligible - measured.n,
     });
   return ordered;

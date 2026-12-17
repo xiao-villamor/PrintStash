@@ -2346,6 +2346,7 @@
   "Automatic physical deletion requires a Verified probe.": "只有 PrintStash 验证此存储后，才会启用自动删除。",
   "nav.vault": "模型库",
   "nav.inbox": "待导入",
+  "nav.inboxCompact": "待导入",
   "nav.similar": "相似模型",
   "nav.model": "模型",
   "nav.multipart": "多部件模型",
@@ -2651,6 +2652,7 @@
   "nav.logOut": "退出登录",
   "repro.previewToolpath": "预览走线",
   "repro.toolpathPreview": "走线预览",
+  "viewer.rotatePreview": "旋转预览",
   "viewer.loadingToolpath": "正在加载走线…",
   "viewer.preparingToolpath": "正在准备走线…就绪后会在这里显示。",
   "viewer.renderFailed": "G-code 渲染失败",
@@ -8122,18 +8124,18 @@
     "other": "{count} 次打印没有电费。"
   },
   "costReports.setup.review": {
-    "other": "{count} 次打印需要复核材料。请在下方记录中打开。"
+    "other": "{count} 次打印需要复核材料。"
   },
   "costReports.setup.other": {
-    "other": "{count} 次打印缺少其他价格信息。请在下方记录中打开。"
+    "other": "{count} 次打印缺少其他价格信息。"
   },
   "costReports.setup.energy": {
-    "other": "{count} 次打印没有电量读数：其打印机未连接插座。"
+    "other": "{count} 次打印没有电量读数。"
   },
   "costReports.setup.setRates": "设置打印机费率",
   "costReports.setup.setPrices": "设置耗材价格",
   "costReports.setup.setTariff": "设置电价",
-  "costReports.setup.assignPlug": "分配插座",
+  "costReports.setup.checkPrinter": "检查打印机设置",
   "costReports.energy": "打印能耗",
   "costReports.powerHelp": "在打印机的遥测选项卡中分配插座",
   "costReports.pricingHelp": "检查收据币种和打印机运行成本",
@@ -8638,6 +8640,7 @@
   "workshop.openInbox": "收件箱",
   "workshop.noLastCollection": "在模型库中打开一个集合，之后可从这里返回。",
   "workshop.noPrinters": "还没有打印机。请在打印机页面添加。",
+  "workshop.noSharedPrinters": "暂时没有与你共享的打印机。",
   "workshop.noPrintsMonth": "最近 30 天没有完成的打印。",
   "workshop.noUtilization": "本周没有打印机读数。",
   "workshop.nothingNeedsYou": "没有需要处理的事项。",

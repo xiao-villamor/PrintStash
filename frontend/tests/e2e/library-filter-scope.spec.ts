@@ -181,10 +181,11 @@ test.describe("filters in a folder of folders", () => {
       path: testInfo.outputPath("scope-enabled.png"),
       animations: "disabled",
     });
-    await expect(scope).toHaveCSS("background-color", "rgb(54, 64, 78)");
-    expect(restingFill).toBe("rgb(19, 23, 30)");
-    expect(hoverFill).toBe("rgb(35, 42, 53)");
-    expect(enabledHoverFill).toBe("rgb(54, 64, 78)");
+    // Hover alone must never look like the selected scope, even as the palette changes.
+    expect(hoverFill).not.toBe(restingFill);
+    expect(enabledHoverFill).not.toBe(restingFill);
+    expect(enabledHoverFill).not.toBe(hoverFill);
+    await expect(scope).toHaveCSS("background-color", enabledHoverFill);
   });
 
   test("restores the keyboard-selected subfolder scope on reload", async ({ page }) => {

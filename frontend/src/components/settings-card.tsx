@@ -117,7 +117,7 @@ export function SettingsNotice({
     <div
       role={role}
       className={cn(
-        "flex items-start gap-2.5 rounded-lg border border-border bg-card p-3",
+        "flex flex-wrap items-start gap-2.5 rounded-lg border border-border bg-card p-3",
         className,
       )}
     >
@@ -132,7 +132,7 @@ export function SettingsNotice({
               : "text-muted-foreground",
         )}
       />
-      <div className="min-w-0 flex-1 space-y-1 text-xs leading-relaxed text-muted-foreground">
+      <div className="min-w-0 flex-1 basis-40 space-y-1 text-xs leading-relaxed text-muted-foreground">
         {title && (
           <p
             className={cn(

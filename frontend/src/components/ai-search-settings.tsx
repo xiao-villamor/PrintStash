@@ -471,6 +471,20 @@ export function AiSearchSettings() {
       ? "new"
       : settings.data?.endpoints.find((endpoint) => String(endpoint.id) === server);
   const denied = settings.isError && [401, 403, 404].includes(parseApiError(settings.error).status);
+  const content = useRef<HTMLDivElement>(null);
+  // A subview replaces the links that opened it. Restore the matching link
+  // after the Settings frame resets its scroll, including on browser Back.
+  const destination =
+    section === "setup"
+      ? AI_SEARCH_SETTINGS
+      : aiSearchViewHref(section, section === "servers" && server === "new" ? "new" : undefined);
+  const previous = useRef(destination);
+  useEffect(() => {
+    if (!settings.data || denied || previous.current === destination) return;
+    const target = section === "setup" ? previous.current : AI_SEARCH_SETTINGS;
+    previous.current = destination;
+    content.current?.querySelector<HTMLAnchorElement>(`a[href="${target}"]`)?.focus();
+  }, [denied, destination, section, settings.data]);
   const catalog = useAiSearchCatalog(!!settings.data && !denied);
   const { importEndpoint: fromEnvironment } = useSearchCommands();
   const refresh = () => {
@@ -479,6 +493,7 @@ export function AiSearchSettings() {
   return (
     <div
       key={section}
+      ref={content}
       className={section === "setup" ? "settings-grouped" : "settings-grouped settings-ai-subpage"}
     >
       {settings.isError && (

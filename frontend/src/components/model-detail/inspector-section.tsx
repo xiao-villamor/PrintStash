@@ -19,7 +19,7 @@ export function InspectorSection({
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className="min-w-0 space-y-1.5">
-      <div className="flex min-h-7 items-center justify-between gap-3 ps-1">
+      <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1 ps-1">
         <h2 id={headingId} className="text-sm font-medium text-muted-foreground">
           {title}
         </h2>
@@ -47,7 +47,7 @@ export function SoftCard({ children, className }: { children: ReactNode; classNa
 /** Label/value rows inside a soft card. */
 export function PropertyList({ children, label }: { children: ReactNode; label?: string }) {
   return (
-    <dl aria-label={label} className="divide-y divide-border">
+    <dl aria-label={label} className="@container/properties divide-y divide-border">
       {children}
     </dl>
   );
@@ -70,7 +70,7 @@ export function PropertyRow({
         "grid min-h-10 min-w-0 px-4 py-2",
         layout === "stacked"
           ? "grid-cols-1 gap-1"
-          : "grid-cols-[8.5rem_minmax(0,1fr)] items-center gap-3",
+          : "grid-cols-1 gap-1 @min-[21rem]/properties:grid-cols-[8.5rem_minmax(0,1fr)] @min-[21rem]/properties:items-center @min-[21rem]/properties:gap-3",
       )}
     >
       <dt className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">

@@ -51,6 +51,36 @@ test.describe("pending imports", () => {
     );
   });
 
+  test("distinguishes captured filenames on a small phone", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await captureFixtureForReview(page);
+    const files = page.getByRole("group", { name: "Files to import" });
+    for (const filename of ["capture-bracket.stl", "capture-bracket.3mf"]) {
+      const file = files.getByText(filename, { exact: true });
+      await file.scrollIntoViewIfNeeded();
+      await expect(file).toBeInViewport({ ratio: 1 });
+      expect(await file.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await files.getByRole("checkbox").first().click();
+    await expect(files.getByRole("checkbox").first()).not.toBeChecked();
+    await expect(files.getByRole("checkbox").last()).toBeChecked();
+  });
+
+  test("explains the accepted URL formats on phones", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto("/inbox");
+    await page.getByRole("button", { name: "Add URL" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add URL" });
+    const input = dialog.getByRole("textbox", { name: "Source URL" });
+    await input.fill("https://example.test/bracket.stl");
+    await expect(input).toHaveAccessibleDescription(
+      /Model page, collection, or direct .stl\/.zip link/,
+    );
+    await expect(dialog.getByRole("button", { name: "Capture for review" })).toBeInViewport({
+      ratio: 1,
+    });
+  });
+
   test("pending imports render as a responsive review queue", async ({ page }) => {
     const problems = await collectPageProblems(page);
     await page.setViewportSize({ width: 390, height: 844 });

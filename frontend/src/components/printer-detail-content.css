@@ -108,7 +108,7 @@
 }
 .printer-maintenance-reference .fleet-plain-row {
   padding: 16px 0;
-  gap: 24px;
+  gap: 12px 24px;
 }
 .printer-maintenance-reference .fleet-plain-row h3 {
   font-size: 13px;

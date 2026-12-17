@@ -260,17 +260,14 @@
   top: 0;
   background: var(--popover);
 }
+.upload-dialog-actions {
+  flex-wrap: wrap;
+}
 .upload-dialog-standard .upload-dialog-actions {
   align-items: center;
 }
 .upload-dialog-standard .upload-dialog-actions > button {
   flex-shrink: 0;
-}
-.upload-storage-note {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
 }
 .upload-dialog-standard .upload-dialog-actions > button:last-child {
   min-width: 160px;
@@ -280,11 +277,38 @@
     transition: none;
   }
 }
+@media (max-height: 32rem), (max-width: 639px) and (max-height: 44rem) {
+  /* A pinned heading and footer can leave too little room to fill in a field. */
+  .upload-dialog {
+    overflow-y: auto;
+  }
+  .upload-dialog-form,
+  .upload-dialog .upload-mode-content {
+    flex: none;
+    overflow: visible;
+  }
+}
+@media (max-width: 55rem) {
+  .upload-storage-note,
+  .upload-dialog-actions > #upload-submit-reason {
+    flex-basis: 100%;
+  }
+}
 @media (max-width: 639px) {
-  .upload-dialog-onboarding .upload-dialog-heading,
-  .upload-dialog-onboarding .upload-mode-content,
-  .upload-dialog-onboarding .upload-dialog-actions {
+  .upload-dialog .upload-dialog-heading,
+  .upload-dialog .upload-mode-content,
+  .upload-dialog .upload-dialog-actions {
     padding: 16px;
+  }
+  .upload-mode-tabs {
+    margin-inline: 16px;
+  }
+  .upload-dialog .upload-dialog-actions > button {
+    max-width: 100%;
+    min-height: 40px;
+    height: auto;
+    white-space: normal;
+    padding-inline: 10px;
   }
   .upload-file-slots,
   .upload-destination-grid,
@@ -292,12 +316,10 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .upload-dialog-standard .upload-dialog-actions {
-    flex-wrap: wrap;
-  }
-  .upload-storage-note {
-    flex-basis: 100%;
+    align-items: stretch;
   }
   .upload-dialog-standard .upload-dialog-actions > button:last-child {
+    flex: 1 1 8rem;
     min-width: 0;
   }
   .upload-mode-tab {

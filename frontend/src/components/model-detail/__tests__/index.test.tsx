@@ -1368,6 +1368,31 @@ describe("ModelDetail", () => {
       expect(await screen.findByText("Benchy v2")).toBeInTheDocument();
     });
 
+    it("adds a description without submitting the rest of the model", async () => {
+      const user = userEvent.setup();
+      const app = renderDetail({
+        model: aModel({ description: null }),
+        routes: {
+          "PATCH /api/v1/models/1": json(aModel({ description: "An assembly", edit_version: 2 })),
+        },
+      });
+      await user.click(await screen.findByRole("button", { name: "Add description" }));
+      const dialog = within(screen.getByRole("dialog", { name: "Add description" }));
+      expect(dialog.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
+      const field = dialog.getByRole("textbox", { name: "Description" });
+      expect(field).toHaveFocus();
+      const save = dialog.getByRole("button", { name: "Save changes" });
+      await user.type(field, "  ");
+      expect(save).toBeDisabled();
+      await user.type(field, "An assembly");
+      await user.click(save);
+
+      expect(await screen.findByText("An assembly")).toBeInTheDocument();
+      expect(JSON.parse(app.requestsWithMethod("PATCH")[0].body)).toEqual({
+        description: "An assembly",
+      });
+    });
+
     it("clears a description the user emptied", async () => {
       const user = userEvent.setup();
       const app = renderDetail({

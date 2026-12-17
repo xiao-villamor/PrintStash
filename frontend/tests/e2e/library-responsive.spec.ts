@@ -216,6 +216,31 @@ test.describe("Library responsive layout", () => {
     await expect(page.getByRole("dialog", { name: "Filter Models", exact: true })).toBeVisible();
   });
 
+  test("keeps the filter controls visible at the end of the phone list", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto("/");
+    const trigger = page.getByRole("button", { name: "Filters", exact: true });
+    await trigger.click();
+    const dialog = page.getByRole("dialog", { name: "Filter Models", exact: true });
+    const close = dialog.getByRole("button", { name: "Close", exact: true });
+    const last = dialog.getByRole("button", { name: "Print history", exact: true });
+    for (const viewport of [
+      { width: 320, height: 568 },
+      { width: 568, height: 320 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await last.scrollIntoViewIfNeeded();
+      await expect(last).toBeInViewport({ ratio: 1 });
+      await expect(close).toBeInViewport({ ratio: 1 });
+      await expect(dialog.getByRole("button", { name: "Reset filters" })).toBeInViewport({
+        ratio: 1,
+      });
+    }
+    await close.click();
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+  });
+
   test("keeps secondary actions available in a narrow pane", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 900 });
     await page.goto("/");
@@ -225,6 +250,62 @@ test.describe("Library responsive layout", () => {
     await expect(menu.getByRole("menuitem", { name: "Library tools" })).toHaveCount(0);
     await expect(menu.getByRole("menuitem", { name: "New multipart set" })).toBeVisible();
     await expect(menu.getByRole("menuitem", { name: "Documents", exact: true })).toBeVisible();
+  });
+
+  test("opens a multipart set from the lower edge of the Library menu", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.route("**/api/v1/collections/children?**", (route) =>
+      route.fulfill({
+        json: {
+          items: [aCollectionNode({ id: 2, name: "Parts", path: "parts", parent_id: null })],
+          next_cursor: null,
+        },
+      }),
+    );
+    await page.goto("/");
+    const main = page.getByRole("main");
+    await expect(main.getByText("Parts", { exact: true })).toBeVisible();
+    await main.getByRole("button", { name: "More", exact: true }).click();
+    const item = page.getByRole("menuitem", { name: "New multipart set" });
+    await expect(item).toBeInViewport({ ratio: 1 });
+    const rect = (await item.boundingBox())!;
+    await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height - 6);
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+
+  test("fits both multipart actions on a small Spanish phone", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.addInitScript(() => localStorage.setItem("printstash.locale", "es"));
+    await page.goto("/");
+    await page.getByRole("button", { name: "Nuevo conjunto multiparte" }).click();
+    const dialog = page.getByRole("dialog");
+    const cancel = dialog.getByRole("button", { name: "Cancelar" });
+    const create = dialog.getByRole("button", { name: "Crear conjunto multiparte" });
+    await create.scrollIntoViewIfNeeded();
+    await expect(create).toBeInViewport({ ratio: 1 });
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    await cancel.click();
+    await expect(dialog).toBeHidden();
+  });
+
+  test("displays the complete Spanish quick-filter questions on phones", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.addInitScript(() => localStorage.setItem("printstash.locale", "es"));
+    await page.goto("/");
+    await page.getByRole("button", { name: "Filtros", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    for (const name of ["Impreso", "Tiene candidatos similares"]) {
+      const question = dialog.getByText(name, { exact: true });
+      await expect(question).toBeVisible();
+      expect(await question.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
+        1,
+      );
+      const group = dialog.getByRole("group", { name, exact: true });
+      const answer = group.getByRole("button").last();
+      await answer.scrollIntoViewIfNeeded();
+      await expect(answer).toBeInViewport({ ratio: 1 });
+      expect((await answer.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+    }
   });
 
   for (const width of [320, 390, 824, 1440]) {
@@ -249,6 +330,33 @@ test.describe("Library responsive layout", () => {
       );
     });
   }
+
+  test("shows the first model below a folder on short phones", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.route("**/api/v1/collections/children?**", (route) =>
+      route.fulfill({
+        json: {
+          items: [aCollectionNode({ id: 2, name: "Parts", path: "parts", parent_id: null })],
+          next_cursor: null,
+        },
+      }),
+    );
+    await page.goto("/");
+    const main = page.getByRole("main");
+    await expect(
+      main.getByRole("region", { name: "Library" }).getByText("Parts", { exact: true }),
+    ).toBeVisible();
+    const first = main.getByRole("checkbox", { name: "Select Responsive bracket 1", exact: true });
+    await expect(first).toBeInViewport({ ratio: 1 });
+    const filters = main.getByRole("button", { name: "Filters", exact: true });
+    const sort = main.getByRole("combobox", { name: "Sort models" });
+    const positions = await Promise.all([filters.boundingBox(), sort.boundingBox()]);
+    expect(Math.abs(positions[0]!.y - positions[1]!.y)).toBeLessThan(2);
+    await main.getByRole("button", { name: "New collection", exact: true }).click();
+    await expect(main.getByRole("textbox", { name: "Collection name" })).toBeInViewport({
+      ratio: 1,
+    });
+  });
 
   test("aligns library actions with Filters", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1920, height: 1080 });

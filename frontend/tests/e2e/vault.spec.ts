@@ -535,7 +535,10 @@ test.describe("vault route", () => {
     expect(roots.every((url) => url.searchParams.get("limit") === "50")).toBe(true);
     await expect(page.getByRole("dialog", { name: "Library", exact: true })).toBeHidden();
     const restoredReads = roots.length;
-    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    await page
+      .getByRole("banner")
+      .getByRole("button", { name: "Collections", exact: true })
+      .click();
     await expect(page.getByRole("dialog", { name: "Library", exact: true })).toBeVisible();
     await page.waitForTimeout(200);
     expect(roots).toHaveLength(restoredReads);

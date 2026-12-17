@@ -254,6 +254,10 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-popover);
 }
+/* The photo/model switch occupies the upper edge of a narrow preview. */
+.library-inspector-preview .viewer-gestures {
+  align-items: flex-end;
+}
 .library-inspector-files {
   list-style: none;
   margin: 0;
@@ -295,7 +299,7 @@
     top: 0;
     left: 0;
     right: 0;
-    bottom: 64px;
+    bottom: var(--shell-bottom-nav-height);
     width: auto;
     border: 0;
     box-shadow: none;
@@ -468,4 +472,43 @@ details.library-inspector-section > summary {
 }
 .library-inspector-workspace .library-inspector-delivery button {
   white-space: nowrap;
+}
+
+@media (width < 48rem), (pointer: coarse) {
+  .library-inspector-header {
+    gap: 2px;
+    padding: 6px 6px 6px 16px;
+  }
+  .library-inspector-header h2 {
+    margin-inline-end: 6px;
+  }
+  .library-model-inspector
+    :is(.library-inspector-header a, .library-inspector-origin a, button, select) {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+  /* Leave the sides of the resize handle free for scrolling past the preview. */
+  .library-inspector-body > [role="separator"] {
+    width: 6rem;
+    height: 2.75rem;
+    margin: -8px auto;
+  }
+  .library-inspector-workspace select {
+    font-size: 1rem;
+  }
+  .library-inspector-workspace .library-inspector-delivery button {
+    white-space: normal;
+  }
+  .library-inspector-print-summary > button {
+    justify-self: start;
+    padding-inline: 12px;
+    background: var(--muted);
+  }
+  .library-inspector-workspace .library-inspector-print-summary {
+    gap: 10px;
+  }
+  .library-inspector-files li {
+    gap: 4px;
+    padding-block: 6px;
+  }
 }

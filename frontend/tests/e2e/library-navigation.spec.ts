@@ -225,7 +225,12 @@ test.describe("Library navigation", () => {
       await expect(
         page.getByRole("heading", { name: "skadis_kitchen-roll_screw", exact: true }),
       ).toBeVisible();
-      await page.getByRole("link", { name: "Back", exact: true }).click();
+      await page
+        .getByRole("link", {
+          name: viewport === "mobile" ? "Back to Library" : "Back",
+          exact: true,
+        })
+        .click();
       await expect(link).toBeVisible();
       await expect
         .poll(async () => link.evaluate((element) => element.getBoundingClientRect().top))

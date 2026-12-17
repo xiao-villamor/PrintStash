@@ -737,7 +737,7 @@ describe("Materials", () => {
 
     // Without the used amount the starting weight is unknown, so no share is claimed.
     const untracked = screen.getByRole("row", { name: /PLA Untracked/ });
-    expect(within(untracked).getAllByRole("cell")[4]).toHaveTextContent(/^500 g$/);
+    expect(within(untracked).getAllByRole("cell")[4]).toHaveAccessibleName("500 g");
     expect(within(untracked).queryByRole("meter")).not.toBeInTheDocument();
   });
 
@@ -745,7 +745,7 @@ describe("Materials", () => {
     renderMaterials({ routes: { [`GET ${spoolPath}`]: json([aSpool({ cost_per_kg: 19.5 })]) } });
 
     const row = await screen.findByRole("row", { name: /PLA Red/ });
-    expect(within(row).getAllByRole("cell")[5]).toHaveTextContent(/^19\.50$/);
+    expect(within(row).getAllByRole("cell")[5]).toHaveAccessibleName("19.50");
   });
 
   it("keeps long stock labels complete", async () => {

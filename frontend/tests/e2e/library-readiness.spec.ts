@@ -60,9 +60,7 @@ test.describe("Library readiness", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/?c=maraio");
     await expect(page.getByRole("heading", { name: "maraio", exact: true })).toBeVisible();
-    const toggle = page
-      .locator("header")
-      .getByRole("button", { name: "Toggle sidebar", exact: true });
+    const toggle = page.locator("header").getByRole("button", { name: "Collections", exact: true });
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect((await toggle.boundingBox())!.x).toBe(8);
     await toggle.click();
@@ -159,10 +157,7 @@ test.describe("Library readiness", () => {
       }),
     );
     await page.goto("/?c=maraio");
-    await page
-      .locator("header")
-      .getByRole("button", { name: "Toggle sidebar", exact: true })
-      .click();
+    await page.locator("header").getByRole("button", { name: "Collections", exact: true }).click();
     await expect.poll(() => phases(page, "complete")).toHaveLength(1);
     await page.keyboard.press("Escape");
     await page.getByRole("dialog", { name: "Library", exact: true }).waitFor({ state: "hidden" });
@@ -174,10 +169,7 @@ test.describe("Library readiness", () => {
       .getByRole("link", { name: /maraio/i })
       .click();
     await expect(page).toHaveURL(/c=maraio/);
-    await page
-      .locator("header")
-      .getByRole("button", { name: "Toggle sidebar", exact: true })
-      .click();
+    await page.locator("header").getByRole("button", { name: "Collections", exact: true }).click();
     await expect
       .poll(async () => {
         const name = await page.evaluate<string | null>(
@@ -267,7 +259,7 @@ test.describe("Library readiness", () => {
       await page.goto("/?c=maraio", { waitUntil: "domcontentloaded" });
       await page
         .locator("header")
-        .getByRole("button", { name: "Toggle sidebar", exact: true })
+        .getByRole("button", { name: "Collections", exact: true })
         .click();
       const drawer = page.getByRole("dialog", { name: "Library", exact: true });
       await expect(drawer.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
@@ -347,7 +339,7 @@ test.describe("Library readiness", () => {
       await page.goto("/?c=maraio", { waitUntil: "domcontentloaded" });
       await page
         .locator("header")
-        .getByRole("button", { name: "Toggle sidebar", exact: true })
+        .getByRole("button", { name: "Collections", exact: true })
         .click();
       const drawer = page.getByRole("dialog", { name: "Library", exact: true });
       await expect(drawer.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
@@ -507,10 +499,7 @@ test.describe("Library readiness", () => {
     await restored;
     await expect.poll(() => phases(page, "media")).toHaveLength(1);
     expect(await phases(page, "complete")).toEqual([]);
-    await page
-      .locator("header")
-      .getByRole("button", { name: "Toggle sidebar", exact: true })
-      .click();
+    await page.locator("header").getByRole("button", { name: "Collections", exact: true }).click();
     await expect(
       page
         .getByRole("dialog", { name: "Library", exact: true })
@@ -592,7 +581,7 @@ test.describe("Library readiness", () => {
       if (width === 390)
         await page
           .locator("header")
-          .getByRole("button", { name: "Toggle sidebar", exact: true })
+          .getByRole("button", { name: "Collections", exact: true })
           .click();
       const tree = page.locator(width === 390 ? '[role="dialog"]' : "aside");
       if (width === 390) await expect.poll(async () => (await tree.boundingBox())?.x).toBe(0);

@@ -1,6 +1,8 @@
-import { ChevronLeft, Search, type LucideIcon } from "lucide-react";
+import { ChevronLeft, List, Search, X, type LucideIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Drawer } from "@/components/ui/drawer";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
@@ -26,6 +28,64 @@ interface SettingsNavProps {
   className?: string;
 }
 
+/** Keep the same searchable, permission-filtered sections within reach on a small screen. */
+export function SettingsSectionsDrawer({
+  groups,
+  active,
+  onChange,
+}: Pick<SettingsNavProps, "groups" | "active" | "onChange">) {
+  useUiLocale();
+  const [open, setOpen] = useState(false);
+  const label = uiText("Settings sections");
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="icon"
+        className="size-11 shrink-0"
+        aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+      >
+        <List className="size-4" aria-hidden />
+      </Button>
+      <Drawer
+        open={open}
+        onClose={() => setOpen(false)}
+        side="left"
+        ariaLabel={label}
+        className="flex w-80 max-w-[calc(100vw-32px)] flex-col border-r border-border bg-card p-3 pb-safe"
+      >
+        <div className="mb-3 flex items-center justify-between pl-2">
+          <h2 className="text-sm font-semibold">{label}</h2>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={uiText("Close")}
+            onClick={() => setOpen(false)}
+          >
+            <X className="size-4" aria-hidden />
+          </Button>
+        </div>
+        <SettingsNav
+          groups={groups}
+          active={active}
+          className="flex flex-1 [&_.settings-nav-options_button]:min-h-11"
+          onChange={(id) => {
+            setOpen(false);
+            onChange(id);
+          }}
+        />
+      </Drawer>
+    </>
+  );
+}
+
+function searchText(value: string) {
+  return value.trim().toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+}
+
 export function SettingsNav({
   groups,
   active,
@@ -37,12 +97,12 @@ export function SettingsNav({
   useUiLocale();
   const [query, setQuery] = useState("");
   const searchId = useId();
-  const needle = query.trim().toLowerCase();
+  const needle = searchText(query);
   const filtered = groups
     .map((group) => ({
       ...group,
       sections: needle
-        ? group.sections.filter((section) => section.label.toLowerCase().includes(needle))
+        ? group.sections.filter((section) => searchText(section.label).includes(needle))
         : group.sections,
     }))
     .filter((group) => group.sections.length > 0);
@@ -51,7 +111,7 @@ export function SettingsNav({
   return (
     <nav
       aria-label={uiText("Settings sections")}
-      className={cn("hidden min-h-0 flex-col lg:flex", className)}
+      className={cn("hidden min-h-0 flex-col @min-[56rem]/page:flex", className)}
     >
       <div className="mb-3 shrink-0 space-y-3">
         {onBack && (
@@ -95,7 +155,10 @@ export function SettingsNav({
             placeholder={uiText("Search settings")}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && first) {
+              if (event.key === "Enter" && first && !event.nativeEvent.isComposing) {
+                // Closing the drawer restores the trigger before the native
+                // Enter action runs. Don't activate that button a second time.
+                event.preventDefault();
                 onChange(first.id);
                 setQuery("");
               }

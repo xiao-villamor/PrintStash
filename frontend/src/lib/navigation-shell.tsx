@@ -1,8 +1,10 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useRef, type RefObject } from "react";
 
 export type SavedViewsRequest = { kind: "rail" } | { kind: "sidebar"; anchor: HTMLElement };
 
+type WorkspacePosition = "dock" | "rail";
 interface NavigationShellState {
+  workspaceTriggers?: Record<WorkspacePosition, RefObject<HTMLButtonElement | null>>;
   savedViewsRequest: SavedViewsRequest | null;
   savedViewsOpen: boolean;
   savedViewsHost: HTMLDivElement | null;
@@ -28,4 +30,18 @@ export const NavigationShellContext = createContext<NavigationShellState>({
 
 export function useNavigationShell() {
   return useContext(NavigationShellContext);
+}
+
+/** When the menu closes because its navigation bar disappeared, restore
+ * focus to the same control on the newly visible bar. */
+export function useWorkspaceTrigger(position: WorkspacePosition, setOpen: (open: boolean) => void) {
+  const { workspaceTriggers } = useNavigationShell();
+  const standalone = useRef<HTMLButtonElement>(null);
+  const ref = workspaceTriggers?.[position] ?? standalone;
+  const alternate = workspaceTriggers?.[position === "dock" ? "rail" : "dock"];
+  function onOpenChange(open: boolean) {
+    if (!open && alternate?.current?.getClientRects().length) alternate.current.focus();
+    setOpen(open);
+  }
+  return { ref, onOpenChange };
 }

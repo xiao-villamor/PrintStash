@@ -738,8 +738,9 @@ test.describe("model detail route", () => {
     test(`keeps the in-place title editor inside a ${width}px viewport`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/models/1");
-      const rename = page.getByRole("button", { name: "Rename skadis_kitchen-roll_screw" });
-      await rename.click();
+      const heading = page.getByRole("heading", { name: "skadis_kitchen-roll_screw", exact: true });
+      await expect(heading).toBeVisible();
+      await page.keyboard.press("F2");
       const input = page.getByRole("textbox", { name: "Model name", exact: true });
       await input.fill("A long model title that still needs reachable editing controls");
       await page.evaluate(() => document.fonts.ready);
@@ -759,7 +760,7 @@ test.describe("model detail route", () => {
       ).toBe(true);
       await input.press("Escape");
       await expect(input).toHaveCount(0);
-      await expect(rename).toBeFocused();
+      await expect(heading).toBeFocused();
       await expect(
         page.getByRole("heading", { name: "skadis_kitchen-roll_screw", exact: true }),
       ).toBeVisible();
@@ -1315,6 +1316,37 @@ test.describe("model detail route", () => {
     expect(touchAction).toBe("none");
     expect(previewBox!.height).toBeGreaterThanOrEqual(300);
   });
+
+  for (const mode of ["3D", "G-code"]) {
+    test(`scrolls past the ${mode} preview on a landscape phone`, async ({ page }) => {
+      await page.setViewportSize({ width: 568, height: 320 });
+      if (mode === "G-code") await openToolpath(page);
+      else await page.goto("/models/1");
+      const preview = page.getByRole("region", { name: "Preview", exact: true });
+      const surface = preview.locator("canvas").first();
+      await expect(surface).toBeVisible();
+      const center = async () => {
+        await surface.evaluate((el) => el.scrollIntoView({ block: "center" }));
+        const box = (await surface.boundingBox())!;
+        await page.mouse.move(box.x + box.width / 2, 155);
+        return box.y;
+      };
+      const top = await center();
+      await page.mouse.wheel(0, 180);
+      await expect.poll(async () => (await surface.boundingBox())!.y).toBeLessThan(top - 100);
+      await center();
+      await preview.getByRole("button", { name: "Rotate preview" }).click();
+      await expect(preview.getByRole("button", { name: "Done", exact: true })).toBeVisible();
+      expect(
+        await surface.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return document.elementFromPoint(box.x + box.width / 2, 155) === el;
+        }),
+      ).toBe(true);
+      await preview.getByRole("button", { name: "Done", exact: true }).click();
+      await expect(preview.getByRole("button", { name: "Rotate preview" })).toBeVisible();
+    });
+  }
 
   test("cached 3D preview clears its loading indicator", async ({ page }) => {
     const modelLink = page.getByRole("link", { name: /skadis_kitchen-roll_screw/ }).first();

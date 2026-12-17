@@ -24,7 +24,11 @@ export function LocaleToggle({ variant = "icon" }: { variant?: "icon" | "field" 
       portal={variant !== "icon"}
       align={submenu ? "start" : "end"}
       className={submenu ? "w-full" : variant === "field" ? "justify-self-end" : undefined}
-      contentClassName="min-w-40 border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      contentClassName={cn(
+        "min-w-40 border border-border bg-popover p-1 text-popover-foreground shadow-lg",
+        submenu &&
+          "[@media(max-height:25rem)]:grid [@media(max-height:25rem)]:w-64 [@media(max-height:25rem)]:grid-cols-2",
+      )}
       trigger={
         <Button
           ref={triggerRef}
@@ -72,7 +76,7 @@ export function LocaleToggle({ variant = "icon" }: { variant?: "icon" | "field" 
           lang={option}
           dir={localeDefinitions[option].direction}
           className={cn(
-            "flex w-full items-center justify-between gap-3 rounded-sm px-3 py-2 text-start text-sm transition-[color,background-color,transform] duration-press active:scale-[0.98] hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            "flex w-full items-center justify-between gap-3 rounded-sm px-3 py-2 text-start text-sm transition-[color,background-color,transform] duration-press active:scale-[0.98] hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-md:min-h-11 pointer-coarse:min-h-11",
             option === locale && "bg-accent text-accent-foreground",
           )}
           onClick={() => {

@@ -560,9 +560,16 @@ export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDe
               label={uiText("Source URL")}
               htmlFor={sourceUrlId}
               hintId={`${sourceUrlId}-hint`}
-              hint={uiText(
-                "Create a durable capture, then review its files and confirm or change the collection and tags.",
-              )}
+              hint={
+                <>
+                  {uiText("Model page, collection, or direct .stl/.zip link")}
+                  <span className="mt-1 block">
+                    {uiText(
+                      "Create a durable capture, then review its files and confirm or change the collection and tags.",
+                    )}
+                  </span>
+                </>
+              }
             >
               <Input
                 id={sourceUrlId}
@@ -572,7 +579,6 @@ export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDe
                 value={sourceUrl}
                 readOnly={commands.capture.isPending}
                 onChange={(event) => setSourceUrl(event.target.value)}
-                placeholder={uiText("Model page, collection, or direct .stl/.zip link")}
                 aria-describedby={`${sourceUrlId}-hint`}
               />
             </FormField>

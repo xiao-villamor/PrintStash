@@ -1397,6 +1397,40 @@ describe("DropdownMenu viewport placement", () => {
     });
   });
 
+  it("keeps a tall menu scrollable when its owner rerenders", () => {
+    panelGeometry(800, 400);
+    const menu = () => (
+      <DropdownMenu portal open onOpenChange={() => {}} trigger={TRIGGER}>
+        <MenuItems />
+      </DropdownMenu>
+    );
+    const { rerender } = openMenu(menu());
+    rerender(menu());
+    const panel = screen.getByRole("menu");
+    expect(panel).toHaveStyle({ maxHeight: "384px", overflowY: "auto" });
+
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(100, 450, 120, 40),
+    );
+    fireEvent(window, new Event("resize"));
+    expect(panel).toHaveStyle({ maxHeight: "434px", overflowY: "auto" });
+  });
+
+  it.each([-150, 610])("contains a submenu after its trigger scrolls to y=%i", (top) => {
+    panelGeometry(190, top);
+    vi.stubGlobal("innerWidth", 380);
+    openMenu(
+      <DropdownMenu portal open submenu onOpenChange={() => {}} trigger={TRIGGER}>
+        <MenuItems />
+      </DropdownMenu>,
+    );
+    const panel = screen.getByRole("menu");
+    const y = parseFloat(panel.style.top);
+    expect(y).toBeGreaterThanOrEqual(8);
+    expect(y + panel.offsetHeight).toBeLessThanOrEqual(window.innerHeight - 8);
+    expect(parseFloat(panel.style.maxHeight)).toBeLessThanOrEqual(window.innerHeight - 16);
+  });
+
   it("repositions after the anchor resizes", () => {
     const deliveries: Array<() => void> = [];
     class Observer implements ResizeObserver {

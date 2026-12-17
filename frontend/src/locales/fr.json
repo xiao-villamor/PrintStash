@@ -2356,6 +2356,7 @@
   "Automatic physical deletion requires a Verified probe.": "La suppression physique automatique nécessite une vérification concluante du stockage.",
   "nav.vault": "Bibliothèque",
   "nav.inbox": "En attente",
+  "nav.inboxCompact": "En attente",
   "nav.similar": "Similaires",
   "nav.model": "Modèle",
   "nav.multipart": "Modèle multipartite",
@@ -2661,6 +2662,7 @@
   "nav.logOut": "Se déconnecter",
   "repro.previewToolpath": "Afficher la trajectoire d’impression",
   "repro.toolpathPreview": "Aperçu de la trajectoire d’impression",
+  "viewer.rotatePreview": "Faire pivoter",
   "viewer.loadingToolpath": "Chargement du parcours d’outil…",
   "viewer.preparingToolpath": "Préparation du parcours d’outil… Il apparaîtra ici une fois prêt.",
   "viewer.renderFailed": "Échec du rendu du G-code",
@@ -8204,21 +8206,21 @@
     "other": "{count} impressions n’ont pas de coût d’électricité."
   },
   "costReports.setup.review": {
-    "one": "{count} impression doit faire vérifier son matériau. Ouvrez-la dans les enregistrements ci-dessous.",
-    "other": "{count} impressions doivent faire vérifier leur matériau. Ouvrez-les dans les enregistrements ci-dessous."
+    "one": "{count} impression doit faire vérifier son matériau.",
+    "other": "{count} impressions doivent faire vérifier leur matériau."
   },
   "costReports.setup.other": {
-    "one": "Il manque une autre donnée de prix à {count} impression. Ouvrez-la dans les enregistrements ci-dessous.",
-    "other": "Il manque une autre donnée de prix à {count} impressions. Ouvrez-les dans les enregistrements ci-dessous."
+    "one": "Il manque une autre donnée de prix à {count} impression.",
+    "other": "Il manque une autre donnée de prix à {count} impressions."
   },
   "costReports.setup.energy": {
-    "one": "{count} impression n’a pas de relevé d’énergie : son imprimante n’a pas de prise.",
-    "other": "{count} impressions n’ont pas de relevé d’énergie : leur imprimante n’a pas de prise."
+    "one": "{count} impression n’a pas de relevé d’énergie.",
+    "other": "{count} impressions n’ont pas de relevé d’énergie."
   },
   "costReports.setup.setRates": "Définir les tarifs d’imprimante",
   "costReports.setup.setPrices": "Définir les prix des filaments",
   "costReports.setup.setTariff": "Définir un tarif d’électricité",
-  "costReports.setup.assignPlug": "Attribuer une prise",
+  "costReports.setup.checkPrinter": "Vérifier les réglages des imprimantes",
   "costReports.energy": "Énergie d’impression",
   "costReports.powerHelp": "Associer une prise dans la télémétrie de l’imprimante",
   "costReports.pricingHelp": "Vérifier la devise et les coûts de l’imprimante",
@@ -8734,6 +8736,7 @@
   "workshop.openInbox": "Boîte de réception",
   "workshop.noLastCollection": "Ouvrez une collection dans la bibliothèque pour y revenir d’ici.",
   "workshop.noPrinters": "Aucune imprimante pour l’instant. Ajoutez-en une sur la page Imprimantes.",
+  "workshop.noSharedPrinters": "Aucune imprimante n’est partagée avec vous.",
   "workshop.noPrintsMonth": "Aucune impression terminée ces 30 derniers jours.",
   "workshop.noUtilization": "Aucune mesure d’imprimante cette semaine.",
   "workshop.nothingNeedsYou": "Rien ne requiert votre attention.",

@@ -129,8 +129,10 @@ export function installObserver({ user, locale, target }) {
           (button.getAttribute("aria-label") ?? button.textContent?.trim()) ===
             (locale === "en" ? "Filters" : "Filtros"),
       );
-      const treeToggles = [...document.querySelectorAll("header button")].filter((button) =>
-        /^(Toggle sidebar|Alternar barra lateral)$/.test(button.getAttribute("aria-label") ?? ""),
+      const treeToggles = [...document.querySelectorAll("header button")].filter(
+        (button) =>
+          button.getAttribute("aria-controls") === "mobile-collections-pane" ||
+          /^(Toggle sidebar|Alternar barra lateral)$/.test(button.getAttribute("aria-label") ?? ""),
       );
       // Current mobile Collections has its own header command. The Filters
       // fallback exists only for old-image baselines with no such command.
@@ -249,8 +251,10 @@ export function openAvailableLibraryTree() {
     /^(Collections|Colecciones|Filters|Filtros)$/.test(node.getAttribute("aria-label") ?? ""),
   );
   if (drawer) return drawer.getAttribute("data-state") === "open";
-  const treeToggles = [...document.querySelectorAll("header button")].filter((node) =>
-    /^(Toggle sidebar|Alternar barra lateral)$/.test(node.getAttribute("aria-label") ?? ""),
+  const treeToggles = [...document.querySelectorAll("header button")].filter(
+    (node) =>
+      node.getAttribute("aria-controls") === "mobile-collections-pane" ||
+      /^(Toggle sidebar|Alternar barra lateral)$/.test(node.getAttribute("aria-label") ?? ""),
   );
   const candidates = treeToggles.length
     ? treeToggles

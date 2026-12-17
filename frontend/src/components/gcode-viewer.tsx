@@ -1,4 +1,5 @@
 import { uiText } from "@/lib/locale";
+import { ViewerGestures } from "@/components/viewer-gestures";
 import { formatNumber } from "@/lib/format";
 import { ApiError } from "@/lib/errors";
 import { createPortal } from "react-dom";
@@ -364,9 +365,26 @@ interface LoadedToolpath {
   url: string;
   fetcher: typeof getDerivedText;
   data: ToolpathData | null;
-  errorKind: "limit" | "resource" | "busy" | "invalid" | "load" | "disabled" | null;
+  errorKind: "limit" | "resource" | "busy" | "invalid" | "source" | "load" | "disabled" | null;
   /** The toolpath is a derivative still being produced; check again shortly. */
   preparing?: boolean;
+  /** Keep the retry control mounted while a manual request is in flight. */
+  retrying?: true;
+}
+
+function toolpathFailure(cause: unknown): NonNullable<LoadedToolpath["errorKind"]> {
+  if (cause instanceof ToolpathParseError) return cause.code === "limit" ? "limit" : "invalid";
+  if (!(cause instanceof ApiError)) return "load";
+  if (cause.status === 409 && cause.code === "derivative_group_disabled") return "disabled";
+  if (
+    cause.status === 410 &&
+    (cause.code === "file_blob_missing" || cause.code === "file_blob_unavailable")
+  )
+    return "source";
+  if (cause.status === 413 || cause.status === 504) return "resource";
+  if (cause.status === 429) return "busy";
+  if (cause.status === 422) return "invalid";
+  return "load";
 }
 
 /** How often a toolpath still being derived is checked again. */
@@ -494,22 +512,7 @@ export function GcodeViewer({
           url,
           fetcher: toolpathFetcher,
           data: null,
-          errorKind:
-            cause instanceof ApiError &&
-            cause.status === 409 &&
-            cause.code === "derivative_group_disabled"
-              ? "disabled"
-              : cause instanceof ToolpathParseError
-                ? cause.code === "limit"
-                  ? "limit"
-                  : "invalid"
-                : cause instanceof ApiError && [413, 504].includes(cause.status)
-                  ? "resource"
-                  : cause instanceof ApiError && cause.status === 429
-                    ? "busy"
-                    : cause instanceof ApiError && cause.status === 422
-                      ? "invalid"
-                      : "load",
+          errorKind: toolpathFailure(cause),
         });
       });
 
@@ -527,6 +530,7 @@ export function GcodeViewer({
     resource: "viewer.resourceLimit",
     busy: "viewer.converterBusy",
     invalid: "viewer.invalidToolpath",
+    source: "source_unavailable",
     load: "viewer.loadFailed",
     disabled: "viewer.processingDisabled",
   } satisfies Record<NonNullable<LoadedToolpath["errorKind"]>, MessageKey>;
@@ -568,13 +572,22 @@ export function GcodeViewer({
 
   if (errorKind || !data) {
     return layout(
-      <div role="alert" className="toolpath-notice">
-        <AlertTriangle className="h-8 w-8" />
-        <span className="font-mono text-xs">{errorKind ? errorCopy : noDataCopy}</span>
+      <div role={current.retrying ? "status" : "alert"} className="toolpath-notice">
+        {current.retrying ? (
+          <Loader2 className="size-8 animate-spin" aria-hidden />
+        ) : (
+          <AlertTriangle className="size-8" aria-hidden />
+        )}
+        <span className="max-w-[32ch] text-sm text-balance">
+          {current.retrying ? loadingCopy : errorKind ? errorCopy : noDataCopy}
+        </span>
         <Button
           variant="outline"
+          className="h-auto min-h-11 max-w-full py-2 whitespace-normal"
+          aria-disabled={current.retrying}
           onClick={() => {
-            setLoaded(null);
+            if (current.retrying) return;
+            setLoaded({ ...current, retrying: true });
             setRetry((value) => value + 1);
           }}
         >
@@ -657,6 +670,7 @@ export function GcodeViewer({
             screenshotName={screenshotName}
           />
         </CanvasRenderer>
+        <ViewerGestures />
       </GcodeErrorBoundary>
     </div>,
     <>

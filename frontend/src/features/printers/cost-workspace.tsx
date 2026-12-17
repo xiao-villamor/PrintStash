@@ -32,16 +32,30 @@ export function CostWorkspace({ currency }: { currency: string | null }) {
     // so they sit on the frame's top rule as a section switcher, never as a
     // second row of framed page tabs under the Statistics tabs.
     <section
-      className="overflow-hidden rounded-lg border border-border bg-card text-card-foreground"
+      className="@container/costs min-w-0 overflow-hidden rounded-lg border border-border bg-card text-card-foreground"
       aria-label={t("costs.tab")}
     >
-      <div className="border-b px-4">
+      <div className="border-b px-4 @max-[29rem]/costs:px-1">
         <TabBar
           variant="section"
           label={t("costs.tab")}
-          className="-mb-px"
+          className="-mb-px @max-[29rem]/costs:mx-0 @max-[29rem]/costs:gap-0"
+          tabClassName="@max-[29rem]/costs:grow @max-[29rem]/costs:justify-center @max-[29rem]/costs:text-field @max-[20rem]/costs:[&>span]:px-1"
           active={active}
-          tabs={views.map((key) => ({ key, label: t(`costs.${key}`) }))}
+          tabs={views.map((key) => ({
+            key,
+            label:
+              key === "lots" ? (
+                <>
+                  <span className="@max-[29rem]/costs:sr-only">{t("costs.lots")}</span>
+                  <span aria-hidden className="hidden @max-[29rem]/costs:inline">
+                    {t("costReports.lots")}
+                  </span>
+                </>
+              ) : (
+                t(`costs.${key}`)
+              ),
+          }))}
           onChange={(view) => {
             const next = new URLSearchParams(params);
             next.set("view", view);
@@ -51,7 +65,7 @@ export function CostWorkspace({ currency }: { currency: string | null }) {
           }}
         />
       </div>
-      <div className="grid min-w-0 gap-4 p-4">
+      <div className="grid min-w-0 grid-cols-1 gap-4 p-4">
         <Suspense fallback={<p role="status">{t("Loading...")}</p>}>
           {active === "reports" && <Reports currency={currency} />}
           {active === "lots" && <Lots />}

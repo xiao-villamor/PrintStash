@@ -102,12 +102,12 @@ afterEach(() => {
 
 describe("BottomNavBar", () => {
   describe("destinations", () => {
-    it("shows four tabs plus More", () => {
+    it("puts Home first among four tabs plus More", () => {
       renderNav();
 
       expect(screen.getAllByRole("link").map((tab) => tab.textContent)).toEqual([
+        "Home",
         "Library",
-        "Search",
         "Pending",
         "Printers",
       ]);
@@ -118,8 +118,8 @@ describe("BottomNavBar", () => {
       renderNav({ auth: session({ is_superuser: false }) });
 
       expect(screen.getAllByRole("link").map((tab) => tab.textContent)).toEqual([
+        "Home",
         "Library",
-        "Search",
         "Pending",
         "Profiles",
       ]);
@@ -140,13 +140,15 @@ describe("BottomNavBar", () => {
       expect(screen.getByTestId("current-path")).toHaveTextContent("/inbox");
     });
 
-    it("opens Search from its tab", async () => {
+    it("opens Home directly from the bottom bar", async () => {
       const user = userEvent.setup();
       renderNav();
 
-      await user.click(screen.getByRole("link", { name: "Search" }));
+      await user.click(screen.getByRole("link", { name: "Home" }));
 
-      expect(screen.getByTestId("current-path")).toHaveTextContent("/search");
+      expect(screen.getByTestId("current-path")).toHaveTextContent("/home");
+      expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("button", { name: "More" })).not.toHaveAttribute("aria-current");
     });
   });
 
@@ -156,6 +158,17 @@ describe("BottomNavBar", () => {
 
       expect(screen.getByRole("link", { name: "Pending" })).toHaveAttribute("aria-current", "page");
     });
+
+    it.each(["/models/1", "/multipart-models/9", "/documents/3", "/search"])(
+      "marks Library for %s",
+      (at) => {
+        renderNav({ at });
+        expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+      },
+    );
 
     it("marks Pending for a nested inbox route", () => {
       renderNav({ at: "/inbox/41" });
@@ -169,7 +182,7 @@ describe("BottomNavBar", () => {
       expect(screen.getByRole("button", { name: "More" })).toHaveAttribute("aria-current", "page");
     });
 
-    it("keeps Vault unmarked away from the root", () => {
+    it("keeps Library unmarked on the inbox", () => {
       // Vault is the one entry whose href is a prefix of every route, so it is
       // matched exactly. Prefix-matching it would light it up on every page.
       renderNav({ at: "/inbox" });
@@ -241,6 +254,15 @@ describe("BottomNavBar", () => {
       },
     );
 
+    it("keeps the Materials inventory out of a member's menu", async () => {
+      const user = userEvent.setup();
+      renderNav({ auth: session({ is_superuser: false }) });
+      await user.click(screen.getByRole("button", { name: "More" }));
+
+      const menu = within(screen.getByRole("menu"));
+      expect(menu.queryByRole("menuitem", { name: "Materials" })).not.toBeInTheDocument();
+    });
+
     it("opens on tap", async () => {
       const user = userEvent.setup();
       renderNav();
@@ -262,19 +284,36 @@ describe("BottomNavBar", () => {
           .getAllByRole("menuitem")
           .map((item) => item.getAttribute("aria-label") ?? item.textContent),
       ).toEqual([
-        "Home",
-        "Favorites",
+        "Close",
+        "Materials",
         "Profiles",
-        "Similar models",
-        "Trash",
         "Statistics",
+        "Favorites",
+        "Similar models",
         "Settings",
         "Language: English",
+        "Trash",
         "Connect MCP",
-        "Docsprintstash.org",
+        "Docs",
         "Keyboard shortcuts",
         "Log out",
       ]);
+    });
+
+    it("returns focus to More after closing the sheet from its header", async () => {
+      const user = userEvent.setup();
+      renderNav({ at: "/materials" });
+      const more = screen.getByRole("button", { name: "More" });
+      await user.click(more);
+      const menu = within(screen.getByRole("menu", { name: "More" }));
+      expect(menu.getByRole("menuitem", { name: "Materials" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      await user.click(menu.getByRole("menuitem", { name: "Close" }));
+      expect(more).toHaveFocus();
+      expect(more).toHaveAttribute("aria-expanded", "false");
+      expect(more).toHaveAttribute("aria-current", "page");
     });
 
     it("sends an external destination to a plain link", async () => {

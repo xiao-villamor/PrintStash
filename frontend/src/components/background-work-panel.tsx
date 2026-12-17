@@ -245,7 +245,7 @@ function LaneRow({
   const label = uiText(LANE_LABELS[lane.name]);
   const valid = Number.isInteger(parsed) && parsed >= 1 && parsed <= 64;
   return (
-    <li className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:px-5">
+    <li className="flex flex-col gap-3 px-4 py-3 @min-[36rem]:flex-row @min-[36rem]:items-center sm:px-5">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm">{label}</span>
@@ -608,7 +608,7 @@ function BackgroundWorkView({
                     return (
                       <li
                         key={job.job_id}
-                        className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:px-5"
+                        className="flex flex-col gap-2 px-4 py-3 @min-[36rem]:flex-row @min-[36rem]:items-start sm:px-5"
                       >
                         <div className="min-w-0 flex-1">
                           {job.artifact ? (
@@ -754,7 +754,7 @@ function BackgroundWorkView({
                   {overview.definitions.map((definition) => (
                     <li
                       key={definition.name}
-                      className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:px-5"
+                      className="flex flex-col gap-2 px-4 py-3 @min-[36rem]:flex-row @min-[36rem]:items-center sm:px-5"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -807,7 +807,7 @@ function BackgroundWorkView({
                       {derivativeKinds.map((kind) => (
                         <li
                           key={kind}
-                          className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:px-5"
+                          className="flex flex-col gap-2 px-4 py-3 @min-[36rem]:flex-row @min-[36rem]:items-center sm:px-5"
                         >
                           <span className="min-w-0 flex-1">
                             <span className="block text-sm font-medium">
@@ -815,7 +815,7 @@ function BackgroundWorkView({
                             </span>
                             <span className="text-2xs text-muted-foreground">{kind}</span>
                           </span>
-                          <div className="flex gap-2">
+                          <div className="flex flex-wrap gap-2">
                             <Button
                               size="sm"
                               variant="outline"

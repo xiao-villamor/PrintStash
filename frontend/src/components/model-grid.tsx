@@ -96,6 +96,7 @@ import { filterValueText } from "@/lib/filter-labels";
 
 import { useUiLocale } from "@/lib/i18n";
 import { useIntentPrefetch } from "@/lib/use-intent-prefetch";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { useLibraryStartup } from "@/lib/library-startup-context";
 import { useNavigationShell } from "@/lib/navigation-shell";
 
@@ -369,7 +370,7 @@ function CollectionStrip({
     <>
       {!overview && (
         <div
-          className="mb-2.5 flex min-h-6 items-center justify-between gap-3"
+          className={`mb-2.5 flex min-h-6 items-center justify-between gap-3 ${total === 1 ? "max-sm:sr-only" : ""}`}
           style={rowWidth > 0 ? { maxWidth: rowWidth } : undefined}
         >
           <h2 className="text-xs font-medium text-foreground">
@@ -2281,6 +2282,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     !authority.authorizationChanged &&
     (visibleModels.length > 0 || inspectorIntent?.open === true);
   const inspectorOpen = inspectorAvailable && !!inspectorIntent?.open;
+  const inspectorCoversGrid = useMediaQuery("(max-width: 767px)") && inspectorOpen;
   const [preferredInspectorWidth, setPreferredInspectorWidth] = useState(storedInspectorWidth);
   const chooseInspectorWidth = useCallback((width: number | null) => {
     setPreferredInspectorWidth(width);
@@ -3018,7 +3020,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     <Button
       variant="outline"
       size="xs"
-      className="shrink-0 @3xl/library:h-8"
+      className="shrink-0 max-sm:size-10 max-sm:p-0 @3xl/library:h-8"
       disabled={!canCreateCollection}
       title={
         canAdminSelectedCollection
@@ -3028,7 +3030,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       onClick={handleOpenCreateCollection}
     >
       <FolderPlus className="h-4 w-4" aria-hidden />
-      {uiText("New collection")}
+      <span className="max-sm:sr-only">{uiText("New collection")}</span>
     </Button>
   );
   function openMultipartDraft(models: ModelListItem[] = []) {
@@ -3054,14 +3056,19 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     <Button
       variant="outline"
       size="xs"
-      className="shrink-0 @3xl/library:h-8"
+      className="shrink-0 max-sm:size-10 max-sm:p-0 @3xl/library:h-8"
+      title={t("multipart.new")}
       onClick={() => openMultipartDraft()}
     >
       <MultipartSet className="h-4 w-4" aria-hidden />
-      {t("multipart.new")}
+      <span className="max-sm:sr-only">{t("multipart.new")}</span>
     </Button>
   ) : null;
   const showNewCollectionCard = canCreateCollection && !loading && visibleCollections.length > 0;
+
+  const compactLibraryHeader =
+    selectedCollection === null &&
+    (showNewCollectionCard || !canCreateCollection || !canCreateMultipart);
 
   const libraryMoreActions = (
     <>
@@ -3171,6 +3178,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       open={moreOpen}
       returnFocusRef={toolbarMenuOpener}
       onOpenChange={setMoreOpen}
+      portal
       align="end"
       contentClassName="w-64 border border-border bg-popover p-1 text-popover-foreground shadow-lg"
       trigger={
@@ -3210,7 +3218,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                 aria-label={uiText("Include subfolders")}
                 disabled={loading}
                 onClick={() => setModelScope(includeSubfolders ? "here" : "all")}
-                className="aria-pressed:bg-accent aria-pressed:text-accent-foreground aria-pressed:hover:bg-muted dark:hover:bg-surface-container-highest dark:aria-pressed:bg-surface-bright dark:aria-pressed:hover:bg-surface-bright"
+                className="aria-pressed:bg-accent aria-pressed:text-accent-foreground dark:aria-pressed:bg-surface-bright dark:aria-pressed:hover:bg-surface-bright"
               >
                 <SubfolderScopeIcon className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span className="library-toolbar-label">{uiText("Include subfolders")}</span>
@@ -3471,13 +3479,14 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           ref={startupContent}
           tabIndex={-1}
           aria-busy={reading.status === "restoring"}
+          inert={inspectorCoversGrid}
           data-inspector-open={inspectorOpen || undefined}
           data-inspector-moving={inspectorMotion.moving || undefined}
           data-inspector-grid={docView === "models" || undefined}
           data-inspector-layout={docView === "models" ? "grid" : undefined}
           data-inspector-compact-dock={(compact && !!inspectorDock) || undefined}
           style={inspectorDockStyle}
-          className="@container/library relative flex min-w-0 flex-1 flex-col overflow-y-auto bg-background bg-local pb-24 md:pb-0"
+          className="@container/library relative flex min-w-0 flex-1 flex-col overflow-y-auto bg-background bg-local"
           onDragEnter={onMainDragEnter}
           onDragOver={onMainDragOver}
           onDragLeave={onMainDragLeave}
@@ -3606,8 +3615,10 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
 
           {/* The pane owns breakpoints: an open outliner also consumes horizontal room. */}
           <div className="library-collection-header px-4 sm:px-6">
-            <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-1">
-              <div className="library-collection-identity min-w-0 flex-[1_1_100%] @2xl/library:flex-1">
+            <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-2 sm:justify-between sm:gap-x-4 sm:gap-y-1">
+              <div
+                className={`library-collection-identity min-w-0 flex-[1_1_100%] @2xl/library:flex-1 ${compactLibraryHeader ? "max-sm:flex-[1_1_7rem]" : ""}`}
+              >
                 <InlineTitleEditor
                   fieldLabel={uiText("inbox.collectionName")}
                   maxLength={COLLECTION_NAME_LIMIT}
@@ -3692,7 +3703,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                     ? uiText("Upload artifacts")
                     : uiText("Sign in and get edit access to upload")
                 }
-                className="shrink-0 @3xl/library:h-8 @3xl/library:text-xs"
+                className="shrink-0 max-sm:ml-auto max-sm:h-10 @3xl/library:h-8 @3xl/library:text-xs"
               >
                 <Upload className="h-4 w-4" aria-hidden />
                 {uiText("Upload")}
@@ -4255,6 +4266,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
             key={entry.session}
             id={inspectorIntent.id}
             open={inspectorOpen}
+            coversGrid={inspectorCoversGrid}
             focusOnOpen={inspectorIntent.focusTarget === "details"}
             motionLocked={inspectorMotion.moving}
             summary={visibleModels.find((model) => model.id === inspectorIntent.id)}

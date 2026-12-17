@@ -3,10 +3,9 @@ import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { RangeCalendar } from "@/components/ui/range-calendar";
+import { RangeCalendar, RangePreset } from "@/components/ui/range-calendar";
 import { addDays, dayKey, parseDay, pickRangeDay } from "@/lib/calendar-days";
 import { useUiLocale } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
 import { resolveFilters, type ReportDraft } from "./filters";
 import { reportText as t, type ReportMessage } from "./text";
 
@@ -120,50 +119,46 @@ export function PeriodPicker({
     <DropdownMenu
       open={open}
       onOpenChange={toggle}
+      portal
+      className="min-w-0 max-w-full"
       role="dialog"
       align="start"
       aria-label={t("periodTitle")}
       contentClassName="w-max max-w-[calc(100vw-2rem)] overflow-hidden border border-border bg-popover text-popover-foreground shadow-lg"
       trigger={
         <Button
+          data-menu-trigger
           size="sm"
           variant="outline"
           type="button"
+          className="h-auto min-h-8 max-w-full py-1 pointer-coarse:min-h-11"
           aria-haspopup="dialog"
           aria-expanded={open}
           onClick={() => toggle(!open)}
         >
           <CalendarDays className="size-4" aria-hidden />
-          <span className="font-semibold">{label}</span>
+          <span className="font-semibold whitespace-normal text-balance">{label}</span>
           <span className="text-muted-foreground">{applied.currency}</span>
           <ChevronDown className="size-4 text-muted-foreground" aria-hidden />
         </Button>
       }
     >
-      <div className="grid sm:grid-cols-[11rem_auto]">
-        <ul className="grid content-start gap-0.5 border-b p-2 sm:border-r sm:border-b-0">
+      <div className="grid md:grid-cols-[11rem_auto]">
+        <ul className="grid grid-cols-2 content-start gap-0.5 border-b p-2 md:grid-cols-1 md:border-r md:border-b-0">
           {PRESETS.map(({ key, range }) => (
-            <li key={key}>
-              <button
-                type="button"
-                aria-pressed={preset === key}
-                onClick={() => {
-                  const [from, to] = range(parseDay(today));
-                  setStart(dayKey(from));
-                  setThrough(dayKey(to));
-                  setAnchor(to);
-                  setError(null);
-                }}
-                className={cn(
-                  "w-full rounded-md px-2.5 py-1.5 text-left text-sm transition-[color,background-color] duration-press focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  preset === key
-                    ? "bg-accent text-accent-foreground"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                )}
-              >
-                {t(key)}
-              </button>
-            </li>
+            <RangePreset
+              key={key}
+              selected={preset === key}
+              onSelect={() => {
+                const [from, to] = range(parseDay(today));
+                setStart(dayKey(from));
+                setThrough(dayKey(to));
+                setAnchor(to);
+                setError(null);
+              }}
+            >
+              {t(key)}
+            </RangePreset>
           ))}
         </ul>
         <div className="p-3">
@@ -194,7 +189,7 @@ export function PeriodPicker({
         </label>
         <Input
           id={currencyId}
-          className="h-8 w-20 uppercase"
+          className="h-8 w-20 uppercase pointer-coarse:h-11 pointer-coarse:text-base"
           maxLength={3}
           autoComplete="off"
           spellCheck={false}
@@ -208,10 +203,22 @@ export function PeriodPicker({
         />
         <p className="text-xs text-muted-foreground">{t("zone", { timezone })}</p>
         <div className="ms-auto flex gap-2">
-          <Button size="sm" variant="ghost" type="button" onClick={() => onOpenChange(false)}>
+          <Button
+            size="sm"
+            className="pointer-coarse:h-11"
+            variant="ghost"
+            type="button"
+            onClick={() => onOpenChange(false)}
+          >
             {t("cancel")}
           </Button>
-          <Button size="sm" type="button" disabled={through === null} onClick={apply}>
+          <Button
+            size="sm"
+            className="pointer-coarse:h-11"
+            type="button"
+            disabled={through === null}
+            onClick={apply}
+          >
             {t("apply")}
           </Button>
         </div>

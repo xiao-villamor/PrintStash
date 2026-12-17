@@ -9,6 +9,7 @@ import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import { nextSort, sortRows, type SortState } from "@/lib/table-sort";
 import { cn } from "@/lib/utils";
+import "./ranking-table.css";
 
 /** A supporting figure: how it reads, and what it sorts by. */
 export interface RankingCell {
@@ -100,8 +101,8 @@ export function RankingTable({
           {uiText("No data for this period")}
         </p>
       ) : (
-        <div className="overflow-x-auto pb-3">
-          <table className="w-full text-sm">
+        <div className="@container/ranking overflow-x-auto pb-3">
+          <table className="ranking-table w-full text-sm">
             <thead>
               <tr className="text-left text-xs text-muted-foreground [&>th]:pt-4 [&>th]:pb-1.5">
                 <th scope="col" className="w-10 pl-4 pr-1 font-medium">
@@ -155,10 +156,13 @@ export function RankingTable({
                       </div>
                     </RankBand>
                   </th>
-                  <td className="whitespace-nowrap px-2 text-right">
+                  <td className="whitespace-nowrap px-2 text-right" data-label={measureLabel}>
                     <Reading shown={formatMeasure(row.measure)} size="sm" />
                   </td>
-                  <td className="whitespace-nowrap px-2 text-right font-mono text-xs text-muted-foreground tabular-nums">
+                  <td
+                    className="whitespace-nowrap px-2 text-right font-mono text-xs text-muted-foreground tabular-nums"
+                    data-label={uiText("stats.share")}
+                  >
                     {formatNumber(row.measure / total, {
                       style: "percent",
                       maximumFractionDigits: 0,
@@ -172,6 +176,7 @@ export function RankingTable({
                           ? "whitespace-nowrap pl-4 pr-4 text-right font-mono tabular-nums"
                           : "whitespace-nowrap px-4 text-right font-mono tabular-nums"
                       }
+                      data-label={columns[cellIndex]}
                     >
                       {cell.shown}
                     </td>

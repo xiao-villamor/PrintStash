@@ -1193,6 +1193,7 @@ function PrinterDetailView({
           <div>
             <TabBar
               variant="framed"
+              overflowLabel={uiText("More tabs")}
               tabs={[
                 {
                   key: "status" as const,

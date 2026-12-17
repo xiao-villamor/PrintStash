@@ -156,7 +156,7 @@ describe("TopBar", () => {
       });
 
       const target = new URL(
-        screen.getByRole("link", { name: "Back" }).getAttribute("href") ?? "",
+        screen.getByRole("link", { name: "Back to Library" }).getAttribute("href") ?? "",
         "http://test",
       );
       expect(target.searchParams.get("c")).toBe("parts/brackets");
@@ -170,7 +170,7 @@ describe("TopBar", () => {
       });
 
       const target = new URL(
-        screen.getByRole("link", { name: "Back" }).getAttribute("href") ?? "",
+        screen.getByRole("link", { name: "Back to Library" }).getAttribute("href") ?? "",
         "http://test",
       );
       expect(target.searchParams.get("c")).toBe("parts");

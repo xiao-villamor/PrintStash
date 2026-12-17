@@ -18,7 +18,7 @@ import type { HomeWidget, Placement } from "@/lib/api/home";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { WIDGETS } from "../widgets/registry";
-import { COLUMNS, GAP, ROW, bottom, moveTo, resizeTo, rowHeight } from "./layout";
+import { COLUMNS, GAP, ROW, bottom, inReadingOrder, moveTo, resizeTo, rowHeight } from "./layout";
 import type { HomeEditor } from "../use-home-editor";
 
 /** Empty rows kept under the last widget while editing, so a widget can be dropped below it. */
@@ -40,6 +40,23 @@ function cellStyle(item: Placement) {
     gridColumn: `${item.x + 1} / span ${item.w}`,
     gridRow: `${item.y + 1} / span ${item.h}`,
   };
+}
+
+/** Reading panels grow with their labels. Lists use the saved height to choose whole rows. */
+function stackedStyle(item: Placement) {
+  const height = item.h * ROW + (item.h - 1) * GAP;
+  switch (item.widget) {
+    case "utilization":
+      // Stacked rows put the printer name above the day's values. Let small
+      // fleets read as one table while bounding a long fleet on the dashboard.
+      return { minHeight: height, maxHeight: "100svh" };
+    case "print_month":
+    case "system_load":
+    case "storage":
+      return { minHeight: height };
+    default:
+      return { height };
+  }
 }
 
 function samePlacements(a: readonly Placement[], b: readonly Placement[]) {
@@ -97,16 +114,24 @@ export function WidgetGrid({ editor }: { editor: HomeEditor }) {
   const gridRef = useRef<HTMLDivElement>(null);
   const [held, setHeld] = useState<Held | null>(null);
   const [row, setRow] = useState(ROW);
+  const [compact, setCompact] = useState(false);
   useLayoutEffect(() => {
     const grid = gridRef.current;
     if (!grid) return;
-    const measure = () => setRow(rowHeight(grid.clientWidth));
+    const measure = () => {
+      // The collections pane can leave even a laptop too narrow for twelve columns.
+      const width = grid.clientWidth;
+      setCompact(width > 0 && width < 1152);
+      setRow(rowHeight(width));
+    };
     measure();
     const resized = new ResizeObserver(measure);
     resized.observe(grid);
     return () => resized.disconnect();
   }, []);
-  const { editing, shown: items } = editor;
+  const { shown: items } = editor;
+  const editing = editor.wide && editor.editing;
+  const stacked = !editor.wide || (compact && !editing);
   const saved = editor.layout.data?.widgets ?? [];
   const rows = Math.max(bottom(items), held ? bottom([held.from]) : 0) + (editing ? SPARE_ROWS : 0);
   const name = (widget: HomeWidget) => t(WIDGETS[widget].title);
@@ -204,8 +229,8 @@ export function WidgetGrid({ editor }: { editor: HomeEditor }) {
       ref={gridRef}
       role={editing ? "group" : undefined}
       aria-label={editing ? t("workshop.grid.editing") : undefined}
-      className="relative grid grid-cols-12"
-      style={{ gap: GAP, gridTemplateRows: `repeat(${rows}, ${row}px)` }}
+      className={cn("relative", stacked ? "flex flex-wrap" : "grid grid-cols-12")}
+      style={{ gap: GAP, gridTemplateRows: stacked ? undefined : `repeat(${rows}, ${row}px)` }}
     >
       {target && held.grip === "move" && (
         <div
@@ -214,7 +239,7 @@ export function WidgetGrid({ editor }: { editor: HomeEditor }) {
           style={cellStyle(target)}
         />
       )}
-      {items.map((item) => {
+      {(stacked ? inReadingOrder(items) : items).map((item) => {
         const { Component } = WIDGETS[item.widget];
         const title = name(item.widget);
         const mine = held?.widget === item.widget;
@@ -224,14 +249,16 @@ export function WidgetGrid({ editor }: { editor: HomeEditor }) {
         return (
           <div
             key={item.widget}
-            data-widget={item.widget}
+            data-widget={stacked ? undefined : item.widget}
             className={cn(
               "group/cell relative min-h-0 min-w-0",
+              stacked && "grow basis-full",
+              stacked && item.w < 6 && "@min-[40rem]/page:basis-[45%]",
               !moving && "transition-transform duration-fast ease-in-out",
               mine && "z-20",
               fresh && "animate-panel-in",
             )}
-            style={cellStyle(moving ? held.from : item)}
+            style={stacked ? stackedStyle(item) : cellStyle(moving ? held.from : item)}
           >
             <div
               inert={editing}

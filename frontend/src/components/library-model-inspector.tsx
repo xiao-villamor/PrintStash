@@ -48,6 +48,7 @@ export function LibraryModelInspector({
   id,
   open,
   focusOnOpen = true,
+  coversGrid = false,
   motionLocked = false,
   summary,
   origin,
@@ -61,6 +62,7 @@ export function LibraryModelInspector({
   id: number;
   open: boolean;
   focusOnOpen?: boolean;
+  coversGrid?: boolean;
   motionLocked?: boolean;
   summary?: Pick<ModelListItem, "name">;
   origin?: LibraryEntry;
@@ -79,6 +81,7 @@ export function LibraryModelInspector({
   useUiLocale();
   const detail = useModelDetail(id);
   const title = useRef<HTMLHeadingElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   // One panel serves every Model it is pointed at: switching Models swaps its
   // contents in place, so the panel itself only moves when it opens or closes.
   const { panel, present } = useInspectorMotion(open, onMotionSettled);
@@ -116,8 +119,8 @@ export function LibraryModelInspector({
     if (scroll.current) scroll.current.scrollTop = 0;
   }, [id]);
   useEffect(() => {
-    if (open && focusOnOpen) title.current?.focus({ preventScroll: true });
-  }, [id, open, focusOnOpen]);
+    if (open && (focusOnOpen || coversGrid)) title.current?.focus({ preventScroll: true });
+  }, [id, open, focusOnOpen, coversGrid]);
   function widthHandle(edge: "panel" | "viewer") {
     if (!resize) return null;
     return (
@@ -196,7 +199,19 @@ export function LibraryModelInspector({
     >
       {widthHandle("panel")}
       <header className="library-inspector-header">
-        <h2 ref={title} tabIndex={-1} title={name}>
+        <h2
+          ref={title}
+          tabIndex={-1}
+          title={name}
+          onKeyDown={(event) => {
+            // When the grid is covered the heading is the first focus location
+            // in the workspace. Keep reverse navigation on a visible control.
+            if (coversGrid && event.key === "Tab" && event.shiftKey) {
+              event.preventDefault();
+              closeButton.current?.focus();
+            }
+          }}
+        >
           {name ? displayModelName(name) : uiText("Model details")}
         </h2>
         {recommended?.revision_status && (
@@ -253,6 +268,7 @@ export function LibraryModelInspector({
         <Button
           variant="ghost"
           size="icon-sm"
+          ref={closeButton}
           aria-label={uiText("Close details")}
           onClick={onClose}
         >

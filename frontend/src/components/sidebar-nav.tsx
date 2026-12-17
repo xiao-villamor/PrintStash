@@ -29,7 +29,7 @@ import {
 import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { useNavigationShell } from "@/lib/navigation-shell";
+import { useNavigationShell, useWorkspaceTrigger } from "@/lib/navigation-shell";
 import { useInboxCount } from "@/lib/queries/inbox";
 import { openKeyboardShortcuts } from "@/lib/keyboard-commands";
 import { useCollectionsPane } from "@/lib/collections-pane-context";
@@ -94,6 +94,10 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
   const homeHref = useWorkshopLibraryReturn();
   const libraryHref = useExplicitLibraryHref();
   const [accountOpen, setAccountOpen] = useState(false);
+  const { ref: accountTriggerRef, onOpenChange: onAccountChange } = useWorkspaceTrigger(
+    "rail",
+    setAccountOpen,
+  );
 
   async function handleLogout() {
     await logout();
@@ -214,7 +218,7 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
     <>
       <nav
         aria-label={uiText("Navigation")}
-        className="hidden h-full w-rail shrink-0 flex-col items-center gap-1 border-r border-border bg-rail py-2.5 md:flex"
+        className="hidden h-full w-rail shrink-0 flex-col items-center gap-1 overflow-y-auto overscroll-contain border-r border-border bg-rail py-2.5 [scrollbar-width:none] md:flex"
       >
         <Link
           href={homeHref}
@@ -223,7 +227,7 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
         >
           <BrandMark className="size-7.5" />
         </Link>
-        <div className="flex min-h-0 flex-1 flex-col items-center gap-1">
+        <div className="flex grow flex-col items-center gap-1">
           {mainItems.map(itemLink)}
           <div ref={attachSavedViews}>
             {!savedViewsAvailable && (
@@ -266,13 +270,14 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
           {user ? (
             <DropdownMenu
               open={accountOpen}
-              onOpenChange={setAccountOpen}
+              onOpenChange={onAccountChange}
               align="start"
               role="menu"
               portal
               contentClassName="desktop-workspace-popover"
               trigger={
                 <button
+                  ref={accountTriggerRef}
                   type="button"
                   data-menu-trigger
                   aria-label={t("nav.myWorkspace")}

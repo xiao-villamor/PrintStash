@@ -1,6 +1,7 @@
 /** Home is an optional browser preference that preserves explicit routes and account boundaries. */
 import type { APIRequestContext } from "@playwright/test";
 import { DESKTOP_CHROMIUM } from "../playwright-desktop";
+import { PIXEL_9 } from "../playwright-mobile";
 import { ADMIN, expect, test as realTest, type Page } from "./helpers";
 import { collapseNavigationSidebar, completedJob, modelCard, openModelPage, stlFor } from "./util";
 
@@ -263,17 +264,24 @@ test.describe("Workshop Home", () => {
       await page.goto("/home");
       await expectHome(page);
       const main = page.getByRole("main");
-      const modelLink = main.getByRole("link", { name: model.name });
+      const modelLink = main
+        .getByRole("region", { name: "Models", exact: true })
+        .getByRole("link", { name: model.name });
       await modelLink.click();
       await expect(page).toHaveURL((url) => url.pathname === `/models/${model.id}`);
       await page.goBack();
       await expectHome(page);
-      await main.getByRole("link", { name: collection.name }).click();
+      await page.setViewportSize(PIXEL_9.viewport);
+      await main
+        .getByRole("region", { name: "Continue", exact: true })
+        .getByRole("link", { name: collection.name })
+        .click();
       await expect(page).toHaveURL(
         (url) => url.pathname === "/" && url.searchParams.get("c") === collection.path,
       );
       await expect(modelCard(page, model.name)).toBeVisible();
 
+      await page.setViewportSize(DESKTOP_CHROMIUM.viewport);
       await page.goBack();
       await expectHome(page);
       await main.getByRole("link", { name: "Library", exact: true }).click();
@@ -394,8 +402,16 @@ test.describe("Workshop Home", () => {
         await page.goto("/home");
         await expectHome(page);
         const main = page.getByRole("main");
-        await expect(main.getByRole("link", { name: collection.name })).toBeVisible();
-        await expect(main.getByRole("link", { name: model.name })).toBeVisible();
+        await expect(
+          main
+            .getByRole("region", { name: "Continue", exact: true })
+            .getByRole("link", { name: collection.name }),
+        ).toBeVisible();
+        await expect(
+          main
+            .getByRole("region", { name: "Models", exact: true })
+            .getByRole("link", { name: model.name }),
+        ).toBeVisible();
         await expect(
           main
             .getByRole("region", { name: "Requires attention", exact: true })
@@ -417,11 +433,21 @@ test.describe("Workshop Home", () => {
               { exact: true },
             ),
         ).toBeVisible();
-        await expect(main.getByRole("region", { name: "Requires attention" })).toHaveCount(0);
+        const attention = main.getByRole("region", { name: "Requires attention" });
+        await expect(attention.getByText("Nothing needs your attention.")).toBeVisible();
+        await expect(attention.getByRole("link")).toHaveCount(0);
+        await page.setViewportSize(PIXEL_9.viewport);
+        await expect(page.getByRole("link", { name: "Home", exact: true })).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
         for (const hidden of [collection.name, model.name, pausedPrinter.name]) {
           await expect(page.getByText(hidden, { exact: false })).toHaveCount(0);
         }
+        await expect(page.getByText("No printers are shared with you.")).toBeVisible();
+        await expect(page.getByRole("link", { name: "Printers", exact: true })).toHaveCount(0);
         await expect(main.getByRole("link", { name: "Library", exact: true })).toBeVisible();
+        await page.setViewportSize(DESKTOP_CHROMIUM.viewport);
         await page.goto(designSettings);
         await collapseNavigationSidebar(page);
         await expect(startupPicker(page)).toHaveValue("/");
