@@ -1,17 +1,43 @@
 import { useMemo, useSyncExternalStore } from "react";
 
 const HEX = /^#[0-9a-f]{6}$/i;
+const SHORT_HEX = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i;
+
+/**
+ * An opaque CSS colour as `#rrggbb`, or null. A custom property keeps the text
+ * the stylesheet gave it, and the production build minifies that text: the
+ * authored `#ffffff` arrives as `#fff` and `#ff0000` as `red`. Hex forms are
+ * read directly; anything else goes through the browser's own colour parser,
+ * which reports an opaque colour as six-digit hex.
+ */
+function opaqueHex(value: string): string | null {
+  if (HEX.test(value)) return value.toLowerCase();
+  const short = SHORT_HEX.exec(value);
+  if (short)
+    return `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}`.toLowerCase();
+  const context = document.createElement("canvas").getContext("2d");
+  if (!context) return null;
+  // A value the parser rejects leaves the previous style, so try two seeds:
+  // only a colour it accepted reads back the same after both.
+  const parsed = ["#000000", "#ffffff"].map((seed) => {
+    context.fillStyle = seed;
+    context.fillStyle = value;
+    return String(context.fillStyle);
+  });
+  return parsed[0] === parsed[1] && HEX.test(parsed[0]) ? parsed[0].toLowerCase() : null;
+}
 
 /**
  * The resolved hex of a colour role, for a renderer that cannot read CSS
- * (three.js materials, the toolpath worker). Every such role resolves to a
- * Tierra primitive in globals.css; anything else is a stylesheet bug, so it
- * throws rather than painting a guess.
+ * (three.js materials, the toolpath worker). Every such role resolves to an
+ * opaque Tierra primitive in globals.css; anything else is a stylesheet bug,
+ * so it throws rather than painting a guess.
  */
 export function readColorToken(name: `--${string}`): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  if (!HEX.test(value)) throw new Error(`Colour token ${name} is not a hex colour: "${value}"`);
-  return value;
+  const hex = value === "" ? null : opaqueHex(value);
+  if (hex === null) throw new Error(`Colour token ${name} is not a hex colour: "${value}"`);
+  return hex;
 }
 
 /** The page theme is the `dark` class on <html>, whoever sets it. */

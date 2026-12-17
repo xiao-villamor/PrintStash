@@ -5,7 +5,7 @@
  * must reach a scene that is already open.
  */
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { readColorToken, readHeightRamp, useSceneColors } from "@/lib/theme-tokens";
 
@@ -33,6 +33,42 @@ describe("readColorToken", () => {
   it("returns the hex a role resolves to", () => {
     root.style.setProperty("--chart-1", " #4682b8 ");
     expect(readColorToken("--chart-1")).toBe("#4682b8");
+  });
+
+  // The production stylesheet is minified: `#ffffff` reaches the page as `#fff`
+  // and `#ff0000` as `red`. Every scene failed to open when the reader saw those.
+  it("normalizes the shorter forms a minified stylesheet emits", () => {
+    root.style.setProperty("--scene-light-sky", "#fff");
+    expect(readColorToken("--scene-light-sky")).toBe("#ffffff");
+    root.style.setProperty("--chart-1", "#4682B8");
+    expect(readColorToken("--chart-1")).toBe("#4682b8");
+  });
+
+  it("resolves a named colour through the browser's colour parser", () => {
+    // A 2D context keeps its previous style when it rejects a value and reports
+    // an accepted opaque colour as six-digit hex. Only named "red" is known here.
+    let style = "#000000";
+    const parser: Pick<CanvasRenderingContext2D, "fillStyle"> = {
+      get fillStyle() {
+        return style;
+      },
+      set fillStyle(value) {
+        if (value === "red") style = "#ff0000";
+        else if (/^#[0-9a-f]{6}$/i.test(String(value))) style = String(value);
+      },
+    };
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      // SAFETY: readColorToken only assigns and reads `fillStyle` on the context.
+      () => parser as CanvasRenderingContext2D,
+    );
+    try {
+      root.style.setProperty("--chart-1", "red");
+      expect(readColorToken("--chart-1")).toBe("#ff0000");
+      root.style.setProperty("--chart-1", "notacolour");
+      expect(() => readColorToken("--chart-1")).toThrow("not a hex colour");
+    } finally {
+      getContext.mockRestore();
+    }
   });
 
   it("throws for a role that is missing or not a hex colour", () => {
