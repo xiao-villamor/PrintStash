@@ -1,7 +1,6 @@
 import { GitBranch, GitCompareArrows, Layers, List, CircleCheck } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Chip } from "@/components/ui/chip";
 import { Localized } from "@/components/ui/localized";
 import { layoutDesignGraph, type DesignGraph } from "@/features/library/design-versions";
 import { formatGrams, formatNumber, formatPercent } from "@/lib/format";
@@ -15,29 +14,13 @@ import {
   versionState,
   versionTag,
   versionUse,
-  type VersionState,
 } from "./version-format";
+import { VersionStateChip } from "./version-state-chip";
 
 const ROW = 69;
 const LANE = 22;
 const LANE_STROKES = ["stroke-chart-1", "stroke-chart-3", "stroke-chart-2", "stroke-chart-4"];
 const LANE_FILLS = ["fill-chart-1", "fill-chart-3", "fill-chart-2", "fill-chart-4"];
-
-export function VersionStateChip({ state }: { state: VersionState }) {
-  if (state === null) return null;
-  const tone = state === "active" ? "success" : state === "untested" ? "warning" : "neutral";
-  return (
-    <Chip tone={tone} className="shrink-0">
-      {uiText(
-        state === "active"
-          ? "designVersions.active"
-          : state === "untested"
-            ? "designVersions.untested"
-            : "designVersions.archived",
-      )}
-    </Chip>
-  );
-}
 
 function laneX(lane: number) {
   return 16 + lane * LANE;

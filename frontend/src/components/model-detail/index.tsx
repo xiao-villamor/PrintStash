@@ -101,10 +101,7 @@ import { AddGcodeRevisionModal } from "./add-revision-modal";
 import { SimilarityQueue } from "@/components/similarity-queue";
 import { DocumentBrowser } from "@/components/document-browser";
 import { FilesTab } from "./files-tab";
-import { ActivateVersionDialog } from "./design-versions/activate-dialog";
-import { DesignHistory, VersionStateChip } from "./design-versions/design-history";
-import { NewVersionDialog } from "./design-versions/new-version-dialog";
-import { VersionCompare } from "./design-versions/version-compare";
+import { VersionStateChip } from "./design-versions/version-state-chip";
 import { versionName, versionTag } from "./design-versions/version-format";
 import {
   designVersionsKey,
@@ -148,6 +145,24 @@ import { Localized } from "@/components/ui/localized";
 
 const GcodePreview = lazy(() =>
   import("./gcode-preview").then((m) => ({ default: m.GcodePreview })),
+);
+// The history, comparison (two 3D previews) and version dialogs open on
+// demand, so none of them belongs in the Model page's startup code.
+const VersionCompare = lazy(() =>
+  import("./design-versions/version-compare").then((m) => ({ default: m.VersionCompare })),
+);
+const DesignHistory = lazy(() =>
+  import("./design-versions/design-history").then((m) => ({ default: m.DesignHistory })),
+);
+const ActivateVersionDialog = lazy(() =>
+  import("./design-versions/activate-dialog").then((m) => ({
+    default: m.ActivateVersionDialog,
+  })),
+);
+const NewVersionDialog = lazy(() =>
+  import("./design-versions/new-version-dialog").then((m) => ({
+    default: m.NewVersionDialog,
+  })),
 );
 
 const compareBackLabel = {
@@ -1142,41 +1157,47 @@ function ModelDetailPresentation({
           />
         )}
         {newVersionOpen && selectedVersion && (
-          <NewVersionDialog
-            modelId={model.id}
-            versions={designVersions}
-            basedOn={selectedVersion}
-            active={activeVersion}
-            onClose={() => setNewVersionOpen(false)}
-            onOpenVersion={(number) => {
-              setNewVersionOpen(false);
-              showVersion(number);
-            }}
-            onCreated={async () => {
-              const previous = new Set(designVersions.map((version) => version.id));
-              // The Model read and its history refresh together; the active version is unchanged.
-              await queryClient.invalidateQueries({ queryKey: queryKeys.model(model.id) });
-              const page = queryClient.getQueryData<DesignVersionPage>(designVersionsKey(model.id));
-              const created = page?.items.find((version) => !previous.has(version.id));
-              setNewVersionOpen(false);
-              toast.success(
-                uiText("designVersions.created", {
-                  version: created ? versionTag(created) : "",
-                  active: activeVersion ? versionTag(activeVersion) : "",
-                }),
-              );
-              if (created) showVersion(created.number, "files");
-            }}
-          />
+          <Suspense fallback={null}>
+            <NewVersionDialog
+              modelId={model.id}
+              versions={designVersions}
+              basedOn={selectedVersion}
+              active={activeVersion}
+              onClose={() => setNewVersionOpen(false)}
+              onOpenVersion={(number) => {
+                setNewVersionOpen(false);
+                showVersion(number);
+              }}
+              onCreated={async () => {
+                const previous = new Set(designVersions.map((version) => version.id));
+                // The Model read and its history refresh together; the active version is unchanged.
+                await queryClient.invalidateQueries({ queryKey: queryKeys.model(model.id) });
+                const page = queryClient.getQueryData<DesignVersionPage>(
+                  designVersionsKey(model.id),
+                );
+                const created = page?.items.find((version) => !previous.has(version.id));
+                setNewVersionOpen(false);
+                toast.success(
+                  uiText("designVersions.created", {
+                    version: created ? versionTag(created) : "",
+                    active: activeVersion ? versionTag(activeVersion) : "",
+                  }),
+                );
+                if (created) showVersion(created.number, "files");
+              }}
+            />
+          </Suspense>
         )}
         {activationTarget && activeVersion && (
-          <ActivateVersionDialog
-            version={activationTarget}
-            active={activeVersion}
-            activate={activateVersion}
-            onClose={() => setActivationTarget(null)}
-            onActivated={() => setActivationTarget(null)}
-          />
+          <Suspense fallback={null}>
+            <ActivateVersionDialog
+              version={activationTarget}
+              active={activeVersion}
+              activate={activateVersion}
+              onClose={() => setActivationTarget(null)}
+              onActivated={() => setActivationTarget(null)}
+            />
+          </Suspense>
         )}
         {coverOpen && canEditModel && auth.isAuthenticated && (
           <ModelCoverEditor
@@ -1651,23 +1672,29 @@ function ModelDetailPresentation({
         {/* Two-Column Layout. On mobile the panels stack and the whole area
           scrolls; on desktop each pane keeps its own fixed height. */}
         {compared?.left && compared.right && (
-          <VersionCompare
-            versions={designVersions}
-            files={model.files}
-            left={compared.left}
-            right={compared.right}
-            onChange={compareVersions}
-            onActivate={canEditModel && auth.isAuthenticated ? setActivationTarget : undefined}
-            onViewDetails={(version) => {
-              setVersionCompare(null);
-              showVersion(version.is_active ? null : version.number, "files");
-            }}
-            onViewGcode={(version) => {
-              setVersionCompare(null);
-              showVersion(version.is_active ? null : version.number, "revisions");
-            }}
-            onClose={() => setVersionCompare(null)}
-          />
+          <Suspense
+            fallback={
+              <div className="flex min-h-64 items-center justify-center">{ViewerFallback}</div>
+            }
+          >
+            <VersionCompare
+              versions={designVersions}
+              files={model.files}
+              left={compared.left}
+              right={compared.right}
+              onChange={compareVersions}
+              onActivate={canEditModel && auth.isAuthenticated ? setActivationTarget : undefined}
+              onViewDetails={(version) => {
+                setVersionCompare(null);
+                showVersion(version.is_active ? null : version.number, "files");
+              }}
+              onViewGcode={(version) => {
+                setVersionCompare(null);
+                showVersion(version.is_active ? null : version.number, "revisions");
+              }}
+              onClose={() => setVersionCompare(null)}
+            />
+          </Suspense>
         )}
         {/* Comparing keeps the detail mounted, so closing returns to the same view. */}
         <div
@@ -2219,19 +2246,27 @@ function ModelDetailPresentation({
                       </nav>
                     )}
                     {selectedVersion && shownFilesView === "versions" ? (
-                      <DesignHistory
-                        versions={designVersions}
-                        selected={selectedVersion}
-                        active={activeVersion}
-                        onSelect={(version) =>
-                          showVersion(version.is_active ? null : version.number)
+                      <Suspense
+                        fallback={
+                          <div className="flex min-h-40 items-center justify-center">
+                            {ViewerFallback}
+                          </div>
                         }
-                        onActivate={
-                          canEditModel && auth.isAuthenticated ? setActivationTarget : undefined
-                        }
-                        onCompare={compareVersions}
-                        onViewGcode={() => openSection("revisions")}
-                      />
+                      >
+                        <DesignHistory
+                          versions={designVersions}
+                          selected={selectedVersion}
+                          active={activeVersion}
+                          onSelect={(version) =>
+                            showVersion(version.is_active ? null : version.number)
+                          }
+                          onActivate={
+                            canEditModel && auth.isAuthenticated ? setActivationTarget : undefined
+                          }
+                          onCompare={compareVersions}
+                          onViewGcode={() => openSection("revisions")}
+                        />
+                      </Suspense>
                     ) : (
                       <>
                         <FilesTab

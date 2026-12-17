@@ -8,7 +8,8 @@ import { createComparisonCamera } from "@/lib/comparison-camera";
 import { formatDuration, formatGrams, formatMillimeters } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import type { DesignVersionRead, FileRead } from "@/types";
-import { VersionStateChip, VersionStats } from "./design-history";
+import { VersionStats } from "./design-history";
+import { VersionStateChip } from "./version-state-chip";
 import { versionName, versionTag } from "./version-format";
 
 const STLViewer = lazy(() =>
