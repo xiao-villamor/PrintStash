@@ -13,13 +13,17 @@ export function versionTag(version: Pick<DesignVersionRead, "number">): string {
   return uiText("designVersions.version", { number: version.number });
 }
 
-export type VersionState = "active" | "archived" | "untested" | null;
+export type VersionState = "active" | "archived" | "latest" | null;
 
-/** Untested: no recorded print of any of its Revisions yet. */
-export function versionState(version: DesignVersionRead): VersionState {
+/**
+ * Latest: the newest version of its branch, which no version is based on yet.
+ * Those are the candidates to try or activate; whether a version has printed
+ * is already in its row.
+ */
+export function versionState(version: DesignVersionRead, tip: boolean): VersionState {
   if (version.is_active) return "active";
   if (version.archived_at) return "archived";
-  return version.prints.completed + version.prints.failed === 0 ? "untested" : null;
+  return tip ? "latest" : null;
 }
 
 export function versionDate(version: DesignVersionRead): string {

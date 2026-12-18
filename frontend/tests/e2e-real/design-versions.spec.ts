@@ -141,4 +141,30 @@ test.describe("design versions", () => {
     await activate(page, "v1");
     expect((await modelRead(page, modelId)).active_design_version_id).toBe(v1.id);
   });
+
+  test("a version added by mistake can be taken back, freeing its file", async ({ page }) => {
+    const name = `e2e-dv-undo-${Date.now()}`;
+    const wrong = `${name}-other`;
+    await uploadModel(page, name, { mesh: true, gcode: false });
+    const href = await modelCard(page, name).getAttribute("href");
+    const modelId = Number(href?.match(/^\/models\/(\d+)/)?.[1]);
+    expect(modelId).toBeGreaterThan(0);
+
+    // Another part's geometry uploaded as v2 of this Model by mistake.
+    await page.goto(`/models/${modelId}?tab=files`);
+    await newVersion(page, wrong, "Wrong part");
+    await expect(page).toHaveURL(/version=2/);
+
+    await page.getByRole("button", { name: "Remove v2", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Remove v2?" });
+    await dialog.getByRole("button", { name: "Remove v2", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page).not.toHaveURL(/version=/);
+    expect((await history(page, modelId)).map((version) => version.number)).toEqual([1]);
+
+    // The released file now founds the Model it belongs to.
+    await uploadModel(page, wrong, { mesh: true, gcode: false });
+    const other = await modelCard(page, wrong).getAttribute("href");
+    expect(Number(other?.match(/^\/models\/(\d+)/)?.[1])).not.toBe(modelId);
+  });
 });

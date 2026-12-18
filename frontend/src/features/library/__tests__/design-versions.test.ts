@@ -6,7 +6,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  activationSuggestion,
+  branchTips,
   layoutDesignGraph,
+  removableVersion,
   requestedVersionNumber,
   selectedDesignVersion,
   versionFiles,
@@ -135,5 +138,75 @@ describe("cardRevisions", () => {
     });
 
     expect(cardRevisions(model).map((file) => [file.id, file.is_recommended])).toEqual([[1, true]]);
+  });
+});
+
+describe("branchTips", () => {
+  it("names the newest version of each branch", () => {
+    // v2 and v3 branch from v1; v4 merges them; v5 branches from v1 again.
+    const versions = [
+      aVersion(1),
+      aVersion(2, [1]),
+      aVersion(3, [1]),
+      aVersion(4, [2, 3]),
+      aVersion(5, [1]),
+    ];
+
+    expect([...branchTips(versions)].sort()).toEqual([40, 50]);
+  });
+});
+
+describe("removableVersion", () => {
+  const history = [aVersion(1, [], { is_active: true }), aVersion(2, [1]), aVersion(3, [2])];
+  const tips = branchTips(history);
+
+  it("allows only an unused version at the end of its branch", () => {
+    expect(removableVersion(history[2], tips)).toBe(true);
+  });
+
+  it.each([
+    ["the active version", aVersion(3, [2], { is_active: true })],
+    ["a version with G-code", aVersion(3, [2], { gcode_count: 1 })],
+    [
+      "a version with prints",
+      aVersion(3, [2], { prints: { completed: 0, failed: 1, last_printed_at: null } }),
+    ],
+  ])("refuses %s", (_, version) => {
+    expect(removableVersion(version, tips)).toBe(false);
+  });
+
+  it("refuses a version another is based on", () => {
+    expect(removableVersion(history[1], tips)).toBe(false);
+  });
+});
+
+describe("activationSuggestion", () => {
+  const printed = (completed: number, failed: number) => ({
+    gcode_count: 1,
+    prints: { completed, failed, last_printed_at: null },
+  });
+
+  it("names the newest version newer than the active one that printed well", () => {
+    const versions = [
+      aVersion(1, [], { is_active: true }),
+      aVersion(2, [1], printed(2, 0)),
+      aVersion(3, [2], printed(5, 1)),
+      aVersion(4, [3]),
+    ];
+
+    expect(activationSuggestion(versions, 10)?.number).toBe(3);
+  });
+
+  it.each([
+    ["older than the active one", [aVersion(1, [], printed(4, 0)), aVersion(2, [1])], 20],
+    ["failing more than it succeeds", [aVersion(1), aVersion(2, [1], printed(1, 2))], 10],
+    [
+      "archived",
+      [aVersion(1), aVersion(2, [1], { ...printed(3, 0), archived_at: "2026-12-02T00:00:00Z" })],
+      10,
+    ],
+    ["without G-code", [aVersion(1), aVersion(2, [1], { ...printed(3, 0), gcode_count: 0 })], 10],
+  ])("suggests nothing %s", (_, versions, activeId) => {
+    expect(activationSuggestion(versions, activeId)).toBeNull();
   });
 });

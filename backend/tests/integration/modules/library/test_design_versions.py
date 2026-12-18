@@ -46,6 +46,7 @@ from tests.factories import (
     build_model,
     build_print_job,
     build_printer,
+    build_share_link,
     build_user,
     content,
 )
@@ -1048,6 +1049,145 @@ class TestPurge:
         assert not db_session.exec(
             select(DesignVersion).where(DesignVersion.model_id == model_id)
         ).all()
+
+
+class TestRemoval:
+    """A mistaken version can be taken back while nothing depends on it."""
+
+    def test_a_mistaken_version_gives_its_geometry_back(
+        self, db_session: Session, first, make_user, tmp_path: Path
+    ) -> None:
+        model, original = first
+        v1 = original.design_version_id
+        data = content.binary_stl(triangles=7)
+        wrong = _persist(db_session, model, tmp_path, "other.stl", data, _new((v1,)))
+        mistaken, digest = wrong.design_version_id, wrong.sha256
+
+        design_versions.remove_version(
+            db_session, make_user(superuser=True), model.id, mistaken
+        )
+
+        assert db_session.get(DesignVersion, mistaken) is None
+        assert db_session.get(File, wrong.id) is None
+        assert design_versions.model_for_source(db_session, digest) is None
+        other, created = ingestion.resolve_or_create_model(
+            db_session, dedup_hash=digest, model_name="Where it belongs"
+        )
+        assert created and other.id != model.id
+
+    def test_a_removed_number_is_never_given_again(
+        self, db_session: Session, make_model, make_user
+    ) -> None:
+        model = make_model()
+        v1 = build_design_version(db_session, model)
+        v2 = build_design_version(db_session, model, parents=(v1,))
+
+        design_versions.remove_version(
+            db_session, make_user(superuser=True), model.id, v2.id
+        )
+        v3 = build_design_version(db_session, model, parents=(v1,))
+
+        assert v3.number == 3
+
+    def test_the_active_version_stays(
+        self, db_session: Session, make_model, make_user
+    ) -> None:
+        model = make_model()
+        v1 = build_design_version(db_session, model)
+
+        with pytest.raises(OperationError) as refused:
+            design_versions.remove_version(
+                db_session, make_user(superuser=True), model.id, v1.id
+            )
+
+        assert refused.value.code == "design_version_active_remove"
+        assert db_session.get(DesignVersion, v1.id) is not None
+
+    def test_a_version_others_are_based_on_stays(
+        self, db_session: Session, make_model, make_user
+    ) -> None:
+        model = make_model()
+        v1 = build_design_version(db_session, model)
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        build_design_version(db_session, model, parents=(v2,))
+
+        with pytest.raises(OperationError) as refused:
+            design_versions.remove_version(
+                db_session, make_user(superuser=True), model.id, v2.id
+            )
+
+        assert refused.value.code == "design_version_has_children"
+
+    @pytest.mark.parametrize("trashed", [False, True])
+    def test_a_version_with_g_code_stays(
+        self, db_session: Session, make_model, make_user, trashed: bool
+    ) -> None:
+        model = make_model()
+        v1 = build_design_version(db_session, model)
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        build_file(
+            db_session,
+            model,
+            design_version=v2,
+            file_type=FileType.GCODE,
+            trashed=trashed,
+        )
+
+        with pytest.raises(OperationError) as refused:
+            design_versions.remove_version(
+                db_session, make_user(superuser=True), model.id, v2.id
+            )
+
+        assert refused.value.code == "design_version_has_revisions"
+
+    def test_a_version_with_prints_stays(
+        self, db_session: Session, make_model, make_user
+    ) -> None:
+        model = make_model()
+        v1 = build_design_version(db_session, model)
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        mesh = build_file(db_session, model, design_version=v2, filename="v2.stl")
+        build_print_job(db_session, mesh, printer=build_printer(db_session))
+
+        with pytest.raises(OperationError) as refused:
+            design_versions.remove_version(
+                db_session, make_user(superuser=True), model.id, v2.id
+            )
+
+        assert refused.value.code == "design_version_has_prints"
+
+    def test_a_version_a_share_link_shows_stays(
+        self, db_session: Session, make_model, make_user
+    ) -> None:
+        model = make_model()
+        v1 = build_design_version(db_session, model)
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        build_share_link(db_session, model, design_version_id=v2.id)
+
+        with pytest.raises(OperationError) as refused:
+            design_versions.remove_version(
+                db_session, make_user(superuser=True), model.id, v2.id
+            )
+
+        assert refused.value.code == "design_version_shared"
+
+    def test_a_viewer_cannot_remove(
+        self, db_session: Session, make_model, make_user, make_collection, grant_role
+    ) -> None:
+        from app.db.models import CollectionRole
+
+        shelf = make_collection("Shelf")
+        model = make_model(collection=shelf)
+        v1 = build_design_version(db_session, model)
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        viewer = make_user()
+        grant_role(viewer, shelf, CollectionRole.VIEW)
+
+        with pytest.raises(OperationError) as refused:
+            design_versions.remove_version(db_session, viewer, model.id, v2.id)
+
+        assert refused.value.code == "collection_permission_denied"
+        assert db_session.get(DesignVersion, v2.id) is not None
 
 
 class TestSourceIdentity:

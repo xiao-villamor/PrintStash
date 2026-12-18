@@ -10,7 +10,9 @@ of them. This module owns the three decisions every writer shares:
 * which Model and version own a source digest (:func:`model_for_source`),
   the single lookup ingestion uses to recognise known bytes;
 * which version the library shows (:func:`activate`), changed only by an
-  explicit request and never by an upload or a print.
+  explicit request and never by an upload or a print;
+* which version may be taken back (:func:`remove_version`): only one that
+  nothing depends on, so the history others build on is never rewritten.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from printstash_core.library import DesignHistoryError, validate_parents
-from sqlalchemy import Select, case, func, update
+from sqlalchemy import Select, case, delete, func, update
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
@@ -34,6 +36,7 @@ from app.db.models import (
     File,
     FileType,
     Model,
+    PrintJob,
     ShareLink,
     User,
 )
@@ -41,7 +44,9 @@ from app.db.projections import content_changed
 from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.administration import audit
 from app.modules.identity import rbac
+from app.modules.library import trash
 from app.modules.media.thumbnail_publication import represent_active_version
+from app.runtime.maintenance import guarded_destructive_operation
 from app.schemas.design_versions import DesignVersionPreflightRead
 
 # Sliced output is printed, not designed: it can join a version, never found one.
@@ -484,6 +489,106 @@ def update_version(
         session.commit()
         session.refresh(version)
         return version
+
+
+@guarded_destructive_operation
+def remove_version(
+    session: Session,
+    actor: User,
+    model_id: int,
+    version_id: int,
+    *,
+    confirm_storage_risk: bool = False,
+) -> tuple[int, ...]:
+    """Take back a version nothing depends on, giving its geometry back.
+
+    A mistaken upload would otherwise own its file forever: the digest stays
+    bound to this Model, so the file could not found a version of the Model it
+    belongs to. Only a version with no stake in the history may go: not the
+    active one, not one another version is based on, and not one with
+    Revisions, prints or a share link. Its files are purged the way the trash
+    purges them, its digests are released, and its number is never reused.
+    Returns the storage delete intents the caller finishes after the commit.
+    """
+    with rollback_on_failure(session):
+        begin_write(session, immediate=True)
+        model = _editable_model(session, actor, model_id)
+        _lock_model(session, model_id)
+        version = version_of(session, model_id, version_id)
+        number = version.number
+        if model.active_design_version_id == version_id:
+            raise OperationError(
+                "design_version_active_remove", kind=ErrorKind.CONFLICT
+            )
+        if _first(
+            session,
+            select(DesignVersionParent.version_id).where(
+                DesignVersionParent.parent_version_id == version_id
+            ),
+        ):
+            raise OperationError("design_version_has_children", kind=ErrorKind.CONFLICT)
+        # Live and trashed alike: a trashed Revision can still be restored.
+        files = list(
+            session.exec(select(File).where(File.design_version_id == version_id))
+        )
+        if any(row.file_type in SLICED_TYPES for row in files):
+            raise OperationError(
+                "design_version_has_revisions", kind=ErrorKind.CONFLICT
+            )
+        if files and _first(
+            session,
+            select(PrintJob.id).where(
+                col(PrintJob.file_id).in_([row.id for row in files])
+            ),
+        ):
+            raise OperationError("design_version_has_prints", kind=ErrorKind.CONFLICT)
+        if _first(
+            session,
+            select(ShareLink.id).where(ShareLink.design_version_id == version_id),
+        ):
+            raise OperationError("design_version_shared", kind=ErrorKind.CONFLICT)
+
+        prepared = trash.prepare_purge_deletions(
+            session, files, confirm_storage_risk=confirm_storage_risk
+        )
+        for row in files:
+            trash.hard_delete_file(
+                session,
+                row,
+                maintain_revision_invariant=False,
+                ownership_preflighted=True,
+                confirm_storage_risk=confirm_storage_risk,
+                prepared_deletions=prepared,
+            )
+        session.exec(
+            delete(DesignSourceHash).where(
+                col(DesignSourceHash.design_version_id) == version_id
+            )
+        )
+        session.exec(
+            delete(DesignVersionParent).where(
+                col(DesignVersionParent.version_id) == version_id
+            )
+        )
+        session.delete(version)
+        model.updated_at = utcnow()
+        session.add(model)
+        content_changed(session, "model", [model_id])
+        intents = trash.enqueue_purge_deletions(session, prepared)
+        session.commit()
+    audit.record(
+        session,
+        action="model.design_version.remove",
+        resource_type="model",
+        resource_id=model_id,
+        diff={"version": number},
+        actor_id=actor.id,
+    )
+    return intents
+
+
+def _first(session: Session, statement: Select[Any]) -> bool:
+    return session.exec(statement.limit(1)).first() is not None
 
 
 def preflight(

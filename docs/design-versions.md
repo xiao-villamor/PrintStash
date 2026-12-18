@@ -38,11 +38,28 @@ is refused; the message names that Model only when you can view it.
 The new version does not become active. Cards, quick print and new print
 options keep using the active version until you activate another one.
 
+## Remove a mistaken version
+
+Choose **Remove version** on a version you added by mistake. Its files are
+deleted, and its geometry is released, so the same file can become a version
+of the Model it belongs to. Its number is not given again.
+
+Only a version nothing depends on can be removed. PrintStash refuses to remove:
+
+- the active version;
+- a version another version is based on;
+- a version with Revisions, including trashed ones, or with recorded prints;
+- a version a share link shows.
+
 ## Activate a version
 
 Choose **Activate** on a version. Cards, thumbnails, quick print, print
 options and new queue entries then use it. Earlier versions keep their
 Revisions and print history.
+
+When a version newer than the active one has printed successfully, the Model
+page suggests activating it. The suggestion only opens the confirmation; it
+never activates anything by itself.
 
 A version without G-code can be activated after a confirmation. Quick print is
 then unavailable until you add a Revision to that version. PrintStash never
@@ -97,6 +114,7 @@ or file names. Existing share links are pinned to `v1`.
 | `POST /api/v1/models/{id}/design-versions/preflight` | Check a file's SHA-256 and parents before uploading |
 | `POST /api/v1/models/{id}/design-versions/{version_id}/activate` | Activate, given `expected_active_version_id` |
 | `PATCH /api/v1/models/{id}/design-versions/{version_id}` | Edit the name or notes, or archive |
+| `DELETE /api/v1/models/{id}/design-versions/{version_id}` | Remove a version nothing depends on |
 
 Upload a version through [resumable artifact uploads](artifact-uploads.md)
 with purpose `design_version`, `parent_version_ids`, `version_label` and
@@ -113,6 +131,11 @@ Error codes:
 | `design_version_active_changed` (409) | The active version changed since it was read |
 | `design_version_active_archive` (409) | The active version cannot be archived |
 | `design_version_archived` (409) | The version is archived; restore it first |
+| `design_version_active_remove` (409) | The active version cannot be removed |
+| `design_version_has_children` (409) | Another version is based on this one |
+| `design_version_has_revisions` (409) | The version has Revisions |
+| `design_version_has_prints` (409) | The version has recorded prints |
+| `design_version_shared` (409) | A share link shows this version |
 | `design_version_duplicate` (409) | The file is already a version of this Model |
 | `design_source_conflict` (409) | The file belongs to another Model |
 | `design_version_required` (400) | The Model has several versions; name one for the Revision |
@@ -131,7 +154,9 @@ instead would have broken every existing link and API key.
 Each version records its parents, numbers grow monotonically, and a parent
 always has a lower number than its child, so the history has no cycles.
 Versions are never rewritten; corrections go into a new version, and names,
-notes and the archived state are the only editable fields.
+notes and the archived state are the only editable fields. The one exception
+is a mistaken upload: a version nothing depends on can be removed, because
+otherwise its file would stay bound to the wrong Model for good.
 
 **Latest, active and selected are separate.** Adding a version is not the same
 as trusting it. Only an explicit activation changes what the library prints,

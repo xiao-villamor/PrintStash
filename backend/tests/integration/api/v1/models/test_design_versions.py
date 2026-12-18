@@ -23,6 +23,7 @@ from app.db.models import (
     Model,
     ShareLink,
 )
+from app.modules.storage.storage_backend.runtime import get_backend
 from tests._env import use_local_storage
 from tests.factories import (
     build_design_version,
@@ -419,6 +420,83 @@ class TestActivation:
             "Works on the Mini",
         )
         assert response.json()["file_count"] == 1
+
+
+class TestRemoval:
+    def test_a_mistaken_upload_can_be_taken_back(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        model_with_v1,
+        make_model,
+        tmp_path,
+    ) -> None:
+        use_local_storage(tmp_path)
+        model, v1 = model_with_v1
+        payload = content.binary_stl(triangles=12)
+        digest = hashlib.sha256(payload).hexdigest()
+        _upload(client, auth_headers, model, payload, parent_version_ids=[v1.id])
+        mistaken = db_session.exec(select(File).where(File.sha256 == digest)).one()
+        version_id, stored = mistaken.design_version_id, mistaken.path
+        backend = get_backend()
+        assert backend.exists(stored)
+
+        removed = client.delete(
+            f"/api/v1/models/{model.id}/design-versions/{version_id}",
+            headers=auth_headers,
+        )
+
+        assert removed.status_code == 204, removed.text
+        history = client.get(
+            f"/api/v1/models/{model.id}/design-versions", headers=auth_headers
+        ).json()
+        assert [item["number"] for item in history["items"]] == [1]
+        assert not backend.exists(stored)
+        elsewhere = make_model("Where it belongs")
+        home = build_design_version(db_session, elsewhere)
+        accepted = client.post(
+            f"/api/v1/models/{elsewhere.id}/design-versions/preflight",
+            json={"sha256": digest, "parent_version_ids": [home.id]},
+            headers=auth_headers,
+        )
+        assert accepted.json()["status"] == "available"
+
+    def test_refuses_the_active_version(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        model_with_v1,
+    ) -> None:
+        model, v1 = model_with_v1
+
+        refused = client.delete(
+            f"/api/v1/models/{model.id}/design-versions/{v1.id}",
+            headers=auth_headers,
+        )
+
+        assert refused.status_code == 409
+        assert refused.json()["detail"] == "design_version_active_remove"
+
+    def test_a_read_token_cannot_remove(
+        self,
+        client: TestClient,
+        db_session: Session,
+        model_with_v1,
+        make_user,
+        headers_for,
+    ) -> None:
+        model, v1 = model_with_v1
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        reader = headers_for(make_user(superuser=True), scope="read")
+
+        refused = client.delete(
+            f"/api/v1/models/{model.id}/design-versions/{v2.id}",
+            headers=reader,
+        )
+
+        assert refused.status_code == 401
+        assert db_session.get(DesignVersion, v2.id) is not None
 
 
 class TestHistoryVisibility:

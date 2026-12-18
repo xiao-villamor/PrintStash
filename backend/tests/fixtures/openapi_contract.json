@@ -64462,6 +64462,64 @@
       }
     },
     "/api/v1/models/{model_id}/design-versions/{version_id}": {
+      "delete": {
+        "description": "Takes back a mistaken version and releases its geometry, so the same file can become a version of another Model. Refused with 409 for the active version, a version others are based on, and a version with Revisions, prints or a share link. Its number is never reused.",
+        "operationId": "remove_design_version_api_v1_models__model_id__design_versions__version_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "confirm_storage_risk",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Confirm Storage Risk",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Remove a Design Version nothing depends on",
+        "tags": [
+          "models"
+        ]
+      },
       "get": {
         "operationId": "get_design_version_api_v1_models__model_id__design_versions__version_id__get",
         "parameters": [

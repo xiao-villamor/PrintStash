@@ -103,12 +103,15 @@ import { DocumentBrowser } from "@/components/document-browser";
 import { FilesTab } from "./files-tab";
 import { VersionStateChip } from "./design-versions/version-state-chip";
 import { versionName, versionTag } from "./design-versions/version-format";
+import { ActivationSuggestion } from "./design-versions/activation-suggestion";
 import {
+  activationSuggestion,
   designVersionsKey,
   requestedVersionNumber,
   selectedDesignVersion,
   useActivateDesignVersion,
   useDesignVersions,
+  useRemoveDesignVersion,
   versionFiles,
 } from "@/features/library/design-versions";
 import { ModelMetadataFields, type ModelMetaEditor } from "./model-metadata-fields";
@@ -157,6 +160,11 @@ const DesignHistory = lazy(() =>
 const ActivateVersionDialog = lazy(() =>
   import("./design-versions/activate-dialog").then((m) => ({
     default: m.ActivateVersionDialog,
+  })),
+);
+const RemoveVersionDialog = lazy(() =>
+  import("./design-versions/remove-version-dialog").then((m) => ({
+    default: m.RemoveVersionDialog,
   })),
 );
 const NewVersionDialog = lazy(() =>
@@ -527,6 +535,12 @@ function ModelDetailPresentation({
   const activateVersion = useActivateDesignVersion(model.id);
   const [newVersionOpen, setNewVersionOpen] = useState(false);
   const [activationTarget, setActivationTarget] = useState<DesignVersionRead | null>(null);
+  const removeVersion = useRemoveDesignVersion(model.id);
+  const [removalTarget, setRemovalTarget] = useState<DesignVersionRead | null>(null);
+  const canChangeVersions = canEditModel && auth.isAuthenticated;
+  const suggestedVersion = canChangeVersions
+    ? activationSuggestion(designVersions, model.active_design_version_id)
+    : null;
   const [versionCompare, setVersionCompare] = useState<{ left: number; right: number } | null>(
     null,
   );
@@ -1203,6 +1217,19 @@ function ModelDetailPresentation({
                   }),
                 );
                 if (created) showVersion(created.number, "files");
+              }}
+            />
+          </Suspense>
+        )}
+        {removalTarget && (
+          <Suspense fallback={null}>
+            <RemoveVersionDialog
+              version={removalTarget}
+              remove={removeVersion}
+              onClose={() => setRemovalTarget(null)}
+              onRemoved={() => {
+                setRemovalTarget(null);
+                showVersion(null);
               }}
             />
           </Suspense>
@@ -1998,6 +2025,14 @@ function ModelDetailPresentation({
               <div ref={detailTabBody} className="model-detail-tab-body space-y-4">
                 {activeTab === "overview" && (
                   <div className="space-y-3.5">
+                    {suggestedVersion && activeVersion && (
+                      <ActivationSuggestion
+                        modelId={model.id}
+                        suggested={suggestedVersion}
+                        active={activeVersion}
+                        onActivate={setActivationTarget}
+                      />
+                    )}
                     {selectedVersion && multipleVersions && (
                       <InactiveVersionNote selected={selectedVersion} active={activeVersion} />
                     )}
@@ -2275,11 +2310,10 @@ function ModelDetailPresentation({
                           onSelect={(version) =>
                             showVersion(version.is_active ? null : version.number)
                           }
-                          onActivate={
-                            canEditModel && auth.isAuthenticated ? setActivationTarget : undefined
-                          }
+                          onActivate={canChangeVersions ? setActivationTarget : undefined}
                           onCompare={compareVersions}
                           onViewGcode={() => openSection("revisions")}
+                          onRemove={canChangeVersions ? setRemovalTarget : undefined}
                         />
                       </Suspense>
                     ) : (

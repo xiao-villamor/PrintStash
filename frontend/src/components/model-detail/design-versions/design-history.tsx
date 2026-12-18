@@ -1,8 +1,13 @@
-import { GitBranch, GitCompareArrows, Layers, List, CircleCheck } from "lucide-react";
+import { GitBranch, GitCompareArrows, Layers, List, CircleCheck, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Localized } from "@/components/ui/localized";
-import { layoutDesignGraph, type DesignGraph } from "@/features/library/design-versions";
+import {
+  branchTips,
+  layoutDesignGraph,
+  removableVersion,
+  type DesignGraph,
+} from "@/features/library/design-versions";
 import { formatNumber, formatPercent } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
@@ -15,6 +20,7 @@ import {
   versionState,
   versionTag,
   versionUse,
+  type VersionState,
 } from "./version-format";
 import { VersionStateChip } from "./version-state-chip";
 
@@ -125,12 +131,14 @@ function HistoryGraph({
 
 function VersionRow({
   version,
+  state,
   selected,
   indent,
   tagWidth,
   onSelect,
 }: {
   version: DesignVersionRead;
+  state: VersionState;
   selected: boolean;
   indent: number;
   tagWidth: string;
@@ -165,7 +173,7 @@ function VersionRow({
             {[versionDate(version), versionOrigin(version), versionUse(version)].join(" · ")}
           </span>
         </span>
-        <VersionStateChip state={versionState(version)} />
+        <VersionStateChip state={state} />
       </button>
     </li>
   );
@@ -219,6 +227,7 @@ export function DesignHistory({
   onActivate,
   onCompare,
   onViewGcode,
+  onRemove,
 }: {
   versions: DesignVersionRead[];
   selected: DesignVersionRead;
@@ -227,10 +236,13 @@ export function DesignHistory({
   onActivate?: (version: DesignVersionRead) => void;
   onCompare: (left: DesignVersionRead, right: DesignVersionRead) => void;
   onViewGcode: () => void;
+  /** Offered only to an editor, for a version nothing depends on. */
+  onRemove?: (version: DesignVersionRead) => void;
 }) {
   const [view, setView] = useState<"graph" | "list">("graph");
   const graph = useMemo(() => layoutDesignGraph(versions), [versions]);
   const geometry = graphGeometry(graph.lanes);
+  const tips = useMemo(() => branchTips(versions), [versions]);
   const indent = view === "graph" ? geometry.width + 8 : 8;
   // Every tag as wide as the longest, so names line up from v9 to v10.
   const digits = String(Math.max(...versions.map((version) => version.number))).length;
@@ -299,6 +311,7 @@ export function DesignHistory({
               <VersionRow
                 key={version.id}
                 version={version}
+                state={versionState(version, tips.has(version.id))}
                 selected={version.id === selected.id}
                 indent={indent}
                 tagWidth={tagWidth}
@@ -348,6 +361,12 @@ export function DesignHistory({
               >
                 <GitCompareArrows className="size-4" aria-hidden />
                 {uiText("designVersions.compareWith", { version: versionTag(compareTarget) })}
+              </Button>
+            )}
+            {onRemove && removableVersion(selected, tips) && (
+              <Button type="button" variant="danger" onClick={() => onRemove(selected)}>
+                <Trash2 className="size-4" aria-hidden />
+                {uiText("designVersions.remove", { version: versionTag(selected) })}
               </Button>
             )}
           </div>

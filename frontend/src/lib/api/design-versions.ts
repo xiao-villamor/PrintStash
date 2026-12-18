@@ -1,4 +1,4 @@
-import { getJson, sendJson, type GetJsonOptions } from "@/lib/api/request";
+import { getJson, requestApi, sendJson, type GetJsonOptions } from "@/lib/api/request";
 import type {
   DesignVersionPage,
   DesignVersionPreflightRead,
@@ -37,6 +37,20 @@ export function updateDesignVersion(
   update: DesignVersionUpdate,
 ): Promise<DesignVersionRead> {
   return sendJson<DesignVersionRead>(`${base(modelId)}/${versionId}`, "PATCH", update);
+}
+
+/**
+ * Takes back a version nothing depends on and releases its geometry. Refused
+ * for the active version and for one with later versions, Revisions, prints
+ * or a share link.
+ */
+export function removeDesignVersion(
+  modelId: number,
+  versionId: number,
+  confirmStorageRisk = false,
+): Promise<void> {
+  const query = confirmStorageRisk ? "?confirm_storage_risk=true" : "";
+  return requestApi<void>(`${base(modelId)}/${versionId}${query}`, { method: "DELETE" });
 }
 
 export function preflightDesignVersion(

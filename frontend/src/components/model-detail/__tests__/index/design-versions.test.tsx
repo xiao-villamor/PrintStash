@@ -253,9 +253,153 @@ describe("Design Versions on the Model page", () => {
       expect.stringContaining("Original design"),
     ]);
     expect(rows[0]).toHaveTextContent("From v2 · No G-code");
-    expect(rows[0]).toHaveTextContent("Untested");
     expect(rows[2]).toHaveTextContent("Existing files");
     expect(rows[2]).toHaveTextContent("Active");
+  });
+
+  it("marks the newest version of each branch instead of every untested one", async () => {
+    // v2 and v3 both branch from v1; v4 continues v2.
+    const branched = [
+      aVersion(1, { label: "Original design" }),
+      aVersion(2, { gcode_count: 0, recommended_file_id: null }),
+      aVersion(3, { parents: [{ id: 10, number: 1 }], gcode_count: 0, recommended_file_id: null }),
+      aVersion(4, { parents: [{ id: 20, number: 2 }], gcode_count: 0, recommended_file_id: null }),
+    ];
+    renderDetail({ at: "/models/1?tab=files", history: page(branched, 10) });
+
+    const history = await screen.findByRole("list", { name: "Design history" });
+    const [v4row, v3row, v2row] = within(history).getAllByRole("button");
+    expect(v4row).toHaveTextContent("Latest");
+    expect(v3row).toHaveTextContent("Latest");
+    expect(v2row).not.toHaveTextContent("Latest");
+    expect(within(history).queryByText("Untested")).toBeNull();
+  });
+
+  it("removes a mistaken version after confirmation, then shows the active one", async () => {
+    const user = userEvent.setup();
+    const mistaken = aVersion(2, {
+      label: "Wrong file",
+      gcode_count: 0,
+      recommended_file_id: null,
+    });
+    const { requestsWithMethod } = renderDetail({
+      at: "/models/1?tab=files&version=2",
+      history: page([v1, mistaken], 10),
+      routes: { "DELETE /api/v1/models/1/design-versions/20": json(null, 204) },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Remove v2" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove v2?" });
+    expect(requestsWithMethod("DELETE")).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: "Remove v2" }));
+
+    await waitFor(() =>
+      expect(requestsWithMethod("DELETE").map(({ url }) => url)).toEqual([
+        "/api/v1/models/1/design-versions/20",
+      ]),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("Location")).not.toHaveTextContent("version="),
+    );
+  });
+
+  it("offers no removal for a version the history depends on", async () => {
+    const user = userEvent.setup();
+    renderDetail({ at: "/models/1?tab=files&version=2" });
+
+    // v2 has G-code, prints and a later version based on it; v1 is active.
+    await screen.findByRole("region", { name: "v2 · Lightweight braces" });
+    expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /Original design/ }));
+    await screen.findByRole("region", { name: "v1 · Original design" });
+    expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull();
+  });
+
+  it("explains a refused removal", async () => {
+    const user = userEvent.setup();
+    const mistaken = aVersion(2, { gcode_count: 0, recommended_file_id: null });
+    renderDetail({
+      at: "/models/1?tab=files&version=2",
+      history: page([v1, mistaken], 10),
+      routes: {
+        "DELETE /api/v1/models/1/design-versions/20": json(
+          { detail: "design_version_shared" },
+          409,
+        ),
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Remove v2" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove v2?" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove v2" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "A share link shows v2. Delete that link first.",
+    );
+  });
+
+  it("asks once more before deleting from storage that wants a confirmation", async () => {
+    const user = userEvent.setup();
+    const mistaken = aVersion(2, { gcode_count: 0, recommended_file_id: null });
+    const { requestsWithMethod, route } = renderDetail({
+      at: "/models/1?tab=files&version=2",
+      history: page([v1, mistaken], 10),
+      routes: {
+        "DELETE /api/v1/models/1/design-versions/20": json(
+          { detail: "storage_risk_confirmation_required" },
+          409,
+        ),
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Remove v2" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove v2?" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove v2" }));
+    await within(dialog).findByRole("alert");
+    route({ "DELETE /api/v1/models/1/design-versions/20": json(null, 204) });
+    await user.click(within(dialog).getByRole("button", { name: "Remove anyway" }));
+
+    await waitFor(() =>
+      expect(requestsWithMethod("DELETE").map(({ url }) => url)).toEqual([
+        "/api/v1/models/1/design-versions/20",
+        "/api/v1/models/1/design-versions/20?confirm_storage_risk=true",
+      ]),
+    );
+  });
+
+  it("suggests activating a newer version that printed well", async () => {
+    const user = userEvent.setup();
+    renderDetail({ at: "/models/1" });
+
+    const suggestion = await screen.findByRole("note", { name: "Activation suggestion" });
+    expect(suggestion).toHaveTextContent(
+      "v2 · Lightweight braces is newer than the active v1 and has printed successfully.",
+    );
+    await user.click(within(suggestion).getByRole("button", { name: "Activate v2" }));
+
+    expect(await screen.findByRole("dialog", { name: "Activate v2?" })).toBeVisible();
+  });
+
+  it("suggests nothing while a newer version has not printed well", async () => {
+    const shaky = aVersion(2, { prints: { completed: 1, failed: 3, last_printed_at: null } });
+    renderDetail({ at: "/models/1", history: page([v1, shaky], 10) });
+
+    await screen.findByRole("combobox", { name: "Design version" });
+    expect(screen.queryByRole("note", { name: "Activation suggestion" })).toBeNull();
+  });
+
+  it("keeps a dismissed suggestion away", async () => {
+    const user = userEvent.setup();
+    const first = renderDetail({ at: "/models/1" });
+
+    const suggestion = await screen.findByRole("note", { name: "Activation suggestion" });
+    await user.click(within(suggestion).getByRole("button", { name: "Keep v1" }));
+    expect(screen.queryByRole("note", { name: "Activation suggestion" })).toBeNull();
+    first.unmount();
+
+    renderDetail({ at: "/models/1" });
+    await screen.findByRole("combobox", { name: "Design version" });
+    expect(screen.queryByRole("note", { name: "Activation suggestion" })).toBeNull();
   });
 
   it("reports a version's outcomes with estimates labelled as such", async () => {

@@ -1,6 +1,10 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
-import { activateDesignVersion, listDesignVersions } from "@/lib/api/design-versions";
+import {
+  activateDesignVersion,
+  listDesignVersions,
+  removeDesignVersion,
+} from "@/lib/api/design-versions";
 import { uploadArtifact, type ArtifactUploadProgress } from "@/lib/artifact-upload";
 import { queryKeys } from "@/lib/query-client";
 import { waitForImportJob } from "@/lib/task-center";
@@ -95,6 +99,65 @@ export function useActivateDesignVersion(modelId: number) {
       return page;
     },
     [client, modelId],
+  );
+}
+
+/** Removes a version, then reloads the history and the Model read. */
+export function useRemoveDesignVersion(modelId: number) {
+  const client = useQueryClient();
+  return useCallback(
+    async (versionId: number, confirmStorageRisk = false) => {
+      await removeDesignVersion(modelId, versionId, confirmStorageRisk);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.model(modelId), exact: true }),
+        client.invalidateQueries({ queryKey: designVersionsKey(modelId), exact: true }),
+      ]);
+    },
+    [client, modelId],
+  );
+}
+
+/** Versions no other version is based on: the newest of each branch. */
+export function branchTips(versions: readonly DesignVersionRead[]): Set<number> {
+  const based = new Set(versions.flatMap((version) => version.parents.map((parent) => parent.id)));
+  return new Set(versions.filter((version) => !based.has(version.id)).map((version) => version.id));
+}
+
+/**
+ * Only a version nothing depends on can be removed: not the active one, not
+ * one another version is based on, and not one with G-code or prints. The
+ * server decides; this only hides a request that would be refused.
+ */
+export function removableVersion(version: DesignVersionRead, tips: ReadonlySet<number>): boolean {
+  return (
+    !version.is_active &&
+    tips.has(version.id) &&
+    version.gcode_count === 0 &&
+    version.prints.completed + version.prints.failed === 0
+  );
+}
+
+/**
+ * The newest version, newer than the active one, that has printed well:
+ * more successful prints than failed ones, and G-code to print. Activating it
+ * stays the operator's decision; this only names the candidate.
+ */
+export function activationSuggestion(
+  versions: readonly DesignVersionRead[],
+  activeId: number | null,
+): DesignVersionRead | null {
+  const active = versions.find((version) => version.id === activeId);
+  if (!active) return null;
+  return (
+    [...versions]
+      .sort((a, b) => b.number - a.number)
+      .find(
+        (version) =>
+          version.number > active.number &&
+          version.archived_at === null &&
+          version.gcode_count > 0 &&
+          version.prints.completed > version.prints.failed,
+      ) ?? null
   );
 }
 
