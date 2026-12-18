@@ -95,7 +95,13 @@ function volume(value: number): string {
     : `${formatNumber(value, { maximumFractionDigits: 0 })} mm³`;
 }
 
-function partLabel(pair: PartPair, reference: DesignVersionRead, compare: DesignVersionRead) {
+/** How each side is named in the panel's sentences: a version, or a Model and its version. */
+export interface DiffNames {
+  reference: string;
+  compare: string;
+}
+
+function partLabel(pair: PartPair, names: DiffNames) {
   if (pair.reference && pair.compare) {
     return pair.reference.original_filename === pair.compare.original_filename
       ? pair.reference.original_filename
@@ -104,7 +110,7 @@ function partLabel(pair: PartPair, reference: DesignVersionRead, compare: Design
   const file = pair.reference ?? pair.compare!;
   return uiText("designVersions.partOnlyInShort", {
     part: file.original_filename,
-    version: versionTag(pair.reference ? reference : compare),
+    version: pair.reference ? names.reference : names.compare,
   });
 }
 
@@ -112,13 +118,17 @@ export function GeometryDiffPanel({
   files,
   reference,
   compare,
+  names: named,
   seams = {},
 }: {
   files: readonly FileRead[];
   reference: DesignVersionRead;
   compare: DesignVersionRead;
+  /** Defaults to the version tags, for two versions of one Model. */
+  names?: DiffNames;
   seams?: GeometryDiffSeams;
 }) {
+  const names = named ?? { reference: versionTag(reference), compare: versionTag(compare) };
   const pairs = useMemo(
     () => pairVersionParts(files, reference, compare),
     [files, reference, compare],
@@ -132,7 +142,7 @@ export function GeometryDiffPanel({
     >
       <header className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <h3 className="text-sm font-semibold">
-          {versionTag(reference)} → {versionTag(compare)}
+          {names.reference} → {names.compare}
         </h3>
         {pairs.length > 1 && (
           <label className="flex items-center gap-2 text-sm">
@@ -144,7 +154,7 @@ export function GeometryDiffPanel({
             >
               {pairs.map((entry) => (
                 <option key={entry.key} value={entry.key}>
-                  {partLabel(entry, reference, compare)}
+                  {partLabel(entry, names)}
                 </option>
               ))}
             </select>
@@ -157,14 +167,14 @@ export function GeometryDiffPanel({
         <Note>
           {uiText("designVersions.partOnlyIn", {
             part: (pair.reference ?? pair.compare)!.original_filename,
-            version: versionTag(pair.reference ? reference : compare),
+            version: pair.reference ? names.reference : names.compare,
           })}
         </Note>
       ) : sameGeometry(pair.reference, pair.compare) ? (
         <Note>
           {uiText("designVersions.sameGeometry", {
-            reference: versionTag(reference),
-            compare: versionTag(compare),
+            reference: names.reference,
+            compare: names.compare,
           })}
         </Note>
       ) : (
@@ -172,8 +182,7 @@ export function GeometryDiffPanel({
           key={pair.key}
           reference={pair.reference}
           compare={pair.compare}
-          referenceVersion={reference}
-          compareVersion={compare}
+          names={names}
           seams={seams}
         />
       )}
@@ -200,8 +209,7 @@ function Note({ children }: { children: React.ReactNode }) {
 interface PartProps {
   reference: FileRead;
   compare: FileRead;
-  referenceVersion: DesignVersionRead;
-  compareVersion: DesignVersionRead;
+  names: DiffNames;
   seams: GeometryDiffSeams;
 }
 
@@ -280,8 +288,8 @@ function workingLabel(diff: GeometryDiff, props: PartProps): string {
   if (diff.step === "preparing") return uiText("designVersions.preparingDiff");
   if (diff.step === "aligning")
     return uiText("designVersions.aligningDiff", {
-      compare: versionTag(props.compareVersion),
-      reference: versionTag(props.referenceVersion),
+      compare: props.names.compare,
+      reference: props.names.reference,
     });
   return uiText("designVersions.measuringDiff", {
     percent: formatNumber(diff.progress ?? 0, { style: "percent", maximumFractionDigits: 0 }),
@@ -342,6 +350,19 @@ function Measured({
     () => shown && deviationColors(shown.deviations.compare, tolerance, range, palette),
     [shown, tolerance, range, palette],
   );
+  // The reference reads the other way round: its surface outside the new
+  // version is what was removed, the part inside it is where material went on.
+  const referenceColors = useMemo(
+    () =>
+      shown && view === "split"
+        ? deviationColors(shown.deviations.reference, tolerance, range, {
+            same: palette.same,
+            added: palette.removed,
+            removed: palette.added,
+          })
+        : null,
+    [shown, view, tolerance, range, palette],
+  );
   const removed = useMemo(
     () =>
       shown && showRemoved
@@ -375,7 +396,9 @@ function Measured({
               matrix={shown.matrix}
               view={view}
               colors={vertexColors}
+              referenceColors={referenceColors}
               removed={view === "deviation" ? removed : null}
+              names={props.names}
               onFitReady={onFitReady}
             />
           </Suspense>
@@ -413,6 +436,7 @@ function Measured({
             options={[
               { value: "deviation", label: uiText("designVersions.deviationMap") },
               { value: "overlay", label: uiText("designVersions.overlay") },
+              { value: "split", label: uiText("designVersions.viewSideBySide") },
             ]}
             onChange={setView}
           />
@@ -460,11 +484,21 @@ function Measured({
               />
             </div>
           </>
+        ) : view === "split" ? (
+          <>
+            <Legend tolerance={tolerance} range={range} />
+            <p className="text-xs text-muted-foreground">
+              {uiText("designVersions.splitLegend", {
+                reference: props.names.reference,
+                compare: props.names.compare,
+              })}
+            </p>
+          </>
         ) : (
           <p className="text-xs text-muted-foreground">
             {uiText("designVersions.overlayLegend", {
-              reference: versionTag(props.referenceVersion),
-              compare: versionTag(props.compareVersion),
+              reference: props.names.reference,
+              compare: props.names.compare,
             })}
           </p>
         )}
@@ -525,7 +559,7 @@ function Measured({
               <p className="flex gap-2">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
                 {uiText("designVersions.alignSuggestion", {
-                  compare: versionTag(props.compareVersion),
+                  compare: props.names.compare,
                 })}
               </p>
               <Button

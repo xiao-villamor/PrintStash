@@ -29,6 +29,18 @@ function MeshReader({ file, children }: MeshReaderProps) {
   return children(source);
 }
 
+/** How many corners lean to the removed hue (blue) or the added one (ochre). */
+function hues(colors: Uint8Array | null) {
+  if (!colors) return "none";
+  let blue = 0;
+  let ochre = 0;
+  for (let at = 0; at < colors.length; at += 4) {
+    if (colors[at + 2] > colors[at]) blue += 1;
+    else if (colors[at] > colors[at + 2]) ochre += 1;
+  }
+  return `blue ${blue > 0 ? "some" : "none"}, ochre ${ochre > 0 ? "some" : "none"}`;
+}
+
 // WebGL does not run in jsdom: the scene reports what it was asked to draw.
 function Scene(props: GeometryDiffViewerProps) {
   return (
@@ -39,6 +51,9 @@ function Scene(props: GeometryDiffViewerProps) {
       data-placement={props.matrix ? "aligned" : "original"}
       data-removed={(props.removed?.length ?? 0) / 9}
       data-colored={props.colors ? "yes" : "no"}
+      data-reference-hues={hues(props.referenceColors)}
+      data-compare-hues={hues(props.colors)}
+      data-names={`${props.names.reference} | ${props.names.compare}`}
     />
   );
 }
@@ -223,6 +238,44 @@ describe("GeometryDiffPanel", { timeout: 20_000 }, () => {
     );
     expect(screen.getByText("v1 is the translucent shape, v2 the solid one.")).toBeVisible();
     expect(screen.queryByRole("figure", { name: "Deviation scale" })).not.toBeInTheDocument();
+  });
+
+  it("shows each version on its own, the old one marked where material was removed", async () => {
+    const user = userEvent.setup();
+    const log: GeometryDiffRequest["type"][] = [];
+    meshes.set(100, ready(100, longer));
+    meshes.set(200, ready(200, bracket));
+    show([part(100, "bracket_v1.stl", 1), part(200, "bracket_v2.stl", 2)], log);
+    expect(await figure("Most removed")).toHaveTextContent("−4 mm");
+    const scene = screen.getByRole("img", { name: "Deviation scene" });
+    expect(scene).toHaveAttribute("data-reference-hues", "none");
+    const measured = log.filter((type) => type === "measure").length;
+
+    await user.click(screen.getByRole("radio", { name: "Side by side" }));
+    expect(scene).toHaveAttribute("data-view", "split");
+    expect(scene).toHaveAttribute("data-names", "v1 | v2");
+    expect(scene).toHaveAttribute("data-reference-hues", "blue some, ochre none");
+    expect(scene).toHaveAttribute("data-compare-hues", "blue none, ochre none");
+    expect(scene).toHaveAttribute("data-removed", "0");
+    expect(screen.getByRole("figure", { name: "Deviation scale" })).toBeVisible();
+    expect(
+      screen.getByText(
+        "v1 marks the material that was removed, v2 the material that was added. Both viewers turn together.",
+      ),
+    ).toBeVisible();
+    expect(log.filter((type) => type === "measure")).toHaveLength(measured);
+  });
+
+  it("marks added material on the new version side by side", async () => {
+    const user = userEvent.setup();
+    meshes.set(100, ready(100, bracket));
+    meshes.set(200, ready(200, longer));
+    show([part(100, "bracket_v1.stl", 1), part(200, "bracket_v2.stl", 2)]);
+    await figure("Most added");
+
+    await user.click(screen.getByRole("radio", { name: "Side by side" }));
+    const scene = screen.getByRole("img", { name: "Deviation scene" });
+    expect(scene).toHaveAttribute("data-compare-hues", "blue none, ochre some");
   });
 
   it.each([

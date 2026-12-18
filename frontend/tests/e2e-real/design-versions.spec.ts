@@ -230,5 +230,16 @@ test.describe("design versions", () => {
     await expect(figure("Most removed")).toHaveText("—");
     await expect(figure("Volume")).toHaveText("1 cm³ → 1.4 cm³");
     await expect(geometry.getByRole("figure", { name: "Deviation scale" })).toBeVisible();
+
+    // Side by side draws each version in its own viewer, both coloured.
+    await geometry.getByRole("radio", { name: "Side by side" }).click();
+    await expect(geometry.getByLabel("Geometry of v1")).toBeVisible();
+    await expect(geometry.getByLabel("Geometry of v2")).toBeVisible();
+    await expect(geometry.locator("[data-diff-pane][data-diff-rendered]")).toHaveCount(2, {
+      timeout: 30_000,
+    });
+    await expect(
+      geometry.getByText("v1 marks the material that was removed, v2 the material that was added."),
+    ).toBeVisible();
   });
 });

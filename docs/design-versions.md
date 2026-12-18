@@ -95,7 +95,10 @@ changed, in millimetres:
   outside the reference (added, ochre) or inside it (removed, blue). Reference
   surface the new version no longer covers is drawn translucent, and
   **Removed material** hides it. **Overlay** shows the reference as a
-  translucent ghost over the compare version instead.
+  translucent ghost over the compare version instead. **Side by side** draws
+  each version in its own viewer with the same scale and one camera: the
+  reference is coloured blue where material was removed, the compare version
+  ochre where it was added.
 - **Tolerance** sets what counts as unchanged, from ±0.02 mm to ±1 mm.
   Changing it redraws without measuring again.
 - The figures give the share of surface changed, the most material added and
