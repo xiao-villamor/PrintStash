@@ -29,8 +29,8 @@ import {
   deviationRange,
   removedTriangles,
   summarizeDeviation,
+  linearRgb,
   type DeviationPalette,
-  type Rgb,
 } from "@/lib/geometry-diff-summary";
 import type { GeometryDiffWorkerFactory } from "@/lib/geometry-diff-client";
 import { uiText } from "@/lib/locale";
@@ -93,11 +93,6 @@ function volume(value: number): string {
   return value >= 1000
     ? `${formatNumber(value / 1000, { maximumFractionDigits: 1 })} cm³`
     : `${formatNumber(value, { maximumFractionDigits: 0 })} mm³`;
-}
-
-function channels(hex: string): Rgb {
-  const value = Number.parseInt(hex.slice(1), 16);
-  return [((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255];
 }
 
 function partLabel(pair: PartPair, reference: DesignVersionRead, compare: DesignVersionRead) {
@@ -272,7 +267,7 @@ function Working({ label }: { label: string }) {
   return (
     <div
       role="status"
-      className="flex h-[30rem] items-center justify-center gap-2 border-t border-border text-sm text-muted-foreground"
+      className="flex h-[38rem] items-center justify-center gap-2 border-t border-border text-sm text-muted-foreground"
     >
       <Loader2 className="size-5 animate-spin" aria-hidden />
       {label}
@@ -329,9 +324,9 @@ function Measured({
   const colors = useDeviationColors();
   const palette = useMemo<DeviationPalette>(
     () => ({
-      same: channels(colors.same),
-      added: channels(colors.added),
-      removed: channels(colors.removed),
+      same: linearRgb(colors.same),
+      added: linearRgb(colors.added),
+      removed: linearRgb(colors.removed),
     }),
     [colors],
   );
@@ -371,7 +366,7 @@ function Measured({
 
   return (
     <div className="grid border-t border-border @5xl:grid-cols-[minmax(0,1fr)_20rem]">
-      <div className="relative h-[30rem] bg-surface-container-low">
+      <div className="relative h-[38rem] bg-surface-container-low">
         {shown ? (
           <Suspense fallback={<Working label={uiText("designVersions.loadingPreview")} />}>
             <Scene

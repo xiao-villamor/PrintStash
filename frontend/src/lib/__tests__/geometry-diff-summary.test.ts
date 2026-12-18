@@ -8,6 +8,7 @@ import {
   deviationColor,
   deviationColors,
   deviationRange,
+  linearRgb,
   niceCeiling,
   removedTriangles,
   summarizeDeviation,
@@ -58,6 +59,23 @@ describe("deviation scale", () => {
       );
       expect(bytes[corner * 4 + 3]).toBe(255);
     });
+  });
+});
+
+describe("linearRgb", () => {
+  it("decodes a CSS colour to the linear channels vertex colours are read in", () => {
+    expect(linearRgb("#ffffff")).toEqual([1, 1, 1]);
+    expect(linearRgb("#000000")).toEqual([0, 0, 0]);
+    // sRGB 0.5 is about 0.214 of the light; read as linear it would show far paler.
+    for (const channel of linearRgb("#808080")) expect(channel).toBeCloseTo(0.2159, 4);
+    const [red, green, blue] = linearRgb("#a4742d");
+    expect(red).toBeCloseTo(0.3712, 3);
+    expect(green).toBeCloseTo(0.1746, 3);
+    expect(blue).toBeCloseTo(0.0262, 3);
+  });
+
+  it("refuses anything but a six-digit hex colour", () => {
+    expect(() => linearRgb("oklch(0.5 0.1 80)")).toThrow("deviation_colour_unreadable");
   });
 });
 

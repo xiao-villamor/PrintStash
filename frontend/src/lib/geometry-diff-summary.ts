@@ -109,6 +109,21 @@ export function deviationRange(distances: Float32Array, tolerance: number): numb
 
 export type Rgb = readonly [number, number, number];
 
+/**
+ * A `#rrggbb` colour as linear channels, 0–1. Vertex colours reach the shader
+ * as linear light and leave it gamma-encoded, so sRGB bytes written as they
+ * are would show far paler than the token they come from.
+ */
+export function linearRgb(hex: string): Rgb {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
+  if (!match) throw new Error("deviation_colour_unreadable");
+  const decode = (pair: string) => {
+    const value = Number.parseInt(pair, 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  return [decode(match[1]), decode(match[2]), decode(match[3])];
+}
+
 export interface DeviationPalette {
   same: Rgb;
   added: Rgb;

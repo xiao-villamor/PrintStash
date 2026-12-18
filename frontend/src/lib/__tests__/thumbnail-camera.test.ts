@@ -8,6 +8,7 @@ import * as THREE from "three";
 
 import {
   fitCameraToBounds,
+  frameBoxTightly,
   heroCameraDirection,
   screenshotHasForeground,
   screenshotDimensions,
@@ -93,5 +94,38 @@ describe("thumbnail camera", () => {
     expect(visibleCanvasBackground(canvas)?.getHexString()).toBe("0c2238");
 
     surface.remove();
+  });
+});
+
+describe("frameBoxTightly", () => {
+  function extent(camera: THREE.PerspectiveCamera, size: THREE.Vector3): number {
+    camera.updateMatrixWorld();
+    let reach = 0;
+    for (const x of [-0.5, 0.5])
+      for (const y of [-0.5, 0.5])
+        for (const z of [-0.5, 0.5]) {
+          const corner = new THREE.Vector3(x * size.x, y * size.y, z * size.z).project(camera);
+          reach = Math.max(reach, Math.abs(corner.x), Math.abs(corner.y));
+        }
+    return reach;
+  }
+
+  function cameraAt(distance: number, aspect: number): THREE.PerspectiveCamera {
+    const camera = new THREE.PerspectiveCamera(35, aspect, 0.1, 1000);
+    camera.position.copy(heroCameraDirection().multiplyScalar(distance));
+    camera.lookAt(0, 0, 0);
+    camera.updateProjectionMatrix();
+    return camera;
+  }
+
+  it.each([
+    ["an upright part from afar", new THREE.Vector3(7, 7, 5), 60],
+    ["a flat part from too close", new THREE.Vector3(10, 1, 7), 6],
+  ])("frames %s to the asked share, along the same line of sight", (_, size, distance) => {
+    const camera = cameraAt(distance, 2.5);
+    const direction = camera.position.clone().normalize();
+    frameBoxTightly(camera, size, 0.86);
+    expect(extent(camera, size)).toBeCloseTo(0.86, 2);
+    expect(camera.position.clone().normalize().distanceTo(direction)).toBeLessThan(1e-9);
   });
 });

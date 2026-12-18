@@ -18,7 +18,12 @@ import { ViewerGestures } from "@/components/viewer-gestures";
 import { uiText } from "@/lib/locale";
 import { usePreviewPreferences } from "@/lib/preview-preferences";
 import { useDeviationColors } from "@/lib/theme-tokens";
-import { fitCameraToBounds, heroCameraDirection, VIEWER_POLE_MARGIN } from "@/lib/thumbnail-camera";
+import {
+  fitCameraToBounds,
+  frameBoxTightly,
+  heroCameraDirection,
+  VIEWER_POLE_MARGIN,
+} from "@/lib/thumbnail-camera";
 
 export type GeometryDiffView = "deviation" | "overlay";
 
@@ -39,6 +44,8 @@ export interface GeometryDiffViewerProps {
 }
 
 const NORMALIZED_SIZE = 10;
+/** Share of the viewer, edge to edge, the framed parts reach on their longer side. */
+const FRAME_FILL = 0.86;
 const CAMERA_START = heroCameraDirection().multiplyScalar(18).toArray();
 
 /** A flat-shaded soup; `colored` adds an RGBA byte per corner for the deviation map. */
@@ -126,6 +133,9 @@ function Scene({
     camera.up.set(0, 1, 0);
     orbitRef.current?.target.set(0, 0, 0);
     camera.lookAt(0, 0, 0);
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+    frameBoxTightly(camera, frame.upright, FRAME_FILL);
     orbitRef.current?.update();
     invalidate();
   }, [frame, canvas.width, canvas.height, invalidate]);
