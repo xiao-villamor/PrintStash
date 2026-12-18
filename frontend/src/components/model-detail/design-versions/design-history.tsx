@@ -3,10 +3,11 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Localized } from "@/components/ui/localized";
 import { layoutDesignGraph, type DesignGraph } from "@/features/library/design-versions";
-import { formatGrams, formatNumber, formatPercent } from "@/lib/format";
+import { formatNumber, formatPercent } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import type { DesignVersionRead } from "@/types";
+import { formatPlateEstimate } from "../format-plate-estimate";
 import {
   versionDate,
   versionName,
@@ -168,7 +169,11 @@ export function VersionStats({ version }: { version: DesignVersionRead }) {
       />
       <Stat
         label={uiText("designVersions.filamentEstimate")}
-        value={formatGrams(version.estimated_filament_g)}
+        value={
+          version.estimated_filament_g === null
+            ? "—"
+            : formatPlateEstimate("filament_weight_g", version.estimated_filament_g)
+        }
       />
     </dl>
   );
@@ -234,7 +239,6 @@ export function DesignHistory({
           </div>
         </div>
         <div className="relative">
-          {view === "graph" && <HistoryGraph graph={graph} selectedId={selected.id} />}
           <ol aria-label={uiText("designVersions.history")} className="relative">
             {graph.nodes.map(({ version }) => (
               <VersionRow
@@ -246,6 +250,8 @@ export function DesignHistory({
               />
             ))}
           </ol>
+          {/* After the rows, so it paints over a hovered or selected row's fill. */}
+          {view === "graph" && <HistoryGraph graph={graph} selectedId={selected.id} />}
         </div>
         <section
           aria-label={versionName(selected)}

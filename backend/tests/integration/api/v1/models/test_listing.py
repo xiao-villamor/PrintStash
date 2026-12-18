@@ -20,7 +20,13 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from app.core.time import utcnow
-from app.db.models import CollectionRole, FileType, Model, PrintJobState
+from app.db.models import (
+    CollectionRole,
+    FileRevisionStatus,
+    FileType,
+    Model,
+    PrintJobState,
+)
 from tests.factories import (
     bearer,
     build_design_version,
@@ -242,11 +248,40 @@ class TestPageModels:
         )
 
         [card] = response.json()["items"]
-        assert card["file_count"] == 4
+        assert card["file_count"] == 2
         assert card["gcode_file_count"] == 1
         assert card["bounding_box"] == {"x_mm": 20.0, "y_mm": 20.0, "z_mm": 20.0}
         assert card["recommended_revision_label"] == "v1 plate"
         assert card["print_summary"]["estimated_time_s"] == 30 * 60
+
+    def test_readiness_follows_the_active_design_version(
+        self, client: TestClient, db_session: Session, auth_headers, make_model
+    ) -> None:
+        model = make_model("API Page Readiness")
+        v1 = build_design_version(db_session, model)
+        build_file(
+            db_session,
+            model,
+            design_version=v1,
+            file_type=FileType.GCODE,
+            recommended=True,
+            status=FileRevisionStatus.KNOWN_GOOD,
+        )
+        build_design_version(db_session, model, parents=(v1,), activate=True)
+
+        page = client.get(
+            "/api/v1/models/page",
+            headers=auth_headers,
+            params={"q": "API Page Readiness", "revision_status": "known_good"},
+        )
+        facets = client.get(
+            "/api/v1/models/facets",
+            headers=auth_headers,
+            params={"q": "API Page Readiness"},
+        )
+
+        assert page.json()["items"] == []
+        assert facets.json()["revision_status"] == []
 
     def test_reports_the_total_behind_the_page(
         self, client: TestClient, auth_headers, make_model

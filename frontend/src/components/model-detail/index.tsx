@@ -165,6 +165,25 @@ const NewVersionDialog = lazy(() =>
   })),
 );
 
+/** Says which version cards and quick print use while another one is shown. */
+function InactiveVersionNote({
+  selected,
+  active,
+}: {
+  selected: DesignVersionRead;
+  active: DesignVersionRead | null;
+}) {
+  if (selected.is_active || !active) return null;
+  return (
+    <p className="text-xs text-muted-foreground">
+      {uiText("designVersions.inspectingInactive", {
+        version: versionTag(selected),
+        active: versionTag(active),
+      })}
+    </p>
+  );
+}
+
 const compareBackLabel = {
   files: "Back to files",
   settings: "Back to print settings",
@@ -1979,6 +1998,9 @@ function ModelDetailPresentation({
               <div ref={detailTabBody} className="model-detail-tab-body space-y-4">
                 {activeTab === "overview" && (
                   <div className="space-y-3.5">
+                    {selectedVersion && multipleVersions && (
+                      <InactiveVersionNote selected={selectedVersion} active={activeVersion} />
+                    )}
                     <ModelPrintSummary
                       revision={overviewRevision}
                       estimates={summaryEstimates}
@@ -2152,14 +2174,7 @@ function ModelDetailPresentation({
                       <h2 className="text-base font-semibold">{versionName(selectedVersion)}</h2>
                       <VersionStateChip state={selectedVersion.is_active ? "active" : null} />
                     </div>
-                    {!selectedVersion.is_active && activeVersion && (
-                      <p className="text-xs text-muted-foreground">
-                        {uiText("designVersions.inspectingInactive", {
-                          version: versionTag(selectedVersion),
-                          active: versionTag(activeVersion),
-                        })}
-                      </p>
-                    )}
+                    <InactiveVersionNote selected={selectedVersion} active={activeVersion} />
                   </div>
                 )}
                 {(activeTab === "revisions" ||

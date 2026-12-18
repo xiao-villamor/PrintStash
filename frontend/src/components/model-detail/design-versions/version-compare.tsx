@@ -5,9 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Localized } from "@/components/ui/localized";
 import { getAssetUrl } from "@/lib/api/request";
 import { createComparisonCamera } from "@/lib/comparison-camera";
-import { formatDuration, formatGrams, formatMillimeters } from "@/lib/format";
 import { uiText } from "@/lib/locale";
+import { cardDimensions } from "@/features/library/card-detail";
 import type { DesignVersionRead, FileRead } from "@/types";
+import { formatPlateEstimate } from "../format-plate-estimate";
 import { VersionStats } from "./design-history";
 import { VersionStateChip } from "./version-state-chip";
 import { versionName, versionTag } from "./version-format";
@@ -21,19 +22,31 @@ function extent(version: DesignVersionRead) {
   return size ? Math.max(size.x_mm, size.y_mm, size.z_mm) : 0;
 }
 
+/** Sizes and estimates read as they do elsewhere on the Model page. */
 function dimensions(version: DesignVersionRead) {
-  const size = version.dimensions;
-  return size
-    ? [size.x_mm, size.y_mm, size.z_mm].map((value) => formatMillimeters(value)).join(" × ")
-    : uiText("designVersions.notMeasured");
+  return cardDimensions(version.dimensions) ?? uiText("designVersions.notMeasured");
+}
+
+function duration(version: DesignVersionRead) {
+  return version.estimated_time_s === null
+    ? "—"
+    : formatPlateEstimate("estimated_time_s", version.estimated_time_s);
 }
 
 function signedGrams(value: number) {
-  return `${value > 0 ? "+" : value < 0 ? "−" : ""}${formatGrams(Math.abs(value))}`;
+  const sign = value > 0 ? "+" : value < 0 ? "−" : "";
+  return `${sign}${formatPlateEstimate("filament_weight_g", Math.abs(value))}`;
 }
 
 /** Both estimates come from the slicer; a missing one is never treated as zero. */
 function estimateDelta(left: DesignVersionRead, right: DesignVersionRead) {
+  const missing = [left, right].filter(
+    (version) => version.estimated_filament_g === null && version.estimated_time_s === null,
+  );
+  if (missing.length === 2) return uiText("designVersions.noEstimates");
+  if (missing.length === 1) {
+    return uiText("designVersions.noEstimateFor", { version: versionTag(missing[0]!) });
+  }
   const parts: string[] = [];
   if (left.estimated_filament_g !== null && right.estimated_filament_g !== null) {
     parts.push(
@@ -43,9 +56,7 @@ function estimateDelta(left: DesignVersionRead, right: DesignVersionRead) {
     );
   }
   if (left.estimated_time_s !== null && right.estimated_time_s !== null) {
-    parts.push(
-      `${formatDuration(left.estimated_time_s)} → ${formatDuration(right.estimated_time_s)}`,
-    );
+    parts.push(`${duration(left)} → ${duration(right)}`);
   }
   return parts.length ? parts.join(" · ") : uiText("designVersions.noEstimates");
 }
@@ -150,7 +161,7 @@ function Pane({
             <dt className="text-xs text-muted-foreground">
               {uiText("designVersions.timeEstimate")}
             </dt>
-            <dd className="mt-1 tabular-nums">{formatDuration(version.estimated_time_s)}</dd>
+            <dd className="mt-1 tabular-nums">{duration(version)}</dd>
           </div>
         </dl>
         <div className="grid grid-cols-2 gap-2">

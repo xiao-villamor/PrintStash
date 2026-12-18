@@ -174,6 +174,23 @@ describe("Design Versions on the Model page", () => {
     expect(screen.queryByText("mount_v1.gcode")).toBeNull();
   });
 
+  it("draws the graph over the rows, so a highlighted row never hides it", async () => {
+    renderDetail({ at: "/models/1?tab=files" });
+
+    const history = await screen.findByRole("list", { name: "Design history" });
+    const graph = history.parentElement?.querySelector("svg");
+    if (!graph) throw new Error("history graph missing");
+    expect(history.compareDocumentPosition(graph) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("says which version cards use while the overview shows another", async () => {
+    renderDetail({ at: "/models/1?version=2" });
+
+    expect(
+      await screen.findByText("You are viewing v2. Cards and quick print use v1."),
+    ).toBeVisible();
+  });
+
   it("draws the history newest first", async () => {
     renderDetail({ at: "/models/1?tab=files" });
 
@@ -200,7 +217,7 @@ describe("Design Versions on the Model page", () => {
     expect(within(summary).getByText("3 of 4")).toBeVisible();
     expect(within(summary).getByText("75%")).toBeVisible();
     expect(within(summary).getByText("Filament (estimate)")).toBeVisible();
-    expect(within(summary).getByText("46g")).toBeVisible();
+    expect(within(summary).getByText("46 g")).toBeVisible();
     await waitFor(() => expect(screen.getByLabelText("Location")).toHaveTextContent("version=2"));
   });
 
@@ -285,7 +302,7 @@ describe("Design Versions on the Model page", () => {
     const other = within(compare).getByRole("combobox", { name: "Compare" });
     expect(reference).toHaveDisplayValue("v1 · Original design");
     expect(other).toHaveDisplayValue("v2 · Lightweight braces");
-    expect(within(compare).getByText(/not available for both versions/)).toBeVisible();
+    expect(within(compare).getByText(/not recorded for v1/)).toBeVisible();
 
     await user.selectOptions(reference, "30");
     expect(reference).toHaveDisplayValue("v3 · Lens opening");

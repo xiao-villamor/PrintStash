@@ -40,7 +40,6 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
             filters.material_type,
             filters.slicer_name,
             filters.printer_model,
-            filters.revision_status,
             filters.storage,
             filters.uploaded_after,
             filters.uploaded_before,
@@ -55,10 +54,6 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
             artifact_ids = artifact_ids.join(Metadata, Metadata.file_id == File.id)
         if filters.file_type:
             artifact_ids = artifact_ids.where(File.file_type.in_(filters.file_type))  # type: ignore[union-attr]
-        if filters.revision_status:
-            artifact_ids = artifact_ids.where(
-                File.revision_status.in_(filters.revision_status)  # type: ignore[union-attr]
-            )
         if len(set(filters.storage)) == 1:
             artifact_ids = artifact_ids.where(
                 File.is_external == (filters.storage[0] == "external")
@@ -90,6 +85,21 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
                 )
             )
         stmt = stmt.where(Model.id.in_(artifact_ids))  # type: ignore[union-attr]
+
+    if filters.revision_status:
+        # Readiness is the active Design Version's: a Revision of another
+        # version is never what the card or quick print would use.
+        stmt = stmt.where(
+            select(File.id)
+            .where(
+                File.model_id == Model.id,
+                col(File.design_version_id) == Model.active_design_version_id,
+                File.revision_status.in_(filters.revision_status),  # type: ignore[union-attr]
+                live(File),
+            )
+            .correlate(Model)
+            .exists()
+        )
 
     if filters.untagged:
         tagged = library_search.effective_tag_pairs().subquery()

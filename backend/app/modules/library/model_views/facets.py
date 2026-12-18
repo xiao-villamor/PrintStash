@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from sqlalchemy import String, case, cast, func, literal, union_all
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import (
     File,
@@ -69,7 +69,7 @@ def _facets(session: Session, user: User, filters: ModelFilters) -> ModelFacetsR
     """
     filtered = (
         _filtered_stmt(session, user, filters)
-        .with_only_columns(Model.id)
+        .with_only_columns(Model.id, Model.active_design_version_id)
         .cte("facet_models")
     )
     files = (
@@ -79,6 +79,10 @@ def _facets(session: Session, user: User, filters: ModelFilters) -> ModelFacetsR
             File.file_type,
             File.revision_status,
             File.is_external,
+            # Readiness counts only the active Design Version's Revisions.
+            (col(File.design_version_id) == filtered.c.active_design_version_id).label(
+                "in_active_version"
+            ),
         )
         .join(filtered, filtered.c.id == File.model_id)
         .where(live(File))
@@ -117,7 +121,12 @@ def _facets(session: Session, user: User, filters: ModelFilters) -> ModelFacetsR
         grouped_branch("material_type", metadata.c.material_type, metadata.c.model_id),
         grouped_branch("slicer_name", metadata.c.slicer_name, metadata.c.model_id),
         grouped_branch("printer_model", metadata.c.printer_model, metadata.c.model_id),
-        grouped_branch("revision_status", files.c.revision_status, files.c.model_id),
+        grouped_branch(
+            "revision_status",
+            files.c.revision_status,
+            files.c.model_id,
+            where=(files.c.in_active_version,),
+        ),
         grouped_branch(
             "print_outcome",
             jobs.c.state,

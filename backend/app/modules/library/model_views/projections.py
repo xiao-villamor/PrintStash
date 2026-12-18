@@ -9,7 +9,7 @@ from typing import Optional
 
 from printstash_core.mesh.measurements import encode_volume
 from pydantic import ValidationError
-from sqlalchemy import Select, and_, bindparam, case, func, text
+from sqlalchemy import Select, bindparam, case, func, text
 from sqlmodel import Session, select
 
 from app.core.time import ensure_utc
@@ -236,17 +236,18 @@ def _list_related_queries():
             ModelStar.user_id == bindparam("user_id"),
             ModelStar.model_id.in_(bindparam("model_ids", expanding=True)),  # type: ignore[union-attr]
         ),
+        # The card's file count and the G-code it can print: the active
+        # Design Version's only.
         select(
             File.model_id,
             func.count(File.id),
-            # G-code a card can print: the active Design Version's only.
-            func.sum(
-                case(
-                    (and_(File.file_type == FileType.GCODE, _ACTIVE_FILES), 1), else_=0
-                )
-            ),
+            func.sum(case((File.file_type == FileType.GCODE, 1), else_=0)),
         )
-        .where(File.model_id.in_(bindparam("model_ids", expanding=True)), live(File))  # type: ignore[union-attr]
+        .where(
+            _ACTIVE_FILES,
+            File.model_id.in_(bindparam("model_ids", expanding=True)),  # type: ignore[union-attr]
+            live(File),
+        )
         .group_by(File.model_id),
         select(
             File.model_id,
