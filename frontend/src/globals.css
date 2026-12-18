@@ -132,6 +132,8 @@
     --scene-height-high: var(--tierra-blue-200);
     --scene-light-sky: var(--tierra-neutral-0);
     --scene-light-ground: var(--tierra-neutral-500);
+    /* The deviation map's unchanged surface, lit like a plain print. */
+    --scene-deviation-same: var(--tierra-neutral-300);
 
     /* Shared feedback timing and a critically damped content-settle profile. */
     --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -209,6 +211,7 @@
     --chart-grid: var(--tierra-neutral-700);
     --scene-grid: var(--tierra-neutral-700);
     --scene-grid-major: var(--tierra-neutral-600);
+    --scene-deviation-same: var(--tierra-neutral-450);
 
     /* Surface ladder */
     --surface: var(--tierra-neutral-950);
@@ -235,6 +238,10 @@
     --scene-overlay: var(--chart-1);
     --scene-bed: var(--chart-1);
     --scene-travel: var(--chart-neutral);
+    /* Geometry comparison: material added reads ochre, removed reads blue,
+       a pair that stays apart under colour blindness. */
+    --scene-deviation-added: var(--chart-2);
+    --scene-deviation-removed: var(--chart-1);
     --on-surface: var(--foreground);
     --outline: var(--input);
     --outline-variant: var(--border);
@@ -301,6 +308,23 @@
       color-mix(in srgb, var(--muted-foreground) 13%, transparent) 0 1px,
       transparent 1px 9px
     );
+  }
+  /* The deviation map's legend: removed, the tolerance band, then added. */
+  .bg-deviation-scale {
+    background-image: linear-gradient(
+      to right,
+      var(--scene-deviation-removed),
+      color-mix(in srgb, var(--scene-deviation-removed) 35%, var(--scene-deviation-same)) 42%,
+      var(--scene-deviation-same) 42% 58%,
+      color-mix(in srgb, var(--scene-deviation-added) 35%, var(--scene-deviation-same)) 58%,
+      var(--scene-deviation-added)
+    );
+  }
+  .bg-deviation-added {
+    background-color: var(--scene-deviation-added);
+  }
+  .bg-deviation-removed {
+    background-color: var(--scene-deviation-removed);
   }
   .bg-chart-1-soft {
     background-color: color-mix(in srgb, var(--chart-1) 16%, transparent);

@@ -1,8 +1,9 @@
 import { ArrowLeftRight, CircleCheck, Eye, GitCompareArrows, Layers, X } from "lucide-react";
-import { lazy, Suspense, useMemo } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { MeshPreviewGate } from "@/components/mesh-preview-gate";
 import { Button } from "@/components/ui/button";
 import { Localized } from "@/components/ui/localized";
+import { TabBar } from "@/components/ui/tabs";
 import { getAssetUrl } from "@/lib/api/request";
 import { createComparisonCamera } from "@/lib/comparison-camera";
 import { uiText } from "@/lib/locale";
@@ -16,6 +17,12 @@ import { versionName, versionTag } from "./version-format";
 const STLViewer = lazy(() =>
   import("@/components/stl-viewer").then((module) => ({ default: module.STLViewer })),
 );
+// three-mesh-bvh and the comparison workers load only when the view opens.
+const GeometryDiffPanel = lazy(() =>
+  import("./geometry-diff").then((module) => ({ default: module.GeometryDiffPanel })),
+);
+
+type CompareView = "side" | "geometry";
 
 function extent(version: DesignVersionRead) {
   const size = version.dimensions;
@@ -68,6 +75,7 @@ function Pane({
   file,
   referenceSizeMm,
   camera,
+  showViewer,
   onChange,
   onActivate,
   onViewDetails,
@@ -79,6 +87,8 @@ function Pane({
   file: FileRead | undefined;
   referenceSizeMm: number;
   camera: ReturnType<typeof createComparisonCamera>;
+  /** The geometry view draws both versions in one scene above the panes. */
+  showViewer: boolean;
   onChange: (version: DesignVersionRead) => void;
   onActivate?: () => void;
   onViewDetails: () => void;
@@ -111,36 +121,38 @@ function Pane({
           ))}
         </select>
       </header>
-      <div className="h-72 border-y border-border bg-surface-container-low @5xl:h-96">
-        {file ? (
-          <Suspense
-            fallback={
-              <p role="status" className="p-4 text-sm text-muted-foreground">
-                {uiText("designVersions.loadingPreview")}
-              </p>
-            }
-          >
-            <MeshPreviewGate
-              key={file.id}
-              sizeBytes={file.size_bytes}
-              posterUrl={null}
-              posterAlt={versionName(version)}
+      {showViewer && (
+        <div className="h-72 border-y border-border bg-surface-container-low @5xl:h-96">
+          {file ? (
+            <Suspense
+              fallback={
+                <p role="status" className="p-4 text-sm text-muted-foreground">
+                  {uiText("designVersions.loadingPreview")}
+                </p>
+              }
             >
-              <STLViewer
-                url={getAssetUrl(`/api/v1/files/${file.id}/stl`)}
-                meshUrl={file.viewer_mesh_url}
-                modelId={file.model_id}
-                comparison={comparison}
-                comparisonCamera={camera}
-              />
-            </MeshPreviewGate>
-          </Suspense>
-        ) : (
-          <p className="flex h-full items-center justify-center p-4 text-sm text-muted-foreground">
-            {uiText("designVersions.noGeometry")}
-          </p>
-        )}
-      </div>
+              <MeshPreviewGate
+                key={file.id}
+                sizeBytes={file.size_bytes}
+                posterUrl={null}
+                posterAlt={versionName(version)}
+              >
+                <STLViewer
+                  url={getAssetUrl(`/api/v1/files/${file.id}/stl`)}
+                  meshUrl={file.viewer_mesh_url}
+                  modelId={file.model_id}
+                  comparison={comparison}
+                  comparisonCamera={camera}
+                />
+              </MeshPreviewGate>
+            </Suspense>
+          ) : (
+            <p className="flex h-full items-center justify-center p-4 text-sm text-muted-foreground">
+              {uiText("designVersions.noGeometry")}
+            </p>
+          )}
+        </div>
+      )}
       <div className="space-y-4 p-5">
         <div className="flex items-start justify-between gap-2">
           <h3 className="text-base font-semibold">{versionName(version)}</h3>
@@ -214,6 +226,7 @@ export function VersionCompare({
   onClose: () => void;
 }) {
   const camera = useMemo(() => createComparisonCamera(), []);
+  const [view, setView] = useState<CompareView>("side");
   const referenceSizeMm = Math.max(extent(left), extent(right), 1);
   const fileOf = (version: DesignVersionRead) =>
     files.find((file) => file.id === version.primary_file_id);
@@ -225,6 +238,7 @@ export function VersionCompare({
       file={fileOf(version)}
       referenceSizeMm={referenceSizeMm}
       camera={camera}
+      showViewer={view === "side"}
       onChange={(next) => (role === "reference" ? onChange(next, right) : onChange(left, next))}
       onActivate={onActivate && !version.is_active ? () => onActivate(version) : undefined}
       onViewDetails={() => onViewDetails(version)}
@@ -248,6 +262,30 @@ export function VersionCompare({
             {uiText("designVersions.closeCompare")}
           </Button>
         </div>
+        <div className="border-b border-border">
+          <TabBar
+            variant="section"
+            label={uiText("designVersions.compareViews")}
+            className="-mb-px"
+            active={view}
+            tabs={[
+              { key: "side", label: uiText("designVersions.viewSideBySide") },
+              { key: "geometry", label: uiText("designVersions.viewGeometry") },
+            ]}
+            onChange={setView}
+          />
+        </div>
+        {view === "geometry" && (
+          <Suspense
+            fallback={
+              <p role="status" className="p-4 text-sm text-muted-foreground">
+                {uiText("designVersions.loadingPreview")}
+              </p>
+            }
+          >
+            <GeometryDiffPanel files={files} reference={left} compare={right} />
+          </Suspense>
+        )}
         <div className="grid gap-4 @5xl:grid-cols-2">
           {pane("reference", left)}
           {pane("compare", right)}

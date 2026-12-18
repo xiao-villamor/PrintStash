@@ -39,14 +39,49 @@ async function modelRead(page: Page, modelId: number) {
   }>;
 }
 
-async function newVersion(page: Page, name: string, label: string) {
+/** An ASCII STL of a closed box, so both versions have a volume to measure. */
+function boxStl(name: string, [x0, y0, z0]: number[], [x1, y1, z1]: number[]): string {
+  const v = [
+    [x0, y0, z0],
+    [x1, y0, z0],
+    [x1, y1, z0],
+    [x0, y1, z0],
+    [x0, y0, z1],
+    [x1, y0, z1],
+    [x1, y1, z1],
+    [x0, y1, z1],
+  ];
+  const faces = [
+    [0, 2, 1],
+    [0, 3, 2],
+    [4, 5, 6],
+    [4, 6, 7],
+    [0, 1, 5],
+    [0, 5, 4],
+    [1, 2, 6],
+    [1, 6, 5],
+    [2, 3, 7],
+    [2, 7, 6],
+    [3, 0, 4],
+    [3, 4, 7],
+  ];
+  const facets = faces.map((face) =>
+    ["facet normal 0 0 0", " outer loop"]
+      .concat(face.map((corner) => `  vertex ${v[corner].join(" ")}`))
+      .concat([" endloop", "endfacet"])
+      .join("\n"),
+  );
+  return [`solid ${name}`, ...facets, `endsolid ${name}`].join("\n");
+}
+
+async function newVersion(page: Page, name: string, label: string, stl = stlFor(name)) {
   await page.getByRole("button", { name: "New version", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "New design version" });
   await expect(dialog).toBeVisible();
   await dialog.locator(MESH_ACCEPT).setInputFiles({
     name: `${name}.stl`,
     mimeType: "model/stl",
-    buffer: Buffer.from(stlFor(name)),
+    buffer: Buffer.from(stl),
   });
   await expect(dialog.getByRole("button", { name: "Create version" })).toBeEnabled();
   await dialog.getByRole("textbox", { name: /Version name/ }).fill(label);
@@ -166,5 +201,34 @@ test.describe("design versions", () => {
     await uploadModel(page, wrong, { mesh: true, gcode: false });
     const other = await modelCard(page, wrong).getAttribute("href");
     expect(Number(other?.match(/^\/models\/(\d+)/)?.[1])).not.toBe(modelId);
+  });
+
+  test("Compare measures what the new version added, in millimetres", async ({ page }) => {
+    const name = `e2e-dv-geometry-${Date.now()}`;
+    await uploadModel(page, name, {
+      gcode: false,
+      meshFile: {
+        name: `${name}.stl`,
+        mimeType: "model/stl",
+        buffer: Buffer.from(boxStl(name, [0, 0, 0], [20, 10, 5])),
+      },
+    });
+    const href = await modelCard(page, name).getAttribute("href");
+    const modelId = Number(href?.match(/^\/models\/(\d+)/)?.[1]);
+    expect(modelId).toBeGreaterThan(0);
+
+    // v2 is the same box, 4 mm longer.
+    await page.goto(`/models/${modelId}?tab=files`);
+    await newVersion(page, `${name}-v2`, "Longer", boxStl(`${name}-v2`, [0, 0, 0], [20, 14, 5]));
+    await page.getByRole("button", { name: "Compare", exact: true }).click();
+    const compare = page.getByRole("region", { name: "Compare versions" });
+    await compare.getByRole("tab", { name: "Geometry changes" }).click();
+
+    const geometry = compare.getByRole("region", { name: "Geometry changes" });
+    const figure = (label: string) => geometry.locator(`dt:text-is("${label}") + dd`);
+    await expect(figure("Most added")).toHaveText("+4 mm", { timeout: 60_000 });
+    await expect(figure("Most removed")).toHaveText("—");
+    await expect(figure("Volume")).toHaveText("1 cm³ → 1.4 cm³");
+    await expect(geometry.getByRole("figure", { name: "Deviation scale" })).toBeVisible();
   });
 });

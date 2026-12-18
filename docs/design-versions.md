@@ -88,6 +88,35 @@ Choose **Compare** to view two versions side by side: their previews, measured
 size, files, slicer estimates and print outcomes. **Swap versions** changes
 which one is the reference.
 
+**Geometry changes** places both versions in one scene and measures what
+changed, in millimetres:
+
+- **Deviation map** colours the compare version by how far its surface stands
+  outside the reference (added, ochre) or inside it (removed, blue). Reference
+  surface the new version no longer covers is drawn translucent, and
+  **Removed material** hides it. **Overlay** shows the reference as a
+  translucent ghost over the compare version instead.
+- **Tolerance** sets what counts as unchanged, from ±0.02 mm to ±1 mm.
+  Changing it redraws without measuring again.
+- The figures give the share of surface changed, the most material added and
+  removed, and both volumes. A figure marked "at least" reached the measuring
+  range, a quarter of the part's diagonal.
+- A version exported in another position or orientation reads as changed
+  almost everywhere, and the panel suggests aligning it. **Aligned** searches
+  for the rigid placement that fits best, including quarter turns and turns
+  on the bed, and says how far it moved and turned the part. It never
+  rescales. When the exported position already fits, it is kept.
+- With several mesh files in a version, choose the **Part**. Parts pair by
+  file name, then a single remaining part on each side pairs with the other.
+  A part in one version only, or with the same bytes or geometric
+  fingerprint in both, is reported instead of measured.
+- Parts the 3D preview would wait to load wait here too, behind **Compare
+  geometry**.
+
+Measuring runs in two background threads in the browser, one per direction,
+on the meshes the 3D preview reads. Nothing is sent to the server, and the
+rest of the page stays responsive while it runs.
+
 ## Sharing, export and the vault
 
 - A share link shows the version that was active when the link was created.

@@ -95,6 +95,9 @@ importers:
       three:
         specifier: 0.186.1
         version: 0.186.1
+      three-mesh-bvh:
+        specifier: 0.10.1
+        version: 0.10.1(three@0.186.1)
       three-stdlib:
         specifier: ^2.36.1
         version: 2.36.1(three@0.186.1)
@@ -2788,6 +2791,11 @@ packages:
   tapable@2.3.3:
     resolution: {integrity: sha512-uxc/zpqFg6x7C8vOE7lh6Lbda8eEL9zmVm/PLeTPBRhh1xCgdWaQ+J1CUieGpIfm2HdtsUpRv+HshiasBMcc6A==}
     engines: {node: '>=6'}
+
+  three-mesh-bvh@0.10.1:
+    resolution: {integrity: sha512-iFaMOwSfUV34x6t5b5rxjfQ/uiobViRUh2xEZhFsNjsFB20mYeNfSSkLgSibysLuxMA0yPXhSrXiTvZNBjKRIw==}
+    peerDependencies:
+      three: 0.186.1
 
   three-mesh-bvh@0.8.3:
     resolution: {integrity: sha512-4G5lBaF+g2auKX3P0yqx+MJC6oVt6sB5k+CchS6Ob0qvH0YIhuUk1eYr7ktsIpY+albCqE80/FVQGV190PmiAg==}
@@ -5609,6 +5617,10 @@ snapshots:
   tailwindcss@4.3.3: {}
 
   tapable@2.3.3: {}
+
+  three-mesh-bvh@0.10.1(three@0.186.1):
+    dependencies:
+      three: 0.186.1
 
   three-mesh-bvh@0.8.3(three@0.186.1):
     dependencies:

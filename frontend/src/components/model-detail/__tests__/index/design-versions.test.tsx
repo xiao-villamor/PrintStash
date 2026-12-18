@@ -508,6 +508,29 @@ describe("Design Versions on the Model page", () => {
     expect(other).toHaveDisplayValue("v3 · Lens opening");
   });
 
+  it("switches Compare to the geometry of both versions in one scene", async () => {
+    const user = userEvent.setup();
+    renderDetail({ at: "/models/1?tab=files&version=2" });
+
+    await user.click(await screen.findByRole("button", { name: "Compare" }));
+    const compare = await screen.findByRole("region", { name: "Compare versions" });
+    const views = within(compare).getByRole("tablist", { name: "Compare view" });
+    expect(within(views).getByRole("tab", { name: "Side by side" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    await user.click(within(views).getByRole("tab", { name: "Geometry changes" }));
+    const geometry = await within(compare).findByRole("region", { name: "Geometry changes" });
+    expect(within(geometry).getByRole("heading", { name: "v1 → v2" })).toBeVisible();
+    // The version panes stay for their facts and actions, without their own viewers.
+    expect(within(compare).getByRole("combobox", { name: "Reference" })).toBeVisible();
+    expect(within(compare).queryByText("Loading 3D preview…")).not.toBeInTheDocument();
+
+    await user.click(within(views).getByRole("tab", { name: "Side by side" }));
+    expect(within(compare).queryByRole("region", { name: "Geometry changes" })).toBeNull();
+  });
+
   it("files a new G-code Revision under the inspected version", async () => {
     const user = userEvent.setup();
     let sent: FormData | null = null;
