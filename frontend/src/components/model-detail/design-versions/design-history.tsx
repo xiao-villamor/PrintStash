@@ -1,5 +1,5 @@
 import { GitBranch, GitCompareArrows, Layers, List, CircleCheck } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Localized } from "@/components/ui/localized";
 import { layoutDesignGraph, type DesignGraph } from "@/features/library/design-versions";
@@ -18,13 +18,32 @@ import {
 } from "./version-format";
 import { VersionStateChip } from "./version-state-chip";
 
-const ROW = 69;
+const ROW = 56;
 const LANE = 22;
+const GRAPH_PADDING = 16;
+/**
+ * The graph never grows past this, however many branches are open: lanes
+ * draw closer together instead, so each version keeps room for its name.
+ */
+const GRAPH_MAX_WIDTH = 128;
+/** A longer history scrolls within itself; half a row shows there is more. */
+const VISIBLE_ROWS = 7.5;
 const LANE_STROKES = ["stroke-chart-1", "stroke-chart-3", "stroke-chart-2", "stroke-chart-4"];
 const LANE_FILLS = ["fill-chart-1", "fill-chart-3", "fill-chart-2", "fill-chart-4"];
 
-function laneX(lane: number) {
-  return 16 + lane * LANE;
+interface GraphGeometry {
+  gap: number;
+  width: number;
+}
+
+function graphGeometry(lanes: number): GraphGeometry {
+  const gap =
+    lanes > 1 ? Math.min(LANE, (GRAPH_MAX_WIDTH - 2 * GRAPH_PADDING) / (lanes - 1)) : LANE;
+  return { gap, width: 2 * GRAPH_PADDING + gap * (lanes - 1) };
+}
+
+function laneX(lane: number, { gap }: GraphGeometry) {
+  return GRAPH_PADDING + lane * gap;
 }
 
 function rowY(row: number) {
@@ -32,10 +51,10 @@ function rowY(row: number) {
 }
 
 /** Edges travel down their lane and bend only within the first and last row. */
-function edgePath(edge: DesignGraph["edges"][number]) {
-  const x1 = laneX(edge.fromLane);
-  const xv = laneX(edge.viaLane);
-  const x2 = laneX(edge.toLane);
+function edgePath(edge: DesignGraph["edges"][number], geometry: GraphGeometry) {
+  const x1 = laneX(edge.fromLane, geometry);
+  const xv = laneX(edge.viaLane, geometry);
+  const x2 = laneX(edge.toLane, geometry);
   const y1 = rowY(edge.childRow);
   const y2 = rowY(edge.parentRow);
   const bend = ROW * 0.8;
@@ -54,8 +73,18 @@ function edgePath(edge: DesignGraph["edges"][number]) {
   return path;
 }
 
-function HistoryGraph({ graph, selectedId }: { graph: DesignGraph; selectedId: number | null }) {
-  const width = laneX(graph.lanes - 1) + 16;
+function HistoryGraph({
+  graph,
+  geometry,
+  selectedId,
+}: {
+  graph: DesignGraph;
+  geometry: GraphGeometry;
+  selectedId: number | null;
+}) {
+  const { width } = geometry;
+  // Closely packed lanes take a finer line so neighbours stay apart.
+  const stroke = geometry.gap < 12 ? 1.5 : 2;
   const height = graph.nodes.length * ROW;
   return (
     <svg
@@ -68,9 +97,9 @@ function HistoryGraph({ graph, selectedId }: { graph: DesignGraph; selectedId: n
       {graph.edges.map((edge, index) => (
         <path
           key={index}
-          d={edgePath(edge)}
+          d={edgePath(edge, geometry)}
           fill="none"
-          strokeWidth={2}
+          strokeWidth={stroke}
           className={LANE_STROKES[edge.viaLane % LANE_STROKES.length]}
         />
       ))}
@@ -79,7 +108,7 @@ function HistoryGraph({ graph, selectedId }: { graph: DesignGraph; selectedId: n
         return (
           <circle
             key={node.version.id}
-            cx={laneX(node.lane)}
+            cx={laneX(node.lane, geometry)}
             cy={rowY(node.row)}
             r={selected ? 6 : 4.5}
             strokeWidth={2}
@@ -98,11 +127,13 @@ function VersionRow({
   version,
   selected,
   indent,
+  tagWidth,
   onSelect,
 }: {
   version: DesignVersionRead;
   selected: boolean;
   indent: number;
+  tagWidth: string;
   onSelect: () => void;
 }) {
   return (
@@ -113,13 +144,14 @@ function VersionRow({
         onClick={onSelect}
         style={{ paddingInlineStart: indent }}
         className={cn(
-          "flex w-full min-w-0 items-center gap-3 rounded-lg border pe-3 text-left transition-colors duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "flex w-full min-w-0 items-center gap-3 rounded-lg border pe-3 text-left transition-colors duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           selected ? "border-primary/30 bg-primary/8" : "border-transparent hover:bg-popover-hover",
         )}
       >
         <span
+          style={{ minWidth: tagWidth }}
           className={cn(
-            "shrink-0 rounded-md px-1.5 py-0.5 font-mono text-xs",
+            "shrink-0 rounded-md px-1.5 py-0.5 text-center font-mono text-xs",
             selected ? "bg-primary/15 text-foreground" : "text-muted-foreground",
           )}
         >
@@ -198,7 +230,25 @@ export function DesignHistory({
 }) {
   const [view, setView] = useState<"graph" | "list">("graph");
   const graph = useMemo(() => layoutDesignGraph(versions), [versions]);
-  const indent = view === "graph" ? laneX(graph.lanes - 1) + 24 : 8;
+  const geometry = graphGeometry(graph.lanes);
+  const indent = view === "graph" ? geometry.width + 8 : 8;
+  // Every tag as wide as the longest, so names line up from v9 to v10.
+  const digits = String(Math.max(...versions.map((version) => version.number))).length;
+  const tagWidth = `calc(${digits + 1}ch + 0.75rem)`;
+  const region = useRef<HTMLDivElement>(null);
+  const selectedRow = graph.nodes.findIndex((node) => node.version.id === selected.id);
+  useEffect(() => {
+    // Bring a version chosen elsewhere (the header, a link) into the
+    // history's own view, centred between its children and its parents,
+    // without moving the page around it. A row already in view stays put.
+    const element = region.current;
+    if (!element || selectedRow < 0) return;
+    const top = selectedRow * ROW;
+    const view = element.clientHeight;
+    if (top < element.scrollTop || top + ROW > element.scrollTop + view) {
+      element.scrollTop = Math.max(0, top - (view - ROW) / 2);
+    }
+  }, [selectedRow]);
   const byId = new Map(versions.map((version) => [version.id, version]));
   const compareTarget = selected.is_active
     ? (byId.get(selected.parents[0]?.id ?? -1) ?? versions.find((item) => item.id !== selected.id))
@@ -238,7 +288,12 @@ export function DesignHistory({
             ))}
           </div>
         </div>
-        <div className="relative">
+        <div
+          ref={region}
+          data-history-scroll
+          style={{ maxHeight: ROW * VISIBLE_ROWS }}
+          className="relative overflow-y-auto overscroll-contain"
+        >
           <ol aria-label={uiText("designVersions.history")} className="relative">
             {graph.nodes.map(({ version }) => (
               <VersionRow
@@ -246,12 +301,15 @@ export function DesignHistory({
                 version={version}
                 selected={version.id === selected.id}
                 indent={indent}
+                tagWidth={tagWidth}
                 onSelect={() => onSelect(version)}
               />
             ))}
           </ol>
           {/* After the rows, so it paints over a hovered or selected row's fill. */}
-          {view === "graph" && <HistoryGraph graph={graph} selectedId={selected.id} />}
+          {view === "graph" && (
+            <HistoryGraph graph={graph} geometry={geometry} selectedId={selected.id} />
+          )}
         </div>
         <section
           aria-label={versionName(selected)}

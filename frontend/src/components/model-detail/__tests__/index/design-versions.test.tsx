@@ -147,6 +147,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("Design Versions on the Model page", () => {
@@ -181,6 +182,56 @@ describe("Design Versions on the Model page", () => {
     const graph = history.parentElement?.querySelector("svg");
     if (!graph) throw new Error("history graph missing");
     expect(history.compareDocumentPosition(graph) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("leaves room for each version's name however many branches are open", async () => {
+    // Twelve versions branch from v1, so twelve lanes are open at once.
+    const branches = Array.from({ length: 12 }, (_, index) =>
+      aVersion(index + 2, { parents: [{ id: 10, number: 1 }] }),
+    );
+    renderDetail({ at: "/models/1?tab=files", history: page([v1, ...branches], 10) });
+
+    const history = await screen.findByRole("list", { name: "Design history" });
+    const graph = history.parentElement?.querySelector("svg");
+    expect(Number(graph?.getAttribute("width"))).toBeLessThanOrEqual(128);
+    for (const row of within(history).getAllByRole("button")) {
+      expect(parseFloat(row.style.paddingInlineStart)).toBeLessThanOrEqual(136);
+    }
+  });
+
+  it("lines names up from v9 to v10", async () => {
+    const versions = Array.from({ length: 10 }, (_, index) => aVersion(index + 1));
+    renderDetail({ at: "/models/1?tab=files", history: page(versions, 100) });
+
+    const history = await screen.findByRole("list", { name: "Design history" });
+    const tags = within(history)
+      .getAllByRole("button")
+      .map((row) => {
+        const tag = row.firstElementChild;
+        if (!(tag instanceof HTMLElement)) throw new Error("version tag missing");
+        return tag;
+      });
+    expect(tags.map((tag) => tag.textContent)).toContain("v9");
+    expect(new Set(tags.map((tag) => tag.style.minWidth)).size).toBe(1);
+    expect(tags[0].style.minWidth).toContain("3ch");
+  });
+
+  it("scrolls a long history within itself to the inspected version", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(420);
+    const versions = Array.from({ length: 40 }, (_, index) => aVersion(index + 1));
+    renderDetail({ at: "/models/1?tab=files&version=3", history: page(versions, 400) });
+
+    const history = await screen.findByRole("list", { name: "Design history" });
+    const region = history.closest<HTMLElement>("[data-history-scroll]");
+    if (!region) throw new Error("history scroll region missing");
+    expect(region.style.maxHeight).not.toBe("");
+    const item = within(history).getByRole("button", { current: true }).closest("li")!;
+    const height = parseFloat(item.style.height);
+    const top = Array.from(history.children).indexOf(item) * height;
+    await waitFor(() => expect(region.scrollTop).toBeGreaterThan(0));
+    expect(region.scrollTop).toBeLessThanOrEqual(top);
+    expect(region.scrollTop + 420).toBeGreaterThanOrEqual(top + height);
+    expect(screen.getByRole("heading", { name: "v3" })).toBeInTheDocument();
   });
 
   it("says which version cards use while the overview shows another", async () => {
