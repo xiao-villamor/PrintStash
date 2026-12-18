@@ -41,6 +41,7 @@ from app.db.models import (
     Tag,
 )
 from app.db.session import get_session_factory
+from app.modules.administration.runtime_config import apply_overlay
 from app.modules.library.design_versions import (
     SourceDesign,
     place_artifact,
@@ -414,9 +415,12 @@ def seed(session: Session) -> None:
 
 
 def main(argv: list[str]) -> None:
-    # A standalone process has no composition root to bind storage for it.
-    init_backend()
     with get_session_factory().session() as session:
+        # A standalone process has no composition root: load the stored
+        # configuration (it names the installation the storage roots are
+        # bound to) and bind storage, as startup does.
+        apply_overlay(session)
+        init_backend()
         wipe(session)  # idempotent: re-seeding replaces the previous demo set
         if "--wipe" not in argv:
             seed(session)
