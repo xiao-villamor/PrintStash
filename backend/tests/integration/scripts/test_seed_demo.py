@@ -9,7 +9,9 @@ from __future__ import annotations
 from sqlmodel import Session, select
 
 from app.db.models import DesignVersion, File, Model
-from scripts.seed_demo import MODELS, seed, wipe
+from app.modules.storage.storage_backend import runtime as storage_runtime
+from app.modules.storage.storage_backend.runtime import bind_backend, get_bound_backend
+from scripts.seed_demo import MODELS, main, seed, wipe
 
 
 def _demo_models(session: Session) -> list[Model]:
@@ -51,3 +53,23 @@ class TestWipe:
             ).all()
             == []
         )
+
+
+class TestMain:
+    def test_binds_storage_before_seeding(self, db_session: Session) -> None:
+        bound = get_bound_backend()
+        # A standalone process starts with no storage bound.
+        storage_runtime._backend = None
+        try:
+            main(["seed_demo.py"])
+        finally:
+            bind_backend(bound)
+
+        assert len(_demo_models(db_session)) == len(MODELS)
+
+    def test_wipe_flag_leaves_no_demo_library(self, db_session: Session) -> None:
+        seed(db_session)
+
+        main(["seed_demo.py", "--wipe"])
+
+        assert _demo_models(db_session) == []

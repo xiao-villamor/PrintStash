@@ -40,13 +40,13 @@ from app.db.models import (
     PrintJobState,
     Tag,
 )
-from app.db.session import _engine
+from app.db.session import get_session_factory
 from app.modules.library.design_versions import (
     SourceDesign,
     place_artifact,
     record_model_source,
 )
-from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_backend.runtime import get_backend, init_backend
 from app.modules.storage.storage_ownership import delete_owned_key, record_creation
 
 # Marker written into every seeded row's notes/description so --wipe is exact.
@@ -413,10 +413,14 @@ def seed(session: Session) -> None:
     )
 
 
-if __name__ == "__main__":
-    with Session(_engine) as session:
-        if "--wipe" in sys.argv:
-            wipe(session)
-        else:
-            wipe(session)  # idempotent: re-seeding replaces the previous demo set
+def main(argv: list[str]) -> None:
+    # A standalone process has no composition root to bind storage for it.
+    init_backend()
+    with get_session_factory().session() as session:
+        wipe(session)  # idempotent: re-seeding replaces the previous demo set
+        if "--wipe" not in argv:
             seed(session)
+
+
+if __name__ == "__main__":
+    main(sys.argv)
