@@ -38,6 +38,7 @@
     "i18n:check": "vitest run tests/repo/i18n-coverage.test.ts tests/repo/locale-authoring.test.ts tests/repo/localization-assets.test.ts src/lib/__tests__/locale.test.ts",
     "media:readme": "node scripts/generate-readme-media.mjs",
     "lint:fix": "oxlint --fix --deny-warnings",
+    "lint:effects": "oxlint -c scripts/oxlint-effects.json src tests packages",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "test:mesh": "playwright test --config=playwright.mesh.config.ts"
