@@ -1,4 +1,4 @@
-"""A test that imports ``printstash_native`` leaves no adapter holding it.
+"""A native entry keeps no module a test made importable for itself.
 
 PR lanes run without the native module, so a derivative group that needs it
 applies to no Artifact there. An adapter that loaded the module while another
@@ -17,7 +17,7 @@ from tests.fixtures.native_extension import (
 )
 
 
-class TestImportableBlock:
+class TestNativeEntry:
     def test_an_adapter_loaded_inside_the_block_forgets_the_module(
         self, native_extension_dir, monkeypatch
     ):
