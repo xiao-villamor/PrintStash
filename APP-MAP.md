@@ -48,7 +48,7 @@ Outside the SPA, `/offline.html` is the fallback in `frontend/public/offline.htm
 
 ## 3. Feature map
 
-Each row starts with the visible action. Change presentation or client behavior in the second column, then follow the router to change server policy or persistence. **Column bases** are `frontend/src/` for UI, `backend/app/api/v1/` for routers, `backend/app/modules/` for logic and `backend/app/db/models/` for SQLModel files. The last column lists files defining the principal records, including configuration where applicable. A dash means no dedicated table for that action.
+Each row starts with the visible action. For Library, Prepare print and the viewers, see [First tests by workflow](#first-tests-by-workflow). Change presentation or client behavior in the second column, then follow the router to change server policy or persistence. **Column bases** are `frontend/src/` for UI, `backend/app/api/v1/` for routers, `backend/app/modules/` for logic and `backend/app/db/models/` for SQLModel files. The last column lists files defining the principal records, including configuration where applicable. A dash means no dedicated table for that action.
 
 ### First run and daily work
 
@@ -164,6 +164,38 @@ Each row starts with the visible action. Change presentation or client behavior 
 | Previews and GPU → configure rendering and worker limits | `components/preview-appearance.tsx` `components/mesh-workers-section.tsx` `components/gpu-server-status.tsx` | `config.py` `mesh_workers.py` `system.py` | `administration/mesh_workers_config.py` `media/compute_render.py` | `administration.py` |
 
 **Shared URLs.** `/settings?section=design` selects appearance and startup preferences. All section keys live in `SETTINGS_SECTION_LABELS` in `frontend/src/lib/settings-sections.ts`. Change visibility and content in `SettingsPanel` in `frontend/src/components/settings-panel.tsx`. `/printers?tab=queue&job={id}` uses `FocusedFleetQueue`. The other fleet views are fleet, maintenance and analytics. For an individual printer, `allowedPrinterTab` in `frontend/src/components/printer-detail.tsx` checks grants and capabilities. `/statistics?tab=costs&view=lots` opens the administrator ledger in `CostWorkspace` in `frontend/src/features/printers/cost-workspace.tsx`. Other cost views are reports, shipments and expenses.
+
+### First tests by workflow
+
+Start with the component for a UI decision, the HTTP test for server behavior or the browser test for the full interaction. Browser tests below use the running backend unless marked as fixtures.
+
+**Library → filter models.** [ModelBrowser](frontend/src/components/model-grid.tsx) calls [useLibraryBrowse](frontend/src/features/library/browse.ts). [browse_models](backend/app/api/v1/models.py) handles `GET /api/v1/models/browse` through [page_items](backend/app/modules/library/model_views/browse.py).
+
+- **Component** — [forwards a recognised structured filter](frontend/src/components/__tests__/model-grid.test.tsx) checks the request’s `file_type` values.
+- **HTTP** — [test_filters_collection_before_pagination](backend/tests/integration/api/v1/models/test_browse.py) checks that the collection scope applies before the page limit.
+- **Browser** — [filters a real Model through compact pickers](frontend/tests/e2e-real/library-filters.spec.ts) toggles **On a printer** and checks the uploaded Model disappears and returns.
+
+**Prepare print → Revision.** [SendToButtons](frontend/src/components/model-detail/send-to-buttons.tsx) passes the direct selection to [sendToPrinter](frontend/src/lib/api/printers.ts). The [printer route](backend/app/api/v1/printers.py) accepts [SendToPrinter](backend/app/schemas/printers.py) at `POST /api/v1/printers/{printer_id}/send` and delegates to [send_to_printer](backend/app/modules/printing/dispatch.py).
+
+- **Component** — [follows the sole printer when the operator switches revision](frontend/src/components/model-detail/__tests__/send-to-buttons.test.tsx) checks the destination for a new file format with injected commands.
+- **HTTP** — [test_send_records_printer_file_inventory](backend/tests/integration/api/v1/printers/test_send.py) checks job state and remote filename with a simulated provider.
+- **Protocol** — [test_send_to_printer_records_what_it_uploaded](backend/tests/contract/api/v1/test_printers.py) checks that the Moonraker emulator receives the upload before the start command.
+- **Browser** — [prints the selected plate of an attached revision](frontend/tests/e2e-real/gcode-plates.spec.ts) checks the revision ID, plate and started state returned for the new revision.
+
+**Preview G-code → layers.** [GcodeViewer](frontend/src/components/gcode-viewer.tsx) loads `GET /api/v1/files/{file_id}/toolpath` and sends the text to the [parser worker](frontend/src/lib/gcode-worker.ts). [get_toolpath](backend/app/api/v1/files.py) delegates to [toolpath_response](backend/app/api/toolpath_response.py).
+
+- **Component** — [jumps directly to a printable layer](frontend/src/components/__tests__/gcode-viewer.test.tsx) checks the layer number and height with an injected parser and canvas.
+- **HTTP** — [test_ascii_toolpath_retains_original_bytes](backend/tests/integration/api/v1/files/test_toolpath.py) compares the response with the stored bytes.
+- **Browser** — [previews a dense multiplate revision with side panel controls](frontend/tests/e2e-real/gcode-plates.spec.ts) checks parsed layers, rendered pixels and control visibility.
+
+**3D viewer → compact mesh.** [STLViewer](frontend/src/components/stl-viewer.tsx) uses [useViewerMesh](frontend/src/lib/use-viewer-mesh.ts) to load the compact mesh when [Model detail](frontend/src/components/model-detail/index.tsx) supplies `viewer_mesh_url`. [file_viewer_mesh](backend/app/api/v1/files.py) serves the [mesh derivative](backend/app/modules/media/viewer_mesh.py) at `GET /api/v1/files/{file_id}/viewer-mesh`.
+
+- **Component** — [reads the compact mesh instead of preparing the STL](frontend/src/components/__tests__/stl-viewer.test.tsx) checks the fetch and worker inputs.
+- **HTTP** — [test_serves_a_welded_mesh_smaller_than_the_stl](backend/tests/integration/api/v1/files/test_viewer_mesh.py) checks mesh bounds, triangle count and payload size.
+- **Browser fixture** — [translucent x-ray pixels](frontend/tests/browser/components/stl-viewer.spec.ts) compares solid and x-ray rendering in WebGL and WebGPU.
+- **Browser** — [saved filament color in the 3D viewer](frontend/tests/e2e-real/viewer-stl.spec.ts) checks pixels from an uploaded 3MF.
+
+**Backend contracts.** [test_openapi_contract](backend/tests/repo/test_openapi_contract.py) compares the generated API with the [OpenAPI snapshot](backend/tests/fixtures/openapi_contract.json). [test_application_respects_its_recorded_boundaries](backend/tests/repo/test_architecture.py) checks module dependencies against the [architecture baseline](backend/architecture-debt.json).
 
 ## 4. UI components
 
