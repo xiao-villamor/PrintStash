@@ -1,6 +1,6 @@
 /** The disposable parser worker transfers geometry or a bounded, recognizable failure. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ToolpathWorkerReply } from "../gcode-worker-protocol";
+import { isToolpathWorkerReply, type ToolpathWorkerReply } from "../gcode-worker-protocol";
 import type { HeightRamp } from "../gcode";
 import { TEST_HEIGHT_RAMP } from "@/test-support/toolpath";
 
@@ -58,5 +58,17 @@ describe("toolpath worker", () => {
     );
 
     expect(boundary.postMessage.mock.calls).toEqual([[{ kind: "error", code: "invalid" }, []]]);
+  });
+  it.each([
+    { label: "geometry", text: "G1 X10 E1" },
+    { label: "segment refusal", text: "G1 X1000000000000\nG2 I-1000000000000 E1" },
+    { label: "malformed geometry", text: "G1 X10\nG2 X-10 R1 E1" },
+  ])("replies with $label in the shape the client accepts", ({ text }) => {
+    boundary.onmessage?.(
+      new MessageEvent("message", { data: { text, heightRamp: TEST_HEIGHT_RAMP } }),
+    );
+
+    const [reply] = boundary.postMessage.mock.calls[0];
+    expect(isToolpathWorkerReply(new MessageEvent("message", { data: reply }))).toBe(true);
   });
 });

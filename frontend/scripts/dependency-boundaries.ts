@@ -139,6 +139,25 @@ const UI_FRAMEWORK_PACKAGES: ReadonlySet<string> = new Set([
   "sonner",
 ]);
 
+/**
+ * A worker has no document, so its runtime graph cannot load React, DOM UI
+ * packages, components, or modules that read the page. The client reads such
+ * values and posts them as data. three's geometry and loaders need no document.
+ * The graph sees imports only: a direct `window` or `document` access without
+ * an import fails at run time, not here.
+ */
+const WORKER_INCOMPATIBLE_PACKAGES: ReadonlySet<string> = new Set(
+  [...UI_FRAMEWORK_PACKAGES].filter((name) => name !== "three" && name !== "three-stdlib"),
+);
+const MAIN_THREAD_MODULES: ReadonlySet<string> = new Set(["src/lib/theme-tokens.ts"]);
+function mainThreadOnly(target: string): boolean {
+  return (
+    MAIN_THREAD_MODULES.has(target) ||
+    target.endsWith(".tsx") ||
+    WORKER_INCOMPATIBLE_PACKAGES.has(packageName(target))
+  );
+}
+
 function packageName(specifier: string): string {
   const parts = specifier.split("/");
   return (specifier.startsWith("@") ? parts.slice(0, 2) : parts.slice(0, 1)).join("/");
@@ -347,6 +366,44 @@ function boundary(edge: DependencyEdge, packages: readonly WorkspacePackage[]): 
   )
     return "Shared contracts cannot depend on application implementation";
   return null;
+}
+/**
+ * Walk each worker's runtime imports from its entry and report the first
+ * main-thread module on every path. Type-only edges are erased, and a nested
+ * worker is its own entry.
+ */
+function workerRealmViolations(edges: readonly DependencyEdge[]): DependencyDiagnostic[] {
+  const runtime = new Map<string, DependencyEdge[]>();
+  for (const edge of edges)
+    if (!edge.typeOnly && edge.kind !== "worker")
+      runtime.set(edge.from, [...(runtime.get(edge.from) ?? []), edge]);
+  const entries = [
+    ...new Set(edges.filter((edge) => edge.kind === "worker").map((edge) => edge.target)),
+  ].sort();
+  const reported = new Set<DependencyEdge>();
+  const diagnostics: DependencyDiagnostic[] = [];
+  for (const entry of entries) {
+    const paths = new Map<string, string[]>([[entry, [entry]]]);
+    const queue = [entry];
+    for (const file of queue)
+      for (const edge of runtime.get(file) ?? []) {
+        const path = [...paths.get(file)!, edge.target];
+        if (mainThreadOnly(edge.target)) {
+          if (reported.has(edge)) continue;
+          reported.add(edge);
+          diagnostics.push({
+            code: "boundary",
+            from: edge.from,
+            line: edge.line,
+            message: `Workers cannot load React or DOM modules: ${path.join(" -> ")}`,
+          });
+        } else if (!paths.has(edge.target)) {
+          paths.set(edge.target, path);
+          queue.push(edge.target);
+        }
+      }
+  }
+  return diagnostics;
 }
 export interface DependencyCycle {
   members: string[];
@@ -559,6 +616,7 @@ export function inspectDependencies(
         message: `${violation}: ${edge.target}`,
       });
   }
+  diagnostics.push(...workerRealmViolations(edges));
   for (const exception of exceptions)
     if (!used.has(exception))
       diagnostics.push({

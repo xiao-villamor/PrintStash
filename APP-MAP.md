@@ -184,6 +184,7 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 
 **Preview G-code → layers.** [GcodeViewer](frontend/src/components/gcode-viewer.tsx) loads `GET /api/v1/files/{file_id}/toolpath` and sends the text to the [parser worker](frontend/src/lib/gcode-worker.ts). [get_toolpath](backend/app/api/v1/files.py) delegates to [toolpath_response](backend/app/api/toolpath_response.py).
 
+- **Worker** — [parseGcodeInWorker](frontend/src/lib/gcode-worker-client.ts) passes the height colours to the parser. [Client tests](frontend/src/lib/__tests__/gcode-worker-client.test.ts) cover cancellation and malformed replies. [Dependency tests](frontend/tests/repo/dependency-boundaries.test.ts) trace imports from worker entry points.
 - **Component** — [jumps directly to a printable layer](frontend/src/components/__tests__/gcode-viewer.test.tsx) checks the layer number and height with an injected parser and canvas.
 - **HTTP** — [test_ascii_toolpath_retains_original_bytes](backend/tests/integration/api/v1/files/test_toolpath.py) compares the response with the stored bytes.
 - **Browser** — [previews a dense multiplate revision with side panel controls](frontend/tests/e2e-real/gcode-plates.spec.ts) checks parsed layers, rendered pixels and control visibility.
