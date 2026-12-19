@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from app.modules.media import native_render
+from app.modules.media import native_entry, native_render
 from tests.paths import BACKEND_DIR
 
 CRATE = BACKEND_DIR / "rust"
@@ -70,7 +70,7 @@ def _fresh_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
 def importable(monkeypatch: pytest.MonkeyPatch, directory: Path) -> Iterator[None]:
     """``printstash_native`` from ``directory``, here and in started workers.
 
-    The module leaves ``sys.modules`` with the block. ``monkeypatch.delitem``
+    The module leaves ``sys.modules`` and every adapter with the block. ``monkeypatch.delitem``
     records nothing for a key that is absent, so a module imported inside the
     block used to stay loaded, and later tests in the worker rendered through
     the native kernels instead of the NumPy reference they spy on.
@@ -84,10 +84,26 @@ def importable(monkeypatch: pytest.MonkeyPatch, directory: Path) -> Iterator[Non
     try:
         yield
     finally:
-        if previous is None:
-            sys.modules.pop("printstash_native", None)
-        else:
+        loaded = sys.modules.pop("printstash_native", None)
+        if previous is not None:
             sys.modules["printstash_native"] = previous
+        if loaded is not None:
+            _forget(loaded)
+
+
+def _forget(module: object) -> None:
+    """Unload ``module`` from every adapter that loaded it inside the block.
+
+    A fixture patches the adapters its test needs, but code under test may load
+    another one, such as the viewer mesh encoder a work source asks about. That
+    adapter would keep the module for every later test in the worker.
+    """
+    for name, owner in list(sys.modules.items()):
+        if owner is None or not name.startswith("app."):
+            continue
+        for value in vars(owner).values():
+            if isinstance(value, native_entry.NativeEntry) and value._module is module:
+                value._module = native_entry._UNLOADED
 
 
 @pytest.fixture
