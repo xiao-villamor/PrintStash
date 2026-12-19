@@ -46,6 +46,7 @@
 
 ### Fixed
 
+- Importing a Printables ZIP through the browser extension keeps its STL files together on one Model with a shared publication gallery. Each STL remains available to download.
 - Photos saved by the browser extension appear again on Model cards, in the expanded gallery and in the inspector’s Images tab.
 - **Phones and tablets** keep navigation, search and page actions within reach, even in landscape or with the library tree open. Home, model details, printer history and reports adapt to the space available. On phones, **Home** is first in the bottom bar, **Search** is available from the top bar and administrators can open **Materials** from **More**.
 - **3D and G-code previews** load when the bundled stylesheet uses shorthand colours. On shared models, long filenames sit below the preview so you can still rotate the model and switch layers.
