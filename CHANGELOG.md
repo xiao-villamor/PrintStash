@@ -46,6 +46,7 @@
 
 ### Fixed
 
+- The G-code preview now reports a loading error if the parser sends an unreadable reply, so the preview can leave the loading state.
 - The OpenAPI document now describes the public Model and file fields returned by `GET /api/v1/share/{token}`, including when the compact mesh URL can be omitted.
 - Importing a Printables ZIP through the browser extension keeps its STL files together on one Model with a shared publication gallery. Each STL remains available to download.
 - Photos saved by the browser extension appear again on Model cards, in the expanded gallery and in the inspector’s Images tab.

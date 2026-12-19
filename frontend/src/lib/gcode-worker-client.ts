@@ -1,16 +1,18 @@
 /** Canceling a preview terminates its parser, including an in-progress long arc. */
 import type { HeightRamp, ToolpathData } from "./gcode";
 import { readHeightRamp } from "./theme-tokens";
-import type { ToolpathWorkerReply } from "./gcode-worker-protocol";
+import { isToolpathWorkerReply, type ToolpathErrorCode } from "./gcode-worker-protocol";
 
 export type { ToolpathWorkerReply } from "./gcode-worker-protocol";
+/** The parser refused the G-code; a malformed reply is a worker failure instead. */
 export class ToolpathParseError extends Error {
-  constructor(public readonly code: "limit" | "invalid") {
+  constructor(public readonly code: ToolpathErrorCode) {
     super(`toolpath_${code}`);
   }
 }
 export interface ToolpathWorker {
-  onmessage: ((event: MessageEvent<ToolpathWorkerReply>) => void) | null;
+  onmessage: ((event: MessageEvent<unknown>) => void) | null;
+  onmessageerror: ((event: MessageEvent<unknown>) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
   postMessage(message: { text: string; heightRamp: HeightRamp }): void;
   terminate(): void;
@@ -38,10 +40,15 @@ export function parseGcodeInWorker(
       clean();
       reject(new DOMException("Preview cancelled", "AbortError"));
     };
-    worker.onmessage = (event: MessageEvent<ToolpathWorkerReply>) => {
+    worker.onmessage = (event) => {
       clean();
-      if (event.data.kind === "ready") resolve(event.data.data);
+      if (!isToolpathWorkerReply(event)) reject(new Error("toolpath_worker_reply_invalid"));
+      else if (event.data.kind === "ready") resolve(event.data.data);
       else reject(new ToolpathParseError(event.data.code));
+    };
+    worker.onmessageerror = () => {
+      clean();
+      reject(new Error("toolpath_worker_reply_invalid"));
     };
     worker.onerror = () => {
       clean();

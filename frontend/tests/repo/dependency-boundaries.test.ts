@@ -744,6 +744,130 @@ describe("inspectDependencies", () => {
     });
   });
 
+  describe("worker realm isolation", () => {
+    const client = "src/lib/parser-client.ts";
+    const worker = "src/lib/parser-worker.ts";
+    const spawn = `new Worker(new URL("./parser-worker.ts", import.meta.url), { type: "module" });`;
+    const workerDiagnostic = (from: string, line: number, path: string[]) => ({
+      code: "boundary",
+      from,
+      line,
+      message: `Workers cannot load React or DOM modules: ${path.join(" -> ")}`,
+    });
+
+    it.each<{ label: string; specifier: string; target: string; files: Record<string, string> }>([
+      { label: "React package", specifier: "react", target: "react", files: {} },
+      {
+        label: "React component",
+        specifier: "@/components/toolpath-legend",
+        target: "src/components/toolpath-legend.tsx",
+        files: { "src/components/toolpath-legend.tsx": "export const Legend = () => <ol />;" },
+      },
+      {
+        label: "DOM theme reader",
+        specifier: "./theme-tokens",
+        target: "src/lib/theme-tokens.ts",
+        files: { "src/lib/theme-tokens.ts": "export const readHeightRamp = () => [];" },
+      },
+    ])("rejects a worker that imports a $label", ({ specifier, target, files }) => {
+      const result = inspect({
+        [client]: spawn,
+        [worker]: `\nimport { value } from "${specifier}";`,
+        ...files,
+      });
+
+      expect(result.diagnostics).toEqual([workerDiagnostic(worker, 2, [worker, target])]);
+    });
+
+    it("reports the import path when a shared module reaches the DOM theme reader", () => {
+      const result = inspect({
+        [client]: spawn,
+        [worker]: 'import { parse } from "./toolpath";',
+        "src/lib/toolpath.ts":
+          'import { arc } from "./arcs";\nimport { readHeightRamp } from "./theme-tokens";\nexport const parse = arc;',
+        "src/lib/arcs.ts": "export const arc = 1;",
+        "src/lib/theme-tokens.ts":
+          'import { useMemo } from "react";\nexport const readHeightRamp = useMemo;',
+      });
+
+      expect(result.diagnostics).toEqual([
+        workerDiagnostic("src/lib/toolpath.ts", 2, [
+          worker,
+          "src/lib/toolpath.ts",
+          "src/lib/theme-tokens.ts",
+        ]),
+      ]);
+    });
+
+    it.each([
+      { label: "re-export", source: 'export { Legend } from "./legend";' },
+      { label: "dynamic import", source: 'const load = () => import("./legend");' },
+      { label: "require", source: 'const legend = require("./legend");' },
+    ])("rejects a worker that loads a component through $label", ({ source }) => {
+      const result = inspect({
+        [client]: spawn,
+        [worker]: source,
+        "src/lib/legend.tsx": "export const Legend = () => <ol />;",
+      });
+
+      expect(result.diagnostics).toEqual([
+        workerDiagnostic(worker, 1, [worker, "src/lib/legend.tsx"]),
+      ]);
+    });
+
+    it("accepts a client that posts the DOM preference to its worker as data", () => {
+      const result = inspect({
+        [client]: [
+          'import { readHeightRamp } from "./theme-tokens";',
+          'import { Legend } from "@/components/toolpath-legend";',
+          `const parser = ${spawn}`,
+          "parser.postMessage({ heightRamp: readHeightRamp() });",
+        ].join("\n"),
+        [worker]: [
+          'import { parse, type HeightRamp } from "./toolpath";',
+          'import type { Reply } from "./parser-protocol";',
+          'import type { LegendProps } from "@/components/toolpath-legend";',
+          'type Ramp = import("./theme-tokens").Ramp;',
+          "export const run = (ramp: HeightRamp): Reply => parse(ramp);",
+        ].join("\n"),
+        "src/lib/toolpath.ts": 'import { arc } from "./arcs";\nexport const parse = arc;',
+        "src/lib/arcs.ts": "export const arc = 1;",
+        "src/lib/parser-protocol.ts":
+          'import type { Data } from "./toolpath";\nexport type Reply = Data;',
+        "src/lib/theme-tokens.ts":
+          'import { useMemo } from "react";\nexport const readHeightRamp = useMemo;',
+        "src/components/toolpath-legend.tsx": "export const Legend = () => <ol />;",
+      });
+
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it("accepts worker geometry loaders that need no document", () => {
+      const result = inspect({
+        "src/lib/mesh-client.ts":
+          'new Worker(new URL("../workers/mesh.worker.ts", import.meta.url), { type: "module" });',
+        "src/workers/mesh.worker.ts": [
+          'import { MeshoptDecoder } from "meshoptimizer/decoder";',
+          'import { decode } from "@/lib/mesh-format";',
+          'const load = () => import("three/addons/loaders/STLLoader.js");',
+        ].join("\n"),
+        "src/lib/mesh-format.ts": 'import type { Vector3 } from "three";\nexport const decode = 1;',
+      });
+
+      expect(result.edges).toHaveLength(5);
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it("leaves direct DOM globals without an import outside the graph", () => {
+      const result = inspect({
+        [client]: spawn,
+        [worker]: "export const ramp = getComputedStyle(window.document.documentElement);",
+      });
+
+      expect(result.diagnostics).toEqual([]);
+    });
+  });
+
   it("enforces the production repository graph", () => {
     const result = inspectDependencies(readDependencyProject(resolve(__dirname, "../..")));
 
