@@ -563,6 +563,24 @@ def storage_without_file_identity(
 
 
 @pytest.fixture
+def inherited_group_access(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Create every new directory the way an inheriting NFSv4 ACL does.
+
+    On a TrueNAS dataset with `aclmode=passthrough`, an inheritable `group@`
+    entry on the parent makes `mkdir(path, 0o700)` produce mode 0770: the
+    requested mode cannot remove what the ACL grants (#836). `chmod` still
+    applies, which is the behavior PrintStash relies on to make it private.
+    """
+    real_mkdir = os.mkdir
+
+    def mkdir(path, mode=0o777, *, dir_fd=None):
+        real_mkdir(path, mode, dir_fd=dir_fd)
+        os.chmod(path, 0o770, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "mkdir", mkdir)
+
+
+@pytest.fixture
 def backup_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A file-based vault the backup service can read and rewrite as real files.
 

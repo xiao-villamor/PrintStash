@@ -21,6 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, col, select
 
 from app.core.config import settings
+from app.core.private_directory import PrivateDirectoryError, open_private_directory
 from app.core.time import utcnow
 from app.db.models import CapacityReservation, StagingLease
 from app.db.models.ingestion_scratch import (
@@ -639,12 +640,14 @@ def create_window(
     identifier, token = uuid.uuid4().hex, uuid.uuid4().hex
     parent = settings.incoming_dir / "scratch-windows"
     parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    parent_info = parent.lstat()
-    if (
-        not stat.S_ISDIR(parent_info.st_mode)
-        or stat.S_IMODE(parent_info.st_mode) != 0o700
-    ):
-        raise WindowCleanupError()
+    try:
+        parent_fd = open_private_directory(parent)
+    except PrivateDirectoryError as exc:
+        raise WindowCleanupError() from exc
+    try:
+        parent_info = os.fstat(parent_fd)
+    finally:
+        os.close(parent_fd)
     lock_path = parent / (identifier + ".lock")
     lock: int | None = None
     path = parent / identifier

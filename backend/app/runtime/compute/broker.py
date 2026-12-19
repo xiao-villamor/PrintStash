@@ -17,6 +17,7 @@ from printstash_core.inference import EmbeddingError
 from pydantic import ValidationError
 
 from app.core.config import settings
+from app.core.private_directory import PrivateDirectoryError, open_private_directory
 from app.modules.media.native_process import process_rss_bytes
 
 from .batching import merge, render_batch_fits
@@ -76,12 +77,10 @@ def active_tickets[T: Ticket](tickets: list[T], now: float) -> list[T]:
 def serve(root: Path, *, dispatcher_factory=Dispatcher) -> None:
     """The owner flock lives until all GPU state has been destroyed."""
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if (
-        root.is_symlink()
-        or root.stat().st_uid != os.getuid()
-        or root.stat().st_mode & 0o077
-    ):
-        raise ValueError("compute_private_directory_required")
+    try:
+        os.close(open_private_directory(root, owner_uid=os.getuid()))
+    except PrivateDirectoryError as exc:
+        raise ValueError("compute_private_directory_required") from exc
     with (root / "owner.lock").open("a+b") as ownership:
         try:
             fcntl.flock(ownership, fcntl.LOCK_EX | fcntl.LOCK_NB)

@@ -46,6 +46,7 @@
 
 ### Fixed
 
+- Deleting or dismissing a Pending Import no longer fails with `staging_cleanup_failed` on TrueNAS SCALE datasets whose NFSv4 ACL gives new folders group access. PrintStash now makes its private staging, scratch and compute folders owner-only itself instead of refusing them. [#836](https://github.com/xiao-villamor/PrintStash/issues/836)
 - **Phones and tablets** keep navigation, search and page actions within reach, even in landscape or with the library tree open. Home, model details, printer history and reports adapt to the space available. On phones, **Home** is first in the bottom bar, **Search** is available from the top bar and administrators can open **Materials** from **More**.
 - **3D and G-code previews** load when the bundled stylesheet uses shorthand colours. On shared models, long filenames sit below the preview so you can still rotate the model and switch layers.
 - **Statistics** keeps the cost report period separate from the dashboard date range. You can open the affected records from the cost checklist and tap a failure day or an hourly utilization cell to see the details.

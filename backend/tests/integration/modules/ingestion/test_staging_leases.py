@@ -84,6 +84,66 @@ class TestEntryHelpers:
         assert not path.exists()
         assert not (tmp_path / ".printstash-staging-quarantine").exists()
 
+    @pytest.mark.parametrize("origin", ["created-now", "left-by-earlier-run"])
+    def test_cleans_when_inherited_acl_grants_group_access(
+        self, tmp_path: Path, inherited_group_access: None, origin: str
+    ) -> None:
+        # TrueNAS NFSv4 datasets create the quarantine as 0770 (#836). Cleanup
+        # makes it private instead of refusing every dismissal.
+        path = tmp_path / "capture-slot.upload"
+        path.write_bytes(b"owned partial")
+        info = path.stat()
+        if origin == "left-by-earlier-run":
+            (tmp_path / ".printstash-staging-quarantine").mkdir()
+        real_rmdir = os.rmdir
+        modes: list[int] = []
+
+        def observe(name, *args, **kwargs):
+            modes.append(os.stat(name, **kwargs).st_mode & 0o7777)
+            return real_rmdir(name, *args, **kwargs)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(os, "rmdir", observe)
+            assert staging_leases._quarantine_owned_file(
+                path,
+                receipt_id="slot-1",
+                device=info.st_dev,
+                inode=info.st_ino,
+                ctime_ns=info.st_ctime_ns,
+                size_bytes=info.st_size,
+            )
+        assert modes == [0o700]
+        assert not path.exists()
+        assert not (tmp_path / ".printstash-staging-quarantine").exists()
+
+    def test_keeps_the_file_when_the_quarantine_cannot_be_made_private(
+        self,
+        tmp_path: Path,
+        inherited_group_access: None,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # With aclmode=restricted the dataset refuses chmod; group members
+        # could reach the quarantine, so the bytes are not moved into it.
+        path = tmp_path / "capture-slot.upload"
+        path.write_bytes(b"owned partial")
+        info = path.stat()
+
+        def refuse(fd: int, mode: int) -> None:
+            raise PermissionError(errno.EPERM, "chmod refused by the ACL mode")
+
+        monkeypatch.setattr(os, "fchmod", refuse)
+
+        assert not staging_leases._quarantine_owned_file(
+            path,
+            receipt_id="slot-1",
+            device=info.st_dev,
+            inode=info.st_ino,
+            ctime_ns=info.st_ctime_ns,
+            size_bytes=info.st_size,
+        )
+        assert path.read_bytes() == b"owned partial"
+        assert list((tmp_path / ".printstash-staging-quarantine").iterdir()) == []
+
     @pytest.mark.parametrize("receipt_id", ["", "unsafe/receipt"])
     def test_unsafe_receipt_id_has_no_quarantine_destination(
         self, tmp_path: Path, receipt_id: str

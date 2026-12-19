@@ -47,6 +47,7 @@ from app.db.models import (
     User,
 )
 from app.modules.ingestion import inbox
+from app.modules.ingestion.staging_leases import capture_slot_staging_path
 from app.modules.storage.storage_deletion import process_storage_delete_intents
 from tests.factories import build_file, build_model
 from tests.integration.api.v1.inbox.conftest import CANONICAL_URL, slot_payload
@@ -450,3 +451,46 @@ class TestAmbiguousJobLeases:
         assert retained.state == InboxItemState.FAILED
         assert retained.job_id == job.id
         assert retained.staging_key is None
+
+
+class TestStagingOnAnInheritingAclDataset:
+    """TrueNAS NFSv4 datasets turn PrintStash's private directories into 0770.
+
+    An inheritable `group@` entry overrides the mode `mkdir` asks for, so the
+    staging quarantine came out group-accessible and every dismissal of a
+    capture with staged bytes failed with `409 staging_cleanup_failed` (#836).
+    """
+
+    def test_deletes_a_capture_with_a_partial_upload(
+        self,
+        client: TestClient,
+        db_session: Session,
+        user_headers,
+        inherited_group_access,
+    ) -> None:
+        headers = user_headers("dismiss-acl-dataset")
+        partial = b"0123456789abcdef"
+        created = client.post(
+            "/api/v1/inbox/capture-upload-slots",
+            headers=headers,
+            json=slot_payload(partial).model_dump(mode="json"),
+        )
+        assert created.status_code == 201, created.text
+        item_id = created.json()["item"]["id"]
+        [slot] = created.json()["slots"]
+        part = client.put(
+            f"/api/v1/inbox/capture-upload-slots/{slot['id']}/parts/0",
+            headers={**headers, "content-type": "application/octet-stream"},
+            content=partial[:8],
+        )
+        assert part.status_code == 200, part.text
+        spool = capture_slot_staging_path(slot["id"])
+        assert spool.parent.stat().st_mode & 0o777 == 0o770
+
+        response = client.delete(f"/api/v1/inbox/{item_id}", headers=headers)
+
+        assert response.status_code == 204, response.text
+        assert not spool.exists()
+        db_session.expire_all()
+        assert db_session.get(InboxItem, item_id).state == InboxItemState.DISMISSED
+        assert _leases_for_item(db_session, item_id) == []
