@@ -42,8 +42,21 @@ async function decode(url: string) {
   if (image.decode) await image.decode();
 }
 
+function orderOrbitViews(views: CarouselImage[], cover: CarouselImage | undefined) {
+  const cameras = PREVIEW_VIEW_IDS.flatMap((id) => views.filter((view) => view.id === id));
+  const orbit = cameras.filter((view) => view.role === "orbit");
+  const start = cover?.role === "orbit" ? orbit.indexOf(cover) : 0;
+  return [
+    ...views.filter((view) => view.role === "source"),
+    ...orbit.slice(start),
+    ...orbit.slice(0, start),
+    ...cameras.filter((view) => view.role !== "orbit"),
+    ...views.filter((view) => view.role === "archive"),
+  ];
+}
+
 /**
- * Owns generated views only; the cover is presented by `ProtectedThumbnail`.
+ * Owns carousel views; the cover is presented by `ProtectedThumbnail`.
  * The displayed view lease stays until the latest selected view has decoded.
  */
 export function useModelPreviews(
@@ -65,24 +78,15 @@ export function useModelPreviews(
   const displayedLease = useRef<AssetLease | null>(null);
   const warming = useRef(new Map<string, AssetLease>());
   const intent = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const orderedViews = views.some((view) => view.role === "orbit")
-    ? [
-        ...PREVIEW_VIEW_IDS.flatMap((id) => views.filter((view) => view.id === id)),
-        ...views.filter((view) => view.role === "archive"),
-      ]
-    : views;
   const coverView =
     cover === null
       ? undefined
-      : orderedViews.find((view) => view.id === matchingView || view.url === cover);
+      : views.find((view) => view.id === matchingView || view.url === cover);
+  // Rotate only the camera angles. Captured photos stay first and archive images last.
+  const orderedViews = views.some((view) => view.role === "orbit")
+    ? orderOrbitViews(views, coverView)
+    : views;
   const afterCover = orderedViews.filter((view) => view !== coverView);
-  if (coverView?.role === "orbit") {
-    const index = orderedViews.indexOf(coverView);
-    const nextOrbit = afterCover.splice(index).filter((view) => view.role === "orbit");
-    const otherViews = orderedViews.filter((view) => view.role !== "orbit");
-    afterCover.unshift(...nextOrbit);
-    afterCover.push(...otherViews);
-  }
   const available = selection === "cover" || afterCover.some((view) => view.id === selection);
   const selected =
     available && (selection !== "cover" || cover)
@@ -203,7 +207,7 @@ export function useModelPreviews(
     navigationViews,
     coverView,
     selected,
-    /** A generated view, not the cover, is to be shown: it loads once admitted. */
+    /** A carousel image is to be shown: it loads once admitted. */
     loadsView: Boolean(path),
     displayed: active && displayed?.session === session ? displayed : null,
     failed: failure !== null && failure.path === path && failure.attempt === attempt,

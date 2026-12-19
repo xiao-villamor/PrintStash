@@ -61,6 +61,11 @@ received no files is removed, and one with files stays for recovery.
 PrintStash selects a sole file or package, a profile named by the page, or the
 publication’s model files. Use **Change** to pick different files. If the page
 lists competing packages without a clear default, choose one before importing.
+When you attach a Printables ZIP with **Use downloaded file**, its STL files
+share a Model and a single gallery. Open the Model’s Files to download each
+piece. Separate ZIP selections stay independent. Existing Models keep their
+current files when you upgrade.
+
 Detected publication images are selected by default. Toggle individual photos
 or choose **Deselect all** for a files-only import. Choose **Gallery cover** from
 the images you keep; the chosen image is marked **Cover**. While an import runs,
