@@ -50,7 +50,54 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+const sourceImages = [0, 1, 2].map((position) => ({
+  id: `source-${position + 1}` as const,
+  role: "source" as const,
+  source_id: 1,
+  position,
+  provider: "printables",
+  url: `/gallery/${position}`,
+}));
+
 describe("useModelPreviewCard", () => {
+  it("includes saved source images before generated views", () => {
+    const hook = renderHook(() =>
+      useModelPreviewCard("/cover", { ...previews, source_images: sourceImages }),
+    );
+    expect(hook.result.current[1].views.map((image) => image.url)).toEqual([
+      "/gallery/0",
+      "/gallery/1",
+      "/gallery/2",
+      "/m/orbit-0",
+      "/m/orbit-1",
+    ]);
+  });
+
+  it("keeps each photo once when rotating around an orbit cover", () => {
+    const hook = renderHook(() =>
+      useModelPreviewCard("/m/orbit-1", {
+        ...previews,
+        source_images: sourceImages,
+        archive_images: [{ file_id: 3, url: "/archive", image_kind: "photo", plate: null }],
+      }),
+    );
+    expect(hook.result.current[1].preview.navigationViews.map(({ id }) => id)).toEqual([
+      "cover",
+      "source-1",
+      "source-2",
+      "source-3",
+      "orbit-0",
+      "archive-0",
+    ]);
+  });
+
+  it("selects the first saved photo without a mesh or cover", () => {
+    const hook = renderHook(() =>
+      useModelPreviewCard(null, { ...NO_PREVIEWS, source_images: sourceImages }),
+    );
+    expect(hook.result.current[1].preview.selected).toBe("source-1");
+  });
+
   it("lists only published views", () => {
     const empty = renderHook(() => useModelPreviewCard("/cover", NO_PREVIEWS));
     expect(empty.result.current[1].views).toEqual([]);

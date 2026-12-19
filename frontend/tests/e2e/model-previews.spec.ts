@@ -54,12 +54,7 @@ const planar = {
 async function fulfillImage(route: Route) {
   await route.fulfill({ contentType: "image/svg+xml", body: image });
 }
-async function library(page: Page, previews: ModelPreviews = views, count = 1, href = "/") {
-  const transferred: string[] = [];
-  page.on("request", (request) => {
-    if (/\/previews\/|\/thumbnail|\/stl/.test(new URL(request.url()).pathname))
-      transferred.push(new URL(request.url()).pathname);
-  });
+async function mockBrowse(page: Page, previews: ModelPreviews, count: number, withCover: boolean) {
   await page.route("**/api/v1/models/browse?**", (route) =>
     route.fulfill({
       json: {
@@ -68,7 +63,7 @@ async function library(page: Page, previews: ModelPreviews = views, count = 1, h
           model: aModelListItem({
             id: index + 1,
             name: `Bracket ${index + 1}`,
-            thumbnail_url: `/api/v1/files/${index + 1}/thumbnail`,
+            thumbnail_url: withCover ? `/api/v1/files/${index + 1}/thumbnail` : null,
             previews,
           }),
         })),
@@ -80,6 +75,14 @@ async function library(page: Page, previews: ModelPreviews = views, count = 1, h
       },
     }),
   );
+}
+async function library(page: Page, previews: ModelPreviews = views, count = 1, href = "/") {
+  const transferred: string[] = [];
+  page.on("request", (request) => {
+    if (/\/previews\/|\/thumbnail|\/stl/.test(new URL(request.url()).pathname))
+      transferred.push(new URL(request.url()).pathname);
+  });
+  await mockBrowse(page, previews, count, true);
   await page.route("**/api/v1/files/*/thumbnail", fulfillImage);
   await page.route("**/api/v1/models/*/previews/**", fulfillImage);
   await page.goto(href);
@@ -99,6 +102,82 @@ function secondaries(paths: string[]) {
 }
 
 test.describe("Model preview browsing", () => {
+  const photo = {
+    id: "source-42",
+    role: "source",
+    source_id: 7,
+    position: 0,
+    provider: "printables",
+    url: "/api/v1/models/1/provenance/7/cover/content?position=0",
+  } as const;
+
+  test("expands a lone captured photo without a Model cover", async ({ page }) => {
+    await mockBrowse(page, { ...NO_PREVIEWS, source_images: [photo] }, 1, false);
+    await page.route("**/api/v1/models/1/provenance/**", fulfillImage);
+    await page.goto("/");
+    await collapseNavigationSidebar(page);
+    const card = page.locator("main article").filter({ hasText: "Bracket 1" });
+    await expect(card.locator("img")).toHaveAttribute("data-preview-view", photo.id);
+    await card.locator("[data-model-preview]").hover();
+    await card.getByRole("button", { name: "Model views", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Model views" });
+    await expect(dialog.locator("img[data-preview-view]")).toHaveAttribute(
+      "data-preview-view",
+      photo.id,
+    );
+  });
+
+  test("retries a captured photo without regenerating camera views", async ({ page }) => {
+    const { card, next } = await library(page, { ...views, source_images: [photo] });
+    await collapseNavigationSidebar(page);
+    const regenerated: string[] = [];
+    await page.route("**/api/v1/models/1/previews/regenerate", (route) => {
+      regenerated.push(route.request().method());
+      return route.fulfill({ status: 202, json: { queued: 1 } });
+    });
+    await page.route("**/api/v1/models/1/provenance/**", (route) => route.fulfill({ status: 503 }));
+    await next.dispatchEvent("click");
+    const retry = card.getByRole("button", { name: "Retry preview" });
+    await expect(retry).toBeVisible();
+    await page.route("**/api/v1/models/1/provenance/**", fulfillImage);
+    await retry.click();
+    await expect(card.locator("img")).toHaveAttribute("data-preview-view", photo.id);
+    expect(regenerated).toEqual([]);
+  });
+
+  test("browses a captured photo across Library previews", async ({ page }) => {
+    const previews = { ...views, source_images: [photo] };
+    await page.route("**/api/v1/models/1/provenance/**", fulfillImage);
+    await page.route("**/api/v1/models/1", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), previews, thumbnail_url: "/api/v1/files/1/thumbnail" },
+      });
+    });
+    const { card, next } = await library(page, previews);
+    await collapseNavigationSidebar(page);
+    await card.locator("[data-model-preview]").hover();
+    await next.click();
+    await expect(card.locator("img")).toHaveAttribute("data-preview-view", photo.id);
+    await card.getByRole("button", { name: "Model views", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Model views" });
+    await dialog.getByRole("button", { name: "Model photo", exact: true }).click();
+    await expect(dialog.locator("img[data-preview-view]")).toHaveAttribute(
+      "data-preview-view",
+      photo.id,
+    );
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await card.locator("[data-model-preview]").click();
+    const drawer = page.locator("#model-drawer");
+    await drawer.getByRole("tab", { name: "Images" }).click();
+    const images = drawer.locator("[data-inspector-images]");
+    await images.getByRole("button", { name: "Next preview" }).click();
+    await expect(images.locator("img")).toHaveAttribute("data-preview-view", photo.id);
+    await expect(images).toHaveAttribute("data-image-kind", "photo");
+  });
+
   test("follows a gallery drag with a compact on-page preview", async ({ page }, testInfo) => {
     await page.addInitScript(() => {
       localStorage.setItem("printstash.theme", "dark");
