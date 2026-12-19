@@ -79,18 +79,22 @@ behavior through the consumer, including replacement and unmount.
   loading and check that only the new result appears and old resources are
   released.
 
-### Candidates for static checks
+### Checking derived state
 
-Start with a report of React `useEffect` callbacks that only assign a simple
-derived value to a local `useState` setter, optionally behind a simple guard.
-Match the bindings of both hooks, including aliases and namespace imports.
-Ignore shadowed names. The total above is a candidate. A setter inside a
-subscription callback and an effect that returns a disposer are outside this
-check.
+From `frontend/`, `pnpm lint` enforces the local
+`anti-slop/no-effect-derived-state` rule. It rejects a single unconditional
+copy such as the total above when only that effect writes the local state,
+the setter stays local and explicit dependencies cover the inputs. Compute
+the value during render. React's own checks can also flag the same effect.
 
-Review `useLayoutEffect` separately. Keep function calls in guards or values,
-updater functions, shared setters and custom wrappers out of automatic
-rejection. A syntactic match alone cannot decide who owns an edit session.
+Use `pnpm lint:effects` for a non-blocking review of those copies and less
+certain cases such as guarded resets, other writers or incomplete dependencies.
+Check who owns the draft before changing a flagged transition. The rule skips
+cleanup, deferred callbacks, function calls in guards or values, updater
+functions and shared setters. Review `useLayoutEffect` separately.
+
+Run `pnpm exec vitest run tests/repo/no-effect-derived-state.test.ts` to
+check both configurations against the installed Oxlint.
 
 ## UI change checklist
 
@@ -184,8 +188,8 @@ The frontend lints with **oxlint**, formats with **oxfmt**, and typechecks with 
 **TypeScript 7 native compiler**. There is no ESLint and no prettier — do not
 reintroduce them, and do not hand-format: run `pnpm format`.
 
-`tools/oxlint/anti-slop/` is a vendored copy of the
-[anti-slop](https://github.com/dmmulroy/anti-slop) plugin. Its rules reject
+`tools/oxlint/anti-slop/` extends the vendored
+[anti-slop](https://github.com/dmmulroy/anti-slop) plugin with the local effect rule. The upstream rules reject
 low-evidence typing: `unknown` in a contract, `as` chains, `Record<string,
 unknown>` dictionaries, `typeof` narrowing instead of boundary parsing, and
 `vi.mock` module mocks. When one fires, **fix the typing** — never add a cast, a
