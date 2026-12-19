@@ -32431,6 +32431,422 @@
         "title": "ProviderField",
         "type": "object"
       },
+      "PublicFileRead": {
+        "properties": {
+          "bbox_x_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox X Mm"
+          },
+          "bbox_y_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox Y Mm"
+          },
+          "bbox_z_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox Z Mm"
+          },
+          "bed_temperature_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bed Temperature C"
+          },
+          "estimated_time_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Time S"
+          },
+          "filament_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filament Cost"
+          },
+          "filament_length_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filament Length Mm"
+          },
+          "filament_weight_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filament Weight G"
+          },
+          "file_type": {
+            "title": "File Type",
+            "type": "string"
+          },
+          "first_layer_height_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Layer Height Mm"
+          },
+          "gcode_revision_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gcode Revision Number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "infill_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Infill Percent"
+          },
+          "is_recommended": {
+            "default": false,
+            "title": "Is Recommended",
+            "type": "boolean"
+          },
+          "layer_height_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layer Height Mm"
+          },
+          "material_brand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Brand"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
+          },
+          "nozzle_diameter_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nozzle Diameter Mm"
+          },
+          "nozzle_temperature_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nozzle Temperature C"
+          },
+          "original_filename": {
+            "title": "Original Filename",
+            "type": "string"
+          },
+          "printer_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Model"
+          },
+          "revision_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Label"
+          },
+          "revision_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Notes"
+          },
+          "revision_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileRevisionStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "slicer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slicer Name"
+          },
+          "slicer_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slicer Version"
+          },
+          "support_material": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Support Material"
+          },
+          "triangle_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Triangle Count"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "viewer_mesh_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewer Mesh Url"
+          },
+          "wall_loops": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wall Loops"
+          }
+        },
+        "required": [
+          "id",
+          "original_filename",
+          "file_type",
+          "size_bytes",
+          "version",
+          "gcode_revision_number",
+          "revision_label",
+          "revision_status",
+          "revision_notes",
+          "is_recommended",
+          "bbox_x_mm",
+          "bbox_y_mm",
+          "bbox_z_mm",
+          "triangle_count",
+          "slicer_name",
+          "slicer_version",
+          "printer_model",
+          "nozzle_diameter_mm",
+          "layer_height_mm",
+          "first_layer_height_mm",
+          "infill_percent",
+          "wall_loops",
+          "support_material",
+          "nozzle_temperature_c",
+          "bed_temperature_c",
+          "estimated_time_s",
+          "filament_weight_g",
+          "filament_length_mm",
+          "filament_cost",
+          "material_type",
+          "material_brand"
+        ],
+        "title": "PublicFileRead",
+        "type": "object"
+      },
+      "PublicModelRead": {
+        "description": "Strictly read-only, single-model projection for public share viewers.",
+        "properties": {
+          "allow_download": {
+            "title": "Allow Download",
+            "type": "boolean"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/PublicFileRead"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "has_thumbnail": {
+            "title": "Has Thumbnail",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preview_look": {
+            "$ref": "#/components/schemas/PreviewLook"
+          },
+          "previews": {
+            "discriminator": {
+              "mapping": {
+                "artifact": "#/components/schemas/ArtifactPreviews",
+                "none": "#/components/schemas/NoPreviewSubject"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NoPreviewSubject"
+              },
+              {
+                "$ref": "#/components/schemas/ArtifactPreviews"
+              }
+            ],
+            "title": "Previews"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "previews",
+          "has_thumbnail",
+          "allow_download",
+          "files",
+          "preview_look"
+        ],
+        "title": "PublicModelRead",
+        "type": "object"
+      },
       "PublishedPreviewRead": {
         "properties": {
           "cover_view": {
@@ -74798,7 +75214,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PublicModelRead"
+                }
               }
             },
             "description": "Successful Response"

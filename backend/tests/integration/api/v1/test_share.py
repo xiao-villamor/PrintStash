@@ -23,7 +23,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
 from printstash_core.mesh.preview_profile import PreviewLook
 from sqlmodel import Session
 
@@ -43,6 +45,51 @@ from tests.factories import (
     build_model,
     grant_collection_role,
 )
+
+# The public view's exact wire fields, written from the share contract rather
+# than read from the schema, so widening the projection is a deliberate edit.
+PUBLIC_MODEL_FIELDS = {
+    "name",
+    "description",
+    "previews",
+    "has_thumbnail",
+    "allow_download",
+    "files",
+    "preview_look",
+}
+PUBLIC_FILE_FIELDS = {
+    "id",
+    "original_filename",
+    "file_type",
+    "size_bytes",
+    "version",
+    "gcode_revision_number",
+    "revision_label",
+    "revision_status",
+    "revision_notes",
+    "is_recommended",
+    "bbox_x_mm",
+    "bbox_y_mm",
+    "bbox_z_mm",
+    "triangle_count",
+    "slicer_name",
+    "slicer_version",
+    "printer_model",
+    "nozzle_diameter_mm",
+    "layer_height_mm",
+    "first_layer_height_mm",
+    "infill_percent",
+    "wall_loops",
+    "support_material",
+    "nozzle_temperature_c",
+    "bed_temperature_c",
+    "estimated_time_s",
+    "filament_weight_g",
+    "filament_length_mm",
+    "filament_cost",
+    "material_type",
+    "material_brand",
+}
 
 
 def _make_model(
@@ -84,6 +131,14 @@ def _create_share(
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def _published_response_schema(app: FastAPI) -> dict[str, Any]:
+    """The 200 schema OpenAPI publishes for the public view, refs resolvable."""
+    document = app.openapi()
+    operation = document["paths"]["/api/v1/share/{token}"]["get"]
+    schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
+    return {**schema, "components": document["components"]}
 
 
 @pytest.fixture
@@ -163,6 +218,91 @@ class TestPublicModelView:
         db_session.commit()
 
         assert client.get(f"/api/v1/share/{created['token']}").status_code == 404
+
+    def test_answers_with_the_published_public_projection(
+        self,
+        app: FastAPI,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+    ) -> None:
+        model = _make_model(db_session, slug="published", hash_="p" * 64)
+        build_file(
+            db_session,
+            model,
+            filename="plate.gcode",
+            status=FileRevisionStatus.KNOWN_GOOD,
+            recommended=True,
+            metadata={"material_type": "PLA", "estimated_time_s": 3600},
+        )
+        build_file(db_session, model, filename="part.stl")
+        created = _create_share(client, auth_headers, model.id, allow_download=True)
+
+        body = client.get(f"/api/v1/share/{created['token']}").json()
+
+        Draft202012Validator(_published_response_schema(app)).validate(body)
+
+    def test_sends_an_empty_public_field_as_null(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        # The contract marks these required: a reader may rely on the key.
+        model = _make_model(db_session, slug="sparse", hash_="n" * 64)
+        _make_file(db_session, model, filename="part.stl")
+        created = _create_share(client, auth_headers, model.id)
+
+        body = client.get(f"/api/v1/share/{created['token']}").json()
+
+        (row,) = body["files"]
+        assert (body["description"], row["revision_label"], row["bbox_x_mm"]) == (
+            None,
+            None,
+            None,
+        )
+
+    def test_leaks_no_private_model_data(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        collection = build_collection(db_session, "Private shelf")
+        model = _make_model(
+            db_session,
+            slug="private-slug",
+            hash_="z" * 64,
+            collection_id=collection.id,
+            source_url="https://example.invalid/private-source",
+        )
+        _make_file(db_session, model, filename="part.stl", path="private-dir/part.stl")
+        created = _create_share(client, auth_headers, model.id)
+
+        response = client.get(f"/api/v1/share/{created['token']}")
+
+        body = response.json()
+        (row,) = body["files"]
+        assert set(body) == PUBLIC_MODEL_FIELDS
+        assert set(row) == PUBLIC_FILE_FIELDS
+        for private in (
+            "private-slug",
+            "Private shelf",
+            "private-dir",
+            "private-source",
+            "z" * 64,
+        ):
+            assert private not in response.text
+
+    def test_answers_every_dead_token_alike(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        model = _make_model(db_session, slug="dead", hash_="d" * 64)
+        created = _create_share(client, auth_headers, model.id)
+        client.delete(f"/api/v1/shares/{created['id']}", headers=auth_headers)
+
+        revoked = client.get(f"/api/v1/share/{created['token']}")
+        unknown = client.get("/api/v1/share/not-a-real-token")
+
+        # No hint which tokens ever existed, and no model data on refusal.
+        assert (revoked.status_code, revoked.json()) == (
+            unknown.status_code,
+            unknown.json(),
+        )
 
     def test_counts_the_access(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
