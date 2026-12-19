@@ -195,7 +195,7 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 - **Browser fixture** — [translucent x-ray pixels](frontend/tests/browser/components/stl-viewer.spec.ts) compares solid and x-ray rendering in WebGL and WebGPU.
 - **Browser** — [saved filament color in the 3D viewer](frontend/tests/e2e-real/viewer-stl.spec.ts) checks pixels from an uploaded 3MF.
 
-**Backend contracts.** [test_openapi_contract](backend/tests/repo/test_openapi_contract.py) compares the generated API with the [OpenAPI snapshot](backend/tests/fixtures/openapi_contract.json). [test_application_respects_its_recorded_boundaries](backend/tests/repo/test_architecture.py) checks module dependencies against the [architecture baseline](backend/architecture-debt.json).
+**Backend contracts.** [test_openapi_contract](backend/tests/repo/test_openapi_contract.py) compares the generated API with the [OpenAPI snapshot](backend/tests/fixtures/openapi_contract.json). [test_application_respects_its_recorded_boundaries](backend/tests/repo/test_architecture.py) checks module dependencies against the [architecture baseline](backend/architecture-debt.json). It also rejects mutual imports across the package boundaries listed in [ONE_WAY_OWNERS](backend/scripts/architecture.py), even when individual files form no cycle.
 
 ## 4. UI components
 

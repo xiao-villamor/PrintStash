@@ -1,4 +1,8 @@
-"""Module boundaries cannot regress through private or deferred imports."""
+"""Module boundaries cannot regress through private, deferred or mutual imports.
+
+Owner contracts matter even without a file cycle: two owners that import each
+other through unrelated files can no longer change or be tested independently.
+"""
 
 import json
 import subprocess
@@ -7,14 +11,29 @@ import sys
 import pytest
 
 from scripts.architecture import (
+    ONE_WAY_OWNERS,
     cyclic_edges,
     graph_for,
     implicit_api_exports,
     imports,
     inspect,
+    module_name,
+    owner,
     violations,
 )
 from tests.paths import BACKEND_DIR
+
+LIBRARY_READS = (
+    "app/modules/library/reads.py",
+    "from app.modules.identity.auth import current_user\n",
+)
+
+
+def write_modules(root, *modules):
+    for relative, source in modules:
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
 
 
 class TestImports:
@@ -149,6 +168,20 @@ class TestImports:
             "app.modules.library.commands -> app.modules.storage._client.connect"
         }
 
+    @pytest.mark.parametrize(
+        ("source", "kind"),
+        [
+            ("from app.modules.library import access", "runtime"),
+            ("def run():\n    from app.modules.library import access", "deferred"),
+            ("if TYPE_CHECKING:\n    from app.modules.library import access", "type"),
+        ],
+        ids=["module-level", "function", "type-checking"],
+    )
+    def test_classifies_how_an_import_executes(self, source, kind):
+        dependencies = imports(source, "app.modules.identity.tokens")
+
+        assert {dependency.kind for dependency in dependencies} == {kind}
+
     def test_resolves_relative_imports(self):
         dependencies = imports("from . import writes", "app.modules.library.reads")
         dependencies |= imports(
@@ -160,6 +193,180 @@ class TestImports:
         )
 
         assert graph["app.modules.library.reads"] == {"app.modules.library.writes"}
+
+
+class TestMutualOwnerDependencies:
+    def test_allows_a_one_way_owner_to_serve_its_dependents(self, tmp_path):
+        write_modules(
+            tmp_path,
+            LIBRARY_READS,
+            ("app/modules/identity/auth.py", "def current_user():\n    pass\n"),
+            ("app/modules/identity/tokens.py", "from app.db.session import get\n"),
+        )
+
+        result = inspect(tmp_path)
+
+        assert result["mutual_owner_dependencies"] == []
+
+    @pytest.mark.parametrize(
+        ("source", "reference"),
+        [
+            (
+                "from app.modules.library.access import can_read\n",
+                "app.modules.library.access.can_read [runtime]",
+            ),
+            (
+                "def run():\n    from app.modules.library.access import can_read\n",
+                "app.modules.library.access.can_read [deferred]",
+            ),
+            (
+                "from typing import TYPE_CHECKING\n"
+                "if TYPE_CHECKING:\n"
+                "    from app.modules.library.access import Reader\n",
+                "app.modules.library.access.Reader [type]",
+            ),
+            (
+                "from ..library.access import can_read\n",
+                "app.modules.library.access.can_read [runtime]",
+            ),
+            (
+                "import app.modules.library.access as access\n",
+                "app.modules.library.access [runtime]",
+            ),
+            ("from app.modules import library\n", "app.modules.library [runtime]"),
+        ],
+        ids=["runtime", "deferred", "type-only", "relative", "alias", "package"],
+    )
+    def test_rejects_a_reverse_dependency_across_distinct_files(
+        self, tmp_path, source, reference
+    ):
+        write_modules(
+            tmp_path, LIBRARY_READS, ("app/modules/identity/tokens.py", source)
+        )
+
+        result = inspect(tmp_path)
+
+        assert result["mutual_owner_dependencies"] == [
+            "app.modules.identity -> app.modules.library reverses "
+            "app.modules.library -> app.modules.identity: "
+            f"app/modules/identity/tokens.py imports {reference}; "
+            "reverse app/modules/library/reads.py imports "
+            "app.modules.identity.auth.current_user [runtime]"
+        ]
+
+    def test_reports_a_mutual_owner_pair_without_a_file_cycle(self, tmp_path):
+        write_modules(
+            tmp_path,
+            LIBRARY_READS,
+            ("app/modules/identity/auth.py", "def current_user():\n    pass\n"),
+            ("app/modules/library/access.py", "def can_read():\n    pass\n"),
+            (
+                "app/modules/identity/tokens.py",
+                "from app.modules.library.access import can_read\n",
+            ),
+        )
+
+        result = inspect(tmp_path)
+
+        assert result["cyclic_dependencies"] == []
+        assert len(result["mutual_owner_dependencies"]) == 1
+
+    def test_shows_the_strongest_reverse_evidence(self, tmp_path):
+        write_modules(
+            tmp_path,
+            (
+                "app/modules/library/access.py",
+                "if TYPE_CHECKING:\n    from app.modules.identity.auth import User\n",
+            ),
+            (
+                "app/modules/library/reads.py",
+                "def run():\n    from app.modules.identity.auth import current_user\n",
+            ),
+            (
+                "app/modules/library/writes.py",
+                "from app.modules.identity import auth\n",
+            ),
+            ("app/modules/identity/tokens.py", "from app.modules.library import x\n"),
+        )
+
+        [entry] = inspect(tmp_path)["mutual_owner_dependencies"]
+
+        assert entry.endswith(
+            "reverse app/modules/library/writes.py "
+            "imports app.modules.identity.auth [runtime]"
+        )
+
+    @pytest.mark.parametrize(
+        ("relative", "dependency", "expected"),
+        [
+            (
+                "app/db/models.py",
+                "from app.modules.library.access import Reader\n",
+                "app.db -> app.modules.library",
+            ),
+            (
+                "app/core/security.py",
+                "def run():\n    from app.modules.library import access\n",
+                "app.core -> app.modules.library",
+            ),
+            (
+                "app/core/security.py",
+                "from app.modules.storage.files import Store\n",
+                "app.core -> app.modules.storage",
+            ),
+        ],
+        ids=["db-library", "core-library", "core-storage"],
+    )
+    def test_rejects_each_declared_reverse_direction(
+        self, tmp_path, relative, dependency, expected
+    ):
+        consumer = expected.rpartition(" -> ")[2].rpartition(".")[2]
+        write_modules(
+            tmp_path,
+            (
+                f"app/modules/{consumer}/reads.py",
+                "from app.db.session import get\nfrom app.core.config import settings\n",
+            ),
+            (relative, dependency),
+        )
+
+        [entry] = inspect(tmp_path)["mutual_owner_dependencies"]
+
+        assert entry.startswith(f"{expected} reverses ")
+
+    def test_leaves_undeclared_owner_pairs_to_review(self, tmp_path):
+        write_modules(
+            tmp_path,
+            ("app/modules/storage/inventory.py", "from app.modules.library import x\n"),
+            ("app/modules/library/uploads.py", "from app.modules.storage import y\n"),
+        )
+
+        result = inspect(tmp_path)
+
+        assert result["mutual_owner_dependencies"] == []
+
+    def test_ignores_imports_within_one_owner(self, tmp_path):
+        write_modules(
+            tmp_path,
+            (
+                "app/modules/identity/auth.py",
+                "from app.modules.identity import tokens\n",
+            ),
+            ("app/modules/identity/tokens.py", "def run():\n    from . import auth\n"),
+        )
+
+        result = inspect(tmp_path)
+
+        assert result["mutual_owner_dependencies"] == []
+
+    def test_contracts_name_existing_owners(self):
+        owners = {
+            owner(module_name(path, BACKEND_DIR))
+            for path in (BACKEND_DIR / "app").rglob("*.py")
+        }
+        named = set(ONE_WAY_OWNERS).union(*ONE_WAY_OWNERS.values())
+
+        assert named <= owners
 
 
 class TestArchitecture:
@@ -220,6 +427,7 @@ class TestArchitecture:
 
         current = inspect(BACKEND_DIR)
 
+        assert current.pop("mutual_owner_dependencies") == []
         assert current == baseline, (
             "Remove resolved debt; new private dependencies or cycles are prohibited."
         )
