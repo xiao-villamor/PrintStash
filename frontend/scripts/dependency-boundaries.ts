@@ -111,6 +111,39 @@ export const FEATURE_PUBLIC_MODULES = new Set([
   ].map((name) => `src/features/library/${name}.ts`),
   "src/features/library/navigation.tsx",
 ]);
+/**
+ * Domain code must stay independent of these UI libraries even if an app
+ * removes or reinstalls one. The restriction applies
+ * at runtime or for types. Matched by package name, so a subpath belongs to its
+ * package and a lookalike name sharing a prefix does not.
+ */
+const UI_FRAMEWORK_PACKAGES: ReadonlySet<string> = new Set([
+  "react",
+  "react-dom",
+  "react-router-dom",
+  "@tanstack/react-query",
+  "@tanstack/react-query-devtools",
+  "@tanstack/react-router",
+  "@tanstack/react-virtual",
+  "three",
+  "three-stdlib",
+  "@react-three/fiber",
+  "@react-three/drei",
+  "@xyflow/react",
+  "@dnd-kit/core",
+  "@radix-ui/react-slot",
+  "lucide-react",
+  "react-markdown",
+  "react-pdf",
+  "recharts",
+  "sonner",
+]);
+
+function packageName(specifier: string): string {
+  const parts = specifier.split("/");
+  return (specifier.startsWith("@") ? parts.slice(0, 2) : parts.slice(0, 1)).join("/");
+}
+
 const ROOTS = ["src", "packages/ui/src", "packages/domain/src"];
 const EXCLUDED = new Set([
   "__tests__",
@@ -273,8 +306,7 @@ function boundary(edge: DependencyEdge, packages: readonly WorkspacePackage[]): 
     return "Workspace packages cannot import app source";
   if (
     from.startsWith("packages/domain/") &&
-    (target.startsWith("packages/ui/") ||
-      /^(react(?:-dom|-router-dom)?|@tanstack\/react-query)(\/|$)/.test(target))
+    (target.startsWith("packages/ui/") || UI_FRAMEWORK_PACKAGES.has(packageName(target)))
   )
     return "Domain cannot depend on UI frameworks";
   if (from.startsWith("src/lib/api/")) {
