@@ -566,6 +566,184 @@ describe("inspectDependencies", () => {
     },
   );
 
+  describe("domain independence from UI frameworks", () => {
+    const domainFile = "packages/domain/src/rules.ts";
+    const uiDiagnostic = (target: string, line = 1, from = domainFile) => ({
+      code: "boundary",
+      from,
+      line,
+      message: `Domain cannot depend on UI frameworks: ${target}`,
+    });
+
+    it.each([
+      { specifier: "react", symbol: "useMemo" },
+      { specifier: "react-dom", symbol: "createPortal" },
+      { specifier: "react-router-dom", symbol: "Link" },
+      { specifier: "@tanstack/react-query", symbol: "useQuery" },
+      { specifier: "@tanstack/react-query-devtools", symbol: "ReactQueryDevtools" },
+      { specifier: "@tanstack/react-router", symbol: "useRouter" },
+      { specifier: "@tanstack/react-virtual", symbol: "useVirtualizer" },
+      { specifier: "three", symbol: "Vector3" },
+      { specifier: "three-stdlib", symbol: "STLLoader" },
+      { specifier: "@react-three/fiber", symbol: "Canvas" },
+      { specifier: "@react-three/drei", symbol: "OrbitControls" },
+      { specifier: "@xyflow/react", symbol: "ReactFlow" },
+      { specifier: "@dnd-kit/core", symbol: "DndContext" },
+      { specifier: "@radix-ui/react-slot", symbol: "Slot" },
+      { specifier: "lucide-react", symbol: "Box" },
+      { specifier: "react-markdown", symbol: "default as Markdown" },
+      { specifier: "react-pdf", symbol: "Document" },
+      { specifier: "recharts", symbol: "LineChart" },
+      { specifier: "sonner", symbol: "toast" },
+    ])("rejects direct domain imports of $specifier", ({ specifier, symbol }) => {
+      const result = inspect({ [domainFile]: `\nimport { ${symbol} } from "${specifier}";` });
+
+      expect(result.diagnostics).toEqual([uiDiagnostic(specifier, 2)]);
+    });
+
+    it.each([
+      "react/jsx-runtime",
+      "react-dom/client",
+      "three/examples/jsm/loaders/STLLoader.js",
+      "three/addons/controls/OrbitControls.js",
+      "@react-three/fiber/native",
+      "@tanstack/react-router/ssr",
+    ])("rejects domain imports of UI framework subpaths: %s", (specifier) => {
+      const result = inspect({ [domainFile]: `import "${specifier}";` });
+
+      expect(result.diagnostics).toEqual([uiDiagnostic(specifier)]);
+    });
+
+    it.each([
+      { label: "named re-export", source: 'export { Canvas } from "@react-three/fiber";' },
+      { label: "star re-export", source: 'export * from "@tanstack/react-router";' },
+      { label: "dynamic import", source: 'const load = () => import("three");' },
+      { label: "require", source: 'const fiber = require("@react-three/fiber");' },
+    ])("rejects domain UI framework dependencies through $label", ({ source }) => {
+      const result = inspect({ [domainFile]: source });
+
+      expect(result.diagnostics).toMatchObject([{ code: "boundary", from: domainFile, line: 1 }]);
+    });
+
+    it.each([
+      { label: "type import", source: 'import type { Vector3 } from "three";' },
+      {
+        label: "specifier type import",
+        source: 'import { type Router } from "@tanstack/react-router";',
+      },
+      { label: "type re-export", source: 'export type { CanvasProps } from "@react-three/fiber";' },
+      {
+        label: "type expression",
+        source: 'type Item = import("@tanstack/react-virtual").VirtualItem;',
+      },
+    ])("rejects type-only domain UI framework dependencies: $label", ({ source }) => {
+      const result = inspect({ [domainFile]: source });
+
+      expect(result.edges).toMatchObject([{ typeOnly: true }]);
+      expect(result.diagnostics).toMatchObject([{ code: "boundary", from: domainFile, line: 1 }]);
+    });
+
+    it("reports the domain module that declares the UI framework dependency", () => {
+      const result = inspect({
+        "packages/domain/src/index.ts": 'export { scene } from "./scene";',
+        "packages/domain/src/scene.ts":
+          'import { describe } from "./format";\n\nimport { Canvas } from "@react-three/fiber";\nexport const scene = Canvas;',
+        "packages/domain/src/format.ts": "export const describe = String;",
+      });
+
+      expect(result.diagnostics).toEqual([
+        uiDiagnostic("@react-three/fiber", 3, "packages/domain/src/scene.ts"),
+      ]);
+    });
+
+    it.each([
+      "reactive-store",
+      "three-way-merge",
+      "@tanstack/query-core",
+      "@tanstack/react-routes",
+    ])("accepts domain packages that only share a UI framework prefix: %s", (specifier) => {
+      const result = inspect({ [domainFile]: `import { value } from "${specifier}";` });
+
+      expect(result.edges).toMatchObject([{ target: specifier }]);
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it("accepts pure domain formatting with an explicit locale", () => {
+      const result = inspect({
+        "packages/domain/src/format.ts":
+          'export const formatGrams = (grams: number, locale: string) =>\n  new Intl.NumberFormat(locale, { style: "unit", unit: "gram" }).format(grams);',
+        "packages/domain/src/index.ts": 'export { formatGrams } from "./format";',
+      });
+
+      expect(result.edges).toMatchObject([{ target: "packages/domain/src/format.ts" }]);
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it.each([
+      { from: "src/components/spool-scene.tsx", label: "app component" },
+      { from: "packages/ui/src/components/spool-scene.tsx", label: "UI package" },
+    ])("accepts UI framework consumers of domain formatting: $label", ({ from }) => {
+      const result = inspect({
+        [from]: [
+          'import { useMemo } from "react";',
+          'import { useRouter } from "@tanstack/react-router";',
+          'import { useVirtualizer } from "@tanstack/react-virtual";',
+          'import { Vector3 } from "three";',
+          'import { Canvas } from "@react-three/fiber";',
+          'import { format } from "@printstash/domain/format";',
+        ].join("\n"),
+        "packages/domain/src/format.ts": "export const format = String;",
+      });
+
+      expect(result.edges).toHaveLength(6);
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it("leaves nonproduction domain files outside the production graph", () => {
+      const result = inspect({
+        [domainFile]: "export const value = 1;",
+        "packages/domain/src/__tests__/rules.test.ts":
+          'import { render } from "@testing-library/react";',
+        "packages/domain/src/rules.spec.ts": 'import { useMemo } from "react";',
+        "packages/domain/vitest.config.ts": 'import react from "@vitejs/plugin-react";',
+      });
+
+      expect(result.files).toEqual([domainFile]);
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it("fails closed on computed domain imports", () => {
+      const result = inspect({ [domainFile]: 'const name = "three";\nimport(name);' });
+
+      expect(result.diagnostics).toEqual([
+        {
+          code: "computed",
+          from: domainFile,
+          line: 2,
+          message: "Review unresolved dynamic import: name",
+        },
+      ]);
+    });
+
+    it.each([
+      {
+        label: "implicit JSX runtime",
+        file: "packages/domain/src/badge.tsx",
+        source: "export const badge = <span />;",
+      },
+      {
+        label: "triple-slash type reference",
+        file: domainFile,
+        source: '/// <reference types="three" />\nexport const value = 1;',
+      },
+    ])("leaves non-import UI dependencies outside the import graph: $label", ({ file, source }) => {
+      const result = inspect({ [file]: source });
+
+      expect(result.edges).toEqual([]);
+      expect(result.diagnostics).toEqual([]);
+    });
+  });
+
   it("enforces the production repository graph", () => {
     const result = inspectDependencies(readDependencyProject(resolve(__dirname, "../..")));
 
