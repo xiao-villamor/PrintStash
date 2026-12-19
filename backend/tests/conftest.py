@@ -721,8 +721,13 @@ def sql_statements() -> StatementLog:
 
 
 @pytest.fixture
-def native_3mf(native_extension_dir: Path, monkeypatch) -> Iterator[ModuleType]:
+def native_3mf(
+    native_extension_dir: Path, monkeypatch, without_native_viewer_mesh: None
+) -> Iterator[ModuleType]:
     """The native 3MF entry points, for this test and the workers it starts.
+
+    Keep the viewer encoder disabled here. Draining 3MF work probes it and
+    would cache the temporary module beyond this fixture's lifetime.
 
     Both the canonical 3MF writer and the slicer project converter load from
     the module built here. Only these tests see it: it leaves ``sys.modules``,
