@@ -79,6 +79,15 @@ match, through the same quarantine. A remote adapter without that quarantine
 retains the uploaded files as blocked cleanup. A refused cleanup keeps the
 Pending Import, returns `staging_cleanup_failed`, and logs its reason.
 
+The staging quarantine, scratch folders for downloads and archives, and the
+compute runtime folder under `/data` are private to the PrintStash user (mode
+`0700`). Some datasets give new folders group access through an inherited
+ACL, such as a TrueNAS SCALE dataset with an NFSv4 ACL. PrintStash sets these
+folders back to `0700` itself. A dataset with `aclmode=restricted` refuses
+that change. Then the cleanup or import stops and the log names the folder and
+its mode. Set the dataset's ACL mode to `passthrough`, or remove the
+inheritable `group@` entry from the staging folder.
+
 Older guarded intents blocked solely because physical deletion was unsupported
 are retried on the next cleanup or storage verification with the same recorded
 ownership evidence. A purge never deletes

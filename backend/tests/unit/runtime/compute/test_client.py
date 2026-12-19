@@ -57,6 +57,43 @@ def broker_startup(monkeypatch):
 
 
 class TestConnect:
+    def test_restricts_a_root_that_inherited_group_access(
+        self, broker_startup, tmp_path, inherited_group_access
+    ):
+        # The root lives under the data directory, which a TrueNAS NFSv4 ACL
+        # makes 0770 on creation (#836).
+        from app.core.cancellation import OperationCancelled
+
+        root = tmp_path / "runtime" / "compute"
+
+        def checkpoint():
+            if broker_startup.launched:
+                raise OperationCancelled()
+
+        with pytest.raises(OperationCancelled):
+            client._connect(root, 40, checkpoint=checkpoint)
+
+        assert broker_startup.launched
+        assert root.stat().st_mode & 0o777 == 0o700
+
+    def test_refuses_a_root_it_cannot_make_private(
+        self, broker_startup, tmp_path, monkeypatch
+    ):
+        import os
+
+        from app.runtime.compute.contracts import Reason
+
+        root = tmp_path / "compute"
+        root.mkdir()
+        root.chmod(0o770)
+        monkeypatch.setattr(os, "fchmod", lambda fd, mode: None)
+
+        with pytest.raises(client.ComputeUnavailable) as refused:
+            client._connect(root, 40)
+
+        assert refused.value.reason == Reason.BROKER_UNAVAILABLE
+        assert not broker_startup.launched
+
     def test_withdraws_during_launch_lock_contention(
         self, broker_startup, tmp_path, monkeypatch
     ):

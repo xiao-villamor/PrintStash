@@ -29,6 +29,7 @@ from sqlmodel import Session, col, select
 
 from app.core.cancellation import checkpoint as cancellation_checkpoint
 from app.core.config import settings
+from app.core.private_directory import PrivateDirectoryError, open_private_directory
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     ACTIVE_JOB_STATES,
@@ -277,25 +278,10 @@ def _quarantine_owned_file(
         except OSError:
             return False
         try:
-            quarantine_dir_info = os.stat(
-                quarantine_dir_name, dir_fd=parent_fd, follow_symlinks=False
+            quarantine_fd = open_private_directory(
+                quarantine_dir_name, dir_fd=parent_fd
             )
-        except OSError:
-            return False
-        if (
-            not stat.S_ISDIR(quarantine_dir_info.st_mode)
-            or stat.S_IMODE(quarantine_dir_info.st_mode) != 0o700
-        ):
-            return False
-        try:
-            quarantine_fd = os.open(
-                quarantine_dir_name,
-                os.O_RDONLY
-                | getattr(os, "O_DIRECTORY", 0)
-                | getattr(os, "O_NOFOLLOW", 0),
-                dir_fd=parent_fd,
-            )
-        except OSError:
+        except PrivateDirectoryError:
             return False
         quarantine = quarantine_dir / quarantine_name
 

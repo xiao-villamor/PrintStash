@@ -951,15 +951,41 @@ class TestLeaseIdentity:
 
 
 class TestParentAdmission:
-    @pytest.mark.parametrize("kind", ["public-directory", "symlink"])
-    def test_refuses_untrusted_workspace_parent(self, local_storage, tmp_path, kind):
+    @pytest.mark.parametrize("origin", ["created-now", "left-by-earlier-run"])
+    def test_restricts_a_parent_that_inherited_group_access(
+        self, local_storage, inherited_group_access, origin
+    ):
+        # TrueNAS NFSv4 datasets create the parent as 0770 (#836). The window
+        # still opens, and the parent is made private before anything is staged.
+        from app.core.config import settings
+
+        parent = settings.incoming_dir / "scratch-windows"
+        if origin == "left-by-earlier-run":
+            parent.mkdir(parents=True)
+            assert parent.stat().st_mode & 0o777 == 0o770
+        with scratch_windows.open_window(
+            kind=scratch_windows.WindowKind.LOCAL_COPY, max_bytes=16
+        ) as window:
+            assert parent.stat().st_mode & 0o7777 == 0o700
+            (window.directory / "part.gcode").write_bytes(b"owned")
+            identifier = window.id
+        with get_session_factory().scoped_session() as session:
+            assert session.get(IngestionScratchWindow, identifier) is None
+        assert list(parent.iterdir()) == []
+
+    @pytest.mark.parametrize("kind", ["unrestrictable-directory", "symlink"])
+    def test_refuses_untrusted_workspace_parent(
+        self, local_storage, tmp_path, monkeypatch, kind
+    ):
         from app.core.config import settings
 
         parent = settings.incoming_dir / "scratch-windows"
         parent.parent.mkdir(parents=True, exist_ok=True)
-        if kind == "public-directory":
+        if kind == "unrestrictable-directory":
+            # A dataset with aclmode=restricted refuses chmod on an ACL'd path.
             parent.mkdir()
-            parent.chmod(0o755)  # A restrictive umask can turn mkdir(0755) into 0700.
+            parent.chmod(0o770)
+            monkeypatch.setattr(os, "fchmod", _refuse_chmod, raising=True)
         else:
             target = tmp_path / "foreign-parent"
             target.mkdir(mode=0o700)
@@ -972,6 +998,10 @@ class TestParentAdmission:
             assert session.exec(select(IngestionScratchWindow)).all() == []
             assert session.exec(select(CapacityReservation)).all() == []
         assert list(parent.iterdir()) == []
+
+
+def _refuse_chmod(fd: int, mode: int) -> None:
+    raise PermissionError(errno.EPERM, "chmod refused by the dataset ACL mode")
 
 
 def _claim(window: scratch_windows.ScratchWindow) -> int:
