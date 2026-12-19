@@ -138,6 +138,32 @@ export function removableVersion(version: DesignVersionRead, tips: ReadonlySet<n
 }
 
 /**
+ * The pair Compare opens with for the selected version: the active one, or
+ * for the active version its parent, or the newest other version when it has
+ * none. The older of the two is the reference, so what a later version added
+ * reads as added whichever of the two was selected.
+ */
+export function comparisonFor(
+  selected: DesignVersionRead,
+  active: DesignVersionRead | null,
+  versions: readonly DesignVersionRead[],
+): { reference: DesignVersionRead; compare: DesignVersionRead } | null {
+  const others = versions.filter((version) => version.id !== selected.id);
+  const other =
+    active && active.id !== selected.id
+      ? active
+      : (others.find((version) => version.id === selected.parents[0]?.id) ??
+        others.reduce<DesignVersionRead | null>(
+          (newest, version) => (newest && newest.number > version.number ? newest : version),
+          null,
+        ));
+  if (!other) return null;
+  return other.number < selected.number
+    ? { reference: other, compare: selected }
+    : { reference: selected, compare: other };
+}
+
+/**
  * The newest version, newer than the active one, that has printed well:
  * more successful prints than failed ones, and G-code to print. Activating it
  * stays the operator's decision; this only names the candidate.

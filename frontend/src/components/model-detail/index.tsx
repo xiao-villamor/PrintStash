@@ -106,6 +106,7 @@ import { versionName, versionTag } from "./design-versions/version-format";
 import { ActivationSuggestion } from "./design-versions/activation-suggestion";
 import {
   activationSuggestion,
+  comparisonFor,
   designVersionsKey,
   requestedVersionNumber,
   selectedDesignVersion,
@@ -575,12 +576,8 @@ function ModelDetailPresentation({
   };
   function startCompare() {
     if (!selectedVersion) return;
-    const other =
-      selectedVersion.id === activeVersion?.id
-        ? (designVersions.find((version) => version.id === selectedVersion.parents[0]?.id) ??
-          designVersions.find((version) => version.id !== selectedVersion.id))
-        : activeVersion;
-    if (other) compareVersions(other, selectedVersion);
+    const pair = comparisonFor(selectedVersion, activeVersion ?? null, designVersions);
+    if (pair) compareVersions(pair.reference, pair.compare);
   }
   useLayoutEffect(() => {
     if (compareFocus.current !== activeTab) return;
@@ -1478,19 +1475,47 @@ function ModelDetailPresentation({
                     !(selectedVersion && multipleVersions && !renaming) && "flex-1",
                   )}
                 >
-                  <InlineTitleEditor
-                    title={model.name}
-                    fieldLabel={uiText("Model name")}
-                    canEdit={canEditModel && auth.isAuthenticated}
-                    open={renaming && canEditModel && auth.isAuthenticated}
-                    value={editName}
-                    onValueChange={setEditName}
-                    onOpen={() => enterEdit("name")}
-                    onCancel={cancelEdit}
-                    onSave={() => saveEdit()}
-                    saveBlocked={editProblem !== null}
-                    busy={saving}
-                  />
+                  {/* Favorite marks the Model itself, so it stays with its name
+                      rather than among the commands. */}
+                  <div className="flex min-w-0 items-center gap-1">
+                    <InlineTitleEditor
+                      title={model.name}
+                      fieldLabel={uiText("Model name")}
+                      canEdit={canEditModel && auth.isAuthenticated}
+                      open={renaming && canEditModel && auth.isAuthenticated}
+                      value={editName}
+                      onValueChange={setEditName}
+                      onOpen={() => enterEdit("name")}
+                      onCancel={cancelEdit}
+                      onSave={() => saveEdit()}
+                      saveBlocked={editProblem !== null}
+                      busy={saving}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="model-detail-favorite shrink-0"
+                      aria-pressed={model.starred}
+                      aria-label={
+                        model.starred
+                          ? uiText("Remove {value1} from favorites", { value1: model.name })
+                          : uiText("Add {value1} to favorites", { value1: model.name })
+                      }
+                      title={model.starred ? uiText("Favorited") : uiText("Favorite")}
+                      onClick={() => void toggleFavorite()}
+                      disabled={starBusy || !auth.isAuthenticated}
+                    >
+                      <Star
+                        aria-hidden
+                        className={
+                          model.starred
+                            ? "size-4.5 fill-primary text-primary"
+                            : "size-4.5 text-muted-foreground"
+                        }
+                      />
+                    </Button>
+                  </div>
                   {renaming && editProblem && (
                     <div className="space-y-2 border-t border-border pt-3 text-xs">
                       <Button size="sm" variant="outline" onClick={cancelEdit} disabled={saving}>
@@ -1613,44 +1638,6 @@ function ModelDetailPresentation({
                     </Button>
                   )}
                   <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="model-detail-favorite"
-                    aria-pressed={model.starred}
-                    aria-label={
-                      model.starred
-                        ? uiText("Remove {value1} from favorites", { value1: model.name })
-                        : uiText("Add {value1} to favorites", { value1: model.name })
-                    }
-                    title={model.starred ? uiText("Favorited") : uiText("Favorite")}
-                    onClick={() => void toggleFavorite()}
-                    disabled={starBusy || !auth.isAuthenticated}
-                  >
-                    <Star
-                      aria-hidden
-                      className={
-                        model.starred
-                          ? "h-5 w-5 fill-primary text-primary"
-                          : "h-5 w-5 text-muted-foreground"
-                      }
-                    />
-                    <span className="model-detail-action-label">{uiText("Favorite")}</span>
-                  </Button>
-                  {canEditModel && auth.isAuthenticated && (
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="model-detail-edit"
-                      aria-label={uiText("Edit details")}
-                      title={uiText("Edit details")}
-                      onClick={() => enterEdit()}
-                    >
-                      <Pencil className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
-                      <span className="model-detail-action-label">{uiText("Edit")}</span>
-                    </Button>
-                  )}
-                  <Button
                     data-menu-trigger
                     variant="outline"
                     size="sm"
@@ -1671,6 +1658,22 @@ function ModelDetailPresentation({
             </header>
           }
         >
+          {canEditModel && auth.isAuthenticated && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                // The item unmounts with the menu: let the dialog return focus to More.
+                actionsOpener.current?.focus({ preventScroll: true });
+                setActionsOpen(false);
+                enterEdit();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:bg-popover-hover focus-visible:outline-none"
+            >
+              <Pencil className="size-4" aria-hidden />
+              {uiText("Edit details")}
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"
@@ -1724,6 +1727,7 @@ function ModelDetailPresentation({
             }
           >
             <VersionCompare
+              modelName={model.name}
               versions={designVersions}
               files={model.files}
               left={compared.left}
@@ -1733,10 +1737,6 @@ function ModelDetailPresentation({
               onViewDetails={(version) => {
                 setVersionCompare(null);
                 showVersion(version.is_active ? null : version.number, "files");
-              }}
-              onViewGcode={(version) => {
-                setVersionCompare(null);
-                showVersion(version.is_active ? null : version.number, "revisions");
               }}
               onClose={() => setVersionCompare(null)}
             />

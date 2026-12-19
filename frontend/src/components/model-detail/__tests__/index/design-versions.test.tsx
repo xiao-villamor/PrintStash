@@ -409,22 +409,26 @@ describe("Design Versions on the Model page", () => {
     await user.click(await screen.findByRole("button", { name: /Lightweight braces/ }));
 
     const summary = await screen.findByRole("region", { name: "v2 · Lightweight braces" });
-    expect(within(summary).getByText("3 of 4")).toBeVisible();
-    expect(within(summary).getByText("75%")).toBeVisible();
-    expect(within(summary).getByText("Filament (estimate)")).toBeVisible();
-    expect(within(summary).getByText("46 g")).toBeVisible();
+    expect(within(summary).getByText("Prints").nextSibling).toHaveTextContent(
+      "3 of 4 succeeded · 75%",
+    );
+    expect(within(summary).getByText("Slicer estimate").nextSibling).toHaveTextContent("46 g");
     await waitFor(() => expect(screen.getByLabelText("Location")).toHaveTextContent("version=2"));
   });
 
-  it("shows unknown outcomes as unknown rather than zero percent", async () => {
+  it("says why a version has nothing to report rather than showing zero", async () => {
     const user = userEvent.setup();
     renderDetail({ at: "/models/1?tab=files" });
 
     await user.click(await screen.findByRole("button", { name: /Lens opening/ }));
 
     const summary = await screen.findByRole("region", { name: "v3 · Lens opening" });
-    expect(within(summary).getByText("Success rate").nextSibling).toHaveTextContent("—");
-    expect(within(summary).getByText("Filament (estimate)").nextSibling).toHaveTextContent("—");
+    expect(within(summary).getByText("Prints").nextSibling).toHaveTextContent("Not printed yet");
+    expect(within(summary).getByText("Slicer estimate").nextSibling).toHaveTextContent(
+      "No G-code yet",
+    );
+    // Nothing to view, so no disabled button stands in for it.
+    expect(within(summary).queryByRole("button", { name: "View G-code" })).toBeNull();
   });
 
   it("activates only after confirmation, from the active version it saw", async () => {
@@ -497,7 +501,12 @@ describe("Design Versions on the Model page", () => {
     const other = within(compare).getByRole("combobox", { name: "Compare" });
     expect(reference).toHaveDisplayValue("v1 · Original design");
     expect(other).toHaveDisplayValue("v2 · Lightweight braces");
-    expect(within(compare).getByText(/not recorded for v1/)).toBeVisible();
+    const estimates = within(compare).getByRole("row", { name: /^Slicer estimate/ });
+    expect(
+      within(estimates)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ).toEqual(["Not recorded in its G-code", "46 g"]);
 
     await user.selectOptions(reference, "30");
     expect(reference).toHaveDisplayValue("v3 · Lens opening");
@@ -506,6 +515,34 @@ describe("Design Versions on the Model page", () => {
     await user.click(within(compare).getByRole("button", { name: "Swap versions" }));
     expect(reference).toHaveDisplayValue("v2 · Lightweight braces");
     expect(other).toHaveDisplayValue("v3 · Lens opening");
+  });
+
+  it("compares the active first version against the newest from the older side", async () => {
+    const user = userEvent.setup();
+    renderDetail({ at: "/models/1?tab=files" });
+
+    await user.click(await screen.findByRole("button", { name: "Compare with v3" }));
+
+    const compare = await screen.findByRole("region", { name: "Compare versions" });
+    expect(within(compare).getByRole("combobox", { name: "Reference" })).toHaveDisplayValue(
+      "v1 · Original design",
+    );
+    expect(within(compare).getByRole("combobox", { name: "Compare" })).toHaveDisplayValue(
+      "v3 · Lens opening",
+    );
+    expect(within(compare).getByRole("heading", { name: "Compare versions" })).toHaveFocus();
+  });
+
+  it("goes back to the Model from Compare", async () => {
+    const user = userEvent.setup();
+    renderDetail({ at: "/models/1?tab=files&version=2" });
+
+    await user.click(await screen.findByRole("button", { name: "Compare" }));
+    const compare = await screen.findByRole("region", { name: "Compare versions" });
+    await user.click(within(compare).getByRole("button", { name: /^Back to / }));
+
+    expect(screen.queryByRole("region", { name: "Compare versions" })).toBeNull();
+    expect(screen.getByRole("region", { name: "v2 · Lightweight braces" })).toBeVisible();
   });
 
   it("switches Compare to the geometry of both versions in one scene", async () => {
@@ -521,11 +558,10 @@ describe("Design Versions on the Model page", () => {
     );
 
     await user.click(within(views).getByRole("tab", { name: "Geometry changes" }));
-    const geometry = await within(compare).findByRole("region", { name: "Geometry changes" });
-    expect(within(geometry).getByRole("heading", { name: "v1 → v2" })).toBeVisible();
-    // The version panes stay for their facts and actions, without their own viewers.
-    expect(within(compare).getByRole("combobox", { name: "Reference" })).toBeVisible();
-    expect(within(compare).queryByText("Loading 3D preview…")).not.toBeInTheDocument();
+    expect(await within(compare).findByRole("region", { name: "Geometry changes" })).toBeVisible();
+    // The facts table stays for both versions, without its own viewers.
+    expect(within(compare).getByRole("row", { name: /^Prints/ })).toBeVisible();
+    expect(within(compare).queryByRole("row", { name: /^3D preview/ })).toBeNull();
 
     await user.click(within(views).getByRole("tab", { name: "Side by side" }));
     expect(within(compare).queryByRole("region", { name: "Geometry changes" })).toBeNull();

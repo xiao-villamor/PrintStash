@@ -14,7 +14,12 @@ import type {
   ModelProvenanceRead,
   ModelSourceCoverRead,
 } from "../../src/types/provenance";
-import type { ManualPrintJobCreate, MetadataRead, ModelPrintJobRead } from "../../src/types/models";
+import type {
+  DesignVersionPage,
+  ManualPrintJobCreate,
+  MetadataRead,
+  ModelPrintJobRead,
+} from "../../src/types/models";
 
 const now = "2026-06-04T00:24:22.000000";
 const collectionEdits = new Map<number, { tags: string[]; readme: string | null }>();
@@ -82,6 +87,40 @@ const metadata: MetadataRead = {
   triangle_count: null,
 };
 
+/** The single Design Version every mocked Model file belongs to. */
+function designVersions(): DesignVersionPage {
+  return {
+    model_id: 1,
+    active_design_version_id: 1,
+    total: 1,
+    next_before: null,
+    items: [
+      {
+        id: 1,
+        model_id: 1,
+        number: 1,
+        label: null,
+        notes: null,
+        origin: "migrated",
+        created_at: "2026-05-31T10:46:55.658492",
+        created_by: null,
+        created_by_name: null,
+        archived_at: null,
+        is_active: true,
+        parents: [],
+        file_count: 2,
+        gcode_count: 1,
+        primary_file_id: 1,
+        recommended_file_id: 2,
+        prints: { completed: 0, failed: 0, last_printed_at: null },
+        estimated_filament_g: null,
+        estimated_time_s: null,
+        dimensions: null,
+      },
+    ],
+  };
+}
+
 const model = {
   edit_epoch: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   edit_version: 1,
@@ -100,6 +139,9 @@ const model = {
   thumbnail_url: "/api/v1/files/1/thumbnail",
   // Cover only: specs that browse generated views supply their own set.
   previews: NO_PREVIEWS,
+  // Every Model has a Design Version; its files carry design_version_id 1.
+  active_design_version_id: 1,
+  design_version_count: 1,
   created_at: "2026-05-31T10:46:55.658492",
   updated_at: now,
   files: [
@@ -1496,6 +1538,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   }
   if (url.pathname === "/api/v1/inbox/41/retry" && req.method === "POST") {
     drainRequest(req, () => sendJson(res, importedInboxItem()));
+    return;
+  }
+  if (url.pathname === "/api/v1/models/1/design-versions") {
+    sendJson(res, designVersions());
     return;
   }
   if (/^\/api\/v1\/models\/\d+\/related-profiles$/.test(url.pathname)) {

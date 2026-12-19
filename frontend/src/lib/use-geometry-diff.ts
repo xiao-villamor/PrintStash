@@ -2,9 +2,10 @@
  * The deviations between two meshes, measured off the page.
  *
  * A pair of meshes opens one comparison: two workers, each holding the index
- * of its surface. Choosing another placement measures again in the same
- * workers, and the alignment is searched once per pair. Leaving the pair or
- * the page terminates both workers, mid-measurement included.
+ * of its surface. Each placement is measured once per pair in the same
+ * workers and kept, so going back to one shows it again at once; the
+ * alignment is searched once per pair. Leaving the pair or the page
+ * terminates both workers, mid-measurement included.
  */
 import { useEffect, useRef, useState } from "react";
 import {
@@ -33,12 +34,15 @@ export type GeometryDiff =
   | ({ state: "ready" } & MeasuredDiff)
   | { state: "failed"; error: Error };
 
+type Placed = Omit<MeasuredDiff, "prepared">;
+
 interface Opened {
   reference: Float32Array;
   compare: Float32Array;
   createWorker: GeometryDiffWorkerFactory | undefined;
   session: GeometryDiffSession;
-  alignment: Promise<{ matrix: number[]; residual: number }> | null;
+  /** One reading per placement, kept while the pair is open. */
+  readings: Map<GeometryPlacement, Promise<Placed>>;
 }
 
 interface Reading {
@@ -56,6 +60,8 @@ export function useGeometryDiff(
 ): GeometryDiff {
   // The workers outlive a placement change and end with the pair or the page.
   const opened = useRef<Opened | null>(null);
+  // Progress of the reading under way, for whichever placement waits on it.
+  const progressed = useRef<((progress: number) => void) | null>(null);
   useEffect(
     () => () => {
       opened.current?.session.dispose();
@@ -78,7 +84,7 @@ export function useGeometryDiff(
         compare,
         createWorker,
         session: openGeometryDiff(reference, compare, createWorker),
-        alignment: null,
+        readings: new Map(),
       };
       opened.current = current;
     }
@@ -87,24 +93,38 @@ export function useGeometryDiff(
     const show = (diff: GeometryDiff) => {
       if (live) setReading({ reference, compare, placement, diff });
     };
-    const run = async () => {
-      const prepared = await session.prepared;
+    const pair = current;
+    const measureAt = async (): Promise<Placed> => {
       let matrix: number[] | null = null;
       let residual: number | null = null;
-      if (placement === "aligned") {
-        show({ state: "working", step: "aligning", progress: null });
-        current.alignment ??= session.align();
-        ({ matrix, residual } = await current.alignment);
-      }
-      show({ state: "working", step: "measuring", progress: 0 });
+      if (placement === "aligned") ({ matrix, residual } = await session.align());
       const deviations = await session.measure(matrix, (progress) =>
-        show({ state: "working", step: "measuring", progress }),
+        progressed.current?.(progress),
       );
-      show({ state: "ready", prepared, deviations, matrix, residual });
+      return { deviations, matrix, residual };
+    };
+    const run = async () => {
+      const prepared = await session.prepared;
+      let reading = pair.readings.get(placement);
+      if (reading === undefined) {
+        reading = measureAt();
+        pair.readings.set(placement, reading);
+        // A failed reading is not kept: asking again measures again.
+        reading.catch(() => pair.readings.delete(placement));
+      }
+      progressed.current = (progress) => show({ state: "working", step: "measuring", progress });
+      show({
+        state: "working",
+        step: placement === "aligned" ? "aligning" : "measuring",
+        progress: null,
+      });
+      const placed = await reading;
+      show({ state: "ready", prepared, ...placed });
     };
     run().catch((error: Error) => show({ state: "failed", error }));
     return () => {
       live = false;
+      progressed.current = null;
     };
   }, [reference, compare, placement, createWorker]);
 

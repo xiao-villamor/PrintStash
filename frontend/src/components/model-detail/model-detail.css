@@ -541,10 +541,6 @@
   height: 34px;
   padding-inline: 14px;
 }
-.model-detail-actions > :is(.model-detail-favorite, .model-detail-edit) {
-  width: 36px;
-  padding: 0;
-}
 .model-detail-tab-count {
   margin-left: 3px;
   font-size: 12px;
@@ -561,15 +557,13 @@
   font-weight: 600;
   letter-spacing: -0.015em;
 }
-.model-detail-action-label {
-  display: none;
-}
 @container model-detail (width < 72rem) or (height < 32rem) {
-  /* The single Edit action includes the name. Keep inline rename for F2. */
+  /* Edit details, under More, includes the name. Keep inline rename for F2. */
   .model-detail-heading .library-collection-title > button {
     display: none;
   }
-  .model-detail-actions > button {
+  .model-detail-actions > button,
+  .model-detail-favorite {
     min-width: 44px;
     min-height: 44px;
   }
@@ -589,18 +583,12 @@
     width: 100%;
     gap: 4px;
   }
-  .model-detail-action-label {
-    display: inline;
-  }
   .model-detail-actions > button {
     flex: 1 0 auto;
     padding-inline: 6px;
     font-size: 0.875rem;
     box-shadow: none;
     border: 0;
-  }
-  .model-detail-actions > button:is(.model-detail-favorite, .model-detail-edit) {
-    width: auto;
   }
   .model-detail-actions > button svg {
     width: 18px;

@@ -1,25 +1,24 @@
-import { ArrowLeftRight, CircleCheck, Eye, GitCompareArrows, Layers, X } from "lucide-react";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { ArrowLeft, ArrowLeftRight, ArrowRight, CircleCheck, FolderOpen } from "lucide-react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MeshPreviewGate } from "@/components/mesh-preview-gate";
 import { Button } from "@/components/ui/button";
 import { Localized } from "@/components/ui/localized";
 import { TabBar } from "@/components/ui/tabs";
 import { getAssetUrl } from "@/lib/api/request";
-import { createComparisonCamera } from "@/lib/comparison-camera";
+import { createComparisonCamera, type ComparisonCamera } from "@/lib/comparison-camera";
 import { uiText } from "@/lib/locale";
 import { cardDimensions } from "@/features/library/card-detail";
 import type { DesignVersionRead, FileRead } from "@/types";
-import { formatPlateEstimate } from "../format-plate-estimate";
-import { VersionStats } from "./design-history";
 import { VersionStateChip } from "./version-state-chip";
-import { versionName, versionTag } from "./version-format";
+import { printOutcome, slicerEstimate, versionName, versionTag } from "./version-format";
 
 const STLViewer = lazy(() =>
   import("@/components/stl-viewer").then((module) => ({ default: module.STLViewer })),
 );
 // three-mesh-bvh and the comparison workers load only when the view opens.
+const loadGeometryDiff = () => import("./geometry-diff");
 const GeometryDiffPanel = lazy(() =>
-  import("./geometry-diff").then((module) => ({ default: module.GeometryDiffPanel })),
+  loadGeometryDiff().then((module) => ({ default: module.GeometryDiffPanel })),
 );
 
 type CompareView = "side" | "geometry";
@@ -29,182 +28,203 @@ function extent(version: DesignVersionRead) {
   return size ? Math.max(size.x_mm, size.y_mm, size.z_mm) : 0;
 }
 
-/** Sizes and estimates read as they do elsewhere on the Model page. */
-function dimensions(version: DesignVersionRead) {
-  return cardDimensions(version.dimensions) ?? uiText("designVersions.notMeasured");
-}
-
-function duration(version: DesignVersionRead) {
-  return version.estimated_time_s === null
-    ? "—"
-    : formatPlateEstimate("estimated_time_s", version.estimated_time_s);
-}
-
-function signedGrams(value: number) {
-  const sign = value > 0 ? "+" : value < 0 ? "−" : "";
-  return `${sign}${formatPlateEstimate("filament_weight_g", Math.abs(value))}`;
-}
-
-/** Both estimates come from the slicer; a missing one is never treated as zero. */
-function estimateDelta(left: DesignVersionRead, right: DesignVersionRead) {
-  const missing = [left, right].filter(
-    (version) => version.estimated_filament_g === null && version.estimated_time_s === null,
-  );
-  if (missing.length === 2) return uiText("designVersions.noEstimates");
-  if (missing.length === 1) {
-    return uiText("designVersions.noEstimateFor", { version: versionTag(missing[0]!) });
-  }
-  const parts: string[] = [];
-  if (left.estimated_filament_g !== null && right.estimated_filament_g !== null) {
-    parts.push(
-      uiText("designVersions.filamentDelta", {
-        delta: signedGrams(right.estimated_filament_g - left.estimated_filament_g),
-      }),
-    );
-  }
-  if (left.estimated_time_s !== null && right.estimated_time_s !== null) {
-    parts.push(`${duration(left)} → ${duration(right)}`);
-  }
-  return parts.length ? parts.join(" · ") : uiText("designVersions.noEstimates");
-}
-
-function Pane({
-  role,
+function VersionPicker({
+  label,
   version,
   versions,
+  onChange,
+}: {
+  label: string;
+  version: DesignVersionRead;
+  versions: DesignVersionRead[];
+  onChange: (version: DesignVersionRead) => void;
+}) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+      {label}
+      <select
+        value={version.id}
+        onChange={(event) => {
+          const next = versions.find((item) => item.id === Number(event.target.value));
+          if (next) onChange(next);
+        }}
+        className="h-9 max-w-72 rounded-md border border-input bg-field-surface px-3 text-sm text-foreground"
+      >
+        {versions.map((item) => (
+          <option key={item.id} value={item.id}>
+            {versionName(item)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function Preview({
+  version,
   file,
   referenceSizeMm,
   camera,
-  showViewer,
-  onChange,
-  onActivate,
-  onViewDetails,
-  onViewGcode,
 }: {
-  role: "reference" | "compare";
   version: DesignVersionRead;
-  versions: DesignVersionRead[];
   file: FileRead | undefined;
   referenceSizeMm: number;
-  camera: ReturnType<typeof createComparisonCamera>;
-  /** The geometry view draws both versions in one scene above the panes. */
-  showViewer: boolean;
-  onChange: (version: DesignVersionRead) => void;
-  onActivate?: () => void;
-  onViewDetails: () => void;
-  onViewGcode: () => void;
+  camera: ComparisonCamera;
 }) {
   const comparison = useMemo(() => ({ referenceSizeMm }), [referenceSizeMm]);
-  const heading = uiText(
-    role === "reference" ? "designVersions.reference" : "designVersions.compare",
-  );
+  if (!file)
+    return (
+      <p className="flex h-full items-center justify-center p-4 text-center text-sm text-muted-foreground">
+        {uiText("designVersions.noGeometry")}
+      </p>
+    );
   return (
-    <section
-      aria-label={`${heading}: ${versionName(version)}`}
-      className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface-container-lowest"
+    <Suspense
+      fallback={
+        <p role="status" className="p-4 text-sm text-muted-foreground">
+          {uiText("designVersions.loadingPreview")}
+        </p>
+      }
     >
-      <header className="flex items-center justify-between gap-3 px-4 py-3">
-        <h2 className="text-sm font-semibold">{heading}</h2>
-        <select
-          aria-label={heading}
-          value={version.id}
-          onChange={(event) => {
-            const next = versions.find((item) => item.id === Number(event.target.value));
-            if (next) onChange(next);
-          }}
-          className="h-9 max-w-64 rounded-md border border-input bg-field-surface px-3 text-sm"
-        >
-          {versions.map((item) => (
-            <option key={item.id} value={item.id}>
-              {versionName(item)}
-            </option>
-          ))}
-        </select>
-      </header>
-      {showViewer && (
-        <div className="h-72 border-y border-border bg-surface-container-low @5xl:h-96">
-          {file ? (
-            <Suspense
-              fallback={
-                <p role="status" className="p-4 text-sm text-muted-foreground">
-                  {uiText("designVersions.loadingPreview")}
-                </p>
-              }
-            >
-              <MeshPreviewGate
-                key={file.id}
-                sizeBytes={file.size_bytes}
-                posterUrl={null}
-                posterAlt={versionName(version)}
-              >
-                <STLViewer
-                  url={getAssetUrl(`/api/v1/files/${file.id}/stl`)}
-                  meshUrl={file.viewer_mesh_url}
-                  modelId={file.model_id}
-                  comparison={comparison}
-                  comparisonCamera={camera}
-                />
-              </MeshPreviewGate>
-            </Suspense>
-          ) : (
-            <p className="flex h-full items-center justify-center p-4 text-sm text-muted-foreground">
-              {uiText("designVersions.noGeometry")}
-            </p>
-          )}
-        </div>
-      )}
-      <div className="space-y-4 p-5">
-        <div className="flex items-start justify-between gap-2">
-          <h3 className="text-base font-semibold">{versionName(version)}</h3>
-          <VersionStateChip state={version.is_active ? "active" : null} />
-        </div>
-        {version.notes && (
-          <p className="whitespace-pre-wrap text-sm text-muted-foreground">{version.notes}</p>
-        )}
-        <VersionStats version={version} />
-        <dl className="grid grid-cols-2 gap-4 text-sm">
-          <div>
-            <dt className="text-xs text-muted-foreground">
-              {uiText("designVersions.measuredSize")}
-            </dt>
-            <dd className="mt-1 tabular-nums">{dimensions(version)}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">
-              {uiText("designVersions.timeEstimate")}
-            </dt>
-            <dd className="mt-1 tabular-nums">{duration(version)}</dd>
-          </div>
-        </dl>
-        <div className="grid grid-cols-2 gap-2">
-          {onActivate ? (
-            <Button type="button" onClick={onActivate}>
-              <CircleCheck className="size-4" aria-hidden />
-              {uiText("designVersions.activate", { version: versionTag(version) })}
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={version.gcode_count === 0}
-              onClick={onViewGcode}
-            >
-              <Layers className="size-4" aria-hidden />
-              {uiText("designVersions.viewGcode")}
-            </Button>
-          )}
-          <Button type="button" variant="outline" onClick={onViewDetails}>
-            <Eye className="size-4" aria-hidden />
-            {uiText("designVersions.viewDetails")}
-          </Button>
-        </div>
-      </div>
-    </section>
+      <MeshPreviewGate
+        key={file.id}
+        sizeBytes={file.size_bytes}
+        posterUrl={null}
+        posterAlt={versionName(version)}
+      >
+        <STLViewer
+          url={getAssetUrl(`/api/v1/files/${file.id}/stl`)}
+          meshUrl={file.viewer_mesh_url}
+          modelId={file.model_id}
+          comparison={comparison}
+          comparisonCamera={camera}
+        />
+      </MeshPreviewGate>
+    </Suspense>
   );
 }
 
-/** Two versions side by side, one shared camera, every value labelled as measured or estimated. */
+/**
+ * Two versions read across one table: each row is one fact for both, in
+ * words when a version has nothing to show. The previews share one camera.
+ */
+function FactsTable({
+  pair,
+  preview,
+  onActivate,
+  onViewDetails,
+}: {
+  pair: [DesignVersionRead, DesignVersionRead];
+  preview: ((version: DesignVersionRead) => React.ReactNode) | null;
+  onActivate?: (version: DesignVersionRead) => void;
+  onViewDetails: (version: DesignVersionRead) => void;
+}) {
+  const row = (label: string, value: (version: DesignVersionRead) => React.ReactNode) => (
+    <tr className="border-t border-border">
+      <th
+        scope="row"
+        className="py-3 pe-4 text-start align-top text-xs font-normal text-muted-foreground"
+      >
+        {label}
+      </th>
+      {pair.map((version) => (
+        <td key={version.id} className="py-3 pe-4 align-top tabular-nums">
+          {value(version)}
+        </td>
+      ))}
+    </tr>
+  );
+  return (
+    <table className="w-full table-fixed text-sm">
+      <caption className="sr-only">{uiText("designVersions.compareVersions")}</caption>
+      <colgroup>
+        <col className="w-32 @3xl:w-40" />
+        <col />
+        <col />
+      </colgroup>
+      <thead>
+        <tr>
+          <td />
+          {pair.map((version) => (
+            <th key={version.id} scope="col" className="pb-3 pe-4 text-start align-bottom">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="truncate text-base font-semibold">{versionName(version)}</span>
+                <VersionStateChip state={version.is_active ? "active" : null} />
+              </span>
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {preview && (
+          <tr className="border-t border-border">
+            <th
+              scope="row"
+              className="py-3 pe-4 text-start align-top text-xs font-normal text-muted-foreground"
+            >
+              {uiText("designVersions.preview")}
+            </th>
+            {pair.map((version) => (
+              <td key={version.id} className="py-3 pe-4">
+                <div className="h-72 overflow-hidden rounded-lg border border-outline-variant bg-surface-container-low @5xl:h-96">
+                  {preview(version)}
+                </div>
+              </td>
+            ))}
+          </tr>
+        )}
+        {row(uiText("designVersions.factNotes"), (version) =>
+          version.notes ? (
+            <p className="whitespace-pre-wrap">{version.notes}</p>
+          ) : (
+            <span className="text-muted-foreground">{uiText("designVersions.noNotes")}</span>
+          ),
+        )}
+        {row(
+          uiText("designVersions.measuredSize"),
+          (version) => cardDimensions(version.dimensions) ?? uiText("designVersions.notMeasured"),
+        )}
+        {row(uiText("designVersions.factPrints"), printOutcome)}
+        {row(uiText("designVersions.factEstimate"), slicerEstimate)}
+      </tbody>
+      <tfoot>
+        <tr className="border-t border-border">
+          <td />
+          {pair.map((version) => (
+            <td key={version.id} className="pt-3 pe-4">
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onViewDetails(version)}
+                >
+                  <FolderOpen className="size-4" aria-hidden />
+                  {uiText("designVersions.openVersion", { version: versionTag(version) })}
+                </Button>
+                {onActivate && !version.is_active && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onActivate(version)}
+                  >
+                    <CircleCheck className="size-4" aria-hidden />
+                    {uiText("designVersions.activate", { version: versionTag(version) })}
+                  </Button>
+                )}
+              </div>
+            </td>
+          ))}
+        </tr>
+      </tfoot>
+    </table>
+  );
+}
+
+/** Two versions of one Model, chosen at the top and read across one table. */
 export function VersionCompare({
+  modelName,
   versions,
   files,
   left,
@@ -212,9 +232,9 @@ export function VersionCompare({
   onChange,
   onActivate,
   onViewDetails,
-  onViewGcode,
   onClose,
 }: {
+  modelName: string;
   versions: DesignVersionRead[];
   files: readonly FileRead[];
   left: DesignVersionRead;
@@ -222,29 +242,24 @@ export function VersionCompare({
   onChange: (left: DesignVersionRead, right: DesignVersionRead) => void;
   onActivate?: (version: DesignVersionRead) => void;
   onViewDetails: (version: DesignVersionRead) => void;
-  onViewGcode: (version: DesignVersionRead) => void;
   onClose: () => void;
 }) {
   const camera = useMemo(() => createComparisonCamera(), []);
   const [view, setView] = useState<CompareView>("side");
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Comparing replaces the detail, so the reader starts at its heading.
+  useLayoutEffect(() => heading.current?.focus({ preventScroll: true }), []);
+  // The geometry view's code is fetched while the previews load, so choosing
+  // it starts measuring instead of downloading.
+  useEffect(() => {
+    const idle = window.requestIdleCallback?.(() => void loadGeometryDiff()) ?? null;
+    return () => {
+      if (idle !== null) window.cancelIdleCallback?.(idle);
+    };
+  }, []);
   const referenceSizeMm = Math.max(extent(left), extent(right), 1);
   const fileOf = (version: DesignVersionRead) =>
     files.find((file) => file.id === version.primary_file_id);
-  const pane = (role: "reference" | "compare", version: DesignVersionRead) => (
-    <Pane
-      role={role}
-      version={version}
-      versions={versions}
-      file={fileOf(version)}
-      referenceSizeMm={referenceSizeMm}
-      camera={camera}
-      showViewer={view === "side"}
-      onChange={(next) => (role === "reference" ? onChange(next, right) : onChange(left, next))}
-      onActivate={onActivate && !version.is_active ? () => onActivate(version) : undefined}
-      onViewDetails={() => onViewDetails(version)}
-      onViewGcode={() => onViewGcode(version)}
-    />
-  );
   return (
     <Localized>
       <div
@@ -252,14 +267,36 @@ export function VersionCompare({
         aria-label={uiText("designVersions.compareVersions")}
         className="@container flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pb-5"
       >
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <GitCompareArrows className="size-4" aria-hidden />
+        <div className="flex flex-col items-start gap-1">
+          <Button type="button" variant="ghost" size="sm" className="-ms-2.5" onClick={onClose}>
+            <ArrowLeft className="size-4" aria-hidden />
+            {uiText("designVersions.backTo", { model: modelName })}
+          </Button>
+          <h2
+            ref={heading}
+            tabIndex={-1}
+            className="text-base font-semibold focus-visible:outline-none"
+          >
             {uiText("designVersions.compareVersions")}
           </h2>
-          <Button type="button" variant="ghost" size="sm" onClick={onClose}>
-            <X className="size-4" aria-hidden />
-            {uiText("designVersions.closeCompare")}
+        </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <VersionPicker
+            label={uiText("designVersions.reference")}
+            version={left}
+            versions={versions}
+            onChange={(next) => onChange(next, right)}
+          />
+          <ArrowRight className="mb-2.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <VersionPicker
+            label={uiText("designVersions.compare")}
+            version={right}
+            versions={versions}
+            onChange={(next) => onChange(left, next)}
+          />
+          <Button type="button" variant="outline" onClick={() => onChange(right, left)}>
+            <ArrowLeftRight className="size-4" aria-hidden />
+            {uiText("designVersions.swap")}
           </Button>
         </div>
         <div className="border-b border-border">
@@ -286,25 +323,23 @@ export function VersionCompare({
             <GeometryDiffPanel files={files} reference={left} compare={right} />
           </Suspense>
         )}
-        <div className="grid gap-4 @5xl:grid-cols-2">
-          {pane("reference", left)}
-          {pane("compare", right)}
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface-container-low px-4 py-3 text-sm">
-          <p className="flex flex-wrap items-center gap-2">
-            <ArrowLeftRight className="size-4 text-muted-foreground" aria-hidden />
-            <span className="font-semibold">
-              {versionTag(left)} → {versionTag(right)}
-            </span>
-            <span className="text-muted-foreground">
-              {uiText("designVersions.estimatesLabel")} {estimateDelta(left, right)}
-            </span>
-          </p>
-          <Button type="button" variant="outline" size="sm" onClick={() => onChange(right, left)}>
-            <ArrowLeftRight className="size-4" aria-hidden />
-            {uiText("designVersions.swap")}
-          </Button>
-        </div>
+        <FactsTable
+          pair={[left, right]}
+          preview={
+            view === "side"
+              ? (version) => (
+                  <Preview
+                    version={version}
+                    file={fileOf(version)}
+                    referenceSizeMm={referenceSizeMm}
+                    camera={camera}
+                  />
+                )
+              : null
+          }
+          onActivate={onActivate}
+          onViewDetails={onViewDetails}
+        />
       </div>
     </Localized>
   );

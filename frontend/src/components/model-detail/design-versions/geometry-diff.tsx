@@ -8,7 +8,7 @@
  * tolerance; a part on one side only, or with identical geometry, says so
  * instead of measuring.
  */
-import { AlertTriangle, Loader2, Scan } from "lucide-react";
+import { Loader2, Scan } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { RangeSegments } from "@/components/ui/range-segments";
 import { Switch } from "@/components/ui/switch";
 import { ReadFailure } from "@/components/read-failure";
+import { Reading } from "@/components/statistics/figure";
 import { getAssetUrl } from "@/lib/api/request";
 import { formatBytes, formatNumber } from "@/lib/format";
 import {
@@ -40,6 +41,7 @@ import {
   useGeometryDiff,
   type GeometryDiff,
   type GeometryPlacement,
+  type MeasuredDiff,
 } from "@/lib/use-geometry-diff";
 import { useMeshSource, type MeshSource } from "@/lib/use-mesh-source";
 import { stlPreviewMessage } from "@/lib/use-stl-preview";
@@ -140,11 +142,10 @@ export function GeometryDiffPanel({
       aria-label={uiText("designVersions.viewGeometry")}
       className="flex min-w-0 shrink-0 flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface-container-lowest"
     >
-      <header className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-        <h3 className="text-sm font-semibold">
-          {names.reference} → {names.compare}
-        </h3>
-        {pairs.length > 1 && (
+      {/* The versions are named by Compare's pickers; a part needs naming
+          only when a version has several. */}
+      {pairs.length > 1 && (
+        <header className="flex flex-wrap items-center gap-3 px-4 py-3">
           <label className="flex items-center gap-2 text-sm">
             <span className="text-muted-foreground">{uiText("designVersions.part")}</span>
             <select
@@ -159,8 +160,8 @@ export function GeometryDiffPanel({
               ))}
             </select>
           </label>
-        )}
-      </header>
+        </header>
+      )}
       {!pair ? (
         <Note>{uiText("designVersions.noParts")}</Note>
       ) : !pair.reference || !pair.compare ? (
@@ -200,7 +201,7 @@ function sameGeometry(reference: FileRead, compare: FileRead): boolean {
 
 function Note({ children }: { children: React.ReactNode }) {
   return (
-    <p className="border-t border-border px-4 py-10 text-center text-sm text-muted-foreground">
+    <p className="border-border not-first:border-t px-4 py-10 text-center text-sm text-muted-foreground">
       {children}
     </p>
   );
@@ -222,7 +223,7 @@ function PartGate(props: PartProps) {
   const [asked, setAsked] = useState(false);
   if (automatic || asked) return <PartMeshes {...props} />;
   return (
-    <div className="flex flex-col items-center gap-3 border-t border-border px-4 py-10 text-center">
+    <div className="flex flex-col items-center gap-3 border-border not-first:border-t px-4 py-10 text-center">
       <p className="max-w-md text-sm text-muted-foreground">
         {uiText("designVersions.compareLargeHint")}
       </p>
@@ -247,7 +248,7 @@ function PartSources({ a, b, ...props }: PartProps & { a: MeshSource; b: MeshSou
   if (failed) {
     const { preview } = failed;
     return (
-      <div className="border-t border-border p-4">
+      <div className="border-border not-first:border-t p-4">
         <ReadFailure
           title={uiText("designVersions.diffFailed")}
           description={
@@ -275,7 +276,7 @@ function Working({ label }: { label: string }) {
   return (
     <div
       role="status"
-      className="flex h-[38rem] items-center justify-center gap-2 border-t border-border text-sm text-muted-foreground"
+      className="flex h-[38rem] items-center justify-center gap-2 border-border not-first:border-t text-sm text-muted-foreground"
     >
       <Loader2 className="size-5 animate-spin" aria-hidden />
       {label}
@@ -315,6 +316,9 @@ function Measured({
   compareSoup: Float32Array<ArrayBuffer>;
 }) {
   const [placement, setPlacement] = useState<GeometryPlacement>("original");
+  // A person's choice of placement stands; until then a part that reads as
+  // changed almost everywhere is aligned for them, and the panel says so.
+  const [placementChosen, setPlacementChosen] = useState(false);
   const [view, setView] = useState<GeometryDiffView>("deviation");
   const [tolerance, setTolerance] = useState<number>(DEFAULT_TOLERANCE);
   const [showRemoved, setShowRemoved] = useState(true);
@@ -342,6 +346,17 @@ function Measured({
     () => shown && summarizeDeviation(shown.deviations, shown.prepared, tolerance),
     [shown, tolerance],
   );
+  const misplaced =
+    shown !== null &&
+    shown.matrix === null &&
+    summary !== null &&
+    summary.changedFraction > MISPLACED_FRACTION;
+  if (misplaced && !placementChosen && placement === "original") setPlacement("aligned");
+  const autoAligned = !placementChosen && placement === "aligned";
+  const choosePlacement = (aligned: boolean) => {
+    setPlacementChosen(true);
+    setPlacement(aligned ? "aligned" : "original");
+  };
   const range = useMemo(
     () => (shown ? deviationRange(shown.deviations.compare, tolerance) : tolerance * 4),
     [shown, tolerance],
@@ -365,15 +380,15 @@ function Measured({
   );
   const removed = useMemo(
     () =>
-      shown && showRemoved
+      shown && showRemoved && view === "deviation"
         ? removedTriangles(shown.prepared.referenceSoup, shown.deviations.reference, tolerance)
         : null,
-    [shown, showRemoved, tolerance],
+    [shown, showRemoved, view, tolerance],
   );
 
   if (diff.state === "failed")
     return (
-      <div className="border-t border-border p-4">
+      <div className="border-border not-first:border-t p-4">
         <ReadFailure
           title={uiText("designVersions.diffFailed")}
           description={uiText("designVersions.diffFailedDetail")}
@@ -384,9 +399,10 @@ function Measured({
   const unchanged =
     summary !== null && summary.maxAdded <= tolerance && summary.maxRemoved <= tolerance;
   const toleranceText = formatNumber(tolerance, { maximumFractionDigits: 2 });
+  const alignmentNote = alignmentSentence(shown, placement, autoAligned, misplaced, props.names);
 
   return (
-    <div className="grid border-t border-border @5xl:grid-cols-[minmax(0,1fr)_20rem]">
+    <div className="grid border-border not-first:border-t @5xl:grid-cols-[minmax(0,1fr)_20rem]">
       <div className="relative h-[38rem] bg-surface-container-low">
         {shown ? (
           <Suspense fallback={<Working label={uiText("designVersions.loadingPreview")} />}>
@@ -397,7 +413,7 @@ function Measured({
               view={view}
               colors={vertexColors}
               referenceColors={referenceColors}
-              removed={view === "deviation" ? removed : null}
+              removed={removed}
               names={props.names}
               onFitReady={onFitReady}
             />
@@ -405,111 +421,67 @@ function Measured({
         ) : (
           <Working label={working ?? ""} />
         )}
+        {shown && (
+          <div className="pointer-events-none absolute inset-x-3 top-3 flex items-start justify-between gap-3">
+            <div className="pointer-events-auto rounded-lg bg-card">
+              <RangeSegments
+                label={uiText("designVersions.diffShow")}
+                value={view}
+                options={[
+                  { value: "deviation", label: uiText("designVersions.deviationMap") },
+                  { value: "split", label: uiText("designVersions.viewSideBySide") },
+                  { value: "overlay", label: uiText("designVersions.overlay") },
+                ]}
+                onChange={setView}
+              />
+            </div>
+            {fit && (
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                className="pointer-events-auto bg-card"
+                aria-label={uiText("designVersions.fitView")}
+                title={uiText("designVersions.fitView")}
+                onClick={() => fit.run()}
+              >
+                <Scan className="size-4" aria-hidden />
+              </Button>
+            )}
+          </div>
+        )}
         {shown && working && (
           <p
             role="status"
-            className="absolute inset-x-0 top-3 mx-auto flex w-fit items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs text-card-foreground"
+            className="absolute inset-x-0 bottom-3 mx-auto flex w-fit items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs text-card-foreground"
           >
             <Loader2 className="size-3.5 animate-spin" aria-hidden />
             {working}
           </p>
         )}
-        {shown && fit && (
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-sm"
-            className="absolute left-3 top-3"
-            aria-label={uiText("designVersions.fitView")}
-            title={uiText("designVersions.fitView")}
-            onClick={() => fit.run()}
-          >
-            <Scan className="size-4" aria-hidden />
-          </Button>
-        )}
       </div>
       <div className="flex flex-col gap-5 border-t border-border p-4 @5xl:border-l @5xl:border-t-0">
-        <Control label={uiText("designVersions.diffShow")}>
-          <RangeSegments
-            label={uiText("designVersions.diffShow")}
-            value={view}
-            options={[
-              { value: "deviation", label: uiText("designVersions.deviationMap") },
-              { value: "overlay", label: uiText("designVersions.overlay") },
-              { value: "split", label: uiText("designVersions.viewSideBySide") },
-            ]}
-            onChange={setView}
-          />
-        </Control>
-        <Control label={uiText("designVersions.placement")}>
-          <RangeSegments
-            label={uiText("designVersions.placement")}
-            value={placement}
-            options={[
-              { value: "original", label: uiText("designVersions.placementOriginal") },
-              { value: "aligned", label: uiText("designVersions.placementAligned") },
-            ]}
-            onChange={setPlacement}
-          />
-        </Control>
-        <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-          {uiText("designVersions.tolerance")}
-          <select
-            value={tolerance}
-            onChange={(event) => setTolerance(Number(event.target.value))}
-            className="h-9 rounded-md border border-input bg-field-surface px-3 text-sm text-foreground"
-          >
-            {TOLERANCES.map((value) => (
-              <option key={value} value={value}>
-                {uiText("designVersions.toleranceValue", {
-                  value: formatNumber(value, { maximumFractionDigits: 2 }),
-                })}
-              </option>
-            ))}
-          </select>
-        </label>
-        {view === "deviation" ? (
-          <>
-            <Legend tolerance={tolerance} range={range} />
-            <div className="flex items-center justify-between gap-3 text-sm">
-              <span className="flex items-center gap-2" aria-hidden>
-                <span className="size-2.5 rounded-full bg-deviation-removed" />
-                {uiText("designVersions.showRemoved")}
-              </span>
-              <Switch
-                checked={showRemoved}
-                onChange={setShowRemoved}
-                label={uiText("designVersions.showRemoved")}
-                stateLabels={null}
-              />
-            </div>
-          </>
-        ) : view === "split" ? (
-          <>
-            <Legend tolerance={tolerance} range={range} />
-            <p className="text-xs text-muted-foreground">
-              {uiText("designVersions.splitLegend", {
-                reference: props.names.reference,
-                compare: props.names.compare,
-              })}
-            </p>
-          </>
-        ) : (
-          <p className="text-xs text-muted-foreground">
-            {uiText("designVersions.overlayLegend", {
-              reference: props.names.reference,
-              compare: props.names.compare,
-            })}
-          </p>
-        )}
         {summary && (
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm" aria-live="polite">
-            <Figure label={uiText("designVersions.changedSurface")}>
-              {formatNumber(summary.changedFraction, {
-                style: "percent",
-                maximumFractionDigits: summary.changedFraction < 0.1 ? 1 : 0,
-              })}
-            </Figure>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-4" aria-live="polite">
+            <div className="col-span-2">
+              <dt className="text-sm text-muted-foreground">
+                {uiText("designVersions.changedSurface")}
+              </dt>
+              <dd className="mt-1">
+                <Reading
+                  size="lg"
+                  shown={formatNumber(summary.changedFraction, {
+                    style: "percent",
+                    maximumFractionDigits: summary.changedFraction < 0.1 ? 1 : 0,
+                  })}
+                />
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  {unchanged
+                    ? uiText("designVersions.noDifferences", { value: toleranceText })
+                    : uiText("designVersions.beyondTolerance", { value: toleranceText })}
+                </span>
+              </dd>
+            </div>
             <Figure label={uiText("designVersions.maxAdded")}>
               {summary.maxAdded <= tolerance
                 ? "—"
@@ -531,62 +503,112 @@ function Measured({
             </Figure>
           </dl>
         )}
-        {unchanged && (
-          <p className="text-sm">
-            {uiText("designVersions.noDifferences", { value: toleranceText })}
-          </p>
-        )}
-        {shown?.matrix && shown.residual !== null && (
+        {view === "overlay" ? (
           <p className="text-xs text-muted-foreground">
-            {(() => {
-              const { angle, distance } = describePlacement(shown.matrix);
-              if (distance < 0.05 && angle < 0.5) return uiText("designVersions.alignedKept");
-              return uiText("designVersions.alignedBy", {
-                distance: formatNumber(distance, { maximumFractionDigits: 1 }),
-                angle: formatNumber(angle, { maximumFractionDigits: 0 }),
-                residual: formatNumber(shown.residual, { maximumFractionDigits: 3 }),
-              });
-            })()}
+            {uiText("designVersions.overlayLegend", {
+              reference: props.names.reference,
+              compare: props.names.compare,
+            })}
           </p>
-        )}
-        {placement === "original" &&
-          summary !== null &&
-          summary.changedFraction > MISPLACED_FRACTION && (
-            <div
-              role="note"
-              className="flex flex-col gap-2 rounded-md border border-border bg-surface-container-low p-3 text-sm"
-            >
-              <p className="flex gap-2">
-                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                {uiText("designVersions.alignSuggestion", {
+        ) : (
+          <div className="flex flex-col gap-2">
+            <Legend tolerance={tolerance} range={range} />
+            {view === "split" && (
+              <p className="text-xs text-muted-foreground">
+                {uiText("designVersions.splitLegend", {
+                  reference: props.names.reference,
                   compare: props.names.compare,
                 })}
               </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="self-start"
-                onClick={() => setPlacement("aligned")}
-              >
-                {uiText("designVersions.align")}
-              </Button>
+            )}
+          </div>
+        )}
+        <div className="flex flex-col gap-4 border-t border-border pt-4">
+          <label className="flex items-center justify-between gap-3 text-sm">
+            {uiText("designVersions.tolerance")}
+            <select
+              value={tolerance}
+              onChange={(event) => setTolerance(Number(event.target.value))}
+              className="h-9 rounded-md border border-input bg-field-surface px-3 text-sm text-foreground"
+            >
+              {TOLERANCES.map((value) => (
+                <option key={value} value={value}>
+                  {uiText("designVersions.toleranceValue", {
+                    value: formatNumber(value, { maximumFractionDigits: 2 }),
+                  })}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <span aria-hidden>{uiText("designVersions.alignParts")}</span>
+              <Switch
+                checked={placement === "aligned"}
+                onChange={choosePlacement}
+                label={uiText("designVersions.alignParts")}
+                descriptionId={alignmentNote ? "geometry-alignment-note" : undefined}
+                stateLabels={null}
+              />
+            </div>
+            {alignmentNote && (
+              <p id="geometry-alignment-note" className="text-xs text-muted-foreground">
+                {alignmentNote}
+              </p>
+            )}
+          </div>
+          {view === "deviation" && (
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <span className="flex items-center gap-2" aria-hidden>
+                <span className="size-2.5 rounded-full bg-deviation-removed" />
+                {uiText("designVersions.showRemoved")}
+              </span>
+              <Switch
+                checked={showRemoved}
+                onChange={setShowRemoved}
+                label={uiText("designVersions.showRemoved")}
+                stateLabels={null}
+              />
             </div>
           )}
+        </div>
       </div>
     </div>
   );
 }
 
-function Control({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-xs text-muted-foreground" aria-hidden>
-        {label}
-      </span>
-      {children}
-    </div>
-  );
+/** What the placement switch did, or why it is worth turning on. */
+function alignmentSentence(
+  shown: MeasuredDiff | null,
+  placement: GeometryPlacement,
+  autoAligned: boolean,
+  misplaced: boolean,
+  names: DiffNames,
+): string | null {
+  if (placement === "original")
+    return misplaced ? uiText("designVersions.alignSuggestion", { compare: names.compare }) : null;
+  if (!shown?.matrix || shown.residual === null) return null;
+  const { angle, distance } = describePlacement(shown.matrix);
+  const moved =
+    distance < 0.05 && angle < 0.5
+      ? uiText("designVersions.alignedKept")
+      : [
+          uiText("designVersions.alignedBy", {
+            distance: formatNumber(distance, { maximumFractionDigits: 1 }),
+            angle: formatNumber(angle, { maximumFractionDigits: 0 }),
+          }),
+          // A fit within a hundredth of a millimetre is exact for printing.
+          shown.residual >= 0.01
+            ? uiText("designVersions.alignedResidual", {
+                residual: formatNumber(shown.residual, { maximumFractionDigits: 2 }),
+              })
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" ");
+  return autoAligned
+    ? `${uiText("designVersions.alignedAutomatically", { compare: names.compare })} ${moved}`
+    : moved;
 }
 
 function Figure({
@@ -601,7 +623,7 @@ function Figure({
   return (
     <div className={wide ? "col-span-2" : undefined}>
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-1 tabular-nums">{children}</dd>
+      <dd className="mt-1 text-base font-semibold tabular-nums">{children}</dd>
     </div>
   );
 }

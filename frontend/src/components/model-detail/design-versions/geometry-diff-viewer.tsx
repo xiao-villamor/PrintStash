@@ -18,6 +18,7 @@ import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { MeshRendererCanvas } from "@/components/mesh-renderer-canvas";
 import { ViewerGestures } from "@/components/viewer-gestures";
 import { uiText } from "@/lib/locale";
+import { cn } from "@/lib/utils";
 import { usePreviewPreferences } from "@/lib/preview-preferences";
 import {
   type CameraPose,
@@ -106,6 +107,8 @@ type Pane = "both" | "reference" | "compare";
 
 interface SceneProps extends GeometryDiffViewerProps {
   pane: Pane;
+  /** A hidden viewer keeps its scene and frames again when it shows. */
+  active: boolean;
   /** Keeps the cameras of two viewers side by side together. */
   camera: ComparisonCamera | null;
   onRendered: () => void;
@@ -121,6 +124,7 @@ function Scene({
   removed,
   onFitReady,
   pane,
+  active,
   camera: linked,
   onRendered,
 }: SceneProps) {
@@ -130,11 +134,10 @@ function Scene({
   const orbitRef = useRef<OrbitControlsImpl>(null);
   const sender = useRef(Symbol("geometry-diff-pane"));
   const syncing = useRef(false);
-  const referenceGeometry = useSoupGeometry(
-    pane === "compare" ? null : reference,
-    pane === "reference",
-  );
-  const compareGeometry = useSoupGeometry(pane === "reference" ? null : compare, true);
+  // The first viewer turns from one scene into the reference side and back,
+  // so it keeps both meshes, coloured or not, and only changes what it draws.
+  const referenceGeometry = useSoupGeometry(pane === "compare" ? null : reference, true);
+  const compareGeometry = useSoupGeometry(compare, true);
   const removedGeometry = useSoupGeometry(pane === "both" ? removed : null);
   const placement = useMemo(
     () => (matrix ? new THREE.Matrix4().fromArray(matrix) : new THREE.Matrix4()),
@@ -176,13 +179,17 @@ function Scene({
     invalidate();
     linked?.publish(sender.current, pose(camera, orbitRef.current));
   }, [frame, canvas.width, canvas.height, invalidate, linked]);
-  // Frame once per pair of meshes; a new placement keeps the person's view.
-  const framed = useRef<Float32Array | null>(null);
+  // Frame once per pair of meshes, and again when the viewer changes role or
+  // shows after hiding, once it has a size; a new placement keeps the view.
+  const unframed = useRef(true);
   useLayoutEffect(() => {
-    if (framed.current === compare) return;
-    framed.current = compare;
+    unframed.current = true;
+  }, [compare, pane, active]);
+  useLayoutEffect(() => {
+    if (!unframed.current || !active || canvas.width === 0 || canvas.height === 0) return;
+    unframed.current = false;
     fit();
-  }, [fit, compare]);
+  }, [fit, compare, pane, active, canvas.width, canvas.height]);
   useEffect(() => onFitReady?.(fit), [fit, onFitReady]);
   useEffect(() => invalidate(), [view, removedGeometry, placement, invalidate]);
   useEffect(
@@ -208,8 +215,7 @@ function Scene({
     linked.publish(sender.current, pose(camera, orbitRef.current));
   }, [linked, invalidate]);
 
-  const shown = pane === "reference" ? referenceGeometry : compareGeometry;
-  if (!shown || !frame) return null;
+  if (!compareGeometry || !frame) return null;
   return (
     <>
       <PerspectiveCamera ref={cameraRef} makeDefault position={CAMERA_START} />
@@ -220,7 +226,7 @@ function Scene({
       <directionalLight position={[0, -8, 0]} intensity={0.15} color={palette.lightGround} />
       <group rotation-x={-Math.PI / 2}>
         <group scale={frame.scale} position={frame.offset}>
-          {compareGeometry && (
+          {pane !== "reference" && (
             <mesh
               geometry={compareGeometry}
               matrix={placement}
@@ -293,20 +299,33 @@ function pose(camera: THREE.PerspectiveCamera, orbit: OrbitControlsImpl | null):
 }
 
 export function GeometryDiffViewer(props: GeometryDiffViewerProps) {
-  // One link per pair of viewers; the single scene has nothing to follow.
+  // One link for the pair of viewers. A WebGL context is slow to make and to
+  // lose, so the first viewer stays through every view and the second, once
+  // opened for side by side, stays hidden until it is wanted again.
   const camera = useMemo(() => createComparisonCamera(), []);
-  if (props.view !== "split") return <Viewer {...props} pane="both" camera={null} />;
+  const split = props.view === "split";
+  const [paired, setPaired] = useState(split);
+  if (split && !paired) setPaired(true);
   return (
-    <div className="grid h-full w-full grid-cols-2 divide-x divide-border">
-      <Viewer {...props} pane="reference" camera={camera} caption={props.names.reference} />
-      {/* The left viewer's fit moves both, so only it answers the fit button. */}
+    <div className={cn("grid h-full w-full", split && "grid-cols-2 divide-x divide-border")}>
       <Viewer
         {...props}
-        onFitReady={undefined}
-        pane="compare"
+        pane={split ? "reference" : "both"}
+        active
         camera={camera}
-        caption={props.names.compare}
+        caption={split ? props.names.reference : undefined}
       />
+      {/* The first viewer's fit moves both, so only it answers the fit button. */}
+      {paired && (
+        <Viewer
+          {...props}
+          onFitReady={undefined}
+          pane="compare"
+          active={split}
+          camera={camera}
+          caption={props.names.compare}
+        />
+      )}
     </div>
   );
 }
@@ -318,9 +337,9 @@ function Viewer({ caption, ...props }: Omit<SceneProps, "onRendered"> & { captio
   const recover = useCallback(() => setRendered(false), []);
   return (
     <div
-      className="relative h-full w-full min-w-0"
+      className={cn("relative h-full w-full min-w-0", !props.active && "hidden")}
       data-diff-rendered={rendered || undefined}
-      data-diff-pane={props.pane}
+      data-diff-pane={props.active ? props.pane : undefined}
     >
       <MeshRendererCanvas
         preference={preferences.meshRenderer}

@@ -4,16 +4,17 @@ import { Button } from "@/components/ui/button";
 import { Localized } from "@/components/ui/localized";
 import {
   branchTips,
+  comparisonFor,
   layoutDesignGraph,
   removableVersion,
   type DesignGraph,
 } from "@/features/library/design-versions";
-import { formatNumber, formatPercent } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import type { DesignVersionRead } from "@/types";
-import { formatPlateEstimate } from "../format-plate-estimate";
 import {
+  printOutcome,
+  slicerEstimate,
   versionDate,
   versionName,
   versionOrigin,
@@ -179,42 +180,18 @@ function VersionRow({
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+/** What a version has done and what its G-code expects, each in words. */
+export function VersionFacts({ version }: { version: DesignVersionRead }) {
   return (
-    <div className="min-w-0 border-border not-first:border-s not-first:ps-4">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-1 text-xl font-medium tabular-nums text-foreground">{value}</dd>
-    </div>
-  );
-}
-
-export function VersionStats({ version }: { version: DesignVersionRead }) {
-  const total = version.prints.completed + version.prints.failed;
-  return (
-    <dl className="grid grid-cols-3 gap-4">
-      <Stat
-        label={uiText("designVersions.successfulPrints")}
-        value={
-          total === 0
-            ? formatNumber(0)
-            : uiText("designVersions.successOf", {
-                completed: formatNumber(version.prints.completed),
-                total: formatNumber(total),
-              })
-        }
-      />
-      <Stat
-        label={uiText("designVersions.successRate")}
-        value={total === 0 ? "—" : formatPercent((version.prints.completed / total) * 100)}
-      />
-      <Stat
-        label={uiText("designVersions.filamentEstimate")}
-        value={
-          version.estimated_filament_g === null
-            ? "—"
-            : formatPlateEstimate("filament_weight_g", version.estimated_filament_g)
-        }
-      />
+    <dl className="grid grid-cols-2 gap-4 text-sm">
+      <div className="min-w-0">
+        <dt className="text-xs text-muted-foreground">{uiText("designVersions.factPrints")}</dt>
+        <dd className="mt-1 tabular-nums">{printOutcome(version)}</dd>
+      </div>
+      <div className="min-w-0">
+        <dt className="text-xs text-muted-foreground">{uiText("designVersions.factEstimate")}</dt>
+        <dd className="mt-1 tabular-nums">{slicerEstimate(version)}</dd>
+      </div>
     </dl>
   );
 }
@@ -261,10 +238,9 @@ export function DesignHistory({
       element.scrollTop = Math.max(0, top - (view - ROW) / 2);
     }
   }, [selectedRow]);
-  const byId = new Map(versions.map((version) => [version.id, version]));
-  const compareTarget = selected.is_active
-    ? (byId.get(selected.parents[0]?.id ?? -1) ?? versions.find((item) => item.id !== selected.id))
-    : active;
+  const pair = comparisonFor(selected, active, versions);
+  const compareTarget = pair && (pair.reference.id === selected.id ? pair.compare : pair.reference);
+  const activatable = !selected.is_active && onActivate !== undefined;
   return (
     <Localized>
       <section aria-labelledby="design-history-title" className="space-y-3">
@@ -335,36 +311,40 @@ export function DesignHistory({
           {selected.notes && (
             <p className="whitespace-pre-wrap text-sm text-muted-foreground">{selected.notes}</p>
           )}
-          <VersionStats version={selected} />
-          <div className="grid grid-cols-2 gap-2">
-            {selected.is_active || !onActivate ? (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={selected.gcode_count === 0}
-                onClick={onViewGcode}
-              >
-                <Layers className="size-4" aria-hidden />
-                {uiText("designVersions.viewGcode")}
-              </Button>
-            ) : (
+          <VersionFacts version={selected} />
+          {/* Only what this version can do now: a version without G-code has
+              nothing to view, so no disabled button stands in for it. */}
+          <div className="flex flex-wrap gap-2">
+            {activatable ? (
               <Button type="button" onClick={() => onActivate(selected)}>
                 <CircleCheck className="size-4" aria-hidden />
                 {uiText("designVersions.activate", { version: versionTag(selected) })}
               </Button>
+            ) : (
+              selected.gcode_count > 0 && (
+                <Button type="button" variant="outline" onClick={onViewGcode}>
+                  <Layers className="size-4" aria-hidden />
+                  {uiText("designVersions.viewGcode")}
+                </Button>
+              )
             )}
-            {compareTarget && compareTarget.id !== selected.id && (
+            {pair && compareTarget && (
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => onCompare(compareTarget, selected)}
+                onClick={() => onCompare(pair.reference, pair.compare)}
               >
                 <GitCompareArrows className="size-4" aria-hidden />
                 {uiText("designVersions.compareWith", { version: versionTag(compareTarget) })}
               </Button>
             )}
             {onRemove && removableVersion(selected, tips) && (
-              <Button type="button" variant="danger" onClick={() => onRemove(selected)}>
+              <Button
+                type="button"
+                variant="danger"
+                className="ms-auto"
+                onClick={() => onRemove(selected)}
+              >
                 <Trash2 className="size-4" aria-hidden />
                 {uiText("designVersions.remove", { version: versionTag(selected) })}
               </Button>

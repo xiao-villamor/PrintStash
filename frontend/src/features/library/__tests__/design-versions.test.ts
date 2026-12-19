@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   activationSuggestion,
   branchTips,
+  comparisonFor,
   layoutDesignGraph,
   removableVersion,
   requestedVersionNumber,
@@ -208,5 +209,29 @@ describe("activationSuggestion", () => {
     ["without G-code", [aVersion(1), aVersion(2, [1], { ...printed(3, 0), gcode_count: 0 })], 10],
   ])("suggests nothing %s", (_, versions, activeId) => {
     expect(activationSuggestion(versions, activeId)).toBeNull();
+  });
+});
+
+describe("comparisonFor", () => {
+  const tags = (pair: ReturnType<typeof comparisonFor>) =>
+    pair && [pair.reference.number, pair.compare.number];
+
+  it.each([
+    ["a newer version against the active one", 3, 1, [1, 3]],
+    ["an older version against the active one", 1, 3, [1, 3]],
+    ["the active version against its parent", 2, 2, [1, 2]],
+    ["an active first version against the newest", 1, 1, [1, 4]],
+  ])("reads %s from the older side", (_, selected, active, expected) => {
+    const versions = [aVersion(4, [3]), aVersion(3, [2]), aVersion(2, [1]), aVersion(1)].map(
+      (version) => ({ ...version, is_active: version.number === active }),
+    );
+    const pick = (number: number) => versions.find((version) => version.number === number)!;
+
+    expect(tags(comparisonFor(pick(selected), pick(active), versions))).toEqual(expected);
+  });
+
+  it("offers nothing for a single version", () => {
+    const only = aVersion(1, [], { is_active: true });
+    expect(comparisonFor(only, only, [only])).toBeNull();
   });
 });

@@ -1,6 +1,7 @@
-import { formatCalendarDate, parseApiInstant } from "@/lib/format";
+import { formatCalendarDate, formatNumber, formatPercent, parseApiInstant } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import type { DesignVersionRead } from "@/types";
+import { formatPlateEstimate } from "../format-plate-estimate";
 
 /** "v5" or "v5 · Lightweight braces". */
 export function versionName(version: Pick<DesignVersionRead, "number" | "label">): string {
@@ -48,4 +49,33 @@ export function versionUse(version: DesignVersionRead): string {
   if (version.gcode_count === 0) return uiText("designVersions.noGcode");
   const prints = version.prints.completed + version.prints.failed;
   return uiText("designVersions.prints", { count: prints });
+}
+
+/** "3 of 4 succeeded · 75%", or why there is nothing to count. */
+export function printOutcome(version: DesignVersionRead): string {
+  const { completed, failed } = version.prints;
+  const total = completed + failed;
+  if (total === 0) return uiText("designVersions.notPrinted");
+  return uiText("designVersions.printOutcome", {
+    completed: formatNumber(completed),
+    total: formatNumber(total),
+    rate: formatPercent((completed / total) * 100),
+  });
+}
+
+/**
+ * Filament and time from the version's sliced G-code, each only when the
+ * slicer recorded it; a version without G-code says so instead.
+ */
+export function slicerEstimate(version: DesignVersionRead): string {
+  if (version.gcode_count === 0) return uiText("designVersions.noGcodeYet");
+  const parts = [
+    version.estimated_filament_g === null
+      ? null
+      : formatPlateEstimate("filament_weight_g", version.estimated_filament_g),
+    version.estimated_time_s === null
+      ? null
+      : formatPlateEstimate("estimated_time_s", version.estimated_time_s),
+  ].filter((part) => part !== null);
+  return parts.length ? parts.join(" · ") : uiText("designVersions.estimateNotRecorded");
 }

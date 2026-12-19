@@ -84,31 +84,40 @@ Saving a project in a slicer never creates a version.
 
 ## Compare versions
 
-Choose **Compare** to view two versions side by side: their previews, measured
-size, files, slicer estimates and print outcomes. **Swap versions** changes
-which one is the reference.
+Choose **Compare** to read two versions together. It opens with the older
+version as the **Reference** and the newer one to compare, so what a later
+version added reads as added; pick either side at the top, or **Swap
+versions**. One table holds both versions row by row: 3D previews with one
+camera, notes, measured size, print outcomes and slicer estimates. A version
+with nothing to report says why, such as "Not printed yet" or "No G-code
+yet". **Back** returns to the Model where you left it.
 
-**Geometry changes** places both versions in one scene and measures what
-changed, in millimetres:
+**Geometry changes** measures what changed, in millimetres. Choose how to
+see it on the viewer:
 
 - **Deviation map** colours the compare version by how far its surface stands
   outside the reference (added, ochre) or inside it (removed, blue). Reference
   surface the new version no longer covers is drawn translucent, and
-  **Removed material** hides it. **Overlay** shows the reference as a
-  translucent ghost over the compare version instead. **Side by side** draws
-  each version in its own viewer with the same scale and one camera: the
-  reference is coloured blue where material was removed, the compare version
-  ochre where it was added.
+  **Removed material** hides it.
+- **Side by side** draws each version in its own viewer with the same scale
+  and one camera: the reference is coloured blue where material was removed,
+  the compare version ochre where it was added.
+- **Overlay** shows the reference as a translucent ghost over the compare
+  version.
+
+The panel leads with the share of surface changed, then the most material
+added and removed and both volumes. A figure marked "at least" reached the
+measuring range, a quarter of the part's diagonal.
+
 - **Tolerance** sets what counts as unchanged, from ±0.02 mm to ±1 mm.
   Changing it redraws without measuring again.
-- The figures give the share of surface changed, the most material added and
-  removed, and both volumes. A figure marked "at least" reached the measuring
-  range, a quarter of the part's diagonal.
 - A version exported in another position or orientation reads as changed
-  almost everywhere, and the panel suggests aligning it. **Aligned** searches
-  for the rigid placement that fits best, including quarter turns and turns
-  on the bed, and says how far it moved and turned the part. It never
-  rescales. When the exported position already fits, it is kept.
+  almost everywhere, so the panel aligns it for you and says so. **Align
+  parts** turns this on or off: it searches for the rigid placement that fits
+  best, including quarter turns and turns on the bed, and says how far it
+  moved and turned the part. It never rescales. When the exported position
+  already fits, it is kept. Each placement is measured once, so switching
+  back is immediate.
 - With several mesh files in a version, choose the **Part**. Parts pair by
   file name, then a single remaining part on each side pairs with the other.
   A part in one version only, or with the same bytes or geometric

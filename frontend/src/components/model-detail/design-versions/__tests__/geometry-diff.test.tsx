@@ -6,7 +6,7 @@
  * and changing the tolerance never measures again.
  */
 import "@testing-library/jest-dom/vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BufferGeometry, Matrix4 } from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -201,27 +201,54 @@ describe("GeometryDiffPanel", { timeout: 20_000 }, () => {
     expect(log.filter((type) => type === "measure")).toHaveLength(measured);
   });
 
-  it("offers alignment for a part exported elsewhere, then reports the fit", async () => {
-    const user = userEvent.setup();
+  it("aligns a part exported elsewhere for the reader, saying how far it moved", async () => {
     const moved = moveSoup(longer, new Matrix4().makeTranslation(60, -20, 10));
     meshes.set(100, ready(100, bracket));
     meshes.set(200, ready(200, moved));
     show([part(100, "bracket_v1.stl", 1), part(200, "bracket_v2.stl", 2)]);
 
-    const note = await screen.findByRole("note", {}, { timeout: 10_000 });
-    expect(note).toHaveTextContent("If v2 was exported in another position, align it first.");
-    await user.click(within(note).getByRole("button", { name: "Align" }));
-
     expect(
-      await screen.findByText(/Moved 64(\.\d)? mm and turned 0° to fit/, {}, { timeout: 15_000 }),
+      await screen.findByText(
+        /v2 was exported in another position, so it is aligned for you\. Moved 64(\.\d)? mm and turned 0° to fit\./,
+        {},
+        { timeout: 20_000 },
+      ),
     ).toBeVisible();
-    expect(screen.getByRole("radio", { name: "Aligned" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: "Align parts" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
     expect(await figure("Most added")).toHaveTextContent("+4 mm");
     expect(screen.getByRole("img", { name: "Deviation scene" })).toHaveAttribute(
       "data-placement",
       "aligned",
     );
-    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  }, 30_000);
+
+  it("returns to a placement already measured without measuring again", async () => {
+    const user = userEvent.setup();
+    const log: GeometryDiffRequest["type"][] = [];
+    const moved = moveSoup(longer, new Matrix4().makeTranslation(60, -20, 10));
+    meshes.set(100, ready(100, bracket));
+    meshes.set(200, ready(200, moved));
+    show([part(100, "bracket_v1.stl", 1), part(200, "bracket_v2.stl", 2)], log);
+    await screen.findByText(/aligned for you/, {}, { timeout: 20_000 });
+    const measured = log.filter((type) => type === "measure").length;
+    const aligned = log.filter((type) => type === "align").length;
+
+    await user.click(screen.getByRole("switch", { name: "Align parts" }));
+    expect(
+      await screen.findByText(
+        "Almost all of the surface differs. If v2 was exported in another position, turn on Align parts.",
+      ),
+    ).toBeVisible();
+    await user.click(screen.getByRole("switch", { name: "Align parts" }));
+    expect(await screen.findByText(/Moved 64(\.\d)? mm/)).toBeVisible();
+    // A person's choice stands: the suggestion does not turn alignment back on.
+    expect(screen.queryByText(/aligned for you/)).toBeNull();
+
+    expect(log.filter((type) => type === "measure")).toHaveLength(measured);
+    expect(log.filter((type) => type === "align")).toHaveLength(aligned);
   }, 30_000);
 
   it("switches the scene to the overlay", async () => {
