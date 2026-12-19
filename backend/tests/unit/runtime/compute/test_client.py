@@ -61,10 +61,11 @@ class TestConnect:
         self, broker_startup, tmp_path, inherited_group_access
     ):
         # The root lives under the data directory, which a TrueNAS NFSv4 ACL
-        # makes 0770 on creation (#836).
+        # makes 0770 on creation (#836). A short name keeps the broker socket
+        # path under the AF_UNIX limit in deep test directories.
         from app.core.cancellation import OperationCancelled
 
-        root = tmp_path / "runtime" / "compute"
+        root = tmp_path / "c"
 
         def checkpoint():
             if broker_startup.launched:
