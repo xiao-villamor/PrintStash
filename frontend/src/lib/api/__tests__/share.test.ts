@@ -54,6 +54,22 @@ describe("getSharedModel", () => {
     expect(lastCall().init).toMatchObject({ cache: "no-store", credentials: "omit" });
     expect(new Headers(lastCall().init.headers).has("Authorization")).toBe(false);
   });
+  it("hands back a file whose compact mesh is not derived yet", async () => {
+    // The backend omits `viewer_mesh_url` until the mesh exists; the page falls
+    // back to the STL route, so the absence must reach it unchanged.
+    respondWith({
+      name: "Public boat",
+      description: null,
+      has_thumbnail: false,
+      allow_download: false,
+      preview_look: "sky",
+      files: [{ id: 2, original_filename: "hull.stl", file_type: "stl", size_bytes: 10 }],
+    });
+
+    const result = await getSharedModel("abc");
+
+    expect(result.files[0]).not.toHaveProperty("viewer_mesh_url");
+  });
   it("cancels a public lookup when its caller leaves", async () => {
     let signal: AbortSignal | null | undefined;
     fetchMock.mockImplementation(
