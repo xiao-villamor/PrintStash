@@ -12,7 +12,7 @@ import hashlib
 from dataclasses import dataclass
 
 from sqlalchemy.orm import lazyload
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from app.db.models import File, FileType, Model
 from app.modules.storage.storage_backend.contracts import (
@@ -137,16 +137,47 @@ def should_represent_model(session: Session, model: Model, file_row: File) -> bo
     newest live mesh when it has one, and otherwise keeps the first thumbnail
     it got. A re-derivation of the current representative always refreshes it.
     """
+    # The library shows the active Design Version; another version's file
+    # never represents the Model.
+    if file_row.design_version_id != model.active_design_version_id:
+        return False
     if model.thumbnail_file_id is None or model.thumbnail_file_id == file_row.id:
         return True
     current = session.get(File, model.thumbnail_file_id)
-    if current is None or current.deleted_at is not None:
+    if (
+        current is None
+        or current.deleted_at is not None
+        or current.design_version_id != model.active_design_version_id
+    ):
         return True
     if file_row.file_type not in MESH_TYPES:
         return False
     if current.file_type not in MESH_TYPES:
         return True
     return (file_row.id or 0) > (current.id or 0)
+
+
+def represent_active_version(session: Session, model: Model) -> None:
+    """Point the Model at the thumbnail its active Design Version would choose.
+
+    The same rule as ``should_represent_model``: the newest live mesh with a
+    thumbnail, otherwise the oldest file that has one. A version whose
+    thumbnails are not derived yet leaves the Model without one until they are.
+    """
+    candidates = session.exec(
+        select(File)
+        .where(
+            File.design_version_id == model.active_design_version_id,
+            col(File.thumbnail_path).is_not(None),
+            col(File.deleted_at).is_(None),
+        )
+        .order_by(col(File.id).asc())
+    ).all()
+    meshes = [row for row in candidates if row.file_type in MESH_TYPES]
+    chosen = meshes[-1] if meshes else (candidates[0] if candidates else None)
+    model.thumbnail_file_id = None if chosen is None else chosen.id
+    model.thumbnail_path = None if chosen is None else chosen.thumbnail_path
+    session.add(model)
 
 
 def point_at(session: Session, file_row: File, key: str) -> None:

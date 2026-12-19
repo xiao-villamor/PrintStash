@@ -41,7 +41,7 @@ export interface ArtifactUploadStatus {
 }
 
 export interface ArtifactUploadCreate {
-  purpose: "model" | "gcode" | "revision" | "slicer" | "external_writeback";
+  purpose: "model" | "gcode" | "revision" | "design_version" | "slicer" | "external_writeback";
   target_role: string;
   target_id?: string | null;
   filename: string;
@@ -53,6 +53,10 @@ export interface ArtifactUploadCreate {
   tags?: string;
   source_hash?: string;
   target_library_id?: number;
+  /** A "design_version" upload: the parents of the version it creates. */
+  parent_version_ids?: number[];
+  version_label?: string;
+  version_notes?: string;
 }
 
 export interface ArtifactUploadPlan {

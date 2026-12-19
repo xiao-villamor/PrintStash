@@ -1,4 +1,5 @@
 "use client";
+import { versionFiles } from "@/features/library/design-versions";
 
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
@@ -105,10 +106,11 @@ export function LibraryModelInspector({
   const [downloading, setDownloading] = useState(false);
   const revisions = cardRevisions(detail.data);
   const recommended = revisions.find((file) => file.is_recommended) ?? revisions[0];
+  const activeFiles = detail.data
+    ? versionFiles(detail.data.files, detail.data.active_design_version_id)
+    : [];
   const downloadFile =
-    recommended ??
-    detail.data?.files.find((file) => file.file_type !== "gcode") ??
-    detail.data?.files[0];
+    recommended ?? activeFiles.find((file) => file.file_type !== "gcode") ?? activeFiles[0];
   const drag = useRef<{
     pointerId: number;
     startX: number;

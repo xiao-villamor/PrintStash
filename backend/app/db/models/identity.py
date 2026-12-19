@@ -258,6 +258,17 @@ class ShareLink(SQLModel, table=True):
     selected_file_ids_json: Optional[str] = Field(
         default=None, sa_column=Column(Text, nullable=True)
     )
+    # The one Design Version this link shows. A later version, even once
+    # activated, never appears on an existing link.
+    design_version_id: Optional[int] = Field(
+        default=None,
+        sa_column=Column(
+            Integer,
+            ForeignKey("design_versions.id", ondelete="CASCADE"),
+            nullable=True,
+            index=True,
+        ),
+    )
     access_count: int = Field(default=0)
 
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")

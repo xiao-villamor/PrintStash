@@ -35,6 +35,7 @@ function aGcode(over: Partial<FileRead> = {}): FileRead {
     original_filename: "part.gcode",
     file_type: "gcode",
     version: 1,
+    design_version_id: 1,
     size_bytes: 4096,
     sha256: "b".repeat(64),
     geometric_sha256: null,
@@ -60,6 +61,7 @@ function aShareLink(over: Partial<ShareLinkRead> = {}): ShareLinkRead {
     is_active: true,
     access_count: 0,
     revision_file_ids: null,
+    design_version_id: 1,
     ...over,
   };
 }

@@ -572,6 +572,7 @@ def thumbnail_items(
             Model.cover_filename,
             col(Model.thumbnail_file_id),
             col(Model.thumbnail_path),
+            col(Model.active_design_version_id),
         ).where(
             requested,
             # Bounding the access scope to the requested Models keeps SQLite
@@ -586,7 +587,13 @@ def thumbnail_items(
     from .previews import summaries as preview_summaries
 
     previews = preview_summaries(session, rows)
-    _, bounding_boxes = mesh_facts(session, list(models))
+    _, bounding_boxes = mesh_facts(
+        session,
+        {
+            model_id: model.active_design_version_id
+            for model_id, model in models.items()
+        },
+    )
     items = [
         BrowseThumbnail(
             model_id=model_id,

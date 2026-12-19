@@ -83,6 +83,7 @@ from tests.factories.inference import (
 from tests.factories.ingestion_scratch import build_ingestion_scratch_window
 from tests.factories.library import (
     build_collection,
+    build_design_version,
     build_file,
     build_metadata,
     build_model,
@@ -90,6 +91,7 @@ from tests.factories.library import (
     build_multipart_model,
     build_multipart_model_star,
     build_tag,
+    design_version_id_for,
     detached_collection,
     detached_file,
     detached_model,
@@ -261,6 +263,8 @@ __all__ = [
     "build_discovery_directory",
     "build_discovery_entry",
     "build_library_observation",
+    "build_design_version",
+    "design_version_id_for",
     "build_file",
     "build_filament_profile",
     "build_printer_profile",

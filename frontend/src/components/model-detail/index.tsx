@@ -55,6 +55,9 @@ import { useLocation } from "@tanstack/react-router";
 import {
   Files,
   FileText,
+  GitBranch,
+  GitCompareArrows,
+  Plus,
   Loader2,
   MoreHorizontal,
   Pencil,
@@ -84,18 +87,34 @@ import {
   keyboardOverlayOpen,
   modalOverlayOpen,
 } from "@/lib/keyboard-commands";
+import type { DesignVersionPage, DesignVersionRead } from "@/types";
+import { queryKeys } from "@/lib/query-client";
 import { ModelPrinterFileRead, ModelRead, TagRead } from "@/types";
 import type { EditingBase } from "@/types/editing";
 
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Input, inputClasses } from "@/components/ui/input";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { TabBar } from "@/components/ui/tabs";
 import { AddGcodeRevisionModal } from "./add-revision-modal";
 import { SimilarityQueue } from "@/components/similarity-queue";
 import { DocumentBrowser } from "@/components/document-browser";
 import { FilesTab } from "./files-tab";
+import { VersionStateChip } from "./design-versions/version-state-chip";
+import { versionName, versionTag } from "./design-versions/version-format";
+import { ActivationSuggestion } from "./design-versions/activation-suggestion";
+import {
+  activationSuggestion,
+  comparisonFor,
+  designVersionsKey,
+  requestedVersionNumber,
+  selectedDesignVersion,
+  useActivateDesignVersion,
+  useDesignVersions,
+  useRemoveDesignVersion,
+  versionFiles,
+} from "@/features/library/design-versions";
 import { ModelMetadataFields, type ModelMetaEditor } from "./model-metadata-fields";
 import {
   getModelDescription,
@@ -131,6 +150,48 @@ import { Localized } from "@/components/ui/localized";
 const GcodePreview = lazy(() =>
   import("./gcode-preview").then((m) => ({ default: m.GcodePreview })),
 );
+// The history, comparison (two 3D previews) and version dialogs open on
+// demand, so none of them belongs in the Model page's startup code.
+const VersionCompare = lazy(() =>
+  import("./design-versions/version-compare").then((m) => ({ default: m.VersionCompare })),
+);
+const DesignHistory = lazy(() =>
+  import("./design-versions/design-history").then((m) => ({ default: m.DesignHistory })),
+);
+const ActivateVersionDialog = lazy(() =>
+  import("./design-versions/activate-dialog").then((m) => ({
+    default: m.ActivateVersionDialog,
+  })),
+);
+const RemoveVersionDialog = lazy(() =>
+  import("./design-versions/remove-version-dialog").then((m) => ({
+    default: m.RemoveVersionDialog,
+  })),
+);
+const NewVersionDialog = lazy(() =>
+  import("./design-versions/new-version-dialog").then((m) => ({
+    default: m.NewVersionDialog,
+  })),
+);
+
+/** Says which version cards and quick print use while another one is shown. */
+function InactiveVersionNote({
+  selected,
+  active,
+}: {
+  selected: DesignVersionRead;
+  active: DesignVersionRead | null;
+}) {
+  if (selected.is_active || !active) return null;
+  return (
+    <p className="text-xs text-muted-foreground">
+      {uiText("designVersions.inspectingInactive", {
+        version: versionTag(selected),
+        active: versionTag(active),
+      })}
+    </p>
+  );
+}
 
 const compareBackLabel = {
   files: "Back to files",
@@ -160,6 +221,7 @@ interface BedSize {
 const DETAIL_SIDEBAR_STORAGE_KEY = "ps-model-detail-inspector-preferred-width";
 const DETAIL_PRIMARY_TABS = ["overview", "files", "documentation", "revisions", "history"] as const;
 const PRINT_DETAIL_SECTIONS = ["revisions", "settings", "costing"] as const;
+const NO_VERSIONS: DesignVersionRead[] = [];
 const DETAIL_SIDEBAR_MIN_WIDTH = 400;
 const DETAIL_SIDEBAR_MAX_WIDTH = 1100;
 
@@ -456,6 +518,67 @@ function ModelDetailPresentation({
       ? "overview"
       : requestedTab;
   const activePrimary = modelDetailParent(activeTab);
+  const queryClient = useQueryClient();
+  const designVersionsQuery = useDesignVersions(model.id, model.design_version_count > 0);
+  const designVersions = designVersionsQuery.data?.items ?? NO_VERSIONS;
+  const selectedVersion = selectedDesignVersion(
+    designVersions,
+    model.active_design_version_id,
+    requestedVersionNumber(searchParams.get("version")),
+  );
+  const activeVersion =
+    designVersions.find((version) => version.id === model.active_design_version_id) ?? null;
+  // Until the history arrives the active version stands in, so the page never
+  // shows, previews or prints another version's files.
+  const shownVersionId = selectedVersion?.id ?? model.active_design_version_id;
+  const filesInVersion = versionFiles(model.files, shownVersionId);
+  const multipleVersions = designVersions.length > 1;
+  const activateVersion = useActivateDesignVersion(model.id);
+  const [newVersionOpen, setNewVersionOpen] = useState(false);
+  const [activationTarget, setActivationTarget] = useState<DesignVersionRead | null>(null);
+  const removeVersion = useRemoveDesignVersion(model.id);
+  const [removalTarget, setRemovalTarget] = useState<DesignVersionRead | null>(null);
+  const canChangeVersions = canEditModel && auth.isAuthenticated;
+  const suggestedVersion = canChangeVersions
+    ? activationSuggestion(designVersions, model.active_design_version_id)
+    : null;
+  const [versionCompare, setVersionCompare] = useState<{ left: number; right: number } | null>(
+    null,
+  );
+  const [filesView, setFilesView] = useState<"versions" | "files" | null>(null);
+  const shownFilesView = filesView ?? (multipleVersions ? "versions" : "files");
+  function showVersion(number: number | null, tab?: TabKey) {
+    const params = new URLSearchParams(searchParams);
+    if (number === null) params.delete("version");
+    else params.set("version", String(number));
+    if (tab) {
+      tabIntent.current = tab;
+      params.set("tab", tab);
+    }
+    router.replace(`/models/${model.id}?${params}`, {
+      resetScroll: false,
+      state: location.state,
+    });
+  }
+  function requestNewVersion() {
+    if (!auth.isAuthenticated || !canEditModel) {
+      auth.showAuthRequiredToast();
+      return;
+    }
+    setNewVersionOpen(true);
+  }
+  function compareVersions(left: DesignVersionRead, right: DesignVersionRead) {
+    setVersionCompare({ left: left.id, right: right.id });
+  }
+  const compared = versionCompare && {
+    left: designVersions.find((version) => version.id === versionCompare.left),
+    right: designVersions.find((version) => version.id === versionCompare.right),
+  };
+  function startCompare() {
+    if (!selectedVersion) return;
+    const pair = comparisonFor(selectedVersion, activeVersion ?? null, designVersions);
+    if (pair) compareVersions(pair.reference, pair.compare);
+  }
   useLayoutEffect(() => {
     if (compareFocus.current !== activeTab) return;
     detailLayout.current?.querySelector<HTMLButtonElement>("[data-compare-origin]")?.focus();
@@ -796,8 +919,8 @@ function ModelDetailPresentation({
     !tags.find((t) => t.name.toLowerCase() === tagInput.trim().toLowerCase());
 
   const sortedFiles = useMemo(
-    () => normalizeRecommendedGcodeFiles([...model.files].sort((a, b) => a.version - b.version)),
-    [model.files],
+    () => normalizeRecommendedGcodeFiles([...filesInVersion].sort((a, b) => a.version - b.version)),
+    [filesInVersion],
   );
   const gcodeFiles = useMemo(
     () => sortedFiles.filter((f) => f.file_type === "gcode"),
@@ -837,7 +960,7 @@ function ModelDetailPresentation({
   );
   const overviewRevision = recommendedGcode ?? inspectedGcode;
   const requestedArtifact = Number(searchParams.get("artifact"));
-  const meshCandidates = model.files.filter(
+  const meshCandidates = filesInVersion.filter(
     (f) =>
       f.sliced_geometry !== "gcode_only" &&
       (f.file_type === "stl" ||
@@ -1049,13 +1172,75 @@ function ModelDetailPresentation({
             }
             modelId={model.id}
             librarySource={model.library_source}
+            designVersion={
+              selectedVersion
+                ? { id: selectedVersion.id, name: versionName(selectedVersion) }
+                : undefined
+            }
             onClose={() => setAddRevisionOpen(false)}
             onUploaded={async (updated) => {
               if (!(await setModel(updated))) return;
+              void queryClient.invalidateQueries({ queryKey: designVersionsKey(model.id) });
               setAddRevisionOpen(false);
               toast.success(uiText("G-code revision added"));
             }}
           />
+        )}
+        {newVersionOpen && selectedVersion && (
+          <Suspense fallback={null}>
+            <NewVersionDialog
+              modelId={model.id}
+              versions={designVersions}
+              basedOn={selectedVersion}
+              active={activeVersion}
+              onClose={() => setNewVersionOpen(false)}
+              onOpenVersion={(number) => {
+                setNewVersionOpen(false);
+                showVersion(number);
+              }}
+              onCreated={async () => {
+                const previous = new Set(designVersions.map((version) => version.id));
+                // The Model read and its history refresh together; the active version is unchanged.
+                await queryClient.invalidateQueries({ queryKey: queryKeys.model(model.id) });
+                const page = queryClient.getQueryData<DesignVersionPage>(
+                  designVersionsKey(model.id),
+                );
+                const created = page?.items.find((version) => !previous.has(version.id));
+                setNewVersionOpen(false);
+                toast.success(
+                  uiText("designVersions.created", {
+                    version: created ? versionTag(created) : "",
+                    active: activeVersion ? versionTag(activeVersion) : "",
+                  }),
+                );
+                if (created) showVersion(created.number, "files");
+              }}
+            />
+          </Suspense>
+        )}
+        {removalTarget && (
+          <Suspense fallback={null}>
+            <RemoveVersionDialog
+              version={removalTarget}
+              remove={removeVersion}
+              onClose={() => setRemovalTarget(null)}
+              onRemoved={() => {
+                setRemovalTarget(null);
+                showVersion(null);
+              }}
+            />
+          </Suspense>
+        )}
+        {activationTarget && activeVersion && (
+          <Suspense fallback={null}>
+            <ActivateVersionDialog
+              version={activationTarget}
+              active={activeVersion}
+              activate={activateVersion}
+              onClose={() => setActivationTarget(null)}
+              onActivated={() => setActivationTarget(null)}
+            />
+          </Suspense>
         )}
         {coverOpen && canEditModel && auth.isAuthenticated && (
           <ModelCoverEditor
@@ -1076,7 +1261,12 @@ function ModelDetailPresentation({
         <ShareDialog
           modelName={model.name}
           modelId={model.id}
-          files={model.files}
+          files={filesInVersion}
+          designVersion={
+            selectedVersion
+              ? { id: selectedVersion.id, name: versionName(selectedVersion) }
+              : undefined
+          }
           open={shareOpen}
           onClose={() => setShareOpen(false)}
         />
@@ -1278,20 +1468,54 @@ function ModelDetailPresentation({
               className="model-detail-heading flex flex-wrap items-center justify-between px-5 pt-4 pb-2.5 gap-2 bg-background shrink-0"
             >
               <div className="flex min-w-0 items-start gap-3 md:gap-4">
-                <div className="min-w-0 flex-1">
-                  <InlineTitleEditor
-                    title={model.name}
-                    fieldLabel={uiText("Model name")}
-                    canEdit={canEditModel && auth.isAuthenticated}
-                    open={renaming && canEditModel && auth.isAuthenticated}
-                    value={editName}
-                    onValueChange={setEditName}
-                    onOpen={() => enterEdit("name")}
-                    onCancel={cancelEdit}
-                    onSave={() => saveEdit()}
-                    saveBlocked={editProblem !== null}
-                    busy={saving}
-                  />
+                <div
+                  className={cn(
+                    "min-w-0",
+                    // The version selector sits beside the title, not at the far edge.
+                    !(selectedVersion && multipleVersions && !renaming) && "flex-1",
+                  )}
+                >
+                  {/* Favorite marks the Model itself, so it stays with its name
+                      rather than among the commands. */}
+                  <div className="flex min-w-0 items-center gap-1">
+                    <InlineTitleEditor
+                      title={model.name}
+                      fieldLabel={uiText("Model name")}
+                      canEdit={canEditModel && auth.isAuthenticated}
+                      open={renaming && canEditModel && auth.isAuthenticated}
+                      value={editName}
+                      onValueChange={setEditName}
+                      onOpen={() => enterEdit("name")}
+                      onCancel={cancelEdit}
+                      onSave={() => saveEdit()}
+                      saveBlocked={editProblem !== null}
+                      busy={saving}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="model-detail-favorite shrink-0"
+                      aria-pressed={model.starred}
+                      aria-label={
+                        model.starred
+                          ? uiText("Remove {value1} from favorites", { value1: model.name })
+                          : uiText("Add {value1} to favorites", { value1: model.name })
+                      }
+                      title={model.starred ? uiText("Favorited") : uiText("Favorite")}
+                      onClick={() => void toggleFavorite()}
+                      disabled={starBusy || !auth.isAuthenticated}
+                    >
+                      <Star
+                        aria-hidden
+                        className={
+                          model.starred
+                            ? "size-4.5 fill-primary text-primary"
+                            : "size-4.5 text-muted-foreground"
+                        }
+                      />
+                    </Button>
+                  </div>
                   {renaming && editProblem && (
                     <div className="space-y-2 border-t border-border pt-3 text-xs">
                       <Button size="sm" variant="outline" onClick={cancelEdit} disabled={saving}>
@@ -1356,45 +1580,61 @@ function ModelDetailPresentation({
                     </div>
                   )}
                 </div>
+                {selectedVersion && multipleVersions && !renaming && (
+                  <div className="model-detail-version flex shrink-0 items-center gap-3 self-center">
+                    <select
+                      aria-label={uiText("designVersions.designVersion")}
+                      value={selectedVersion.id}
+                      onChange={(event) => {
+                        const next = designVersions.find(
+                          (version) => version.id === Number(event.target.value),
+                        );
+                        if (next) showVersion(next.is_active ? null : next.number);
+                      }}
+                      className={cn(inputClasses, "w-auto max-w-72 py-0 text-sm")}
+                    >
+                      {designVersions.map((version) => (
+                        <option key={version.id} value={version.id}>
+                          {versionName(version)}
+                          {version.archived_at ? ` (${uiText("designVersions.archived")})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                    {activeVersion && (
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="sm"
+                        className="h-auto px-0"
+                        aria-label={uiText("designVersions.showActive", {
+                          version: versionTag(activeVersion),
+                        })}
+                        onClick={() => showVersion(null)}
+                      >
+                        {uiText("designVersions.activeIs", { version: versionTag(activeVersion) })}
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="model-detail-actions ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 <>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="model-detail-favorite"
-                    aria-pressed={model.starred}
-                    aria-label={
-                      model.starred
-                        ? uiText("Remove {value1} from favorites", { value1: model.name })
-                        : uiText("Add {value1} to favorites", { value1: model.name })
-                    }
-                    title={model.starred ? uiText("Favorited") : uiText("Favorite")}
-                    onClick={() => void toggleFavorite()}
-                    disabled={starBusy || !auth.isAuthenticated}
-                  >
-                    <Star
-                      aria-hidden
-                      className={
-                        model.starred
-                          ? "h-5 w-5 fill-primary text-primary"
-                          : "h-5 w-5 text-muted-foreground"
-                      }
-                    />
-                    <span className="model-detail-action-label">{uiText("Favorite")}</span>
-                  </Button>
-                  {canEditModel && auth.isAuthenticated && (
+                  {multipleVersions && (
                     <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="model-detail-edit"
-                      aria-label={uiText("Edit details")}
-                      title={uiText("Edit details")}
-                      onClick={() => enterEdit()}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      aria-pressed={versionCompare !== null}
+                      onClick={() => (versionCompare ? setVersionCompare(null) : startCompare())}
                     >
-                      <Pencil className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
-                      <span className="model-detail-action-label">{uiText("Edit")}</span>
+                      <GitCompareArrows className="size-4" aria-hidden />
+                      {uiText("designVersions.compare")}
+                    </Button>
+                  )}
+                  {selectedVersion && canEditModel && auth.isAuthenticated && (
+                    <Button type="button" variant="outline" size="sm" onClick={requestNewVersion}>
+                      <Plus className="size-4" aria-hidden />
+                      {uiText("designVersions.newVersion")}
                     </Button>
                   )}
                   <Button
@@ -1418,6 +1658,22 @@ function ModelDetailPresentation({
             </header>
           }
         >
+          {canEditModel && auth.isAuthenticated && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                // The item unmounts with the menu: let the dialog return focus to More.
+                actionsOpener.current?.focus({ preventScroll: true });
+                setActionsOpen(false);
+                enterEdit();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:bg-popover-hover focus-visible:outline-none"
+            >
+              <Pencil className="size-4" aria-hidden />
+              {uiText("Edit details")}
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"
@@ -1464,10 +1720,34 @@ function ModelDetailPresentation({
 
         {/* Two-Column Layout. On mobile the panels stack and the whole area
           scrolls; on desktop each pane keeps its own fixed height. */}
+        {compared?.left && compared.right && (
+          <Suspense
+            fallback={
+              <div className="flex min-h-64 items-center justify-center">{ViewerFallback}</div>
+            }
+          >
+            <VersionCompare
+              modelName={model.name}
+              versions={designVersions}
+              files={model.files}
+              left={compared.left}
+              right={compared.right}
+              onChange={compareVersions}
+              onActivate={canEditModel && auth.isAuthenticated ? setActivationTarget : undefined}
+              onViewDetails={(version) => {
+                setVersionCompare(null);
+                showVersion(version.is_active ? null : version.number, "files");
+              }}
+              onClose={() => setVersionCompare(null)}
+            />
+          </Suspense>
+        )}
+        {/* Comparing keeps the detail mounted, so closing returns to the same view. */}
         <div
           ref={detailLayout}
           className="model-detail-layout flex-1 min-h-0"
           data-expanded={previewExpanded}
+          style={compared?.left && compared.right ? { display: "none" } : undefined}
         >
           {/* Source preview and Model facts remain mounted across inspector tabs. */}
           <div className="model-detail-visual">
@@ -1745,6 +2025,17 @@ function ModelDetailPresentation({
               <div ref={detailTabBody} className="model-detail-tab-body space-y-4">
                 {activeTab === "overview" && (
                   <div className="space-y-3.5">
+                    {suggestedVersion && activeVersion && (
+                      <ActivationSuggestion
+                        modelId={model.id}
+                        suggested={suggestedVersion}
+                        active={activeVersion}
+                        onActivate={setActivationTarget}
+                      />
+                    )}
+                    {selectedVersion && multipleVersions && (
+                      <InactiveVersionNote selected={selectedVersion} active={activeVersion} />
+                    )}
                     <ModelPrintSummary
                       revision={overviewRevision}
                       estimates={summaryEstimates}
@@ -1820,7 +2111,7 @@ function ModelDetailPresentation({
                   <ProductionCosting
                     key={`costing-${model.id}`}
                     modelId={model.id}
-                    files={model.files.filter(
+                    files={filesInVersion.filter(
                       (file) => file.file_type === "stl" || file.file_type === "gcode",
                     )}
                     initialFileId={inspectedGcode?.id ?? meshFile?.id ?? null}
@@ -1912,6 +2203,15 @@ function ModelDetailPresentation({
                     {uiText("Retry")}
                   </Button>
                 )}
+                {activeTab === "revisions" && selectedVersion && multipleVersions && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-base font-semibold">{versionName(selectedVersion)}</h2>
+                      <VersionStateChip state={selectedVersion.is_active ? "active" : null} />
+                    </div>
+                    <InactiveVersionNote selected={selectedVersion} active={activeVersion} />
+                  </div>
+                )}
                 {(activeTab === "revisions" ||
                   (activeTab === "files" && compareOrigin === "files")) && (
                   <RevisionsTab
@@ -1950,7 +2250,7 @@ function ModelDetailPresentation({
                     onLogPrint={logPrint}
                     modelId={model.id}
                     gcodeFiles={gcodeFiles}
-                    allFiles={model.files}
+                    allFiles={filesInVersion}
                     printerFilesByFileId={printerFilesByFileId}
                     onModel={setModel}
                     onAddRevision={requestAddRevision}
@@ -1960,50 +2260,111 @@ function ModelDetailPresentation({
 
                 {activeTab === "files" && compareOrigin !== "files" && (
                   <div className="space-y-5">
-                    <FilesTab
-                      modelId={model.id}
-                      onCompare={
-                        sourceFiles.length >= 2 ? () => openComparison("files") : undefined
-                      }
-                      fileFacts={(file) =>
-                        meshFile?.id === file.id ? (
-                          <GeometryFacts
-                            modelId={model.id}
-                            sourceFile={file}
-                            measurement={geometryMeasurement}
-                          />
-                        ) : null
-                      }
-                      sourcePlateCount={
-                        meshFile && plates.length > 1
-                          ? { fileId: meshFile.id, count: plates.length }
-                          : null
-                      }
-                      sourceFiles={sourceFiles}
-                      previewFailure={
-                        meshFile &&
-                        previewFeedback?.url === getAssetUrl(`/api/v1/files/${meshFile.id}/stl`) &&
-                        previewFeedback.reason !== null
-                          ? { fileId: meshFile.id, reason: previewFeedback.reason }
-                          : null
-                      }
-                      trashedSourceFiles={model.trashed_source_files ?? []}
-                      canEdit={canEditModel}
-                      onModel={setModel}
-                    />
-                    <RelatedProfiles
-                      modelId={model.id}
-                      revisionNumber={
-                        overviewRevision
-                          ? (overviewRevision.gcode_revision_number ?? overviewRevision.version)
-                          : undefined
-                      }
-                      revisionEstimate={
-                        revisionEstimate && "time" in revisionEstimate
-                          ? revisionEstimate
-                          : undefined
-                      }
-                    />
+                    {selectedVersion && (
+                      <nav
+                        aria-label={uiText("designVersions.filesSections")}
+                        className="flex flex-wrap gap-1 border-b border-border pb-2"
+                      >
+                        {(["versions", "files"] as const).map((view) => (
+                          <Button
+                            key={view}
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            aria-current={shownFilesView === view ? "page" : undefined}
+                            onClick={() => setFilesView(view)}
+                            className={
+                              shownFilesView === view
+                                ? "bg-foreground/12 px-2.5 text-foreground"
+                                : "px-2.5 text-muted-foreground"
+                            }
+                          >
+                            {view === "versions" ? (
+                              <GitBranch className="size-4" aria-hidden />
+                            ) : (
+                              <Files className="size-4" aria-hidden />
+                            )}
+                            {view === "versions"
+                              ? uiText("designVersions.versionsCount", {
+                                  count: designVersions.length,
+                                })
+                              : uiText("designVersions.filesIn", {
+                                  version: versionTag(selectedVersion),
+                                })}
+                          </Button>
+                        ))}
+                      </nav>
+                    )}
+                    {selectedVersion && shownFilesView === "versions" ? (
+                      <Suspense
+                        fallback={
+                          <div className="flex min-h-40 items-center justify-center">
+                            {ViewerFallback}
+                          </div>
+                        }
+                      >
+                        <DesignHistory
+                          versions={designVersions}
+                          selected={selectedVersion}
+                          active={activeVersion}
+                          onSelect={(version) =>
+                            showVersion(version.is_active ? null : version.number)
+                          }
+                          onActivate={canChangeVersions ? setActivationTarget : undefined}
+                          onCompare={compareVersions}
+                          onViewGcode={() => openSection("revisions")}
+                          onRemove={canChangeVersions ? setRemovalTarget : undefined}
+                        />
+                      </Suspense>
+                    ) : (
+                      <>
+                        <FilesTab
+                          modelId={model.id}
+                          onCompare={
+                            sourceFiles.length >= 2 ? () => openComparison("files") : undefined
+                          }
+                          fileFacts={(file) =>
+                            meshFile?.id === file.id ? (
+                              <GeometryFacts
+                                modelId={model.id}
+                                sourceFile={file}
+                                measurement={geometryMeasurement}
+                              />
+                            ) : null
+                          }
+                          sourcePlateCount={
+                            meshFile && plates.length > 1
+                              ? { fileId: meshFile.id, count: plates.length }
+                              : null
+                          }
+                          sourceFiles={sourceFiles}
+                          previewFailure={
+                            meshFile &&
+                            previewFeedback?.url ===
+                              getAssetUrl(`/api/v1/files/${meshFile.id}/stl`) &&
+                            previewFeedback.reason !== null
+                              ? { fileId: meshFile.id, reason: previewFeedback.reason }
+                              : null
+                          }
+                          trashedSourceFiles={model.trashed_source_files ?? []}
+                          canEdit={canEditModel}
+                          onModel={setModel}
+                        />
+                        <RelatedProfiles
+                          modelId={model.id}
+                          revisionNumber={
+                            overviewRevision
+                              ? (overviewRevision.gcode_revision_number ?? overviewRevision.version)
+                              : undefined
+                          }
+                          revisionEstimate={
+                            revisionEstimate && "time" in revisionEstimate
+                              ? revisionEstimate
+                              : undefined
+                          }
+                        />
+                      </>
+                    )}
                   </div>
                 )}
 

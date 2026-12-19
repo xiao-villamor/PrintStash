@@ -19,11 +19,19 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app.core.config import settings
-from app.db.models import File, FileRevisionStatus, FileType, Job, Metadata, Model
+from app.db.models import (
+    DesignVersion,
+    File,
+    FileRevisionStatus,
+    FileType,
+    Job,
+    Metadata,
+    Model,
+)
 from app.db.scopes import live
 from app.schemas.orca import OrcaNativeContext
 from tests._env import use_local_storage
-from tests.factories import bearer
+from tests.factories import bearer, build_design_version
 from tests.integration.api.v1._ingest_assertions import completed_job
 from tests.paths import FIXTURES_DIR
 
@@ -387,6 +395,71 @@ class TestIngestOrcaNativeContext:
 
         assert response.status_code == 409, response.text
         assert response.json()["detail"] == "orca_source_ambiguous"
+
+    def test_attaches_to_the_design_version_holding_the_source(
+        self,
+        tmp_path: Path,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        make_model,
+        make_file,
+        single_context: dict,
+    ) -> None:
+        use_local_storage(tmp_path)
+        model = make_model("Versioned Benchy")
+        make_file(model, file_type=FileType.STL, filename="original.stl")
+        v1 = db_session.get(DesignVersion, model.active_design_version_id)
+        assert v1 is not None
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        make_file(
+            model, file_type=FileType.STL, filename="3dbenchy.stl", design_version=v2
+        )
+
+        payload = completed_job(
+            client,
+            client.post(
+                "/api/v1/ingest/orca",
+                headers=auth_headers,
+                files={"file": ("benchy.gcode", GCODE, "text/plain")},
+                data=_orca_data(single_context),
+            ),
+        )
+
+        revision = db_session.get(File, payload["file_id"])
+        assert revision is not None
+        assert revision.design_version_id == v2.id
+        db_session.refresh(model)
+        assert model.active_design_version_id == v1.id
+
+    def test_rejects_a_source_name_shared_by_two_versions(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        make_model,
+        make_file,
+        single_context: dict,
+    ) -> None:
+        model = make_model("Renamed Benchy")
+        make_file(model, file_type=FileType.STL, filename="3dbenchy.stl")
+        v1 = db_session.get(DesignVersion, model.active_design_version_id)
+        assert v1 is not None
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        make_file(
+            model, file_type=FileType.STL, filename="3dbenchy.stl", design_version=v2
+        )
+
+        response = client.post(
+            "/api/v1/ingest/orca",
+            headers=auth_headers,
+            files={"file": ("benchy.gcode", GCODE, "text/plain")},
+            data=_orca_data(single_context),
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "orca_source_version_ambiguous"
+        assert db_session.exec(select(Job)).all() == []
 
     def test_ignores_a_trashed_source_artifact(
         self,

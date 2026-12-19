@@ -16,13 +16,14 @@ from pathlib import Path
 import pytest
 from sqlmodel import Session
 
-from app.db.models import FileType
+from app.db.models import DesignVersion, FileType
 from app.modules.media.thumbnail_publication import (
     ThumbnailPublicationError,
     point_at,
     publish_thumbnail,
 )
 from app.modules.storage.storage_backend.runtime import get_backend
+from tests.factories import build_design_version
 from tests.factories.protocols import MakeFile, MakeModel
 
 WEBP = b"RIFF\x1a\x00\x00\x00WEBPVP8 thumbnail-bytes"
@@ -226,6 +227,48 @@ class TestPointAt:
         db_session.refresh(model)
         assert model.thumbnail_file_id == gcode.id
 
+
+    def test_an_inactive_versions_mesh_never_represents_the_model(
+        self, db_session: Session, make_model: MakeModel, make_file: MakeFile
+    ) -> None:
+        model = make_model()
+        active = make_file(model, file_type=FileType.STL)
+        v1 = db_session.get(DesignVersion, active.design_version_id)
+        assert v1 is not None
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        # Newer and a mesh, but the library still shows v1.
+        upcoming = make_file(model, file_type=FileType.STL, design_version=v2)
+        point_at(db_session, active, "thumbs/v1.webp")
+
+        point_at(db_session, upcoming, "thumbs/v2.webp")
+        db_session.commit()
+
+        db_session.refresh(model)
+        db_session.refresh(upcoming)
+        assert (model.thumbnail_file_id, model.thumbnail_path) == (
+            active.id,
+            "thumbs/v1.webp",
+        )
+        assert upcoming.thumbnail_path == "thumbs/v2.webp"
+
+    def test_replaces_a_representative_from_a_version_no_longer_active(
+        self, db_session: Session, make_model: MakeModel, make_file: MakeFile
+    ) -> None:
+        model = make_model()
+        old = make_file(model, file_type=FileType.STL)
+        v1 = db_session.get(DesignVersion, old.design_version_id)
+        assert v1 is not None
+        v2 = build_design_version(db_session, model, parents=(v1,), activate=True)
+        gcode = make_file(model, file_type=FileType.GCODE, design_version=v2)
+        model.thumbnail_file_id, model.thumbnail_path = old.id, "thumbs/v1.webp"
+        db_session.add(model)
+        db_session.commit()
+
+        point_at(db_session, gcode, "thumbs/gcode.webp")
+        db_session.commit()
+
+        db_session.refresh(model)
+        assert model.thumbnail_file_id == gcode.id
 
 class TestPublicationEnrollment:
     def test_same_thumbnail_can_retry_after_enrollment(

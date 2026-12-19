@@ -69,7 +69,7 @@ def published(row: ArtifactDerivative, sha256: str) -> PreviewManifest | None:
     return manifest if manifest.source_sha256 == sha256 else None
 
 
-def _ranked_files(model_ids: BindParameter, meshless_ids):
+def _ranked_files(model_ids: BindParameter, meshless_ids, versions):
     return (
         select(
             col(File.id).label("id"),
@@ -84,6 +84,8 @@ def _ranked_files(model_ids: BindParameter, meshless_ids):
         )
         .where(
             col(File.model_id).in_(model_ids),
+            # Only the Design Version the preview stands for.
+            col(File.design_version_id).in_(versions),
             col(File.file_type).in_(MESH_TYPES),
             col(File.id).not_in(meshless_ids),
             live(File),
@@ -130,9 +132,14 @@ def _preview_queries(dialect: str) -> _PreviewQueries:
         request["cover_filename"].as_string().label("cover_filename"),
         request["thumbnail_file_id"].as_integer().label("thumbnail_file_id"),
         request["thumbnail_path"].as_string().label("thumbnail_path"),
+        request["design_version_id"].as_integer().label("design_version_id"),
     ).cte("requested_previews")
     archives = meshless_archive_rows(dialect, model_ids).cte("preview_archives")
-    selected = _ranked_files(model_ids, select(archives.c.file_id))
+    selected = _ranked_files(
+        model_ids,
+        select(archives.c.file_id),
+        select(requested.c.design_version_id),
+    )
     thumbnail = (
         select(col(ArtifactDerivative.id))
         .where(
@@ -173,7 +180,13 @@ def _preview_queries(dialect: str) -> _PreviewQueries:
             selected,
             and_(selected.c.model_id == requested.c.model_id, selected.c.position == 1),
         )
-        .outerjoin(archives, archives.c.model_id == requested.c.model_id)
+        .outerjoin(
+            archives,
+            and_(
+                archives.c.model_id == requested.c.model_id,
+                archives.c.design_version_id == requested.c.design_version_id,
+            ),
+        )
         .order_by(archives.c.file_version.desc(), archives.c.recipe_version.desc())
     )
     source_images = (
@@ -209,6 +222,7 @@ def _preview_sources(session: Session, models: Sequence[CoverSource]):
                     "cover_filename": model.cover_filename,
                     "thumbnail_file_id": model.thumbnail_file_id,
                     "thumbnail_path": model.thumbnail_path,
+                    "design_version_id": model.active_design_version_id,
                 }
                 for model in models
             ],

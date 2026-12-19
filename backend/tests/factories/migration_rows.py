@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import (
     Boolean,
+    Column,
     Connection,
     Date,
     DateTime,
@@ -199,20 +200,23 @@ def orm_writable(engine: Engine) -> Iterator[None]:
     """Let the current ORM factories seed a database at an older revision.
 
     The factories build rows through the current models, which map every
-    column added since that revision; the older table refuses them. For the
-    block, each missing column of an existing table is added as a plain
-    nullable column, and it is dropped again before the migration under test
-    runs, so the upgrade sees the old schema with rows an older release could
-    have written (the extra columns held nothing it would not).
+    column and table added since that revision; the older schema refuses them.
+    For the block, each missing column of an existing table is added as a plain
+    nullable column and each missing table is created with plain columns and no
+    constraints. Both are dropped again before the migration under test runs,
+    so the upgrade sees the old schema with rows an older release could have
+    written (the extra columns and tables held nothing it would have had).
     """
     from sqlmodel import SQLModel
 
     added: list[tuple[str, str]] = []
+    lent: list[Table] = []
     with engine.begin() as connection:
         schema = inspect(connection)
         existing = set(schema.get_table_names())
         for table in SQLModel.metadata.sorted_tables:
             if table.name not in existing:
+                lent.append(_plain_copy(table))
                 continue
             present = {column["name"] for column in schema.get_columns(table.name)}
             for column in table.columns:
@@ -223,14 +227,39 @@ def orm_writable(engine: Engine) -> Iterator[None]:
                     f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {kind}'
                 )
                 added.append((table.name, column.name))
+        for table in lent:
+            table.create(connection)
     try:
         yield
     finally:
         with engine.begin() as connection:
+            for table in reversed(lent):
+                table.drop(connection)
             for table_name, column_name in reversed(added):
                 connection.exec_driver_sql(
                     f'ALTER TABLE "{table_name}" DROP COLUMN "{column_name}"'
                 )
+
+
+def _plain_copy(table: Table) -> Table:
+    """*table*'s columns without constraints, defaults or indexes.
+
+    A table added after the seeded revision can reference columns that
+    revision lacks, so only its primary key is kept.
+    """
+    return Table(
+        table.name,
+        MetaData(),
+        *(
+            Column(
+                column.name,
+                column.type,
+                primary_key=column.primary_key,
+                autoincrement=column.autoincrement,
+            )
+            for column in table.columns
+        ),
+    )
 
 
 def seed_schema_row(connection, table: str, **values: object) -> None:

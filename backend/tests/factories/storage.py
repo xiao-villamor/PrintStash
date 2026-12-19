@@ -53,7 +53,10 @@ from app.modules.storage.storage_ownership import (
     record_creation,
 )
 from tests.factories._support import nth, reject_aliases, save, unique_hash
-from tests.factories.library import _demote_current_recommendation
+from tests.factories.library import (
+    _demote_current_recommendation,
+    design_version_id_for,
+)
 
 
 def store_owned_bytes(
@@ -267,12 +270,15 @@ def build_stored_file(
         # Same invariant `build_file` maintains: at most one recommended live
         # G-code per model. Two builders disagreeing on this would be its own
         # trap, since a test cannot see which one it happened to use.
-        _demote_current_recommendation(session, model)
+        _demote_current_recommendation(
+            session, model, design_version_id_for(session, model)
+        )
     overrides.setdefault("sha256", hashlib.sha256(data).hexdigest())
     return save(
         session,
         File(
             model_id=model.id,
+            design_version_id=design_version_id_for(session, model),
             path=key,
             original_filename=name,
             file_type=file_type,
@@ -323,6 +329,7 @@ def build_unowned_file(
         session,
         File(
             model_id=model.id,
+            design_version_id=design_version_id_for(session, model),
             path=key,
             original_filename=name,
             file_type=file_type,

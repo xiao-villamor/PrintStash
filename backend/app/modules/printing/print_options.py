@@ -57,14 +57,21 @@ def print_options(
     model_id: int,
     printer: Printer,
     *,
+    design_version_id: int | None,
     cost_basis: PrintCostBasis,
     limit: int,
     plate_index: int | None = None,
 ) -> PrintOptionsRead:
+    """Rank one Design Version's known-good Revisions for *printer*.
+
+    Only that version's G-code is considered: a Model whose active version
+    has none offers no option rather than another version's file.
+    """
     assert printer.id is not None
     known_good = (
         live(File),
         File.model_id == model_id,
+        File.design_version_id == design_version_id,
         File.file_type == FileType.GCODE,
         File.revision_status == FileRevisionStatus.KNOWN_GOOD,
     )
@@ -184,6 +191,7 @@ def print_options(
     options.sort(key=lambda row: (row[0], row[1].file_id))
     return PrintOptionsRead(
         model_id=model_id,
+        design_version_id=design_version_id,
         printer_id=printer.id,
         printer_status=printer.status,
         currency=runtime_config.currency(session),

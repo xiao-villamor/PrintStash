@@ -100,6 +100,7 @@ from app.modules.ingestion import library_transfer, staging_leases
 from app.modules.ingestion.ingestion import add_gcode_revision_to_model
 from app.modules.library import commands as model_commands
 from app.modules.library import (
+    design_versions,
     model_covers,
     provenance,
     revisions,
@@ -1439,6 +1440,12 @@ def add_gcode_revision(
     revision_status: Optional[FileRevisionStatus] = Form(FileRevisionStatus.NEEDS_TEST),
     revision_notes: Optional[str] = Form(None, max_length=4096),
     is_recommended: bool = Form(False),
+    design_version_id: Optional[int] = Form(
+        None,
+        ge=1,
+        description="Design Version the revision was sliced from; required when "
+        "the model has several.",
+    ),
     actor: CommandActor = Depends(require_command_writer),
 ) -> ModelRead:
     with command_session(actor) as (session, current_user):
@@ -1455,6 +1462,10 @@ def add_gcode_revision(
         ):
             raise HTTPException(status_code=400, detail="unsupported_file_type")
 
+        assert model.id is not None
+        design = design_versions.revision_target(session, model.id, design_version_id)
+        if design_version_id is not None:
+            design_versions.require_open_version(session, model.id, design_version_id)
         staged = _stage_gcode_upload(file, suffix)
         try:
             # Hashing and publishing the bytes are blocking file I/O; parsing and
@@ -1468,6 +1479,7 @@ def add_gcode_revision(
                 revision_status=revision_status,
                 revision_notes=revision_notes,
                 is_recommended=is_recommended,
+                design=design,
             )
         except Exception:
             staged.unlink(missing_ok=True)
@@ -1959,7 +1971,9 @@ def update_model(
     description=(
         "Updates G-code revision fields for a file under a model. Only G-code "
         "files are supported. Marking a file recommended clears the marker from "
-        "other G-code files on the same model."
+        "the other G-code files of its Design Version. The marker is never simply "
+        "removed: unmarking the recommended Revision returns 409 "
+        "recommended_revision_required; mark another Revision instead."
     ),
 )
 def update_file_revision(

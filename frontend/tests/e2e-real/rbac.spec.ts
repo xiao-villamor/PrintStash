@@ -164,10 +164,8 @@ test.describe("role-based access", () => {
     try {
       await v.page.goto(modelUrl);
       await expect(v.page.getByRole("heading", { name: model })).toBeVisible();
-      await expect(v.page.getByRole("button", { name: "Edit details", exact: true })).toHaveCount(
-        0,
-      );
       await v.page.getByRole("button", { name: "More model actions", exact: true }).click();
+      await expect(modelActionItem(v.page, "Edit details")).toHaveCount(0);
       await expect(modelActionItem(v.page, "Delete model")).toBeDisabled();
     } finally {
       await v.context.close();

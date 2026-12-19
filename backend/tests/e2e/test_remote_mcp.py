@@ -40,6 +40,7 @@ from app.modules.identity.mcp_oauth import PrintStashOAuth
 from tests.factories import (
     build_collection,
     build_derivative,
+    build_design_version,
     build_file,
     build_job,
     build_material_requirement,
@@ -455,6 +456,7 @@ class TestRemoteMcp:
             "search_models",
             "find_models",
             "get_download_link",
+            "list_design_versions",
             "upload_model",
             "update_model",
             "preview_batch_change",
@@ -530,6 +532,26 @@ class TestRemoteMcp:
         assert response.status_code == 200, response.text
         assert not response.json()["result"].get("isError"), response.text
         assert response.json()["result"]["structuredContent"]["items"] == []
+
+    async def test_reads_a_models_design_history(self, remote, e2e_db):
+        model = build_model(e2e_db, "Camera mount")
+        v1 = build_design_version(e2e_db, model, label="Original")
+        build_design_version(e2e_db, model, parents=(v1,), label="Braced")
+
+        response = await call(
+            remote,
+            "tools/call",
+            {"name": "list_design_versions", "arguments": {"model_id": model.id}},
+            bearer="read-only",
+        )
+
+        assert not response.json()["result"].get("isError"), response.text
+        history = response.json()["result"]["structuredContent"]
+        assert [
+            (item["number"], item["label"], [p["number"] for p in item["parents"]])
+            for item in history["items"]
+        ] == [(2, "Braced", [1]), (1, "Original", [])]
+        assert history["active_design_version_id"] == v1.id
 
     async def test_read_scope_cannot_write(self, remote):
         response = await call(

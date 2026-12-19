@@ -1,3 +1,4 @@
+import { versionFiles } from "@/features/library/design-versions";
 import { useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { onAuthChange } from "@/lib/auth-store";
@@ -24,8 +25,10 @@ export function useCardDetail(id: number, enabled: boolean) {
   return { ref, admitted: admitted && active, data: active ? query.data : undefined };
 }
 
+/** The active Design Version's Revisions: what a card prints by default. */
 export function cardRevisions(model: ModelRead | undefined) {
-  return normalizeRecommendedGcodeFiles(model?.files ?? [])
+  const files = model ? versionFiles(model.files, model.active_design_version_id) : [];
+  return normalizeRecommendedGcodeFiles(files)
     .filter((file) => file.file_type === "gcode")
     .sort((a, b) => b.version - a.version);
 }

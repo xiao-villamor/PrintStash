@@ -43,6 +43,8 @@ from app.core.time import utcnow
 from app.db.models import (
     ArtifactProvenanceLink,
     CollectionTagLink,
+    DesignVersion,
+    DesignVersionParent,
     File,
     FileRevisionStatus,
     FileTagLink,
@@ -74,6 +76,7 @@ from app.schemas.provenance import CaptureManifestV2
 from tests._env import use_local_storage
 from tests.factories import (
     build_collection,
+    build_design_version,
     build_file,
     build_model,
     build_multipart_model,
@@ -1397,6 +1400,152 @@ class TestImportArchive:
                 library_transfer.import_archive(db_session, archive_path, user)
         finally:
             archive_path.unlink(missing_ok=True)
+
+
+class TestDesignHistoryTransfer:
+    """A portable archive carries the Design Version graph, not just files."""
+
+    def _branched(self, db: Session, tmp_path: Path) -> tuple[User, Model]:
+        user, model, _ = _seed(db, tmp_path)
+        v1 = db.get(DesignVersion, model.active_design_version_id)
+        assert v1 is not None
+        v2 = build_design_version(db, model, parents=(v1,), label="Lighter")
+        v3 = build_design_version(db, model, parents=(v1,), label="Braced")
+        build_design_version(
+            db, model, parents=(v2, v3), label="Merged", notes="Both", activate=True
+        )
+        for version, name in ((v2, "lighter"), (v3, "braced")):
+            data = f"solid {name}\nendsolid {name}\n".encode()
+            blob = tmp_path / "files" / "calibration-cube" / name / f"{name}.stl"
+            blob.parent.mkdir(parents=True)
+            blob.write_bytes(data)
+            build_file(
+                db,
+                model,
+                design_version=version,
+                path=str(blob),
+                filename=f"{name}.stl",
+                size_bytes=len(data),
+                sha256=hashlib.sha256(data).hexdigest(),
+            )
+        db.refresh(model)
+        return user, model
+
+    @staticmethod
+    def _graph(db: Session, model: Model) -> list[tuple]:
+        versions = db.exec(
+            select(DesignVersion)
+            .where(DesignVersion.model_id == model.id)
+            .order_by(DesignVersion.number)  # type: ignore[arg-type]
+        ).all()
+        number = {version.id: version.number for version in versions}
+        graph = []
+        for version in versions:
+            parents = db.exec(
+                select(DesignVersionParent.parent_version_id)
+                .where(DesignVersionParent.version_id == version.id)
+                .order_by(DesignVersionParent.position)  # type: ignore[arg-type]
+            ).all()
+            files = db.exec(
+                select(File.original_filename).where(
+                    File.design_version_id == version.id
+                )
+            ).all()
+            graph.append(
+                (
+                    version.number,
+                    version.label,
+                    version.notes,
+                    [number[parent] for parent in parents],
+                    sorted(files),
+                    version.id == model.active_design_version_id,
+                )
+            )
+        return graph
+
+    def test_the_whole_history_survives_a_round_trip(
+        self, db_session: Session, tmp_path: Path, auth_headers: dict[str, str]
+    ) -> None:
+        user, model = self._branched(db_session, tmp_path)
+        exported = self._graph(db_session, model)
+        archive_path = library_transfer.create_archive(db_session, user)
+        try:
+            _rewrite_manifest(
+                archive_path,
+                lambda manifest: manifest["models"][0].update(
+                    {"hash": "c" * 64, "slug": "imported-history"}
+                ),
+            )
+            library_transfer.import_archive(db_session, archive_path, user)
+
+            imported = db_session.exec(
+                select(Model).where(Model.hash == "c" * 64)
+            ).one()
+            assert self._graph(db_session, imported) == exported
+        finally:
+            archive_path.unlink(missing_ok=True)
+
+    def test_an_archive_without_history_imports_as_one_version(
+        self, db_session: Session, tmp_path: Path, auth_headers: dict[str, str]
+    ) -> None:
+        user, _, _ = _seed(db_session, tmp_path)
+        archive_path = library_transfer.create_archive(db_session, user)
+        try:
+
+            def legacy(manifest: dict) -> None:
+                portable = manifest["models"][0]
+                portable.update({"hash": "d" * 64, "slug": "legacy-history"})
+                portable.pop("design_versions")
+                portable.pop("active_design_version_source_id")
+                for artifact in portable["artifacts"]:
+                    artifact.pop("design_version_source_id")
+
+            _rewrite_manifest(archive_path, legacy)
+            library_transfer.import_archive(db_session, archive_path, user)
+
+            imported = db_session.exec(
+                select(Model).where(Model.hash == "d" * 64)
+            ).one()
+            assert self._graph(db_session, imported) == [
+                (1, None, None, [], ["cube.stl"], True)
+            ]
+        finally:
+            archive_path.unlink(missing_ok=True)
+
+    @pytest.mark.parametrize(
+        "history",
+        [
+            # A parent that is not an earlier version would make a cycle.
+            [
+                {"source_id": 1, "number": 1, "parent_source_ids": [2]},
+                {"source_id": 2, "number": 2, "parent_source_ids": []},
+            ],
+            [{"source_id": 1, "number": 1, "parent_source_ids": [1]}],
+            [
+                {"source_id": 1, "number": 1},
+                {"source_id": 2, "number": 2, "parent_source_ids": [1, 1]},
+            ],
+            [{"source_id": 1, "number": 1}, {"source_id": 2, "number": 1}],
+        ],
+        ids=["later-parent", "self-parent", "duplicate-parent", "duplicate-number"],
+    )
+    def test_refuses_a_history_that_is_not_an_acyclic_graph(
+        self, history: list[dict]
+    ) -> None:
+        portable = {
+            "source_id": 1,
+            "name": "Bracket",
+            "slug": "bracket",
+            "hash": "e" * 64,
+        }
+        library_transfer.PortableModel.model_validate(
+            portable | {"design_versions": [{"source_id": 1, "number": 1}]}
+        )
+
+        with pytest.raises(ValueError, match="design version"):
+            library_transfer.PortableModel.model_validate(
+                portable | {"design_versions": history}
+            )
 
 
 class TestPortableVolumeEvidence:

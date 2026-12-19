@@ -44,6 +44,7 @@ function aFile(over: Partial<FileRead> = {}): FileRead {
     original_filename: "cube.stl",
     file_type: "stl",
     version: 1,
+    design_version_id: 1,
     size_bytes: 2048,
     sha256: "a".repeat(64),
     geometric_sha256: null,
@@ -80,6 +81,8 @@ function aModel(over: Partial<ModelRead> = {}): ModelRead {
     files: [aFile()],
     starred: false,
     derivatives_revision: "0",
+    active_design_version_id: 1,
+    design_version_count: 1,
     ...over,
   };
 }
@@ -152,8 +155,9 @@ async function openActions(user: ReturnType<typeof userEvent.setup>) {
 /** Open the metadata drawer while the Model page remains visible. */
 async function openEdit(user: ReturnType<typeof userEvent.setup>) {
   await user.click(
-    await within(screen.getByRole("banner")).findByRole("button", { name: "Edit details" }),
+    await within(screen.getByRole("banner")).findByRole("button", { name: "More model actions" }),
   );
+  await user.click(await screen.findByRole("menuitem", { name: "Edit details" }));
   await screen.findByRole("textbox", { name: "Name" });
 }
 
@@ -369,8 +373,9 @@ describe("ModelDetail", () => {
       expect(screen.getByRole("textbox", { name: "Model name" })).toHaveValue("Saved title");
       expect(screen.getByRole("textbox", { name: "Model name" })).toHaveAttribute("readonly");
       await user.click(
-        within(screen.getByRole("banner")).getByRole("button", { name: "Edit details" }),
+        within(screen.getByRole("banner")).getByRole("button", { name: "More model actions" }),
       );
+      await user.click(screen.getByRole("menuitem", { name: "Edit details" }));
       expect(screen.getByRole("textbox", { name: "Model name" })).toHaveAttribute("readonly");
       expect(app.requestsWithMethod("PATCH")).toHaveLength(1);
       await act(async () => {
@@ -565,6 +570,17 @@ describe("ModelDetail", () => {
 
       expect(headers).toEqual(['"model-1-eaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-v1"']);
       expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("My draft");
+    });
+
+    it("returns focus to More when Edit details is cancelled", async () => {
+      const user = userEvent.setup();
+      renderDetail();
+      await openEdit(user);
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull());
+      expect(
+        within(screen.getByRole("banner")).getByRole("button", { name: "More model actions" }),
+      ).toHaveFocus();
     });
 
     it("keeps a confirmed edit after an older read finishes", async () => {

@@ -23,6 +23,7 @@ const artifact: FileRead = {
   original_filename: "bracket.stl",
   file_type: "stl",
   version: 1,
+  design_version_id: 1,
   gcode_revision_number: null,
   size_bytes: 1024,
   sha256: "b".repeat(64),
@@ -58,6 +59,8 @@ const updatedModel: ModelRead = {
   files: [{ ...artifact, tags: ["Existing", "Workshop"] }],
   starred: false,
   derivatives_revision: "0",
+  active_design_version_id: 1,
+  design_version_count: 1,
 };
 
 describe("FilesTab", () => {
@@ -72,6 +75,18 @@ describe("FilesTab", () => {
     expect(screen.getByRole("article", { name: "bracket.stl" })).toHaveTextContent(
       new Date(artifact.uploaded_at).toLocaleDateString("de"),
     );
+  });
+  it("never shows a file's storage number where a design version tag belongs", () => {
+    renderApp(
+      <FilesTab
+        modelId={1}
+        sourceFiles={[{ ...artifact, version: 9 }]}
+        canEdit={false}
+        onModel={() => {}}
+      />,
+      { routes: { "GET /api/v1/files/7/derivatives": json([]) } },
+    );
+    expect(screen.getByRole("article", { name: "bracket.stl" })).not.toHaveTextContent(/\bv9\b/);
   });
   it("associates the current preview failure with its source file", async () => {
     renderApp(

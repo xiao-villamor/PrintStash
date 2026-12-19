@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 from app.db.models import (
     FileType,
 )
+from app.db.session import ensure_sentinel_version
 
 
 def ensure_unattributed_artifact(session: Session) -> tuple[int, int]:
@@ -34,6 +35,7 @@ def ensure_unattributed_artifact(session: Session) -> tuple[int, int]:
     if f is None:
         f = File(
             model_id=model.id,
+            design_version_id=ensure_sentinel_version(session, model),
             path="/dev/null",
             original_filename="__external__",
             file_type=FileType.GCODE,

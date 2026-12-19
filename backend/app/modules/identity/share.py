@@ -18,7 +18,7 @@ from sqlmodel import Session, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
-from app.db.models import File, FileType, Metadata, Model, ShareLink
+from app.db.models import DesignVersion, File, FileType, Metadata, Model, ShareLink
 from app.db.scopes import live
 from app.modules.identity.auth import _token_hash
 from app.schemas.previews import ModelPreviewRead
@@ -52,6 +52,7 @@ def to_read(link: ShareLink) -> ShareLinkRead:
         revoked_at=link.revoked_at,
         allow_download=link.allow_download,
         revision_file_ids=_selected_file_ids(link),
+        design_version_id=link.design_version_id,
         access_count=link.access_count,
         created_at=link.created_at,
         is_active=is_active(link),
@@ -65,9 +66,24 @@ def create_share(
     expires_in_days: int,
     allow_download: bool,
     revision_file_ids: list[int] | None = None,
+    design_version_id: int | None = None,
     created_by: int | None,
 ) -> tuple[ShareLink, str]:
-    """Create a share link, returning (row, raw_token). Only the hash is stored."""
+    """Create a share link, returning (row, raw_token). Only the hash is stored.
+
+    The link is pinned to one Design Version, the active one unless another
+    is named, so publishing or activating a later version never changes what
+    an existing link shows.
+    """
+    model = session.get(Model, model_id)
+    if model is None:
+        raise OperationError("model_not_found", kind=ErrorKind.NOT_FOUND)
+    if design_version_id is None:
+        design_version_id = model.active_design_version_id
+    else:
+        version = session.get(DesignVersion, design_version_id)
+        if version is None or version.model_id != model_id:
+            raise OperationError("design_version_not_found", kind=ErrorKind.NOT_FOUND)
     raw_token = secrets.token_urlsafe(_TOKEN_BYTES)
     days = max(1, min(expires_in_days, 365))
     selected_ids: list[int] | None = None
@@ -78,6 +94,7 @@ def create_share(
         selected = session.exec(
             select(File.id)
             .where(File.model_id == model_id)
+            .where(File.design_version_id == design_version_id)
             .where(File.file_type == FileType.GCODE)
             .where(live(File))
             .where(File.id.in_(deduped_ids))  # type: ignore[attr-defined]
@@ -91,6 +108,7 @@ def create_share(
         expires_at=utcnow() + timedelta(days=days),
         allow_download=allow_download,
         selected_file_ids_json=json.dumps(selected_ids) if selected_ids else None,
+        design_version_id=design_version_id,
         created_by=created_by,
     )
     session.add(link)
@@ -163,7 +181,7 @@ def public_detail(
     model = session.get(Model, link.model_id)
     assert model is not None  # resolve_share already validated liveness
     selected_ids = _selected_file_ids(link)
-    gcode_revision_numbers = _gcode_revision_numbers(session, link.model_id)
+    gcode_revision_numbers = _gcode_revision_numbers(session, link)
     rows = session.exec(
         select(File, Metadata)
         .where(File.model_id == link.model_id)
@@ -213,9 +231,8 @@ def public_detail(
         previews=previews,
         name=model.name,
         description=model.description,
-        has_thumbnail=bool(
-            model.cover_filename or model.thumbnail_file_id or model.thumbnail_path
-        ),
+        has_thumbnail=bool(model.cover_filename)
+        or shared_thumbnail_file_id(session, link, model) is not None,
         allow_download=link.allow_download,
         files=files,
         preview_look=preview_look,
@@ -239,9 +256,28 @@ def share_file_or_404(session: Session, link: ShareLink, file_id: int) -> File:
     return f
 
 
+def shared_thumbnail_file_id(
+    session: Session, link: ShareLink, model: Model
+) -> int | None:
+    """The Model's automatic thumbnail, when its Artifact is shared by *link*."""
+    if model.thumbnail_file_id is None:
+        return None
+    thumbnail = session.get(File, model.thumbnail_file_id)
+    if thumbnail is None or thumbnail.deleted_at is not None:
+        return None
+    return thumbnail.id if _file_allowed(link, thumbnail) else None
+
+
 def _file_allowed(
     link: ShareLink, file_row: File, selected_ids: list[int] | None = None
 ) -> bool:
+    # Only the pinned Design Version is shared; a link without one (created
+    # for a Model that had no Artifact yet) shares no Artifact.
+    if (
+        link.design_version_id is None
+        or file_row.design_version_id != link.design_version_id
+    ):
+        return False
     selected_ids = (
         selected_ids if selected_ids is not None else _selected_file_ids(link)
     )
@@ -250,10 +286,12 @@ def _file_allowed(
     return file_row.file_type != FileType.GCODE or file_row.id in selected_ids
 
 
-def _gcode_revision_numbers(session: Session, model_id: int) -> dict[int, int]:
+def _gcode_revision_numbers(session: Session, link: ShareLink) -> dict[int, int]:
+    """Number Revisions within the shared Design Version, as the owner sees them."""
     rows = session.exec(
         select(File)
-        .where(File.model_id == model_id)
+        .where(File.model_id == link.model_id)
+        .where(File.design_version_id == link.design_version_id)
         .where(File.file_type == FileType.GCODE)
         .where(live(File))
         .order_by(File.version.asc())  # type: ignore[attr-defined]

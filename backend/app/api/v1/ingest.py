@@ -57,7 +57,7 @@ from app.modules.ingestion import (
     staging_leases,
 )
 from app.modules.ingestion import background as ingest_background
-from app.modules.library import taxonomy
+from app.modules.library import design_versions, taxonomy
 from app.modules.storage import storage
 from app.modules.work import service as work_service
 from app.schemas.ingest import (
@@ -217,6 +217,30 @@ def _resolve_name(model_name: Optional[str], original_filename: str) -> str:
     return (model_name or stem).strip() or stem
 
 
+def _sliced_design_version(
+    session: Session, resolution: orca.SourceResolution, source_hash: str | None
+) -> int:
+    """The Design Version sliced G-code belongs to, proven or refused.
+
+    A verified source digest names its version exactly. Without one, the
+    source filename must occur in a single version: two versions with the same
+    filename are never told apart by guessing, and neither is the active one
+    nor the newest assumed.
+    """
+    assert resolution.model is not None
+    if source_hash:
+        owner = design_versions.source_owner(session, source_hash.lower())
+        if owner is None or owner[0] != resolution.model.id:
+            raise HTTPException(status_code=422, detail="orca_source_identity_conflict")
+        if owner[1] is not None:
+            return owner[1]
+    if len(resolution.design_version_ids) > 1:
+        raise HTTPException(status_code=409, detail="orca_source_version_ambiguous")
+    if not resolution.design_version_ids:
+        raise HTTPException(status_code=404, detail="orca_source_not_found")
+    return resolution.design_version_ids[0]
+
+
 def _orca_suffix(original_filename: str) -> str:
     """Preserve Orca's compound G-code container extension."""
     if original_filename.lower().endswith(".gcode.3mf"):
@@ -306,10 +330,9 @@ def ingest_orca(
             resolution = orca.resolve_source_model(session, current_user, context)
             if resolution.status == "matched":
                 assert resolution.model is not None
-                if source_hash and source_hash.lower() != resolution.model.hash.lower():
-                    raise HTTPException(
-                        status_code=422, detail="orca_source_identity_conflict"
-                    )
+                design_version_id = _sliced_design_version(
+                    session, resolution, source_hash
+                )
                 resolved_source_hash = resolution.model.hash
                 attached_to_source = True
             elif (
@@ -331,6 +354,8 @@ def ingest_orca(
                     status_code=422, detail="orca_source_identity_conflict"
                 )
             selection = {"native_context": orca.stored_context(context)}
+            if attached_to_source:
+                selection["design_version_id"] = design_version_id
             if submission_id is not None:
                 assert current_user.id is not None
                 try:

@@ -71,6 +71,7 @@
     "remark-gfm": "^4.0.1",
     "sonner": "^2.0.7",
     "three": "0.186.1",
+    "three-mesh-bvh": "0.10.1",
     "three-stdlib": "^2.36.1"
   },
   "devDependencies": {

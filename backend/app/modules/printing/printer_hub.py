@@ -2789,6 +2789,7 @@ class PrinterHub:
                     original_filename=filename,
                     file_type=file_type,
                     blob_hash=blob_hash,
+                    design=ingestion.SourceDesign(blob_hash),
                     ingestion_key=f"bambu-job-{job_id}",
                 ),
                 session_factory=self._session_factory,

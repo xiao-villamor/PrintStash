@@ -36,6 +36,7 @@ function aRevision(over: Partial<FileRead> = {}): FileRead {
     original_filename: "part_0.2mm.gcode",
     file_type: "gcode",
     version: 1,
+    design_version_id: 1,
     gcode_revision_number: 1,
     size_bytes: 4096,
     sha256: "b".repeat(64),
@@ -75,6 +76,8 @@ function aModel(over: Partial<ModelRead> = {}): ModelRead {
     files: [],
     starred: false,
     derivatives_revision: "0",
+    active_design_version_id: 1,
+    design_version_count: 1,
     ...over,
   };
 }
@@ -319,6 +322,7 @@ describe("RevisionsTab", () => {
           aRevision({
             id: 21,
             version: 2,
+            design_version_id: 1,
             gcode_revision_number: 2,
             revision_label: "Final",
             revision_notes: "Fit confirmed.",

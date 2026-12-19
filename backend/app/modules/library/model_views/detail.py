@@ -7,11 +7,13 @@ from collections import defaultdict
 from typing import Literal
 from typing import cast as type_cast
 
+from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import (
     CollectionRole,
+    DesignVersion,
     ExternalLibrary,
     File,
     FileType,
@@ -222,6 +224,12 @@ def detail(session: Session, model_id: int, user: User) -> ModelRead | None:
         created_at=m.created_at,
         updated_at=m.updated_at,
         files=_file_reads_with_revisions(session, files_with_meta, model_id),
+        active_design_version_id=m.active_design_version_id,
+        design_version_count=session.exec(
+            select(func.count())
+            .select_from(DesignVersion)
+            .where(DesignVersion.model_id == model_id)
+        ).one(),
         trashed_source_files=[
             TrashedSourceFileRead(id=file.id, original_filename=file.original_filename)
             for file in trashed_sources

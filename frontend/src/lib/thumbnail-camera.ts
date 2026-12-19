@@ -133,3 +133,34 @@ export function screenshotHasForeground(pixels: Uint8Array): boolean {
   }
   return false;
 }
+
+/**
+ * Moves `camera` along its line of sight, keeping its direction, until a box
+ * of `size` about the origin reaches `fill` of the screen, edge to edge, on
+ * its longer side. The corners go through the camera's real perspective, so
+ * a flat part close to the camera is not cut off, unlike a fit that leaves a
+ * thumbnail's margin for every shape.
+ */
+export function frameBoxTightly(
+  camera: THREE.PerspectiveCamera,
+  size: THREE.Vector3,
+  fill: number,
+): void {
+  const half = size.clone().multiplyScalar(0.5);
+  const corner = new THREE.Vector3();
+  // A corner behind or beside the camera projects meaninglessly: start outside the box.
+  const outside = half.length() * 1.1;
+  if (camera.position.length() < outside) camera.position.setLength(outside);
+  for (let pass = 0; pass < 12; pass += 1) {
+    camera.updateMatrixWorld();
+    let extent = 0;
+    for (const x of [-half.x, half.x])
+      for (const y of [-half.y, half.y])
+        for (const z of [-half.z, half.z]) {
+          corner.set(x, y, z).project(camera);
+          extent = Math.max(extent, Math.abs(corner.x), Math.abs(corner.y));
+        }
+    if (!(extent > 0) || Math.abs(extent - fill) < 0.005) return;
+    camera.position.multiplyScalar(extent / fill);
+  }
+}

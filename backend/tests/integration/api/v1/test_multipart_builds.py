@@ -4,6 +4,7 @@ import pytest
 from sqlmodel import select
 
 from app.db.models import FileType, PrintJob, PrintJobState
+from tests.factories import build_design_version, build_file
 
 
 @pytest.fixture
@@ -80,6 +81,42 @@ class TestMultipartBuilds:
         data, _ = build
         assert data["parts"][0]["required_units"] == 4
         assert data["parts"][0]["missing_units"] == 4
+
+    def test_a_build_starts_from_each_members_active_design_version(
+        self, client, auth_headers, db_session, make_model
+    ):
+        """A newer version's recommended G-code is not the design the library shows."""
+        model = make_model("Bracket")
+        v1 = build_design_version(db_session, model)
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        # The newer version's G-code is written first, so it has the lower id.
+        build_file(
+            db_session, model, design_version=v2, filename="v2.gcode", recommended=True
+        )
+        active = build_file(
+            db_session, model, design_version=v1, filename="v1.gcode", recommended=True
+        )
+        assembly = client.post(
+            "/api/v1/multipart-models", headers=auth_headers, json={"name": "Shelf"}
+        ).json()
+        client.put(
+            f"/api/v1/multipart-models/{assembly['id']}",
+            headers=auth_headers,
+            json={"parts": [{"name": "Bracket", "choices": [{"model_id": model.id}]}]},
+        ).raise_for_status()
+
+        response = client.post(
+            "/api/v1/multipart-builds",
+            headers=auth_headers,
+            json={
+                "multipart_model_id": assembly["id"],
+                "name": "Wall shelf",
+                "object_quantity": 1,
+            },
+        )
+
+        assert response.status_code == 201, response.text
+        assert response.json()["parts"][0]["revision_id"] == active.id
 
     def test_build_without_revision_remains_a_draft(self, build):
         data, _ = build

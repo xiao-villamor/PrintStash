@@ -247,6 +247,30 @@ def init_db(engine: Engine | None = None) -> None:
     SQLModel.metadata.create_all(eng)
 
 
+def ensure_sentinel_version(session: Session, model) -> int:
+    """The Design Version holding the external-print sentinel File.
+
+    The sentinel Model is never shown in the library; its one version exists
+    only because every File belongs to a Design Version.
+    """
+    from app.db.models import DesignVersion, DesignVersionOrigin
+
+    assert model.id is not None
+    if model.active_design_version_id is not None:
+        return model.active_design_version_id
+    version = DesignVersion(
+        model_id=model.id, number=1, origin=DesignVersionOrigin.MIGRATED
+    )
+    session.add(version)
+    session.flush()
+    model.active_design_version_id = version.id
+    model.next_design_version_number = 2
+    session.add(model)
+    session.flush()
+    assert version.id is not None
+    return version.id
+
+
 def _ensure_sentinel_rows() -> None:
     """Create sentinel Model + File rows used by external (non-vault) print jobs."""
     from app.db.models import (
@@ -278,6 +302,7 @@ def _ensure_sentinel_rows() -> None:
         if sentinel_file is None:
             sentinel_file = File(
                 model_id=sentinel_model.id,
+                design_version_id=ensure_sentinel_version(session, sentinel_model),
                 path="/dev/null",
                 original_filename="__external__",
                 file_type=FileType.GCODE,

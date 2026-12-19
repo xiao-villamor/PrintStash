@@ -38,12 +38,16 @@ export function ShareDialog({
   modelId,
   modelName,
   files,
+  designVersion,
   open,
   onClose,
 }: {
   modelId: number;
   modelName?: string;
-  files: FileRead[];
+  /** The files of the shared Design Version only. */
+  files: readonly FileRead[];
+  /** The version the link pins; omitted, the server pins the active one. */
+  designVersion?: { id: number; name: string };
   open: boolean;
   onClose: () => void;
 }) {
@@ -101,6 +105,7 @@ export function ShareDialog({
         expires_in_days: expiresInDays,
         allow_download: allowDownload,
         revision_file_ids: revisionScope === "selected" ? selectedRevisionIds : null,
+        design_version_id: designVersion?.id,
       });
       const full = shareUrl(created.url);
       setLastToken(full);
@@ -171,6 +176,14 @@ export function ShareDialog({
           <div className="mb-5 grid grid-cols-[1fr_2fr] gap-4 bg-plate p-4 text-field">
             <span className="text-muted-foreground">{uiText("Model")}</span>
             <span className="break-words">{modelName}</span>
+            {designVersion && (
+              <>
+                <span className="text-muted-foreground">
+                  {uiText("designVersions.designVersion")}
+                </span>
+                <span className="break-words">{designVersion.name}</span>
+              </>
+            )}
           </div>
         )}
         <p className="mb-4 text-field text-muted-foreground">

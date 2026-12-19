@@ -11,6 +11,7 @@ UploadPurpose = Literal[
     "model",
     "gcode",
     "revision",
+    "design_version",
     "archive",
     "browser_capture",
     "url_import",
@@ -36,6 +37,12 @@ class ArtifactUploadCreate(BaseModel):
     revision_status: FileRevisionStatus | None = FileRevisionStatus.NEEDS_TEST
     revision_notes: str | None = Field(default=None, max_length=4096)
     is_recommended: bool = False
+    # A "revision" joins this Design Version; required when the Model has
+    # several. A "design_version" names the parents of the version it creates.
+    design_version_id: int | None = Field(default=None, ge=1)
+    parent_version_ids: list[int] | None = Field(default=None, max_length=8)
+    version_label: str | None = Field(default=None, max_length=128)
+    version_notes: str | None = Field(default=None, max_length=4096)
 
     @field_validator("filename")
     @classmethod

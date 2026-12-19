@@ -92,6 +92,7 @@ class SQLRevisionUnitOfWork:
                     version=file.version,
                     file_type=file.file_type.value,
                     is_recommended=file.is_recommended,
+                    design_version_id=file.design_version_id,
                 )
             )
         return RevisionState(

@@ -32,6 +32,7 @@ from app.db.models import (
 from app.db.session import get_session
 from app.modules.analytics.queue_advice import QueueAdvice, read_queue_advice
 from app.modules.identity import printer_rbac, rbac
+from app.modules.library import design_versions
 from app.modules.printing import (
     feed_assignments,
     fleet,
@@ -182,6 +183,11 @@ def get_print_options(
     cost_basis: PrintCostBasis = Query(default="material"),
     limit: int = Query(default=5, ge=1, le=50),
     plate_index: int | None = Query(default=None, ge=1),
+    design_version_id: int | None = Query(
+        default=None,
+        ge=1,
+        description="Design Version to print; defaults to the active one",
+    ),
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> PrintOptionsRead:
@@ -197,10 +203,14 @@ def get_print_options(
     printer = session.get(Printer, printer_id)
     if printer is None or printer.deleted_at is not None:
         raise HTTPException(status_code=404, detail="printer_not_found")
+    if design_version_id is not None:
+        # An explicit print may name any version, archived ones included.
+        design_versions.version_of(session, model_id, design_version_id)
     return print_options.print_options(
         session,
         model_id,
         printer,
+        design_version_id=design_version_id or model.active_design_version_id,
         cost_basis=cost_basis,
         limit=limit,
         plate_index=plate_index,

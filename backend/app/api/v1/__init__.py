@@ -13,6 +13,7 @@ from app.api.v1 import (
     config,
     cost_lots,
     cost_reports,
+    design_versions,
     documents,
     energy,
     energy_alerts,
@@ -83,6 +84,7 @@ api_router.include_router(work.router)
 api_router.include_router(inbox.router)
 api_router.include_router(maintenance.router)
 api_router.include_router(models.router)
+api_router.include_router(design_versions.router)
 api_router.include_router(outliner.router)
 
 install_optional_routes(api_router)

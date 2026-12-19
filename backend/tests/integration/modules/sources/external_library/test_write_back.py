@@ -46,6 +46,7 @@ from app.modules.ingestion.ingestion import (
     ingest_staged_file,
     resolve_write_target,
 )
+from app.modules.library.design_versions import revision_target
 from app.modules.sources import external_library
 from app.modules.sources.root_binding import ExternalRootBindingError
 from app.modules.work.jobs import jobs
@@ -191,6 +192,7 @@ class TestIngestIntoExternalLibrary:
         rev = add_gcode_revision_to_model(
             session=db_session,
             model=model,
+            design=revision_target(db_session, model.id, None),
             staged_path=staged,
             original_filename="bracket-v2.gcode",
             revision_label="v2",
@@ -229,6 +231,7 @@ class TestIngestIntoExternalLibrary:
         revision = add_gcode_revision_to_model(
             session=db_session,
             model=model,
+            design=revision_target(db_session, model.id, None),
             staged_path=staged,
             original_filename="bracket-v2.gcode",
             revision_label="v2",

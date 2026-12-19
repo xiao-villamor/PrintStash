@@ -11,7 +11,7 @@ import json
 import math
 
 from sqlalchemy import update
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
@@ -249,11 +249,15 @@ def create(session: Session, user: User, payload: BuildCreate) -> MultipartBuild
             (choice["model_id"] for choice in choices if choice["name"] is not None),
             None,
         )
+        # A build starts from each member's active Design Version, the
+        # design the library shows; another version is an explicit choice.
         recommended = (
             session.exec(
                 select(File)
+                .join(Model, col(Model.id) == File.model_id)
                 .where(
                     File.model_id == selected_id,
+                    File.design_version_id == Model.active_design_version_id,
                     File.file_type == FileType.GCODE,
                     File.is_recommended,
                     live(File),

@@ -408,13 +408,15 @@ class TestPurgeExpiredTrash:
 
         from app.core.config import _overlay
 
-        model = make_model("Long expired", deleted_at=utcnow() - timedelta(days=90))
+        model_id = make_model(
+            "Long expired", deleted_at=utcnow() - timedelta(days=90)
+        ).id
         monkeypatch.setitem(_overlay, "trash_retention_days", 30)
 
         response = client.delete("/api/v1/models/trash/expired", headers=auth_headers)
 
         assert response.status_code == 200, response.text
-        assert model.id in response.json()["purged_model_ids"]
+        assert model_id in response.json()["purged_model_ids"]
 
     def test_keeps_a_model_still_inside_its_retention(
         self,

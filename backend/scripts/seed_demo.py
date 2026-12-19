@@ -40,8 +40,14 @@ from app.db.models import (
     PrintJobState,
     Tag,
 )
-from app.db.session import _engine
-from app.modules.storage.storage_backend.runtime import get_backend
+from app.db.session import get_session_factory
+from app.modules.administration.runtime_config import apply_overlay
+from app.modules.library.design_versions import (
+    SourceDesign,
+    place_artifact,
+    record_model_source,
+)
+from app.modules.storage.storage_backend.runtime import get_backend, init_backend
 from app.modules.storage.storage_ownership import delete_owned_key, record_creation
 
 # Marker written into every seeded row's notes/description so --wipe is exact.
@@ -148,14 +154,25 @@ def wipe(session: Session) -> None:
                 )
         session.exec(delete(PrintJob).where(PrintJob.model_id.in_(ids)))
         session.exec(delete(ModelTagLink).where(ModelTagLink.model_id.in_(ids)))
-        session.exec(delete(File).where(File.model_id.in_(ids)))
+        # The thumbnail pointer references a file about to go.
         for m in models:
-            session.delete(m)
+            m.thumbnail_file_id = None
+            session.add(m)
+        session.flush()
+        session.exec(delete(File).where(File.model_id.in_(ids)))
+        # A bulk delete: the tag links are already gone, so the ORM must not
+        # try to remove them again. The schema cascades the version history.
+        session.exec(delete(Model).where(Model.id.in_(ids)))
     for table, field in ((Printer, "notes"), (FilamentProfile, "notes"), (PrinterProfile, "notes")):
         for row in session.exec(select(table).where(getattr(table, field) == _DEMO_MARKER)).all():
             session.delete(row)
-    for c in session.exec(select(Collection).where(Collection.readme == _DEMO_MARKER)).all():
+    demo_collections = session.exec(
+        select(Collection).where(Collection.readme == _DEMO_MARKER)
+    ).all()
+    # Children before their parents.
+    for c in sorted(demo_collections, key=lambda c: c.path.count("/"), reverse=True):
         session.delete(c)
+        session.flush()
     for t in session.exec(select(Tag).where(Tag.name.in_(TAGS))).all():
         session.delete(t)
     session.commit()
@@ -258,6 +275,11 @@ def seed(session: Session) -> None:
         session.add(m)
         session.commit()
         session.refresh(m)
+        assert m.id is not None
+        # Every Artifact belongs to a Design Version; the first one makes v1
+        # active, as an upload would.
+        record_model_source(session, m)
+        v1 = place_artifact(session, m.id, SourceDesign(m.hash), FileType.STL)
 
         files: list[File] = []
         mesh = File(
@@ -265,6 +287,7 @@ def seed(session: Session) -> None:
             path=str(data_dir / slug / "v1" / f"{name}.stl"),
             original_filename=f"{name}.stl",
             file_type=FileType.STL,
+            design_version_id=v1.id,
             version=1,
             size_bytes=rng.randint(120_000, 9_000_000),
             sha256=f"{rng.getrandbits(256):064x}",
@@ -273,6 +296,9 @@ def seed(session: Session) -> None:
         session.add(mesh)
         files.append(mesh)
 
+        # files.version counts a Model's stored files, so the mesh keeps 1.
+        # A version recommends at most one Revision.
+        recommended = False
         for version in range(1, rng.randint(2, 4)):
             status = rng.choice(
                 [
@@ -287,7 +313,8 @@ def seed(session: Session) -> None:
                 path=str(data_dir / slug / f"v{version}" / f"{name} v{version}.gcode"),
                 original_filename=f"{name} v{version}.gcode",
                 file_type=FileType.GCODE,
-                version=version,
+                design_version_id=v1.id,
+                version=version + 1,
                 size_bytes=rng.randint(400_000, 30_000_000),
                 sha256=f"{rng.getrandbits(256):064x}",
                 revision_label=rng.choice(["0.4 draft", "0.4 quality", "0.6 structural", "0.2 detail"]),
@@ -295,9 +322,10 @@ def seed(session: Session) -> None:
                 revision_notes=rng.choice(
                     ["Warped at the corners.", "Great surface finish.", "Needs a brim.", None]
                 ),
-                is_recommended=status == FileRevisionStatus.KNOWN_GOOD,
+                is_recommended=not recommended and status == FileRevisionStatus.KNOWN_GOOD,
                 uploaded_at=created + timedelta(days=version),
             )
+            recommended = recommended or g.is_recommended
             session.add(g)
             files.append(g)
         session.commit()
@@ -386,10 +414,17 @@ def seed(session: Session) -> None:
     )
 
 
-if __name__ == "__main__":
-    with Session(_engine) as session:
-        if "--wipe" in sys.argv:
-            wipe(session)
-        else:
-            wipe(session)  # idempotent: re-seeding replaces the previous demo set
+def main(argv: list[str]) -> None:
+    with get_session_factory().session() as session:
+        # A standalone process has no composition root: load the stored
+        # configuration (it names the installation the storage roots are
+        # bound to) and bind storage, as startup does.
+        apply_overlay(session)
+        init_backend()
+        wipe(session)  # idempotent: re-seeding replaces the previous demo set
+        if "--wipe" not in argv:
             seed(session)
+
+
+if __name__ == "__main__":
+    main(sys.argv)

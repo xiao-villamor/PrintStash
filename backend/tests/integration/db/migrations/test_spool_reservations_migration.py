@@ -27,6 +27,7 @@ from tests.factories import (
     build_system_config,
     build_user,
 )
+from tests.factories.migration_rows import orm_writable
 from tests.factories.ops import build_spool_consumption_receipt
 
 PREVIOUS = "cc29cf6481bd"
@@ -53,7 +54,7 @@ class TestSpoolReservationUpgrade:
             command.upgrade(config, PREVIOUS)
         engine = create_engine(normalize_database_url(url))
         try:
-            with Session(engine) as session:
+            with orm_writable(engine), Session(engine) as session:
                 user = build_user(session, superuser=True)
                 system = build_system_config(
                     session,

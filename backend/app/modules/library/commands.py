@@ -572,11 +572,18 @@ def update_file_revision(
             notes = payload.revision_notes
             file_row.revision_notes = notes.strip() if notes and notes.strip() else None
         if "is_recommended" in fields:
+            # Each Design Version with live G-code keeps exactly one
+            # recommended Revision: another one can take the marker, but it
+            # is never simply removed.
             make_recommended = bool(payload.is_recommended)
+            if not make_recommended and file_row.is_recommended:
+                raise OperationError(
+                    "recommended_revision_required", kind=ErrorKind.CONFLICT
+                )
             if make_recommended:
                 other_gcode = session.exec(
                     select(File).where(
-                        File.model_id == model_id,
+                        File.design_version_id == file_row.design_version_id,
                         File.id != file_id,
                         File.file_type == FileType.GCODE,
                         live(File),

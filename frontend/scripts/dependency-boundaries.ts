@@ -90,6 +90,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
     "builds",
     "collection-navigation",
     "collection-overview",
+    "design-versions",
     "filter-sections",
     "filters",
     "model-detail",
