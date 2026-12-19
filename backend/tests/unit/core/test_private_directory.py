@@ -110,7 +110,8 @@ class TestRefusal:
         self, tmp_path: Path, kind: str
     ):
         target = tmp_path / "foreign"
-        target.mkdir(mode=0o770)
+        target.mkdir()
+        target.chmod(0o770)  # mkdir's mode is reduced by the umask.
         candidate = tmp_path / "private"
         if kind == "symlink":
             candidate.symlink_to(target, target_is_directory=True)
