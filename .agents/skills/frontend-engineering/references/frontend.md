@@ -18,6 +18,80 @@ A form retains its original base while dirty; conflict or unknown outcome requir
 explicit review. Validate these behaviors through the real Query/router/transport
 harness and the relevant browser flow before reporting the change complete.
 
+## Effects
+
+Before adding or keeping an effect, identify its trigger, the owner of the
+value, what it updates and what must stop when the input changes or the view
+unmounts. Choose the simplest path that preserves the behavior.
+
+| Trigger | Pattern to replace | Preferred owner and action |
+| --- | --- | --- |
+| Props or state change | `useEffect(() => setTotal(items.length), [items])` | Calculate `const total = items.length` during render. |
+| Submit, retry or confirm | An effect watches a command flag | Call the feature command in the event handler. Verify one submission per confirmation. |
+| Server data changes | Fetch, copy and poll a server snapshot in the view | The [feature's Query options](../../frontend-backend-integration/SKILL.md) own keys, cancellation and refresh. Pass the signal to the transport. Invalidate affected reads after a confirmed write. |
+| Two controls need the same value | Publish local `open` to the shell with `setSavedViewsOpen` after render | Let the [nearest shared owner](views-navigation.md) hold one value. The trigger reads it and the menu reports changes through its event. Test dismissal and focus restoration. |
+| A route changes | Copy search params into state or repair the URL from several children | Read filters from the route. Navigate in the initiating action. The route owner consumes a one-shot intent once it can accept or reject it, preserving unrelated filters. |
+
+### Opening a draft
+
+A preselection belongs to the [opening session](drafts-feedback.md).
+An equivalent list refresh must preserve the operator's subsequent choice.
+These examples illustrate the distinction.
+
+```tsx
+// Before: a fresh array can overwrite a manual choice.
+useEffect(() => {
+  if (open && preselectId != null) setSelected(preselectId);
+}, [open, preselectId, files]);
+
+// After: initialize once in the opening event.
+function openComposer() {
+  setSelected(preselectId ?? defaultId);
+  setOpen(true);
+}
+const chosen = files.find((file) => file.id === selected);
+```
+
+For a parent-controlled dialog, the parent can key its draft by opening
+session. Revalidate the chosen revision, plate and destination before sending.
+If the revision disappears, require a valid choice before sending another
+file. Open on A, choose B, refresh with equivalent records and check both the
+visible choice and the file ID received by the command. Test reopening separately.
+
+### External synchronization
+
+Keep the effect at the boundary that owns the external system. Prove its
+behavior through the consumer, including replacement and unmount.
+
+- **URL normalization.** If the canonical path depends on a resolved collection,
+  let the route owner replace only a differing URL. Check that Back restores the
+  previous destination without a redirect loop or extra history entry.
+- **Subscriptions and timers.** Register and release the same listener,
+  observer or timer. Check that the old source stops updating the view.
+  Use `useSyncExternalStore` for a subscribed snapshot.
+- **Focus and layout.** Prefer the overlay's focus handling. If a target appears
+  asynchronously, verify that focus reaches it without stealing focus the user
+  moved elsewhere. Reserve pre-paint measurements for `useLayoutEffect` and
+  verify the resulting placement.
+- **Viewer resources.** Abort obsolete downloads, stop parsers and ignore late
+  results. The owner that allocates a GPU resource releases it on replacement
+  and unmount. A memoized value alone provides no cleanup. Switch files during
+  loading and check that only the new result appears and old resources are
+  released.
+
+### Candidates for static checks
+
+Start with a report of React `useEffect` callbacks that only assign a simple
+derived value to a local `useState` setter, optionally behind a simple guard.
+Match the bindings of both hooks, including aliases and namespace imports.
+Ignore shadowed names. The total above is a candidate. A setter inside a
+subscription callback and an effect that returns a disposer are outside this
+check.
+
+Review `useLayoutEffect` separately. Keep function calls in guards or values,
+updater functions, shared setters and custom wrappers out of automatic
+rejection. A syntactic match alone cannot decide who owns an edit session.
+
 ## UI change checklist
 
 - [ ] Compose existing primitives from `src/components/ui/` (button, card,
