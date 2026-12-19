@@ -3,14 +3,32 @@
 This tool reads source only: importing the application would construct runtime
 dependencies and would miss imports hidden inside functions. TYPE_CHECKING-only
 edges are excluded from cycles but still checked for private implementation use.
+
+Owner contracts compare owners rather than files: two owners can depend on each
+other through unrelated files without any file-level cycle. Such a mutual
+dependency is coupling evidence, not proof of an import-time cycle.
 """
 
 from __future__ import annotations
 
 import ast
 import json
+from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+
+# Owners that must never depend back on an owner within the listed scopes once
+# that owner depends on them. Every relation named here is one-way today, so the
+# contract needs no exceptions. Existing mutual owners, such as storage and
+# library or app.core and identity, stay outside it instead of being recorded as
+# accepted debt.
+ONE_WAY_OWNERS: Mapping[str, tuple[str, ...]] = {
+    "app.db": ("app.modules",),
+    "app.modules.identity": ("app.modules",),
+    "app.core": ("app.modules.library", "app.modules.storage"),
+}
+_KIND_STRENGTH = {"runtime": 0, "deferred": 1, "type": 2}
 
 
 @dataclass(frozen=True, order=True)
@@ -19,6 +37,14 @@ class Dependency:
     target: str
     symbol: str = ""
     runtime: bool = True
+    deferred: bool = False
+
+    @property
+    def kind(self) -> str:
+        """Type-only, deferred inside a function, or executed at import time."""
+        if not self.runtime:
+            return "type"
+        return "deferred" if self.deferred else "runtime"
 
     @property
     def key(self) -> str:
@@ -42,10 +68,13 @@ def imports(source: str, name: str, *, package: bool = False) -> set[Dependency]
 
         def __init__(self) -> None:
             self.aliases: dict[str, str] = {}
+            self.depth = 0
 
         def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
             previous = self.aliases.copy()
+            self.depth += 1
             self.generic_visit(node)
+            self.depth -= 1
             self.aliases = previous
 
         visit_AsyncFunctionDef = visit_FunctionDef
@@ -64,7 +93,9 @@ def imports(source: str, name: str, *, package: bool = False) -> set[Dependency]
 
         def visit_Import(self, node: ast.Import) -> None:
             for alias in node.names:
-                result.add(Dependency(name, alias.name, runtime=self.runtime))
+                result.add(
+                    Dependency(name, alias.name, "", self.runtime, self.depth > 0)
+                )
                 self.aliases[alias.asname or alias.name.split(".")[0]] = (
                     alias.name if alias.asname else alias.name.split(".")[0]
                 )
@@ -76,7 +107,9 @@ def imports(source: str, name: str, *, package: bool = False) -> set[Dependency]
                 prefix = parent.split(".")[: len(parent.split(".")) - node.level + 1]
                 target = ".".join([*prefix, *([target] if target else [])])
             for alias in node.names:
-                result.add(Dependency(name, target, alias.name, self.runtime))
+                result.add(
+                    Dependency(name, target, alias.name, self.runtime, self.depth > 0)
+                )
                 self.aliases[alias.asname or alias.name] = f"{target}.{alias.name}"
 
         def visit_Attribute(self, node: ast.Attribute) -> None:
@@ -97,7 +130,9 @@ def imports(source: str, name: str, *, package: bool = False) -> set[Dependency]
                 )
             ):
                 target = ".".join([self.aliases[value.id], *reversed(parts[1:])])
-                result.add(Dependency(name, target, node.attr, self.runtime))
+                result.add(
+                    Dependency(name, target, node.attr, self.runtime, self.depth > 0)
+                )
             self.generic_visit(node)
 
     Visitor().visit(ast.parse(source))
@@ -168,6 +203,55 @@ def owner(name: str) -> str:
     return ".".join(parts[:2])
 
 
+def _owner_reference(dependency: Dependency) -> str:
+    """Resolve `from app.modules import storage` to the storage owner."""
+    if dependency.symbol and dependency.symbol != "*":
+        return owner(f"{dependency.target}.{dependency.symbol}")
+    return owner(dependency.target)
+
+
+def _within(name: str, scope: str) -> bool:
+    return name == scope or name.startswith(f"{scope}.")
+
+
+def mutual_dependencies(
+    dependencies: set[Dependency],
+    files: Mapping[str, str],
+    contracts: Mapping[str, tuple[str, ...]] = ONE_WAY_OWNERS,
+) -> set[str]:
+    """Report each edge that makes a one-way owner depend on its dependent.
+
+    The reverse edge shown is the strongest existing evidence: runtime before
+    deferred before type-only.
+    """
+    edges: dict[tuple[str, str], list[Dependency]] = defaultdict(list)
+    for dependency in dependencies:
+        target = _owner_reference(dependency)
+        source = owner(dependency.source)
+        if target.startswith("app.") and target != source:
+            edges[source, target].append(dependency)
+
+    def describe(dependency: Dependency) -> str:
+        reference = ".".join(filter(None, [dependency.target, dependency.symbol]))
+        path = files.get(dependency.source, dependency.source)
+        return f"{path} imports {reference} [{dependency.kind}]"
+
+    result: set[str] = set()
+    for (source, target), forward in edges.items():
+        reverse = edges.get((target, source))
+        if not reverse or not any(
+            _within(target, scope) for scope in contracts.get(source, ())
+        ):
+            continue
+        evidence = min(reverse, key=lambda item: (_KIND_STRENGTH[item.kind], item))
+        result.update(
+            f"{source} -> {target} reverses {target} -> {source}: "
+            f"{describe(dependency)}; reverse {describe(evidence)}"
+            for dependency in forward
+        )
+    return result
+
+
 def violations(dependencies: set[Dependency]) -> set[str]:
     return {
         dependency.private_key
@@ -222,6 +306,9 @@ def implicit_api_exports(
 def inspect(root: Path) -> dict[str, list[str]]:
     paths = list((root / "app").rglob("*.py"))
     sources = {module_name(path, root): path.read_text() for path in paths}
+    files = {
+        module_name(path, root): path.relative_to(root).as_posix() for path in paths
+    }
     modules = {module_name(path, root) for path in paths}
     dependencies = set().union(
         *(
@@ -235,6 +322,7 @@ def inspect(root: Path) -> dict[str, list[str]]:
     )
     return {
         "cyclic_dependencies": sorted(cyclic_edges(graph_for(dependencies, modules))),
+        "mutual_owner_dependencies": sorted(mutual_dependencies(dependencies, files)),
         "private_dependencies": sorted(
             violations(dependencies) | implicit_api_exports(dependencies, sources)
         ),
