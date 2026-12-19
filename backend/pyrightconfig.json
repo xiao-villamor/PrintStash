@@ -30,7 +30,9 @@
     "app/db/publication.py",
     "app/db/enum_columns.py",
     "app/schemas/jobs.py",
-    "app/modules/search/subjects.py"
+    "app/modules/search/subjects.py",
+    "app/modules/analytics/metric_catalog.py",
+    "app/modules/analytics/duckdb_metrics.py"
   ],
   "pythonVersion": "3.14",
   "venvPath": ".",
