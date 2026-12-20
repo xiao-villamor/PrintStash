@@ -37,51 +37,16 @@ function preferencesFrom(isVisible: (field: MetadataFieldId) => boolean): Metada
 
 export const DEFAULT_METADATA_PREFERENCES = preferencesFrom(() => true);
 
-/**
- * Decode the persisted payload into the set of fields the user has explicitly hidden.
- * Returns null when there is nothing readable there — malformed JSON, or a value that
- * is not an object, both of which mean "no stored preference".
- */
-function parseHiddenFields(raw: string): ReadonlySet<MetadataFieldId> | null {
+/** New fields stay visible when reading a selection from an older release. */
+export function parseMetadataPreferences(raw: string | null): MetadataPreferences {
+  if (!raw) return { ...DEFAULT_METADATA_PREFERENCES };
   let payload: unknown;
   try {
     payload = JSON.parse(raw);
   } catch {
-    return null;
+    return { ...DEFAULT_METADATA_PREFERENCES };
   }
-  if (!(payload instanceof Object)) return null;
+  if (!(payload instanceof Object)) return { ...DEFAULT_METADATA_PREFERENCES };
   const stored = new Map<string, unknown>(Object.entries(payload));
-  // Only a literal `false` hides a field; every other stored value stays visible.
-  return new Set(METADATA_FIELDS.map((field) => field.id).filter((id) => stored.get(id) === false));
-}
-
-// Preferences are browser-local; failed persistence retains this document's choice.
-let documentChoice: { value: MetadataPreferences; pending: boolean } | null = null;
-
-export function readMetadataPreferences(): MetadataPreferences {
-  if (!("localStorage" in globalThis)) return { ...DEFAULT_METADATA_PREFERENCES };
-  if (documentChoice?.pending) return { ...documentChoice.value };
-  let raw: string | null;
-  try {
-    raw = globalThis.localStorage.getItem(METADATA_PREFERENCE_STORAGE_KEY);
-  } catch {
-    return { ...(documentChoice?.value ?? DEFAULT_METADATA_PREFERENCES) };
-  }
-  const hidden = raw ? parseHiddenFields(raw) : null;
-  const value =
-    hidden === null ? DEFAULT_METADATA_PREFERENCES : preferencesFrom((field) => !hidden.has(field));
-  documentChoice = { value: { ...value }, pending: false };
-  return { ...value };
-}
-
-export function writeMetadataPreferences(preferences: MetadataPreferences): void {
-  if (!("window" in globalThis)) return;
-  const raw = JSON.stringify(preferences);
-  documentChoice = { value: { ...preferences }, pending: true };
-  try {
-    window.localStorage.setItem(METADATA_PREFERENCE_STORAGE_KEY, raw);
-    documentChoice.pending = false;
-  } catch {
-    // Optional storage must not discard the user's current display choice.
-  }
+  return preferencesFrom((field) => stored.get(field) !== false);
 }

@@ -1,9 +1,8 @@
 /**
  * The display choices a user makes once and expects to keep.
  *
- * Metadata visibility and card metric slots are stored per user and read on every grid
- * render, so the failure mode is quiet: the setting appears to save, and comes back
- * wrong after a reload. Every case here therefore reloads the page before asserting.
+ * Metadata visibility and card metric slots are saved in this browser. Reload
+ * before checking each choice so React state cannot mask a failed write.
  */
 import { test, expect } from "./helpers";
 
