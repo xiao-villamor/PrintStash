@@ -1,21 +1,15 @@
 /*
- * Real timings for the two interactions a user feels, recorded rather than
- * asserted.
- *
- * Vault load and first interaction are where this app is slow if it is slow at
- * all — a large library, thumbnails, a filter tree. This spec exists to produce
- * numbers a human compares between releases, not to fail a build: a hard
- * threshold on a laptop under CI load is a flake, and a flaky performance gate
- * gets disabled and then nobody has numbers at all.
- *
- * It runs against a production build, because the dev server's timings say
- * nothing about what a self-hoster experiences.
+ * Measure Library readiness and the first sort change in a production build.
+ * The mock API serves one Model, so its return URL distinguishes a committed
+ * sort change even when the visible result stays the same. Assert the behavior
+ * and record the timings for comparison across builds.
  */
 
 import { expect, test, type Page } from "@playwright/test";
 import type { Server } from "node:http";
 
 import { resetMockApiState, startMockApi } from "../e2e/mock-api";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 
 const apiPort = Number(process.env.PERF_API_PORT ?? 4220);
 
@@ -110,6 +104,7 @@ test.beforeEach(async ({ page }) => {
   await installPerformanceObservers(page);
   await page.addInitScript(() => {
     localStorage.setItem("printstash.token", "test-token");
+    localStorage.setItem("printstash.collections-pane.1", "closed");
     localStorage.setItem(
       "printstash.user",
       JSON.stringify({ id: 1, username: "tester", email: null, is_superuser: true }),
@@ -119,20 +114,32 @@ test.beforeEach(async ({ page }) => {
 
 test.describe("vault performance", () => {
   test("records production vault loading and interaction timings", async ({ page }, testInfo) => {
+    const main = page.getByRole("main");
+    const model = main.getByRole("link", { name: "skadis_kitchen-roll_screw", exact: true });
+    const loadStarted = performance.now();
     await page.goto("/");
-    await expect(page.getByText("skadis_kitchen-roll_screw").first()).toBeVisible();
+    await expect(model).toBeVisible();
+    const libraryReadyMs = performance.now() - loadStarted;
+    await collapseNavigationSidebar(page);
 
+    const sorted = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === "/api/v1/models/browse" && url.searchParams.get("sort") === "success-desc"
+      );
+    });
     const interactionStarted = performance.now();
-    await page.getByRole("button", { name: "Display" }).click();
-    await page.getByRole("menuitem", { name: "List View" }).click();
-    await expect(page.getByText("Thumb", { exact: true })).toBeVisible();
-    const displayChangeMs = performance.now() - interactionStarted;
+    await main.getByRole("combobox", { name: "Sort models" }).selectOption("success-desc");
+    expect((await sorted).ok()).toBe(true);
+    await expect(model).toHaveAttribute("href", /sort%3Dsuccess-desc/);
+    await expect(model).toBeVisible();
+    const sortChangeMs = performance.now() - interactionStarted;
 
-    await page.waitForTimeout(100);
     const browser = await collectBrowserMetrics(page);
     const metrics = {
       buildMode: process.env.PERF_BUILD_MODE === "react-compiler" ? "react-compiler" : "baseline",
-      displayChangeMs,
+      libraryReadyMs,
+      sortChangeMs,
       ...browser,
     };
 
