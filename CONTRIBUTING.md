@@ -116,7 +116,7 @@ cd frontend
 pnpm dev:bundle                 # Vite's experimental bundled development server
 pnpm build:react-compiler       # native Oxc React Compiler production build
 pnpm test:fast                  # audited pure tests: threads + shared module graph
-pnpm test:changed               # root tests related to the current Git diff
+pnpm test:changed               # root tests related to the Git diff, exit 2 if none run
 pnpm test:happy-dom             # compatibility/timing trial; jsdom stays authoritative
 pnpm test:jsdom                 # explicit authoritative root-suite comparison
 pnpm test:e2e:bundle            # full mock-API E2E against bundled development
