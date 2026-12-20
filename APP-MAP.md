@@ -78,7 +78,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 
 | Access and action | UI and related client | Router | Logic | Records |
 |---|---|---|---|---|
-| Library → grid, cards, inspector and pagination | `components/model-grid.tsx` `components/library-items.tsx` `components/library-model-inspector.tsx` `features/library/browse.ts` | `models.py` | `library/model_views/browse.py` `library/model_views/detail.py` | `library.py` |
+| Library → grid, cards, inspector and pagination | `components/model-grid.tsx` `components/use-library-inspector.ts` `components/library-items.tsx` `components/library-model-inspector.tsx` `features/library/browse.ts` | `models.py` | `library/model_views/browse.py` `library/model_views/detail.py` | `library.py` |
 | Library → navigate collection tree and outliner | `components/collections-pane.tsx` `features/library/collection-navigation.ts` | `outliner.py` `taxonomy.py` | `library/outliner.py` `library/collection_tree.py` | `library.py` |
 | Collection → cover, description and README | `components/collection-card-editor.tsx` `components/collection-readme.tsx` | `taxonomy.py` `documents.py` | `library/collection_covers.py` `library/document_access.py` | `library.py` |
 | Library → edit tags, stars and metadata | `components/entity-tags-editor.tsx` `features/library/metadata.ts` `features/library/taxonomy.ts` | `taxonomy.py` `models.py` | `library/taxonomy.py` `library/commands.py` | `library.py` |
@@ -178,6 +178,11 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 - **Browser** — [filters a real Model through compact pickers](frontend/tests/e2e-real/library-filters.spec.ts) toggles **On a printer** and checks the uploaded Model disappears and returns.
 - **Back and reload** — [Library roundtrip](frontend/tests/e2e-real/library-roundtrip.spec.ts) checks that the collection, G-code filter, URL and visible Models survive a visit to Model detail and a reload. From `frontend/`, run [`pnpm --silent test:e2e:library`](frontend/tests/e2e-real/README.md#library-roundtrip).
 - **Sort models** — [Library timings](frontend/tests/performance/user-timings.spec.ts) uses the mock API to measure time to the first Model link and a change to **Best success rate**. It checks the browse response and the Model link’s return URL. From `frontend/`, run `pnpm test:perf user-timings.spec.ts`.
+
+**Library → Show or hide details.** [useLibraryInspector](frontend/src/components/use-library-inspector.ts) owns the selected Model and open state for the current Library history entry. Render [LibraryInspectorToggle](frontend/src/components/library-inspector-toggle.tsx) when available. Pass `open`, `coversGrid` and `onToggle` to the button in the [TopBar](frontend/src/components/top-bar.tsx) slot. The shortcut calls the same toggle. Cards pass their Model ID and opener to `inspectModel`.
+
+- **Component** — [releases the inspector shortcut when Documents takes over](frontend/src/components/__tests__/model-grid.test.tsx) checks availability and keyboard cleanup.
+- **Browser with fixtures** — [keeps the active Model across a keyboard toggle](frontend/tests/e2e/library-inspector.spec.ts) checks the selected card, pressed state and focus. See Prepare print below for delivery.
 
 **Saved views → Manage saved views.** [NavigationShellProvider](frontend/src/lib/navigation-shell-provider.tsx) shares the menu between the [sidebar](frontend/src/components/context-panels.tsx) and [SavedViewSelector](frontend/src/components/saved-view-selector.tsx). Search uses an independent picker.
 

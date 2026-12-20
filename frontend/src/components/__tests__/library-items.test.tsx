@@ -372,7 +372,7 @@ describe("LibraryItems", () => {
     );
 
     act(() => {
-      window.dispatchEvent(new InspectorWillMoveEvent("closing"));
+      scroller.dispatchEvent(new InspectorWillMoveEvent("closing"));
       width = 1045;
       window.dispatchEvent(new Event(PANE_SETTLED_EVENT));
     });
@@ -394,7 +394,7 @@ describe("LibraryItems", () => {
     );
 
     act(() => {
-      window.dispatchEvent(new InspectorWillMoveEvent("closing"));
+      scroller.dispatchEvent(new InspectorWillMoveEvent("closing"));
       width = 1250;
       window.dispatchEvent(new Event(PANE_SETTLED_EVENT));
     });

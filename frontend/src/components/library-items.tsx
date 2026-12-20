@@ -554,10 +554,10 @@ export function LibraryItems<T>({
       }
     };
     window.addEventListener(PANE_SETTLED_EVENT, measure);
-    window.addEventListener(INSPECTOR_WILL_MOVE_EVENT, movingInspector);
+    scroll.addEventListener(INSPECTOR_WILL_MOVE_EVENT, movingInspector);
     return () => {
       window.removeEventListener(PANE_SETTLED_EVENT, measure);
-      window.removeEventListener(INSPECTOR_WILL_MOVE_EVENT, movingInspector);
+      scroll.removeEventListener(INSPECTOR_WILL_MOVE_EVENT, movingInspector);
       observer.disconnect();
       if (frame !== null) cancelAnimationFrame(frame);
     };

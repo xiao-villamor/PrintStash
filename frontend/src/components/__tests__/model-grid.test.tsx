@@ -29,6 +29,8 @@ import { useRouter } from "@/lib/navigation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LibraryStartupProvider } from "@/lib/library-startup-provider";
+import { NavigationShellProvider } from "@/lib/navigation-shell-provider";
+import { TopBar } from "@/components/top-bar";
 import { ModelBrowser } from "@/components/model-grid";
 import { MODEL_DND_MIME, captureModelDrag } from "@/lib/model-dnd";
 import { queryKeys, refreshVaultAfterIngest } from "@/lib/query-client";
@@ -196,6 +198,7 @@ function renderVault(
     collections?: CollectionRead[];
     tags?: TagRead[];
     historyProbe?: boolean;
+    withTopBar?: boolean;
     onReplace?: (href: string) => void;
     startup?: boolean;
   } = {},
@@ -206,6 +209,7 @@ function renderVault(
     collections = [],
     tags = [],
     historyProbe = false,
+    withTopBar = false,
     onReplace,
     startup = false,
     seed = [],
@@ -215,7 +219,14 @@ function renderVault(
   return renderApp(
     <>
       <LibraryStartupProvider active={startup}>
-        <ModelBrowser />
+        {withTopBar ? (
+          <NavigationShellProvider>
+            <TopBar />
+            <ModelBrowser />
+          </NavigationShellProvider>
+        ) : (
+          <ModelBrowser />
+        )}
       </LibraryStartupProvider>
       {historyProbe && <HistoryProbe onReplace={onReplace} />}
     </>,
@@ -1761,6 +1772,31 @@ describe("ModelBrowser", () => {
     });
   });
 
+  it("releases the inspector shortcut when Documents takes over", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderVault({
+      withTopBar: true,
+      historyProbe: true,
+      matchesMedia: (query) => query !== "(max-width: 767px)",
+      models: [aModelListItem({ id: 21, name: "Benchy" })],
+    });
+    const details = { name: "Show or hide details" };
+    const shortcut = () =>
+      fireEvent.keyDown(window, { key: "b", code: "KeyB", ctrlKey: true, altKey: true });
+    const trigger = await screen.findByRole("button", details);
+    expect(shortcut()).toBe(false);
+    expect(trigger).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "Open documents location" }));
+    await screen.findByRole("heading", { name: "Documents" });
+    expect(screen.queryByRole("button", details)).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Model details" })).toBeNull();
+    expect(shortcut()).toBe(true);
+    await user.click(screen.getByRole("button", { name: "History back" }));
+    expect(await screen.findByRole("button", details)).toHaveAttribute("aria-pressed", "true");
+    unmount();
+    expect(shortcut()).toBe(true);
+  });
+
   describe("the documents tab", () => {
     it("follows the document tab through browser history", async () => {
       const user = userEvent.setup();
@@ -2253,12 +2289,16 @@ describe("ModelBrowser", () => {
       });
       const dialog = await screen.findByRole("dialog", { name: "New collection" });
       await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      // The closed dialog remains mounted during its exit transition.
+      // Any dialog after Back must belong to the restored entry.
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
       const location = screen.getByTestId("vault-location");
       await waitFor(() => expect(location).toHaveTextContent("cid=1"));
       const origin = location.textContent;
       expect(origin).toContain("file_type=gcode");
       expect(origin).not.toContain("newCollection");
       await user.click(screen.getByRole("button", { name: "Open multipart location" }));
+      expect(location).toHaveTextContent("type=multipart");
       await user.click(screen.getByRole("button", { name: "History back" }));
       expect(location.textContent).toBe(origin);
       expect(screen.queryByRole("dialog")).toBeNull();

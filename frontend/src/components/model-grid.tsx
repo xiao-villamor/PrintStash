@@ -39,7 +39,6 @@ import {
 } from "@/features/library/reading-position";
 import { LibraryItems, type LibraryInspectorDock } from "@/components/library-items";
 import {
-  InspectorWillMoveEvent,
   LIBRARY_INSPECTOR_MAX_WIDTH,
   LIBRARY_INSPECTOR_MIN_WIDTH,
 } from "@/components/use-inspector-motion";
@@ -92,7 +91,6 @@ import {
   isTypingTarget,
   keyboardOverlayOpen,
   modalOverlayOpen,
-  OUTLINER_KEYBOARD_ROW,
 } from "@/lib/keyboard-commands";
 import { uiText, type MessageKey } from "@/lib/locale";
 import { getErrorMessage, parseApiError, userMessage } from "@/lib/errors";
@@ -135,6 +133,8 @@ import {
   TagRead,
 } from "@/types";
 import { ModelCard } from "@/components/model-card";
+import { useLibraryInspector } from "@/components/use-library-inspector";
+import { LibraryInspectorToggle } from "@/components/library-inspector-toggle";
 import { LibraryModelInspector } from "@/components/library-model-inspector";
 import { InlineTitleEditor } from "@/components/inline-title-editor";
 import { CollectionOverviewCard } from "@/components/collection-overview";
@@ -457,10 +457,6 @@ function storedInspectorWidth() {
     return null;
   }
 }
-
-type InspectorFocusTarget = "details" | "collections";
-type InspectorIntent = { id: number; open: boolean; focusTarget: InspectorFocusTarget };
-const libraryInspectorIntents = new Map<string, InspectorIntent>();
 
 export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   useUiLocale();
@@ -2255,23 +2251,21 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const SubfolderScopeIcon = includeSubfolders ? Check : FolderTree;
   // Links belong to the displayed result even while another destination loads.
   const currentLibraryHref = snapshot?.entry.href ?? destinationHref;
-  const inspectorScope = `${entry.session}:${entry.key}:${currentLibraryHref}`;
-  const [inspectorState, setInspectorState] = useState<{
-    scope: string;
-    intent: InspectorIntent;
-  } | null>(null);
-  const inspectorIntent =
-    inspectorState?.scope === inspectorScope
-      ? inspectorState.intent
-      : libraryInspectorIntents.get(inspectorScope);
-  // A background read retains this entry's displayed snapshot and controls.
-  // Navigation and authorization changes still retire the previous inspector.
-  const inspectorAvailable =
-    snapshot?.entry === entry &&
-    docView === "models" &&
-    !authority.authorizationChanged &&
-    (visibleModels.length > 0 || inspectorIntent?.open === true);
-  const inspectorOpen = inspectorAvailable && !!inspectorIntent?.open;
+  // Keep the displayed entry interactive during background reads. A new
+  // destination or authorization revision must retire its controls.
+  const {
+    intent: inspectorIntent,
+    available: inspectorAvailable,
+    open: inspectorOpen,
+    inspectModel,
+    closeInspector,
+    toggleInspector,
+  } = useLibraryInspector({
+    scope: `${entry.session}:${entry.key}:${currentLibraryHref}`,
+    enabled: snapshot?.entry === entry && docView === "models" && !authority.authorizationChanged,
+    firstModelId: visibleModels[0]?.id,
+    content: startupContent,
+  });
   const inspectorCoversGrid = useMediaQuery("(max-width: 767px)") && inspectorOpen;
   const [preferredInspectorWidth, setPreferredInspectorWidth] = useState(storedInspectorWidth);
   const chooseInspectorWidth = useCallback((width: number | null) => {
@@ -2313,25 +2307,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
         "--library-inspector-padding-offset": `${inspectorDock.paddingOffset}px`,
       }
     : {};
-  const inspectorOpener = useRef<HTMLElement | null>(null);
-  const setInspector = useCallback(
-    (intent: InspectorIntent) => {
-      if (intent.open !== (libraryInspectorIntents.get(inspectorScope)?.open ?? false))
-        window.dispatchEvent(new InspectorWillMoveEvent(intent.open ? "opening" : "closing"));
-      libraryInspectorIntents.set(inspectorScope, intent);
-      while (libraryInspectorIntents.size > 20)
-        libraryInspectorIntents.delete(libraryInspectorIntents.keys().next().value!);
-      setInspectorState({ scope: inspectorScope, intent });
-    },
-    [inspectorScope],
-  );
-  const inspectModel = useCallback(
-    (id: number, opener: HTMLElement | null, focusTarget: InspectorFocusTarget = "details") => {
-      inspectorOpener.current = opener;
-      setInspector({ id, open: true, focusTarget });
-    },
-    [setInspector],
-  );
   const historyTreeModelId = useLocation({ select: (location) => location.state.treeModelId });
   const [handledTreeEntry, setHandledTreeEntry] = useState<string | null>(null);
   const [treeReveal, setTreeReveal] = useState<{
@@ -2457,76 +2432,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     };
   }, [entry.key, inspectorIntent?.id, inspectorMotion.moving, inspectorOpen, treeFocus]);
 
-  const closeInspector = useCallback(() => {
-    if (inspectorIntent) setInspector({ ...inspectorIntent, open: false });
-    requestAnimationFrame(() => {
-      if (libraryInspectorIntents.get(inspectorScope)?.open) return;
-      if (document.activeElement?.closest(`${OUTLINER_KEYBOARD_ROW}, [data-shell-panel-search]`))
-        return;
-      const opener = inspectorOpener.current;
-      const main = startupContent.current;
-      if (
-        opener?.isConnected &&
-        opener !== document.body &&
-        opener !== main &&
-        !opener.closest("[inert]") &&
-        opener.getClientRects().length > 0
-      ) {
-        opener.focus({ preventScroll: true });
-        return;
-      }
-      // Reflow can replace a card's DOM node while the inspector is open.
-      const card = inspectorIntent
-        ? main?.querySelector<HTMLElement>(libraryReadingSelector(`/models/${inspectorIntent.id}`))
-        : null;
-      const control =
-        card ?? document.querySelector<HTMLButtonElement>('button[aria-controls="model-drawer"]');
-      control?.focus({ preventScroll: true });
-    });
-  }, [inspectorIntent, inspectorScope, setInspector]);
-  const toggleInspector = useCallback(() => {
-    if (!inspectorAvailable) return;
-    if (inspectorOpen) closeInspector();
-    else {
-      const id = inspectorIntent?.id ?? visibleModels[0]?.id;
-      if (id !== undefined) {
-        const opener = document.activeElement;
-        inspectModel(
-          id,
-          opener instanceof HTMLElement ? opener : null,
-          opener?.closest(OUTLINER_KEYBOARD_ROW) ? "collections" : "details",
-        );
-      }
-    }
-  }, [
-    inspectorAvailable,
-    inspectorOpen,
-    inspectorIntent,
-    visibleModels,
-    closeInspector,
-    inspectModel,
-  ]);
-  useEffect(() => {
-    window.dispatchEvent(
-      new CustomEvent("printstash:library-inspector-state", {
-        detail: { available: inspectorAvailable, open: inspectorOpen },
-      }),
-    );
-  }, [inspectorAvailable, inspectorOpen]);
-  useEffect(() => {
-    window.addEventListener("printstash:toggle-library-inspector", toggleInspector);
-    return () => window.removeEventListener("printstash:toggle-library-inspector", toggleInspector);
-  }, [toggleInspector]);
-  useEffect(
-    () => () => {
-      window.dispatchEvent(
-        new CustomEvent("printstash:library-inspector-state", {
-          detail: { available: false, open: false },
-        }),
-      );
-    },
-    [],
-  );
   useEffect(() => {
     function onShortcut(event: KeyboardEvent) {
       if (
@@ -4284,6 +4189,13 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
             </div>
           )}
         </main>
+        {inspectorAvailable && (
+          <LibraryInspectorToggle
+            open={inspectorOpen}
+            coversGrid={inspectorCoversGrid}
+            onToggle={toggleInspector}
+          />
+        )}
         {inspectorAvailable && inspectorIntent && (
           <LibraryModelInspector
             key={entry.session}

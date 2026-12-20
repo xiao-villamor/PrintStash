@@ -5,6 +5,8 @@ export type SavedViewsMenu = { kind: "rail" } | { kind: "sidebar"; anchor: HTMLE
 type WorkspacePosition = "dock" | "rail";
 interface NavigationShellState {
   workspaceTriggers?: Record<WorkspacePosition, RefObject<HTMLButtonElement | null>>;
+  inspectorHost: HTMLDivElement | null;
+  attachInspector: (node: HTMLDivElement | null) => void;
   savedViewsMenu: SavedViewsMenu | null;
   savedViewsHost: HTMLDivElement | null;
   savedViewsAvailable: boolean;
@@ -15,6 +17,8 @@ interface NavigationShellState {
 }
 
 export const NavigationShellContext = createContext<NavigationShellState>({
+  inspectorHost: null,
+  attachInspector: () => {},
   savedViewsMenu: null,
   savedViewsHost: null,
   savedViewsAvailable: false,
