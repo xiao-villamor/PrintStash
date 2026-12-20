@@ -67,7 +67,7 @@ quietly correct it inside a behavior-preserving refactor.
   recovery before retry, then check replay, cancellation, and late results
   where they can change outcomes. Drive the stale version and wrong scope
   explicitly. For security and data-integrity fixes, run the failing
-  regression first using the [TDD loop](../tdd/SKILL.md).
+  regression first using the `tdd` skill.
 - **Exercise compatibility.** For schema changes, upgrade representative old
   data. For wire changes, review the OpenAPI or generated contract diff and
   prove the affected producer/consumer combinations under supported versions.

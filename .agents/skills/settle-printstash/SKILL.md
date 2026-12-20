@@ -12,7 +12,7 @@ proposed durable wording against current code and decisions.
 
 | Discovery | Owning home |
 | --- | --- |
-| Domain term or relationship | [CONTEXT.md](../../../CONTEXT.md), with [domain-modeling](../domain-modeling/SKILL.md) |
+| Domain term or relationship | [CONTEXT.md](../../../CONTEXT.md), with `domain-modeling` |
 | Product or operator behavior | The owning maintained guide from [docs/README.md](../../../docs/README.md) |
 | Architectural trade-off | The existing decision record or owning architecture guide. Use [domain guidance](../../../docs/agents/domain.md) for a new record. |
 | Always-applicable scoped rule | The narrowest applicable `AGENTS.md` |
@@ -20,7 +20,7 @@ proposed durable wording against current code and decisions.
 
 Prefer correcting the paragraph the change invalidated. Check
 [skills-lock.json](../../../skills-lock.json) before targeting skills and use
-[writing-for-agents](../writing-for-agents/SKILL.md) for local guidance edits.
+`writing-for-agents` for local guidance edits.
 File upstream proposals separately. Confirm new material decisions and new
 public docs before writing. Existing authorization covers already agreed
 changes.

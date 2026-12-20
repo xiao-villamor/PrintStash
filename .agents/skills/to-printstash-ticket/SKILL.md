@@ -12,7 +12,7 @@ existing issues and related docs before drafting. Keep private evidence in
 
 - **Plan:** use [grill-printstash](../grill-printstash/SKILL.md) for unresolved
   requirements. State the goal, scope, decisions, observable acceptance
-  criteria, and prerequisites. Use [to-tickets](../to-tickets/SKILL.md) for an
+  criteria, and prerequisites. Use `to-tickets` for an
   approved plan that benefits from multiple independently deliverable slices.
 - **Quick capture:** record the observed behavior, impact, relevant public
   paths, and next action. Link a matching issue if one already owns the work.

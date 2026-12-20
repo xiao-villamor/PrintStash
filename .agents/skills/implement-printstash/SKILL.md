@@ -5,9 +5,9 @@ description: Implement or resume an approved PrintStash change, GitHub issue, or
 
 # Implement PrintStash
 
-This is the local route for [implement](../implement/SKILL.md).
-Use [ask-matt's phase boundaries](../ask-matt/PHASE-BOUNDARIES.md) for
-handoffs between design, ticketing, and implementation. Keep accepted scope
+This is the local route for `implement`.
+Use `ask-matt/PHASE-BOUNDARIES.md` for handoffs between design, ticketing,
+and implementation. Keep accepted scope
 in the issue or agreed spec, substantial execution notes under `reports/`,
 and evidence in the delivery PR. A task with an adequate agreed spec can
 proceed without creating an issue solely to mirror that spec.
