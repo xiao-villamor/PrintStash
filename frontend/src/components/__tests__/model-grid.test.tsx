@@ -24,7 +24,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { useLocation, useRouter as useTanStackRouter } from "@tanstack/react-router";
 import { useLayoutEffect } from "react";
-import { lastVaultHref, rememberLastCollection } from "@printstash/domain/last-collection";
+import { lastVaultHref, rememberLastCollection } from "@/lib/last-collection";
 import { useRouter } from "@/lib/navigation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

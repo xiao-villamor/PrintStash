@@ -52,6 +52,7 @@
 
 ### Fixed
 
+- **Library.** If the browser saved a collection path with invalid Unicode, the PrintStash logo now opens the Library root and keeps your last tab.
 - **3D viewer.** If you close or replace the preview while a screenshot is being encoded, PrintStash now discards the old image.
 - **Preview G-code** no longer shows an old toolpath when you switch Revisions and quickly return. A change to processing settings also cancels pending work before the viewer reloads.
 - **Manage saved views** now opens the menu when you return to the Library from another page. Going back and forward leaves it closed.
