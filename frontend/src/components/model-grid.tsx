@@ -158,8 +158,8 @@ import { subscribeUploadRequests } from "@/lib/upload-requests";
 import { LibraryCollectionsPane, LibraryBreadcrumbs } from "@/components/collections-pane";
 import { FilterSidebar } from "@/components/filter-sidebar";
 import {
-  libraryDestinationHref,
   readLibraryLocation,
+  resolveLibraryNavigation,
   type LibraryViewMode,
 } from "@/features/library/url";
 import { MobileFilterDrawer } from "@/components/mobile-filter-drawer";
@@ -611,21 +611,12 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const selectedPrinterId = currentFilters.printer_id;
   const selectedPrinterPresence = currentFilters.printer_presence;
   const favoritesOnly = currentFilters.favorites;
-  const canonicalParams = new URLSearchParams(libraryFilters.params);
-  if (destinationCollection && selectedCollection !== null) {
-    canonicalParams.set("c", destinationCollection.path);
-    // Identity has one canonical position, including logo returns that begin
-    // with preferences only. One replacement owns filters and collection alike.
-    canonicalParams.delete("cid");
-    canonicalParams.set("cid", String(destinationCollection.id));
-  }
-  const canonicalLibraryHref = `/?${canonicalParams}`;
-  // Dialog parameters stay in the URL but never change what the Library shows.
-  const destinationHref = libraryDestinationHref(canonicalLibraryHref);
+  const {
+    href: canonicalLibraryHref,
+    destinationHref,
+    createCollectionRequested,
+  } = resolveLibraryNavigation(libraryFilters.params, selectedCollectionId, destinationCollection);
   const currentLocationHref = searchParams.size ? `/?${searchParams}` : "/";
-  useEffect(() => {
-    if (currentLocationHref !== canonicalLibraryHref) router.replace(canonicalLibraryHref);
-  }, [currentLocationHref, canonicalLibraryHref, router]);
   useEffect(() => {
     if (
       initialLibraryPreferences.view === "organized" ||
@@ -736,18 +727,11 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const [collectionNameError, setCollectionNameError] = useState<string | null>(null);
   const [isCreatingCollection, setIsCreatingCollection] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState("");
-  const createCollectionRequested = searchParams.get("newCollection") === "1";
   const [createCollectionSeen, setCreateCollectionSeen] = useState(false);
   if (createCollectionSeen !== createCollectionRequested) {
     setCreateCollectionSeen(createCollectionRequested);
     if (createCollectionRequested) setIsCreatingCollection(true);
   }
-  useEffect(() => {
-    if (!createCollectionRequested) return;
-    const params = new URLSearchParams(searchParams);
-    params.delete("newCollection");
-    router.replace(`/?${params}`);
-  }, [createCollectionRequested, searchParams, router]);
   const { open: filterDrawerOpen, closeDrawer } = useMobileFilterDrawer();
 
   // The Library shell restores this tab together with its verified collection.
@@ -2690,35 +2674,21 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   );
   function closeUpload() {
     setUploadOpen(false);
-    if (uploadRequested) {
-      const params = new URLSearchParams(searchParams.toString());
-      params.delete("upload");
-      router.replace(params.size ? `/?${params}` : "/");
-    }
+    if (uploadRequested) router.replace(destinationHref);
   }
+  const rejectUpload =
+    uploadRequested && auth.isAuthenticated && !canUploadToVault && !writableProbe.isPending;
+  const targetHref = rejectUpload ? destinationHref : canonicalLibraryHref;
   useEffect(() => {
-    if (
-      !uploadRequested ||
-      !auth.isAuthenticated ||
-      canUploadToVault ||
-      (!user?.is_superuser && writableProbe.isPending && !canWriteCollection(selectedCollectionRow))
-    )
-      return;
-    if (writableProbe.isError) toast.error(writableProbe.error);
-    const params = new URLSearchParams(searchParams.toString());
-    params.delete("upload");
-    router.replace(params.size ? `/?${params}` : "/");
+    if (rejectUpload && writableProbe.isError) toast.error(writableProbe.error);
+    if (currentLocationHref !== targetHref) router.replace(targetHref);
   }, [
-    uploadRequested,
-    auth.isAuthenticated,
-    user?.is_superuser,
-    writableProbe.isPending,
+    currentLocationHref,
+    targetHref,
+    router,
+    rejectUpload,
     writableProbe.isError,
     writableProbe.error,
-    selectedCollectionRow,
-    canUploadToVault,
-    searchParams,
-    router,
   ]);
 
   async function saveNewCollection(name: string, inline = false): Promise<CollectionCreateOutcome> {
@@ -3814,7 +3784,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
               >
                 <Input
                   id={collectionNameId}
-                  autoFocus
+                  data-autofocus
                   value={newCollectionName}
                   aria-invalid={collectionNameError ? true : undefined}
                   aria-describedby={collectionNameError ? `${collectionNameId}-error` : undefined}
