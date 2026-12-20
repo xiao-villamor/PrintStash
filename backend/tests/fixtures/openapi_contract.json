@@ -38534,6 +38534,846 @@
         "title": "ShipmentVersion",
         "type": "object"
       },
+      "SimilarityCandidateDetail": {
+        "properties": {
+          "algorithm_version": {
+            "title": "Algorithm Version",
+            "type": "string"
+          },
+          "allowed_actions": {
+            "items": {
+              "enum": [
+                "confirm_evidence",
+                "create_multipart",
+                "reject",
+                "later",
+                "reopen"
+              ],
+              "type": "string"
+            },
+            "title": "Allowed Actions",
+            "type": "array"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "evidence_class": {
+            "enum": [
+              "identical_geometry",
+              "rescaled",
+              "mirrored",
+              "rescaled_mirrored",
+              "remeshed",
+              "repaired",
+              "similar_shape",
+              "component_of",
+              "plate_of"
+            ],
+            "title": "Evidence Class",
+            "type": "string"
+          },
+          "exact_equivalence": {
+            "title": "Exact Equivalence",
+            "type": "boolean"
+          },
+          "freshness": {
+            "enum": [
+              "current",
+              "stale"
+            ],
+            "title": "Freshness",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "model_a": {
+            "$ref": "#/components/schemas/SimilarityModelRef"
+          },
+          "model_a_id": {
+            "title": "Model A Id",
+            "type": "integer"
+          },
+          "model_b": {
+            "$ref": "#/components/schemas/SimilarityModelRef"
+          },
+          "model_b_id": {
+            "title": "Model B Id",
+            "type": "integer"
+          },
+          "observations": {
+            "items": {
+              "$ref": "#/components/schemas/SimilarityObservation"
+            },
+            "title": "Observations",
+            "type": "array"
+          },
+          "observations_truncated": {
+            "title": "Observations Truncated",
+            "type": "boolean"
+          },
+          "primary_lineage_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Lineage Key"
+          },
+          "reconsidered_candidate_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconsidered Candidate Id"
+          },
+          "resolution_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "evidence_only",
+                  "multipart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Kind"
+          },
+          "review_state": {
+            "enum": [
+              "open",
+              "confirmed",
+              "rejected",
+              "later"
+            ],
+            "title": "Review State",
+            "type": "string"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          },
+          "reviewer_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer Id"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "stale_reason": {
+            "anyOf": [
+              {
+                "const": "source_changed_or_unavailable",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Reason"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/SimilarityEvidence"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "model_a_id",
+          "model_b_id",
+          "model_a",
+          "model_b",
+          "algorithm_version",
+          "run_id",
+          "evidence_class",
+          "confidence",
+          "exact_equivalence",
+          "primary_lineage_key",
+          "review_state",
+          "resolution_kind",
+          "freshness",
+          "stale_reason",
+          "reviewer_id",
+          "reconsidered_candidate_id",
+          "version",
+          "created_at",
+          "updated_at",
+          "reviewed_at",
+          "summary",
+          "allowed_actions",
+          "observations",
+          "observations_truncated"
+        ],
+        "title": "SimilarityCandidateDetail",
+        "type": "object"
+      },
+      "SimilarityCandidatePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SimilarityCandidateRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "SimilarityCandidatePage",
+        "type": "object"
+      },
+      "SimilarityCandidateRead": {
+        "properties": {
+          "algorithm_version": {
+            "title": "Algorithm Version",
+            "type": "string"
+          },
+          "allowed_actions": {
+            "items": {
+              "enum": [
+                "confirm_evidence",
+                "create_multipart",
+                "reject",
+                "later",
+                "reopen"
+              ],
+              "type": "string"
+            },
+            "title": "Allowed Actions",
+            "type": "array"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "evidence_class": {
+            "enum": [
+              "identical_geometry",
+              "rescaled",
+              "mirrored",
+              "rescaled_mirrored",
+              "remeshed",
+              "repaired",
+              "similar_shape",
+              "component_of",
+              "plate_of"
+            ],
+            "title": "Evidence Class",
+            "type": "string"
+          },
+          "exact_equivalence": {
+            "title": "Exact Equivalence",
+            "type": "boolean"
+          },
+          "freshness": {
+            "enum": [
+              "current",
+              "stale"
+            ],
+            "title": "Freshness",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "model_a": {
+            "$ref": "#/components/schemas/SimilarityModelRef"
+          },
+          "model_a_id": {
+            "title": "Model A Id",
+            "type": "integer"
+          },
+          "model_b": {
+            "$ref": "#/components/schemas/SimilarityModelRef"
+          },
+          "model_b_id": {
+            "title": "Model B Id",
+            "type": "integer"
+          },
+          "primary_lineage_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Lineage Key"
+          },
+          "reconsidered_candidate_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconsidered Candidate Id"
+          },
+          "resolution_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "evidence_only",
+                  "multipart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Kind"
+          },
+          "review_state": {
+            "enum": [
+              "open",
+              "confirmed",
+              "rejected",
+              "later"
+            ],
+            "title": "Review State",
+            "type": "string"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          },
+          "reviewer_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer Id"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "stale_reason": {
+            "anyOf": [
+              {
+                "const": "source_changed_or_unavailable",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Reason"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/SimilarityEvidence"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "model_a_id",
+          "model_b_id",
+          "model_a",
+          "model_b",
+          "algorithm_version",
+          "run_id",
+          "evidence_class",
+          "confidence",
+          "exact_equivalence",
+          "primary_lineage_key",
+          "review_state",
+          "resolution_kind",
+          "freshness",
+          "stale_reason",
+          "reviewer_id",
+          "reconsidered_candidate_id",
+          "version",
+          "created_at",
+          "updated_at",
+          "reviewed_at",
+          "summary",
+          "allowed_actions"
+        ],
+        "title": "SimilarityCandidateRead",
+        "type": "object"
+      },
+      "SimilarityEvidence": {
+        "additionalProperties": true,
+        "properties": {
+          "composition": {
+            "items": {
+              "$ref": "#/components/schemas/SimilarityPart"
+            },
+            "title": "Composition",
+            "type": "array"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "contained_side": {
+            "enum": [
+              "a",
+              "b"
+            ],
+            "title": "Contained Side",
+            "type": "string"
+          },
+          "convergence_error": {
+            "title": "Convergence Error",
+            "type": "number"
+          },
+          "copies": {
+            "title": "Copies",
+            "type": "integer"
+          },
+          "evaluation_seeds": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Evaluation Seeds",
+            "type": "array"
+          },
+          "evidence_class": {
+            "enum": [
+              "identical_geometry",
+              "rescaled",
+              "mirrored",
+              "rescaled_mirrored",
+              "remeshed",
+              "repaired",
+              "similar_shape",
+              "component_of",
+              "plate_of"
+            ],
+            "title": "Evidence Class",
+            "type": "string"
+          },
+          "exact_equivalence": {
+            "title": "Exact Equivalence",
+            "type": "boolean"
+          },
+          "mirror_ambiguous": {
+            "title": "Mirror Ambiguous",
+            "type": "boolean"
+          },
+          "mirrored": {
+            "title": "Mirrored",
+            "type": "boolean"
+          },
+          "sample_points": {
+            "title": "Sample Points",
+            "type": "integer"
+          },
+          "sampled_chamfer_mm": {
+            "title": "Sampled Chamfer Mm",
+            "type": "number"
+          },
+          "sampled_hausdorff_mm": {
+            "title": "Sampled Hausdorff Mm",
+            "type": "number"
+          },
+          "scale_factor": {
+            "title": "Scale Factor",
+            "type": "number"
+          },
+          "tolerance_relative": {
+            "title": "Tolerance Relative",
+            "type": "number"
+          },
+          "transform": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Transform",
+            "type": "array"
+          },
+          "unavailable": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Unavailable",
+            "type": "array"
+          },
+          "unmatched_components": {
+            "title": "Unmatched Components",
+            "type": "integer"
+          },
+          "voxel_iou": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voxel Iou"
+          }
+        },
+        "title": "SimilarityEvidence",
+        "type": "object"
+      },
+      "SimilarityModelRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "thumbnail_file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail File Id"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "slug",
+          "thumbnail_file_id"
+        ],
+        "title": "SimilarityModelRef",
+        "type": "object"
+      },
+      "SimilarityObservation": {
+        "properties": {
+          "candidate_id": {
+            "title": "Candidate Id",
+            "type": "integer"
+          },
+          "contained_side": {
+            "anyOf": [
+              {
+                "enum": [
+                  "a",
+                  "b"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contained Side"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/SimilarityEvidence"
+          },
+          "fingerprint_a_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fingerprint A Id"
+          },
+          "fingerprint_b_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fingerprint B Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "input_hash_a": {
+            "title": "Input Hash A",
+            "type": "string"
+          },
+          "input_hash_b": {
+            "title": "Input Hash B",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "whole",
+              "component_match"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lineage_key": {
+            "title": "Lineage Key",
+            "type": "string"
+          },
+          "multiplicity_a": {
+            "title": "Multiplicity A",
+            "type": "integer"
+          },
+          "multiplicity_b": {
+            "title": "Multiplicity B",
+            "type": "integer"
+          },
+          "source_a": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SimilaritySource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_b": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SimilaritySource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "candidate_id",
+          "fingerprint_a_id",
+          "fingerprint_b_id",
+          "lineage_key",
+          "input_hash_a",
+          "input_hash_b",
+          "kind",
+          "contained_side",
+          "multiplicity_a",
+          "multiplicity_b",
+          "created_at",
+          "updated_at",
+          "evidence",
+          "source_a",
+          "source_b"
+        ],
+        "title": "SimilarityObservation",
+        "type": "object"
+      },
+      "SimilarityPart": {
+        "properties": {
+          "model_id": {
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model_id",
+          "quantity"
+        ],
+        "title": "SimilarityPart",
+        "type": "object"
+      },
+      "SimilaritySource": {
+        "properties": {
+          "component_index": {
+            "title": "Component Index",
+            "type": "integer"
+          },
+          "face_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Face Count"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "surface_area": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surface Area"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume"
+          },
+          "watertight": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watertight"
+          }
+        },
+        "required": [
+          "file_id",
+          "component_index",
+          "surface_area",
+          "volume",
+          "face_count",
+          "watertight"
+        ],
+        "title": "SimilaritySource",
+        "type": "object"
+      },
       "SlicedGeometry": {
         "enum": [
           "gcode_only"
@@ -76703,7 +77543,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityCandidatePage"
+                }
               }
             },
             "description": "Successful Response"
@@ -76750,7 +77592,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityCandidateDetail"
+                }
               }
             },
             "description": "Successful Response"

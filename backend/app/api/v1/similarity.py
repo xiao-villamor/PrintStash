@@ -22,6 +22,7 @@ from app.db.models import FileType, User
 from app.db.session import get_session
 from app.modules.similarity import candidates, configuration, review, runs, service
 from app.modules.similarity.semantic_search import SearchRequest
+from app.schemas.similarity import SimilarityCandidateDetail, SimilarityCandidatePage
 
 router = APIRouter(tags=["similarity"])
 PathId = Annotated[int, Path(ge=1, le=2**63 - 1)]
@@ -114,7 +115,7 @@ def cancel_run(
     return service.project_run(run)
 
 
-@router.get("/similarity/candidates")
+@router.get("/similarity/candidates", response_model=SimilarityCandidatePage)
 def list_candidates(
     limit: int = Query(100, ge=1, le=1000),
     cursor: str | None = Query(None, max_length=128),
@@ -149,7 +150,9 @@ def list_candidates(
     )
 
 
-@router.get("/similarity/candidates/{candidate_id}")
+@router.get(
+    "/similarity/candidates/{candidate_id}", response_model=SimilarityCandidateDetail
+)
 def read_candidate(
     candidate_id: PathId,
     actor: User = Depends(require_user),

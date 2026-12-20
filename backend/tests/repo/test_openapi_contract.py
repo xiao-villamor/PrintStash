@@ -20,6 +20,8 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 from app.main import app
 from tests.paths import BACKEND_DIR, FIXTURES_DIR
 
@@ -79,3 +81,20 @@ class TestOpenapi:
         response = operation["responses"]["200"]["content"]["application/json"]
 
         assert response["schema"] == {"$ref": "#/components/schemas/PublicModelRead"}
+
+    @pytest.mark.parametrize(
+        "path,component",
+        [
+            ("/api/v1/similarity/candidates", "SimilarityCandidatePage"),
+            (
+                "/api/v1/similarity/candidates/{candidate_id}",
+                "SimilarityCandidateDetail",
+            ),
+        ],
+        ids=["page", "detail"],
+    )
+    def test_publishes_candidate_response(self, path: str, component: str) -> None:
+        operation = app.openapi()["paths"][path]["get"]
+        response = operation["responses"]["200"]["content"]["application/json"]
+
+        assert response["schema"] == {"$ref": f"#/components/schemas/{component}"}

@@ -61,6 +61,7 @@
 - Sending a Revision already in the trash now stops before contacting the printer, even when the Model is still active and the Revision’s bytes remain in storage.
 - The G-code preview now reports a loading error if the parser sends an unreadable reply, so the preview can leave the loading state.
 - The OpenAPI document now describes the public Model and file fields returned by `GET /api/v1/share/{token}`, including when the compact mesh URL can be omitted.
+- OpenAPI now describes the Similar Models candidate list and detail responses, including the alignment matrix and how a missing source appears in a comparison.
 - Importing a Printables ZIP through the browser extension keeps its STL files together on one Model with a shared publication gallery. Each STL remains available to download.
 - Photos saved by the browser extension appear again on Model cards, in the expanded gallery and in the inspector’s Images tab.
 - **Phones and tablets** keep navigation, search and page actions within reach, even in landscape or with the library tree open. Home, model details, printer history and reports adapt to the space available. On phones, **Home** is first in the bottom bar, **Search** is available from the top bar and administrators can open **Materials** from **More**.
