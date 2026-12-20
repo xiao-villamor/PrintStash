@@ -98,14 +98,14 @@ export interface SimilarityEvidence {
   composition?: { model_id: number; quantity: number }[];
   unmatched_components?: number;
 }
-export interface SimilaritySource {
+export type SimilaritySource = {
   file_id: number;
   component_index: number;
   surface_area: number | null;
   volume: number | null;
   face_count: number | null;
   watertight: boolean | null;
-}
+} | null;
 export interface SimilarityObservation {
   lineage_key: string;
   source_a?: SimilaritySource;
@@ -141,8 +141,19 @@ export interface SimilarityCandidate {
   algorithm_version: string;
   reconsidered_candidate_id: number | null;
 }
+// An observation in the detail response always names both sources, even
+// when the fingerprint behind one of them no longer exists.
+interface SimilarityObservationDetail extends SimilarityObservation {
+  kind: "whole" | "component_match";
+  source_a: SimilaritySource;
+  source_b: SimilaritySource;
+}
+export interface SimilarityCandidateDetail extends SimilarityCandidate {
+  observations: SimilarityObservationDetail[];
+  observations_truncated: boolean;
+}
 export interface SimilarityPage {
-  items: SimilarityCandidate[];
+  items: Omit<SimilarityCandidate, "observations" | "observations_truncated">[];
   next_cursor: string | null;
 }
 export interface SimilarityFilters {

@@ -14,6 +14,8 @@ import {
   searchSimilarModels,
   previewSimilaritySelection,
 } from "@/lib/api/similarity";
+import { aSimilarityCandidate } from "@/test-support/similarity";
+import type { SimilarityCandidateDetail } from "@/types/similarity";
 import { expectRequest, fetchMock, lastBody, lastCall, respondWith } from "./_wire";
 
 beforeEach(() => {
@@ -27,6 +29,19 @@ afterEach(() => {
 });
 
 describe("listSimilarityCandidates", () => {
+  it("keeps the cursor opaque when reading summaries", async () => {
+    const candidate = aSimilarityCandidate({ observations: undefined, summary: {} });
+    fetchMock.mockResolvedValueOnce(Response.json({ items: [candidate], next_cursor: "[1,7]" }));
+
+    const page = await listSimilarityCandidates({ limit: 1 });
+
+    expectRequest("/api/v1/similarity/candidates?limit=1");
+    expect(page.next_cursor).toBe("[1,7]");
+    expect(page.items[0].model_a.name).toBe(candidate.model_a.name);
+    expect(page.items[0].summary).toEqual({});
+    expect(page.items[0]).not.toHaveProperty("observations");
+  });
+
   it("retains all candidate filters", async () => {
     await listSimilarityCandidates({
       collection_id: 3,
@@ -57,6 +72,64 @@ describe("listSimilarityCandidates", () => {
     });
   });
 });
+describe("getSimilarityCandidate", () => {
+  it("preserves comparison evidence when a source has disappeared", async () => {
+    const transform = [
+      [1, 0, 0, 2],
+      [0, 1, 0, 3],
+      [0, 0, 1, 4],
+      [0, 0, 0, 1],
+    ];
+    const candidate = {
+      ...aSimilarityCandidate({
+        primary_lineage_key: "original",
+        freshness: "stale",
+        allowed_actions: ["reject", "later", "reopen"],
+        summary: { transform, voxel_iou: null },
+      }),
+      observations: [
+        {
+          id: 12,
+          lineage_key: "original",
+          kind: "whole",
+          fingerprint_a_id: null,
+          fingerprint_b_id: 7,
+          source_a: null,
+          source_b: {
+            file_id: 9,
+            component_index: 0,
+            surface_area: null,
+            volume: 12,
+            face_count: 30,
+            watertight: false,
+          },
+          input_hash_a: "a".repeat(64),
+          input_hash_b: "b".repeat(64),
+          multiplicity_a: 1,
+          multiplicity_b: 1,
+          evidence: { transform, voxel_iou: null },
+        },
+      ],
+      observations_truncated: false,
+    } satisfies SimilarityCandidateDetail;
+    fetchMock.mockResolvedValueOnce(Response.json(candidate));
+
+    const detail = await getSimilarityCandidate(candidate.id);
+    const primary = detail.observations.find(
+      (item) => item.lineage_key === detail.primary_lineage_key,
+    );
+
+    expectRequest(`/api/v1/similarity/candidates/${candidate.id}`);
+    expect(primary?.source_a).toBeNull();
+    expect(primary?.source_b?.watertight).toBe(false);
+    expect(primary?.evidence.transform).toEqual(transform);
+    expect(detail.summary.transform).toEqual(transform);
+    expect(detail.summary.voxel_iou).toBeNull();
+    expect(detail.summary).not.toHaveProperty("scale_factor");
+    expect(detail.observations_truncated).toBe(false);
+  });
+});
+
 describe("similarity reads", () => {
   it.each([
     { label: "status", load: () => getSimilarityStatus(), path: "/api/v1/similarity/status" },
