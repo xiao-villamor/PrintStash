@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Security
+
+- **Development server.** The app, browser extension and viewer pilot now resolve Vite 8.4.4. Reinstall dependencies before starting a development server. [GHSA-p4f5-76q4-ffq7](https://github.com/vitejs/vite/security/advisories/GHSA-p4f5-76q4-ffq7) affects Vite development servers exposed to the network. The static production build does not run that server.
+
 ### Added
 
 - Dashboards such as Homarr can show how many Models and files are in the library. `GET /api/v1/models/stats/library` accepts a **Read library** API key and returns only the totals the key's account can view. See [Show library totals on a dashboard](docs/dashboards.md).
