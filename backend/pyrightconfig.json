@@ -27,6 +27,7 @@
     "app/modules/storage/storage_providers.py",
     "app/modules/storage/storage_connections.py",
     "app/modules/library/revisions.py",
+    "app/modules/printing/dispatch_leases.py",
     "app/db/publication.py",
     "app/db/enum_columns.py",
     "app/schemas/jobs.py",
