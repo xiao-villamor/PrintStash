@@ -84,7 +84,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 | Library → edit tags, stars and metadata | `components/entity-tags-editor.tsx` `features/library/metadata.ts` `features/library/taxonomy.ts` | `taxonomy.py` `models.py` | `library/taxonomy.py` `library/commands.py` | `library.py` |
 | Selection → move, bulk edit or recover failed edits | `components/batch-toolbar.tsx` `features/library/batch-edits.ts` `features/library/moves.ts` | `models.py` `taxonomy.py` | `library/commands.py` `library/edit_preconditions.py` | `library.py` |
 | Library → filter by facets or find in collection | `components/filter-sidebar.tsx` `components/library-find-bar.tsx` `features/library/filters.ts` | `models.py` `outliner.py` | `library/model_views/facets.py` `library/model_views/filters.py` | `library.py` |
-| Library and Search → save and reuse views | `components/saved-view-selector.tsx` `features/library/saved-views.ts` | `saved_views.py` | `library/saved_views.py` | `library.py` |
+| Library and Search → save and reuse views | `components/saved-view-selector.tsx` `lib/navigation-shell-provider.tsx` `features/library/saved-views.ts` | `saved_views.py` | `library/saved_views.py` | `library.py` |
 | Search → text, structured filters and evidence | `components/search-filter-controls.tsx` `components/search-evidence.tsx` `lib/queries/search.ts` | `search.py` | `search/retrieval.py` `search/lexical_query.py` `search/structured.py` | `search.py` `search_preferences.py` |
 | Search → image and semantic matches | `components/search-image-input.tsx` `components/search-preferences.tsx` | `search.py` | `search/visual_query.py` `search/semantic.py` | `search.py` `inference.py` |
 | Captions → review subject descriptions | `components/subject-caption.tsx` `lib/queries/captions.ts` | `captions.py` | `search/captions.py` | `captions.py` |
@@ -178,6 +178,11 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 - **Browser** — [filters a real Model through compact pickers](frontend/tests/e2e-real/library-filters.spec.ts) toggles **On a printer** and checks the uploaded Model disappears and returns.
 - **Back and reload** — [Library roundtrip](frontend/tests/e2e-real/library-roundtrip.spec.ts) checks that the collection, G-code filter, URL and visible Models survive a visit to Model detail and a reload. From `frontend/`, run [`pnpm --silent test:e2e:library`](frontend/tests/e2e-real/README.md#library-roundtrip).
 - **Sort models** — [Library timings](frontend/tests/performance/user-timings.spec.ts) uses the mock API to measure time to the first Model link and a change to **Best success rate**. It checks the browse response and the Model link’s return URL. From `frontend/`, run `pnpm test:perf user-timings.spec.ts`.
+
+**Saved views → Manage saved views.** [NavigationShellProvider](frontend/src/lib/navigation-shell-provider.tsx) shares the menu between the [sidebar](frontend/src/components/context-panels.tsx) and [SavedViewSelector](frontend/src/components/saved-view-selector.tsx). Search uses an independent picker.
+
+- **Component** — [delivers a pending request only to the first mounted selector](frontend/src/components/__tests__/saved-view-selector.test.tsx) checks reopening after unmount.
+- **Browser** — [desktop Saved views quick access](frontend/tests/e2e/navigation.spec.ts) checks focus and route changes with fixtures. [Save and apply filters](frontend/tests/e2e-real/saved-views.spec.ts) checks the restored URL and persisted edits.
 
 **Prepare print → Revision.** [SendToButtons](frontend/src/components/model-detail/send-to-buttons.tsx) passes the direct selection to [sendToPrinter](frontend/src/lib/api/printers.ts). The [printer route](backend/app/api/v1/printers.py) accepts [SendToPrinter](backend/app/schemas/printers.py) at `POST /api/v1/printers/{printer_id}/send` and delegates to [send_to_printer](backend/app/modules/printing/dispatch.py).
 

@@ -213,7 +213,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         ) : (
           <LibraryStartupProvider key={user?.id ?? "signed-out"} active={isVault}>
             <CollectionsPaneProvider>
-              <NavigationShellProvider>
+              <NavigationShellProvider pathname={pathname}>
                 <MobileFilterProvider>
                   <KeyboardShortcuts />
                   <div className="flex h-dvh overflow-hidden">

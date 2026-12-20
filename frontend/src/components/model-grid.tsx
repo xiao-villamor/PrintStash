@@ -468,16 +468,11 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const ui = useCallback((value: string) => translateUiText(locale, value), [locale]);
   const router = useRouter();
   const hasCollectionsPane = useHasCollectionsPane();
-  const { savedViewsHost, setSavedViewsAvailable } = useNavigationShell();
+  const { savedViewsHost } = useNavigationShell();
   const searchParams = useSearchParams();
   const auth = useRequireAuth();
   const { user, verified, refresh: refreshAuth } = useAuth();
   const vaultUserId = verified === true ? (user?.id ?? null) : null;
-  useLayoutEffect(() => {
-    if (!savedViewsHost || !auth.isAuthenticated) return;
-    setSavedViewsAvailable(true);
-    return () => setSavedViewsAvailable(false);
-  }, [savedViewsHost, auth.isAuthenticated, setSavedViewsAvailable]);
   const {
     createCollection,
     moveCollection,

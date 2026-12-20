@@ -52,6 +52,17 @@ function RailRequest() {
   return <button onClick={() => requestSavedViews()}>Open saved views from rail</button>;
 }
 
+function RailSelector() {
+  return (
+    <SavedViewSelector
+      railTrigger
+      views={[view(1, "Workshop")]}
+      activeId={null}
+      {...handlerSpies()}
+    />
+  );
+}
+
 describe("SavedViewSelector", () => {
   it("reorders open saved views when the app locale changes", async () => {
     setLocale("en");
@@ -91,6 +102,96 @@ describe("SavedViewSelector", () => {
 
     expect(await screen.findByRole("dialog", { name: "Saved views" })).toBeVisible();
     expect(screen.getByText("Workshop")).toBeVisible();
+  });
+
+  it("returns focus to the released rail trigger on Escape", async () => {
+    const user = userEvent.setup();
+    render(
+      <NavigationShellProvider>
+        <RailSelector />
+      </NavigationShellProvider>,
+    );
+    const trigger = screen.getByRole("button", { name: "Saved views" });
+    await user.click(trigger);
+    expect(screen.getByRole("dialog")).toBeVisible();
+    expect(trigger).toHaveAttribute("aria-pressed", "true");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(trigger).toHaveAttribute("aria-pressed", "false");
+    expect(trigger).toHaveFocus();
+  });
+
+  it("leaves focus with an outside control after dismissal", async () => {
+    const user = userEvent.setup();
+    render(
+      <NavigationShellProvider>
+        <RailSelector />
+        <button>Outside</button>
+      </NavigationShellProvider>,
+    );
+    const trigger = screen.getByRole("button", { name: "Saved views" });
+    const outside = screen.getByRole("button", { name: "Outside" });
+    await user.click(trigger);
+    await user.type(screen.getByRole("textbox"), "work");
+    await user.click(outside);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(trigger).toHaveAttribute("aria-pressed", "false");
+    expect(outside).toHaveFocus();
+    await user.click(trigger);
+    expect(screen.getByRole("textbox")).toHaveValue("");
+  });
+
+  it("delivers a pending request only to the first mounted selector", async () => {
+    const user = userEvent.setup();
+    const shell = (mounted: boolean) => (
+      <NavigationShellProvider>
+        <RailRequest />
+        {mounted && <RailSelector />}
+      </NavigationShellProvider>
+    );
+    const { rerender } = render(shell(false));
+    await user.click(screen.getByRole("button", { name: "Open saved views from rail" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    rerender(shell(true));
+    expect(await screen.findByRole("dialog")).toBeVisible();
+    rerender(shell(false));
+    rerender(shell(true));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Saved views" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("drops a pending request when leaving Library before the selector mounts", async () => {
+    const user = userEvent.setup();
+    const shell = (pathname: string, mounted = false) => (
+      <NavigationShellProvider pathname={pathname}>
+        <RailRequest />
+        {mounted && <RailSelector />}
+      </NavigationShellProvider>
+    );
+    const { rerender } = render(shell("/search"));
+    await user.click(screen.getByRole("button", { name: "Open saved views from rail" }));
+    rerender(shell("/"));
+    rerender(shell("/search"));
+    rerender(shell("/", true));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps a standalone picker independent of the rail", async () => {
+    const user = userEvent.setup();
+    render(
+      <NavigationShellProvider>
+        <RailSelector />
+        <SavedViewSelector views={[view(2, "Search preset")]} activeId={2} {...handlerSpies()} />
+      </NavigationShellProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: /Search preset/ }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Search preset");
+    const rail = screen.getByRole("button", { name: "Saved views" });
+    expect(rail).toHaveAttribute("aria-pressed", "false");
+    expect(rail).toHaveAttribute("aria-expanded", "false");
   });
 
   it("names its dialog independently of the active view", async () => {
