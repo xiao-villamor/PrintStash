@@ -30,7 +30,12 @@ _NOT_READY = [
     pytest.param(_status("unknown"), id="unknown"),
     pytest.param(_status(" idle "), id="padded"),
     pytest.param(_status(None), id="null-state"),
+    pytest.param(_status(["ready"]), id="non-string-state"),
     pytest.param({}, id="missing-result"),
+    pytest.param(
+        {"result": {"status": None}, "print_stats": {"state": "ready"}},
+        id="invalid-envelope",
+    ),
     pytest.param(
         {"result": {"status": {"webhooks": {"state": "ready"}}}}, id="webhooks-only"
     ),
@@ -56,6 +61,11 @@ def commands(monkeypatch):
     return calls
 
 
+def _dispatch_next(app):
+    builder = partial(get_provider_client, registry=app.state.printer_provider_registry)
+    return asyncio.run(dispatch_next(builder))
+
+
 @pytest.fixture
 def deliver(client, app, auth_headers, make_printer, stored):
     artifact = stored("dispatch.gcode", b"G28\n")
@@ -73,10 +83,7 @@ def deliver(client, app, auth_headers, make_printer, stored):
                 },
             )
             assert response.status_code == 201, response.text
-            builder = partial(
-                get_provider_client, registry=app.state.printer_provider_registry
-            )
-            assert asyncio.run(dispatch_next(builder)) == response.json()["id"]
+            assert _dispatch_next(app) == response.json()["id"]
             return response
         payload = (
             {"start_print": True}
@@ -185,3 +192,18 @@ class TestDispatchReadiness:
 
         assert _calls(commands) == ["query_status"]
         _assert_queue_failure(db_session, "printer_offline")
+
+    def test_queue_rechecks_readiness_on_retry(
+        self, commands, deliver, db_session, client, auth_headers, app
+    ):
+        commands.query_status.side_effect = [{}, _status("ready")]
+        job_id = deliver("queue").json()["id"]
+        _assert_queue_failure(db_session, "printer_not_ready")
+
+        retry = client.post(f"/api/v1/fleet/queue/{job_id}/retry", headers=auth_headers)
+
+        assert retry.status_code == 200, retry.text
+        assert _dispatch_next(app) == job_id
+        assert _calls(commands) == ["query_status", "query_status", "upload", "start"]
+        assert db_session.exec(select(PrintJob.state)).one() == PrintJobState.STARTED
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []

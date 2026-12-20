@@ -28,6 +28,8 @@
     "app/modules/storage/storage_connections.py",
     "app/modules/library/revisions.py",
     "app/modules/printing/dispatch_leases.py",
+    "app/modules/printing/dispatch_readiness.py",
+    "app/modules/printing/printer_provider.py",
     "app/db/publication.py",
     "app/db/enum_columns.py",
     "app/schemas/jobs.py",

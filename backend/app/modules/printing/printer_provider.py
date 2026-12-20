@@ -117,8 +117,8 @@ class PrinterProviderClient(Protocol):
 async def query_dispatch_snapshot(
     provider: PrinterProviderClient,
 ) -> PrinterSnapshot | None:
-    """Only a status reply can authorize dispatch, never a bare push update."""
-    payload = await provider.query_status()
+    """Assess readiness from a status reply, never a bare push update."""
+    payload: dict[str, object] = await provider.query_status()
     # The core decoder also accepts unwrapped subscription data. Keep that
     # fallback out of request/reply checks, even if a top-level state is ready.
     match payload:
