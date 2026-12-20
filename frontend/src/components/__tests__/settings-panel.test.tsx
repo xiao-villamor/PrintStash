@@ -2212,6 +2212,31 @@ describe("SettingsPanel", () => {
       );
     });
 
+    describe.each(["en", "de"] as const)("backup sizes in %s", (locale) => {
+      // A partial catalog entry reaches the formatter even when the size is missing.
+      it.each([
+        { label: "missing bytes", bytes: undefined, en: "...", de: "..." },
+        { label: "zero", bytes: 0, en: "0 B", de: "0 B" },
+        { label: "the last byte before KB", bytes: 1023, en: "1,023 B", de: "1.023 B" },
+        { label: "one KB", bytes: 1024, en: "1 KB", de: "1 KB" },
+        { label: "1.5 KB", bytes: 1536, en: "1.5 KB", de: "1,5 KB" },
+        { label: "10.5 KB", bytes: 10752, en: "11 KB", de: "11 KB" },
+        { label: "the last byte before MB", bytes: 1024 ** 2 - 1, en: "1,024 KB", de: "1.024 KB" },
+        { label: "one MB", bytes: 1024 ** 2, en: "1 MB", de: "1 MB" },
+      ])("shows the backup size for $label", async (entry) => {
+        renderSettings({
+          at: "/settings?section=backup",
+          locale,
+          routes: {
+            "GET /api/v1/backups/sources": json([{ ...BACKUP, size_bytes: entry.bytes }]),
+          },
+        });
+
+        const files = locale === "en" ? "42 files" : "42 Dateien";
+        expect(await screen.findByText(`${files} · ${entry[locale]} · local`)).toBeVisible();
+      });
+    });
+
     it("uses the singular file count in the owned backup list", async () => {
       renderSettings({
         at: "/settings?section=backup",

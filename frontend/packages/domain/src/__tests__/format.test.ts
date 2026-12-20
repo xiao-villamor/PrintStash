@@ -30,13 +30,20 @@ import {
 } from "../format";
 
 describe("formatBytes", () => {
-  it("renders an em dash for null/undefined", () => {
-    expect(formatBytes(null)).toBe("—");
-    expect(formatBytes(undefined)).toBe("—");
-  });
-
-  it("renders exactly 0 B", () => {
-    expect(formatBytes(0)).toBe("0 B");
+  describe.each(["en", "de"] as const)("in %s", (locale) => {
+    it.each([
+      { label: "null", bytes: null, en: "—", de: "—" },
+      { label: "undefined", bytes: undefined, en: "—", de: "—" },
+      { label: "zero", bytes: 0, en: "0 B", de: "0 B" },
+      { label: "the last byte before KB", bytes: 1023, en: "1,023 B", de: "1.023 B" },
+      { label: "one KB", bytes: 1024, en: "1 KB", de: "1 KB" },
+      { label: "1.5 KB", bytes: 1536, en: "1.5 KB", de: "1,5 KB" },
+      { label: "10.5 KB", bytes: 10752, en: "10.5 KB", de: "10,5 KB" },
+      { label: "the last byte before MB", bytes: 1024 ** 2 - 1, en: "1,024 KB", de: "1.024 KB" },
+      { label: "one MB", bytes: 1024 ** 2, en: "1 MB", de: "1 MB" },
+    ])("formats $label", (entry) => {
+      expect(formatBytes(entry.bytes, locale)).toBe(entry[locale]);
+    });
   });
 
   it("scales into the right unit and rounds to one decimal", () => {
