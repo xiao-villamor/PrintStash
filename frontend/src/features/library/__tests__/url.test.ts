@@ -3,7 +3,12 @@
  * preserve unrelated filters while resolving legacy or untrusted input once.
  */
 import { describe, expect, it } from "vitest";
-import { LIBRARY_DIALOG_PARAMS, libraryDestinationHref, readLibraryLocation } from "../url";
+import {
+  LIBRARY_DIALOG_PARAMS,
+  libraryDestinationHref,
+  readLibraryLocation,
+  resolveLibraryNavigation,
+} from "../url";
 
 describe("readLibraryLocation", () => {
   it.each(["organized", "components"])("normalizes retired URL mode %s", (view) => {
@@ -100,5 +105,32 @@ describe("libraryDestinationHref", () => {
   it("keeps every filter that changes what the Library shows", () => {
     const href = "/?type=all&c=parts&cid=4&q=bracket&tag=a&tag=b&sort=name-asc";
     expect(libraryDestinationHref(href)).toBe(href);
+  });
+});
+
+describe("resolveLibraryNavigation", () => {
+  it("uses the verified path without replaying the collection request", () => {
+    const source = new URLSearchParams("c=old&cid=9&newCollection=1&tag=a&tag=b&upload=1");
+    const verified = { id: 9, path: "parts/brackets" };
+    const first = resolveLibraryNavigation(source, 9, verified);
+
+    expect(first).toEqual({
+      href: "/?c=parts%2Fbrackets&tag=a&tag=b&upload=1&cid=9",
+      destinationHref: "/?c=parts%2Fbrackets&tag=a&tag=b&cid=9",
+      createCollectionRequested: true,
+    });
+    expect(source.get("newCollection")).toBe("1");
+    expect(resolveLibraryNavigation(new URLSearchParams(first.href.slice(2)), 9, verified)).toEqual(
+      { ...first, createCollectionRequested: false },
+    );
+  });
+
+  it("leaves an unrecognized collection action inert", () => {
+    const source = new URLSearchParams("newCollection=0&sort=cost-asc");
+    expect(resolveLibraryNavigation(source, null, undefined)).toEqual({
+      href: "/?newCollection=0&sort=cost-asc",
+      destinationHref: "/?sort=cost-asc",
+      createCollectionRequested: false,
+    });
   });
 });

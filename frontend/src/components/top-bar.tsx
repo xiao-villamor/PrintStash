@@ -8,8 +8,9 @@ import { useEffect, useState } from "react";
 import { useRouter, usePathname, useSearchParams } from "@/lib/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@/lib/link";
-import { Bell, ChevronLeft, PanelLeft, PanelRight, Search, Upload } from "lucide-react";
+import { Bell, ChevronLeft, PanelLeft, Search, Upload } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { useNavigationShell } from "@/lib/navigation-shell";
 import { useLibraryStartup } from "@/lib/library-startup-context";
 import { useCollectionsPane } from "@/lib/collections-pane-context";
 import { useCollectionSearch } from "@/lib/queries";
@@ -135,21 +136,7 @@ export function TopBar() {
   const activeTaskCount = tasks.filter(
     (task) => task.status === "pending" || task.status === "running" || needsArchiveReview(task),
   ).length;
-  const [inspector, setInspector] = useState({ available: false, open: false });
-  useEffect(() => {
-    function update(event: Event) {
-      if (!(event instanceof CustomEvent)) return;
-      const detail: unknown = event.detail;
-      if (!(detail instanceof Object) || !("available" in detail) || !("open" in detail)) return;
-      if (
-        (detail.available === true || detail.available === false) &&
-        (detail.open === true || detail.open === false)
-      )
-        setInspector({ available: detail.available, open: detail.open });
-    }
-    window.addEventListener("printstash:library-inspector-state", update);
-    return () => window.removeEventListener("printstash:library-inspector-state", update);
-  }, []);
+  const { attachInspector } = useNavigationShell();
   // Restore the last collection when returning to the Library from another section.
   const homeHref = useWorkshopLibraryReturn();
   const modelBackHref = record?.collection
@@ -184,7 +171,6 @@ export function TopBar() {
 
   return (
     <header
-      inert={!desktop && pathname === "/" && inspector.open}
       data-current-collection={
         recordRoute ? record?.collection : pathname === "/" ? searchParams.get("c") : undefined
       }
@@ -401,19 +387,7 @@ export function TopBar() {
             />
           </DropdownMenu>
         </div>
-        {pathname === "/" && inspector.available && (
-          <button
-            type="button"
-            aria-label={uiText("Show or hide details")}
-            title={uiText("Show or hide details")}
-            aria-controls="model-drawer"
-            aria-pressed={inspector.open}
-            onClick={() => window.dispatchEvent(new Event("printstash:toggle-library-inspector"))}
-            className={`hidden h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:inline-flex ${inspector.open ? "bg-muted text-foreground" : ""}`}
-          >
-            <PanelRight className="h-4 w-4" aria-hidden />
-          </button>
-        )}
+        {pathname === "/" && <div ref={attachInspector} className="contents" />}
       </div>
     </header>
   );

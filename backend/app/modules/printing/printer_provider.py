@@ -30,6 +30,7 @@ from printstash_core.printers import (
     OctoPrintConfig,
     PrinterClient,
     PrinterConfig,
+    PrinterSnapshot,
     ProviderCapabilities,
     ProviderError,
     ProviderId,
@@ -111,6 +112,20 @@ class PrinterProviderClient(Protocol):
         *,
         stop_event: asyncio.Event | None = None,
     ) -> None: ...
+
+
+async def query_dispatch_snapshot(
+    provider: PrinterProviderClient,
+) -> PrinterSnapshot | None:
+    """Only a status reply can authorize dispatch, never a bare push update."""
+    payload = await provider.query_status()
+    # The core decoder also accepts unwrapped subscription data. Keep that
+    # fallback out of request/reply checks, even if a top-level state is ready.
+    match payload:
+        case {"result": {"status": dict()}}:
+            return PrinterSnapshot.from_legacy_payload(payload)
+        case _:
+            return None
 
 
 def _require(printer: Printer, *fields: str) -> None:

@@ -118,6 +118,25 @@ tests use unique (timestamped) names and clean up after themselves.
 
 Requires the backend dev venv (`backend/.venv`); falls back to `uv run`.
 
+## Library roundtrip
+
+From `frontend/`, run `pnpm --silent test:e2e:library` to check collection selection,
+the G-code filter, Model detail, Back and reload in desktop Chromium. The
+[scenario](library-roundtrip.spec.ts) checks the URL and the Models shown at
+each step. It uses the real suite's dependencies, including Docker Buildx for
+the BGCODE converter.
+
+The [command](../../scripts/library-roundtrip.ts) creates its own SQLite data
+root and picks three free loopback ports. It refuses occupied port overrides
+and a local `backend/.env` that could redirect the backend to personal data.
+It never reuses a running server. Use a clean checkout if you have a local
+environment file.
+
+On failure, rerun the same command. If Playwright recorded a trace, the
+failure line gives its path under `reports/library-roundtrip-*/trace.zip`.
+Keep traces private. A failed run or a `--grep` filter matching no tests
+returns a nonzero exit code.
+
 ## Model-detail review
 
 ```bash
@@ -184,6 +203,13 @@ and Mod+Enter note action, verifies the exact persisted record, then reloads the
 Library and checks its history. The flow removes its Model and printer afterward.
 Its toolpath flow also opens a real G-code preview in the narrow Library inspector,
 switches to View, and exercises camera, travel and fit controls.
+
+`library-inspector-send.spec.ts` chooses a different Revision in **Send to printer**.
+The `@pr-smoke` case edits its label via the API, advances the browser clock
+past the freshness window and reconnects. It checks the refreshed label,
+destination, single upload and exact bytes on the Moonraker emulator without
+starting a print. A separate case checks that cancellation creates no job
+or remote file.
 
 Dropdown placement covers Statistics customization at phone width, an open-menu
 resize, a short viewport, and member Model actions. Checkbox choices survive a

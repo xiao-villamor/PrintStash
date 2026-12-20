@@ -53,6 +53,7 @@ describe("model previews", () => {
     expect(coverImageKind(previews, "full")).toBe("photo");
     expect(coverImageKind(NO_PREVIEWS, "full")).toBe("render");
     expect(publishedViews(previews)).toEqual([
+      { ...previews.source_images?.[0], image_kind: "photo" },
       ...publishedViews(published),
       { ...previews.archive_images?.[0], id: "archive-0", role: "archive" },
       { ...previews.archive_images?.[1], id: "archive-1", role: "archive" },

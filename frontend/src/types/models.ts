@@ -1037,10 +1037,15 @@ export interface PublicFileRead {
   filament_cost: number | null;
   material_type: string | null;
   material_brand: string | null;
-  /** The compact mesh the public 3D viewer reads, once derived. */
-  viewer_mesh_url?: string;
+  /** The compact mesh the public 3D viewer reads; omitted until derived. */
+  viewer_mesh_url?: string | null;
 }
 
+/**
+ * The anonymous share page's reading of backend `PublicModelRead`. It declares
+ * only what the page uses; `tests/repo/public-share-contract.test.ts` checks it
+ * against the published OpenAPI schema.
+ */
 export interface PublicModelRead {
   name: string;
   description: string | null;

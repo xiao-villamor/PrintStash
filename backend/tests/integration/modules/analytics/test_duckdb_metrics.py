@@ -1,11 +1,16 @@
-"""Local calendar buckets agree with converting every fact to local time."""
+"""DuckDB metric facts: their sources and their local calendar buckets."""
 
 import duckdb
 import pytest
 
-from app.modules.analytics.duckdb_metrics import _bucket, _calendar_facts
-from app.modules.analytics.metric_catalog import CalendarGrain
-from app.modules.analytics.metric_reads import Calendar, WeekStart
+from app.modules.analytics.duckdb_metrics import _bucket, _calendar_facts, _source
+from app.modules.analytics.metric_catalog import (
+    METRICS,
+    CalendarGrain,
+    MetricDefinition,
+    MetricSource,
+)
+from app.modules.analytics.metric_reads import Calendar, MetricFilters, WeekStart
 
 # Midnight DST changes (Havana, Santiago, Asuncion, Beirut), half-hour DST
 # (Lord Howe), and fractional offsets (Kathmandu, Chatham, St John's).
@@ -68,3 +73,35 @@ class TestCalendarFacts:
         ).fetchall()
 
         assert bucketed == reference
+
+
+def _definition(source: MetricSource) -> MetricDefinition:
+    return next(d for d in METRICS.values() if d.source is source)
+
+
+class TestSource:
+    # Only these sources feed a calendar series, so only their time column
+    # decides which bucket a fact lands in.
+    @pytest.mark.parametrize(
+        ("source", "time"),
+        [
+            (MetricSource.PRINT_JOB, "occurred_at"),
+            (MetricSource.ARTIFACT, "uploaded_at"),
+            (MetricSource.THERMAL_SUMMARY, "occurred_at"),
+        ],
+        ids=str,
+    )
+    def test_calendar_source_buckets_facts_by_its_time_column(self, source, time):
+        facts = _source(_definition(source), MetricFilters(), {}, {}, "TRUE")
+
+        assert facts.time == time
+
+    def test_printer_state_intervals_have_no_sql_source(self):
+        with pytest.raises(RuntimeError, match="no SQL fact source"):
+            _source(
+                _definition(MetricSource.PRINTER_STATE_INTERVAL),
+                MetricFilters(),
+                {},
+                {},
+                "TRUE",
+            )

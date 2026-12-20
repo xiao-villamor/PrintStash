@@ -1,15 +1,19 @@
 """Public analysis controls enforce scope and do not reveal hidden candidates."""
 
+import json
+
 import httpx
 import pytest
 from sqlalchemy import event
 from sqlmodel import select
 
 from app.db.models import (
+    CollectionRole,
     GeometryFingerprint,
     SimilarityCandidateObservation,
     SimilarityRun,
 )
+from tests.factories import grant_collection_role
 
 
 @pytest.fixture
@@ -207,17 +211,195 @@ class TestPersistedResults:
         assert "active_scope_key" not in expected
         assert expected["state"] == "queued"
 
-    def test_reads_comparison_evidence(self, client, auth_headers, current_pair):
-        response = client.get(
-            f"/api/v1/similarity/candidates/{current_pair.id}", headers=auth_headers
-        )
+    def test_empty_candidate_page(self, client, auth_headers):
+        page = client.get("/api/v1/similarity/candidates", headers=auth_headers)
+        assert page.status_code == 200
+        assert page.json() == {"items": [], "next_cursor": None}
 
+    def test_pages_candidate_summaries(
+        self, client, auth_headers, current_pair, make_model, make_similarity_candidate
+    ):
+        other = make_similarity_candidate(make_model(), make_model())
+        path = "/api/v1/similarity/candidates"
+        page = client.get(path, params={"limit": 1}, headers=auth_headers)
+        assert page.status_code == 200
+        [item] = page.json()["items"]
+        assert item["id"] == current_pair.id
+        assert item["summary"] == {}
+        assert item["stale_reason"] is None
+        assert item["reviewed_at"] is None
+        assert "observations" not in item
+        assert "observations_truncated" not in item
+        assert "summary_json" not in item
+        cursor = page.json()["next_cursor"]
+        assert isinstance(cursor, str)
+        last = client.get(
+            path, params={"limit": 1, "cursor": cursor}, headers=auth_headers
+        )
+        assert last.status_code == 200
+        assert [row["id"] for row in last.json()["items"]] == [other.id]
+        assert last.json()["next_cursor"] is None
+
+    def test_reads_comparison_evidence(
+        self, client, auth_headers, current_pair, db_session
+    ):
+        observation = db_session.exec(select(SimilarityCandidateObservation)).one()
+        proof = {
+            "transform": [[1, 0, 0, 2], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+            "voxel_iou": None,
+            "version": "surface-verification-v4",
+            "sampled_surface_chamfer": 0.01,
+            "unavailable": [["voxel_iou", "partial"]],
+        }
+        current_pair.primary_lineage_key = observation.lineage_key
+        current_pair.summary_json = observation.evidence_json = json.dumps(proof)
+        db_session.commit()
+        path = "/api/v1/similarity/candidates"
+        response = client.get(f"{path}/{current_pair.id}", headers=auth_headers)
         assert response.status_code == 200
         result = response.json()
-        assert result["model_a"]["id"] == current_pair.model_a_id
-        assert result["model_b"]["id"] == current_pair.model_b_id
-        assert len(result["observations"]) == 1
+        [summary] = client.get(path, headers=auth_headers).json()["items"]
+        [item] = result.pop("observations")
+        assert result.pop("observations_truncated") is False
+        assert result == summary
+        assert result["model_a_id"] == current_pair.model_a_id
+        assert result["model_b_id"] == current_pair.model_b_id
+        assert result["created_at"] == current_pair.created_at.isoformat()
+        assert result["updated_at"] == current_pair.updated_at.isoformat()
+        assert result["run_id"] is result["reviewer_id"] is None
+        assert result["summary"] == item["evidence"] == proof
+        assert result["primary_lineage_key"] == item["lineage_key"]
+        assert result["freshness"] == "current"
         assert result["exact_equivalence"] is True
+        assert "confirm_evidence" in result["allowed_actions"]
+        assert item["candidate_id"] == current_pair.id
+        assert item["created_at"] == observation.created_at.isoformat()
+        assert item["contained_side"] is None
+        assert "evidence_json" not in item
+
+    @pytest.mark.parametrize("side", ["a", "b"], ids=["left", "right"])
+    def test_exposes_only_comparison_references(
+        self, client, auth_headers, current_pair, db_session, side
+    ):
+        detail = client.get(
+            f"/api/v1/similarity/candidates/{current_pair.id}", headers=auth_headers
+        )
+        assert detail.status_code == 200
+        result = detail.json()
+        [item] = result["observations"]
+        model = result[f"model_{side}"]
+        assert set(model) == {"id", "name", "slug", "thumbnail_file_id"}
+        assert model["id"] == result[f"model_{side}_id"]
+        assert model["thumbnail_file_id"] is None
+        fingerprint = db_session.get(
+            GeometryFingerprint, item[f"fingerprint_{side}_id"]
+        )
+        assert item[f"input_hash_{side}"] == fingerprint.source_sha256
+        assert item[f"source_{side}"] == {
+            "file_id": fingerprint.file_id,
+            "component_index": 0,
+            "surface_area": None,
+            "volume": None,
+            "face_count": None,
+            "watertight": None,
+        }
+
+    def test_preserves_missing_source(
+        self, client, auth_headers, current_pair, db_session
+    ):
+        observation = db_session.exec(select(SimilarityCandidateObservation)).one()
+        db_session.delete(
+            db_session.get(GeometryFingerprint, observation.fingerprint_a_id)
+        )
+        db_session.commit()
+        detail = client.get(
+            f"/api/v1/similarity/candidates/{current_pair.id}", headers=auth_headers
+        )
+        assert detail.status_code == 200
+        result = detail.json()
+        assert result["freshness"] == "stale"
+        assert result["stale_reason"] == "source_changed_or_unavailable"
+        assert result["allowed_actions"] == ["reject", "later", "reopen"]
+        [item] = result["observations"]
+        assert item["source_a"] is item["fingerprint_a_id"] is None
+        assert item["source_b"] is not None
+        assert item["evidence"] == {}
+
+    def test_preserves_component_summary(
+        self, client, auth_headers, make_similarity_candidate, make_model
+    ):
+        first, second = make_model(), make_model()
+        proof = {
+            "contained_side": "a",
+            "copies": 2,
+            "composition": [{"model_id": first.id, "quantity": 2}],
+            "component_assignments": [[0, 1, 2]],
+            "basis": "verified_component_multiset",
+        }
+        pair = make_similarity_candidate(
+            first,
+            second,
+            evidence_class="plate_of",
+            exact_equivalence=False,
+            summary_json=json.dumps(proof),
+        )
+
+        detail = client.get(
+            f"/api/v1/similarity/candidates/{pair.id}", headers=auth_headers
+        )
+
+        assert detail.status_code == 200
+        assert detail.json()["summary"] == proof
+
+    def test_reads_without_observations(
+        self, client, auth_headers, make_similarity_candidate, make_model
+    ):
+        pair = make_similarity_candidate(make_model(), make_model())
+        detail = client.get(
+            f"/api/v1/similarity/candidates/{pair.id}", headers=auth_headers
+        )
+        assert detail.status_code == 200
+        assert detail.json()["observations"] == []
+        assert detail.json()["observations_truncated"] is False
+        assert detail.json()["primary_lineage_key"] is None
+
+    @pytest.mark.parametrize(
+        "role,trashed",
+        [(CollectionRole.VIEW, False), (CollectionRole.EDIT, True)],
+        ids=["restricted", "trashed"],
+    )
+    def test_conceals_unavailable_pair(
+        self,
+        client,
+        db_session,
+        make_user,
+        headers_for,
+        make_collection,
+        make_model,
+        make_similarity_candidate,
+        role,
+        trashed,
+    ):
+        editor = make_user()
+        shelf = make_collection()
+        grant_collection_role(db_session, editor, shelf, CollectionRole.EDIT)
+        private = make_collection("Private")
+        grant_collection_role(db_session, editor, private, role)
+        first = make_model(collection=shelf)
+        second = make_model(
+            "Private model",
+            collection=private,
+            trashed=trashed,
+        )
+        pair = make_similarity_candidate(first, second)
+        headers = headers_for(editor)
+        path = "/api/v1/similarity/candidates"
+        page = client.get(path, headers=headers)
+        assert page.status_code == 200
+        assert page.json() == {"items": [], "next_cursor": None}
+        detail = client.get(f"{path}/{pair.id}", headers=headers)
+        assert detail.status_code == 404
+        assert detail.json() == {"detail": "similarity_candidate_not_found"}
 
     def test_obsolete_interpretation_is_excluded_from_current_results(
         self, client, auth_headers, current_pair, db_session

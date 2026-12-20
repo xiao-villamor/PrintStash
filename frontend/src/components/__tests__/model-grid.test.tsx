@@ -22,11 +22,15 @@ import { outlinerRoutes } from "@/test-support/outliner";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useLocation } from "@tanstack/react-router";
+import { useLocation, useRouter as useTanStackRouter } from "@tanstack/react-router";
+import { useLayoutEffect } from "react";
+import { lastVaultHref, rememberLastCollection } from "@printstash/domain/last-collection";
 import { useRouter } from "@/lib/navigation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LibraryStartupProvider } from "@/lib/library-startup-provider";
+import { NavigationShellProvider } from "@/lib/navigation-shell-provider";
+import { TopBar } from "@/components/top-bar";
 import { ModelBrowser } from "@/components/model-grid";
 import { MODEL_DND_MIME, captureModelDrag } from "@/lib/model-dnd";
 import { queryKeys, refreshVaultAfterIngest } from "@/lib/query-client";
@@ -194,6 +198,8 @@ function renderVault(
     collections?: CollectionRead[];
     tags?: TagRead[];
     historyProbe?: boolean;
+    withTopBar?: boolean;
+    onReplace?: (href: string) => void;
     startup?: boolean;
   } = {},
 ) {
@@ -203,6 +209,8 @@ function renderVault(
     collections = [],
     tags = [],
     historyProbe = false,
+    withTopBar = false,
+    onReplace,
     startup = false,
     seed = [],
     routes = {},
@@ -211,9 +219,16 @@ function renderVault(
   return renderApp(
     <>
       <LibraryStartupProvider active={startup}>
-        <ModelBrowser />
+        {withTopBar ? (
+          <NavigationShellProvider>
+            <TopBar />
+            <ModelBrowser />
+          </NavigationShellProvider>
+        ) : (
+          <ModelBrowser />
+        )}
       </LibraryStartupProvider>
-      {historyProbe && <HistoryProbe />}
+      {historyProbe && <HistoryProbe onReplace={onReplace} />}
     </>,
     {
       seed: [
@@ -265,7 +280,14 @@ function renderVault(
   );
 }
 
-function HistoryProbe() {
+function HistoryProbe({ onReplace }: { onReplace?: (href: string) => void }) {
+  const { history } = useTanStackRouter();
+  useLayoutEffect(() => {
+    if (!onReplace) return;
+    return history.subscribe(({ action, location }) => {
+      if (action.type === "REPLACE") onReplace(location.href);
+    });
+  }, [history, onReplace]);
   const location = useLocation();
   const navigation = useRouter();
   return (
@@ -1750,6 +1772,31 @@ describe("ModelBrowser", () => {
     });
   });
 
+  it("releases the inspector shortcut when Documents takes over", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderVault({
+      withTopBar: true,
+      historyProbe: true,
+      matchesMedia: (query) => query !== "(max-width: 767px)",
+      models: [aModelListItem({ id: 21, name: "Benchy" })],
+    });
+    const details = { name: "Show or hide details" };
+    const shortcut = () =>
+      fireEvent.keyDown(window, { key: "b", code: "KeyB", ctrlKey: true, altKey: true });
+    const trigger = await screen.findByRole("button", details);
+    expect(shortcut()).toBe(false);
+    expect(trigger).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "Open documents location" }));
+    await screen.findByRole("heading", { name: "Documents" });
+    expect(screen.queryByRole("button", details)).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Model details" })).toBeNull();
+    expect(shortcut()).toBe(true);
+    await user.click(screen.getByRole("button", { name: "History back" }));
+    expect(await screen.findByRole("button", details)).toHaveAttribute("aria-pressed", "true");
+    unmount();
+    expect(shortcut()).toBe(true);
+  });
+
   describe("the documents tab", () => {
     it("follows the document tab through browser history", async () => {
       const user = userEvent.setup();
@@ -2188,6 +2235,79 @@ describe("ModelBrowser", () => {
     });
   });
 
+  describe("new collection deep link", () => {
+    it("consumes the request in the same replacement as filter normalization", async () => {
+      const onReplace = vi.fn<(href: string) => void>();
+      const app = renderVault({
+        at: "/?c=parts&tag=a&tag=b&file_type=gcode&file_type=bogus&newCollection=1&cid=1",
+        collections: [aCollection()],
+        historyProbe: true,
+        onReplace,
+      });
+
+      expect(await screen.findByRole("dialog", { name: "New collection" })).toBeVisible();
+      await waitFor(() => expect(lastModelsQuery(app.requests).get("collection")).toBe("parts"));
+      expect(lastModelsQuery(app.requests).getAll("file_type")).toEqual(["gcode"]);
+      expect(onReplace.mock.calls).toEqual([
+        ["/?c=parts&tag=a&tag=b&type=all&sort=date-desc&file_type=gcode&cid=1"],
+      ]);
+    });
+
+    it("keeps the dialog closed when the collection identity resolves late", async () => {
+      const lookup = Promise.withResolvers<void>();
+      const user = userEvent.setup();
+      const onReplace = vi.fn<(href: string) => void>();
+      renderVault({
+        at: "/?c=parts&newCollection=1&file_type=gcode",
+        collections: [aCollection()],
+        historyProbe: true,
+        onReplace,
+        routes: {
+          "GET /api/v1/collections/lookup": () =>
+            lookup.promise.then(() => json({ collection: aCollectionNode(), ancestors: [] })),
+        },
+      });
+
+      const dialog = await screen.findByRole("dialog", { name: "New collection" });
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      lookup.resolve();
+      const filtered = "/?c=parts&file_type=gcode&type=all&sort=date-desc";
+      await waitFor(() =>
+        expect(screen.getByTestId("vault-location")).toHaveTextContent(`${filtered}&cid=1`),
+      );
+      expect(onReplace.mock.calls).toEqual([[filtered], [`${filtered}&cid=1`]]);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("keeps a dismissed request out of history", async () => {
+      const user = userEvent.setup();
+      renderVault({
+        at: "/?c=parts&newCollection=1&file_type=gcode&sort=name-desc",
+        collections: [aCollection()],
+        historyProbe: true,
+      });
+      const dialog = await screen.findByRole("dialog", { name: "New collection" });
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      // The closed dialog remains mounted during its exit transition.
+      // Any dialog after Back must belong to the restored entry.
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      const location = screen.getByTestId("vault-location");
+      await waitFor(() => expect(location).toHaveTextContent("cid=1"));
+      const origin = location.textContent;
+      expect(origin).toContain("file_type=gcode");
+      expect(origin).not.toContain("newCollection");
+      await user.click(screen.getByRole("button", { name: "Open multipart location" }));
+      expect(location).toHaveTextContent("type=multipart");
+      await user.click(screen.getByRole("button", { name: "History back" }));
+      expect(location.textContent).toBe(origin);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await user.click(screen.getByRole("button", { name: "History forward" }));
+      expect(location).toHaveTextContent("type=multipart");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+
   describe("upload deep link", () => {
     it("opens the upload dialog for ?upload=1", async () => {
       renderVault({ at: "/?upload=1" });
@@ -2197,10 +2317,12 @@ describe("ModelBrowser", () => {
 
     it("rejects an upload intent without verified edit access", async () => {
       const permission = Promise.withResolvers<Response>();
+      const onReplace = vi.fn<(href: string) => void>();
       const app = renderVault({
-        at: "/?upload=1",
+        at: "/?upload=1&file_type=gcode&printer_id=7",
         auth: memberSession(),
         historyProbe: true,
+        onReplace,
         routes: { "GET /api/v1/collections/search": () => permission.promise },
       });
 
@@ -2214,6 +2336,10 @@ describe("ModelBrowser", () => {
       await waitFor(() =>
         expect(screen.getByTestId("vault-location")).not.toHaveTextContent("upload=1"),
       );
+      expect(onReplace.mock.calls).toEqual([
+        ["/?upload=1&file_type=gcode&type=all&sort=date-desc"],
+        ["/?file_type=gcode&type=all&sort=date-desc"],
+      ]);
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
@@ -5370,8 +5496,10 @@ describe("ModelBrowser", () => {
     ] as const)(
       "shows an unavailable destination for collection lookup %s at %s",
       async (status, at) => {
+        rememberLastCollection("missing", 1);
         renderVault({
           at,
+          auth: adminSession({ verified: true }),
           routes: {
             "GET /api/v1/collections/lookup": json({ detail: "collection_not_found" }, status),
           },
@@ -5382,6 +5510,7 @@ describe("ModelBrowser", () => {
         expect(screen.queryByRole("heading", { name: "Library", level: 1 })).toBeNull();
         expect(screen.queryByText("0 items shown")).toBeNull();
         expect(screen.getByRole("button", { name: "Back to library" })).toBeVisible();
+        expect(lastVaultHref(1)).toBe("/");
       },
     );
 

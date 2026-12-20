@@ -153,6 +153,7 @@ const ERROR_MESSAGES = {
   printer_not_found: "This printer no longer exists.",
   printer_offline: "The printer is offline.",
   dispatch_outcome_unknown: "Print outcome unknown. Check the printer before resolving this job.",
+  revision_unavailable: "This revision is no longer available. Choose another revision.",
   dispatch_interrupted_before_start: "The transfer expired before printing started. Try again.",
   feed_assignment_required: "Assign a feed for each filament.",
   feed_assignment_incomplete: "Assign a feed for each filament.",

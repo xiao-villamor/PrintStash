@@ -18,11 +18,19 @@ from __future__ import annotations
 import copy
 import json
 import os
+from pathlib import Path
+
+import pytest
 
 from app.main import app
-from tests.paths import FIXTURES_DIR
+from tests.paths import BACKEND_DIR, FIXTURES_DIR
 
 CONTRACT_PATH = FIXTURES_DIR / "openapi_contract.json"
+# Derived from this module, so the hint cannot name a file that moved away.
+REGENERATE_COMMAND = (
+    "UPDATE_OPENAPI_CONTRACT=1 uv run pytest "
+    f"{Path(__file__).resolve().relative_to(BACKEND_DIR).as_posix()} -v"
+)
 
 
 def _canonical_contract() -> str:
@@ -57,6 +65,36 @@ class TestOpenapi:
         expected_contract = CONTRACT_PATH.read_text(encoding="utf-8")
         assert current_contract == expected_contract, (
             "OpenAPI contract changed. Review the diff; if the change is intentional, "
-            "regenerate the fixture with:\n"
-            "UPDATE_OPENAPI_CONTRACT=1 uv run pytest tests/test_openapi_contract.py -v"
+            f"regenerate the fixture with:\n{REGENERATE_COMMAND}"
         )
+
+    def test_regeneration_hint_names_this_module(self) -> None:
+        # Run from backend/, the command must reach the snapshot test itself.
+        target = REGENERATE_COMMAND.split()[-2]
+
+        assert (BACKEND_DIR / target).resolve() == Path(__file__).resolve()
+
+    def test_publishes_the_shared_model_projection(self) -> None:
+        # The frontend's share contract test reads this schema; an untyped
+        # route would publish `{}` and leave the consumer unchecked.
+        operation = app.openapi()["paths"]["/api/v1/share/{token}"]["get"]
+        response = operation["responses"]["200"]["content"]["application/json"]
+
+        assert response["schema"] == {"$ref": "#/components/schemas/PublicModelRead"}
+
+    @pytest.mark.parametrize(
+        "path,component",
+        [
+            ("/api/v1/similarity/candidates", "SimilarityCandidatePage"),
+            (
+                "/api/v1/similarity/candidates/{candidate_id}",
+                "SimilarityCandidateDetail",
+            ),
+        ],
+        ids=["page", "detail"],
+    )
+    def test_publishes_candidate_response(self, path: str, component: str) -> None:
+        operation = app.openapi()["paths"][path]["get"]
+        response = operation["responses"]["200"]["content"]["application/json"]
+
+        assert response["schema"] == {"$ref": f"#/components/schemas/{component}"}

@@ -1,0 +1,351 @@
+# PrintStash application map
+
+Find a screen by URL in §2 or an action in §3. Follow its router name to §6 for a concrete request and handler. For permission failures start at §8. Paths are relative to the repository root unless a table names a narrower base.
+
+## 1. Project overview
+
+PrintStash is a self-hosted 3D printing workspace. A **Model** groups versioned **Artifacts** (stored files). A **Revision** identifies a version users can inspect or print. A Multipart Model references reusable Models. A Build tracks manufacturing progress. See [CONTEXT.md](CONTEXT.md) for precise terms.
+
+- **Browser** — React 19, TypeScript 7, Vite 8, TanStack Router, Query and Virtual, Tailwind CSS 4. Start at `frontend/src/main.tsx` and `frontend/src/router.tsx`. The pnpm workspace separates UI primitives from React-independent domain helpers.
+- **Server** — Python FastAPI in `backend/app/main.py`, SQLModel, Alembic and database-backed Jobs. SQLite and local storage are the default. PostgreSQL and S3 are optional. See `docker-compose.yml` and `docker-compose.advanced.yml`.
+- **Other clients** — browser capture extension, slicer uploads, token-based shares and optional remote MCP. They reach the same vault through different authorization paths.
+
+## 2. Pages and routes
+
+Both file columns start at `frontend/src/`. `routes/__root.tsx` mounts `RouteRoot` and `RouteError`. The pathless `routes/_app.tsx` wraps its children in `RootLayout` from `root-layout.tsx`. The share route is a sibling. Braces below mark URL parameters.
+
+| URL | User task | Route file | Page and export |
+|---|---|---|---|
+| `/` | Browse the library | `routes/_app.index.tsx` | `pages/home.tsx` · `HomePage` |
+| `/builds` | List active and archived builds | `routes/_app.builds.tsx` | `pages/multipart-builds.tsx` · `MultipartBuildsPage` |
+| `/builds/{id}` | Select revisions and confirm pieces | `routes/_app.builds_.$id.tsx` | `pages/multipart-builds.tsx` · `MultipartBuildsPage` |
+| `/documents/{id}` | Read an attached document | `routes/_app.documents.$id.tsx` | `pages/document-detail.tsx` · `DocumentDetailPage` |
+| `/getting-started` | Connect a folder or upload first files | `routes/_app.getting-started.tsx` | `pages/getting-started.tsx` · `GettingStartedPage` |
+| `/home` | Personalize the workshop dashboard | `routes/_app.home.tsx` | `pages/workshop-home.tsx` · `WorkshopHome` |
+| `/inbox` | Review pending imports | `routes/_app.inbox.tsx` | `pages/inbox.tsx` · `InboxPage` |
+| `/inbox/{id}` | Resolve a capture and select content | `routes/_app.inbox_.$id.tsx` | `pages/inbox-detail.tsx` · `InboxDetailPage` |
+| `/library/similar` | Review candidate matches | `routes/_app.library.similar.tsx` | `pages/similar-models.tsx` · `SimilarModelsPage` |
+| `/library/similar/{id}` | Compare a candidate pair | `routes/_app.library.similar_.$id.tsx` | `pages/similar-model-comparison.tsx` · `SimilarModelComparisonPage` |
+| `/login` | Sign in locally or with SSO | `routes/_app.login.tsx` | `pages/login.tsx` · `LoginPage` |
+| `/materials` | Find Spoolman inventory | `routes/_app.materials.tsx` | `pages/materials.tsx` · `MaterialsPage` |
+| `/models/{id}` | Inspect, edit, share or print a Model | `routes/_app.models.$id.tsx` | `pages/model-detail.tsx` · `ModelDetailPage` |
+| `/multipart-models/{id}` | Manage pieces and alternatives | `routes/_app.multipart-models.$id.tsx` | `pages/multipart-model-detail.tsx` · `MultipartModelDetailPage` |
+| `/printers` | Monitor fleet and queue | `routes/_app.printers.tsx` | `pages/printers.tsx` · `PrintersRoute` |
+| `/printers/{id}` | Inspect and operate one printer | `routes/_app.printers_.$id.tsx` | `pages/printer-detail.tsx` · `PrinterDetailRoute` |
+| `/profiles` | Manage filament profiles | `routes/_app.profiles.tsx` | `pages/profiles.tsx` · `ProfilesPage` |
+| `/search` | Search by text, filters or image | `routes/_app.search.tsx` | `pages/search.tsx` · `SearchPage` |
+| `/settings` | Manage account and installation | `routes/_app.settings.tsx` | `pages/settings.tsx` · `SettingsPage` |
+| `/setup` | Initialize storage and the first owner | `routes/_app.setup.tsx` | `pages/setup.tsx` · `SetupPage` |
+| `/setup-appearance` | Choose previews and optional sample content | `routes/_app.setup-appearance.tsx` | `pages/setup-appearance.tsx` · `SetupAppearancePage` |
+| `/setup-telemetry` | Choose printer telemetry sampling | `routes/_app.setup-telemetry.tsx` | `pages/setup-telemetry.tsx` · `SetupTelemetryPage` |
+| `/share/{token}` | View a shared Model | `routes/share.$token.tsx` | `pages/share.tsx` · `SharePage` |
+| `/statistics` | Explore metrics, dashboards and costs | `routes/_app.statistics.tsx` | `pages/statistics.tsx` · `StatisticsPage` |
+| `/*` | Recover from an unknown URL | `routes/_app.$.tsx` | `pages/not-found.tsx` · `NotFound` |
+
+On the API server, FastAPI in `backend/app/main.py` provides Swagger UI at `/docs` and ReDoc at `/redoc`. The SPA proxy in `frontend/nginx.conf` does not forward these paths by default.
+
+Outside the SPA, `/offline.html` is the fallback in `frontend/public/offline.html` and `frontend/public/sw.js`. Optional `/mcp/consent/{nonce}` renders through `McpOAuthBrowser` in `backend/app/api/mcp_oauth.py`. Its pages live in `backend/app/api/mcp_oauth_pages.py`. `frontend/scripts/oauth-consent-assets.ts` builds their stylesheet and translations, checked in [its tests](frontend/tests/repo/oauth-consent-assets.test.ts). Extension popup and help pages use browser-assigned origins and the entry points in §9.
+
+## 3. Feature map
+
+Each row starts with the visible action. For Library, Prepare print and the viewers, see [First tests by workflow](#first-tests-by-workflow). Change presentation or client behavior in the second column, then follow the router to change server policy or persistence. **Column bases** are `frontend/src/` for UI, `backend/app/api/v1/` for routers, `backend/app/modules/` for logic and `backend/app/db/models/` for SQLModel files. The last column lists files defining the principal records, including configuration where applicable. A dash means no dedicated table for that action.
+
+### First run and daily work
+
+| Access and action | UI and related client | Router | Logic | Records |
+|---|---|---|---|---|
+| Setup → create owner, check vault storage | `features/setup/entry.ts` `components/setup-storage-choice.tsx` | `setup.py` | `administration/setup_bootstrap.py` `administration/setup_storage.py` | `identity.py` `administration.py` |
+| Setup → preview style and sample library | `components/preview-appearance.tsx` `lib/queries/settings-config.ts` | `config.py` | `ingestion/samples.py` `administration/config_edits.py` | `administration.py` `library.py` |
+| Setup → sampling interval and retention in Settings | `components/telemetry-sampling.tsx` `components/telemetry-retention-settings.tsx` | `analytics.py` | `analytics/telemetry_sampling.py` `analytics/retention.py` | `administration.py` `analytics.py` |
+| Getting started → import files or connect a source | `features/setup/guide.ts` `components/setup-folder.tsx` | `ingest.py` `external_libraries.py` | `ingestion/ingestion.py` `sources/external_library.py` | `ingestion.py` `sources.py` |
+| Home → add, arrange and save widgets | `features/workshop-home/home-dashboard.tsx` `features/workshop-home/use-home-editor.ts` | `home.py` | `workshop_home/layout.py` | `home.py` |
+| Settings → Design → choose startup destination (local storage) | `features/workshop-home/entry.ts` `features/workshop-home/startup-setting.tsx` | — | — | — |
+| Task list → inspect, cancel, retry or discard staging | `components/task-list.tsx` `lib/task-center.ts` | `jobs.py` | `work/service.py` `ingestion/staging_leases.py` | `work.py` `ingestion.py` |
+
+### Bring files into the library
+
+| Access and action | UI and related client | Router | Logic | Records |
+|---|---|---|---|---|
+| Upload → add Models, folders or archives | `components/upload-modal.tsx` `lib/model-upload-workflow.ts` `lib/bulk-upload.ts` | `ingest.py` | `ingestion/ingestion.py` `ingestion/batch_session.py` | `ingestion.py` `library.py` |
+| Upload → transfer large files in parts | `lib/artifact-upload.ts` `lib/api/artifact-uploads.ts` | `artifact_uploads.py` | `ingestion/artifact_uploads/manager.py` | `artifact_uploads.py` |
+| Inbox → import a URL or browser capture | `pages/inbox.tsx` `lib/queries/inbox.ts` | `inbox.py` `ingest.py` | `ingestion/import_resolvers.py` `ingestion/inbox.py` | `ingestion.py` |
+| Inbox detail → review archive contents, recover staged inputs | `components/archive-review.tsx` `components/staged-input-recovery.tsx` | `inbox.py` | `ingestion/archive_plan.py` `ingestion/nested_archives.py` | `ingestion.py` |
+| Library → browse retained archives and download originals | `components/folder-archives.tsx` `features/library/source-archives.ts` | `source_archives.py` | `sources/source_archives.py` | `sources.py` |
+| Settings → Imports, connect source accounts and pair browser | `components/provider-connections-panel.tsx` `components/makerworld-connect-card.tsx` | `provider_connections.py` `config.py` | `ingestion/provider_connections.py` `ingestion/capture_provider_connections.py` | `identity.py` `administration.py` |
+| Settings → Libraries, scan or watch read-only originals | `components/external-libraries-panel.tsx` `components/edit-library-source-modal.tsx` | `external_libraries.py` | `sources/external_library.py` `sources/library_watcher.py` `sources/remote_discovery.py` | `sources.py` |
+
+### Browse, organize and find
+
+| Access and action | UI and related client | Router | Logic | Records |
+|---|---|---|---|---|
+| Library → grid, cards, inspector and pagination | `components/model-grid.tsx` `components/use-library-inspector.ts` `components/library-items.tsx` `components/library-model-inspector.tsx` `features/library/browse.ts` | `models.py` | `library/model_views/browse.py` `library/model_views/detail.py` | `library.py` |
+| Library → navigate collection tree and outliner | `components/collections-pane.tsx` `features/library/collection-navigation.ts` | `outliner.py` `taxonomy.py` | `library/outliner.py` `library/collection_tree.py` | `library.py` |
+| Collection → cover, description and README | `components/collection-card-editor.tsx` `components/collection-readme.tsx` | `taxonomy.py` `documents.py` | `library/collection_covers.py` `library/document_access.py` | `library.py` |
+| Library → edit tags, stars and metadata | `components/entity-tags-editor.tsx` `features/library/metadata.ts` `features/library/taxonomy.ts` | `taxonomy.py` `models.py` | `library/taxonomy.py` `library/commands.py` | `library.py` |
+| Selection → move, bulk edit or recover failed edits | `components/batch-toolbar.tsx` `features/library/batch-edits.ts` `features/library/moves.ts` | `models.py` `taxonomy.py` | `library/commands.py` `library/edit_preconditions.py` | `library.py` |
+| Library → filter by facets or find in collection | `components/filter-sidebar.tsx` `components/library-find-bar.tsx` `features/library/filters.ts` | `models.py` `outliner.py` | `library/model_views/facets.py` `library/model_views/filters.py` | `library.py` |
+| Library and Search → save and reuse views | `components/saved-view-selector.tsx` `lib/navigation-shell-provider.tsx` `features/library/saved-views.ts` | `saved_views.py` | `library/saved_views.py` | `library.py` |
+| Search → text, structured filters and evidence | `components/search-filter-controls.tsx` `components/search-evidence.tsx` `lib/queries/search.ts` | `search.py` | `search/retrieval.py` `search/lexical_query.py` `search/structured.py` | `search.py` `search_preferences.py` |
+| Search → image and semantic matches | `components/search-image-input.tsx` `components/search-preferences.tsx` | `search.py` | `search/visual_query.py` `search/semantic.py` | `search.py` `inference.py` |
+| Captions → review subject descriptions | `components/subject-caption.tsx` `lib/queries/captions.ts` | `captions.py` | `search/captions.py` | `captions.py` |
+| Similar Models → run detection and review pairs | `components/similarity-queue.tsx` `components/similarity-comparison.tsx` `lib/queries/similarity.ts` | `similarity.py` | `similarity/runs.py` `similarity/review.py` | `similarity.py` |
+| Settings → AI Search, endpoints, model downloads and indexing | `components/ai-search-settings.tsx` `components/inference-endpoint-form.tsx` `components/search-generation-controls.tsx` | `inference.py` `inference_models.py` | `inference/model_acquisition.py` `search/generations.py` | `inference.py` |
+
+### Model detail, documents and production
+
+| Access and action | UI and related client | Router | Logic | Records |
+|---|---|---|---|---|
+| Overview → inspect geometry, rotate mesh or change cover | `components/stl-viewer.tsx` `components/model-detail/cover-editor.tsx` `lib/use-viewer-mesh.ts` | `files.py` `models.py` | `media/viewer_mesh.py` `library/model_covers.py` | `library.py` `media.py` |
+| Overview → browse gallery, attribution and sources | `components/model-gallery-drag.tsx` `components/model-detail/source-tab.tsx` `features/library/provenance.ts` | `models.py` | `library/provenance.py` `library/source_covers.py` | `provenance.py` |
+| Files → download, open in slicer or convert a project | `components/model-detail/files-tab.tsx` `components/slicer-open-button.tsx` `components/conversion-review-dialog.tsx` | `files.py` | `storage/artifact_delivery.py` `media/project_conversion.py` | `library.py` `media.py` |
+| Files → preview G-code, layers and plates | `components/gcode-viewer.tsx` `lib/gcode-worker.ts` `components/model-detail/plate-picker.tsx` | `files.py` | `media/toolpath.py` `derivatives/plates.py` `media/bgcode.py` | `library.py` `media.py` |
+| Files → retry failed thumbnails or previews | `components/derivative-status.tsx` `lib/queries/derivative-evidence.ts` | `files.py` | `derivatives/repair.py` `derivatives/producers.py` | `media.py` `work.py` |
+| Documentation → upload and open attachments | `components/document-browser.tsx` `pages/document-detail.tsx` `lib/queries/documents.ts` | `documents.py` | `library/document_uploads.py` `library/document_access.py` | `library.py` |
+| Revisions → add, label and compare versions | `components/model-detail/add-revision-modal.tsx` `components/model-detail/revision-compare.tsx` | `models.py` | `ingestion/ingestion.py` `library/revisions.py` `library/revision_labels.py` | `library.py` |
+| Print settings → inspect extracted slicer profiles | `components/model-detail/project-profile.tsx` `components/slicer-profile-details.tsx` | `files.py` `slicer_profiles.py` | `derivatives/project_profiles.py` `printing/slicer_profiles.py` | `library.py` |
+| Costing → estimate per piece and reuse Settings pricing templates | `components/model-detail/production-costing.tsx` `components/pricing-templates.tsx` `lib/api/production-costing.ts` | `files.py` `pricing_templates.py` | `printing/production_costing.py` | `library.py` `printing.py` |
+| History → review prints, failures and reproducibility | `components/model-detail/print-history-section.tsx` `components/print-job-reproducibility.tsx` | `models.py` `printers.py` | `printing/printer_jobs.py` `printing/print_results.py` | `printing.py` |
+| Share → create or revoke links, preview publicly | `components/model-detail/share-dialog.tsx` `pages/share.tsx` `lib/queries/share.ts` | `share.py` | `identity/share.py` | `identity.py` `library.py` |
+| Library → compose a Multipart Model and select alternatives | `components/new-multipart-model-modal.tsx` `components/multipart-model-browser.tsx` `features/library/multipart.ts` | `multipart_models.py` | `library/multipart_models.py` `library/part_options.py` | `library.py` |
+| Builds → choose revisions, queue pieces, confirm, duplicate or archive | `pages/multipart-builds.tsx` `features/library/builds.ts` | `multipart_builds.py` | `printing/multipart_builds.py` | `printing.py` `library.py` |
+
+### Printers, fleet and materials
+
+| Access and action | UI and related client | Router | Logic | Records |
+|---|---|---|---|---|
+| Printers → add, edit and monitor machines | `components/printers-list.tsx` `features/printers/settings-edit.ts` `features/printers/queries.ts` | `printers.py` `fleet.py` | `printing/printer_edits.py` `printing/fleet_overview.py` | `printing.py` |
+| Model → send a revision, select feeds and optionally start | `components/model-detail/send-to-buttons.tsx` `components/project-feed-picker.tsx` | `printers.py` | `printing/dispatch.py` `printing/printer_provider.py` `printing/feed_assignments.py` | `printing.py` `library.py` |
+| Queue → compose batches, prioritize, route, retry or resolve jobs | `components/queue-composer.tsx` `components/fleet-panels.tsx` `components/fleet-routing-canvas.tsx` | `fleet.py` | `printing/fleet.py` `printing/dispatch.py` `printing/dispatch_leases.py` | `printing.py` |
+| Queue → preview reservations and resolve shortages | `components/fleet-reservation-plan.tsx` `components/fleet-reservation-review.tsx` `features/printers/spool-reservations.ts` | `spool_reservations.py` `fleet.py` | `printing/spool_reservations/allocation.py` `printing/reservation_review.py` | `spool_reservations.py` |
+| Fleet → maintenance windows and service history | `components/fleet-panels.tsx` `components/printer-service-workspace.tsx` | `fleet.py` | `printing/fleet.py` | `printing.py` |
+| Fleet → analytics and queue advice | `components/fleet-analytics.tsx` `components/queue-advice.tsx` | `fleet.py` `analytics.py` | `analytics/fleet_series.py` `analytics/queue_advice.py` | `analytics.py` `printing.py` |
+| Status → control motion, temperatures and running print | `components/printer-machine.tsx` `features/printers/controls.ts` | `printers.py` | `printing/printer_hub.py` `printing/printer_provider.py` | `printing.py` |
+| Status and telemetry → inspect heaters, mesh and readings | `components/printer-telemetry-history.tsx` `features/printers/inspection.ts` `features/printers/telemetry.ts` | `printer_inspection.py` `analytics.py` | `printing/printer_inspection.py` `analytics/telemetry_series.py` | `analytics.py` |
+| Files → sync inventory and start remote files | `components/printer-file-history.tsx` `components/printer-library-upload.tsx` `components/printer-detail.tsx` `features/printers/queries.ts` | `printers.py` | `printing/printer_files.py` `printing/dispatch.py` | `printing.py` |
+| Jobs → reconcile history and attempt receipts | `components/printer-print-history.tsx` `features/printers/attempts/receipt-editor.tsx` | `printers.py` `attempt_receipts.py` | `printing/history_sync.py` `printing/expenses/attempt_receipts.py` | `production_attempts.py` `attempt_receipts.py` `printing.py` |
+| Cameras → view feeds, configure and grant access | `features/printers/cameras/viewer.tsx` `features/printers/cameras/settings.tsx` `features/printers/cameras/grants.tsx` | `printer_cameras.py` | `printing/cameras.py` | `cameras.py` |
+| Config → read and save existing Moonraker files | `features/printers/config-editor.tsx` `features/printers/config-workspace.tsx` | `printer_config_files.py` | `printing/printer_config_files.py` | `printing.py` |
+| Diagnostics → check provider capabilities | `components/printer-diagnostics.tsx` `lib/printer-providers.ts` | `printers.py` | `printing/printer_provider.py` | `printing.py` |
+| Materials tab → observe or assign loaded tools and slots | `components/printer-materials.tsx` `features/printers/materials.ts` | `printers.py` | `printing/materials.py` `printing/observations.py` | `printing.py` |
+| Materials page → search spools, Settings → Spoolman connection | `pages/materials.tsx` `components/spoolman-connect-card.tsx` | `spoolman.py` | `printing/spoolman.py` `printing/spool_levels.py` | `administration.py` |
+| Printer → review consumption ownership and receipts | `components/printer-spoolman-ownership.tsx` `components/spoolman-consumption-review.tsx` | `spoolman_consumption.py` | `printing/spool_consumption.py` `printing/spool_receipts.py` | `spool_consumption.py` |
+| Profiles → edit filament data, printer forms → machine presets | `components/filament-profiles-card.tsx` `components/printer-profile-fields.tsx` | `filaments.py` `printer_profiles.py` | `printing/profile_edits.py` | `printing.py` |
+| Settings → Energy connections, printer → bind meter | `features/printers/energy/connections-panel.tsx` `features/printers/energy/binding-editor.tsx` | `energy.py` | `printing/energy/connections.py` `printing/energy/collector.py` | `energy.py` |
+| Printer energy → tariffs, history and alerts | `features/printers/energy/printer-energy-panel.tsx` `features/printers/energy/meter-history.tsx` | `energy_tariffs.py` `energy_alerts.py` | `printing/energy/tariffs.py` `printing/energy/alerts.py` | `energy_tariffs.py` `energy_alerts.py` `energy_rollups.py` |
+
+### Statistics and costs
+
+| Access and action | UI and related client | Router | Logic | Records |
+|---|---|---|---|---|
+| Overview, rankings and printer history → compare outcomes | `pages/statistics.tsx` `components/statistics/catalog-rankings.tsx` `lib/queries/statistics.ts` | `models.py` `analytics.py` | `library/model_views/statistics.py` `analytics/reads.py` | `analytics.py` `printing.py` |
+| Series and dashboards → chart metrics and arrange panels | `components/statistics-series.tsx` `components/statistics/statistics-dashboards.tsx` | `analytics.py` `statistics_dashboards.py` | `analytics/metric_series.py` `analytics/dashboards.py` | `analytics.py` |
+| Insights → examine evidence, resolve findings and subscribe | `components/print-insights.tsx` `components/insight-controls.tsx` `lib/queries/insights.ts` | `analytics.py` | `analytics/insights.py` `analytics/insight_actions.py` `analytics/insight_subscriptions.py` | `analytics.py` |
+| Costs → reports and export | `features/printers/cost-reports/index.tsx` `lib/api/cost-reports.ts` | `cost_reports.py` | `printing/expenses/reporting/read.py` `printing/expenses/reporting/export.py` | `attempt_receipts.py` `cost_lots.py` `shipments.py` |
+| Costs → group attempts in lots | `features/printers/cost-lots/index.tsx` `lib/api/cost-lots.ts` | `cost_lots.py` | `printing/expenses/lots.py` | `cost_lots.py` |
+| Costs → record shipments and adjustments | `features/printers/shipments/index.tsx` `features/printers/shipments/adjustments.tsx` | `shipments.py` | `printing/expenses/shipments.py` | `shipments.py` |
+| Costs → maintain expense catalog and periods | `features/printers/expense-catalog/index.tsx` `lib/api/expense-catalog.ts` | `expense_catalog.py` | `printing/expenses/catalog.py` | `expense_catalog.py` |
+
+### Settings and vault operations
+
+| Access and action | UI and related client | Router | Logic | Records |
+|---|---|---|---|---|
+| Overview and About → check health, version, updates and compute | `components/settings-panel.tsx` `lib/changelog.ts` `lib/queries/settings-system.ts` | `health.py` `system.py` | `administration/release_check.py` | — |
+| Access → users, password resets and grants | `lib/queries/settings-access.ts` `lib/queries/settings-account.ts` | `admin.py` `taxonomy.py` `printers.py` | `identity/rbac.py` `identity/printer_rbac.py` | `identity.py` |
+| Login, access keys and SSO → manage identity | `lib/auth-provider.tsx` `components/oidc-settings-card.tsx` `lib/api/auth.ts` | `auth.py` `config.py` | `identity/auth.py` `identity/oidc.py` | `identity.py` `administration.py` |
+| Storage → inspect capacity, inventory and cache | `components/storage-inventory-panel.tsx` `components/artifact-cache-card.tsx` | `storage.py` `artifact_cache.py` | `storage/capacity.py` `storage/storage_inventory.py` `administration/artifact_cache_config.py` | `capacity.py` `administration.py` |
+| Remote storage → configure and probe connections | `components/remote-storage-connections.tsx` `components/storage-provider-fields.tsx` | `storage_connections.py` | `storage/storage_connections.py` `storage/storage_providers.py` | `storage.py` |
+| Storage → preflight and move the vault | `components/vault-migration-panel.tsx` `lib/queries/settings-vault-migration.ts` | `vault_migration.py` | `storage/vault_migration.py` `storage/migration_transfer.py` | `vault_migration.py` |
+| Backup → schedule, replicate, verify or restore archives | `components/settings-backup-destination.tsx` `components/backup-run-history.tsx` `lib/queries/settings-backup-commands.ts` | `backup.py` | `backups/backup_runs.py` `backups/backup_replication.py` `backups/jobs.py` | `backups.py` |
+| Settings → Overview → export or import library archives | `components/settings-panel.tsx` `lib/api/models.ts` | `models.py` | `ingestion/library_transfer.py` | `library.py` |
+| Maintenance → schedule audits and inspect findings | `components/maintenance-panel.tsx` `components/audit-schedule-panel.tsx` | `maintenance.py` | `administration/vault_audit.py` `administration/audit_jobs.py` | `administration.py` |
+| Trash → restore or purge, review garbage collection | `lib/queries/settings-trash.ts` `lib/api/gc.ts` | `admin.py` `models.py` | `library/trash.py` `backups/gc_planner.py` | `library.py` `backups.py` |
+| Work → inspect executors and change lane limits | `components/background-work-panel.tsx` `features/work/queries.ts` | `work.py` | `work/service.py` `work/executors.py` | `work.py` |
+| Notifications → configure channels and event subscriptions | `components/notifications-panel.tsx` `components/insight-notification-settings.tsx` | `notifications.py` | `notifications/editing.py` `notifications/notifications.py` | `notifications.py` |
+| Previews and GPU → configure rendering and worker limits | `components/preview-appearance.tsx` `components/mesh-workers-section.tsx` `components/gpu-server-status.tsx` | `config.py` `mesh_workers.py` `system.py` | `administration/mesh_workers_config.py` `media/compute_render.py` | `administration.py` |
+
+**Shared URLs.** `/settings?section=design` selects appearance and startup preferences. All section keys live in `SETTINGS_SECTION_LABELS` in `frontend/src/lib/settings-sections.ts`. Change visibility and content in `SettingsPanel` in `frontend/src/components/settings-panel.tsx`. `/printers?tab=queue&job={id}` uses `FocusedFleetQueue`. The other fleet views are fleet, maintenance and analytics. For an individual printer, `allowedPrinterTab` in `frontend/src/components/printer-detail.tsx` checks grants and capabilities. `/statistics?tab=costs&view=lots` opens the administrator ledger in `CostWorkspace` in `frontend/src/features/printers/cost-workspace.tsx`. Other cost views are reports, shipments and expenses.
+
+### First tests by workflow
+
+Start with the component for a UI decision, the HTTP test for server behavior or the browser test for the full interaction. Browser tests below use the running backend unless marked as fixtures.
+
+**Library → filter models.** [ModelBrowser](frontend/src/components/model-grid.tsx) calls [useLibraryBrowse](frontend/src/features/library/browse.ts). [browse_models](backend/app/api/v1/models.py) handles `GET /api/v1/models/browse` through [page_items](backend/app/modules/library/model_views/browse.py).
+
+- **Component** — [forwards a recognised structured filter](frontend/src/components/__tests__/model-grid.test.tsx) checks the request’s `file_type` values.
+- **New collection** — [resolveLibraryNavigation](frontend/src/features/library/url.ts) consumes `newCollection=1` while keeping the validated filters and collection identity. [New collection deep link](frontend/src/components/__tests__/model-grid.test.tsx) checks each URL replacement. [Library navigation](frontend/tests/e2e/library-navigation.spec.ts) checks focus, Back, Forward and reload.
+- **HTTP** — [test_filters_collection_before_pagination](backend/tests/integration/api/v1/models/test_browse.py) checks that the collection scope applies before the page limit.
+- **Printer access** — [preserves a stored admin view when a member applies it](frontend/src/components/__tests__/model-grid.test.tsx) checks that the request omits `printer_id` and the saved view stays intact. [test_denies_printer_filters_to_members](backend/tests/integration/api/v1/models/test_browse.py) expects 403 when a member supplies it directly.
+- **Browser** — [filters a real Model through compact pickers](frontend/tests/e2e-real/library-filters.spec.ts) toggles **On a printer** and checks the uploaded Model disappears and returns.
+- **Back and reload** — [Library roundtrip](frontend/tests/e2e-real/library-roundtrip.spec.ts) checks that the collection, G-code filter, URL and visible Models survive a visit to Model detail and a reload. From `frontend/`, run [`pnpm --silent test:e2e:library`](frontend/tests/e2e-real/README.md#library-roundtrip).
+- **Sort models** — [Library timings](frontend/tests/performance/user-timings.spec.ts) uses the mock API to measure time to the first Model link and a change to **Best success rate**. It checks the browse response and the Model link’s return URL. From `frontend/`, run `pnpm test:perf user-timings.spec.ts`.
+
+**Library → Show or hide details.** [useLibraryInspector](frontend/src/components/use-library-inspector.ts) owns the selected Model and open state for the current Library history entry. Render [LibraryInspectorToggle](frontend/src/components/library-inspector-toggle.tsx) when available. Pass `open`, `coversGrid` and `onToggle` to the button in the [TopBar](frontend/src/components/top-bar.tsx) slot. The shortcut calls the same toggle. Cards pass their Model ID and opener to `inspectModel`.
+
+- **Component** — [releases the inspector shortcut when Documents takes over](frontend/src/components/__tests__/model-grid.test.tsx) checks availability and keyboard cleanup.
+- **Browser with fixtures** — [keeps the active Model across a keyboard toggle](frontend/tests/e2e/library-inspector.spec.ts) checks the selected card, pressed state and focus. See Prepare print below for delivery.
+
+**Saved views → Manage saved views.** [NavigationShellProvider](frontend/src/lib/navigation-shell-provider.tsx) shares the menu between the [sidebar](frontend/src/components/context-panels.tsx) and [SavedViewSelector](frontend/src/components/saved-view-selector.tsx). Search uses an independent picker.
+
+- **Component** — [delivers a pending request only to the first mounted selector](frontend/src/components/__tests__/saved-view-selector.test.tsx) checks reopening after unmount.
+- **Browser** — [desktop Saved views quick access](frontend/tests/e2e/navigation.spec.ts) checks focus and route changes with fixtures. [Save and apply filters](frontend/tests/e2e-real/saved-views.spec.ts) checks the restored URL and persisted edits.
+
+**Prepare print → Revision.** [SendToButtons](frontend/src/components/model-detail/send-to-buttons.tsx) passes the direct selection to [sendToPrinter](frontend/src/lib/api/printers.ts). The [printer route](backend/app/api/v1/printers.py) accepts [SendToPrinter](backend/app/schemas/printers.py) at `POST /api/v1/printers/{printer_id}/send` and delegates to [send_to_printer](backend/app/modules/printing/dispatch.py).
+
+- **Component** — In [Print revision draft](frontend/src/components/model-detail/__tests__/send-to-buttons.test.tsx), filter by `keeps the chosen revision after` to check the Revision, plate and destination after refresh in both send and queue commands. For the inspector, use `keeps a valid manual choice when the inspector drops its preselection`. A withdrawn Revision requires a fresh choice. In the same file, “follows the sole printer when the operator switches revision” checks the destination for a new file format.
+- **HTTP** — [test_send_records_printer_file_inventory](backend/tests/integration/api/v1/printers/test_send.py) checks job state and remote filename with a simulated provider. [Trashed Revisions](backend/tests/integration/api/v1/printers/test_providers.py) must return the same 404 as missing files before printer I/O. [MCP enqueue](backend/tests/e2e/test_remote_mcp.py) uses the queue and checks the same rejection separately.
+- **Printer readiness** — Direct sends, remote starts and the queue share [is_ready_for_dispatch](backend/app/modules/printing/dispatch_readiness.py). The [provider adapter](backend/app/modules/printing/printer_provider.py) reads the status reply. [TestDispatchReadiness](backend/tests/integration/modules/printing/test_dispatch_readiness.py) checks call order, HTTP errors and retryable queue failures.
+- **Withdrawal during dispatch** — [transfer_artifact](backend/app/modules/printing/printer_jobs.py) records an acknowledged upload before attempting a start. [authorize_upload and begin_start](backend/app/modules/printing/dispatch_leases.py) check the Revision separately. See [test_withdrawal_stops_the_next_printer_command](backend/tests/integration/api/v1/printers/test_providers.py) for the 409 and retry, and [test_withdrawal_after_upload_releases_verified_stock](backend/tests/e2e/test_fleet_stock_dispatch.py) for the emulator and stock reservation.
+- **Protocol** — [test_send_to_printer_records_what_it_uploaded](backend/tests/contract/api/v1/test_printers.py) checks that the Moonraker emulator receives the upload before the start command.
+- **Browser** — [Library inspector → Send to printer](frontend/src/components/library-model-inspector-content.tsx) opens the same dialog. [Library inspector delivery](frontend/tests/e2e-real/library-inspector-send.spec.ts) checks the chosen Revision's bytes on the Moonraker emulator after a refresh and verifies that cancellation sends nothing. On the Model page, [prints the selected plate of an attached revision](frontend/tests/e2e-real/gcode-plates.spec.ts) checks the revision ID, plate and started state.
+
+**Printer files → Start.** [startRemoteFile](frontend/src/components/printer-detail.tsx) sends the remote name and any linked `file_id` through [startPrinterFile](frontend/src/lib/api/printers.ts) to [start_printer_file](backend/app/api/v1/printers.py). An explicit ID goes through [require_live_gcode](backend/app/modules/printing/dispatch.py). [Provider tests](backend/tests/integration/api/v1/printers/test_providers.py) check that a withdrawn selection returns 404 before contacting the printer and 409 if withdrawn during the status query.
+
+**Preview G-code → layers.** [GcodeViewer](frontend/src/components/gcode-viewer.tsx) loads `GET /api/v1/files/{file_id}/toolpath` and sends the text to the [parser worker](frontend/src/lib/gcode-worker.ts). [get_toolpath](backend/app/api/v1/files.py) delegates to [toolpath_response](backend/app/api/toolpath_response.py).
+
+- **Worker** — [parseGcodeInWorker](frontend/src/lib/gcode-worker-client.ts) passes the height colours to the parser. [Client tests](frontend/src/lib/__tests__/gcode-worker-client.test.ts) cover cancellation and malformed replies. [Dependency tests](frontend/tests/repo/dependency-boundaries.test.ts) trace imports from worker entry points.
+- **Component** — [jumps directly to a printable layer](frontend/src/components/__tests__/gcode-viewer.test.tsx) checks the layer number and height with an injected parser and canvas. In the same file, `isolates the layer selected with the rail` checks the slider and its accessible label after **Previous layer**.
+- **HTTP** — [test_ascii_toolpath_retains_original_bytes](backend/tests/integration/api/v1/files/test_toolpath.py) compares the response with the stored bytes.
+- **Browser** — [previews a dense multiplate revision with side panel controls](frontend/tests/e2e-real/gcode-plates.spec.ts) checks parsed layers, rendered pixels and control visibility.
+
+**3D viewer → compact mesh.** [STLViewer](frontend/src/components/stl-viewer.tsx) uses [useViewerMesh](frontend/src/lib/use-viewer-mesh.ts) to load the compact mesh when [Model detail](frontend/src/components/model-detail/index.tsx) supplies `viewer_mesh_url`. [file_viewer_mesh](backend/app/api/v1/files.py) serves the [mesh derivative](backend/app/modules/media/viewer_mesh.py) at `GET /api/v1/files/{file_id}/viewer-mesh`.
+
+- **Component** — [reads the compact mesh instead of preparing the STL](frontend/src/components/__tests__/stl-viewer.test.tsx) checks the fetch and worker inputs.
+- **HTTP** — [test_serves_a_welded_mesh_smaller_than_the_stl](backend/tests/integration/api/v1/files/test_viewer_mesh.py) checks mesh bounds, triangle count and payload size.
+- **Browser fixture** — [translucent x-ray pixels](frontend/tests/browser/components/stl-viewer.spec.ts) compares solid and x-ray rendering in WebGL and WebGPU.
+- **Browser** — [saved filament color in the 3D viewer](frontend/tests/e2e-real/viewer-stl.spec.ts) checks pixels from an uploaded 3MF.
+
+**Similar models → Review pairs.** [listSimilarityCandidates and getSimilarityCandidate](frontend/src/lib/api/similarity.ts) read summaries and detail from [the candidate routes](backend/app/api/v1/similarity.py). [Candidate projections](backend/app/modules/similarity/candidates.py) supply the [response schemas](backend/app/schemas/similarity.py). Start with [test_preserves_missing_source](backend/tests/integration/api/v1/test_similarity.py) for a stale pair. Run the [client contract test](frontend/tests/repo/similarity-contract.test.ts) and `pnpm typecheck` for the source keys and 4×4 alignment matrix.
+
+**Similar models → Side by side / Overlay meshes.** [SimilarityComparison](frontend/src/components/similarity-comparison.tsx) shares a [camera](frontend/src/lib/comparison-camera.ts) across the two previews. [Scale and mirror tests](frontend/tests/e2e/similarity.spec.ts) check rendered silhouettes and source geometry. For viewer timings, run `pnpm test:perf viewers.spec.ts` from `frontend/`. The [viewer scenarios](frontend/tests/performance/viewers.spec.ts) compare single, paired and overlaid meshes, exercise G-code layers and reopen cancelled downloads.
+
+**Queue → routing map.** [FleetRoutingCanvas](frontend/src/components/fleet-routing-canvas.tsx) uses [static route indicators](frontend/src/components/fleet-routing-canvas.css). [Printer tests](frontend/tests/e2e/printers.spec.ts) check printing, pause, keyboard focus and reduced motion. [Farm routing](frontend/tests/e2e-real/farm-routing.spec.ts) verifies a saved destination after reload and a live print with the emulator.
+
+**Public shares.** [getSharedModel](frontend/src/lib/api/share.ts) reads the [public projection](backend/app/schemas/share.py). [HTTP tests](backend/tests/integration/api/v1/test_share.py) check token rejection and private fields. The [client contract test](frontend/tests/repo/public-share-contract.test.ts) checks the published fields against the TypeScript consumer. Run both Vitest and `pnpm typecheck` from `frontend/`.
+
+**Backend contracts.** [test_openapi_contract](backend/tests/repo/test_openapi_contract.py) compares the generated API with the [OpenAPI snapshot](backend/tests/fixtures/openapi_contract.json). [test_application_respects_its_recorded_boundaries](backend/tests/repo/test_architecture.py) checks module dependencies against the [architecture baseline](backend/architecture-debt.json). It also rejects mutual imports across the package boundaries listed in [ONE_WAY_OWNERS](backend/scripts/architecture.py), even when individual files form no cycle.
+
+## 4. UI components
+
+All paths in this section start at `frontend/`.
+
+| Change | First files to open |
+|---|---|
+| Shell and navigation | `src/root-layout.tsx`, `src/components/app-shell.tsx`, `src/components/sidebar-nav.tsx`, `src/components/top-bar.tsx`, `src/components/bottom-nav-bar.tsx`, `src/components/mobile-nav-drawer.tsx` |
+| Page structure and shortcuts | `src/components/ui/page-container.tsx`, `src/components/ui/page-header.tsx`, `src/components/ui/tabs.tsx`, `src/components/keyboard-shortcuts.tsx` |
+| Forms and actions | `src/components/ui/form-field.tsx`, `src/components/ui/field-errors.tsx`, `src/lib/form-validation.ts`, `packages/ui/src/components/input.tsx`, `packages/ui/src/components/button.tsx` (`Button`, `buttonVariants`) |
+| Dialogs and feedback | Localized `Modal` in `src/components/ui/modal.tsx` wraps `packages/ui/src/components/modal.tsx`. See `src/components/ui/confirm-modal.tsx`, `src/components/ui/drawer.tsx`, `src/components/toaster.tsx` and `src/components/route-error.tsx`. |
+
+## 5. Design system
+
+- [DESIGN.md](DESIGN.md) defines layout, hierarchy, forms and motion. Tierra palette steps and semantic roles live in `frontend/src/globals.css`. Check `frontend/tailwind.config.cjs` and `frontend/packages/ui/tailwind-preset.cjs` for utilities.
+- Light, dark and system modes use `useThemeMode` and `setThemeMode` in `frontend/src/lib/theme.ts`. Initial paint uses `frontend/public/theme-bootstrap.js`. Preview rendering has separate preferences in `frontend/src/lib/preview-appearance.ts`.
+- Inter and JetBrains Mono are defined in `frontend/src/fonts.css`. Japanese loads Noto Sans JP through `frontend/src/locales/registry.ts`. Icons use Lucide React. Brand geometry lives in `frontend/src/components/brand-mark.tsx`. Motion and cursors live in `frontend/packages/ui/src/motion.css` and `frontend/packages/ui/src/cursors.css`.
+- Recharts styling belongs in `frontend/src/lib/chart-style.ts` and `frontend/src/components/ui/chart.tsx`. Shared energy formatting lives in `frontend/src/lib/electricity.ts`. For localized copy follow `useI18n` in `frontend/src/lib/i18n.tsx` to `frontend/src/locales/registry.ts` and the catalogs in `frontend/src/locales/`.
+
+## 6. Backend and APIs
+
+`backend/app/api/v1/__init__.py` mounts the routers below under **`/api/v1`**. Each row gives one representative request and its Python handler. Open the router for all operations, request schemas, dependencies and response types. Router paths start at `backend/app/api/v1/`. The feature table identifies the matching services and SQLModel files.
+
+| Router | Method and suffix | Handler |
+|---|---|---|
+| `admin.py` | `GET /admin/users` | `list_users` |
+| `analytics.py` | `GET /analytics/series` | `printer_series` |
+| `artifact_cache.py` | `GET /config/artifact-cache` | `read_cache` |
+| `artifact_uploads.py` | `POST /artifact-uploads` | `create_artifact_upload` |
+| `attempt_receipts.py` | `GET /print-jobs/{job_id}/attempts` | `list_attempts` |
+| `auth.py` | `POST /auth/login` | `login` |
+| `backup.py` | `POST /backups/{backup_id}/restore` | `restore_backup` |
+| `captions.py` | `GET /subjects/{subject_type}/{subject_id}/caption` | `read_caption` |
+| `config.py` | `GET /config` | `get_config` |
+| `cost_lots.py` | `GET /cost-lots` | `list_lots` |
+| `cost_reports.py` | `GET /cost-reports` | `cost_report` |
+| `documents.py` | `GET /documents` | `list_documents` |
+| `energy.py` | `GET /energy/connections` | `list_connections` |
+| `energy_alerts.py` | `GET /printers/{printer_id}/energy-alerts` | `read_alerts` |
+| `energy_tariffs.py` | `GET /printers/{printer_id}/energy-tariffs` | `get_schedule` |
+| `expense_catalog.py` | `GET /expense-items` | `list_expense_items` |
+| `external_libraries.py` | `GET /libraries/locations` | `discover_locations` |
+| `filaments.py` | `GET /filament-profiles` | `list_filament_profiles` |
+| `files.py` | `GET /files/{file_id}/viewer-mesh` | `file_viewer_mesh` |
+| `fleet.py` | `GET /fleet/overview` | `get_fleet_overview` |
+| `health.py` | `GET /health` | `health` |
+| `home.py` | `GET /home/layout` | `read_layout` |
+| `inbox.py` | `POST /inbox` | `capture` |
+| `inference.py` | `GET /config/ai-search` | `read_settings` |
+| `inference_models.py` | `GET /inference/models` | `list_models` |
+| `ingest.py` | `POST /ingest/model` | `ingest_model` |
+| `jobs.py` | `GET /jobs/{job_id}` | `get_job` |
+| `maintenance.py` | `POST /maintenance/audits` | `start_audit` |
+| `mesh_workers.py` | `GET /config/mesh-workers` | `read_mesh_workers` |
+| `models.py` | `GET /models/browse` | `browse_models` |
+| `multipart_builds.py` | `GET /multipart-builds` | `list_builds` |
+| `multipart_models.py` | `GET /multipart-models` | `list_multipart_models` |
+| `notifications.py` | `GET /notifications/channels` | `list_channels` |
+| `outliner.py` | `GET /outliner/collections` | `collections` |
+| `pricing_templates.py` | `GET /pricing-templates` | `list_templates` |
+| `printer_cameras.py` | `GET /printer-camera-access` | `camera_printer_ids` |
+| `printer_config_files.py` | `GET /printers/{printer_id}/config/files` | `list_printer_config_files` |
+| `printer_inspection.py` | `GET /printers/{printer_id}/heater-history` | `printer_heater_history` |
+| `printer_profiles.py` | `GET /printer-profiles` | `list_printer_profiles` |
+| `printers.py` | `POST /printers/{printer_id}/send` | `send_to_printer` |
+| `provider_connections.py` | `GET /provider-connections` | `list_connections` |
+| `saved_views.py` | `GET /saved-views` | `list_saved_views` |
+| `search.py` | `GET /search` | `search_library` |
+| `setup.py` | `POST /setup` | `complete_setup` |
+| `share.py` | `GET /share/{token}` | `get_shared_model` |
+| `shipments.py` | `GET /shipments` | `list_shipments` |
+| `similarity.py` | `GET /similarity/status` | `similarity_status` |
+| `slicer_profiles.py` | `GET /slicer-profiles` | `list_slicer_profiles` |
+| `source_archives.py` | `GET /source-archives` | `list_source_archives` |
+| `spool_reservations.py` | `POST /spoolman/reservations/preview` | `preview` |
+| `spoolman.py` | `GET /spoolman` | `get_status` |
+| `spoolman_consumption.py` | `GET /spoolman/consumption-receipts` | `list_receipts` |
+| `statistics_dashboards.py` | `GET /analytics/dashboards` | `list_dashboards` |
+| `storage.py` | `GET /storage/providers` | `list_storage_providers` |
+| `storage_connections.py` | `GET /storage-connections` | `list_connections` |
+| `system.py` | `POST /system/restart` | `restart` |
+| `taxonomy.py` | `GET /collections/children` | `list_collection_children` |
+| `vault_migration.py` | `POST /storage/migrations/preflight` | `preflight` |
+| `work.py` | `GET /admin/work` | `overview` |
+
+- **Composition** — `backend/app/bootstrap/optional_features.py` conditionally installs search, captions, inference and similarity. `backend/app/main.py` also exposes `/metrics` and mounts remote MCP when configured. Startup and shutdown live in `backend/app/bootstrap/lifecycle.py`.
+- **Persistence** — `backend/app/schemas/` holds transport schemas. `backend/app/db/session.py` defines `SessionFactory`. For table changes start at `backend/app/db/models/`, check enums in `backend/app/db/models/types.py` and the migration entry in `backend/app/db/migrate.py`. A Model and its Files live in `backend/app/db/models/library.py`. Generated outputs have separate `ArtifactDerivative` rows in `backend/app/db/models/media.py`.
+- **Bytes** — `StorageBackend` in `backend/app/modules/storage/storage_backend/contracts.py` separates local and S3 implementations. Read and download policy lives in `backend/app/modules/storage/artifact_delivery.py`. Ownership and pending physical deletion live in `backend/app/modules/storage/storage_ownership.py` and `backend/app/modules/storage/storage_deletion.py`. For recovery follow `verify_backup` and `restore_backup` in `backend/app/api/v1/backup.py` into `backend/app/modules/backups/backup/verification.py` and `backend/app/modules/backups/backup/restore.py`.
+
+## 7. State management
+
+- **Server data** — `QueryClientProvider` in `frontend/src/main.tsx` uses `frontend/src/lib/query-client.ts`. Start at feature hooks in §3 or `frontend/src/lib/queries.ts` and `frontend/src/lib/queries/`. Follow `getJson`, `sendJson` and `requestApi` in `frontend/src/lib/api/request.ts` for transport and errors.
+- **Editing** — inspect `captureEditingBase`, `editHeaders` and `requireEditingReceipt` in `frontend/src/lib/api/editing.ts` alongside `backend/app/api/edit_preconditions.py` and `backend/app/modules/library/edit_preconditions.py` for stale writes. Preserve the editing version when saving a draft.
+- **Navigation and local state** — `frontend/src/lib/navigation.ts` supplies URL hooks. Library filters and selection use `frontend/src/features/library/url.ts` and `frontend/src/features/library/navigation-state.ts`. Startup destination is stored per user in the browser. Widget layout uses `saveHomeLayout` in `frontend/src/lib/api/home.ts` and the server’s `HomeLayout` row.
+- **Live updates** — `subscribeEvents`, `followModel`, `followPrinterTelemetry` and `followAnalytics` in `frontend/src/lib/events.ts` connect via `POST /api/v1/events/ticket` and WebSocket `/api/v1/events/ws`. Inspect `backend/app/api/v1/jobs.py`, `backend/app/modules/work/events.py` and `backend/app/runtime/realtime.py` for publication and delivery. Task progress uses `frontend/src/lib/task-center.ts`.
+
+## 8. Authentication and permissions
+
+- **Registration** — `complete_setup` in `backend/app/api/v1/setup.py` handles first-owner setup. `backend/app/modules/administration/setup_policy.py` controls eligibility. Deployment provisioning can replace browser setup. Subsequent local users and password resets go through Settings → Access and `backend/app/api/v1/admin.py`. There is no public signup page.
+- **Session** — `LoginPage` → `AuthProvider` in `frontend/src/lib/auth-provider.tsx` → `frontend/src/lib/api/auth.ts`. Check `frontend/src/lib/auth-context.ts`, `frontend/src/lib/auth-store.ts` and `frontend/src/lib/session-transport.ts` for verification and session changes. Server login, refresh, logout, current user and API keys live in `backend/app/api/v1/auth.py`. Follow `authenticate_user`, `rotate_refresh_token` and revocation in `backend/app/modules/identity/auth.py` and cookies in `backend/app/api/session_cookie.py`.
+- **SSO** — Settings → SSO configures optional OIDC. Follow `/api/v1/auth/oidc/login` and `/api/v1/auth/oidc/callback` through `backend/app/modules/identity/oidc.py` and `frontend/src/features/auth/return-destination.ts`.
+- **Authority** — check `require_auth` and `require_superuser` in `backend/app/core/security.py`. Collection roles (view, edit, admin) use `effective_collection_role` and `require_collection_role` in `backend/app/modules/identity/rbac.py`. Printer roles (view, print, control, admin) use `require_printer_role` in `backend/app/modules/identity/printer_rbac.py`. Camera grants are separate. See `backend/app/db/models/identity.py` and `backend/app/db/models/cameras.py`.
+- **Sharing** — `backend/app/api/v1/share.py` separates authenticated link management from public token reads. Check `ShareLink` and `backend/app/modules/identity/share.py` before extending public content. Browser pairing uses `/api/v1/browser-pairings` and the provider connections router.
+
+## 9. External integrations
+
+| User entry | Implementation and limits |
+|---|---|
+| Browser popup, marketplace panel and help | `browser-extension/entrypoints/popup/main.ts`, `browser-extension/entrypoints/marketplace.ts`, `browser-extension/entrypoints/help/main.ts` and `browser-extension/entrypoints/background.ts`. Trace `browser-extension/capture-controller.ts` → `browser-extension/capture-transport.ts` → Inbox. See [extension support](browser-extension/README.md) for MakerWorld, Printables, Thingiverse, MyMiniFactory, Cults, Thangs, Creality Cloud and MakerOnline. Browser staging expires. |
+| Source URL and slicer | `classify_page` in `backend/app/modules/ingestion/import_resolvers.py` and `backend/packages/printstash-core/src/printstash_core/imports/resolvers.py` handle source recognition. OrcaSlicer uploads use `POST /api/v1/ingest/orca` and `backend/app/modules/ingestion/orca.py`. Opening a slicer uses a file-specific URL. |
+| Printer provider | `get_provider_client` in `backend/app/modules/printing/printer_provider.py` connects to protocols in `backend/packages/printstash-core/src/printstash_core/printers/`. Moonraker/Klipper is primary. Bambu LAN, PrusaLink, OctoPrint and Elegoo Centauri Carbon are beta. Check [provider support](docs/provider-support.md) before exposing controls. |
+| Inventory and power | Spoolman reads and consumption writes have separate owners in §3. Meter adapters live in `backend/app/modules/printing/energy/home_assistant.py`, `backend/app/modules/printing/energy/shelly.py` and `backend/app/modules/printing/energy/tasmota.py`. |
+| Notifications | Webhook, Discord, Telegram and ntfy payloads use `backend/packages/printstash-core/src/printstash_core/notifications/renderers.py`. Follow `enqueue_for_event` and `deliver` in `backend/app/modules/notifications/notifications.py`. |
+| Remote storage | See `backend/app/modules/storage/transports/` for S3, SFTP, WebDAV and Google Drive. Check [provider roles](docs/storage-providers.md) for permitted source, vault and replica uses. |
+| AI search | Local and remote execution live in `backend/app/modules/inference/local.py` and `backend/app/modules/inference/remote.py`. Similarity analysis defaults off. A suggested match requires human review. |
+| Assistant connection | `frontend/src/components/workspace-mcp-menu.tsx` and `frontend/src/components/mcp-connection-card.tsx` expose setup. `build_remote_mcp` in `backend/app/bootstrap/mcp.py` wires optional `/mcp`, `backend/app/bootstrap/mcp_printers.py` adds printer tools and `backend/app/modules/identity/mcp_oauth.py` owns grants. See [MCP guide](docs/mcp.md). |
+
+## 10. Feature dependencies
+
+- **Missing library cards** — `HomePage` → `ModelBrowser` → `useLibraryBrowse` → `listLibraryPage` in `frontend/src/lib/api/library-browse.ts` → `GET /api/v1/models/browse`. Check collection permissions, live/trash filtering and the browse revision before changing card rendering.
+- **Missing preview** — ingestion stores the original. `backend/app/modules/derivatives/kinds.py` identifies the recipe, `backend/app/modules/derivatives/jobs.py` schedules production and the Files router serves results. Trace the Three.js viewer from `frontend/src/components/model-detail/index.tsx`. A changed producer output needs a new recipe version.
+- **Queue versus direct send** — Builds use `useBuildCommands` with `queueBuildPart` in `frontend/src/lib/api/multipart-builds.ts` to reach `enqueue` in `backend/app/modules/printing/multipart_builds.py`. Fleet dispatch depends on a compatible revision, stock, grants, maintenance and provider capabilities. Scheduled jobs are limited to vault-backed plain-text G-code. A provider may support more formats for direct sends. Follow `PrintJob` → `ProductionAttempt` → `AttemptReceipt` for cost discrepancies.
+- **Delayed work** — `submit` in `backend/app/modules/work/submission.py` and Work Sources in `backend/app/modules/work/sources.py` use durable database intent. `backend/app/bootstrap/work.py` wires definitions to `JobEngine` in `backend/app/modules/work/contracts.py`. DBOS stays in `backend/app/runtime/engine/`. A WebSocket update alone cannot establish completion.
+- **Shared behavior** — UI-independent currency and provenance helpers live in `frontend/packages/domain/src/currency.ts` and `frontend/packages/domain/src/provenance.ts`. Portable Python rules live under `backend/packages/printstash-core/src/printstash_core/`. The application supplies persistence, permissions and device access.
+
+For deployment-specific gaps see [known limitations](docs/known-limitations.md). This is a source map. Hardware availability, external accounts and optional runtime capabilities depend on the installation.

@@ -1040,6 +1040,8 @@ class TestPrinterHubSyncActiveJob:
             assert rows[0].external_project_id == "project-concurrent"
             assert rows[0].external_task_id == "task-concurrent"
 
+    # Snapshot persistence and artifact capture can write on separate threads.
+    @pytest.mark.usefixtures("threaded_hub_db")
     def test_external_bambu_gcode_is_archived_when_cache_is_available(
         self, printer: Printer, hub
     ):

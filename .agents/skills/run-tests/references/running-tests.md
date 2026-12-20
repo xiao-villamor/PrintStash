@@ -13,7 +13,7 @@ or tiers.
 
 For a backend change, run the new or changed tests and the existing tests for
 the affected behavior locally, including the relevant integration and E2E
-flows. Run lint and type checks. Regular PR CI is the required handoff gate.
+flows. Run lint and type checks.
 Deep CI adds full backend and coverage validation when the user explicitly
 requests a run.
 
@@ -30,14 +30,32 @@ For an ordinary frontend change, run the new or changed Vitest files and the
 existing files that cover the affected component or flow. Use
 `pnpm exec vitest run <test paths>` so a file selection stays within the app
 suite; `pnpm test` runs the whole app and both workspace packages. If a shared
-package changed, run that package's affected tests too. Run the relevant
-Playwright spec when browser behavior is the point of the change.
+package changed, run that package's affected tests too.
 
-Expand from that set only for a concrete cross-component risk, a failure, or a
-shared seam whose consumers need checking. Choose the next affected files by
-that dependency, then stop once the behavior is verified. CI runs the full
-frontend test gate for PRs and coverage on manual dispatch; local full suites are for an explicit
-full-suite request, release validation, or work on the suite or coverage floors.
+Check `git status --short` at the repo root for unrelated edits. From
+`frontend/`, preview `pnpm test:changed` with
+`pnpm exec vitest list --changed --filesOnly`. A listed file can still have
+every test skipped by a name filter. If `pnpm test:changed` exits 2, no
+tests ran. Treat the change as unverified and run `pnpm exec vitest run
+<test-file>` with a concrete path. Use explicit paths when the selection
+is too broad or misses an affected test.
+
+Expand from the first assertion according to what can break.
+
+- For a shared contract, test the producer and affected consumers. For example,
+  [Library printer filters](../../../../APP-MAP.md#first-tests-by-workflow)
+  need both the component request assertion and the HTTP permission check.
+  Cover allowed and denied access when identity or grants change.
+- For persistence or external I/O, run the integration or provider test
+  that observes the stored result or external effect.
+- For worker import changes, check the graph from `frontend/` with
+  `pnpm exec vitest run tests/repo/dependency-boundaries.test.ts`.
+- For real navigation, reload or rendering, run the relevant browser flow,
+  such as the [Library roundtrip](../../../../frontend/tests/e2e-real/README.md#library-roundtrip).
+
+Always verify `PR gate` on the final commit. CI runs the full frontend test
+gate for PRs and coverage on manual dispatch. Reserve local full suites for
+an explicit request, release validation, or work on the suite or coverage floors.
 
 ## Run the selected lanes cheapest-first
 

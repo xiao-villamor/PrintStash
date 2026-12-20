@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Optional
 
 from printstash_core.mesh.preview_profile import PreviewLook
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.db.models import FileRevisionStatus
 from app.schemas.previews import ModelPreviewRead
@@ -50,6 +50,10 @@ class ShareLinkCreated(ShareLinkRead):
 
 
 class PublicFileRead(BaseModel):
+    # Defaulted fields are always serialized, so the published contract marks
+    # them required. ``viewer_mesh_url`` alone is omitted until it exists.
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
     id: int
     original_filename: str
     file_type: str
@@ -91,6 +95,8 @@ class PublicFileRead(BaseModel):
 
 class PublicModelRead(BaseModel):
     """Strictly read-only, single-model projection for public share viewers."""
+
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
 
     name: str
     description: Optional[str] = None

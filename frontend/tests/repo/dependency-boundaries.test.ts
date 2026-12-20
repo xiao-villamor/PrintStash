@@ -363,7 +363,12 @@ describe("inspectDependencies", () => {
     expect(result.diagnostics).toMatchObject([{ code: "boundary", from: "src/types/config.ts" }]);
   });
 
-  it.each([
+  it.each<{
+    label: string;
+    files: Record<string, string>;
+    members: string[];
+    connections: [string, string][];
+  }>([
     {
       label: "static",
       files: { "src/a.ts": 'import "./b";', "src/b.ts": 'import "./a";' },
@@ -387,6 +392,21 @@ describe("inspectDependencies", () => {
       files: { "src/a.ts": 'import "./a";', "src/b.ts": "" },
       members: ["src/a.ts"],
       connections: [["src/a.ts", "src/a.ts"]],
+    },
+    {
+      label: "internal edges in source order",
+      files: {
+        "src/a.ts": 'import "./b"; import "./outside"; import "./a"; import("./b");',
+        "src/b.ts": 'import "./a";',
+        "src/outside.ts": "",
+      },
+      members: ["src/a.ts", "src/b.ts"],
+      connections: [
+        ["src/a.ts", "src/b.ts"],
+        ["src/a.ts", "src/a.ts"],
+        ["src/a.ts", "src/b.ts"],
+        ["src/b.ts", "src/a.ts"],
+      ],
     },
   ])("reports runtime strongly connected components: $label", ({ files, members, connections }) => {
     const result = inspect(files);
@@ -565,6 +585,308 @@ describe("inspectDependencies", () => {
       ]);
     },
   );
+
+  describe("domain independence from UI frameworks", () => {
+    const domainFile = "packages/domain/src/rules.ts";
+    const uiDiagnostic = (target: string, line = 1, from = domainFile) => ({
+      code: "boundary",
+      from,
+      line,
+      message: `Domain cannot depend on UI frameworks: ${target}`,
+    });
+
+    it.each([
+      { specifier: "react", symbol: "useMemo" },
+      { specifier: "react-dom", symbol: "createPortal" },
+      { specifier: "react-router-dom", symbol: "Link" },
+      { specifier: "@tanstack/react-query", symbol: "useQuery" },
+      { specifier: "@tanstack/react-query-devtools", symbol: "ReactQueryDevtools" },
+      { specifier: "@tanstack/react-router", symbol: "useRouter" },
+      { specifier: "@tanstack/react-virtual", symbol: "useVirtualizer" },
+      { specifier: "three", symbol: "Vector3" },
+      { specifier: "three-stdlib", symbol: "STLLoader" },
+      { specifier: "@react-three/fiber", symbol: "Canvas" },
+      { specifier: "@react-three/drei", symbol: "OrbitControls" },
+      { specifier: "@xyflow/react", symbol: "ReactFlow" },
+      { specifier: "@dnd-kit/core", symbol: "DndContext" },
+      { specifier: "@radix-ui/react-slot", symbol: "Slot" },
+      { specifier: "lucide-react", symbol: "Box" },
+      { specifier: "react-markdown", symbol: "default as Markdown" },
+      { specifier: "react-pdf", symbol: "Document" },
+      { specifier: "recharts", symbol: "LineChart" },
+      { specifier: "sonner", symbol: "toast" },
+    ])("rejects direct domain imports of $specifier", ({ specifier, symbol }) => {
+      const result = inspect({ [domainFile]: `\nimport { ${symbol} } from "${specifier}";` });
+
+      expect(result.diagnostics).toEqual([uiDiagnostic(specifier, 2)]);
+    });
+
+    it.each([
+      "react/jsx-runtime",
+      "react-dom/client",
+      "three/examples/jsm/loaders/STLLoader.js",
+      "three/addons/controls/OrbitControls.js",
+      "@react-three/fiber/native",
+      "@tanstack/react-router/ssr",
+    ])("rejects domain imports of UI framework subpaths: %s", (specifier) => {
+      const result = inspect({ [domainFile]: `import "${specifier}";` });
+
+      expect(result.diagnostics).toEqual([uiDiagnostic(specifier)]);
+    });
+
+    it.each([
+      { label: "named re-export", source: 'export { Canvas } from "@react-three/fiber";' },
+      { label: "star re-export", source: 'export * from "@tanstack/react-router";' },
+      { label: "dynamic import", source: 'const load = () => import("three");' },
+      { label: "require", source: 'const fiber = require("@react-three/fiber");' },
+    ])("rejects domain UI framework dependencies through $label", ({ source }) => {
+      const result = inspect({ [domainFile]: source });
+
+      expect(result.diagnostics).toMatchObject([{ code: "boundary", from: domainFile, line: 1 }]);
+    });
+
+    it.each([
+      { label: "type import", source: 'import type { Vector3 } from "three";' },
+      {
+        label: "specifier type import",
+        source: 'import { type Router } from "@tanstack/react-router";',
+      },
+      { label: "type re-export", source: 'export type { CanvasProps } from "@react-three/fiber";' },
+      {
+        label: "type expression",
+        source: 'type Item = import("@tanstack/react-virtual").VirtualItem;',
+      },
+    ])("rejects type-only domain UI framework dependencies: $label", ({ source }) => {
+      const result = inspect({ [domainFile]: source });
+
+      expect(result.edges).toMatchObject([{ typeOnly: true }]);
+      expect(result.diagnostics).toMatchObject([{ code: "boundary", from: domainFile, line: 1 }]);
+    });
+
+    it("reports the domain module that declares the UI framework dependency", () => {
+      const result = inspect({
+        "packages/domain/src/index.ts": 'export { scene } from "./scene";',
+        "packages/domain/src/scene.ts":
+          'import { describe } from "./format";\n\nimport { Canvas } from "@react-three/fiber";\nexport const scene = Canvas;',
+        "packages/domain/src/format.ts": "export const describe = String;",
+      });
+
+      expect(result.diagnostics).toEqual([
+        uiDiagnostic("@react-three/fiber", 3, "packages/domain/src/scene.ts"),
+      ]);
+    });
+
+    it.each([
+      "reactive-store",
+      "three-way-merge",
+      "@tanstack/query-core",
+      "@tanstack/react-routes",
+    ])("accepts domain packages that only share a UI framework prefix: %s", (specifier) => {
+      const result = inspect({ [domainFile]: `import { value } from "${specifier}";` });
+
+      expect(result.edges).toMatchObject([{ target: specifier }]);
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it("accepts pure domain formatting with an explicit locale", () => {
+      const result = inspect({
+        "packages/domain/src/format.ts":
+          'export const formatGrams = (grams: number, locale: string) =>\n  new Intl.NumberFormat(locale, { style: "unit", unit: "gram" }).format(grams);',
+        "packages/domain/src/index.ts": 'export { formatGrams } from "./format";',
+      });
+
+      expect(result.edges).toMatchObject([{ target: "packages/domain/src/format.ts" }]);
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it.each([
+      { from: "src/components/spool-scene.tsx", label: "app component" },
+      { from: "packages/ui/src/components/spool-scene.tsx", label: "UI package" },
+    ])("accepts UI framework consumers of domain formatting: $label", ({ from }) => {
+      const result = inspect({
+        [from]: [
+          'import { useMemo } from "react";',
+          'import { useRouter } from "@tanstack/react-router";',
+          'import { useVirtualizer } from "@tanstack/react-virtual";',
+          'import { Vector3 } from "three";',
+          'import { Canvas } from "@react-three/fiber";',
+          'import { format } from "@printstash/domain/format";',
+        ].join("\n"),
+        "packages/domain/src/format.ts": "export const format = String;",
+      });
+
+      expect(result.edges).toHaveLength(6);
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it("leaves nonproduction domain files outside the production graph", () => {
+      const result = inspect({
+        [domainFile]: "export const value = 1;",
+        "packages/domain/src/__tests__/rules.test.ts":
+          'import { render } from "@testing-library/react";',
+        "packages/domain/src/rules.spec.ts": 'import { useMemo } from "react";',
+        "packages/domain/vitest.config.ts": 'import react from "@vitejs/plugin-react";',
+      });
+
+      expect(result.files).toEqual([domainFile]);
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it("fails closed on computed domain imports", () => {
+      const result = inspect({ [domainFile]: 'const name = "three";\nimport(name);' });
+
+      expect(result.diagnostics).toEqual([
+        {
+          code: "computed",
+          from: domainFile,
+          line: 2,
+          message: "Review unresolved dynamic import: name",
+        },
+      ]);
+    });
+
+    it.each([
+      {
+        label: "implicit JSX runtime",
+        file: "packages/domain/src/badge.tsx",
+        source: "export const badge = <span />;",
+      },
+      {
+        label: "triple-slash type reference",
+        file: domainFile,
+        source: '/// <reference types="three" />\nexport const value = 1;',
+      },
+    ])("leaves non-import UI dependencies outside the import graph: $label", ({ file, source }) => {
+      const result = inspect({ [file]: source });
+
+      expect(result.edges).toEqual([]);
+      expect(result.diagnostics).toEqual([]);
+    });
+  });
+
+  describe("worker realm isolation", () => {
+    const client = "src/lib/parser-client.ts";
+    const worker = "src/lib/parser-worker.ts";
+    const spawn = `new Worker(new URL("./parser-worker.ts", import.meta.url), { type: "module" });`;
+    const workerDiagnostic = (from: string, line: number, path: string[]) => ({
+      code: "boundary",
+      from,
+      line,
+      message: `Workers cannot load React or DOM modules: ${path.join(" -> ")}`,
+    });
+
+    it.each<{ label: string; specifier: string; target: string; files: Record<string, string> }>([
+      { label: "React package", specifier: "react", target: "react", files: {} },
+      {
+        label: "React component",
+        specifier: "@/components/toolpath-legend",
+        target: "src/components/toolpath-legend.tsx",
+        files: { "src/components/toolpath-legend.tsx": "export const Legend = () => <ol />;" },
+      },
+      {
+        label: "DOM theme reader",
+        specifier: "./theme-tokens",
+        target: "src/lib/theme-tokens.ts",
+        files: { "src/lib/theme-tokens.ts": "export const readHeightRamp = () => [];" },
+      },
+    ])("rejects a worker that imports a $label", ({ specifier, target, files }) => {
+      const result = inspect({
+        [client]: spawn,
+        [worker]: `\nimport { value } from "${specifier}";`,
+        ...files,
+      });
+
+      expect(result.diagnostics).toEqual([workerDiagnostic(worker, 2, [worker, target])]);
+    });
+
+    it("reports the import path when a shared module reaches the DOM theme reader", () => {
+      const result = inspect({
+        [client]: spawn,
+        [worker]: 'import { parse } from "./toolpath";',
+        "src/lib/toolpath.ts":
+          'import { arc } from "./arcs";\nimport { readHeightRamp } from "./theme-tokens";\nexport const parse = arc;',
+        "src/lib/arcs.ts": "export const arc = 1;",
+        "src/lib/theme-tokens.ts":
+          'import { useMemo } from "react";\nexport const readHeightRamp = useMemo;',
+      });
+
+      expect(result.diagnostics).toEqual([
+        workerDiagnostic("src/lib/toolpath.ts", 2, [
+          worker,
+          "src/lib/toolpath.ts",
+          "src/lib/theme-tokens.ts",
+        ]),
+      ]);
+    });
+
+    it.each([
+      { label: "re-export", source: 'export { Legend } from "./legend";' },
+      { label: "dynamic import", source: 'const load = () => import("./legend");' },
+      { label: "require", source: 'const legend = require("./legend");' },
+    ])("rejects a worker that loads a component through $label", ({ source }) => {
+      const result = inspect({
+        [client]: spawn,
+        [worker]: source,
+        "src/lib/legend.tsx": "export const Legend = () => <ol />;",
+      });
+
+      expect(result.diagnostics).toEqual([
+        workerDiagnostic(worker, 1, [worker, "src/lib/legend.tsx"]),
+      ]);
+    });
+
+    it("accepts a client that posts the DOM preference to its worker as data", () => {
+      const result = inspect({
+        [client]: [
+          'import { readHeightRamp } from "./theme-tokens";',
+          'import { Legend } from "@/components/toolpath-legend";',
+          `const parser = ${spawn}`,
+          "parser.postMessage({ heightRamp: readHeightRamp() });",
+        ].join("\n"),
+        [worker]: [
+          'import { parse, type HeightRamp } from "./toolpath";',
+          'import type { Reply } from "./parser-protocol";',
+          'import type { LegendProps } from "@/components/toolpath-legend";',
+          'type Ramp = import("./theme-tokens").Ramp;',
+          "export const run = (ramp: HeightRamp): Reply => parse(ramp);",
+        ].join("\n"),
+        "src/lib/toolpath.ts": 'import { arc } from "./arcs";\nexport const parse = arc;',
+        "src/lib/arcs.ts": "export const arc = 1;",
+        "src/lib/parser-protocol.ts":
+          'import type { Data } from "./toolpath";\nexport type Reply = Data;',
+        "src/lib/theme-tokens.ts":
+          'import { useMemo } from "react";\nexport const readHeightRamp = useMemo;',
+        "src/components/toolpath-legend.tsx": "export const Legend = () => <ol />;",
+      });
+
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it("accepts worker geometry loaders that need no document", () => {
+      const result = inspect({
+        "src/lib/mesh-client.ts":
+          'new Worker(new URL("../workers/mesh.worker.ts", import.meta.url), { type: "module" });',
+        "src/workers/mesh.worker.ts": [
+          'import { MeshoptDecoder } from "meshoptimizer/decoder";',
+          'import { decode } from "@/lib/mesh-format";',
+          'const load = () => import("three/addons/loaders/STLLoader.js");',
+        ].join("\n"),
+        "src/lib/mesh-format.ts": 'import type { Vector3 } from "three";\nexport const decode = 1;',
+      });
+
+      expect(result.edges).toHaveLength(5);
+      expect(result.diagnostics).toEqual([]);
+    });
+
+    it("leaves direct DOM globals without an import outside the graph", () => {
+      const result = inspect({
+        [client]: spawn,
+        [worker]: "export const ramp = getComputedStyle(window.document.documentElement);",
+      });
+
+      expect(result.diagnostics).toEqual([]);
+    });
+  });
 
   it("enforces the production repository graph", () => {
     const result = inspectDependencies(readDependencyProject(resolve(__dirname, "../..")));

@@ -2,6 +2,7 @@ import { type GetJsonOptions, getJson, jsonHeaders, requestApi } from "@/lib/api
 import type {
   SemanticNeighbors,
   SimilarityCandidate,
+  SimilarityCandidateDetail,
   SimilarityDecision,
   SimilarityFilters,
   SimilarityPage,
@@ -55,7 +56,7 @@ export function listSimilarityCandidates(
   });
 }
 export function getSimilarityCandidate(id: number, options?: GetJsonOptions) {
-  return getJson<SimilarityCandidate>(`/api/v1/similarity/candidates/${id}`, {
+  return getJson<SimilarityCandidateDetail>(`/api/v1/similarity/candidates/${id}`, {
     ...options,
   });
 }

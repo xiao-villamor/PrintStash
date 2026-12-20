@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Security
+
+- **Development server.** The app, browser extension and viewer pilot now resolve Vite 8.4.4. Reinstall dependencies before starting a development server. [GHSA-p4f5-76q4-ffq7](https://github.com/vitejs/vite/security/advisories/GHSA-p4f5-76q4-ffq7) affects Vite development servers exposed to the network. The static production build does not run that server.
+
 ### Added
 
 - **[Design Versions](docs/design-versions.md).** A Model keeps the history of its design. Upload changed geometry as a new version based on one or more earlier versions, with a name and notes about what changed. Design history shows branches and merges as a graph or a list, **Compare** reads two versions in one table, older first, or measures their geometry changes, with a deviation map in millimetres, a coloured side-by-side view with one camera, an overlay, automatic alignment of re-exported parts and pairing of multi-part versions, and `?version=` links open a specific version. Each version keeps its own Revisions, recommended G-code and print history. Adding a version never changes what the library prints; activating a version does, and a version without G-code is never printed with another version's G-code. Existing share links keep showing the version they were created with, and portable exports carry the whole history. Upgrading gives each existing Model one version holding all of its files. A version added by mistake can be removed while nothing depends on it, which releases its file for the Model it belongs to, and the Model page suggests activating a newer version once it has printed successfully.
@@ -37,6 +41,8 @@
 ### Changed
 
 - **The Model header is quieter.** Favorite sits beside the Model's name, and Edit details moves into **More**, so the header keeps only text commands such as Compare and New version.
+- The page where you allow an assistant to connect over MCP has a new design and follows your PrintStash language and theme. It shows who is asking, what they can do in your library and on your printers, and when access ends. Expired and blocked requests say what to do next.
+- The fleet routing map marks active prints with a stationary dashed line and a steady printer outline. Printing and assigned routes stay distinct with reduced motion enabled.
 - **The 3D preview opens sooner, most of all on phones.** Each mesh gets a compact viewer copy, about a tenth of its STL, that downloads alongside the viewer and stays cached until it changes. Shared links use it too. The original file is unchanged, and a server without the native kernels keeps sending the STL. The frontend's Content-Security-Policy now allows `'wasm-unsafe-eval'` so the viewer can decode it; copy that into any proxy that sets its own policy.
 - **Pages open sooner on a slow connection.** The browser now asks for the opened screen's code and its language as soon as the page arrives, instead of after the app's main code has downloaded and run. Opening a model from the library on a phone starts its 3D preview while the details panel slides in. The library's card pages, filter counts, model details, collection tree and tags now travel compressed. If your own reverse proxy compresses responses, see [Deployment](docs/deployment.md#https-and-reverse-proxies) for which API responses it may compress.
 - **Home** greets you by name with today's date and the size of your library. A new workshop gets a **Set up your workshop** checklist that ticks itself off as models, a printer, filament profiles, a first print and a second account arrive, with a button for each remaining step. A new member gets a short welcome listing the library, search, imports and printers they can reach, and is told when nothing is shared with them yet. Either guide can be put away. Below them, Home is a grid of widgets each account arranges for itself: **Customize** lets you drag a widget anywhere, resize it from its edges or corner, remove it, add others from a dialog that files them by topic and searches their names and descriptions, and restore the default, by pointer or arrow keys, and **Done** keeps the arrangement for your account on every device. Widgets cover recent models, the last collection, attention items, library figures with weekly growth, largest collections and models, pending imports, printers, a clock, the last 30 days of printing, printer utilization, most printed models, printer activity, storage use against free disk space, Spoolman spools drawn as spools in their filament colour and the server's live processor load and memory; the last seven are for administrators. The default arrangement leaves out what the workshop does not have yet, such as printers or recent prints. Rows scale with the page width, so a 2K monitor shows the same Home as a 1080p one, only larger, and each list ends on the last entry that fits instead of scrolling inside its widget.
@@ -48,6 +54,18 @@
 
 ### Fixed
 
+- **Manage saved views** now opens the menu when you return to the Library from another page. Going back and forward leaves it closed.
+- **Library.** Opening a New collection link now focuses the name field and keeps the selected filters as the collection loads. Closing the dialog and returning through browser history leaves it closed.
+- **HTTPS reverse proxies.** PrintStash now recognises an HTTPS visit when a chain of proxies sends `X-Forwarded-Proto: https, http`, and on image searches. Unknown values fall back to the scheme of the direct connection.
+- Moving a Revision to the trash during a printer status check now stops the pending upload or start. If the printer has already accepted the file, PrintStash keeps it in the printer inventory and checks the Revision again before starting the print.
+- PrintStash now refuses to start a file on the printer when the selected library Revision is already in the trash.
+- **Prepare print** keeps your chosen Revision, plate and printer when the library refreshes. If the Revision disappears, you must choose another before sending or queueing the job.
+- Sending a Revision already in the trash now stops before contacting the printer, even when the Model is still active and the Revision’s bytes remain in storage.
+- The G-code preview now reports a loading error if the parser sends an unreadable reply, so the preview can leave the loading state.
+- The OpenAPI document now describes the public Model and file fields returned by `GET /api/v1/share/{token}`, including when the compact mesh URL can be omitted.
+- OpenAPI now describes the Similar Models candidate list and detail responses, including the alignment matrix and how a missing source appears in a comparison.
+- Importing a Printables ZIP through the browser extension keeps its STL files together on one Model with a shared publication gallery. Each STL remains available to download.
+- Photos saved by the browser extension appear again on Model cards, in the expanded gallery and in the inspector’s Images tab.
 - **Phones and tablets** keep navigation, search and page actions within reach, even in landscape or with the library tree open. Home, model details, printer history and reports adapt to the space available. On phones, **Home** is first in the bottom bar, **Search** is available from the top bar and administrators can open **Materials** from **More**.
 - **3D and G-code previews** load when the bundled stylesheet uses shorthand colours. On shared models, long filenames sit below the preview so you can still rotate the model and switch layers.
 - **Statistics** keeps the cost report period separate from the dashboard date range. You can open the affected records from the cost checklist and tap a failure day or an hourly utilization cell to see the details.

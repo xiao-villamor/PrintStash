@@ -485,8 +485,16 @@ def create_app(
             return Response(status_code=404)
         return Response(state.config_files[path], media_type="application/octet-stream")
 
+    @app.get("/server/files/gcodes/{remote:path}")
+    async def download_file(remote: str) -> Response:
+        content = state.file_contents.get(remote)
+        if content is None:
+            return not_found()
+        return Response(content, media_type="application/octet-stream")
+
     @app.delete("/server/files/gcodes/{remote:path}")
     async def delete_file(remote: str) -> JSONResponse:
+        state.file_contents.pop(remote, None)
         state.files = [f for f in state.files if f["path"] != remote]
         return ok({"item": {"path": remote, "root": "gcodes"}, "action": "delete_file"})
 

@@ -45,6 +45,7 @@ from app.db.models import (
     File,
     FileRevisionStatus,
     FileType,
+    InboxItemResult,
     LibrarySourceKind,
     Metadata,
     Model,
@@ -1220,6 +1221,52 @@ def _no_report(**_fields: Any) -> None:
     return None
 
 
+def _model_identity(
+    session: Session,
+    artifact: StagedArtifact,
+    blob_hash: str,
+    context: ProvenanceContext | None,
+) -> tuple[str, str]:
+    """Keep the first committed mesh as the Model identity for this ZIP.
+
+    Inbox acknowledges each member before committing the next one. Its receipts
+    survive retries and are scoped to one selection, unlike a publication URL
+    which can cover several independent archives. Each File keeps its own hash.
+    """
+    if artifact.file_type == FileType.GCODE and artifact.source_hash:
+        return artifact.source_hash.lower(), artifact.model_name
+    if (
+        artifact.file_type != FileType.STL
+        or context is None
+        or context.manifest.source.provider != "printables"
+        or context.container_entry_path is None
+        or context.inbox_item_id is None
+        or context.source_selection_id is None
+    ):
+        return blob_hash, artifact.model_name
+    first = session.exec(
+        select(Model.hash)
+        .select_from(InboxItemResult)
+        .join(File, col(File.id) == col(InboxItemResult.file_id))
+        .join(Model, col(Model.id) == col(File.model_id))
+        .where(
+            InboxItemResult.inbox_item_id == context.inbox_item_id,
+            InboxItemResult.source_selection_id == context.source_selection_id,
+            InboxItemResult.model_id == File.model_id,
+            File.file_type == FileType.STL,
+            live(File),
+            live(Model),
+        )
+        .order_by(col(InboxItemResult.id))
+        .limit(1)
+    ).first()
+    title = context.manifest.source.fields.get("title")
+    name = title.value.strip() if title else ""
+    if not name or not fits(Model.name, name):
+        name = artifact.model_name
+    return first or blob_hash, name
+
+
 def commit_staged_artifact(
     artifact: StagedArtifact,
     *,
@@ -1311,11 +1358,6 @@ def commit_staged_artifact(
         if preflight.status == "trashed":
             raise RuntimeError("captured_artifact_trashed")
 
-    dedup_hash = (
-        artifact.source_hash.lower()
-        if artifact.file_type == FileType.GCODE and artifact.source_hash
-        else blob_hash
-    )
     report(stage="ingesting", label="persisting", step=2, total_steps=2, progress=50)
     with session_factory.scoped_session() as session:
         actor = session.get(User, actor_user_id) if actor_user_id is not None else None
@@ -1324,10 +1366,13 @@ def commit_staged_artifact(
             if not artifact.collection
             else _resolved_once(session, artifact.collection)
         )
+        dedup_hash, model_name = _model_identity(
+            session, artifact, blob_hash, provenance_context
+        )
         model, created = resolve_or_create_model(
             session,
             dedup_hash=dedup_hash,
-            model_name=artifact.model_name,
+            model_name=model_name,
             source_url=artifact.source_url,
             actor=actor,
             collection=collection,

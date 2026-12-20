@@ -119,7 +119,7 @@ export function SavedViewsSidebar() {
           type="button"
           aria-label={uiText("Manage saved views")}
           aria-haspopup="dialog"
-          aria-expanded={shell.savedViewsRequest?.kind === "sidebar"}
+          aria-expanded={shell.savedViewsMenu?.kind === "sidebar"}
           title={uiText("Manage saved views")}
           className="flex h-7 w-7 items-center justify-center text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           onClick={(event) => {
@@ -146,7 +146,7 @@ export function SavedViewsSidebar() {
         )}
         {owner.query.isSuccess &&
           owner.views.length === 0 &&
-          shell.savedViewsRequest?.kind !== "sidebar" && (
+          shell.savedViewsMenu?.kind !== "sidebar" && (
             <p className="px-2.5 py-2 text-xs text-muted-foreground">
               {uiText("No saved views yet")}
             </p>

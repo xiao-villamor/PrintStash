@@ -186,6 +186,7 @@ function spoolmanStatus(enabled: boolean): SpoolmanStatus {
 }
 
 interface PanelOptions {
+  preselectFileId?: number;
   preselectPlate?: number;
   onDelivered?: (fileId: number, message: string) => void;
   onOpenChange?: (open: boolean) => void;
@@ -212,6 +213,7 @@ interface PanelOptions {
 // same shapes the API returns.
 function renderPanel({
   preselectPlate,
+  preselectFileId = preselectPlate === undefined ? undefined : 42,
   onDelivered,
   onOpenChange,
   metadata = null,
@@ -242,8 +244,10 @@ function renderPanel({
   if (!readSpools) client.setQueryData(queryKeys.spools, spools ?? []);
 
   const panel = (
-    currentOpen = open,
-    currentFileId = preselectPlate === undefined ? undefined : 42,
+    currentOpen: boolean | undefined,
+    currentFileId: number | undefined,
+    currentFiles = files,
+    currentPrinterId = preselectPrinterId,
   ) => (
     <TestRouter>
       <QueryClientProvider client={client}>
@@ -256,10 +260,10 @@ function renderPanel({
             preselectPlate={preselectPlate}
             initialDeliveryMode={initialDeliveryMode}
             open={currentOpen}
-            preselectPrinterId={preselectPrinterId}
+            preselectPrinterId={currentPrinterId}
             compact={open !== undefined}
             gcodeFiles={
-              files ?? [
+              currentFiles ?? [
                 {
                   id: 42,
                   original_filename: filename,
@@ -279,11 +283,16 @@ function renderPanel({
       </QueryClientProvider>
     </TestRouter>
   );
-  const rendered = render(panel());
+  const rendered = render(panel(open, preselectFileId));
   return {
     ...rendered,
     client,
-    setOpen: (next: boolean, fileId?: number) => rendered.rerender(panel(next, fileId)),
+    refreshFiles: (
+      next: NonNullable<PanelOptions["files"]>,
+      intent: number | null = preselectFileId ?? null,
+    ) => rendered.rerender(panel(open, intent ?? undefined, next)),
+    refreshPrinter: (id: number) => rendered.rerender(panel(open, preselectFileId, files, id)),
+    setOpen: (next: boolean, fileId = preselectFileId) => rendered.rerender(panel(next, fileId)),
   };
 }
 
@@ -1567,6 +1576,247 @@ describe("SendToQueue", () => {
     await waitFor(() => expect(screen.getByRole("radio", { name: "Add to queue" })).toBeChecked());
     expect(screen.queryByRole("button", { name: "Send to printer" })).not.toBeInTheDocument();
     expect(enqueueFleetJob).not.toHaveBeenCalled();
+  });
+});
+
+describe("Print revision draft", () => {
+  const first = aRevision({
+    id: 42,
+    original_filename: "first.gcode",
+    gcode_revision_number: 1,
+    is_recommended: true,
+  });
+  const second = aRevision({
+    id: 43,
+    original_filename: "second.gcode.3mf",
+    gcode_revision_number: 2,
+    is_recommended: false,
+  });
+  const files = [first, second];
+  const chosen = aPrinter({ id: 9, name: "Chosen printer" });
+
+  async function chooseSecond(client: QueryClient) {
+    client.setQueryData(["gcode-plates", 43], { plates: [2, 10] });
+    const revision = await screen.findByRole("button", { name: "Revision" });
+    expect(revision).toHaveTextContent("Rev 1");
+    await userEvent.click(revision);
+    await userEvent.click(await screen.findByRole("option", { name: /^Rev 2/ }));
+    await userEvent.click(await screen.findByRole("radio", { name: /^Plate 10/ }));
+  }
+
+  it("blocks the queue when the inspector replaces a withdrawn revision", async () => {
+    const panel = renderPanel({
+      open: true,
+      files,
+      preselectFileId: 42,
+      initialDeliveryMode: "queue",
+    });
+    const replacement = aRevision({ id: 44, gcode_revision_number: 3, is_recommended: true });
+    panel.refreshFiles([replacement], 44);
+    expect(screen.getByRole("button", { name: "Revision" })).toHaveTextContent("Choose a revision");
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+    expect(enqueueFleetJob).not.toHaveBeenCalled();
+  });
+
+  it("keeps a valid manual choice when the inspector drops its preselection", async () => {
+    const panel = renderPanel({ open: true, files, preselectFileId: 42 });
+    await chooseSecond(panel.client);
+    panel.refreshFiles(files, null);
+    expect(screen.getByRole("button", { name: "Revision" })).toHaveTextContent("Rev 2");
+    expect(screen.getByRole("radio", { name: /^Plate 10/ })).toBeChecked();
+  });
+
+  it("keeps the chosen plate when the inspector recommends another revision", async () => {
+    const panel = renderPanel({ open: true, files, preselectFileId: 42 });
+    await chooseSecond(panel.client);
+    const replacement = aRevision({ id: 44, gcode_revision_number: 3, is_recommended: true });
+    panel.refreshFiles([second, replacement], 44);
+    expect(screen.getByRole("button", { name: "Revision" })).toHaveTextContent("Rev 2");
+    expect(screen.getByRole("radio", { name: /^Plate 10/ })).toBeChecked();
+  });
+
+  it("keeps the chosen printer when the inspector changes its default", async () => {
+    const panel = renderPanel({
+      open: true,
+      files,
+      initialDeliveryMode: "queue",
+      printers: [printer, chosen, aPrinter({ id: 11, name: "New default" })],
+      preselectPrinterId: printer.id,
+      onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+    });
+    const picker = await screen.findByRole("button", { name: "Printer" });
+    await userEvent.click(picker);
+    await userEvent.click(await screen.findByRole("option", { name: /^Chosen printer/ }));
+    panel.refreshPrinter(11);
+    expect(picker).toHaveTextContent("Chosen printer");
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    expect(enqueueFleetJob).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ printer_id: 9 }),
+    );
+  });
+
+  it("requires a fresh choice after the selected revision disappears", async () => {
+    const panel = renderPanel({ open: true, files, preselectFileId: 42 });
+    await chooseSecond(panel.client);
+    panel.refreshFiles([first]);
+
+    const revision = screen.getByRole("button", { name: "Revision" });
+    const submit = screen.getByRole("button", { name: "Send to printer" });
+    expect(revision).toHaveTextContent("Choose a revision");
+    expect(submit).toBeDisabled();
+    panel.refreshFiles(files);
+    expect(submit).toBeDisabled();
+    expect(sendToPrinter).not.toHaveBeenCalled();
+
+    await userEvent.click(revision);
+    await userEvent.click(await screen.findByRole("option", { name: /^Rev 1/ }));
+    await userEvent.click(submit);
+    expect(sendToPrinter).toHaveBeenCalledExactlyOnceWith(
+      7,
+      expect.objectContaining({ file_id: 42, plate_index: undefined }),
+    );
+  });
+
+  it.each(["controlled", "internal"])(
+    "reopens on the initial revision after cancelling the %s dialog",
+    async (kind) => {
+      const controlled = kind === "controlled";
+      const onOpenChange = vi.fn<(open: boolean) => void>();
+      const panel = renderPanel(controlled ? { files, open: true, onOpenChange } : { files });
+      const open = () => userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+      if (!controlled) await open();
+      await chooseSecond(panel.client);
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(onOpenChange.mock.calls).toEqual(controlled ? [[false]] : []);
+      if (controlled) panel.setOpen(false);
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      if (controlled) panel.setOpen(true);
+      else await open();
+      expect(await screen.findByRole("button", { name: "Revision" })).toHaveTextContent("Rev 1");
+      expect(sendToPrinter).not.toHaveBeenCalled();
+    },
+  );
+
+  it("retries the chosen revision after a refused queue write", async () => {
+    enqueueFleetJob.mockRejectedValueOnce(new ApiError(409, "fleet_queue_closed", ""));
+    const panel = renderPanel({
+      open: true,
+      files,
+      preselectFileId: 42,
+      initialDeliveryMode: "queue",
+      onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+    });
+    await chooseSecond(panel.client);
+    const submit = screen.getByRole("button", { name: "Add to queue" });
+    await userEvent.click(submit);
+    expect(await screen.findByText(/fleet_queue_closed/)).toBeVisible();
+    panel.refreshFiles([...files]);
+    expect(enqueueFleetJob).toHaveBeenCalledOnce();
+    await userEvent.click(submit);
+    const payload = expect.objectContaining({ file_id: 43, printer_id: 7, plate_index: 10 });
+    expect(enqueueFleetJob.mock.calls).toEqual([[payload], [payload]]);
+  });
+
+  describe.each(["send", "queue"] as const)("%s", (mode) => {
+    async function startPreflight() {
+      const pending =
+        Promise.withResolvers<Awaited<ReturnType<SendToCommands["checkFleetCompatibility"]>>>();
+      checkFleetCompatibility.mockReturnValueOnce(pending.promise);
+      const panel = renderPanel({
+        open: true,
+        files,
+        preselectFileId: 42,
+        initialDeliveryMode: mode,
+        onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+      });
+      await chooseSecond(panel.client);
+      await userEvent.dblClick(
+        screen.getByRole("button", {
+          name: mode === "send" ? "Send to printer" : "Add to queue",
+        }),
+      );
+      expect(checkFleetCompatibility).toHaveBeenCalledExactlyOnceWith(43, [7], 10);
+      return {
+        ...panel,
+        finish: () =>
+          pending.resolve({
+            file_id: 43,
+            requirements: [],
+            nozzle_diameter_mm: null,
+            printers: [],
+          }),
+      };
+    }
+
+    it("submits once through an equivalent refresh during preflight", async () => {
+      sendToPrinter.mockResolvedValue(queuedJob);
+      const panel = await startPreflight();
+      panel.refreshFiles([...files]);
+      await act(async () => panel.finish());
+      const payload = { file_id: 43, plate_index: 10 };
+      const direct = [7, expect.objectContaining(payload)];
+      const queued = [expect.objectContaining({ ...payload, printer_id: 7 })];
+      expect(sendToPrinter.mock.calls).toEqual(mode === "send" ? [direct] : []);
+      expect(enqueueFleetJob.mock.calls).toEqual(mode === "queue" ? [queued] : []);
+    });
+
+    it.each(["print access is revoked", "the plate disappears", "the revision disappears"])(
+      "holds the command when %s during preflight",
+      async (change) => {
+        const { client, refreshFiles, finish } = await startPreflight();
+        if (change === "the revision disappears") refreshFiles([first]);
+        // Resolve in the same turn as a cache update, before React necessarily renders it.
+        await act(async () => {
+          if (change === "print access is revoked") {
+            client.setQueryData(queryKeys.printers, [
+              { ...printer, access: { ...printer.access, can_print: false } },
+            ]);
+          } else if (change === "the plate disappears") {
+            client.setQueryData(["gcode-plates", 43], { plates: [2, 3] });
+          }
+          finish();
+        });
+        expect(sendToPrinter).not.toHaveBeenCalled();
+        expect(enqueueFleetJob).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      { label: "the same array", next: files },
+      { label: "a new array", next: [...files] },
+      { label: "equivalent records", next: files.map((file) => ({ ...file })) },
+    ])("keeps the chosen revision after $label", async ({ next }) => {
+      sendToPrinter.mockResolvedValue(queuedJob);
+      const panel = renderPanel({
+        open: true,
+        files,
+        preselectFileId: 42,
+        printers: [printer, chosen],
+        onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+        initialDeliveryMode: mode,
+      });
+      await chooseSecond(panel.client);
+      const destination = mode === "send" ? "Destination" : "Printer";
+      await userEvent.click(screen.getByRole("button", { name: destination }));
+      await userEvent.click(await screen.findByRole("option", { name: /^Chosen printer/ }));
+      if (mode === "send") await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+      panel.refreshFiles(next);
+
+      expect.soft(screen.getByRole("button", { name: "Revision" })).toHaveTextContent("Rev 2");
+      expect.soft(screen.queryByRole("radio", { name: /^Plate 10/ })).toBeChecked();
+      expect
+        .soft(screen.getByRole("button", { name: destination }))
+        .toHaveTextContent("Chosen printer");
+      await userEvent.click(
+        screen.getByRole("button", { name: mode === "send" ? "Send to printer" : "Add to queue" }),
+      );
+      const payload = { file_id: 43, plate_index: 10 };
+      const direct = [9, expect.objectContaining(payload)];
+      const queued = [expect.objectContaining({ ...payload, printer_id: 9 })];
+      expect(sendToPrinter.mock.calls).toEqual(mode === "send" ? [direct] : []);
+      expect(enqueueFleetJob.mock.calls).toEqual(mode === "queue" ? [queued] : []);
+    });
   });
 });
 

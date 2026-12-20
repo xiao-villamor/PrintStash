@@ -44,10 +44,8 @@ from app.modules.printing import (
     production_costing,
     spool_reservations,
 )
-from app.modules.printing.printer_files import (
-    build_traceable_remote_filename,
-    upsert_printer_file,
-)
+from app.modules.printing.dispatch_readiness import is_ready_for_dispatch
+from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_jobs import (
     PrinterJobError,
     project_subtask_id,
@@ -69,19 +67,20 @@ logger = get_logger(__name__)
 
 
 async def require_ready_before_send(provider: PrinterProviderClient) -> None:
-    if provider.capabilities.requires_ready_before_send:
-        try:
-            status = await provider.query_status()
-        except ProviderError as exc:
-            raise OperationError(exc.code, kind=ErrorKind.UPSTREAM) from exc
-        state = str(
-            status.get("result", {})
-            .get("status", {})
-            .get("print_stats", {})
-            .get("state", "")
-        ).lower()
-        if state not in {"standby", "ready", "idle", "complete", "cancelled", "error"}:
-            raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
+    try:
+        ready = await is_ready_for_dispatch(provider)
+    except ProviderError as exc:
+        raise OperationError(exc.code, kind=ErrorKind.UPSTREAM) from exc
+    if not ready:
+        raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
+
+
+def require_live_gcode(session: Session, file_id: int) -> File:
+    """Treat a withdrawn selection as missing before revealing its format."""
+    artifact = _require_live_row(session, File, file_id, "file_not_found")
+    if artifact.file_type != FileType.GCODE:
+        raise OperationError("file_not_gcode", kind=ErrorKind.INVALID)
+    return artifact
 
 
 async def send_to_printer(
@@ -93,8 +92,7 @@ async def send_to_printer(
     provider_builder: Callable[[Printer], PrinterProviderClient],
     backend_provider: Callable[[], StorageBackend],
 ) -> PrintJobRead:
-    _require_printer_role(session, current_user, printer_id, PrinterRole.PRINT)
-    p = _require_row(session, Printer, printer_id, "printer_not_found")
+    p = _require_printer_role(session, current_user, printer_id, PrinterRole.PRINT)
     provider = provider_builder(p)
     if not provider.capabilities.can_upload:
         raise OperationError(
@@ -103,9 +101,7 @@ async def send_to_printer(
     # Resolve and authorize the artifact before any provider I/O. Besides avoiding
     # unnecessary traffic, this guarantees unsupported/corrupt requests cannot
     # disclose a printer's live state or wake a device on the local network.
-    f = _require_row(session, File, payload.file_id, "file_not_found")
-    if f.file_type != FileType.GCODE:
-        raise OperationError("file_not_gcode", kind=ErrorKind.INVALID)
+    f = require_live_gcode(session, payload.file_id)
     artifact_format = declared_print_artifact_format(f.original_filename)
     if not provider.capabilities.accepts_format(artifact_format):
         raise OperationError("artifact_format_not_supported", kind=ErrorKind.CONFLICT)
@@ -313,10 +309,10 @@ async def send_to_printer(
         if stock
         else None
     )
-    if managed_start is not None:
-        session.refresh(f)
-        session.expunge(f)
-        session.rollback()
+    # Materialization and provider I/O must not hold the request transaction.
+    session.refresh(f)
+    session.expunge(f)
+    session.rollback()
 
     try:
         receipt = await transfer_artifact(
@@ -324,6 +320,7 @@ async def send_to_printer(
             provider,
             f,
             remote_name,
+            printer_id=printer_id,
             start_print=payload.start_print,
             mark_outcome_unknown=payload.start_print,
             subtask_id=subtask_id,
@@ -352,6 +349,7 @@ async def send_to_printer(
             "artifact_format_not_supported": ErrorKind.CONFLICT,
             "printer_not_ready": ErrorKind.CONFLICT,
             dispatch_leases.INTERRUPTED_BEFORE_START: ErrorKind.CONFLICT,
+            dispatch_leases.REVISION_UNAVAILABLE: ErrorKind.CONFLICT,
             materials.CONFIRMATION_REQUIRED: ErrorKind.CONFLICT,
             "file_blob_missing": ErrorKind.GONE,
             "spoolman_permission_denied": ErrorKind.FORBIDDEN,
@@ -391,7 +389,7 @@ async def send_to_printer(
         dispatch_leases.release(session, job_id)
     session.commit()
     session.refresh(job)
-    out = PrintJobRead(
+    return PrintJobRead(
         feed_assignment=[
             FeedAssignmentRead.model_validate(row.model_dump())
             for row in feed_assignments.selections_for_jobs(
@@ -411,17 +409,6 @@ async def send_to_printer(
             ),
         ),
     )
-    upsert_printer_file(
-        session,
-        printer_id=printer_id,
-        file_id=f.id,  # type: ignore[arg-type]
-        remote_filename=remote_name,
-        size_bytes=receipt.size_bytes,
-        sha256=receipt.sha256,
-        matched_by="upload_history",
-        plate_index=plate_index,
-    )
-    return out
 
 
 def _provider_action_code(exc: ProviderError) -> str:
@@ -430,28 +417,32 @@ def _provider_action_code(exc: ProviderError) -> str:
     return str(getattr(exc, "action_code", None) or exc.code)
 
 
-def _require_row(session, model_type, identity, code):
+def _require_live_row[T: (Printer, File, Model)](
+    session: Session, model_type: type[T], identity: int, code: str
+) -> T:
+    """Load a row, reporting a trashed one exactly like one that never existed."""
     row = session.get(model_type, identity)
-    if row is None:
+    if row is None or row.deleted_at is not None:
         raise OperationError(code, kind=ErrorKind.NOT_FOUND)
     return row
 
 
-def _require_printer_role(session, actor, printer_id, minimum):
+def _require_printer_role(
+    session: Session, actor: User, printer_id: int, minimum: PrinterRole
+) -> Printer:
     if not actor.is_active:
         raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
-    printer = _require_row(session, Printer, printer_id, "printer_not_found")
-    if printer.deleted_at is not None:
-        raise OperationError("printer_not_found", kind=ErrorKind.NOT_FOUND)
+    printer = _require_live_row(session, Printer, printer_id, "printer_not_found")
     role = printer_rbac.effective_printer_role(session, actor, printer_id)
     if not printer_rbac.role_allows(role, minimum):
         raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
+    return printer
 
 
-def _require_file_role(session, actor, file_row, minimum):
-    model = _require_row(session, Model, file_row.model_id, "file_not_found")
-    if model.deleted_at is not None:
-        raise OperationError("file_not_found", kind=ErrorKind.NOT_FOUND)
+def _require_file_role(
+    session: Session, actor: User, file_row: File, minimum: CollectionRole
+) -> None:
+    model = _require_live_row(session, Model, file_row.model_id, "file_not_found")
     if model.collection_id is None and not actor.is_superuser:
         raise OperationError("root_collection_admin_required", kind=ErrorKind.FORBIDDEN)
     role = rbac.effective_collection_role(session, actor, model.collection_id)

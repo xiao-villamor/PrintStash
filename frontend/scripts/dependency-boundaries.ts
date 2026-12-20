@@ -112,6 +112,58 @@ export const FEATURE_PUBLIC_MODULES = new Set([
   ].map((name) => `src/features/library/${name}.ts`),
   "src/features/library/navigation.tsx",
 ]);
+/**
+ * Domain code must stay independent of these UI libraries even if an app
+ * removes or reinstalls one. The restriction applies
+ * at runtime or for types. Matched by package name, so a subpath belongs to its
+ * package and a lookalike name sharing a prefix does not.
+ */
+const UI_FRAMEWORK_PACKAGES: ReadonlySet<string> = new Set([
+  "react",
+  "react-dom",
+  "react-router-dom",
+  "@tanstack/react-query",
+  "@tanstack/react-query-devtools",
+  "@tanstack/react-router",
+  "@tanstack/react-virtual",
+  "three",
+  "three-stdlib",
+  "@react-three/fiber",
+  "@react-three/drei",
+  "@xyflow/react",
+  "@dnd-kit/core",
+  "@radix-ui/react-slot",
+  "lucide-react",
+  "react-markdown",
+  "react-pdf",
+  "recharts",
+  "sonner",
+]);
+
+/**
+ * A worker has no document, so its runtime graph cannot load React, DOM UI
+ * packages, components, or modules that read the page. The client reads such
+ * values and posts them as data. three's geometry and loaders need no document.
+ * The graph sees imports only: a direct `window` or `document` access without
+ * an import fails at run time, not here.
+ */
+const WORKER_INCOMPATIBLE_PACKAGES: ReadonlySet<string> = new Set(
+  [...UI_FRAMEWORK_PACKAGES].filter((name) => name !== "three" && name !== "three-stdlib"),
+);
+const MAIN_THREAD_MODULES: ReadonlySet<string> = new Set(["src/lib/theme-tokens.ts"]);
+function mainThreadOnly(target: string): boolean {
+  return (
+    MAIN_THREAD_MODULES.has(target) ||
+    target.endsWith(".tsx") ||
+    WORKER_INCOMPATIBLE_PACKAGES.has(packageName(target))
+  );
+}
+
+function packageName(specifier: string): string {
+  const parts = specifier.split("/");
+  return (specifier.startsWith("@") ? parts.slice(0, 2) : parts.slice(0, 1)).join("/");
+}
+
 const ROOTS = ["src", "packages/ui/src", "packages/domain/src"];
 const EXCLUDED = new Set([
   "__tests__",
@@ -274,8 +326,7 @@ function boundary(edge: DependencyEdge, packages: readonly WorkspacePackage[]): 
     return "Workspace packages cannot import app source";
   if (
     from.startsWith("packages/domain/") &&
-    (target.startsWith("packages/ui/") ||
-      /^(react(?:-dom|-router-dom)?|@tanstack\/react-query)(\/|$)/.test(target))
+    (target.startsWith("packages/ui/") || UI_FRAMEWORK_PACKAGES.has(packageName(target)))
   )
     return "Domain cannot depend on UI frameworks";
   if (from.startsWith("src/lib/api/")) {
@@ -317,6 +368,44 @@ function boundary(edge: DependencyEdge, packages: readonly WorkspacePackage[]): 
     return "Shared contracts cannot depend on application implementation";
   return null;
 }
+/**
+ * Walk each worker's runtime imports from its entry and report the first
+ * main-thread module on every path. Type-only edges are erased, and a nested
+ * worker is its own entry.
+ */
+function workerRealmViolations(edges: readonly DependencyEdge[]): DependencyDiagnostic[] {
+  const runtime = new Map<string, DependencyEdge[]>();
+  for (const edge of edges)
+    if (!edge.typeOnly && edge.kind !== "worker")
+      runtime.set(edge.from, [...(runtime.get(edge.from) ?? []), edge]);
+  const entries = [
+    ...new Set(edges.filter((edge) => edge.kind === "worker").map((edge) => edge.target)),
+  ].sort();
+  const reported = new Set<DependencyEdge>();
+  const diagnostics: DependencyDiagnostic[] = [];
+  for (const entry of entries) {
+    const paths = new Map<string, string[]>([[entry, [entry]]]);
+    const queue = [entry];
+    for (const file of queue)
+      for (const edge of runtime.get(file) ?? []) {
+        const path = [...paths.get(file)!, edge.target];
+        if (mainThreadOnly(edge.target)) {
+          if (reported.has(edge)) continue;
+          reported.add(edge);
+          diagnostics.push({
+            code: "boundary",
+            from: edge.from,
+            line: edge.line,
+            message: `Workers cannot load React or DOM modules: ${path.join(" -> ")}`,
+          });
+        } else if (!paths.has(edge.target)) {
+          paths.set(edge.target, path);
+          queue.push(edge.target);
+        }
+      }
+  }
+  return diagnostics;
+}
 export interface DependencyCycle {
   members: string[];
   edges: DependencyEdge[];
@@ -351,10 +440,14 @@ function cycles(files: readonly string[], edges: readonly DependencyEdge[]): Dep
       active.delete(member);
       members.push(member);
     } while (member !== file);
+    // Match the sorted file traversal without rescanning every edge for each component.
+    members.sort();
     const group = new Set(members);
-    const inside = edges.filter((edge) => group.has(edge.from) && group.has(edge.target));
-    if (members.length > 1 || inside.some((edge) => edge.from === edge.target))
-      result.push({ members: members.sort(), edges: inside });
+    const inside = members.flatMap((member) =>
+      adjacency.get(member)!.filter((edge) => group.has(edge.target)),
+    );
+    // A singleton has an internal edge only when it imports itself.
+    if (inside.length) result.push({ members, edges: inside });
   }
   for (const file of files) if (!ids.has(file)) visit(file);
   return result;
@@ -528,6 +621,7 @@ export function inspectDependencies(
         message: `${violation}: ${edge.target}`,
       });
   }
+  diagnostics.push(...workerRealmViolations(edges));
   for (const exception of exceptions)
     if (!used.has(exception))
       diagnostics.push({

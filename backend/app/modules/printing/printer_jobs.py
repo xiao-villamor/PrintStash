@@ -53,6 +53,7 @@ from app.modules.printing import (
     production_costing,
     spool_reservations,
 )
+from app.modules.printing.dispatch_readiness import is_ready_for_dispatch
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
@@ -227,6 +228,28 @@ def start_failure_code(exc: Exception) -> str:
     return "provider_error"
 
 
+def _record_upload(
+    printer_id: int,
+    file_id: int,
+    remote_filename: str,
+    plate_index: int | None,
+    size_bytes: int,
+    sha256: str,
+) -> None:
+    """An acknowledged upload remains on the printer even if the start is refused."""
+    with get_session_factory().scoped_session() as session:
+        upsert_printer_file(
+            session,
+            printer_id=printer_id,
+            file_id=file_id,
+            remote_filename=remote_filename,
+            size_bytes=size_bytes,
+            sha256=sha256,
+            matched_by="upload_history",
+            plate_index=plate_index,
+        )
+
+
 async def transfer_artifact(
     backend,
     provider,
@@ -234,6 +257,7 @@ async def transfer_artifact(
     remote_filename: str,
     *,
     start_print: bool,
+    printer_id: int | None = None,
     mark_outcome_unknown: bool = False,
     subtask_id: str | None = None,
     plate_index: int | None = None,
@@ -275,8 +299,27 @@ async def transfer_artifact(
                 size_bytes = local.stat().st_size
                 sha256 = await asyncio.to_thread(sha256_file, local)
                 requested_at = None
+                if printer_id is not None:
+                    assert artifact.id is not None
+                    await asyncio.to_thread(
+                        dispatch_leases.authorize_upload,
+                        artifact.id,
+                        artifact.model_id,
+                        managed=managed_start is not None,
+                    )
                 # An upload alone never starts a print, so its failure is definite.
                 await provider.upload(local, remote_filename)
+                if printer_id is not None:
+                    assert artifact.id is not None
+                    await asyncio.to_thread(
+                        _record_upload,
+                        printer_id,
+                        artifact.id,
+                        remote_filename,
+                        plate_index,
+                        size_bytes,
+                        sha256,
+                    )
                 if start_print:
                     before_publish = None
                     prusalink = (
@@ -1117,9 +1160,7 @@ def _mark_dispatch_failed(
         session.commit()
 
 
-def _mark_dispatch_started(
-    job_id: int, context: DispatchContext, receipt: TransferReceipt
-) -> None:
+def _mark_dispatch_started(job_id: int, receipt: TransferReceipt) -> None:
     with get_session_factory().scoped_session() as session:
         if receipt.start_requested_at is not None:
             dispatch_leases.confirm_start(session, job_id, receipt.start_requested_at)
@@ -1141,16 +1182,6 @@ def _mark_dispatch_started(
             )
             dispatch_leases.release(session, job_id)
         session.commit()
-        upsert_printer_file(
-            session,
-            printer_id=int(context.printer.id),
-            file_id=int(context.artifact.id),
-            remote_filename=context.remote_filename,
-            size_bytes=receipt.size_bytes,
-            sha256=receipt.sha256,
-            matched_by="upload_history",
-            plate_index=context.plate_index,
-        )
 
 
 async def _dispatch_claimed(
@@ -1165,6 +1196,7 @@ async def _dispatch_claimed(
         else await asyncio.to_thread(_load_dispatch_context, job_id, claim)
     )
     printer = context.printer
+    assert printer.id is not None
     artifact = context.artifact
     remote_filename = context.remote_filename
 
@@ -1174,16 +1206,8 @@ async def _dispatch_claimed(
             "operation_not_supported_for_provider",
             code="operation_not_supported_for_provider",
         )
-    if provider.capabilities.requires_ready_before_send:
-        status = await provider.query_status()
-        state = str(
-            status.get("result", {})
-            .get("status", {})
-            .get("print_stats", {})
-            .get("state", "")
-        ).lower()
-        if state not in {"standby", "ready", "idle", "complete", "cancelled", "error"}:
-            raise ProviderError("printer_not_ready", code="printer_not_ready")
+    if not await is_ready_for_dispatch(provider):
+        raise ProviderError("printer_not_ready", code="printer_not_ready")
 
     receipt = await transfer_artifact(
         get_backend(),
@@ -1191,6 +1215,7 @@ async def _dispatch_claimed(
         artifact,
         remote_filename,
         start_print=True,
+        printer_id=printer.id,
         mark_outcome_unknown=True,
         plate_index=context.plate_index,
         subtask_id=context.subtask_id,
@@ -1199,7 +1224,7 @@ async def _dispatch_claimed(
         managed_start=context.stock_start,
     )
 
-    await asyncio.to_thread(_mark_dispatch_started, job_id, context, receipt)
+    await asyncio.to_thread(_mark_dispatch_started, job_id, receipt)
 
 
 async def drain_dispatch_queue(
