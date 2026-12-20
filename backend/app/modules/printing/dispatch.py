@@ -44,10 +44,7 @@ from app.modules.printing import (
     production_costing,
     spool_reservations,
 )
-from app.modules.printing.printer_files import (
-    build_traceable_remote_filename,
-    upsert_printer_file,
-)
+from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_jobs import (
     PrinterJobError,
     project_subtask_id,
@@ -318,10 +315,10 @@ async def send_to_printer(
         if stock
         else None
     )
-    if managed_start is not None:
-        session.refresh(f)
-        session.expunge(f)
-        session.rollback()
+    # Materialization and provider I/O must not hold the request transaction.
+    session.refresh(f)
+    session.expunge(f)
+    session.rollback()
 
     try:
         receipt = await transfer_artifact(
@@ -329,6 +326,7 @@ async def send_to_printer(
             provider,
             f,
             remote_name,
+            printer_id=printer_id,
             start_print=payload.start_print,
             mark_outcome_unknown=payload.start_print,
             subtask_id=subtask_id,
@@ -357,6 +355,7 @@ async def send_to_printer(
             "artifact_format_not_supported": ErrorKind.CONFLICT,
             "printer_not_ready": ErrorKind.CONFLICT,
             dispatch_leases.INTERRUPTED_BEFORE_START: ErrorKind.CONFLICT,
+            dispatch_leases.REVISION_UNAVAILABLE: ErrorKind.CONFLICT,
             materials.CONFIRMATION_REQUIRED: ErrorKind.CONFLICT,
             "file_blob_missing": ErrorKind.GONE,
             "spoolman_permission_denied": ErrorKind.FORBIDDEN,
@@ -396,7 +395,7 @@ async def send_to_printer(
         dispatch_leases.release(session, job_id)
     session.commit()
     session.refresh(job)
-    out = PrintJobRead(
+    return PrintJobRead(
         feed_assignment=[
             FeedAssignmentRead.model_validate(row.model_dump())
             for row in feed_assignments.selections_for_jobs(
@@ -416,17 +415,6 @@ async def send_to_printer(
             ),
         ),
     )
-    upsert_printer_file(
-        session,
-        printer_id=printer_id,
-        file_id=f.id,  # type: ignore[arg-type]
-        remote_filename=remote_name,
-        size_bytes=receipt.size_bytes,
-        sha256=receipt.sha256,
-        matched_by="upload_history",
-        plate_index=plate_index,
-    )
-    return out
 
 
 def _provider_action_code(exc: ProviderError) -> str:

@@ -1079,6 +1079,8 @@ async def start_printer_file(
     if payload.feed_assignment:
         feed_assignments.replace(session, job, payload.feed_assignment, current_user.id)
 
+    subtask_id = job.provider_job_id
+    feeds = feed_assignments.project_feeds(session, job) if native_project else None
     session.commit()
 
     try:
@@ -1094,14 +1096,14 @@ async def start_printer_file(
         if (
             native_project
             and isinstance(provider, ProjectPrintClient)
-            and job.plate_index is not None
-            and job.provider_job_id is not None
+            and selected_index is not None
+            and subtask_id is not None
         ):
             await provider.start_project(
                 payload.remote_filename,
-                job.plate_index,
-                job.provider_job_id,
-                feeds=feed_assignments.project_feeds(session, job),
+                selected_index,
+                subtask_id,
+                feeds=feeds,
                 on_validated=partial(feed_assignments.persist_start_evidence, job_id),
             )
         else:
@@ -1112,7 +1114,8 @@ async def start_printer_file(
         session.commit()
         raise HTTPException(
             status_code=409
-            if code == "printer_not_ready" or code.startswith("feed_")
+            if code in {"printer_not_ready", dispatch_leases.REVISION_UNAVAILABLE}
+            or code.startswith("feed_")
             else 502,
             detail=code,
         ) from exc

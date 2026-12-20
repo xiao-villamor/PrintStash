@@ -37,6 +37,7 @@ from app.modules.printing.production_costing import restore_launch_cost
 DISPATCH_LEASE_MAX_AGE = timedelta(minutes=30)
 START_OBSERVATION_MAX_AGE = timedelta(minutes=1)
 INTERRUPTED_BEFORE_START = "dispatch_interrupted_before_start"
+REVISION_UNAVAILABLE = "revision_unavailable"
 
 
 def acquire(session: Session, printer_id: int, job_id: int) -> bool:
@@ -345,6 +346,27 @@ def _settle_expired_direct(
     return fail(session, job.id, INTERRUPTED_BEFORE_START)
 
 
+def _revision_available(session: Session, file_id: int, model_id: int) -> bool:
+    # Read the pair in one statement, independent of any cached ORM objects.
+    return (
+        session.exec(
+            select(col(File.id))
+            .join(Model, col(File.model_id) == col(Model.id))
+            .where(File.id == file_id, Model.id == model_id, live(File), live(Model))
+        ).one_or_none()
+        is not None
+    )
+
+
+def authorize_upload(file_id: int, model_id: int, *, managed: bool) -> None:
+    """This read authorizes only the upload. A later start needs its own decision."""
+    with get_session_factory().scoped_session() as session:
+        if not _revision_available(session, file_id, model_id):
+            if managed:
+                raise StockStartRefused("stock_selection_changed")
+            raise ProviderError(REVISION_UNAVAILABLE, code=REVISION_UNAVAILABLE)
+
+
 def begin_start(
     job_id: int,
     *,
@@ -434,6 +456,11 @@ def begin_start(
                         raise StockHoldWriteError(exc) from exc
                     raise StockStartRefused(refusal, needs_hold_check=False)
                 raise StockStartRefused(refusal)
+        elif job.source == "vault" and not _revision_available(
+            session, job.file_id, job.model_id
+        ):
+            # A transfer receipt proves delivery, not continued permission to print.
+            raise ProviderError(REVISION_UNAVAILABLE, code=REVISION_UNAVAILABLE)
         job.start_requested_at = now
         job.start_confirmed_at = None
         session.add(job)
