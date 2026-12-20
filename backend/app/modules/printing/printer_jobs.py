@@ -53,6 +53,7 @@ from app.modules.printing import (
     production_costing,
     spool_reservations,
 )
+from app.modules.printing.dispatch_readiness import is_ready_for_dispatch
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
@@ -1205,16 +1206,8 @@ async def _dispatch_claimed(
             "operation_not_supported_for_provider",
             code="operation_not_supported_for_provider",
         )
-    if provider.capabilities.requires_ready_before_send:
-        status = await provider.query_status()
-        state = str(
-            status.get("result", {})
-            .get("status", {})
-            .get("print_stats", {})
-            .get("state", "")
-        ).lower()
-        if state not in {"standby", "ready", "idle", "complete", "cancelled", "error"}:
-            raise ProviderError("printer_not_ready", code="printer_not_ready")
+    if not await is_ready_for_dispatch(provider):
+        raise ProviderError("printer_not_ready", code="printer_not_ready")
 
     receipt = await transfer_artifact(
         get_backend(),
