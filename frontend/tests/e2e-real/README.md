@@ -185,6 +185,13 @@ Library and checks its history. The flow removes its Model and printer afterward
 Its toolpath flow also opens a real G-code preview in the narrow Library inspector,
 switches to View, and exercises camera, travel and fit controls.
 
+`library-inspector-send.spec.ts` chooses a different Revision in **Send to printer**.
+The `@pr-smoke` case edits its label via the API, advances the browser clock
+past the freshness window and reconnects. It checks the refreshed label,
+destination, single upload and exact bytes on the Moonraker emulator without
+starting a print. A separate case checks that cancellation creates no job
+or remote file.
+
 Dropdown placement covers Statistics customization at phone width, an open-menu
 resize, a short viewport, and member Model actions. Checkbox choices survive a
 reload; Escape returns focus to the Model action trigger.
