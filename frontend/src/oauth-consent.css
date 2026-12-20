@@ -1,0 +1,234 @@
+/* The MCP consent page, which the server renders outside the app. The build
+   prepends the theme tokens of globals.css and the Inter face, so this file
+   names roles only. It mirrors AuthFrame, the screen people arrive from. */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  margin: 0;
+  color: var(--foreground);
+  background: var(--background);
+  font: 400 0.875rem/1.5 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 64px;
+  padding: 0 24px;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.brand-mark {
+  width: 24px;
+  height: 24px;
+  background: url("/icon-light.svg") center / contain no-repeat;
+}
+
+.dark .brand-mark {
+  background-image: url("/icon-dark.svg");
+}
+
+main {
+  width: calc(100% - 32px);
+  max-width: 32rem;
+  margin: auto;
+  padding: 32px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+
+/* Keeps the card centred on the page, not on the space under the header. */
+body::after {
+  flex: 0 1 64px;
+  content: "";
+}
+
+h1,
+h2,
+p,
+ul,
+dl,
+dd {
+  margin: 0;
+}
+
+h1 {
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+h2 {
+  margin-top: 24px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.intro {
+  margin-top: 6px;
+  color: var(--muted-foreground);
+}
+
+ul {
+  margin-top: 8px;
+  padding: 0;
+  border-block: 1px solid var(--border);
+  list-style: none;
+}
+
+li {
+  padding: 10px 0;
+}
+
+li + li {
+  border-top: 1px solid var(--border);
+}
+
+li p,
+.note {
+  color: var(--muted-foreground);
+}
+
+.note {
+  margin-top: 12px;
+}
+
+.permission {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+
+strong {
+  font-weight: 500;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warning);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.chip::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentcolor;
+  content: "";
+}
+
+dl {
+  display: grid;
+  grid-template-columns: fit-content(50%) minmax(0, 1fr);
+  gap: 6px 24px;
+  margin-top: 16px;
+}
+
+dl div {
+  display: contents;
+}
+
+dt {
+  color: var(--muted-foreground);
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.actions > * {
+  flex: 1 1 0;
+}
+
+button,
+.button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--primary-foreground);
+  background: var(--primary);
+  font: 500 0.8125rem/1.25 var(--font-sans);
+  text-decoration: none;
+  transition:
+    background-color var(--duration-press) var(--ease-out),
+    transform var(--duration-press) var(--ease-out);
+}
+
+.outline {
+  border-color: var(--border);
+  color: var(--card-foreground);
+  background: var(--card);
+}
+
+@media (hover: hover) {
+  button:hover,
+  .button:hover {
+    background: var(--primary-hover);
+  }
+
+  .outline:hover {
+    background: var(--muted);
+  }
+}
+
+button:active,
+.button:active {
+  transform: scale(0.98);
+}
+
+button:focus-visible,
+.button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  opacity: 0.65;
+}
+
+@media (max-width: 30rem) {
+  main {
+    padding: 20px;
+  }
+
+  header {
+    padding: 0 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  .button {
+    transition: none;
+  }
+
+  button:active,
+  .button:active {
+    transform: none;
+  }
+}

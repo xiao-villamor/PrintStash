@@ -44,7 +44,7 @@ Both file columns start at `frontend/src/`. `routes/__root.tsx` mounts `RouteRoo
 
 On the API server, FastAPI in `backend/app/main.py` provides Swagger UI at `/docs` and ReDoc at `/redoc`. The SPA proxy in `frontend/nginx.conf` does not forward these paths by default.
 
-Outside the SPA, `/offline.html` is the fallback in `frontend/public/offline.html` and `frontend/public/sw.js`. Optional `/mcp/consent/{nonce}` renders through `McpOAuthBrowser` in `backend/app/api/mcp_oauth.py`. Extension popup and help pages use browser-assigned origins and the entry points in §9.
+Outside the SPA, `/offline.html` is the fallback in `frontend/public/offline.html` and `frontend/public/sw.js`. Optional `/mcp/consent/{nonce}` renders through `McpOAuthBrowser` in `backend/app/api/mcp_oauth.py`. Its pages live in `backend/app/api/mcp_oauth_pages.py`. `frontend/scripts/oauth-consent-assets.ts` builds their stylesheet and translations, checked in [its tests](frontend/tests/repo/oauth-consent-assets.test.ts). Extension popup and help pages use browser-assigned origins and the entry points in §9.
 
 ## 3. Feature map
 

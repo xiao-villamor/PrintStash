@@ -51,6 +51,7 @@ SCOPES = (
 )
 CONSENT_PATH = "/mcp/consent"
 CONSENT_ID = re.compile(r"[A-Za-z0-9_-]{43}")
+CONSENT_TTL = 600
 ACCESS_TTL = 900
 REFRESH_TTL = 30 * 24 * 60 * 60
 
@@ -264,7 +265,9 @@ class PrintStashOAuth:
                     McpOAuthRecord.expires_at <= int(time.time())
                 )
             )
-            _store(session, Kind.CONSENT, nonce, pending, int(time.time()) + 600)
+            _store(
+                session, Kind.CONSENT, nonce, pending, int(time.time()) + CONSENT_TTL
+            )
             session.commit()
 
     async def load_authorization_code(

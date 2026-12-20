@@ -2,7 +2,9 @@
 
 import base64
 import hashlib
+import html
 import json
+import re
 import struct
 import time
 from contextlib import asynccontextmanager
@@ -1504,14 +1506,21 @@ class TestRemotePromptArguments:
 class TestRemoteConsent:
     @pytest_asyncio.fixture
     async def registration(self, remote):
+        return await self.request_access(remote)
+
+    @staticmethod
+    async def request_access(
+        remote, *, scope="printstash:read", client_name="OAuth fixture"
+    ):
         redirect = "http://127.0.0.1:8123/callback"
         async with remote() as client:
             registered = await client.post(
                 "/register",
                 json={
                     "redirect_uris": [redirect],
-                    "client_name": "OAuth fixture",
+                    "client_name": client_name,
                     "token_endpoint_auth_method": "none",
+                    "scope": scope,
                 },
             )
             assert registered.status_code == 201, registered.text
@@ -1523,7 +1532,7 @@ class TestRemoteConsent:
                     "response_type": "code",
                     "redirect_uri": redirect,
                     "resource": RESOURCE,
-                    "scope": "printstash:read",
+                    "scope": scope,
                     "state": "fixture-state",
                     "code_challenge": "A" * 43,
                     "code_challenge_method": "S256",
@@ -1531,6 +1540,75 @@ class TestRemoteConsent:
             )
         assert pending.status_code == 302, pending.text
         return client_id, pending.headers["location"]
+
+    @staticmethod
+    async def review(remote, api, url, username="remote-mcp"):
+        login = await api.post(
+            "/api/v1/auth/login",
+            json={"username": username, "password": "Password123"},
+        )
+        assert login.status_code == 200
+        async with remote() as client:
+            client.cookies.set(
+                "printstash_session", login.cookies["printstash_session"]
+            )
+            shown = await client.get(url)
+        assert shown.status_code == 200
+        return shown
+
+    async def test_flags_permissions_that_act_on_printers(self, remote, api):
+        _, url = await self.request_access(
+            remote, scope="printstash:read printstash:printers:control"
+        )
+
+        shown = await self.review(remote, api, url)
+
+        assert re.findall(r'<strong data-message="([^"]+)"', shown.text) == [
+            "oauth.read",
+            "oauth.printersControl",
+        ]
+        assert shown.text.count('data-message="oauth.affectsPrinters"') == 1
+
+    async def test_says_when_administrator_access_is_withheld(
+        self, remote, api, e2e_db
+    ):
+        build_user(e2e_db, "remote-viewer", password="Password123")
+        _, url = await self.request_access(
+            remote, scope="printstash:read printstash:admin"
+        )
+
+        shown = await self.review(remote, api, url, "remote-viewer")
+
+        assert 'data-message="oauth.admin"' not in shown.text
+        assert "that access is not included" in shown.text
+
+    async def test_shows_a_hostile_client_name_as_text(self, remote, api):
+        _, url = await self.request_access(
+            remote, client_name="<script>alert(1)</script>'\"{days}"
+        )
+
+        shown = await self.review(remote, api, url)
+
+        assert "<script>alert" not in shown.text
+        values = re.search(r'data-message-values="([^"]*)"', shown.text)
+        assert values is not None
+        assert json.loads(html.unescape(values[1])) == {
+            "client": "<script>alert(1)</script>'\"{days}"
+        }
+
+    async def test_runs_only_its_own_two_scripts(self, remote, api, registration):
+        _, url = registration
+
+        shown = await self.review(remote, api, url)
+
+        policy = dict(
+            directive.strip().split(" ", 1)
+            for directive in shown.headers["content-security-policy"].split(";")
+        )
+        assert policy["default-src"] == "'none'"
+        assert policy["script-src"] == (
+            f"{ISSUER}/theme-bootstrap.js {ISSUER}/oauth-consent.js"
+        )
 
     async def test_expired_consent_links_show_an_error(self, remote):
         async with remote() as client:
@@ -1548,6 +1626,7 @@ class TestRemoteConsent:
 
         assert denied.status_code == 401
         assert "Sign in again" in denied.text
+        assert f'href="{ISSUER}/login?mcp_request=' in denied.text
 
     async def test_denial_returns_access_denied_to_the_client(
         self, remote, registration, api

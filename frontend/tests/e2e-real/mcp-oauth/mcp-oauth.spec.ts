@@ -256,6 +256,28 @@ test.describe("MCP OAuth through the bundled proxy", () => {
       ]);
     });
 
+    test("follows the display settings saved in PrintStash", async ({ page, request }) => {
+      const endpoints = await discover(request);
+      const clientId = await register(request, endpoints, callback.redirectUri);
+      await installWorker(page);
+      await page.evaluate(() => {
+        localStorage.setItem("printstash.locale", "es");
+        localStorage.setItem("printstash.theme", "dark");
+      });
+
+      await page.goto(
+        authorizationUrl(endpoints, clientId, callback.redirectUri, "locale", "l".repeat(64)),
+      );
+
+      await expect(
+        page.getByRole("heading", { name: `Conectar ${CLIENT_NAME} con PrintStash` }),
+      ).toBeVisible();
+      await expect(page.getByRole("button", { name: "Permitir acceso" })).toBeEnabled();
+      await expect(page.locator("html")).toHaveClass("dark");
+      // Painted from the app's dark tokens, so the stylesheet and its theme both loaded.
+      await expect(page.locator("body")).toHaveCSS("background-color", "rgb(10, 10, 10)");
+    });
+
     test("returns a denial to the client", async ({ page, request }) => {
       const endpoints = await discover(request);
       const clientId = await register(request, endpoints, callback.redirectUri);
