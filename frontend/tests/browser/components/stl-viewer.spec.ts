@@ -1,6 +1,7 @@
 /** Native viewer lifecycle contracts under StrictMode, without application persistence. */
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
+import { silhouetteAreaRatio } from "../../similarity-pixels";
 import type {} from "../../browser-fixtures/stl-viewer";
 import type {} from "../../browser-fixtures/stl-viewer-lifecycle";
 test.use({
@@ -67,6 +68,46 @@ test.describe("STLViewer", () => {
   });
 
   for (const backend of ["webgl", "webgpu"]) {
+    test(
+      "isolates a pending " + backend + " capture during comparison replacement",
+      async ({ page }) => {
+        await page.goto(
+          "/tests/browser-fixtures/stl-viewer-lifecycle.html?pair=1&backend=" + backend,
+        );
+        const body = page.locator("body");
+        await expect(body).toHaveAttribute("data-left", "/full.stl");
+        await expect(body).toHaveAttribute("data-peer", "/peer.stl");
+        const canvases = page.locator(`[data-mesh-backend="${backend}"] canvas`);
+        await expect(canvases).toHaveCount(2);
+        const peer = canvases.nth(1);
+        const original = await peer.screenshot();
+        await peer.evaluate((canvas) => canvas.setAttribute("data-original", ""));
+
+        await page.evaluate(() => window.meshPair.replaceDuringCapture());
+        await expect(body).toHaveAttribute("data-left", "/half.stl");
+        await expect(canvases).toHaveCount(2);
+        await expect(peer).toHaveAttribute("data-original", "");
+        expect((await peer.screenshot()).equals(original)).toBe(true);
+        const half = await canvases.first().screenshot();
+        expect(await silhouetteAreaRatio(page, half, original)).toBeCloseTo(0.25, 1);
+
+        await page.mouse.move(960, 240);
+        await page.mouse.down();
+        await page.mouse.move(1080, 288, { steps: 12 });
+        await page.mouse.up();
+        await expect.poll(async () => (await peer.screenshot()).equals(original)).toBe(false);
+        await expect
+          .poll(async () => (await canvases.first().screenshot()).equals(half))
+          .toBe(false);
+        expect(await page.evaluate(() => window.meshPair.finishCapture())).toBe(
+          "renderer_disposed",
+        );
+        expect(await page.evaluate(() => window.meshPair.captureReplacement())).toBeGreaterThan(0);
+        await page.evaluate(() => window.meshPair.close());
+        await expect(page.locator("canvas")).toHaveCount(0);
+      },
+    );
+
     test("renders translucent " + backend + " x-ray pixels", async ({ page }) => {
       const solid = await appearance(page, backend, "solid");
 
@@ -148,7 +189,6 @@ test.describe("STLViewer", () => {
   });
 
   test("synchronizes comparison camera movement", async ({ page }) => {
-    await page.setViewportSize({ width: 1400, height: 700 });
     await page.goto("/tests/browser-fixtures/stl-viewer.html?compare=1");
     await expect(page.locator("body")).toHaveAttribute("data-ready", "true");
     const canvases = page.locator("canvas");

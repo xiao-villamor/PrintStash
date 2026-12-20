@@ -405,6 +405,7 @@ function Scene({
     },
     captureImage: async () => {
       if (!loaded) throw new Error("preview_not_ready");
+      const sourceCanvas = renderer.renderer.domElement;
       let captured;
       try {
         captured = await renderer.capture(scene, camera, screenshotScale);
@@ -424,6 +425,8 @@ function Scene({
           else reject(new Error("screenshot_encoding_failed"));
         }, "image/png");
       });
+      // PNG encoding can outlive the source canvas even after readback succeeded.
+      if (!sourceCanvas.isConnected) throw new Error("renderer_disposed");
       return blob;
     },
     screenshot: async () => {

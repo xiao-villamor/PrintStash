@@ -16,7 +16,8 @@ import {
   type Material,
 } from "three";
 import { STLExporter } from "three/addons/exporters/STLExporter.js";
-import { STLViewer } from "../../src/components/stl-viewer";
+import { createComparisonCamera } from "../../src/lib/comparison-camera";
+import { STLViewer, type STLViewerControls } from "../../src/components/stl-viewer";
 import {
   DEFAULT_PREVIEW_PREFERENCES,
   writePreviewPreferences,
@@ -35,6 +36,12 @@ interface ResourceSnapshot {
 }
 declare global {
   interface Window {
+    meshPair: {
+      replaceDuringCapture(): Promise<void>;
+      finishCapture(): Promise<string>;
+      captureReplacement(): Promise<number>;
+      close(): void;
+    };
     meshLifecycleCheck: {
       runCycles(count: number): Promise<ResourceSnapshot[]>;
       alignmentBounds(): number[][];
@@ -156,6 +163,82 @@ const snapshot = (): ResourceSnapshot => ({
 });
 // The viewer reads the library's preview look through React Query; fixtures pass it.
 const fixtureQueries = new QueryClient();
+if (query.has("pair")) {
+  const root = createRoot(host);
+  const camera = createComparisonCamera();
+  const comparison = { referenceSizeMm: 6 };
+  const fetchPreview = async (url: string) => ({
+    ready: true as const,
+    blob: url === "/half.stl" ? halfBlob : blob,
+  });
+  let controls: STLViewerControls;
+  function bindControls(api: STLViewerControls) {
+    controls = api;
+  }
+  function renderPair(left: string) {
+    root.render(
+      <StrictMode>
+        <QueryClientProvider client={fixtureQueries}>
+          <div style={{ display: "flex", width: 1280 }}>
+            {Object.entries({ left, peer: "/peer.stl" }).map(([side, url]) => (
+              <div key={side} style={{ width: 640, height: 480 }}>
+                <STLViewer
+                  look="sky"
+                  showGrid={false}
+                  url={url}
+                  previewFetcher={fetchPreview}
+                  comparison={comparison}
+                  comparisonCamera={camera}
+                  onControlsReady={side === "left" ? bindControls : undefined}
+                  onReadyChange={(ready) => {
+                    document.body.dataset[side] = ready ? url : "";
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        </QueryClientProvider>
+      </StrictMode>,
+    );
+  }
+  renderPair("/full.stl");
+  const encoded = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let pending: Promise<Blob>;
+  window.meshPair = {
+    async replaceDuringCapture() {
+      // Hold delivery of the actual PNG after the renderer has finished readback.
+      const toBlob = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (callback, ...args) {
+        toBlob.call(
+          this,
+          (blob) => {
+            encoded.resolve();
+            void release.promise.then(() => callback(blob));
+          },
+          ...args,
+        );
+      };
+      try {
+        pending = controls.captureImage();
+        await Promise.race([encoded.promise, pending]);
+      } finally {
+        HTMLCanvasElement.prototype.toBlob = toBlob;
+      }
+      renderPair("/half.stl");
+    },
+    finishCapture() {
+      release.resolve();
+      return pending.then(
+        () => "delivered",
+        (error: Error) => error.message,
+      );
+    },
+    captureReplacement: async () => (await controls.captureImage()).size,
+    close: () => root.unmount(),
+  };
+}
+
 window.meshLifecycleCheck = {
   releaseFrame: () => releaseFrame?.(),
   releaseViewer: () => releaseViewer?.(),
