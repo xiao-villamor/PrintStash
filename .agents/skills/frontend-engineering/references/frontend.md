@@ -87,8 +87,18 @@ copy such as the total above when only that effect writes the local state,
 the setter stays local and explicit dependencies cover the inputs. Compute
 the value during render. React's own checks can also flag the same effect.
 
+For [Library controls](../../../../APP-MAP.md#first-tests-by-workflow),
+read `savedViewsMenu` from the shell and close it in the control's handler.
+TypeScript guards against restoring the removed `setSavedViewsOpen` setter.
+Library renders `LibraryInspectorToggle` into `inspectorHost` with the same
+state and action as the keyboard shortcut. Lint rejects an effect that
+only broadcasts the retired `printstash:library-inspector-state` event.
+
 Use `pnpm lint:effects` for a non-blocking review of those copies and less
 certain cases such as guarded resets, other writers or incomplete dependencies.
+It also flags direct `printstash:` window events that copy render values into
+`detail`. Check the subscriber. Keep genuine external notifications and
+let React controls read from a shared owner.
 Check who owns the draft before changing a flagged transition. The rule skips
 cleanup, deferred callbacks, function calls in guards or values, updater
 functions and shared setters. Review `useLayoutEffect` separately.

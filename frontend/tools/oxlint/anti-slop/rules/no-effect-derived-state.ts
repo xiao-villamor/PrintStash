@@ -5,7 +5,7 @@ import type { ESTree, Reference, Scope, SourceCode, Variable } from "@oxlint/plu
 type Node = ESTree.Node;
 
 // A React `useEffect` that only copies render inputs into local `useState`
-// renders twice and can overwrite a later choice. The rule has two tiers:
+// renders twice and can overwrite a later choice. Local copies have two tiers:
 //
 // - Exact copy (always reported): the callback makes one unconditional call to
 //   a `useState` setter of the same component, which nothing else calls or
@@ -50,6 +50,12 @@ function resolveVariable(sourceCode: SourceCode, identifier: Identifier): Variab
 		scope = scope.upper;
 	}
 	return null;
+}
+
+// Oxlint can leave browser globals unresolved when no environment declares them.
+function isGlobal(sourceCode: SourceCode, identifier: Identifier): boolean {
+	const variable = resolveVariable(sourceCode, identifier);
+	return variable === null || variable.defs.length === 0;
 }
 
 function reactImportKind(
@@ -166,9 +172,7 @@ function isPlainValue(sourceCode: SourceCode, node: Node, reads: Identifier[]): 
 		case "Literal":
 			return true;
 		case "Identifier": {
-			// An unresolved or undeclared name is a global, whether or not an env declares it.
-			const variable = resolveVariable(sourceCode, node);
-			if (variable === null || variable.defs.length === 0) return GLOBAL_CONSTANTS.has(node.name);
+			if (isGlobal(sourceCode, node)) return GLOBAL_CONSTANTS.has(node.name);
 			reads.push(node);
 			return true;
 		}
@@ -272,20 +276,67 @@ function bodyStatement(
 	return statement.alternate === null || setterStatements(scan, sourceCode, statement.alternate);
 }
 
+// A window event bypasses the shell type and import boundaries. Only the
+// retired channel proves a mirror. Other internal broadcasts need review
+// because an external consumer may legitimately need a notification.
+function broadcastDiagnostic(
+	sourceCode: SourceCode,
+	body: ESTree.BlockStatement,
+	review: boolean,
+): "inspectorMirror" | "broadcastCandidate" | null {
+	if (body.body.length !== 1) return null;
+	const [statement] = body.body;
+	if (statement.type !== "ExpressionStatement") return null;
+	const call = statement.expression;
+	if (call.type !== "CallExpression") return null;
+	const target = call.callee;
+	if (
+		target.type !== "MemberExpression" ||
+		target.computed ||
+		target.property.type !== "Identifier" ||
+		target.property.name !== "dispatchEvent" ||
+		target.object.type !== "Identifier" ||
+		target.object.name !== "window" ||
+		!isGlobal(sourceCode, target.object)
+	) {
+		return null;
+	}
+	const [event] = call.arguments;
+	if (
+		event?.type !== "NewExpression" ||
+		event.callee.type !== "Identifier" ||
+		event.callee.name !== "CustomEvent" ||
+		!isGlobal(sourceCode, event.callee)
+	) {
+		return null;
+	}
+	const [channel, options] = event.arguments;
+	if (channel?.type !== "Literal" || typeof channel.value !== "string") return null;
+	if (channel.value === "printstash:library-inspector-state") return "inspectorMirror";
+	if (!review || !channel.value.startsWith("printstash:") || options?.type !== "ObjectExpression")
+		return null;
+
+	const [detail] = options.properties;
+	if (
+		options.properties.length !== 1 ||
+		detail.type !== "Property" ||
+		detail.computed ||
+		detail.key.type !== "Identifier" ||
+		detail.key.name !== "detail"
+	) {
+		return null;
+	}
+	const reads: Identifier[] = [];
+	return isPlainValue(sourceCode, options, reads) && reads.length > 0 ? "broadcastCandidate" : null;
+}
+
 /** Scans an effect callback that only copies render inputs into local state, or returns null. */
 function scanDerivedState(
 	sourceCode: SourceCode,
-	callback: ESTree.Expression | ESTree.SpreadElement,
+	body: ESTree.BlockStatement | ESTree.Expression,
 	host: FunctionNode,
 ): EffectScan | null {
-	if (callback.type !== "ArrowFunctionExpression" && callback.type !== "FunctionExpression") {
-		return null;
-	}
-	if (callback.async || callback.generator || callback.body === null) {
-		return null;
-	}
 	const scan: EffectScan = { host, calls: [], reads: [], guarded: false };
-	const body = callback.body;
 	const matches =
 		body.type === "BlockStatement"
 			? body.body.every((statement) => bodyStatement(scan, sourceCode, statement))
@@ -402,15 +453,19 @@ function reviewEnabled(options: readonly unknown[] | undefined): boolean {
 	);
 }
 
-/** Reject effects that only copy render inputs into local state of the same component. */
+/** Reject local derived state and the retired Library inspector mirror. */
 export const noEffectDerivedStateRule = defineRule({
 	meta: {
 		type: "problem",
 		docs: {
 			description:
-				"Disallow useEffect callbacks that only copy render inputs into local useState of the same component.",
+				"Disallow effects that mirror render inputs in local state or broadcast Library inspector state.",
 		},
 		messages: {
+			broadcastCandidate:
+				"Check who reads this event. If another React control copies its detail into state, read the value from a shared owner and send changes from the control.",
+			inspectorMirror:
+				"Keep inspector state in Library. Render LibraryInspectorToggle through inspectorHost and pass open and onToggle directly instead of broadcasting a second copy to TopBar.",
 			derivedState:
 				"This effect only copies render inputs into `{{setter}}` state, which can cause an extra render. Calculate the value during render instead: `const total = items.length` replaces `useEffect(() => setTotal(items.length), [items])`. To compare with the previous value, store it while rendering. Keep effects for synchronization with external systems.",
 			derivedStateCandidate:
@@ -433,15 +488,25 @@ export const noEffectDerivedStateRule = defineRule({
 				if (node.callee.type === "Super" || node.callee.type === "V8IntrinsicExpression") return;
 				if (reactExportName(context.sourceCode, node.callee) !== "useEffect") return;
 				const [callback] = node.arguments;
-				if (callback === undefined) return;
+				if (callback === undefined || !isFunctionNode(callback)) return;
+				if (callback.async || callback.generator || callback.body === null) return;
 				const host = enclosingFunction(node);
 				if (host === null) return;
-				const scan = scanDerivedState(context.sourceCode, callback, host);
+				const { body } = callback;
+				const review = reviewEnabled(context.options);
+				if (body.type === "BlockStatement") {
+					const messageId = broadcastDiagnostic(context.sourceCode, body, review);
+					if (messageId) {
+						context.report({ node, messageId });
+						return;
+					}
+				}
+				const scan = scanDerivedState(context.sourceCode, body, host);
 				if (scan === null) return;
 				const setter = scan.calls[0].setter.variable.name;
 				if (isExactCopy(context.sourceCode, node, scan)) {
 					context.report({ node, messageId: "derivedState", data: { setter } });
-				} else if (reviewEnabled(context.options)) {
+				} else if (review) {
 					context.report({ node, messageId: "derivedStateCandidate", data: { setter } });
 				}
 			},
