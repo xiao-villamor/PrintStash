@@ -80,6 +80,19 @@ import { Modal } from "@/components/ui/modal";
 import { Localized } from "@/components/ui/localized";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 
+function acceptsPrint(printer: PrinterRead, format: ReturnType<typeof printArtifactFormat> | null) {
+  return (
+    format !== null &&
+    printer.access.can_print &&
+    printer.capabilities.can_upload &&
+    printer.capabilities.accepted_print_formats.includes(format)
+  );
+}
+
+function online(printer: PrinterRead) {
+  return printer.status !== "offline" && printer.status !== "unknown";
+}
+
 function printArtifactFormat(filename: string): "gcode_text" | "bgcode_binary" {
   return filename.toLowerCase().endsWith(".bgcode") ? "bgcode_binary" : "gcode_text";
 }
@@ -108,6 +121,20 @@ const API_COMMANDS: SendToCommands = {
   enqueueFleetJob,
   sendToPrinter,
 };
+
+function useDraftIdentity(draftKey: string | null) {
+  // Reopening the same selections starts a new draft for receipt handling.
+  const draftIdentity = useMemo(() => (draftKey === null ? null : Symbol()), [draftKey]);
+  const latestDraft = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    latestDraft.current = draftIdentity;
+    return () => {
+      latestDraft.current = null;
+    };
+  }, [draftIdentity]);
+
+  return { draftIdentity, latestDraft };
+}
 
 export function SendToButtons({
   modelName,
@@ -162,31 +189,58 @@ export function SendToButtons({
   const [internalOpen, setInternalOpen] = useState(false);
   const showSend = open ?? internalOpen;
   const setShowSend = onOpenChange ?? setInternalOpen;
-  const defaultFile = gcodeFiles.find((f) => f.is_recommended) ?? gcodeFiles[gcodeFiles.length - 1];
-  const [selectedFile, setSelectedFile] = useState<number>(defaultFile?.id ?? 0);
-  const selectedFileDetails = gcodeFiles.find((file) => file.id === selectedFile);
+  const defaultFile = gcodeFiles.find((f) => f.is_recommended) ?? gcodeFiles.at(-1);
+  // The dialog also owns pending receipts and spool choices across openings.
+  // Reset only the revision draft before committing a different opening intent.
+  function initialRevision() {
+    return {
+      open: showSend,
+      edited: false,
+      preselectFileId,
+      preselectPlate,
+      fileId: preselectFileId ?? defaultFile?.id ?? null,
+      plate: preselectFileId == null ? null : (preselectPlate ?? null),
+    };
+  }
+  const [revision, setRevision] = useState(initialRevision);
+  const selectedFileDetails = gcodeFiles.find((file) => file.id === revision.fileId);
+  const selectedFile = selectedFileDetails?.id ?? null;
+  const openingChanged = revision.open !== showSend;
+  if (openingChanged) {
+    setRevision(initialRevision());
+  } else if (showSend && revision.fileId !== null && !selectedFileDetails) {
+    // A withdrawn choice must stay empty even if a later refresh restores it.
+    setRevision({ ...revision, edited: true, fileId: null, plate: null });
+  } else if (
+    !revision.edited &&
+    revision.preselectFileId !== preselectFileId &&
+    preselectFileId !== undefined
+  ) {
+    setRevision(initialRevision());
+  } else if (
+    !revision.edited &&
+    (revision.preselectFileId !== preselectFileId || revision.preselectPlate !== preselectPlate)
+  ) {
+    setRevision({
+      ...revision,
+      preselectFileId,
+      preselectPlate,
+      plate: selectedFile === preselectFileId ? (preselectPlate ?? null) : revision.plate,
+    });
+  }
   const fileContext = modelName
     ? displayModelName(modelName)
     : selectedFileDetails?.original_filename;
-  const selectedFileFormat = printArtifactFormat(selectedFileDetails?.original_filename ?? "");
+  const selectedFileFormat = selectedFileDetails
+    ? printArtifactFormat(selectedFileDetails.original_filename)
+    : null;
   const sliced =
     selectedFileDetails?.original_filename.toLowerCase().endsWith(".gcode.3mf") === true;
   const platesQuery = useQuery(gcodePlatesOptions(showSend && sliced ? selectedFile : null));
-  const [plateSelection, setPlateSelection] = useState<{ fileId: number; index: number } | null>(
-    null,
-  );
-  useEffect(() => {
-    if (showSend)
-      setPlateSelection(
-        preselectFileId != null && preselectPlate != null
-          ? { fileId: preselectFileId, index: preselectPlate }
-          : null,
-      );
-  }, [showSend, preselectFileId, preselectPlate]);
   const plates = platesQuery.data?.plates ?? [];
   const plateIndex = sliced
-    ? plateSelection?.fileId === selectedFile && plates.includes(plateSelection.index)
-      ? plateSelection.index
+    ? revision.plate !== null && plates.includes(revision.plate)
+      ? revision.plate
       : plates.length === 1
         ? plates[0]
         : null
@@ -194,27 +248,17 @@ export function SendToButtons({
   const plateReady =
     !sliced || (!platesQuery.isPending && !platesQuery.isError && plateIndex !== null);
 
-  useEffect(() => {
-    if (showSend && preselectFileId) {
-      setSelectedFile(preselectFileId);
-      return;
-    }
-    // The selected revision may have been deleted while the panel was open
-    // (or closed and reopened after a revision was trashed elsewhere) — fall
-    // back to the current default instead of sending a stale/removed file id.
-    if (!gcodeFiles.some((f) => f.id === selectedFile)) {
-      setSelectedFile(defaultFile?.id ?? 0);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showSend, preselectFileId, gcodeFiles]);
   const [startPrint, setStartPrint] = useState(false);
   const [deliveryMode, setDeliveryMode] = useState<"send" | "queue">(initialDeliveryMode);
-  useEffect(() => {
-    if (showSend) setDeliveryMode(initialDeliveryMode);
-  }, [showSend, initialDeliveryMode]);
-  const [routingStrategy, setRoutingStrategy] = useState<RoutingStrategy>(
+  const [previousMode, setPreviousMode] = useState(initialDeliveryMode);
+  if (openingChanged || previousMode !== initialDeliveryMode) {
+    setPreviousMode(initialDeliveryMode);
+    setDeliveryMode(initialDeliveryMode);
+  }
+  const [requestedStrategy, setRoutingStrategy] = useState<RoutingStrategy>(
     preparingModel ? "manual" : "least_busy",
   );
+  const routingStrategy = user?.is_superuser ? requestedStrategy : "manual";
   const [copies, setCopies] = useState("1");
   const quantity = Number(copies);
   const validQuantity = Number.isSafeInteger(quantity) && quantity > 0;
@@ -230,9 +274,6 @@ export function SendToButtons({
   const [compatibility, setCompatibility] = useState<CompatibilityRead | null>(null);
   const [mismatchReview, setMismatchReview] = useState<MismatchReview | null>(null);
   const directRetryProofs = useRef(new Map<number, { scope: string; proof: string }>());
-  useEffect(() => {
-    if (user && !user.is_superuser) setRoutingStrategy("manual");
-  }, [user]);
   // Spoolman inventory — only surfaced when the integration is enabled.
   const canReadSpools = user?.is_superuser === true;
   const spoolmanStatus = useSpoolmanStatus({ enabled: canReadSpools });
@@ -257,8 +298,7 @@ export function SendToButtons({
   const selectedSpool = spoolChanged ? undefined : matchingSpool;
   const usesSpoolChoice = deliveryMode !== "queue" || quantity <= 1 || routingStrategy === "manual";
   const printersQuery = usePrinters({ refetchOnWindowFocus: showSend ? "always" : true });
-  // Stable ref so the default-select effect / memos below don't rerun each render.
-  const printers = useMemo(() => printersQuery.data ?? [], [printersQuery.data]);
+  const printers = printersQuery.data ?? [];
   const printersLoading = printersQuery.isLoading;
   const [selectedPrinterIds, setSelectedPrinterIds] = useState<number[]>([]);
   // Keep successful or uncertain destinations out of a simple retry of the
@@ -284,121 +324,63 @@ export function SendToButtons({
   // Send failures live in local `error`; surface a printers load failure too.
   const displayError = error ?? (printersQuery.error ? userMessage(printersQuery.error) : null);
 
-  // Default-select a capable printer once printers load (not gated on the panel
-  // being open) so the collapsed "x/y online" indicator reflects a selection.
-  useEffect(() => {
-    setSelectedPrinterIds((current) => {
-      const capableIds = printers
-        .filter(
-          (printer) =>
-            printer.access.can_print &&
-            printer.capabilities.can_upload &&
-            printer.capabilities.accepted_print_formats.includes(selectedFileFormat),
-        )
-        .map((printer) => printer.id);
-      if (capableIds.length === 0) return [];
-      const kept = current.filter((id) => capableIds.includes(id));
-      return kept.length > 0
-        ? kept
-        : preparingModel || (showSend && preselectPrinterId !== undefined)
-          ? []
-          : [capableIds[0]];
-    });
-  }, [printers, selectedFileFormat, showSend, preselectPrinterId, preparingModel]);
+  const availablePrinters = printers.filter((printer) => acceptsPrint(printer, selectedFileFormat));
+  // Capture an automatic destination once per revision. A fleet refresh can
+  // revoke that destination, but must never choose a different one for us.
+  const [destination, setDestination] = useState<{
+    preselectPrinterId: number | undefined;
+    fileId: number | null;
+    edited: boolean;
+  } | null>(null);
+  if (openingChanged && !showSend) {
+    setDestination(null);
+    setQueueAllowMismatch(false);
+    setRetiredDirectIds([]);
+    setMismatchReview(null);
+  }
+  if (
+    showSend &&
+    selectedFile !== null &&
+    !printersLoading &&
+    (!destination ||
+      (!destination.edited &&
+        (destination.preselectPrinterId !== preselectPrinterId ||
+          destination.fileId !== selectedFile)))
+  ) {
+    const suggested =
+      preselectPrinterId !== undefined
+        ? availablePrinters.find((printer) => printer.id === preselectPrinterId)
+        : !preparingModel || availablePrinters.length === 1
+          ? availablePrinters[0]
+          : undefined;
+    setDestination({ preselectPrinterId, fileId: selectedFile, edited: false });
+    setSelectedPrinterIds(suggested ? [suggested.id] : []);
+    setQueuePrinterId(preparingModel ? (suggested?.id ?? null) : null);
+  }
 
+  function editDestination() {
+    setDestination({ preselectPrinterId, fileId: selectedFile, edited: true });
+  }
   const verifiedDirectStart = startPrint && !!spoolChoice?.spool_selection_target;
   const retiredForStart = startPrint && retiredDirectIds.length > 0;
-  const directSelection = useMemo(
-    () =>
-      retiredForStart
-        ? selectedPrinterIds.filter((id) => !retiredDirectIds.includes(id))
-        : selectedPrinterIds,
-    [retiredForStart, selectedPrinterIds, retiredDirectIds],
+  const directSelection = showSend
+    ? selectedPrinterIds.filter(
+        (id) =>
+          availablePrinters.some((printer) => printer.id === id) &&
+          !(retiredForStart && retiredDirectIds.includes(id)),
+      )
+    : availablePrinters.slice(0, 1).map((printer) => printer.id);
+  const selectedPrinters = availablePrinters.filter((printer) =>
+    directSelection.includes(printer.id),
   );
-  const availablePrinters = useMemo(
-    () =>
-      printers.filter(
-        (printer) =>
-          printer.access.can_print &&
-          printer.capabilities.can_upload &&
-          printer.capabilities.accepted_print_formats.includes(selectedFileFormat),
-      ),
-    [printers, selectedFileFormat],
-  );
-  const selectedPrinters = useMemo(
-    () => availablePrinters.filter((printer) => directSelection.includes(printer.id)),
-    [availablePrinters, directSelection],
-  );
-  // Capture an inspector’s explicit target once per opening. Later user choices
-  // remain theirs; a denied/format-incompatible requested target stays unselected.
-  const appliedPrinterIntent = useRef<number | null>(null);
-  // Prepare print opens on the only printer that can take the selected
-  // revision, for Send now and a manual queue alike (#747). The pick follows
-  // the revision until the operator edits the destination, and only ever
-  // replaces itself: several eligible printers still ask for a choice.
-  const destinationEdited = useRef(false);
-  const soleDestination = useRef<{ fileId: number; printerId: number | null } | null>(null);
-  useEffect(() => {
-    if (!showSend) {
-      appliedPrinterIntent.current = null;
-      destinationEdited.current = false;
-      soleDestination.current = null;
-      setQueueAllowMismatch(false);
-      setRetiredDirectIds([]);
-      setMismatchReview(null);
-      directRetryProofs.current.clear();
-      return;
-    }
-    if (
-      preselectPrinterId === undefined ||
-      printersLoading ||
-      appliedPrinterIntent.current === preselectPrinterId
-    )
-      return;
-    appliedPrinterIntent.current = preselectPrinterId;
-    setSelectedPrinterIds(
-      availablePrinters.some((printer) => printer.id === preselectPrinterId)
-        ? [preselectPrinterId]
-        : [],
-    );
-  }, [showSend, preselectPrinterId, printersLoading, availablePrinters]);
-  useEffect(() => {
-    if (
-      !showSend ||
-      !preparingModel ||
-      preselectPrinterId !== undefined ||
-      printersLoading ||
-      destinationEdited.current ||
-      soleDestination.current?.fileId === selectedFile
-    )
-      return;
-    const previous = soleDestination.current?.printerId ?? null;
-    const sole = availablePrinters.length === 1 ? availablePrinters[0].id : null;
-    soleDestination.current = { fileId: selectedFile, printerId: sole };
-    if (previous === sole) return;
-    setSelectedPrinterIds((current) => {
-      const kept = current.filter((id) => id !== previous);
-      return sole !== null && kept.length === 0 ? [sole] : kept;
-    });
-    setQueuePrinterId((current) => (current === null || current === previous ? sole : current));
-  }, [
-    showSend,
-    preparingModel,
-    preselectPrinterId,
-    printersLoading,
-    availablePrinters,
-    selectedFile,
-  ]);
   const selectedPrintersCanStart = selectedPrinters.every(
     (printer) => printer.capabilities.can_start,
   );
-  const onlineCount = selectedPrinters.filter(
-    (printer) => printer.status !== "offline" && printer.status !== "unknown",
-  ).length;
+  const onlineCount = selectedPrinters.filter(online).length;
   const selectedUploads = printerFiles.filter(
     (row) =>
       row.file_id === selectedFile &&
-      selectedPrinterIds.includes(row.printer_id) &&
+      directSelection.includes(row.printer_id) &&
       !row.missing_since,
   );
 
@@ -492,7 +474,7 @@ export function SendToButtons({
       : null;
   const reservation = useReservationPreview(reservationInput);
   const draftKey =
-    !showSend || !plateReady || feeds.loading || feeds.invalid
+    !showSend || selectedFile === null || !plateReady || feeds.loading || feeds.invalid
       ? null
       : JSON.stringify(
           deliveryMode === "queue"
@@ -507,9 +489,7 @@ export function SendToButtons({
                 choice,
               ],
         );
-  // Reopening the same selections starts a new draft for receipt handling.
-  const draftIdentity = useMemo(() => (draftKey === null ? null : Symbol()), [draftKey]);
-  const latestDraft = useRef<symbol | null>(null);
+  const { draftIdentity, latestDraft } = useDraftIdentity(draftKey);
   const latestDialog = useRef<symbol | null>(null);
   useLayoutEffect(() => {
     latestDialog.current = showSend ? Symbol() : null;
@@ -519,14 +499,7 @@ export function SendToButtons({
   }, [showSend]);
   useLayoutEffect(() => {
     directRetryProofs.current.clear();
-  }, [selectedFile, plateIndex]);
-  useLayoutEffect(() => {
-    latestDraft.current = draftIdentity;
-    return () => {
-      latestDraft.current = null;
-    };
-  }, [draftIdentity]);
-
+  }, [showSend, selectedFile, plateIndex]);
   const recordedSlotPrinter =
     preparingModel &&
     showSend &&
@@ -537,8 +510,8 @@ export function SendToButtons({
       ? explicitPrinter
       : undefined;
 
-  function reportDelivery(message: string) {
-    if (onDelivered) onDelivered(selectedFile, message);
+  function reportDelivery(fileId: number, message: string) {
+    if (onDelivered) onDelivered(fileId, message);
     else toast.success(message);
   }
 
@@ -596,7 +569,13 @@ export function SendToButtons({
     session: number,
     review?: MismatchReview,
   ) {
-    if (!selectedFile || !plateReady || (deliveryMode === "queue" && !validQuantity)) return;
+    if (
+      !selectedFileDetails ||
+      selectedFile === null ||
+      !plateReady ||
+      (deliveryMode === "queue" && !validQuantity)
+    )
+      return;
     const submittedDialog = latestDialog.current;
     const preview = reservationInput
       ? { input: reservationInput, refetch: reservation.refetch }
@@ -612,17 +591,22 @@ export function SendToButtons({
       (deliveryMode === "queue" ? routingStrategy === "manual" : startPrint);
     function targetsStillCurrent() {
       if (latestDraft.current !== submittedDraft) return false;
-      if (!boundManual) return true;
-      // A printer refresh can update the cache before React displays it.
+      // Query may have newer plate or permission data than the rendered draft.
+      if (plateIndex !== null) {
+        const currentPlates = commandClient.getQueryState(
+          gcodePlatesOptions(selectedFile).queryKey,
+        );
+        if (currentPlates?.status !== "success" || !currentPlates.data?.plates.includes(plateIndex))
+          return false;
+      }
       const current = commandClient.getQueryData<PrinterRead[]>(queryKeys.printers);
       return targetPrinterIds.every((id) =>
         current?.some(
           (printer) =>
             printer.id === id &&
-            printer.access.can_print &&
-            printer.capabilities.can_upload &&
-            printer.capabilities.accepted_print_formats.includes(selectedFileFormat) &&
-            (deliveryMode !== "send" || printer.capabilities.can_start),
+            acceptsPrint(printer, selectedFileFormat) &&
+            (deliveryMode !== "send" || !startPrint || printer.capabilities.can_start) &&
+            (deliveryMode !== "send" || !preparingModel || online(printer)),
         ),
       );
     }
@@ -701,7 +685,7 @@ export function SendToButtons({
             : uiText("Added to fleet queue");
         if (closesDraft) {
           setShowSend(false);
-          reportDelivery(message);
+          reportDelivery(selectedFile, message);
         } else toast.success(message);
       } catch (e: any) {
         if (session !== getSessionVersion() || latestDraft.current !== submittedDraft) return;
@@ -720,9 +704,8 @@ export function SendToButtons({
       setError(uiText("One or more selected printers support upload only."));
       return;
     }
-    const file = gcodeFiles.find((candidate) => candidate.id === selectedFile);
     const taskId = createTask({
-      title: uiMessage("Send {value1}", { value1: String(file?.original_filename ?? "G-code") }),
+      title: uiMessage("Send {value1}", { value1: selectedFileDetails.original_filename }),
       detail: uiMessage("printers.sending", {
         value1: String(selectedPrinters.length),
         count: Number(selectedPrinters.length),
@@ -861,7 +844,7 @@ export function SendToButtons({
         });
         if (closesDraft) {
           setShowSend(false);
-          reportDelivery(message);
+          reportDelivery(selectedFile, message);
         } else toast.success(message);
       }
     } catch (e: any) {
@@ -942,7 +925,7 @@ export function SendToButtons({
   const blockedReasonId = useId();
   // Say what is missing beside the disabled primary action instead of leaving it silent.
   const blockedReason = !selectedFile
-    ? uiText("Choose revision")
+    ? uiText("Choose a revision")
     : feeds.loading
       ? uiText("Loading AMS feeds…")
       : feeds.invalid
@@ -1307,11 +1290,11 @@ export function SendToButtons({
                         label={uiText("Revision")}
                         searchPlaceholder={uiText("Search revisions")}
                         disabled={sending}
+                        placeholder={uiText("Choose a revision")}
                         value={selectedFile}
-                        onChange={(fileId) => {
-                          setSelectedFile(fileId);
-                          setPlateSelection(null);
-                        }}
+                        onChange={(fileId) =>
+                          setRevision({ ...revision, edited: true, fileId, plate: null })
+                        }
                         options={gcodeFiles.map((file) => ({
                           value: file.id,
                           label: `${uiText("Rev ")}${file.gcode_revision_number ?? file.version}${file.revision_label ? ` · ${file.revision_label}` : ""}${file.is_recommended ? uiText(" · Recommended") : ""}`,
@@ -1340,7 +1323,7 @@ export function SendToButtons({
                         retrying={printerFilesUnavailable.retrying}
                       />
                     )}
-                    {preparingModel && !sliced && (
+                    {preparingModel && selectedFileDetails && !sliced && (
                       <SinglePlate label={uiText("Single plate")} facts={plateFacts} />
                     )}
                     {sliced && (
@@ -1407,7 +1390,7 @@ export function SendToButtons({
                                 ].join(" · "),
                               };
                             })}
-                            onChange={(index) => setPlateSelection({ fileId: selectedFile, index })}
+                            onChange={(plate) => setRevision({ ...revision, edited: true, plate })}
                           />
                         )}
                       </div>
@@ -1585,7 +1568,7 @@ export function SendToButtons({
                             description: providerLabel(printer),
                           }))}
                           onChange={(id) => {
-                            destinationEdited.current = true;
+                            editDestination();
                             setQueuePrinterId(id);
                           }}
                           disabled={sending}
@@ -1627,7 +1610,7 @@ export function SendToButtons({
                         value={directSelection}
                         onChange={(ids) => {
                           directRetryProofs.current.clear();
-                          destinationEdited.current = true;
+                          editDestination();
                           setSelectedPrinterIds(ids);
                         }}
                         disabled={sending}
@@ -1694,7 +1677,7 @@ export function SendToButtons({
                                   title={uiText("Remove")}
                                   onClick={() => {
                                     directRetryProofs.current.delete(printer.id);
-                                    destinationEdited.current = true;
+                                    editDestination();
                                     setSelectedPrinterIds((ids) =>
                                       ids.filter((id) => id !== printer.id),
                                     );
@@ -1723,31 +1706,33 @@ export function SendToButtons({
                   )}
 
                   {printersLoading && <p role="status">{uiText("Loading printers…")}</p>}
-                  {printersQuery.isSuccess && availablePrinters.length === 0 && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm text-warning">
-                      {uiText(
-                        deliveryMode === "queue" && routingStrategy !== "manual"
-                          ? "This job can wait in the queue for an eligible printer."
-                          : printers.length === 0
-                            ? "No printers configured"
-                            : "None of the configured printers can receive this file.",
-                      )}
-                      {printers.length === 0 &&
-                        (deliveryMode === "send" || routingStrategy === "manual") && (
-                          <Button asChild variant="outline" size="sm">
-                            <Link
-                              href="/printers"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title={uiText("Opens in a new tab")}
-                            >
-                              {uiText("Manage printers")}
-                              <ExternalLink aria-hidden="true" className="size-3.5" />
-                            </Link>
-                          </Button>
+                  {selectedFileDetails &&
+                    printersQuery.isSuccess &&
+                    availablePrinters.length === 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm text-warning">
+                        {uiText(
+                          deliveryMode === "queue" && routingStrategy !== "manual"
+                            ? "This job can wait in the queue for an eligible printer."
+                            : printers.length === 0
+                              ? "No printers configured"
+                              : "None of the configured printers can receive this file.",
                         )}
-                    </div>
-                  )}
+                        {printers.length === 0 &&
+                          (deliveryMode === "send" || routingStrategy === "manual") && (
+                            <Button asChild variant="outline" size="sm">
+                              <Link
+                                href="/printers"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={uiText("Opens in a new tab")}
+                              >
+                                {uiText("Manage printers")}
+                                <ExternalLink aria-hidden="true" className="size-3.5" />
+                              </Link>
+                            </Button>
+                          )}
+                      </div>
+                    )}
                   {deliveryMode === "send" && (
                     <PrintConfirmationField
                       label={uiText("Start after upload")}
