@@ -439,10 +439,14 @@ function cycles(files: readonly string[], edges: readonly DependencyEdge[]): Dep
       active.delete(member);
       members.push(member);
     } while (member !== file);
+    // Match the sorted file traversal without rescanning every edge for each component.
+    members.sort();
     const group = new Set(members);
-    const inside = edges.filter((edge) => group.has(edge.from) && group.has(edge.target));
-    if (members.length > 1 || inside.some((edge) => edge.from === edge.target))
-      result.push({ members: members.sort(), edges: inside });
+    const inside = members.flatMap((member) =>
+      adjacency.get(member)!.filter((edge) => group.has(edge.target)),
+    );
+    // A singleton has an internal edge only when it imports itself.
+    if (inside.length) result.push({ members, edges: inside });
   }
   for (const file of files) if (!ids.has(file)) visit(file);
   return result;

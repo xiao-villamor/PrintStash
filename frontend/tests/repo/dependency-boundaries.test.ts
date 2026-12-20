@@ -363,7 +363,12 @@ describe("inspectDependencies", () => {
     expect(result.diagnostics).toMatchObject([{ code: "boundary", from: "src/types/config.ts" }]);
   });
 
-  it.each([
+  it.each<{
+    label: string;
+    files: Record<string, string>;
+    members: string[];
+    connections: [string, string][];
+  }>([
     {
       label: "static",
       files: { "src/a.ts": 'import "./b";', "src/b.ts": 'import "./a";' },
@@ -387,6 +392,21 @@ describe("inspectDependencies", () => {
       files: { "src/a.ts": 'import "./a";', "src/b.ts": "" },
       members: ["src/a.ts"],
       connections: [["src/a.ts", "src/a.ts"]],
+    },
+    {
+      label: "internal edges in source order",
+      files: {
+        "src/a.ts": 'import "./b"; import "./outside"; import "./a"; import("./b");',
+        "src/b.ts": 'import "./a";',
+        "src/outside.ts": "",
+      },
+      members: ["src/a.ts", "src/b.ts"],
+      connections: [
+        ["src/a.ts", "src/b.ts"],
+        ["src/a.ts", "src/a.ts"],
+        ["src/a.ts", "src/b.ts"],
+        ["src/b.ts", "src/a.ts"],
+      ],
     },
   ])("reports runtime strongly connected components: $label", ({ files, members, connections }) => {
     const result = inspect(files);
