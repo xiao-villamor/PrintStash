@@ -1,10 +1,11 @@
-"""A migrated verified direct send retains stock until dispatch is resolved."""
+"""Dispatch checks the revision before each command and retains unresolved claims."""
 
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
+from printstash_core.printers.models import ProviderError
 from sqlmodel import Session, create_engine, select
 
 from alembic import command
@@ -45,6 +46,41 @@ from tests.factories import (
     build_user,
 )
 from tests.factories.stock_reservations import build_plain_demand
+
+
+class TestAuthorizeUpload:
+    def test_rejects_a_revision_from_another_model(self, make_model, make_file):
+        artifact = make_file(make_model(), filename="part.gcode")
+        other = make_model()
+
+        with pytest.raises(ProviderError) as raised:
+            dispatch_leases.authorize_upload(artifact.id, other.id, managed=False)
+
+        assert raised.value.code == "revision_unavailable"
+
+
+class TestBeginStart:
+    def test_preserves_the_first_request_on_replay(
+        self, db_session, make_model, make_file, make_printer, make_print_job
+    ):
+        artifact = make_file(make_model(), filename="part.gcode")
+        printer = make_printer()
+        job = make_print_job(
+            artifact, printer=printer, source="vault", state=PrintJobState.UPLOADING
+        )
+        job_id, printer_id = job.id, printer.id
+        assert dispatch_leases.acquire(db_session, printer_id, job_id)
+        db_session.commit()
+        requested_at = dispatch_leases.begin_start(job_id)
+
+        with pytest.raises(ProviderError) as raised:
+            dispatch_leases.begin_start(job_id)
+
+        assert raised.value.code == "dispatch_outcome_unknown"
+        db_session.refresh(job)
+        assert job.start_requested_at == requested_at
+        assert job.start_confirmed_at is None
+        assert db_session.get_one(PrinterDispatchLease, printer_id).job_id == job_id
 
 
 class TestSettleUnknown:

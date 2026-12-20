@@ -60,15 +60,15 @@ def stranded_attempts(now: datetime):
             PrinterDispatchLease, col(PrinterDispatchLease.job_id) == col(PrintJob.id)
         )
         .where(
-            PrintJob.state == PrintJobState.UPLOADING,
+            col(PrintJob.state) == PrintJobState.UPLOADING,
             live(PrintJob),
             or_(
-                PrinterDispatchLease.acquired_at <= cutoff,
+                col(PrinterDispatchLease.acquired_at) <= cutoff,
                 and_(
                     col(PrinterDispatchLease.job_id).is_(None),
                     or_(
                         col(PrintJob.dispatch_claimed_at).is_not(None),
-                        PrintJob.created_at <= cutoff,
+                        col(PrintJob.created_at) <= cutoff,
                     ),
                 ),
             ),
@@ -80,9 +80,12 @@ def _lock_uploading(session: Session, job_id: int) -> bool:
     # Dispatch transitions take the job lock before the lease lock. This
     # serializes start and reconciliation across API processes on both stores.
     return (
-        session.execute(
+        session.exec(
             update(PrintJob)
-            .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
+            .where(
+                col(PrintJob.id) == job_id,
+                col(PrintJob.state) == PrintJobState.UPLOADING,
+            )
             .values(updated_at=PrintJob.updated_at)
         ).rowcount
         == 1
@@ -188,7 +191,10 @@ def stock_refusal_reason(code: str) -> StockReason | None:
         case "edit_conflict":
             return StockReason.OBSERVATION_STALE
         case _:
-            return StockReason._value2member_map_.get(code)
+            try:
+                return StockReason(code)
+            except ValueError:
+                return None
 
 
 def lock_stock_claim(session: Session, claim: FleetStockClaim) -> PrintJob | None:
@@ -352,7 +358,12 @@ def _revision_available(session: Session, file_id: int, model_id: int) -> bool:
         session.exec(
             select(col(File.id))
             .join(Model, col(File.model_id) == col(Model.id))
-            .where(File.id == file_id, Model.id == model_id, live(File), live(Model))
+            .where(
+                col(File.id) == file_id,
+                col(Model.id) == model_id,
+                live(File),
+                live(Model),
+            )
         ).one_or_none()
         is not None
     )
@@ -398,11 +409,11 @@ def begin_start(
             raise ProviderError(OUTCOME_UNKNOWN, code=OUTCOME_UNKNOWN)
         if job.spool_selection_target is not None and stock is None:
             raise StockStartRefused("stock_review_required")
-        result = session.execute(
+        result = session.exec(
             update(PrinterDispatchLease)
             .where(
-                PrinterDispatchLease.job_id == job_id,
-                PrinterDispatchLease.acquired_at > now - DISPATCH_LEASE_MAX_AGE,
+                col(PrinterDispatchLease.job_id) == job_id,
+                col(PrinterDispatchLease.acquired_at) > now - DISPATCH_LEASE_MAX_AGE,
             )
             .values(acquired_at=now)
         )
@@ -577,14 +588,14 @@ def release(session: Session, job_id: int) -> None:
     # transaction. Capture that handoff here for all dispatch entry points.
     started = session.exec(
         select(PrintJob)
-        .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.STARTED)
+        .where(col(PrintJob.id) == job_id, col(PrintJob.state) == PrintJobState.STARTED)
         .with_for_update()
         .execution_options(populate_existing=True)
     ).one_or_none()
     if started is not None:
         production_attempts.record(session, started)
-    session.execute(
-        delete(PrinterDispatchLease).where(PrinterDispatchLease.job_id == job_id)
+    session.exec(
+        delete(PrinterDispatchLease).where(col(PrinterDispatchLease.job_id) == job_id)
     )
 
 
@@ -630,9 +641,12 @@ def fail(
         "production_cost": None,
     }
     changed = (
-        session.execute(
+        session.exec(
             update(PrintJob)
-            .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
+            .where(
+                col(PrintJob.id) == job_id,
+                col(PrintJob.state) == PrintJobState.UPLOADING,
+            )
             .values(**values)
         ).rowcount
         == 1
@@ -671,12 +685,12 @@ def settle_unknown(
         values.update(state=PrintJobState.COMPLETED, finished_at=now, progress=1.0)
     else:
         values.update(error="operator_confirmed_not_printed", production_cost=None)
-    result = session.execute(
+    result = session.exec(
         update(PrintJob)
         .where(
-            PrintJob.id == job.id,
-            PrintJob.state == PrintJobState.FAILED,
-            PrintJob.error == OUTCOME_UNKNOWN,
+            col(PrintJob.id) == job.id,
+            col(PrintJob.state) == PrintJobState.FAILED,
+            col(PrintJob.error) == OUTCOME_UNKNOWN,
         )
         .values(**values)
     )
