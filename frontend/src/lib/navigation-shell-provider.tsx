@@ -16,6 +16,7 @@ export function NavigationShellProvider({
   const [menu, setMenu] = useState<SavedViewsMenu | { kind: "pending"; pathname: string } | null>(
     null,
   );
+  const [inspectorHost, attachInspector] = useState<HTMLDivElement | null>(null);
   const [savedViewsHost, attachSavedViews] = useState<HTMLDivElement | null>(null);
   const [savedViewsAvailable, setSavedViewsAvailable] = useState(false);
   // Navigation can precede the Library portal. Only the destination visit
@@ -48,6 +49,8 @@ export function NavigationShellProvider({
   const value = useMemo(
     () => ({
       workspaceTriggers: { dock, rail },
+      inspectorHost,
+      attachInspector,
       savedViewsMenu,
       savedViewsHost,
       savedViewsAvailable,
@@ -56,7 +59,14 @@ export function NavigationShellProvider({
       requestSavedViews,
       closeSavedViews,
     }),
-    [savedViewsMenu, savedViewsHost, savedViewsAvailable, requestSavedViews, closeSavedViews],
+    [
+      inspectorHost,
+      savedViewsMenu,
+      savedViewsHost,
+      savedViewsAvailable,
+      requestSavedViews,
+      closeSavedViews,
+    ],
   );
   return (
     <NavigationShellContext.Provider value={value}>{children}</NavigationShellContext.Provider>

@@ -1,7 +1,7 @@
 /** Library inspection keeps native navigation, focused outcomes and Escape ownership observable. */
 import { expect, test, type Page } from "@playwright/test";
 import { apiPort, collectPageProblems, useMockApi } from "./_setup";
-import { aModelListItem } from "../../src/test-support/factories";
+import { aModel, aModelListItem } from "../../src/test-support/factories";
 import { collapseNavigationSidebar } from "../e2e-real/util";
 
 useMockApi();
@@ -270,15 +270,73 @@ test.describe("Library inline inspector", () => {
     expect(await page.evaluate(() => window.paneCardsCrossingCells)).toEqual([]);
   });
 
+  test("returns focus to the top bar after inspecting the first Model", async ({ page }) => {
+    await page.goto("/?c=maraio&type=all");
+    await collapseNavigationSidebar(page);
+    const toggle = page.getByRole("button", { name: "Show or hide details" });
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await toggle.click();
+    const drawer = page.locator("#model-drawer");
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(drawer.getByRole("heading", { name: "skadis kitchen-roll screw" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(toggle).toBeFocused();
+  });
+
+  test("keeps the active Model across a keyboard toggle", async ({ page }) => {
+    const second = aModelListItem({ id: 2, name: "Bracket" });
+    await page.route("**/api/v1/models/browse?**", async (route) => {
+      const response = await route.fetch();
+      const result = await response.json();
+      await route.fulfill({
+        response,
+        json: {
+          ...result,
+          items: [...result.items, { kind: "model", model: second }],
+          total: 2,
+        },
+      });
+    });
+    await page.route("**/api/v1/models/2", (route) =>
+      route.fulfill({ json: aModel({ id: second.id, name: second.name }) }),
+    );
+    await page.goto("/");
+    await collapseNavigationSidebar(page);
+    const toggle = page.getByRole("button", { name: "Show or hide details" });
+    await toggle.click();
+    const drawer = page.locator("#model-drawer");
+    await expect(drawer.getByRole("heading", { name: "skadis kitchen-roll screw" })).toBeVisible();
+    const link = page.getByRole("main").getByRole("link", { name: second.name, exact: true });
+    await link.click();
+    const selected = page.locator("main article[data-inspected]");
+    await expect(selected).toHaveCount(1);
+    await expect(selected).toContainText(second.name);
+    await expect(drawer.getByRole("heading", { name: second.name, exact: true })).toBeFocused();
+    await page.keyboard.press("Control+Alt+b");
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(selected).toHaveCount(0);
+    await expect(link).toBeFocused();
+    await page.keyboard.press("Control+Alt+b");
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(selected).toContainText(second.name);
+    await expect(drawer.getByRole("heading", { name: second.name, exact: true })).toBeFocused();
+  });
+
   test("returns from the explicit full page to the same inspector", async ({ page }) => {
     const problems = await collectPageProblems(page);
     const { drawer } = await inspect(page);
+    const toggle = page.getByRole("button", { name: "Show or hide details" });
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
     const origin = page.url();
     expect(new URL(origin).pathname).toBe("/");
     await drawer.getByRole("link", { name: "Open page", exact: true }).click();
     await expect(page).toHaveURL(/\/models\/1(?:\?|$)/);
+    await expect(toggle).toHaveCount(0);
     await page.getByRole("link", { name: "Back", exact: true }).click();
     await expect(page).toHaveURL(origin);
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
     await expect(drawer).toBeVisible();
     await expect(
       drawer.getByRole("heading", { name: "skadis kitchen-roll screw", exact: true }),
