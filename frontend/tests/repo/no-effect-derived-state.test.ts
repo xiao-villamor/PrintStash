@@ -1,7 +1,8 @@
 /**
  * `anti-slop/no-effect-derived-state` rejects, in the production lint, a
  * `useEffect` whose only job is an exact copy of render inputs into local
- * `useState`. The informative `lint:effects` command also warns about review
+ * `useState`. It also rejects the retired Library inspector broadcast.
+ * The informative `lint:effects` command also warns about review
  * candidates, such as guarded resets when a dialog opens, that need an owner
  * decision. Every fixture is linted by the installed Oxlint through the shipped
  * configs, and results are read from its JSON report.
@@ -10,7 +11,9 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, expectTypeOf, it } from "vitest";
+
+import type { useNavigationShell } from "@/lib/navigation-shell";
 
 const FRONTEND_ROOT = resolve(__dirname, "../..");
 const OXLINT = join(FRONTEND_ROOT, "node_modules/.bin/oxlint");
@@ -18,6 +21,95 @@ const PRODUCTION_CONFIG = join(FRONTEND_ROOT, ".oxlintrc.json");
 const EFFECTS_CONFIG = join(FRONTEND_ROOT, "scripts/oxlint-effects.json");
 const RULE = "anti-slop(no-effect-derived-state)";
 const RENDER_TOTAL = "const total = items.length";
+
+// The old shell setter is already excluded by TypeScript. The window event
+// crossed no import boundary, so guard its producer without banning listeners.
+const inspectorPublication = `
+  window.dispatchEvent(new CustomEvent("printstash:library-inspector-state", {
+    detail: { available: inspectorAvailable, open: inspectorOpen },
+  }));`;
+
+function inspectorPublisher(imports: string, hook: string, parameters = "") {
+  return `
+${imports}
+export function useInspector(inspectorAvailable: boolean, inspectorOpen: boolean${parameters}) {
+  ${hook}(() => {${inspectorPublication}
+  }, [inspectorAvailable, inspectorOpen]);
+}`;
+}
+
+const effectImport = 'import { useEffect } from "react";';
+const inspectorFixtures = {
+  modelGrid: inspectorPublisher(effectImport, "useEffect"),
+  aliasedPublisher: inspectorPublisher('import { useEffect as useSync } from "react";', "useSync"),
+  namespacePublisher: inspectorPublisher('import * as R from "react";', "R.useEffect"),
+};
+
+const libraryFixtures = {
+  renamedBroadcast: inspectorFixtures.modelGrid.replace(
+    "printstash:library-inspector-state",
+    "printstash:details-changed",
+  ),
+  savedViewsBefore: `
+import { useEffect } from "react";
+import { useNavigationShell } from "@/lib/navigation-shell";
+export function SavedViewSelector({ railTrigger, open }: { railTrigger: boolean; open: boolean }) {
+  const { setSavedViewsOpen } = useNavigationShell();
+  useEffect(() => {
+    if (!railTrigger) return;
+    setSavedViewsOpen(open);
+    return () => setSavedViewsOpen(false);
+  }, [railTrigger, open, setSavedViewsOpen]);
+  return null;
+}`,
+  savedViewsAfter: `
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { useNavigationShell } from "@/lib/navigation-shell";
+export function SavedViewSelector({ railTrigger, editing }: { railTrigger: boolean; editing: boolean }) {
+  const { savedViewsMenu, setSavedViewsAvailable, closeSavedViews } = useNavigationShell();
+  const open = railTrigger && savedViewsMenu !== null;
+  useLayoutEffect(() => {
+    if (!railTrigger) return;
+    setSavedViewsAvailable(true);
+    return () => setSavedViewsAvailable(false);
+  }, [railTrigger, setSavedViewsAvailable]);
+  const nameInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (editing) {
+      nameInput.current?.focus();
+      nameInput.current?.select();
+    }
+  }, [editing]);
+  return open ? <input ref={nameInput} onBlur={closeSavedViews} /> : null;
+}`,
+  topBarBefore: `
+import { useEffect, useState } from "react";
+export function TopBar() {
+  const [inspector, setInspector] = useState({ available: false, open: false });
+  useEffect(() => {
+    function update(event: Event) {
+      if (!(event instanceof CustomEvent)) return;
+      const detail = event.detail;
+      setInspector({ available: detail.available, open: detail.open });
+    }
+    window.addEventListener("printstash:library-inspector-state", update);
+    return () => window.removeEventListener("printstash:library-inspector-state", update);
+  }, []);
+  return inspector.available && <button aria-pressed={inspector.open}
+    onClick={() => window.dispatchEvent(new Event("printstash:toggle-library-inspector"))} />;
+}`,
+  inspectorAfter: `
+import { createPortal } from "react-dom";
+import { useNavigationShell } from "@/lib/navigation-shell";
+export function TopBar() {
+  const { attachInspector } = useNavigationShell();
+  return <div ref={attachInspector} />;
+}
+export function LibraryInspectorToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  const { inspectorHost } = useNavigationShell();
+  return inspectorHost ? createPortal(<button aria-pressed={open} onClick={onToggle} />, inspectorHost) : null;
+}`,
+};
 
 /** Exact copies: rejected by the production lint and reported by `lint:effects`. */
 const exactFixtures = {
@@ -205,6 +297,51 @@ export function Basket({ items }: { items: string[] }) {
 
 /** Effects with another job: allowed by both commands. */
 const ignoredFixtures = {
+  foreignPublisher: inspectorPublisher('import { useEffect } from "./scheduler";', "useEffect"),
+  localWindow: inspectorPublisher(effectImport, "useEffect", ", window: EventTarget"),
+  localEvent: inspectorPublisher(
+    effectImport,
+    "useEffect",
+    ", CustomEvent: typeof globalThis.CustomEvent",
+  ),
+  staticNotification: `
+import { useEffect } from "react";
+export function useReady() {
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("printstash:ready", { detail: { ready: true } }));
+  }, []);
+}`,
+  adapterNotification: `
+import { useEffect } from "react";
+export function usePreview(read: () => number) {
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("printstash:preview", { detail: { height: read() } }));
+  }, [read]);
+}`,
+  externalEvent: `
+import { useEffect } from "react";
+export function usePreview(open: boolean) {
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("preview-state", { detail: { available: true, open } }));
+  }, [open]);
+}`,
+  cleanupPublication: `
+import { useEffect } from "react";
+export function useInspector() {
+  useEffect(() => () => {
+    window.dispatchEvent(new CustomEvent("printstash:library-inspector-state", {
+      detail: { available: false, open: false },
+    }));
+  }, []);
+}`,
+  deferredPublication: `
+import { useEffect } from "react";
+export function useInspector(inspectorAvailable: boolean, inspectorOpen: boolean) {
+  useEffect(() => {
+    queueMicrotask(() => {${inspectorPublication}
+    });
+  }, [inspectorAvailable, inspectorOpen]);
+}`,
   shadowedEffect: `
 import { useState } from "react";
 function useEffect(run: () => void, deps: unknown[]) {
@@ -460,6 +597,8 @@ type Diagnostic = {
 type LintRun = { status: number | null; files: number; diagnostics: Diagnostic[] };
 
 const fixtures = {
+  ...libraryFixtures,
+  ...inspectorFixtures,
   ...exactFixtures,
   ...reviewFixtures,
   ...ignoredFixtures,
@@ -507,10 +646,12 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+function fileFindings(run: LintRun, name: string): Diagnostic[] {
+  return run.diagnostics.filter((diagnostic) => diagnostic.filename === fixturePath(name));
+}
+
 function ruleFindings(run: LintRun, name: string): Diagnostic[] {
-  return run.diagnostics.filter(
-    (diagnostic) => diagnostic.code === RULE && diagnostic.filename === fixturePath(name),
-  );
+  return fileFindings(run, name).filter((diagnostic) => diagnostic.code === RULE);
 }
 
 function reportedLines(run: LintRun, name: string): number[] {
@@ -520,6 +661,56 @@ function reportedLines(run: LintRun, name: string): number[] {
 function severities(run: LintRun, name: string): string[] {
   return ruleFindings(run, name).map((diagnostic) => diagnostic.severity);
 }
+
+describe("Library state ownership", () => {
+  it("keeps saved view visibility out of the shell setter API", () => {
+    // Oxlint cannot infer the shell interface. pnpm typecheck checks this contract.
+    expectTypeOf<ReturnType<typeof useNavigationShell>>().not.toHaveProperty("setSavedViewsOpen");
+    expect(fileFindings(production, "savedViewsBefore")).toEqual([]);
+    expect(fileFindings(informative, "savedViewsBefore")).toEqual([]);
+  });
+
+  it.each(["savedViewsAfter", "inspectorAfter", "topBarBefore"])(
+    "accepts %s without inferring ownership from registration",
+    (name) => {
+      expect(fileFindings(production, name)).toEqual([]);
+      expect(ruleFindings(informative, name)).toEqual([]);
+    },
+  );
+
+  it.each(Object.keys(inspectorFixtures))(
+    "rejects the retired inspector publication in %s",
+    (name) => {
+      const findings = fileFindings(production, name);
+
+      expect(findings).toMatchObject([{ code: RULE, severity: "error" }]);
+      expect(findings[0].message).toContain("LibraryInspectorToggle");
+      expect(findings[0].message).toContain("inspectorHost");
+    },
+  );
+
+  it("fails production lint on the inspector publication alone", () => {
+    expect(productionGate("modelGrid").status).toBe(1);
+  });
+
+  it("reports the retired publication for review", () => {
+    expect(severities(informative, "modelGrid")).toEqual(["warning"]);
+  });
+
+  it("flags other internal render broadcasts only for review", () => {
+    expect(fileFindings(production, "renamedBroadcast")).toEqual([]);
+    const findings = ruleFindings(informative, "renamedBroadcast");
+    expect(findings).toMatchObject([{ severity: "warning" }]);
+    expect(findings[0].message).toContain("shared owner");
+  });
+
+  it("distinguishes the React Compiler diagnostic on a local copy", () => {
+    const codes = fileFindings(production, "directCopy").map((item) => item.code);
+
+    expect(codes).toContain("react(set-state-in-effect)");
+    expect(codes).toContain(RULE);
+  });
+});
 
 describe("production lint rejects exact copies", () => {
   it.each<[string, ExactName, number]>([
@@ -605,6 +796,14 @@ describe("informative lint:effects", () => {
   });
 
   it.each<[string, IgnoredName]>([
+    ["a publisher using a non-React effect", "foreignPublisher"],
+    ["a local window binding", "localWindow"],
+    ["a local CustomEvent constructor", "localEvent"],
+    ["another event with similar detail", "externalEvent"],
+    ["a static internal notification", "staticNotification"],
+    ["an external adapter read", "adapterNotification"],
+    ["a cleanup-only event", "cleanupPublication"],
+    ["a deferred event", "deferredPublication"],
     ["a local function named useEffect", "shadowedEffect"],
     ["a homonymous useEffect from another module", "homonymousEffect"],
     ["a local function named useState", "shadowedState"],
