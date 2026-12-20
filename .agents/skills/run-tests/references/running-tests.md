@@ -34,10 +34,11 @@ package changed, run that package's affected tests too.
 
 Check `git status --short` at the repo root for unrelated edits. From
 `frontend/`, preview `pnpm test:changed` with
-`pnpm exec vitest list --changed --filesOnly`. Use explicit paths if the
-selection is too broad or misses an affected test. **An empty selection can
-exit 0.** Check the executed count, flag zero tests as unverified and rerun
-by path.
+`pnpm exec vitest list --changed --filesOnly`. A listed file can still have
+every test skipped by a name filter. If `pnpm test:changed` exits 2, no
+tests ran. Treat the change as unverified and run `pnpm exec vitest run
+<test-file>` with a concrete path. Use explicit paths when the selection
+is too broad or misses an affected test.
 
 Expand from the first assertion according to what can break.
 
