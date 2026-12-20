@@ -7,7 +7,7 @@ import { PREVIEW_PREFERENCES_STORAGE_KEY } from "../../src/lib/preview-preferenc
 import { resetMockApiState, startMockApi } from "../e2e/mock-api";
 import { collapseNavigationSidebar } from "../e2e-real/util";
 import { assets, layers, serveViewers } from "./_viewer-assets";
-import { frameIntervals, observeViewer, openViewer, orbit } from "./_viewer-metrics";
+import { dragToOrbit, frameIntervals, observeViewer, openViewer, orbit } from "./_viewer-metrics";
 
 let api: Server;
 test.beforeAll(async () => {
@@ -88,33 +88,58 @@ async function graphics(page: Page) {
   });
 }
 
-// In comparison mode the grid is hidden. Count foreground relative to each
-// canvas corner to tolerate subpixel rounding at the edges of the two panes.
-async function areas(page: Page) {
-  const images = await Promise.all(
-    (await page.locator("canvas").all()).map(async (canvas) =>
-      (await canvas.screenshot()).toString("base64"),
-    ),
+// Compare both silhouettes in one frame. Separate element screenshots can
+// sample different points in the camera's damping motion.
+async function capturePair(page: Page) {
+  const panes = await page.locator("canvas").evaluateAll((canvases) =>
+    canvases.map((canvas) => {
+      const { left, top, right, bottom } = canvas.getBoundingClientRect();
+      if (left < 0 || top < 0 || right > innerWidth || bottom > innerHeight)
+        throw new Error("Comparison canvas outside the viewport");
+      // Sample only complete pixels inside each pane.
+      const x = Math.ceil(left);
+      const y = Math.ceil(top);
+      return { x, y, width: Math.floor(right) - x, height: Math.floor(bottom) - y };
+    }),
   );
+  expect(panes).toHaveLength(2);
+  const frame = (await page.screenshot()).toString("base64");
   return page.evaluate(
-    async (sources) =>
-      Promise.all(
-        sources.map(async (src) => {
-          const image = new Image();
-          image.src = "data:image/png;base64," + src;
-          await image.decode();
-          const ctx = new OffscreenCanvas(image.width, image.height).getContext("2d");
-          if (!ctx) throw new Error("Missing pixel reader");
-          ctx.drawImage(image, 0, 0);
-          const { data } = ctx.getImageData(0, 0, image.width, image.height);
-          const background = data[4 * (image.width * 5 + 5)];
-          let area = 0;
-          for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - background) > 20) area++;
-          return area;
-        }),
-      ),
-    images,
+    async ({ frame, panes }) => {
+      const image = new Image();
+      image.src = "data:image/png;base64," + frame;
+      await image.decode();
+      return panes.map(({ x, y, width, height }) => {
+        const pane = document.createElement("canvas");
+        pane.width = width;
+        pane.height = height;
+        const ctx = pane.getContext("2d");
+        if (!ctx) throw new Error("Missing pixel reader");
+        ctx.drawImage(image, -x, -y);
+        const { data } = ctx.getImageData(0, 0, width, height);
+        const background = data[4 * (width * 5 + 5)];
+        let area = 0;
+        for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - background) > 20) area++;
+        return { area, pixels: pane.toDataURL() };
+      });
+    },
+    { frame, panes },
   );
+}
+
+async function alignedPair(page: Page) {
+  let pair: Awaited<ReturnType<typeof capturePair>> = [];
+  await expect
+    .poll(
+      async () => {
+        pair = await capturePair(page);
+        const [{ area: a }, { area: b }] = pair;
+        return a > 0 && Math.abs(a - b) / a < 0.02;
+      },
+      { timeout: 15000 },
+    )
+    .toBe(true);
+  return pair;
 }
 
 async function compare(page: Page, backend: string) {
@@ -126,22 +151,19 @@ async function compare(page: Page, backend: string) {
   const previews = page.getByRole("group", { name: "Comparison previews" });
   await expect(previews).toContainText("box-20.stl");
   await expect(previews).toContainText("box-40.stl");
-  const [small, large] = await areas(page);
+  const [{ area: small }, { area: large }] = await capturePair(page);
   expect(small).toBeGreaterThan(0);
   expect(large / small).toBeCloseTo(4, 0);
   const scale = page.getByRole("checkbox", { name: "Compensate scale" });
   await scale.click();
   await expect(scale).toBeChecked();
-  // Damping may still be active while Playwright reads the two canvases.
-  const aligned = async () => {
-    const [a, b] = await areas(page);
-    return a > 0 && Math.abs(a - b) / a < 0.02;
-  };
-  await expect.poll(aligned, { timeout: 15000 }).toBe(true);
-  const before = await canvases.nth(1).screenshot();
-  const rotationMs = await orbit(page, canvases.first());
-  await expect.poll(async () => (await canvases.nth(1).screenshot()).equals(before)).toBe(false);
-  await expect.poll(aligned, { timeout: 15000 }).toBe(true);
+  const before = await alignedPair(page);
+  const rotationMs = await dragToOrbit(page, canvases.first());
+  const after = await alignedPair(page);
+  expect(after[0].pixels === before[0].pixels, "Orbit should change the first view").toBe(false);
+  expect(after[1].pixels === before[1].pixels, "The second view should follow the orbit").toBe(
+    false,
+  );
   await scale.click();
   const overlay = page.getByRole("button", { name: "Overlay meshes" });
   const timing = await openViewer(page, overlay, "overlay");

@@ -52,6 +52,7 @@
 
 ### Fixed
 
+- **3D viewer.** If you close or replace the preview while a screenshot is being encoded, PrintStash now discards the old image.
 - **Preview G-code** no longer shows an old toolpath when you switch Revisions and quickly return. A change to processing settings also cancels pending work before the viewer reloads.
 - **Manage saved views** now opens the menu when you return to the Library from another page. Going back and forward leaves it closed.
 - **Library.** Opening a New collection link now focuses the name field and keeps the selected filters as the collection loads. Closing the dialog and returning through browser history leaves it closed.
