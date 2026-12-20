@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Iterable, cast
 
-from sqlalchemy import Select, func, literal, or_, true
+from sqlalchemy import NotNullable, Select, func, literal, or_, true
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import aliased
@@ -13,7 +13,14 @@ from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
-from app.db.models import Collection, CollectionPermission, CollectionRole, User
+from app.db.models import (
+    SENTINEL_MODEL_HASH,
+    Collection,
+    CollectionPermission,
+    CollectionRole,
+    Model,
+    User,
+)
 from app.db.scopes import live
 from app.db.transactions import begin_write, rollback_on_failure
 
@@ -154,6 +161,30 @@ def accessible_collection_ids_stmt(
     return select(Collection.id).where(
         live(Collection), col(Collection.id).in_(select(reachable.c.collection_id))
     )
+
+
+def apply_model_access[T](
+    stmt: SelectOfScalar[T],
+    session: Session,
+    user: User,
+    *,
+    visible: SelectOfScalar[int] | None = None,
+) -> SelectOfScalar[T]:
+    """Restrict a Model query to readable collections, preserving its live/trash scope."""
+    if user.is_superuser:
+        return stmt
+    if visible is None:
+        visible = accessible_collection_ids_stmt(session, user, CollectionRole.VIEW)
+    return stmt.where(col(Model.collection_id).in_(visible))
+
+
+def accessible_live_model_ids_stmt(session: Session, user: User) -> SelectOfScalar[int]:
+    """Keep live Model visibility in SQL so large reads never bind a list of IDs."""
+    # Only unsaved Models can lack their primary key.
+    stmt = select(NotNullable(col(Model.id))).where(
+        live(Model), Model.hash != SENTINEL_MODEL_HASH
+    )
+    return apply_model_access(stmt, session, user)
 
 
 def accessible_candidate_collection_ids_stmt(

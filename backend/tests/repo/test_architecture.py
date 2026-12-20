@@ -28,6 +28,11 @@ LIBRARY_READS = (
     "from app.modules.identity.auth import current_user\n",
 )
 
+LIBRARY_UPLOADS = (
+    "app/modules/library/document_uploads.py",
+    "from app.modules.storage.storage_backend.runtime import get_backend\n",
+)
+
 
 def write_modules(root, *modules):
     for relative, source in modules:
@@ -334,11 +339,47 @@ class TestMutualOwnerDependencies:
 
         assert entry.startswith(f"{expected} reverses ")
 
+    def test_allows_library_to_use_storage(self, tmp_path):
+        write_modules(tmp_path, LIBRARY_UPLOADS)
+
+        result = inspect(tmp_path)
+
+        assert result["mutual_owner_dependencies"] == []
+
+    @pytest.mark.parametrize(
+        ("source", "kind"),
+        [
+            ("from app.modules.library import collection_covers", "runtime"),
+            (
+                "def read():\n    from app.modules.library import collection_covers",
+                "deferred",
+            ),
+            (
+                "if TYPE_CHECKING:\n    from app.modules.library import collection_covers",
+                "type",
+            ),
+        ],
+    )
+    def test_rejects_storage_imports_back_into_library(self, tmp_path, source, kind):
+        write_modules(
+            tmp_path, LIBRARY_UPLOADS, ("app/modules/storage/storage_utils.py", source)
+        )
+
+        [entry] = inspect(tmp_path)["mutual_owner_dependencies"]
+
+        assert entry == (
+            "app.modules.storage -> app.modules.library reverses "
+            "app.modules.library -> app.modules.storage: "
+            f"app/modules/storage/storage_utils.py imports app.modules.library.collection_covers [{kind}]; "
+            "reverse app/modules/library/document_uploads.py imports "
+            "app.modules.storage.storage_backend.runtime.get_backend [runtime]"
+        )
+
     def test_leaves_undeclared_owner_pairs_to_review(self, tmp_path):
         write_modules(
             tmp_path,
-            ("app/modules/storage/inventory.py", "from app.modules.library import x\n"),
-            ("app/modules/library/uploads.py", "from app.modules.storage import y\n"),
+            ("app/modules/storage/inventory.py", "from app.modules.backups import x\n"),
+            ("app/modules/backups/uploads.py", "from app.modules.storage import y\n"),
         )
 
         result = inspect(tmp_path)
