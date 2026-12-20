@@ -32,11 +32,12 @@ from app.db.models import (
     PrintJobSpool,
     SpoolReservationAttempt,
     SpoolReservationPlan,
+    StockAttemptState,
 )
 from app.modules.administration import runtime_config
 from app.modules.printing import spoolman, spoolman_editing
 from app.modules.printing.printer_jobs import TransferReceipt
-from app.modules.printing.printer_provider import BambuLanProvider
+from app.modules.printing.printer_provider import BambuLanProvider, ProviderError
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import build_file, build_model, build_printer
 from tests.factories.stock_reservations import build_plain_demand
@@ -376,9 +377,8 @@ class TestBambuPrinter:
         else:
             assert inventory == []
 
-    def test_withdrawal_during_status_releases_verified_stock(
-        self, client, db_session, auth_headers, make_printer, bambu_calls, monkeypatch
-    ):
+    @pytest.fixture
+    def verified_send(self, db_session, make_printer, monkeypatch):
         artifact = _stored_revision(db_session)
         build_plain_demand(db_session, artifact, 60)
         printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
@@ -400,13 +400,10 @@ class TestBambuPrinter:
                 ]
             ),
         )
-        _withdraw_before_reply(
-            monkeypatch, client, auth_headers, artifact, "query_status"
-        )
-        response = client.post(
+        return (
+            artifact,
             f"/api/v1/printers/{printer.id}/send",
-            headers=auth_headers,
-            json={
+            {
                 "file_id": artifact.id,
                 "start_print": True,
                 "spool_id": 7,
@@ -414,6 +411,15 @@ class TestBambuPrinter:
                 "spool_selection_target": target,
             },
         )
+
+    def test_withdrawal_during_status_releases_verified_stock(
+        self, client, db_session, auth_headers, verified_send, bambu_calls, monkeypatch
+    ):
+        artifact, url, payload = verified_send
+        _withdraw_before_reply(
+            monkeypatch, client, auth_headers, artifact, "query_status"
+        )
+        response = client.post(url, headers=auth_headers, json=payload)
 
         assert response.status_code == 409, response.text
         assert response.json()["detail"] == "stock_selection_changed"
@@ -425,6 +431,43 @@ class TestBambuPrinter:
         assert db_session.exec(select(SpoolReservationAttempt)).all() == []
         assert db_session.exec(select(PrinterDispatchLease)).all() == []
         assert db_session.exec(select(PrinterFile)).all() == []
+
+    def test_unknown_start_holds_stock_until_resolution(
+        self, client, db_session, auth_headers, verified_send, bambu_calls, monkeypatch
+    ):
+        _, url, payload = verified_send
+
+        async def lose_reply(_provider, _name, *, before_publish):
+            await asyncio.to_thread(before_publish)
+            bambu_calls.append("start")
+            raise ProviderError("lost reply", code="dispatch_outcome_unknown")
+
+        monkeypatch.setattr(BambuLanProvider, "start", lose_reply)
+        response = client.post(url, headers=auth_headers, json=payload)
+
+        assert response.status_code == 502, response.text
+        assert response.json()["detail"] == "dispatch_outcome_unknown"
+        job = db_session.exec(select(PrintJob)).one()
+        assert job.error == "dispatch_outcome_unknown"
+        assert not job.retryable
+        attempt = db_session.exec(select(SpoolReservationAttempt)).one()
+        assert attempt.job_id == job.id
+        assert attempt.state == StockAttemptState.COMMAND_PENDING
+        assert db_session.exec(select(PrinterDispatchLease.job_id)).one() == job.id
+
+        resolved = client.post(
+            f"/api/v1/fleet/queue/{job.id}/resolve-dispatch",
+            headers=auth_headers,
+            json={"resolution": "did_not_print"},
+        )
+
+        assert resolved.status_code == 200, resolved.text
+        db_session.refresh(job)
+        assert job.retryable
+        assert job.error == "operator_confirmed_not_printed"
+        assert db_session.exec(select(SpoolReservationAttempt)).all() == []
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
+        assert bambu_calls == ["query_status", "upload", "start"]
 
     @pytest.mark.parametrize(
         ("start_print", "withdraw_at", "state", "commands"),
