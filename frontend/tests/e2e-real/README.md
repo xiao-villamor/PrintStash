@@ -118,6 +118,25 @@ tests use unique (timestamped) names and clean up after themselves.
 
 Requires the backend dev venv (`backend/.venv`); falls back to `uv run`.
 
+## Library roundtrip
+
+From `frontend/`, run `pnpm --silent test:e2e:library` to check collection selection,
+the G-code filter, Model detail, Back and reload in desktop Chromium. The
+[scenario](library-roundtrip.spec.ts) checks the URL and the Models shown at
+each step. It uses the real suite's dependencies, including Docker Buildx for
+the BGCODE converter.
+
+The [command](../../scripts/library-roundtrip.ts) creates its own SQLite data
+root and picks three free loopback ports. It refuses occupied port overrides
+and a local `backend/.env` that could redirect the backend to personal data.
+It never reuses a running server. Use a clean checkout if you have a local
+environment file.
+
+On failure, rerun the same command. If Playwright recorded a trace, the
+failure line gives its path under `reports/library-roundtrip-*/trace.zip`.
+Keep traces private. A failed run or a `--grep` filter matching no tests
+returns a nonzero exit code.
+
 ## Model-detail review
 
 ```bash
