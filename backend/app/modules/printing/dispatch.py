@@ -84,6 +84,14 @@ async def require_ready_before_send(provider: PrinterProviderClient) -> None:
             raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
 
 
+def require_live_gcode(session: Session, file_id: int) -> File:
+    """Treat a withdrawn selection as missing before revealing its format."""
+    artifact = _require_live_row(session, File, file_id, "file_not_found")
+    if artifact.file_type != FileType.GCODE:
+        raise OperationError("file_not_gcode", kind=ErrorKind.INVALID)
+    return artifact
+
+
 async def send_to_printer(
     printer_id: int,
     payload: SendToPrinter,
@@ -102,9 +110,7 @@ async def send_to_printer(
     # Resolve and authorize the artifact before any provider I/O. Besides avoiding
     # unnecessary traffic, this guarantees unsupported/corrupt requests cannot
     # disclose a printer's live state or wake a device on the local network.
-    f = _require_live_row(session, File, payload.file_id, "file_not_found")
-    if f.file_type != FileType.GCODE:
-        raise OperationError("file_not_gcode", kind=ErrorKind.INVALID)
+    f = require_live_gcode(session, payload.file_id)
     artifact_format = declared_print_artifact_format(f.original_filename)
     if not provider.capabilities.accepts_format(artifact_format):
         raise OperationError("artifact_format_not_supported", kind=ErrorKind.CONFLICT)
