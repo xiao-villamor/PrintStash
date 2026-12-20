@@ -44,6 +44,7 @@ from app.modules.printing import (
     production_costing,
     spool_reservations,
 )
+from app.modules.printing.dispatch_readiness import is_ready_for_dispatch
 from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_jobs import (
     PrinterJobError,
@@ -66,19 +67,12 @@ logger = get_logger(__name__)
 
 
 async def require_ready_before_send(provider: PrinterProviderClient) -> None:
-    if provider.capabilities.requires_ready_before_send:
-        try:
-            status = await provider.query_status()
-        except ProviderError as exc:
-            raise OperationError(exc.code, kind=ErrorKind.UPSTREAM) from exc
-        state = str(
-            status.get("result", {})
-            .get("status", {})
-            .get("print_stats", {})
-            .get("state", "")
-        ).lower()
-        if state not in {"standby", "ready", "idle", "complete", "cancelled", "error"}:
-            raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
+    try:
+        ready = await is_ready_for_dispatch(provider)
+    except ProviderError as exc:
+        raise OperationError(exc.code, kind=ErrorKind.UPSTREAM) from exc
+    if not ready:
+        raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
 
 
 def require_live_gcode(session: Session, file_id: int) -> File:
