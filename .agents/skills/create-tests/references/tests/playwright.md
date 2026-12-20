@@ -98,25 +98,31 @@ specs against the experimental bundled dev server).
 
 ## Performance suite
 
-This one is deliberately not a gate, and that is the whole design. It measures
-vault load and first interaction against a **production build** — the dev
-server's timings say nothing about what a self-hoster experiences — and prints
-the numbers instead of asserting a threshold on them. A hard budget on a laptop
-under CI load is a flake, a flaky performance gate gets disabled, and then
-nobody has numbers at all.
+Run `pnpm test:perf` from `frontend/` for the production build or
+`pnpm test:perf:react-compiler` for the React Compiler build. Both use
+`vite preview` with a local mock API. Keep the machine idle, select free
+`PERF_PORT` and `PERF_API_PORT` ports and retain three repetitions with one
+worker. Assert observable behavior. Keep timing thresholds out of CI gates.
 
-- `repeatEach: 3`, `workers: 1`, `fullyParallel: false`: the run is a
-  measurement, so it must not contend with itself.
-- The only assertions are that the page actually loaded and that a metric was
-  recorded at all — never a duration. If you want a regression to fail a build,
-  that belongs in a different suite with a deterministic input, not here.
-- Ports come from `PERF_PORT` / `PERF_API_PORT` so a perf run can sit alongside
-  the other two suites.
+For a viewer comparison, use a fresh output directory under `reports/`.
 
-Run: `cd frontend && pnpm test:perf`
-(`pnpm test:perf:react-compiler` builds with the React Compiler on, which is
-what the two `chromium-${buildMode}` project names are for: the point is
-comparing the two builds' numbers).
+```bash
+mkdir -p ../reports
+out="$(mktemp -d ../reports/viewers.XXXXXX)"
+pnpm test:perf viewers.spec.ts --output="$out/results" >"$out/run.log" 2>&1
+```
+
+- Compare `VIEWER` records by asset hash, build, effective graphics backend
+  and first or repeat visit. Routing disables HTTP caching. Reopening retains
+  the page's modules and queries. Overlay starts from the loaded pair.
+- `firstFrameMs` ends at the first observed mesh readiness or the first G-code
+  extrusion draw call. Worker times include startup and message transfer.
+  Downloads and parsing can overlap. Rotation and layer samples measure
+  animation frame callbacks during input.
+- Chromium uses SwiftShader here. Physical GPU timings and VRAM are unavailable.
+  Check device loss notifications separately from heap and worker counts at
+  close. `RECOVERY` records cover reopening after aborting a download.
+- Use `pnpm test:mesh` for isolated device loss, fallback and disposal checks.
 
 ## CI
 
