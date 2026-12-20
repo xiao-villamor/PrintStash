@@ -93,8 +93,7 @@ async def send_to_printer(
     provider_builder: Callable[[Printer], PrinterProviderClient],
     backend_provider: Callable[[], StorageBackend],
 ) -> PrintJobRead:
-    _require_printer_role(session, current_user, printer_id, PrinterRole.PRINT)
-    p = _require_row(session, Printer, printer_id, "printer_not_found")
+    p = _require_printer_role(session, current_user, printer_id, PrinterRole.PRINT)
     provider = provider_builder(p)
     if not provider.capabilities.can_upload:
         raise OperationError(
@@ -103,7 +102,7 @@ async def send_to_printer(
     # Resolve and authorize the artifact before any provider I/O. Besides avoiding
     # unnecessary traffic, this guarantees unsupported/corrupt requests cannot
     # disclose a printer's live state or wake a device on the local network.
-    f = _require_row(session, File, payload.file_id, "file_not_found")
+    f = _require_live_row(session, File, payload.file_id, "file_not_found")
     if f.file_type != FileType.GCODE:
         raise OperationError("file_not_gcode", kind=ErrorKind.INVALID)
     artifact_format = declared_print_artifact_format(f.original_filename)
@@ -430,28 +429,32 @@ def _provider_action_code(exc: ProviderError) -> str:
     return str(getattr(exc, "action_code", None) or exc.code)
 
 
-def _require_row(session, model_type, identity, code):
+def _require_live_row[T: (Printer, File, Model)](
+    session: Session, model_type: type[T], identity: int, code: str
+) -> T:
+    """Load a row, reporting a trashed one exactly like one that never existed."""
     row = session.get(model_type, identity)
-    if row is None:
+    if row is None or row.deleted_at is not None:
         raise OperationError(code, kind=ErrorKind.NOT_FOUND)
     return row
 
 
-def _require_printer_role(session, actor, printer_id, minimum):
+def _require_printer_role(
+    session: Session, actor: User, printer_id: int, minimum: PrinterRole
+) -> Printer:
     if not actor.is_active:
         raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
-    printer = _require_row(session, Printer, printer_id, "printer_not_found")
-    if printer.deleted_at is not None:
-        raise OperationError("printer_not_found", kind=ErrorKind.NOT_FOUND)
+    printer = _require_live_row(session, Printer, printer_id, "printer_not_found")
     role = printer_rbac.effective_printer_role(session, actor, printer_id)
     if not printer_rbac.role_allows(role, minimum):
         raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
+    return printer
 
 
-def _require_file_role(session, actor, file_row, minimum):
-    model = _require_row(session, Model, file_row.model_id, "file_not_found")
-    if model.deleted_at is not None:
-        raise OperationError("file_not_found", kind=ErrorKind.NOT_FOUND)
+def _require_file_role(
+    session: Session, actor: User, file_row: File, minimum: CollectionRole
+) -> None:
+    model = _require_live_row(session, Model, file_row.model_id, "file_not_found")
     if model.collection_id is None and not actor.is_superuser:
         raise OperationError("root_collection_admin_required", kind=ErrorKind.FORBIDDEN)
     role = rbac.effective_collection_role(session, actor, model.collection_id)

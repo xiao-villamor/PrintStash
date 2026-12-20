@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import replace
+from time import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -22,7 +23,15 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
+from app.core.security import (
+    ApiKeyOperation,
+    DelegatedMCPIdentity,
+    McpPrinterOperation,
+    delegated_mcp_identity,
+)
 from app.db.models import (
+    FileType,
+    PrinterRole,
     PrintJob,
     PrintJobState,
 )
@@ -459,6 +468,88 @@ class TestSendToPrinter:
         )
         assert resp.status_code == 404
         assert resp.json()["detail"] == "file_not_found"
+
+    def test_checks_printer_access_before_a_trashed_revision(
+        self, client, make_user, headers_for, make_printer, make_model, make_file
+    ):
+        artifact = make_file(make_model(), file_type=FileType.GCODE, trashed=True)
+
+        response = client.post(
+            f"/api/v1/printers/{make_printer().id}/send",
+            json={"file_id": artifact.id},
+            headers=headers_for(make_user()),
+        )
+
+        assert response.status_code == 403, response.text
+        assert response.json()["detail"] == "printer_permission_denied"
+
+    @pytest.mark.parametrize(
+        ("trashed", "status", "detail"),
+        [
+            pytest.param(False, 403, "collection_permission_denied", id="live"),
+            pytest.param(True, 404, "file_not_found", id="trashed"),
+        ],
+    )
+    def test_refuses_a_revision_outside_the_callers_collections(
+        self,
+        client,
+        db_session,
+        make_user,
+        headers_for,
+        make_printer,
+        grant_printer_role,
+        make_collection,
+        make_model,
+        make_file,
+        trashed,
+        status,
+        detail,
+    ):
+        operator = make_user()
+        printer = make_printer()
+        grant_printer_role(operator, printer, PrinterRole.PRINT)
+        artifact = make_file(
+            make_model(collection=make_collection()),
+            file_type=FileType.GCODE,
+            trashed=trashed,
+        )
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/send",
+            json={"file_id": artifact.id},
+            headers=headers_for(operator),
+        )
+
+        assert response.status_code == status, response.text
+        assert response.json()["detail"] == detail
+        assert db_session.exec(select(PrintJob)).all() == []
+
+    def test_denies_direct_send_to_a_delegated_mcp_credential(
+        self, client, make_user, make_printer, make_model, make_file
+    ):
+        """MCP prints through the queue; every grant together still excludes send."""
+        owner = make_user(superuser=True)
+        artifact = make_file(make_model(), file_type=FileType.GCODE)
+        printer = make_printer()
+        token = delegated_mcp_identity.set(
+            DelegatedMCPIdentity(
+                user_id=owner.id,
+                auth_version=owner.auth_version,
+                expires_at=int(time()) + 600,
+                operations=frozenset(ApiKeyOperation),
+                administration=True,
+                printer_operations=frozenset(McpPrinterOperation),
+            )
+        )
+        try:
+            response = client.post(
+                f"/api/v1/printers/{printer.id}/send", json={"file_id": artifact.id}
+            )
+        finally:
+            delegated_mcp_identity.reset(token)
+
+        assert response.status_code == 403, response.text
+        assert response.json()["detail"] == "mcp_permission_denied"
 
     def test_send_provider_error_marks_job_failed(
         self, client: TestClient, auth_headers, db_session: Session
