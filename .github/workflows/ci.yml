@@ -69,6 +69,8 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: ${{ matrix.suite == 'repository' && 2 || 1 }}
       - uses: astral-sh/setup-uv@v8.1.0
         with:
           enable-cache: true
@@ -76,6 +78,13 @@ jobs:
         with:
           python-version: "3.14.10"
       - run: uv sync --extra dev --extra full --frozen
+      - name: Check new code comments
+        if: matrix.suite == 'repository'
+        working-directory: .
+        run: |
+          runner=(uv run --no-project --python 3.14 --with-requirements scripts/comment-requirements.txt python)
+          "${runner[@]}" scripts/test_check_comments.py
+          "${runner[@]}" scripts/check_comments.py --base HEAD^1
       - name: Verify optional dependency boundary
         if: matrix.suite == 'unit'
         run: |

@@ -15,7 +15,6 @@ export const METADATA_FIELDS = fields.map((field) => ({
   },
 }));
 
-// Preferences are browser-local; failed persistence retains this document's choice.
 let documentChoice: { value: MetadataPreferences; pending: boolean } | null = null;
 
 export function readMetadataPreferences(): MetadataPreferences {
@@ -39,7 +38,5 @@ export function writeMetadataPreferences(preferences: MetadataPreferences): void
   try {
     window.localStorage.setItem(METADATA_PREFERENCE_STORAGE_KEY, raw);
     documentChoice.pending = false;
-  } catch {
-    // Optional storage must not discard the user's current display choice.
-  }
+  } catch {}
 }

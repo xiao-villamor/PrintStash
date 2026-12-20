@@ -77,8 +77,6 @@ def stranded_attempts(now: datetime):
 
 
 def _lock_uploading(session: Session, job_id: int) -> bool:
-    # Dispatch transitions take the job lock before the lease lock. This
-    # serializes start and reconciliation across API processes on both stores.
     return (
         session.exec(
             update(PrintJob)
@@ -114,8 +112,6 @@ def reconcile_attempt(session: Session, job: PrintJob, now: datetime) -> bool:
         and job.spool_selection_target is not None
         and job.start_requested_at is None
     ):
-        # A managed lease alone allows a transfer. The start fence cannot
-        # succeed after this transaction has settled the still-uploading job.
         return fail(
             session,
             job.id,
@@ -353,7 +349,6 @@ def _settle_expired_direct(
 
 
 def _revision_available(session: Session, file_id: int, model_id: int) -> bool:
-    # Read the pair in one statement, independent of any cached ORM objects.
     return (
         session.exec(
             select(col(File.id))
@@ -419,7 +414,6 @@ def begin_start(
         )
         if result.rowcount != 1:
             if claim is not None:
-                # The stranded-attempt owner settles an expired lease.
                 raise StockStartRefused("stock_review_required", needs_hold_check=False)
             if stock is not None and _settle_expired_direct(session, job, stock, now):
                 session.commit()
@@ -470,7 +464,6 @@ def begin_start(
         elif job.source == "vault" and not _revision_available(
             session, job.file_id, job.model_id
         ):
-            # A transfer receipt proves delivery, not continued permission to print.
             raise ProviderError(REVISION_UNAVAILABLE, code=REVISION_UNAVAILABLE)
         job.start_requested_at = now
         job.start_confirmed_at = None
@@ -500,7 +493,6 @@ def confirm_start(session: Session, job_id: int, requested_at: datetime) -> bool
         )
         .values(
             start_confirmed_at=now,
-            # CASE literals need the mapped enum and timestamp types on both stores.
             state=case(
                 (uploading, literal(PrintJobState.STARTED, columns.state.type)),
                 else_=state,
@@ -584,8 +576,6 @@ def lock_stock_settlement(session: Session, jobs: Sequence[PrintJob]) -> None:
 
 
 def release(session: Session, job_id: int) -> None:
-    # Queue dispatch acknowledges STARTED and releases the fence in the same
-    # transaction. Capture that handoff here for all dispatch entry points.
     started = session.exec(
         select(PrintJob)
         .where(col(PrintJob.id) == job_id, col(PrintJob.state) == PrintJobState.STARTED)
@@ -665,8 +655,6 @@ def settle_unknown(
 ) -> bool:
     """Compare and set so an operator decision and an MQTT report cannot both win."""
     assert job.id is not None
-    # A matching terminal frame can rebind and finish the run in this
-    # transaction. Take stock before even the first, intermediate state write.
     if job.spool_selection_target is not None:
         current = production_attempts.lock_job(session, job.id)
         if current is None:
@@ -706,7 +694,5 @@ def settle_unknown(
     )
     release(session, job.id)
     if resolution is DispatchResolution.DID_NOT_PRINT:
-        # A migrated direct send can have an open reservation without a
-        # requester or a queue claim. The winning resolution proves no start.
         spool_reservations.stage_no_start(session, job, confirmed=True)
     return True

@@ -121,7 +121,6 @@ export function semanticNeighborsOptions(query: NeighborQuery | null) {
     retry: false,
   });
 }
-// Canonical library readers remain injected seams pending the coordinator's M10 owner cutover.
 export function similarityModelOptions(id: number, read = getModel) {
   return queryOptions({
     queryKey: queryKeys.model(id),

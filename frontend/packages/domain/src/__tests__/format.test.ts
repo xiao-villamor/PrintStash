@@ -109,8 +109,6 @@ describe("formatPercent, formatTemperature, formatGrams, formatMillimeters, form
   });
 
   it("preserve a meaningful zero for percent and temperature", () => {
-    // 0% infill (vase mode) and a 0 °C unheated bed are real measurements, not
-    // missing data — they must not collapse to an em dash.
     expect(formatPercent(0)).toBe("0%");
     expect(formatTemperature(0)).toBe("0°C");
   });
@@ -164,8 +162,6 @@ describe("timeAgo", () => {
   });
 
   it("timeAgoShort falls back to a date past the week it counts in days", () => {
-    // Beyond a week "N days ago" stops being something a reader can place, so
-    // the absolute date takes over.
     freezeAt("2026-06-14T12:00:00Z");
 
     expect(timeAgoShort("2026-05-01T12:00:00Z")).toBe("May 1");

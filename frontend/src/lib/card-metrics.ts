@@ -18,7 +18,6 @@ export const CARD_METRIC_OPTIONS = options.map((option) => ({
   },
 }));
 
-// A failed write stays authoritative for this document; reload starts from storage.
 let documentChoice: { value: CardMetrics; pending: boolean } | null = null;
 const copyMetrics = (value: CardMetrics): CardMetrics => [...value];
 
@@ -38,13 +37,10 @@ export function readCardMetrics(): CardMetrics {
 
 export function writeCardMetrics(metrics: CardMetrics): void {
   if (!("window" in globalThis)) return;
-  // Encoding/input failures are not optional persistence failures.
   const raw = JSON.stringify(metrics);
   documentChoice = { value: copyMetrics(metrics), pending: true };
   try {
     window.localStorage.setItem(CARD_METRIC_STORAGE_KEY, raw);
     documentChoice.pending = false;
-  } catch {
-    // Keep the selected browser preference usable until a later write succeeds.
-  }
+  } catch {}
 }

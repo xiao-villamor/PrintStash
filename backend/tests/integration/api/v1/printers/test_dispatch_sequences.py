@@ -315,7 +315,6 @@ class TestDispatchSequences:
         else:
             response = submit(route)
             if boundary == "start" and Action.EXPIRE in actions:
-                # The late ack cannot supersede the reconciler's durable decision.
                 assert response.status_code == 200, response.text
                 assert response.json()["state"] == "failed"
                 assert response.json()["error"] == UNKNOWN

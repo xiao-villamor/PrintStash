@@ -23,10 +23,8 @@ export const METADATA_FIELDS = [
 
 export type MetadataFieldId = (typeof METADATA_FIELDS)[number]["id"];
 
-/** One visibility flag per known metadata field — a closed record, never an open bag. */
 export type MetadataPreferences = { [Field in MetadataFieldId]: boolean };
 
-/** Build a full preference record from a per-field visibility decision. */
 function preferencesFrom(isVisible: (field: MetadataFieldId) => boolean): MetadataPreferences {
   const entries = METADATA_FIELDS.map((field) => [field.id, isVisible(field.id)]);
   // SAFETY: MetadataFieldId is derived from METADATA_FIELDS, so mapping that list
@@ -37,7 +35,6 @@ function preferencesFrom(isVisible: (field: MetadataFieldId) => boolean): Metada
 
 export const DEFAULT_METADATA_PREFERENCES = preferencesFrom(() => true);
 
-/** New fields stay visible when reading a selection from an older release. */
 export function parseMetadataPreferences(raw: string | null): MetadataPreferences {
   if (!raw) return { ...DEFAULT_METADATA_PREFERENCES };
   let payload: unknown;

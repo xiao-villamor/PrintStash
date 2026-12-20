@@ -63,9 +63,12 @@ Rows are cumulative. Revisit the relevant routes if the scope grows.
 
 Before placing or restructuring production code, apply the [code organization
 assessment](.agents/skills/implementation-principles/SKILL.md#code-organization).
-Repeat it across the full affected owners before review. Put durable reasoning
-for non-obvious invariants, ordering, and recovery at the owning seam, with
-rationale in the maintained decision record or guide when appropriate.
+Repeat it across the full affected owners before review. Express invariants
+in the owning types and tests.
+Keep non-obvious decisions in [ADRs](CONTRIBUTING.md#code-comments).
+Use [delete-comment](.agents/skills/delete-comment/SKILL.md) when removing
+comments. Preserve required test headers, safety justifications, directives,
+API documentation and legal notices.
 
 ## Agent skills
 

@@ -345,7 +345,6 @@ export function useFleetSpoolLevels(options?: { enabled?: boolean }) {
   });
 }
 
-// Migrated option owners retain this injected facade until the M10 caller cutover.
 export function usePrinterProfiles() {
   const api = useQueryApi();
   return useQuery(printerProfilesOptions(api.listPrinterProfiles));

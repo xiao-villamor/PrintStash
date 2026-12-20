@@ -83,4 +83,4 @@ Before calling a change done, grep your own diff for: `or ""`, `or {}`, `or []`,
 length (`[:N]`), `str` parameters that take one of a known set of values, and
 TypeScript `string` where a union exists. For reads, also: nested loops over the
 same set, `.in_(` fed by a Python collection, and a new GET returning a list. Each hit either gets a type, becomes
-an error, or carries a comment saying why absence is a real, handled state.
+an error, or has a test showing how a legitimate absence is handled.

@@ -72,8 +72,8 @@ layer.
   no hardware.
 - A spec may be one long lifecycle (`models.spec.ts`: upload → edit → trash →
   restore → purge). That is the deliberate exception to one-behaviour-per-
-  test: the lifecycle *is* the headline behaviour. Keep sections labelled with
-  `// ── Step ──` comments so a failure points at the phase.
+  test: the lifecycle *is* the headline behaviour. Use named
+  `test.step(...)` calls so the report identifies the failing phase.
 - After adding a spec, add its flow to the coverage list in
   `tests/e2e-real/README.md`. Keep any manual validation records in `reports/`.
 
