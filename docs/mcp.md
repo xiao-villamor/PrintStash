@@ -10,9 +10,8 @@ vault's HTTPS URL in the client and sign in with your PrintStash account.
    with `/mcp`. If this section says MCP is disabled, follow [Enable MCP on your server](#enable-mcp-on-your-server).
 3. Pick your client and follow its steps below. When PrintStash opens in your
    browser, use your usual password or single sign-on, then select **Allow access**.
-   The page lists each permission, the signed-in account, the address the
-   connection returns to and how long access lasts. Allow it only if you started
-   the connection.
+   The page shows what the assistant can do, the account you are signed in with
+   and when access ends. Deny the request if you did not start it.
 
 You can also open **My workspace → Connect MCP** to find Claude, ChatGPT,
 and setup guidance for other assistants.

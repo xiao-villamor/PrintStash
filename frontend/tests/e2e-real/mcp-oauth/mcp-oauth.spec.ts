@@ -171,7 +171,7 @@ test.describe("MCP OAuth through the bundled proxy", () => {
     await expect(page).toHaveURL(/\/login\?mcp_request=[A-Za-z0-9_-]{43}$/);
     await signIn(page);
     await expect(
-      page.getByRole("heading", { name: `Connect ${CLIENT_NAME} to PrintStash` }),
+      page.getByRole("heading", { name: `${CLIENT_NAME} wants access to PrintStash` }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Allow access" }).click();
     const returned = await callback.next();
@@ -270,7 +270,7 @@ test.describe("MCP OAuth through the bundled proxy", () => {
       );
 
       await expect(
-        page.getByRole("heading", { name: `Conectar ${CLIENT_NAME} con PrintStash` }),
+        page.getByRole("heading", { name: `${CLIENT_NAME} quiere acceder a PrintStash` }),
       ).toBeVisible();
       await expect(page.getByRole("button", { name: "Permitir acceso" })).toBeEnabled();
       await expect(page.locator("html")).toHaveClass("dark");
@@ -316,7 +316,9 @@ test.describe("MCP OAuth through the bundled proxy", () => {
     const response = await page.goto(`/mcp/consent/${randomBytes(32).toString("base64url")}`);
 
     expect(response?.status()).toBe(400);
-    await expect(page.getByText("This authorization request has expired.")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "This authorization request has expired" }),
+    ).toBeVisible();
     await expect(page.getByRole("heading", { name: "Page not found" })).toHaveCount(0);
   });
 });

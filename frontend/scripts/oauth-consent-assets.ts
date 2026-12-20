@@ -2,6 +2,7 @@ import type { Plugin } from "vite";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brandMarkOutline, brandMarkViewBox } from "../src/components/brand-geometry.ts";
 import { localeDefinitions } from "../src/locales/catalogs.ts";
 
 const SOURCE = resolve(dirname(fileURLToPath(import.meta.url)), "../src");
@@ -69,7 +70,36 @@ export function oauthConsentScript(): string {
   })();\n`;
 }
 
-/** Serves the two static files the MCP consent page links to at fixed URLs. */
+/**
+ * The finished print of the sign-in screen, as a still. The page places it with
+ * `<use>`, so its strokes and fills follow the page's theme properties.
+ */
+export function oauthConsentArt(): string {
+  const plate = 240;
+  const step = 20;
+  const layers = 4;
+  const layerHeight = 10.5;
+  const scale = 18;
+  // AuthPrintArt's projection: plate coordinates to the isometric view.
+  const raised = (height: number) => `matrix(0.75 0.39 -0.75 0.39 0 ${-height})`;
+  const centred = `scale(${scale}) translate(${-brandMarkViewBox / 2} ${-brandMarkViewBox / 2})`;
+  const line = 'vector-effect="non-scaling-stroke"';
+  const grid = Array.from({ length: (2 * plate) / step - 1 }, (_, index) => {
+    const at = (index + 1) * step - plate;
+    return `M${at} ${-plate}V${plate}M${-plate} ${at}H${plate}`;
+  }).join("");
+  const infill = Array.from({ length: (4 * plate) / 9 }, (_, index) => {
+    const at = index * 9 - 2 * plate;
+    return `M${at} ${-plate}l${2 * plate} ${2 * plate}`;
+  }).join("");
+  const contours = Array.from({ length: layers }, (_, index) => {
+    const top = index === layers - 1;
+    return `<g transform="${raised((index + 1) * layerHeight)}"><path transform="${centred}" d="${brandMarkOutline}" fill="var(--art-fill)" stroke="var(--art-line)" stroke-width="1.35" stroke-opacity="${top ? 1 : 0.62}" ${line}/></g>`;
+  }).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-366 -240 732 434"><defs><clipPath id="top"><path transform="${centred}" d="${brandMarkOutline}"/></clipPath></defs><g id="print" fill="none"><path transform="${raised(0)}" d="M${-plate} ${-plate}H${plate}V${plate}H${-plate}Z${grid}" stroke="var(--art-grid)" ${line}/>${contours}<g transform="${raised(layers * layerHeight)}" clip-path="url(#top)"><path d="${infill}" stroke="var(--art-line)" stroke-opacity="0.5" ${line}/></g></g></svg>`;
+}
+
+/** Serves the static files the MCP consent page links to at fixed URLs. */
 export function oauthConsentAssets(): Plugin {
   return {
     name: "printstash-oauth-consent-assets",
@@ -84,6 +114,9 @@ export function oauthConsentAssets(): Plugin {
           response.end(
             oauthConsentStylesheet(`/node_modules/@fontsource-variable/inter/files/${INTER}`),
           );
+        } else if (pathname === "/oauth-consent-art.svg") {
+          response.setHeader("Content-Type", "image/svg+xml");
+          response.end(oauthConsentArt());
         } else next();
       });
     },
@@ -94,6 +127,11 @@ export function oauthConsentAssets(): Plugin {
       );
       if (!inter) throw new Error(`oauth_consent_font_missing: ${INTER}`);
       this.emitFile({ type: "asset", fileName: "oauth-consent.js", source: oauthConsentScript() });
+      this.emitFile({
+        type: "asset",
+        fileName: "oauth-consent-art.svg",
+        source: oauthConsentArt(),
+      });
       this.emitFile({
         type: "asset",
         fileName: "oauth-consent.css",

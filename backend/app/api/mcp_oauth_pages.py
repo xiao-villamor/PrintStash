@@ -26,7 +26,6 @@ from app.modules.identity.mcp_oauth import (
     PRINTER_READ_SCOPE,
     READ_SCOPE,
     REFRESH_TTL,
-    SCOPES,
     UPLOAD_SCOPE,
     Consent,
 )
@@ -34,53 +33,54 @@ from app.modules.identity.mcp_oauth import (
 # English of the `oauth.*` messages. tests/repo/test_oauth_consent_copy.py keeps
 # it equal to frontend/src/locales/en.json.
 COPY = {
-    "oauth.title": "Connect {client} to PrintStash",
-    "oauth.intro": "Allow access only if you started this connection from {client}.",
-    "oauth.permissions": "What it can do",
-    "oauth.read": "Read your library",
-    "oauth.readHelp": "Search the library and download files you can read.",
+    "oauth.title": "{client} wants access to PrintStash",
+    "oauth.account": "You are signed in as {account}. It can only do what your account can do.",
+    "oauth.library": "Your library",
+    "oauth.read": "Search and download files",
     "oauth.upload": "Upload models",
-    "oauth.uploadHelp": "Add models to collections you can edit.",
-    "oauth.edit": "Edit models",
-    "oauth.editHelp": "Edit, tag and move models in collections you can edit.",
-    "oauth.printersRead": "View printers",
-    "oauth.printersReadHelp": "Read printer status, print jobs and print cost comparisons for printers you can access.",
-    "oauth.printersQueue": "Manage the print queue",
-    "oauth.printersQueueHelp": "Queue, reorder, reassign, retry and remove print jobs on printers you can print to. A queued job may start automatically.",
-    "oauth.printersControl": "Control active prints",
-    "oauth.printersControlHelp": "Pause, resume or cancel active prints on printers you can control.",
-    "oauth.admin": "Administer PrintStash",
-    "oauth.adminHelp": "Manage settings and remote library connections and read vault-wide print statistics.",
-    "oauth.affectsPrinters": "Affects printers",
-    "oauth.administrator": "Administrator",
-    "oauth.adminWithheld": "{client} also asked to administer PrintStash. Your account is not an administrator, so that access is not included.",
-    "oauth.account": "Signed in as",
-    "oauth.returnsTo": "Returns to",
-    "oauth.duration": "Access lasts",
-    "oauth.durationValue": "Up to {days} days, then it asks again",
+    "oauth.edit": "Edit, tag and move models",
+    "oauth.printers": "Your printers",
+    "oauth.printersRead": "Check status, print jobs and costs",
+    "oauth.printersQueue": "Add, reorder, reassign, retry and remove queued jobs",
+    "oauth.printersQueueNote": "A queued job can start printing without asking you.",
+    "oauth.printersControl": "Pause, resume and cancel prints",
+    "oauth.administration": "Administration",
+    "oauth.admin": "Change settings, manage remote libraries and read all print statistics",
+    "oauth.adminWithheld": "It also asked for administrator access. Your account does not have that, so it will not get it.",
+    "oauth.unexpected": "If you did not start this from {client}, deny it.",
     "oauth.allow": "Allow access",
     "oauth.deny": "Deny access",
-    "oauth.expiredTitle": "Request expired",
-    "oauth.expired": "This authorization request has expired. A request lasts {minutes} minutes and can be answered once. Start the connection again from your assistant.",
-    "oauth.signInTitle": "Sign in again",
-    "oauth.signInHelp": "Sign in again before approving access.",
+    "oauth.terms": "You will return to {address}. Access ends after {days} days.",
+    "oauth.expiredTitle": "This authorization request has expired",
+    "oauth.expired": "Requests last {minutes} minutes and can be answered once. Start again from your assistant.",
+    "oauth.signInTitle": "Your session ended",
+    "oauth.signInHelp": "Sign in again to answer this request.",
     "oauth.signIn": "Sign in",
-    "oauth.originTitle": "Approval blocked",
-    "oauth.origin": "Invalid authorization origin. The approval did not come from {address}. Start the connection again from your assistant.",
+    "oauth.originTitle": "This answer was blocked",
+    "oauth.origin": "It came from a different address. Open PrintStash at {address} and start again from your assistant.",
 }
 
-# Message for each scope, and the consequence worth flagging beside it.
-_PERMISSIONS = {
-    READ_SCOPE: ("oauth.read", None),
-    UPLOAD_SCOPE: ("oauth.upload", None),
-    EDIT_SCOPE: ("oauth.edit", None),
-    PRINTER_READ_SCOPE: ("oauth.printersRead", None),
-    PRINTER_QUEUE_SCOPE: ("oauth.printersQueue", "oauth.affectsPrinters"),
-    PRINTER_CONTROL_SCOPE: ("oauth.printersControl", "oauth.affectsPrinters"),
-    ADMIN_SCOPE: ("oauth.admin", "oauth.administrator"),
-}
-# Administration reads last, after the everyday permissions.
-_ORDER = sorted(SCOPES, key=lambda scope: scope == ADMIN_SCOPE)
+_GROUPS = (
+    (
+        "oauth.library",
+        {
+            READ_SCOPE: "oauth.read",
+            UPLOAD_SCOPE: "oauth.upload",
+            EDIT_SCOPE: "oauth.edit",
+        },
+    ),
+    (
+        "oauth.printers",
+        {
+            PRINTER_READ_SCOPE: "oauth.printersRead",
+            PRINTER_QUEUE_SCOPE: "oauth.printersQueue",
+            PRINTER_CONTROL_SCOPE: "oauth.printersControl",
+        },
+    ),
+    ("oauth.administration", {ADMIN_SCOPE: "oauth.admin"}),
+)
+# What a permission's name does not say on its own.
+_NOTES = {PRINTER_QUEUE_SCOPE: "oauth.printersQueueNote"}
 
 
 def _message(tag: str, key: str, *, css: str = "", **values: str | int) -> str:
@@ -91,7 +91,12 @@ def _message(tag: str, key: str, *, css: str = "", **values: str | int) -> str:
 
 
 def _page(
-    issuer: str, body: str, *, status_code: int = 200, form_action: str = "'none'"
+    issuer: str,
+    body: str,
+    *,
+    css: str = "message",
+    status_code: int = 200,
+    form_action: str = "'none'",
 ) -> HTMLResponse:
     return HTMLResponse(
         f"""<!doctype html>
@@ -105,7 +110,7 @@ def _page(
 </head>
 <body>
 <header><span class="brand-mark" aria-hidden="true"></span>PrintStash</header>
-<main>{body}</main>
+<main class="{css}">{body}</main>
 <script src="/oauth-consent.js"></script>
 </body>
 </html>""",
@@ -124,41 +129,43 @@ def _page(
 
 
 def consent_page(issuer: str, nonce: str, grant: Consent, user: User) -> HTMLResponse:
-    requested = grant.params.scopes or []
+    requested = set(grant.params.scopes or [])
+    withheld = ADMIN_SCOPE in requested and not user.is_superuser
+    if withheld:
+        requested.remove(ADMIN_SCOPE)
     client = grant.client_name
-    permissions = ""
-    for scope in _ORDER:
-        if scope not in requested or (scope == ADMIN_SCOPE and not user.is_superuser):
-            continue
-        key, consequence = _PERMISSIONS[scope]
-        flag = _message("span", consequence, css="chip") if consequence else ""
-        permissions += (
-            f'<li><div class="permission">{_message("strong", key)}{flag}</div>'
-            f"{_message('p', f'{key}Help')}</li>"
+    groups = ""
+    for heading, permissions in _GROUPS:
+        items = "".join(
+            f"<li>{_message('span', key)}"
+            f"{_message('small', _NOTES[scope]) if scope in _NOTES else ''}</li>"
+            for scope, key in permissions.items()
+            if scope in requested
         )
-    withheld = (
-        _message("p", "oauth.adminWithheld", css="note", client=client)
-        if ADMIN_SCOPE in requested and not user.is_superuser
-        else ""
-    )
+        if items:
+            groups += f"<section>{_message('h2', heading)}<ul>{items}</ul></section>"
+    note = _message("p", "oauth.adminWithheld", css="quiet") if withheld else ""
     target = urlsplit(str(grant.params.redirect_uri))
     path = f"{CONSENT_PATH}/{nonce}"
     return _page(
         issuer,
-        f"""{_message("h1", "oauth.title", client=client)}
-{_message("p", "oauth.intro", css="intro", client=client)}
-{_message("h2", "oauth.permissions")}
-<ul>{permissions}</ul>
-{withheld}
-<dl>
-<div>{_message("dt", "oauth.account")}<dd>{html.escape(user.username)}</dd></div>
-<div>{_message("dt", "oauth.returnsTo")}<dd>{html.escape(target.netloc)}</dd></div>
-<div>{_message("dt", "oauth.duration")}{_message("dd", "oauth.durationValue", days=REFRESH_TTL // 86_400)}</div>
-</dl>
+        f"""<div class="who">
+{_message("h1", "oauth.title", client=client)}
+{_message("p", "oauth.account", css="quiet", account=user.username)}
+<svg viewBox="-366 -240 732 434" aria-hidden="true"><use href="/oauth-consent-art.svg#print"/></svg>
+</div>
+<div class="what">
+{groups}{note}
+<div class="answer">
+{_message("p", "oauth.unexpected", client=client)}
 <div class="actions">
 <form method="post" action="{path}?decision=deny">{_message("button", "oauth.deny", css="outline")}</form>
 <form method="post" action="{path}?decision=allow">{_message("button", "oauth.allow")}</form>
+</div>
+{_message("p", "oauth.terms", css="terms", address=target.netloc, days=REFRESH_TTL // 86_400)}
+</div>
 </div>""",
+        css="split",
         # The approval redirects to the client, which browsers check here too.
         form_action=f"'self' {target.scheme}://{target.netloc}",
     )
@@ -168,7 +175,7 @@ def expired_page(issuer: str) -> HTMLResponse:
     return _page(
         issuer,
         _message("h1", "oauth.expiredTitle")
-        + _message("p", "oauth.expired", css="intro", minutes=CONSENT_TTL // 60),
+        + _message("p", "oauth.expired", css="quiet", minutes=CONSENT_TTL // 60),
         status_code=400,
     )
 
@@ -178,7 +185,7 @@ def sign_in_page(issuer: str, location: str) -> HTMLResponse:
     return _page(
         issuer,
         _message("h1", "oauth.signInTitle")
-        + _message("p", "oauth.signInHelp", css="intro")
+        + _message("p", "oauth.signInHelp", css="quiet")
         + f'<div class="actions">{link}</div>',
         status_code=401,
     )
@@ -188,6 +195,6 @@ def invalid_origin_page(issuer: str) -> HTMLResponse:
     return _page(
         issuer,
         _message("h1", "oauth.originTitle")
-        + _message("p", "oauth.origin", css="intro", address=issuer),
+        + _message("p", "oauth.origin", css="quiet", address=issuer),
         status_code=403,
     )

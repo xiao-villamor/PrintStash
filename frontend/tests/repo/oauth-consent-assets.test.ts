@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  oauthConsentArt,
   oauthConsentScript,
   oauthConsentStylesheet,
   themeTokens,
@@ -61,14 +62,14 @@ describe("oauthConsentScript", () => {
 
     showPage();
 
-    expect(document.querySelector("h1")?.textContent).toBe("Connect Codex to PrintStash");
+    expect(document.querySelector("h1")?.textContent).toBe("Codex wants access to PrintStash");
   });
 
   it("writes a hostile client name as text", () => {
     showPage(HOSTILE);
 
     expect(document.querySelector("img")).toBeNull();
-    expect(document.querySelector("h1")?.textContent).toBe(`Connect ${HOSTILE} to PrintStash`);
+    expect(document.querySelector("h1")?.textContent).toBe(`${HOSTILE} wants access to PrintStash`);
   });
 
   it("keeps the server's text when a message is unknown", () => {
@@ -107,5 +108,15 @@ describe("oauthConsentStylesheet", () => {
 
   it("fails when the theme block cannot be found", () => {
     expect(() => themeTokens("body { margin: 0 }")).toThrow("theme_tokens_missing");
+  });
+});
+
+describe("oauthConsentArt", () => {
+  it("takes every colour from the page that shows it", () => {
+    const colours = [...oauthConsentArt().matchAll(/(?:fill|stroke)="([^"]+)"/g)];
+
+    expect(new Set(colours.map(([, colour]) => colour))).toEqual(
+      new Set(["none", "var(--art-fill)", "var(--art-grid)", "var(--art-line)"]),
+    );
   });
 });

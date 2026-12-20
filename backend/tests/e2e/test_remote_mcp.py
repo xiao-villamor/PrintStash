@@ -1556,18 +1556,20 @@ class TestRemoteConsent:
         assert shown.status_code == 200
         return shown
 
-    async def test_flags_permissions_that_act_on_printers(self, remote, api):
+    async def test_groups_permissions_by_what_they_reach(self, remote, api):
         _, url = await self.request_access(
-            remote, scope="printstash:read printstash:printers:control"
+            remote, scope="printstash:printers:queue printstash:read"
         )
 
         shown = await self.review(remote, api, url)
 
-        assert re.findall(r'<strong data-message="([^"]+)"', shown.text) == [
+        assert re.findall(r'<(?:h2|span|small) data-message="([^"]+)"', shown.text) == [
+            "oauth.library",
             "oauth.read",
-            "oauth.printersControl",
+            "oauth.printers",
+            "oauth.printersQueue",
+            "oauth.printersQueueNote",
         ]
-        assert shown.text.count('data-message="oauth.affectsPrinters"') == 1
 
     async def test_says_when_administrator_access_is_withheld(
         self, remote, api, e2e_db
@@ -1580,7 +1582,7 @@ class TestRemoteConsent:
         shown = await self.review(remote, api, url, "remote-viewer")
 
         assert 'data-message="oauth.admin"' not in shown.text
-        assert "that access is not included" in shown.text
+        assert 'data-message="oauth.adminWithheld"' in shown.text
 
     async def test_shows_a_hostile_client_name_as_text(self, remote, api):
         _, url = await self.request_access(
