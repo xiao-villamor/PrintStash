@@ -20,12 +20,12 @@ from pathlib import Path
 
 # Owners that must never depend back on an owner within the listed scopes once
 # that owner depends on them. Every relation named here is one-way today, so the
-# contract needs no exceptions. Existing mutual owners, such as storage and
-# library or app.core and identity, stay outside it instead of being recorded as
-# accepted debt.
+# contract needs no exceptions. Other mutual owners stay outside the contract
+# until their dependency direction is resolved.
 ONE_WAY_OWNERS: Mapping[str, tuple[str, ...]] = {
     "app.db": ("app.modules",),
     "app.modules.identity": ("app.modules",),
+    "app.modules.storage": ("app.modules.library",),
     "app.core": ("app.modules.library", "app.modules.storage"),
 }
 _KIND_STRENGTH = {"runtime": 0, "deferred": 1, "type": 2}

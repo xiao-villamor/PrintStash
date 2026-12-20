@@ -43,7 +43,7 @@ from app.db.models import (
     VaultAuditRunState,
 )
 from app.db.scopes import live
-from app.modules.library.model_views.access import accessible_live_model_ids_stmt
+from app.modules.identity.rbac import accessible_live_model_ids_stmt
 from app.modules.storage.capacity import CapacityResource
 from app.modules.storage.capacity_policy import CapacityPolicy
 from app.modules.storage.storage_backend.contracts import StorageCollisionError

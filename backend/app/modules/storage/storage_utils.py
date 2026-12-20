@@ -24,7 +24,7 @@ from app.db.models import (
     ModelSourceCover,
     MultipartModel,
 )
-from app.modules.library import collection_covers
+from app.modules.storage.collection_images import cover_filename
 from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 
@@ -173,7 +173,7 @@ def ownership_snapshot(
             for collection_id, name in _COLLECTION_IMAGE_RE.findall(row.readme or "")
             if int(collection_id) == row.id
         }
-        cover = collection_covers.image_filename(row)
+        cover = cover_filename(row)
         if cover is not None:
             names.add(cover)
         for name in sorted(names):
