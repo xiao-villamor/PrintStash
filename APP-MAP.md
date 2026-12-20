@@ -174,6 +174,7 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 - **Component** — [forwards a recognised structured filter](frontend/src/components/__tests__/model-grid.test.tsx) checks the request’s `file_type` values.
 - **HTTP** — [test_filters_collection_before_pagination](backend/tests/integration/api/v1/models/test_browse.py) checks that the collection scope applies before the page limit.
 - **Browser** — [filters a real Model through compact pickers](frontend/tests/e2e-real/library-filters.spec.ts) toggles **On a printer** and checks the uploaded Model disappears and returns.
+- **Back and reload** — [Library roundtrip](frontend/tests/e2e-real/library-roundtrip.spec.ts) checks that the collection, G-code filter, URL and visible Models survive a visit to Model detail and a reload. From `frontend/`, run [`pnpm --silent test:e2e:library`](frontend/tests/e2e-real/README.md#library-roundtrip).
 
 **Prepare print → Revision.** [SendToButtons](frontend/src/components/model-detail/send-to-buttons.tsx) passes the direct selection to [sendToPrinter](frontend/src/lib/api/printers.ts). The [printer route](backend/app/api/v1/printers.py) accepts [SendToPrinter](backend/app/schemas/printers.py) at `POST /api/v1/printers/{printer_id}/send` and delegates to [send_to_printer](backend/app/modules/printing/dispatch.py).
 
