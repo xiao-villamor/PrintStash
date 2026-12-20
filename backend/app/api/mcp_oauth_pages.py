@@ -34,53 +34,58 @@ from app.modules.identity.mcp_oauth import (
 # it equal to frontend/src/locales/en.json.
 COPY = {
     "oauth.title": "{client} wants access to PrintStash",
-    "oauth.account": "You are signed in as {account}. It can only do what your account can do.",
-    "oauth.library": "Your library",
-    "oauth.read": "Search and download files",
+    "oauth.account": "Signed in as {account}. Access is limited to what your account can do.",
+    "oauth.library": "Library",
+    "oauth.read": "View and download files",
     "oauth.upload": "Upload models",
-    "oauth.edit": "Edit, tag and move models",
-    "oauth.printers": "Your printers",
-    "oauth.printersRead": "Check status, print jobs and costs",
-    "oauth.printersQueue": "Add, reorder, reassign, retry and remove queued jobs",
-    "oauth.printersQueueNote": "A queued job can start printing without asking you.",
-    "oauth.printersControl": "Pause, resume and cancel prints",
+    "oauth.edit": "Edit and organize models",
+    "oauth.printers": "Printers",
+    "oauth.printersRead": "View status, jobs and costs",
+    "oauth.printersQueue": "Manage the queue and start prints",
+    "oauth.printersControl": "Pause, resume or cancel prints",
     "oauth.administration": "Administration",
-    "oauth.admin": "Change settings, manage remote libraries and read all print statistics",
-    "oauth.adminWithheld": "It also asked for administrator access. Your account does not have that, so it will not get it.",
-    "oauth.unexpected": "If you did not start this from {client}, deny it.",
+    "oauth.admin": "Manage settings and remote libraries",
+    "oauth.adminStatistics": "View all print statistics",
+    "oauth.adminWithheld": "Administrator access was also requested, but your account cannot grant it.",
+    "oauth.unexpected": "Only allow this if you started it from {client}.",
     "oauth.allow": "Allow access",
-    "oauth.deny": "Deny access",
-    "oauth.terms": "You will return to {address}. Access ends after {days} days.",
+    "oauth.deny": "Deny",
+    "oauth.terms": "Access lasts {days} days. You will return to {address}.",
     "oauth.expiredTitle": "This authorization request has expired",
-    "oauth.expired": "Requests last {minutes} minutes and can be answered once. Start again from your assistant.",
+    "oauth.expired": "Requests are valid for {minutes} minutes and can only be used once. Start again from your assistant.",
     "oauth.signInTitle": "Your session ended",
     "oauth.signInHelp": "Sign in again to answer this request.",
     "oauth.signIn": "Sign in",
-    "oauth.originTitle": "This answer was blocked",
-    "oauth.origin": "It came from a different address. Open PrintStash at {address} and start again from your assistant.",
+    "oauth.originTitle": "This request was blocked",
+    "oauth.origin": "It was sent from another address. Open PrintStash at {address} and start again from your assistant.",
 }
 
 _GROUPS = (
     (
         "oauth.library",
-        {
-            READ_SCOPE: "oauth.read",
-            UPLOAD_SCOPE: "oauth.upload",
-            EDIT_SCOPE: "oauth.edit",
-        },
+        (
+            (READ_SCOPE, "oauth.read"),
+            (UPLOAD_SCOPE, "oauth.upload"),
+            (EDIT_SCOPE, "oauth.edit"),
+        ),
     ),
     (
         "oauth.printers",
-        {
-            PRINTER_READ_SCOPE: "oauth.printersRead",
-            PRINTER_QUEUE_SCOPE: "oauth.printersQueue",
-            PRINTER_CONTROL_SCOPE: "oauth.printersControl",
-        },
+        (
+            (PRINTER_READ_SCOPE, "oauth.printersRead"),
+            # A queued job can start on its own, so the queue also starts prints.
+            (PRINTER_QUEUE_SCOPE, "oauth.printersQueue"),
+            (PRINTER_CONTROL_SCOPE, "oauth.printersControl"),
+        ),
     ),
-    ("oauth.administration", {ADMIN_SCOPE: "oauth.admin"}),
+    (
+        "oauth.administration",
+        (
+            (ADMIN_SCOPE, "oauth.admin"),
+            (ADMIN_SCOPE, "oauth.adminStatistics"),
+        ),
+    ),
 )
-# What a permission's name does not say on its own.
-_NOTES = {PRINTER_QUEUE_SCOPE: "oauth.printersQueueNote"}
 
 
 def _message(tag: str, key: str, *, css: str = "", **values: str | int) -> str:
@@ -137,10 +142,7 @@ def consent_page(issuer: str, nonce: str, grant: Consent, user: User) -> HTMLRes
     groups = ""
     for heading, permissions in _GROUPS:
         items = "".join(
-            f"<li>{_message('span', key)}"
-            f"{_message('small', _NOTES[scope]) if scope in _NOTES else ''}</li>"
-            for scope, key in permissions.items()
-            if scope in requested
+            _message("li", key) for scope, key in permissions if scope in requested
         )
         if items:
             groups += f"<section>{_message('h2', heading)}<ul>{items}</ul></section>"

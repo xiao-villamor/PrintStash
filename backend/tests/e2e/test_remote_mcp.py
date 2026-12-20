@@ -848,7 +848,7 @@ class TestRemoteMcp:
             )
             review = await client.get(consent_url)
             assert "OAuth fixture" in review.text
-            assert "move models" in review.text
+            assert "organize models" in review.text
             denied = await client.post(
                 consent_url,
                 params={"decision": "allow"},
@@ -1563,12 +1563,11 @@ class TestRemoteConsent:
 
         shown = await self.review(remote, api, url)
 
-        assert re.findall(r'<(?:h2|span|small) data-message="([^"]+)"', shown.text) == [
+        assert re.findall(r'<(?:h2|li) data-message="([^"]+)"', shown.text) == [
             "oauth.library",
             "oauth.read",
             "oauth.printers",
             "oauth.printersQueue",
-            "oauth.printersQueueNote",
         ]
 
     async def test_says_when_administrator_access_is_withheld(

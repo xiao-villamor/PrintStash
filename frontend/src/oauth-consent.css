@@ -119,38 +119,37 @@ h1 {
 .what {
   display: flex;
   flex-direction: column;
-  gap: 20px;
   padding: 40px;
+}
+
+section {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  padding-bottom: 16px;
+}
+
+section + section,
+section + .quiet {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
 }
 
 h2 {
   color: var(--muted-foreground);
-  font-size: 0.8125rem;
+  font-size: inherit;
   font-weight: 400;
 }
 
 ul {
   display: grid;
-  gap: 6px;
-  margin-top: 6px;
+  gap: 4px;
   padding: 0;
-  font-size: 1rem;
-  font-weight: 500;
-  line-height: 1.4;
   list-style: none;
-}
-
-small {
-  display: block;
-  color: var(--warning);
-  font-size: 0.875rem;
-  font-weight: 400;
 }
 
 .answer {
   margin-top: auto;
-  padding-top: 20px;
-  border-top: 1px solid var(--border);
+  padding-top: 32px;
 }
 
 .actions {
@@ -166,7 +165,6 @@ small {
 .terms {
   margin-top: 12px;
   color: var(--muted-foreground);
-  font-size: 0.75rem;
 }
 
 button,

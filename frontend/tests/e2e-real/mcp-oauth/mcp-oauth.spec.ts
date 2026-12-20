@@ -286,7 +286,7 @@ test.describe("MCP OAuth through the bundled proxy", () => {
         authorizationUrl(endpoints, clientId, callback.redirectUri, "denied", "d".repeat(64)),
       );
 
-      await page.getByRole("button", { name: "Deny access" }).click();
+      await page.getByRole("button", { name: "Deny" }).click();
       const returned = await callback.next();
 
       expect(returned.searchParams.get("error")).toBe("access_denied");
