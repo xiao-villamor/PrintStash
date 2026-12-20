@@ -2289,12 +2289,16 @@ describe("ModelBrowser", () => {
       });
       const dialog = await screen.findByRole("dialog", { name: "New collection" });
       await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      // The closed dialog remains mounted during its exit transition.
+      // Any dialog after Back must belong to the restored entry.
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
       const location = screen.getByTestId("vault-location");
       await waitFor(() => expect(location).toHaveTextContent("cid=1"));
       const origin = location.textContent;
       expect(origin).toContain("file_type=gcode");
       expect(origin).not.toContain("newCollection");
       await user.click(screen.getByRole("button", { name: "Open multipart location" }));
+      expect(location).toHaveTextContent("type=multipart");
       await user.click(screen.getByRole("button", { name: "History back" }));
       expect(location.textContent).toBe(origin);
       expect(screen.queryByRole("dialog")).toBeNull();
