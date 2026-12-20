@@ -17,6 +17,7 @@ const OXLINT = join(FRONTEND_ROOT, "node_modules/.bin/oxlint");
 const PRODUCTION_CONFIG = join(FRONTEND_ROOT, ".oxlintrc.json");
 const EFFECTS_CONFIG = join(FRONTEND_ROOT, "scripts/oxlint-effects.json");
 const RULE = "anti-slop(no-effect-derived-state)";
+const RENDER_TOTAL = "const total = items.length";
 
 /** Exact copies: rejected by the production lint and reported by `lint:effects`. */
 const exactFixtures = {
@@ -109,7 +110,7 @@ export function Basket({ items, onOpen }: { items: string[]; onOpen: () => void 
 }`,
 };
 
-/** Review candidates: allowed by the production lint and reported by `lint:effects`. */
+/** Review candidates: other production rules can still flag these effects. */
 const reviewFixtures = {
   guardedCopy: `
 import { useEffect, useState } from "react";
@@ -456,14 +457,22 @@ type Diagnostic = {
   filename: string;
   labels: { span: { line: number } }[];
 };
-type LintRun = { status: number | null; diagnostics: Diagnostic[] };
+type LintRun = { status: number | null; files: number; diagnostics: Diagnostic[] };
 
-const fixtures = { ...exactFixtures, ...reviewFixtures, ...ignoredFixtures };
+const fixtures = {
+  ...exactFixtures,
+  ...reviewFixtures,
+  ...ignoredFixtures,
+  renderTotal: `
+export function Basket({ items }: { items: string[] }) {
+  ${RENDER_TOTAL};
+  return total;
+}`,
+};
 
 let root = "";
-let production: LintRun = { status: null, diagnostics: [] };
-let informative: LintRun = { status: null, diagnostics: [] };
-let productionGate: LintRun = { status: null, diagnostics: [] };
+let production: LintRun;
+let informative: LintRun;
 
 function fixturePath(name: string): string {
   return join(root, `${name}.tsx`);
@@ -475,8 +484,13 @@ function lint(args: string[]): LintRun {
     cwd: FRONTEND_ROOT,
     encoding: "utf8",
   });
-  const report: { diagnostics: Diagnostic[] } = JSON.parse(result.stdout);
-  return { status: result.status, diagnostics: report.diagnostics };
+  const report: { number_of_files: number; diagnostics: Diagnostic[] } = JSON.parse(result.stdout);
+  return { status: result.status, files: report.number_of_files, diagnostics: report.diagnostics };
+}
+
+// Match `pnpm lint` on one file so other fixtures cannot determine the exit code.
+function productionGate(name: keyof typeof fixtures): LintRun {
+  return lint(["-c", PRODUCTION_CONFIG, "--deny-warnings", fixturePath(name)]);
 }
 
 beforeAll(() => {
@@ -487,13 +501,6 @@ beforeAll(() => {
   });
   production = lint(["-c", PRODUCTION_CONFIG, ...files]);
   informative = lint(["-c", EFFECTS_CONFIG, ...files]);
-  // `pnpm lint` runs this config with --deny-warnings.
-  productionGate = lint([
-    "-c",
-    PRODUCTION_CONFIG,
-    "--deny-warnings",
-    fixturePath("compilerSkipped"),
-  ]);
 }, 60_000);
 
 afterAll(() => {
@@ -533,20 +540,34 @@ describe("production lint rejects exact copies", () => {
   });
 
   it("fails the production command on the rule alone", () => {
-    expect(productionGate.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([RULE]);
-    expect(productionGate.status).toBe(1);
+    const result = productionGate("compilerSkipped");
+
+    expect(result.diagnostics).toMatchObject([
+      { code: RULE, severity: "error", filename: fixturePath("compilerSkipped") },
+    ]);
+    expect(result.diagnostics[0].message).toContain("`setTotal`");
+    expect(result.diagnostics[0].message).toContain(`\`${RENDER_TOTAL}\``);
+    expect(result.status).toBe(1);
   });
 
   it("explains the render-time replacement for the named setter", () => {
     const [finding] = ruleFindings(production, "directCopy");
     expect(finding.message).toContain("`setTotal`");
-    expect(finding.message).toContain("`const total = items.length`");
+    expect(finding.message).toContain(`\`${RENDER_TOTAL}\``);
   });
 });
 
-describe("production lint leaves review candidates and other effects alone", () => {
+describe("production lint outside exact copies", () => {
+  it("accepts the suggested render-time calculation", () => {
+    const result = productionGate("renderTotal");
+
+    expect(result.files).toBe(1);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.status).toBe(0);
+  });
+
   it.each([...Object.keys(reviewFixtures), ...Object.keys(ignoredFixtures)])(
-    "allows %s",
+    "reports no derived-state error for %s",
     (name) => {
       expect(reportedLines(production, name)).toEqual([]);
     },
@@ -560,7 +581,7 @@ describe("informative lint:effects", () => {
   ])("warns about the exact copy %s", (name, line) => {
     expect(reportedLines(informative, name)).toEqual([line]);
     expect(severities(informative, name)).toEqual(["warning"]);
-    expect(ruleFindings(informative, name)[0].message).toContain("`const total = items.length`");
+    expect(ruleFindings(informative, name)[0].message).toContain(`\`${RENDER_TOTAL}\``);
   });
 
   it.each<[string, ReviewName, number]>([
