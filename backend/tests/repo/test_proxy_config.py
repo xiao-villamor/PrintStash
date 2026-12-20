@@ -183,7 +183,9 @@ class TestFrontendNginxConf:
         conf = (_root() / "frontend" / "nginx.conf").read_text()
 
         assert "map $http_x_forwarded_proto $ps_forwarded_proto" in conf
-        assert "proxy_set_header X-Forwarded-Proto $ps_forwarded_proto;" in conf
+        forwarded = re.findall(r"proxy_set_header X-Forwarded-Proto ([^;]+);", conf)
+        assert len(forwarded) == conf.count("proxy_pass ")
+        assert set(forwarded) == {"$ps_forwarded_proto"}
 
     def test_frontend_sets_browser_security_headers(self) -> None:
         conf = (_root() / "frontend" / "security-headers.conf").read_text()
