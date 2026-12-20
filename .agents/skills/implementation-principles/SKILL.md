@@ -5,7 +5,7 @@ description: Apply PrintStash implementation principles when planning, placing, 
 
 # Implementation principles
 
-Read [codebase-design](../codebase-design/SKILL.md) for depth, leverage,
+Read `codebase-design` for depth, leverage,
 locality, and seam design. Use [CONTEXT.md](../../../CONTEXT.md) to name
 domain concepts and [codebase-architecture](../codebase-architecture/SKILL.md)
 to find their owners. The accepted product contract governs intended behavior.

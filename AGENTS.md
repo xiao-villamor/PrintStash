@@ -10,8 +10,15 @@ services out of the default deployment.
 Follow this file and any narrower `AGENTS.md` in the affected subtree.
 `AGENTS.md` is canonical at each scope. `CLAUDE.md` and `.claude/skills` are
 compatibility symlinks. Put shared local skills under `.agents/skills/`, using
-the narrowest applicable scope. Keep personal instructions in an ignored
-local configuration file.
+the narrowest applicable scope. Allowlist new PrintStash skill directories in
+[.gitignore](.gitignore). Keep personal instructions in an ignored local
+configuration file.
+
+PrintStash tracks its own skills and [skills-lock.json](skills-lock.json).
+To install the pinned [upstream skills](https://github.com/mattpocock/skills)
+on a fresh checkout, run `npx skills install --agent codex --frozen-lockfile`
+from the repository root. Codex and Claude Code share these local copies
+through the `.claude/skills` symlink.
 
 Invoke [printstash](.agents/skills/printstash/SKILL.md) at the start of each
 PrintStash task. Load only the workflow and engineering routes the task needs.
@@ -29,7 +36,7 @@ the [public roadmap](docs/roadmap.md) for planning.
 | Implement or resume an agreed change or issue | [implement-printstash](.agents/skills/implement-printstash/SKILL.md), the local route for `implement` |
 | Review a branch, PR, or diff | [review-printstash](.agents/skills/review-printstash/SKILL.md), using the Standards and Spec axes from `code-review` |
 | Coordinate explicitly requested subagents | [coordinate-printstash](.agents/skills/coordinate-printstash/SKILL.md) |
-| Diagnose a bug or validate a design with a prototype | [diagnosing-bugs](.agents/skills/diagnosing-bugs/SKILL.md) or [prototype](.agents/skills/prototype/SKILL.md), respectively |
+| Diagnose a bug or validate a design with a prototype | `diagnosing-bugs` or `prototype`, respectively |
 | Record durable decisions or reconcile guidance | [settle-printstash](.agents/skills/settle-printstash/SKILL.md) |
 | Commit, push, open a PR, or verify CI | [deliver-printstash](.agents/skills/deliver-printstash/SKILL.md) |
 | Check release readiness, bump versions, or publish | [create-printstash-release](.agents/skills/create-printstash-release/SKILL.md) |
@@ -44,7 +51,7 @@ Rows are cumulative. Revisit the relevant routes if the scope grows.
 
 | Task | Read before editing |
 | --- | --- |
-| Any production code change, including ownership and failure handling | [implementation-principles](.agents/skills/implementation-principles/SKILL.md), with [codebase-design](.agents/skills/codebase-design/SKILL.md) |
+| Any production code change, including ownership and failure handling | [implementation-principles](.agents/skills/implementation-principles/SKILL.md), with `codebase-design` |
 | Module placement, dependency boundaries, or a shared package | [codebase-architecture](.agents/skills/codebase-architecture/SKILL.md) |
 | Backend, configuration, packaging, database, Jobs, or printer providers | [backend-engineering](.agents/skills/backend-engineering/SKILL.md) and its matching references |
 | React, UI, routing, or motion | [frontend-engineering](.agents/skills/frontend-engineering/SKILL.md), plus [ui-capture](.agents/skills/ui-capture/SKILL.md) for visual and motion checks |
@@ -68,8 +75,8 @@ rationale in the maintained decision record or guide when appropriate.
 
 ## Prompt and skill authoring
 
-Load [writing-for-agents](.agents/skills/writing-for-agents/SKILL.md) when
-editing instructions, prompts, skills, or their references. Keep unconditional
+Load `writing-for-agents` when editing instructions, prompts, skills, or
+their references. Keep unconditional
 rules in the applicable `AGENTS.md`, and delegate conditional procedures to
 their owning local skill. Write a narrow discovery description and link
 references from the step that needs them. Use local wrappers to compose
@@ -80,13 +87,11 @@ before editing a skill. Keep managed copies byte-for-byte upstream, including
 metadata and references. Send improvements to the upstream project or record
 them separately. Put PrintStash-specific instructions in the local owner.
 
-Use the [skills CLI](https://github.com/vercel-labs/skills) from the repository
-root. Use `npx skills install --agent codex --frozen-lockfile` to restore the
-tracked selection. For a deliberate upstream version change, use
-`npx skills add https://github.com/mattpocock/skills/tree/<ref> --agent codex --yes --skill <names...>`
-with the selected managed names from the lockfile. Review the resulting
-lockfile and installed files together. Codex reads `.agents/skills` and Claude
-Code uses the shared symlink, so both tools read the same copies.
+For a deliberate upstream version change, use the
+[skills CLI](https://github.com/vercel-labs/skills) from the repository root.
+Run `npx skills add https://github.com/mattpocock/skills/tree/<ref> --agent codex --yes --skill <names...>`
+with the selected names. Review the installed files and commit only the
+lockfile for the update.
 
 ## Agent coordination
 

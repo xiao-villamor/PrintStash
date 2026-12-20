@@ -65,11 +65,30 @@ docs/*-internal.md
 **/*-plan.md
 **/*-plans.md
 
-# AI assistant tooling. `.agents/` is the source of truth and is tracked in full:
-# it holds the shared skills every assistant reads. The per-tool entry points are
-# tracked symlinks into it — `.claude/skills` -> `.agents/skills` and
-# `CLAUDE.md` -> `AGENTS.md` — so a fresh clone works for each tool with no
-# second copy to keep in sync. Everything else here stays local.
+# Track only PrintStash skills. The lockfile restores upstream skills locally.
+/.agents/skills/*
+!/.agents/skills/backend-engineering/
+!/.agents/skills/capture-engineering/
+!/.agents/skills/codebase-architecture/
+!/.agents/skills/coordinate-printstash/
+!/.agents/skills/create-printstash-release/
+!/.agents/skills/create-tests/
+!/.agents/skills/deliver-printstash/
+!/.agents/skills/frontend-backend-integration/
+!/.agents/skills/frontend-engineering/
+!/.agents/skills/grill-printstash/
+!/.agents/skills/implement-printstash/
+!/.agents/skills/implementation-principles/
+!/.agents/skills/pickup-printstash/
+!/.agents/skills/printstash/
+!/.agents/skills/printstash-design/
+!/.agents/skills/review-printstash/
+!/.agents/skills/run-tests/
+!/.agents/skills/settle-printstash/
+!/.agents/skills/to-printstash-ticket/
+!/.agents/skills/ui-capture/
+
+# Keep the Claude compatibility symlinks, with tool settings local.
 .codex/
 .mcp.json
 .claude/*

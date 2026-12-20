@@ -6,7 +6,7 @@ description: Review a PrintStash branch, PR, or diff for repository standards an
 # Review PrintStash
 
 Use the Standards and Spec axes, spec discovery, and smell heuristics from
-[code-review](../code-review/SKILL.md). Apply both axes in the current
+`code-review`. Apply both axes in the current
 session. When the user explicitly requests subagents in this request, use
 read-only lanes through [coordinate-printstash](../coordinate-printstash/SKILL.md).
 Standards and Spec each get their own result even when one session runs them.
