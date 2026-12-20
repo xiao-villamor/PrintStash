@@ -3,6 +3,7 @@ import { expect, test, type WebSocketRoute } from "@playwright/test";
 import { useMockApi } from "./_setup";
 import { scrollToEnd, scrollToLibraryEntry } from "./_scroll";
 import { settleLibraryRead, settledTop } from "./_library";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 import { aModel, aModelListItem, aMultipartModel } from "../../src/test-support/factories";
 
 useMockApi();
@@ -17,6 +18,32 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe("Library navigation", () => {
+  test("consumes a filtered New collection link once across browser history", async ({ page }) => {
+    await page.goto("/?type=all&sort=date-desc");
+    await collapseNavigationSidebar(page);
+    const origin = page.url();
+
+    await page.goto("/?c=maraio&file_type=gcode&newCollection=1&sort=name-asc");
+    const dialog = page.getByRole("dialog", { name: "New collection" });
+    await expect(dialog.getByRole("textbox", { name: "Name" })).toBeFocused();
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.has("cid") && !url.searchParams.has("newCollection"),
+    );
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await collapseNavigationSidebar(page);
+    const filtered = page.url();
+    expect(new URL(filtered).searchParams.get("file_type")).toBe("gcode");
+    await page.goBack();
+    await expect(page).toHaveURL(origin);
+    await page.goForward();
+    await expect(page).toHaveURL(filtered);
+    await page.reload();
+    await expect(page.getByText("File type: G-code", { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(filtered);
+    await expect(dialog).toHaveCount(0);
+  });
+
   test("recovers when an import invalidates an automatic library refresh", async ({ page }) => {
     let importing = false;
     let rejected = 0;
@@ -188,6 +215,7 @@ test.describe("Library navigation", () => {
         }),
       );
       await page.goto("/?c=maraio&type=all&sort=name-asc");
+      if (viewport === "desktop") await collapseNavigationSidebar(page);
       const link = page
         .getByRole("main")
         .getByRole("link", { name: /skadis_kitchen-roll_screw/ })
