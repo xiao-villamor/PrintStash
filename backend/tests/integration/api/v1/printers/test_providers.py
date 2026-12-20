@@ -14,6 +14,7 @@ so clearly rather than accepting the request and quietly doing nothing.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
 
@@ -32,10 +33,13 @@ from app.db.models import (
     SpoolReservationAttempt,
     SpoolReservationPlan,
 )
+from app.modules.administration import runtime_config
+from app.modules.printing import spoolman, spoolman_editing
 from app.modules.printing.printer_jobs import TransferReceipt
 from app.modules.printing.printer_provider import BambuLanProvider
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import build_file, build_model, build_printer
+from tests.factories.stock_reservations import build_plain_demand
 
 _FEED = {
     "filament_index": 0,
@@ -110,6 +114,20 @@ def _recorded_work(session: Session) -> list[object]:
         )
         for row in session.exec(select(table)).all()
     ]
+
+
+def _withdraw_before_reply(monkeypatch, client, headers, artifact, operation):
+    """Commit through a second HTTP request after the provider receives the command."""
+    url = f"/api/v1/models/{artifact.model_id}/files/{artifact.id}/revision"
+    command = getattr(BambuLanProvider, operation)
+
+    async def reply(provider, *args):
+        result = await command(provider, *args)
+        removal = await asyncio.to_thread(client.delete, url, headers=headers)
+        assert removal.status_code == 200, removal.text
+        return result
+
+    monkeypatch.setattr(BambuLanProvider, operation, reply)
 
 
 class TestBambuPrinter:
@@ -285,6 +303,164 @@ class TestBambuPrinter:
         assert response.status_code == 200, response.text
         assert bambu_calls == commands
         assert db_session.exec(select(PrintJob.file_id)).all() == [artifact.id]
+
+    @pytest.mark.parametrize(
+        ("operation", "start_print", "withdraw_at", "expected_calls"),
+        [
+            pytest.param(
+                "send", False, "query_status", ["query_status"], id="upload-only"
+            ),
+            pytest.param(
+                "send", True, "query_status", ["query_status"], id="send-start"
+            ),
+            pytest.param("start", True, "query_status", ["query_status"], id="remote"),
+            pytest.param(
+                "send", True, "upload", ["query_status", "upload"], id="uploaded"
+            ),
+        ],
+    )
+    def test_withdrawal_stops_the_next_printer_command(
+        self,
+        client,
+        db_session,
+        auth_headers,
+        make_printer,
+        bambu_calls,
+        monkeypatch,
+        operation,
+        start_print,
+        withdraw_at,
+        expected_calls,
+    ):
+        artifact = _stored_revision(db_session)
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        url = f"/api/v1/printers/{printer.id}/{operation}"
+        options = (
+            {"remote_filename": "part.gcode"}
+            if operation == "start"
+            else {"start_print": start_print}
+        )
+        payload = {"file_id": artifact.id, **options}
+        _withdraw_before_reply(monkeypatch, client, auth_headers, artifact, withdraw_at)
+
+        response = client.post(url, json=payload, headers=auth_headers)
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "revision_unavailable"
+        retry = client.post(url, json=payload, headers=auth_headers)
+        assert retry.status_code == 404, retry.text
+        assert bambu_calls == expected_calls
+        db_session.expire_all()
+        job = db_session.exec(select(PrintJob)).one()
+        assert job.state == "failed"
+        assert job.error == "revision_unavailable"
+        assert job.finished_at is not None
+        assert job.start_requested_at is None
+        assert job.start_confirmed_at is None
+        assert not job.retryable
+        for table in (
+            PrinterDispatchLease,
+            SpoolReservationPlan,
+            SpoolReservationAttempt,
+        ):
+            assert db_session.exec(select(table)).all() == []
+        inventory = db_session.exec(select(PrinterFile)).all()
+        if withdraw_at == "upload":
+            [uploaded] = inventory
+            assert uploaded.file_id == artifact.id
+            assert uploaded.printer_id == printer.id
+            assert uploaded.remote_filename == job.remote_filename
+            assert uploaded.matched_by == "upload_history"
+            assert uploaded.size_bytes == len(b"G28\n")
+            assert uploaded.sha256 == hashlib.sha256(b"G28\n").hexdigest()
+        else:
+            assert inventory == []
+
+    def test_withdrawal_during_status_releases_verified_stock(
+        self, client, db_session, auth_headers, make_printer, bambu_calls, monkeypatch
+    ):
+        artifact = _stored_revision(db_session)
+        build_plain_demand(db_session, artifact, 60)
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        runtime_config.set_spoolman_config(
+            db_session, base_url="http://spoolman.invalid"
+        )
+        runtime_config.set_spoolman_enabled(db_session, True)
+        target = spoolman_editing.inventory_target(*spoolman_editing.read(db_session))
+        monkeypatch.setattr(
+            spoolman.SpoolmanClient,
+            "list_spools",
+            AsyncMock(
+                return_value=[
+                    {
+                        "id": 7,
+                        "filament": {"id": 42, "material": "PLA"},
+                        "remaining_weight": 100,
+                    }
+                ]
+            ),
+        )
+        _withdraw_before_reply(
+            monkeypatch, client, auth_headers, artifact, "query_status"
+        )
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/send",
+            headers=auth_headers,
+            json={
+                "file_id": artifact.id,
+                "start_print": True,
+                "spool_id": 7,
+                "spool_filament_id": 42,
+                "spool_selection_target": target,
+            },
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "stock_selection_changed"
+        assert bambu_calls == ["query_status"]
+        job = db_session.exec(select(PrintJob)).one()
+        assert job.state == "failed"
+        assert job.start_requested_at is None
+        assert db_session.get(SpoolReservationPlan, job.id) is not None
+        assert db_session.exec(select(SpoolReservationAttempt)).all() == []
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
+        assert db_session.exec(select(PrinterFile)).all() == []
+
+    @pytest.mark.parametrize(
+        ("start_print", "withdraw_at", "state", "commands"),
+        [
+            (False, "upload", "completed", ["query_status", "upload"]),
+            (True, "start", "started", ["query_status", "upload", "start"]),
+        ],
+    )
+    def test_withdrawal_preserves_an_issued_command(
+        self,
+        client,
+        db_session,
+        auth_headers,
+        make_printer,
+        bambu_calls,
+        monkeypatch,
+        start_print,
+        withdraw_at,
+        state,
+        commands,
+    ):
+        artifact = _stored_revision(db_session)
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        _withdraw_before_reply(monkeypatch, client, auth_headers, artifact, withdraw_at)
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/send",
+            json={"file_id": artifact.id, "start_print": start_print},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["state"] == state
+        assert bambu_calls == commands
+        assert db_session.exec(select(PrinterFile.file_id)).one() == artifact.id
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
 
     @pytest.mark.parametrize(
         "options",

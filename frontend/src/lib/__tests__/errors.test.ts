@@ -33,6 +33,13 @@ describe("ApiError", () => {
 });
 
 describe("getErrorMessage", () => {
+  it("explains how to recover from a withdrawn print revision", () => {
+    const conflict = new ApiError(409, "revision_unavailable", "");
+    expect(userMessage(conflict)).toBe(
+      "This revision is no longer available. Choose another revision.",
+    );
+  });
+
   it.each([
     ["url_target_not_public", /download the file and attach it/i],
     ["staging_expired", /capture the source again/i],

@@ -7318,6 +7318,7 @@
   "Print outcome unknown": "プリント結果不明",
   "Spool replaced": "スプール交換済み",
   "Start printer file": "プリンター内のファイルを印刷",
+  "This revision is no longer available. Choose another revision.": "このリビジョンは利用できなくなりました。別のリビジョンを選択してください。",
   "The transfer expired before printing started. Try again.": "印刷開始前に転送がタイムアウトしました。もう一度お試しください。",
   "Print outcome unknown. Check the printer before resolving this job.": "プリント結果が不明です。プリンターを確認してから結果を確定してください。",
   "Let the printer choose": "プリンターに任せる",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from contextlib import ExitStack
+from contextvars import copy_context
 from dataclasses import dataclass
 from time import time
 
@@ -26,6 +27,7 @@ from app.db.models import (
     File,
     Printer,
     PrinterDispatchLease,
+    PrinterFile,
     PrinterStatus,
     PrinterTool,
     PrintJob,
@@ -668,6 +670,47 @@ class TestFleetStockDispatch:
         replayed = await _enqueue(api, headers, printer, plan)
         assert replayed == original
         assert len(stock_fleet.calls) == before_replay
+
+    @pytest.mark.asyncio
+    async def test_withdrawal_after_upload_releases_verified_stock(
+        self, api, superuser_headers, stock_fleet, e2e_db
+    ):
+        plan = await _verified_plan(api, superuser_headers, stock_fleet)
+        printer = stock_fleet.printers[1]
+        artifact = e2e_db.get_one(File, plan["file_id"])
+        url = f"/api/v1/models/{artifact.model_id}/files/{artifact.id}/revision"
+        loop = asyncio.get_running_loop()
+        context = copy_context()
+
+        def withdraw_after_upload():
+            # The emulator runs in another thread. Commit through the test app's
+            # own loop and isolated session factory before acknowledging upload.
+            removal = context.run(
+                asyncio.run_coroutine_threadsafe,
+                api.delete(url, headers=superuser_headers),
+                loop,
+            ).result(timeout=10)
+            assert removal.status_code == 200, removal.text
+
+        stock_fleet.after_upload.append(withdraw_after_upload)
+        response = await api.post(
+            f"/api/v1/printers/{printer}/send",
+            headers=superuser_headers,
+            json={**plan, "start_print": True},
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "stock_selection_changed"
+        assert stock_fleet.starts == []
+        job_id = e2e_db.exec(select(PrintJob.id)).one()
+        job, lease, _, attempt = _stored_dispatch(e2e_db, job_id, printer)
+        assert job.state == PrintJobState.FAILED
+        assert job.start_requested_at is None
+        assert lease is None
+        assert attempt is None
+        uploaded = e2e_db.exec(select(PrinterFile)).one()
+        assert uploaded.file_id == plan["file_id"]
+        assert uploaded.remote_filename in stock_fleet.states[1].file_contents
 
     @pytest.mark.asyncio
     async def test_refuses_a_start_after_stock_changes_during_upload(
