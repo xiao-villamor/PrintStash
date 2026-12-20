@@ -1,31 +1,27 @@
 import { createContext, useContext, useRef, type RefObject } from "react";
 
-export type SavedViewsRequest = { kind: "rail" } | { kind: "sidebar"; anchor: HTMLElement };
+export type SavedViewsMenu = { kind: "rail" } | { kind: "sidebar"; anchor: HTMLElement };
 
 type WorkspacePosition = "dock" | "rail";
 interface NavigationShellState {
   workspaceTriggers?: Record<WorkspacePosition, RefObject<HTMLButtonElement | null>>;
-  savedViewsRequest: SavedViewsRequest | null;
-  savedViewsOpen: boolean;
+  savedViewsMenu: SavedViewsMenu | null;
   savedViewsHost: HTMLDivElement | null;
   savedViewsAvailable: boolean;
   attachSavedViews: (node: HTMLDivElement | null) => void;
   setSavedViewsAvailable: (available: boolean) => void;
   requestSavedViews: (anchor?: HTMLElement) => void;
-  consumeSavedViewsRequest: () => void;
-  setSavedViewsOpen: (open: boolean) => void;
+  closeSavedViews: () => void;
 }
 
 export const NavigationShellContext = createContext<NavigationShellState>({
-  savedViewsRequest: null,
-  savedViewsOpen: false,
+  savedViewsMenu: null,
   savedViewsHost: null,
   savedViewsAvailable: false,
   attachSavedViews: () => {},
   setSavedViewsAvailable: () => {},
   requestSavedViews: () => {},
-  consumeSavedViewsRequest: () => {},
-  setSavedViewsOpen: () => {},
+  closeSavedViews: () => {},
 });
 
 export function useNavigationShell() {
