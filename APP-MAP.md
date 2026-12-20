@@ -204,6 +204,7 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 
 - **Worker** — [parseGcodeInWorker](frontend/src/lib/gcode-worker-client.ts) passes the height colours to the parser. [Client tests](frontend/src/lib/__tests__/gcode-worker-client.test.ts) cover cancellation and malformed replies. [Dependency tests](frontend/tests/repo/dependency-boundaries.test.ts) trace imports from worker entry points.
 - **Component** — [jumps directly to a printable layer](frontend/src/components/__tests__/gcode-viewer.test.tsx) checks the layer number and height with an injected parser and canvas. In the same file, `isolates the layer selected with the rail` checks the slider and its accessible label after **Previous layer**.
+- **Lifecycle** — [never starts parsing a download completed after replacement](frontend/src/components/__tests__/gcode-viewer.test.tsx) checks that only the current preview can start the parser. In the same file, `reuses buffers until their owning toolpath or bed changes` checks how [useToolpathResources](frontend/src/components/gcode-resources.ts) releases geometry and materials.
 - **HTTP** — [test_ascii_toolpath_retains_original_bytes](backend/tests/integration/api/v1/files/test_toolpath.py) compares the response with the stored bytes.
 - **Browser** — [previews a dense multiplate revision with side panel controls](frontend/tests/e2e-real/gcode-plates.spec.ts) checks parsed layers, rendered pixels and control visibility.
 

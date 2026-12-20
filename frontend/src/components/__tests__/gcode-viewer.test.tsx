@@ -14,18 +14,28 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { render, screen, waitFor, act, fireEvent, within } from "@testing-library/react";
+import {
+  renderHook,
+  render,
+  screen,
+  waitFor,
+  act,
+  fireEvent,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setEventSocketFactory, type EventSocket, type EventSocketFactory } from "@/lib/events";
 import { storeLogin } from "@/lib/auth-store";
-import type { getDerivedText } from "@/lib/api/request";
+import type { DerivedText, getDerivedText } from "@/lib/api/request";
 import { ApiError } from "@/lib/errors";
 import { parseGcode } from "@/lib/gcode";
+import { ToolpathParseError, type parseGcodeInWorker } from "@/lib/gcode-worker-client";
 import { TEST_HEIGHT_RAMP } from "@/test-support/toolpath";
 
 import { GcodeViewer } from "@/components/gcode-viewer";
+import { useToolpathResources } from "@/components/gcode-resources";
 import { I18nProvider } from "@/lib/i18n";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -314,6 +324,7 @@ describe("GcodeViewer", () => {
     expect(screen.queryByRole("slider", { name: "Current layer" })).not.toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Loading");
     unmount();
+    expect(second.mock.calls[0]![1]?.aborted).toBe(true);
     await act(async () => pending.resolve({ ready: false, state: "running" }));
   });
 
@@ -571,18 +582,23 @@ describe("GcodeViewer", () => {
   });
 });
 
+function privateSocket() {
+  storeLogin("", { id: 1, username: "owner", email: null, is_superuser: true });
+  const socket: EventSocket = {
+    onopen: null,
+    onclose: null,
+    onmessage: null,
+    send() {},
+    close() {},
+  };
+  setEventSocketFactory(async () => socket);
+  return socket;
+}
+
 describe("disabled toolpaths", () => {
   it("resumes a disabled viewer on a policy notice or resync", async () => {
-    storeLogin("", { id: 1, username: "owner", email: null, is_superuser: true });
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const socket: EventSocket = {
-      onopen: null,
-      onclose: null,
-      onmessage: null,
-      send() {},
-      close() {},
-    };
-    setEventSocketFactory(async () => socket);
+    const socket = privateSocket();
     const fetcher = vi
       .fn<NonNullable<import("@/components/gcode-viewer").GcodeViewerProps["toolpathFetcher"]>>()
       .mockRejectedValue(new ApiError(409, "derivative_group_disabled", "disabled"));
@@ -600,7 +616,7 @@ describe("disabled toolpaths", () => {
       expect(await screen.findByRole("status")).toHaveTextContent(
         "Toolpath preview processing is disabled.",
       );
-      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Try preview again" })).not.toBeInTheDocument();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(10_000);
       });
@@ -617,5 +633,310 @@ describe("disabled toolpaths", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("toolpath request lifetime", () => {
+  const parse = async (text: string) => parseGcode(text, TEST_HEIGHT_RAMP);
+  const props = { canvasRenderer: TestCanvas, toolpathParser: parse, privateEventsEnabled: false };
+  const ready = { ready: true, text: THREE_LAYERS } satisfies DerivedText;
+
+  it("does not revive the first result on returning to a pending URL", async () => {
+    const pending = Promise.withResolvers<DerivedText>();
+    const fetcher = vi
+      .fn<typeof getDerivedText>()
+      .mockResolvedValueOnce(ready)
+      .mockReturnValue(pending.promise);
+    const viewer = (url: string) => <GcodeViewer {...props} url={url} toolpathFetcher={fetcher} />;
+    const { rerender } = render(viewer("/a"));
+    await screen.findByRole("slider");
+    rerender(viewer("/b"));
+    rerender(viewer("/a"));
+    expect(screen.queryByRole("slider")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading");
+    await act(async () => pending.resolve({ ready: true, text: TOOLPATH }));
+    expect(screen.getByRole("slider")).toHaveValue("0");
+  });
+
+  it("never starts parsing a download completed after replacement", async () => {
+    const first = Promise.withResolvers<DerivedText>();
+    const fetcher = vi
+      .fn<typeof getDerivedText>()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(ready);
+    const parser = vi.fn<typeof parseGcodeInWorker>(parse);
+    const viewer = (url: string) => (
+      <GcodeViewer {...props} url={url} toolpathFetcher={fetcher} toolpathParser={parser} />
+    );
+    const { rerender } = render(viewer("/a"));
+    expect(screen.getByRole("status")).toHaveTextContent("Loading");
+    rerender(viewer("/b"));
+    expect(fetcher.mock.calls[0]![1]?.aborted).toBe(true);
+    await screen.findByRole("slider");
+    await act(async () => first.resolve({ ready: true, text: TOOLPATH }));
+    expect(parser.mock.calls.map(([text]) => text)).toEqual([THREE_LAYERS]);
+    expect(screen.getByRole("slider")).toHaveValue("2");
+  });
+
+  it("cancels a running parser on replacement or unmount", async () => {
+    const fetcher = vi.fn<typeof getDerivedText>().mockResolvedValue(ready);
+    const parser = vi.fn<typeof parseGcodeInWorker>(() => new Promise(() => {}));
+    const viewer = (url: string) => (
+      <GcodeViewer {...props} url={url} toolpathFetcher={fetcher} toolpathParser={parser} />
+    );
+    const { rerender, unmount } = render(viewer("/a"));
+    await waitFor(() => expect(parser).toHaveBeenCalledTimes(1));
+    expect(parser.mock.calls[0]![1].aborted).toBe(false);
+    rerender(viewer("/b"));
+    expect(parser.mock.calls[0]![1].aborted).toBe(true);
+    await waitFor(() => expect(parser).toHaveBeenCalledTimes(2));
+    unmount();
+    expect(parser.mock.calls[1]![1].aborted).toBe(true);
+  });
+
+  it("ignores a late parser result after selecting a different layer", async () => {
+    const first = Promise.withResolvers<ReturnType<typeof parseGcode>>();
+    const fetcher = vi.fn<typeof getDerivedText>().mockResolvedValue(ready);
+    const parser = vi.fn<typeof parseGcodeInWorker>(parse).mockReturnValueOnce(first.promise);
+    const viewer = (url: string) => (
+      <GcodeViewer {...props} url={url} toolpathFetcher={fetcher} toolpathParser={parser} />
+    );
+    const { rerender } = render(viewer("/a"));
+    await waitFor(() => expect(parser).toHaveBeenCalledTimes(1));
+    rerender(viewer("/b"));
+    fireEvent.change(await screen.findByRole("slider"), { target: { value: "1" } });
+    await act(async () => first.resolve(parseGcode(TOOLPATH, TEST_HEIGHT_RAMP)));
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", "Layer 2 / 3");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(parser).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the preparation notice until a poll succeeds", async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = Promise.withResolvers<DerivedText>();
+      const fetcher = vi
+        .fn<typeof getDerivedText>()
+        .mockResolvedValueOnce({ ready: false, state: "running" })
+        .mockReturnValue(pending.promise);
+      render(<GcodeViewer {...props} url="/a" toolpathFetcher={fetcher} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2999);
+      });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("status")).toHaveTextContent("Preparing");
+      await act(async () => pending.resolve(ready));
+      expect(screen.getByRole("slider")).toHaveValue("2");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retires the preparation timer on replacement or unmount", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi
+        .fn<typeof getDerivedText>()
+        .mockResolvedValue({ ready: false, state: "running" });
+      const viewer = (url: string) => (
+        <GcodeViewer {...props} url={url} toolpathFetcher={fetcher} />
+      );
+      const { rerender, unmount } = render(viewer("/a"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2999);
+      });
+      expect(screen.getByRole("status")).toHaveTextContent("Preparing");
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      rerender(viewer("/b"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["resync", "derivative_policy"])("retires in-flight work on %s", async (type) => {
+    const socket = privateSocket();
+    const first = Promise.withResolvers<DerivedText>();
+    const fetcher = vi
+      .fn<typeof getDerivedText>()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(ready);
+    const parser = vi
+      .fn<typeof parseGcodeInWorker>(parse)
+      .mockImplementationOnce(() => new Promise(() => {}));
+    render(
+      <GcodeViewer
+        url="/a"
+        canvasRenderer={TestCanvas}
+        toolpathFetcher={fetcher}
+        toolpathParser={parser}
+      />,
+    );
+    await waitFor(() => expect(socket.onmessage).toBeTypeOf("function"));
+    const notify = () => socket.onmessage?.({ data: JSON.stringify({ type }) });
+    await act(async () => {
+      notify();
+      // The old response can arrive before React has committed the refresh.
+      first.resolve(ready);
+    });
+    expect(fetcher.mock.calls[0]![1]?.aborted).toBe(true);
+    expect(parser).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      notify();
+    });
+    expect(parser.mock.calls[0]![1].aborted).toBe(true);
+    expect(parser).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("slider")).toHaveValue("2");
+  });
+
+  it.each(["resync", "derivative_policy"])("cancels the preparation poll on %s", async (type) => {
+    vi.useFakeTimers();
+    try {
+      const socket = privateSocket();
+      const fetcher = vi
+        .fn<typeof getDerivedText>()
+        .mockResolvedValueOnce({ ready: false, state: "running" })
+        .mockResolvedValue(ready);
+      render(
+        <GcodeViewer
+          url="/a"
+          canvasRenderer={TestCanvas}
+          toolpathFetcher={fetcher}
+          toolpathParser={parse}
+        />,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2999);
+      });
+      expect(screen.getByRole("status")).toHaveTextContent("Preparing");
+      await act(async () => {
+        socket.onmessage?.({ data: JSON.stringify({ type }) });
+      });
+      expect(screen.getByRole("slider")).toHaveValue("2");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("treats a malformed preparation response as a failed read", async () => {
+    fetchMock.mockResolvedValue(textResponse('{"state":"unknown"}', 202));
+    render(<GcodeViewer {...props} url="/a" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Unable to load");
+    expect(screen.queryByText("No toolpath found in file")).toBeNull();
+  });
+
+  it("reports a valid empty toolpath without offering recovery", async () => {
+    fetchMock.mockResolvedValue(textResponse("; no moves"));
+    render(<GcodeViewer {...props} url="/a" />);
+    expect(await screen.findByText("No toolpath found in file")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try preview again" })).toBeNull();
+  });
+
+  it.each([
+    [new ToolpathParseError("limit"), "too large"],
+    [new ToolpathParseError("invalid"), "could not be validated"],
+    [new Error("toolpath_worker_reply_invalid"), "Unable to load"],
+  ] as const)("shows a retryable parser failure for %s", async (cause, message) => {
+    fetchMock.mockResolvedValue(textResponse(TOOLPATH));
+    render(
+      <GcodeViewer
+        {...props}
+        url="/a"
+        toolpathParser={async () => {
+          throw cause;
+        }}
+      />,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByRole("button", { name: "Try preview again" })).toBeEnabled();
+  });
+
+  it("keeps keyboard focus on a single pending retry", async () => {
+    const pending = Promise.withResolvers<DerivedText>();
+    const fetcher = vi
+      .fn<typeof getDerivedText>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockReturnValue(pending.promise);
+    const user = userEvent.setup();
+    render(<GcodeViewer {...props} url="/a" toolpathFetcher={fetcher} />);
+    const retry = await screen.findByRole("button", { name: "Try preview again" });
+    retry.focus();
+    await user.keyboard("{Enter}{Enter}");
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("status")).toHaveTextContent("Loading");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    await act(async () => pending.resolve(ready));
+    expect(screen.getByRole("slider")).toHaveValue("2");
+  });
+});
+
+describe("toolpath scene resources", () => {
+  it("retains travel geometry across a theme change", () => {
+    const data = parseGcode(THREE_LAYERS, TEST_HEIGHT_RAMP);
+    const { result, rerender } = renderHook((color) => useToolpathResources(data, null, color), {
+      initialProps: "#123456",
+    });
+    const { geometry, material } = result.current.travelLines;
+    const disposed = vi.fn<() => void>();
+    material.addEventListener("dispose", disposed);
+    rerender("#abcdef");
+    expect(result.current.travelLines.geometry).toBe(geometry);
+    expect(result.current.travelLines.material.color.getHexString()).toBe("abcdef");
+    expect(disposed).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses buffers until their owning toolpath or bed changes", () => {
+    const first = parseGcode(THREE_LAYERS, TEST_HEIGHT_RAMP);
+    const second = parseGcode(TOOLPATH, TEST_HEIGHT_RAMP);
+    const { result, rerender, unmount } = renderHook(
+      ({ data, size }) => useToolpathResources(data, { x: size, y: size }, "#123456"),
+      { initialProps: { data: first, size: 220 } },
+    );
+    function watchDisposal() {
+      const { extrusions, travelLines, bed } = result.current;
+      if (!bed) throw new Error("Missing printer bed");
+      return [
+        extrusions.lines.geometry,
+        extrusions.lines.material,
+        travelLines.geometry,
+        bed.plane,
+        bed.edges,
+      ].map((resource) => {
+        const disposed = vi.fn<() => void>();
+        resource.addEventListener("dispose", disposed);
+        return disposed;
+      });
+    }
+    const original = result.current;
+    const materialDisposed = vi.fn<() => void>();
+    original.travelLines.material.addEventListener("dispose", materialDisposed);
+    const disposed = watchDisposal();
+    rerender({ data: first, size: 220 });
+    expect(result.current.extrusions).toBe(original.extrusions);
+    expect(result.current.travelLines).toBe(original.travelLines);
+    expect(result.current.bed).toBe(original.bed);
+    for (const release of disposed) expect(release).not.toHaveBeenCalled();
+    rerender({ data: second, size: 256 });
+    for (const release of disposed) expect(release).toHaveBeenCalledTimes(1);
+    expect(materialDisposed).not.toHaveBeenCalled();
+    const final = watchDisposal();
+    unmount();
+    for (const release of [...disposed, ...final, materialDisposed])
+      expect(release).toHaveBeenCalledTimes(1);
   });
 });
