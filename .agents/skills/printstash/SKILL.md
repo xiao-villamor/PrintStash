@@ -12,6 +12,13 @@ before working in that scope. A cross-layer change loads integration and
 both engineering owners. A test change loads the test-design policy before
 choosing an execution lane.
 
+- **Locate a behavior** in [APP-MAP §3](../../../APP-MAP.md#3-feature-map).
+  Check [first tests by workflow](../../../APP-MAP.md#first-tests-by-workflow)
+  for a matching assertion. From the repo root, use `git grep -n -F 'symbol' -- path`
+  and read the matching ranges (`sed -n '40,65p' file`). Trace the owner and
+  caller to the assertion that would fail if the behavior broke. If a link
+  has moved, search by symbol across the checkout. Then
+  [choose the verification scope](../run-tests/references/running-tests.md#choose-the-smallest-useful-test-scope).
 - **Current behavior:** code and maintained [guides](../../../docs/README.md).
   Verify claims against [provider support](../../../docs/provider-support.md)
   and [known limitations](../../../docs/known-limitations.md).
