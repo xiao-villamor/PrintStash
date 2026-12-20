@@ -204,6 +204,65 @@ class TestBambuPrinter:
         assert resp.json()["state"] == "completed"
         upload.assert_awaited_once()
 
+    def test_bambu_starts_a_remote_file_with_a_live_revision(
+        self, client, auth_headers, make_model, make_file, make_printer, bambu_calls
+    ):
+        artifact = make_file(make_model(), filename="part.gcode")
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/start",
+            json={"remote_filename": "part.gcode", "file_id": artifact.id},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == "vault"
+        assert response.json()["file_id"] == artifact.id
+        assert bambu_calls == ["query_status", "start"]
+
+    @pytest.mark.parametrize(
+        ("filename", "model_trashed"),
+        [
+            pytest.param("part.gcode", False, id="trashed-revision"),
+            pytest.param("part.stl", False, id="hidden-format"),
+            pytest.param("part.gcode", True, id="trashed-model"),
+        ],
+    )
+    def test_bambu_start_treats_a_withdrawn_file_as_missing(
+        self,
+        client,
+        db_session,
+        auth_headers,
+        make_model,
+        make_file,
+        make_printer,
+        bambu_calls,
+        filename,
+        model_trashed,
+    ):
+        model = make_model(trashed=model_trashed)
+        artifact = make_file(model, filename=filename, trashed=not model_trashed)
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+
+        withdrawn, missing = (
+            client.post(
+                f"/api/v1/printers/{printer.id}/start",
+                json={"remote_filename": "part.gcode", "file_id": file_id},
+                headers=auth_headers,
+            )
+            for file_id in (artifact.id, 999_999)
+        )
+
+        assert withdrawn.status_code == 404, withdrawn.text
+        assert withdrawn.json()["detail"] == "file_not_found"
+        assert (withdrawn.status_code, withdrawn.json()) == (
+            missing.status_code,
+            missing.json(),
+        )
+        assert bambu_calls == []
+        assert _recorded_work(db_session) == []
+
     @pytest.mark.parametrize(
         ("start_print", "commands"),
         [

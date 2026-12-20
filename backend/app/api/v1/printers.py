@@ -50,7 +50,6 @@ from app.core.time import utcnow
 from app.db.models import (
     CollectionRole,
     File,
-    FileType,
     JobKind,
     Model,
     Printer,
@@ -992,9 +991,7 @@ async def start_printer_file(
     file_row: File | None = None
     source = "external"
     if payload.file_id is not None:
-        candidate = get_or_404(session, File, payload.file_id, "file_not_found")
-        if candidate.file_type != FileType.GCODE:
-            raise HTTPException(status_code=400, detail="file_not_gcode")
+        candidate = dispatch.require_live_gcode(session, payload.file_id)
         _require_file_role(session, current_user, candidate, CollectionRole.EDIT)
         file_row = candidate
         source = "vault"
