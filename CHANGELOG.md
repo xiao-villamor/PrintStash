@@ -51,6 +51,7 @@
 
 ### Fixed
 
+- **HTTPS reverse proxies.** PrintStash now recognises an HTTPS visit when a chain of proxies sends `X-Forwarded-Proto: https, http`, and on image searches. Unknown values fall back to the scheme of the direct connection.
 - Moving a Revision to the trash during a printer status check now stops the pending upload or start. If the printer has already accepted the file, PrintStash keeps it in the printer inventory and checks the Revision again before starting the print.
 - PrintStash now refuses to start a file on the printer when the selected library Revision is already in the trash.
 - **Prepare print** keeps your chosen Revision, plate and printer when the library refreshes. If the Revision disappears, you must choose another before sending or queueing the job.
