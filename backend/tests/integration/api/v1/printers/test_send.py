@@ -469,20 +469,29 @@ class TestSendToPrinter:
         assert resp.status_code == 404
         assert resp.json()["detail"] == "file_not_found"
 
+    @pytest.mark.parametrize("operation", ["send", "start"])
     def test_checks_printer_access_before_a_trashed_revision(
-        self, client, make_user, headers_for, make_printer, make_model, make_file
+        self,
+        client,
+        make_user,
+        headers_for,
+        make_printer,
+        make_model,
+        make_file,
+        operation,
     ):
         artifact = make_file(make_model(), file_type=FileType.GCODE, trashed=True)
 
         response = client.post(
-            f"/api/v1/printers/{make_printer().id}/send",
-            json={"file_id": artifact.id},
+            f"/api/v1/printers/{make_printer().id}/{operation}",
+            json={"file_id": artifact.id, "remote_filename": "part.gcode"},
             headers=headers_for(make_user()),
         )
 
         assert response.status_code == 403, response.text
         assert response.json()["detail"] == "printer_permission_denied"
 
+    @pytest.mark.parametrize("operation", ["send", "start"])
     @pytest.mark.parametrize(
         ("trashed", "status", "detail"),
         [
@@ -501,6 +510,7 @@ class TestSendToPrinter:
         make_collection,
         make_model,
         make_file,
+        operation,
         trashed,
         status,
         detail,
@@ -515,8 +525,8 @@ class TestSendToPrinter:
         )
 
         response = client.post(
-            f"/api/v1/printers/{printer.id}/send",
-            json={"file_id": artifact.id},
+            f"/api/v1/printers/{printer.id}/{operation}",
+            json={"file_id": artifact.id, "remote_filename": "part.gcode"},
             headers=headers_for(operator),
         )
 

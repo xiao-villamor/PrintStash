@@ -52,6 +52,7 @@
 ### Fixed
 
 - **HTTPS reverse proxies.** PrintStash now recognises an HTTPS visit when a chain of proxies sends `X-Forwarded-Proto: https, http`, and on image searches. Unknown values fall back to the scheme of the direct connection.
+- PrintStash now refuses to start a file on the printer when the selected library Revision is already in the trash.
 - **Prepare print** keeps your chosen Revision, plate and printer when the library refreshes. If the Revision disappears, you must choose another before sending or queueing the job.
 - Sending a Revision already in the trash now stops before contacting the printer, even when the Model is still active and the Revision’s bytes remain in storage.
 - The G-code preview now reports a loading error if the parser sends an unreadable reply, so the preview can leave the loading state.
