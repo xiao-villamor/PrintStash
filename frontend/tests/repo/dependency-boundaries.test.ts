@@ -1,6 +1,7 @@
 /** Enforce migrated ownership through resolved dependencies, including type and lazy edges. */
+import { execFileSync, spawnSync } from "node:child_process";
 import { resolve, join } from "node:path";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -914,5 +915,96 @@ describe("readDependencyProject", () => {
     expect(() => readDependencyProject(root)).toThrow(
       "Workspace patterns changed; update the dependency boundary source roots",
     );
+  });
+});
+
+// The import graph cannot see globals. Exercise the production compiler settings
+// separately from the tests' Vite, Vitest and DOM ambient declarations.
+describe("domain without browser globals", () => {
+  const frontend = resolve(__dirname, "../..");
+
+  function checkDomain(source: string) {
+    const root = mkdtempSync(join(tmpdir(), "printstash-domain-"));
+    try {
+      mkdirSync(join(root, "packages/domain/src/nested"), { recursive: true });
+      mkdirSync(join(root, "scripts"));
+      mkdirSync(join(root, "src/lib"), { recursive: true });
+      for (const file of [
+        "tsconfig.json",
+        "packages/domain/tsconfig.json",
+        "scripts/tsconfig.domain.json",
+      ]) {
+        copyFileSync(join(frontend, file), join(root, file));
+      }
+      writeFileSync(
+        join(root, "src/lib/adapter.ts"),
+        'localStorage.setItem("key", document.title);',
+      );
+      writeFileSync(join(root, "packages/domain/src/nested/rule.ts"), source);
+      return spawnSync(
+        process.execPath,
+        [
+          join(frontend, "node_modules/typescript/bin/tsc"),
+          "-p",
+          "scripts/tsconfig.domain.json",
+          "--pretty",
+          "false",
+        ],
+        { cwd: root, encoding: "utf8" },
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it.each([
+    "window.localStorage.getItem('key')",
+    "document.title = 'title'",
+    "localStorage.setItem('key', 'value')",
+    "globalThis.window.localStorage.clear()",
+    "globalThis.document.title",
+    "globalThis.localStorage.setItem('key', 'value')",
+    "globalThis['localStorage'].getItem('key')",
+    "const { document } = globalThis",
+  ])("rejects direct browser access through %s", (source) => {
+    const result = checkDomain(source);
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toContain("packages/domain/src/nested/rule.ts(1,");
+  });
+
+  it("accepts injected names alongside browser access in an app adapter", () => {
+    const result = checkDomain(`
+      export function format(window: number, document: string, localStorage: { locale: string }) {
+        return document + new Intl.NumberFormat(localStorage.locale).format(window);
+      }
+    `);
+    expect(result).toMatchObject({ status: 0, stdout: "", stderr: "" });
+  });
+
+  it("decodes saved choices from the real domain exports in Node without web storage", () => {
+    const output = execFileSync(
+      process.execPath,
+      [
+        "--no-experimental-webstorage",
+        "--input-type=module",
+        "-e",
+        `
+          import { parseCardMetrics } from "@printstash/domain/card-metrics";
+          import { parseMetadataPreferences } from "@printstash/domain/metadata-preferences";
+          console.log(JSON.stringify({
+            browserGlobals: ["window", "document", "localStorage"].filter(name => name in globalThis),
+            metrics: parseCardMetrics('["material","slicer","file_count"]'),
+            walls: parseMetadataPreferences('{"walls":false}').walls,
+          }));
+        `,
+      ],
+      { cwd: frontend, encoding: "utf8" },
+    );
+
+    expect(JSON.parse(output)).toEqual({
+      browserGlobals: [],
+      metrics: ["material", "slicer", "file_count"],
+      walls: false,
+    });
   });
 });

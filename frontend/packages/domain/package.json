@@ -14,7 +14,7 @@
   },
   "scripts": {
     "test": "vitest run --config vitest.config.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "echo \"Domain must work without the DOM. Move browser access to an app adapter under src/lib.\" && tsc --noEmit -p ../../scripts/tsconfig.domain.json && tsc --noEmit -p tsconfig.json",
     "test:coverage": "vitest run --config vitest.config.ts --coverage"
   }
 }
