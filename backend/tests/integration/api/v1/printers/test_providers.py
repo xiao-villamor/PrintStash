@@ -23,15 +23,93 @@ from sqlmodel import Session, select
 
 from app.db.models import (
     Printer,
+    PrinterDispatchLease,
+    PrinterFile,
     PrinterProvider,
+    PrintJob,
+    PrintJobFeedAssignment,
+    PrintJobSpool,
+    SpoolReservationAttempt,
+    SpoolReservationPlan,
 )
 from app.modules.printing.printer_jobs import TransferReceipt
+from app.modules.printing.printer_provider import BambuLanProvider
+from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import build_file, build_model, build_printer
+
+_FEED = {
+    "filament_index": 0,
+    "slot_key": "ams:0:0",
+    "expected_material": "PLA",
+    "expected_color": "#FF0000",
+}
 
 
 @pytest.fixture(autouse=True)
 def _use_threaded_db(threaded_hub_db: None) -> None:
     """Printer creation starts real polling before the request session closes."""
+
+
+@pytest.fixture
+def bambu_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Commands a ready Bambu received, with its transport replaced."""
+    calls: list[str] = []
+
+    async def query_status(_provider):
+        calls.append("query_status")
+        return {"result": {"status": {"print_stats": {"state": "standby"}}}}
+
+    async def upload(_provider, local_path, _remote_filename):
+        assert local_path.read_bytes() == b"G28\n"
+        calls.append("upload")
+        return {"ok": True}
+
+    async def start(_provider, _remote_filename):
+        calls.append("start")
+        return {"ok": True}
+
+    monkeypatch.setattr(BambuLanProvider, "query_status", query_status)
+    monkeypatch.setattr(BambuLanProvider, "upload", upload)
+    monkeypatch.setattr(BambuLanProvider, "start", start)
+    return calls
+
+
+def _stored_revision(
+    session: Session,
+    *,
+    filename: str = "part.gcode",
+    file_type: str = "gcode",
+    trashed: bool = False,
+    model_trashed: bool = False,
+):
+    """A revision whose bytes are still in storage, whatever its trash state."""
+    artifact = build_file(
+        session,
+        build_model(session, trashed=model_trashed),
+        filename=filename,
+        file_type=file_type,
+        trashed=trashed,
+    )
+    get_backend().write_bytes(b"G28\n", artifact.path)
+    return artifact
+
+
+def _recorded_work(session: Session) -> list[object]:
+    """Everything a send can persist: work, its lease, reservations, inventory."""
+    session.expire_all()
+    return [
+        row
+        for table in (
+            PrintJob,
+            PrinterDispatchLease,
+            PrintJobSpool,
+            PrintJobFeedAssignment,
+            SpoolReservationPlan,
+            SpoolReservationAttempt,
+            PrinterFile,
+        )
+        for row in session.exec(select(table)).all()
+    ]
 
 
 class TestBambuPrinter:
@@ -125,6 +203,123 @@ class TestBambuPrinter:
         assert resp.status_code == 200
         assert resp.json()["state"] == "completed"
         upload.assert_awaited_once()
+
+    @pytest.mark.parametrize(
+        ("start_print", "commands"),
+        [
+            pytest.param(False, ["query_status", "upload"], id="upload-only"),
+            pytest.param(True, ["query_status", "upload", "start"], id="start"),
+        ],
+    )
+    def test_bambu_receives_a_live_revision(
+        self, client, db_session, auth_headers, bambu_calls, start_print, commands
+    ):
+        artifact = _stored_revision(db_session)
+        printer = build_printer(db_session, provider=PrinterProvider.BAMBU_LAN)
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/send",
+            json={"file_id": artifact.id, "start_print": start_print},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        assert bambu_calls == commands
+        assert db_session.exec(select(PrintJob.file_id)).all() == [artifact.id]
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            pytest.param({}, id="upload-only"),
+            pytest.param({"start_print": True}, id="start"),
+            pytest.param({"spool_id": 3, "spool_filament_id": 8}, id="spool"),
+            pytest.param(
+                {"start_print": True, "spool_id": 3, "spool_filament_id": 8},
+                id="start-spool",
+            ),
+            pytest.param(
+                {
+                    "start_print": True,
+                    "spool_id": 3,
+                    "spool_filament_id": 8,
+                    "spool_selection_target": f"spoolman-target-e{'a' * 32}-v1",
+                },
+                id="start-verified-spool",
+            ),
+            pytest.param({"feed_assignment": [_FEED]}, id="feed"),
+            pytest.param(
+                {"start_print": True, "feed_assignment": [_FEED]}, id="start-feed"
+            ),
+        ],
+    )
+    def test_bambu_send_treats_a_trashed_revision_as_missing(
+        self, client, db_session, auth_headers, bambu_calls, options
+    ):
+        """Retained bytes do not make a withdrawn revision printable."""
+        artifact = _stored_revision(db_session, trashed=True)
+        printer = build_printer(db_session, provider=PrinterProvider.BAMBU_LAN)
+        assert get_backend().exists(artifact.path)
+
+        trashed, missing = (
+            client.post(
+                f"/api/v1/printers/{printer.id}/send",
+                json={"file_id": file_id, **options},
+                headers=auth_headers,
+            )
+            for file_id in (artifact.id, 999_999)
+        )
+
+        assert bambu_calls == []
+        assert _recorded_work(db_session) == []
+        assert trashed.status_code == 404, trashed.text
+        assert trashed.json()["detail"] == "file_not_found"
+        assert (trashed.status_code, trashed.json()) == (
+            missing.status_code,
+            missing.json(),
+        )
+
+    @pytest.mark.parametrize(
+        ("filename", "file_type"),
+        [
+            pytest.param("part.stl", "stl", id="not-gcode"),
+            pytest.param("part.bgcode", "gcode", id="unsupported-gcode"),
+        ],
+    )
+    def test_bambu_send_hides_the_format_of_a_trashed_revision(
+        self, client, db_session, auth_headers, bambu_calls, filename, file_type
+    ):
+        artifact = _stored_revision(
+            db_session, filename=filename, file_type=file_type, trashed=True
+        )
+        printer = build_printer(db_session, provider=PrinterProvider.BAMBU_LAN)
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/send",
+            json={"file_id": artifact.id},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 404, response.text
+        assert response.json()["detail"] == "file_not_found"
+        assert bambu_calls == []
+
+    @pytest.mark.parametrize("start_print", [False, True], ids=["upload-only", "start"])
+    def test_bambu_send_refuses_a_revision_of_a_trashed_model(
+        self, client, db_session, auth_headers, bambu_calls, start_print
+    ):
+        artifact = _stored_revision(db_session, model_trashed=True)
+        printer = build_printer(db_session, provider=PrinterProvider.BAMBU_LAN)
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/send",
+            json={"file_id": artifact.id, "start_print": start_print},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 404, response.text
+        assert response.json()["detail"] == "file_not_found"
+        assert bambu_calls == []
+        assert _recorded_work(db_session) == []
 
     def test_bambu_send_rejects_busy_printer(
         self, client: TestClient, db_session: Session, auth_headers

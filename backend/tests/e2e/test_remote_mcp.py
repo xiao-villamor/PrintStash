@@ -14,6 +14,7 @@ from uuid import uuid4
 import httpx
 import pytest
 import pytest_asyncio
+from sqlmodel import select
 
 from app.bootstrap.mcp import MCPSettings, build_remote_mcp
 from app.core.config import _overlay
@@ -335,6 +336,23 @@ class TestRemoteMcp:
         changed = await printer_tool(remote, "enqueue_print", priority="rush", **args)
         assert changed["isError"]
         assert "409" in changed["content"][0]["text"]
+
+    async def test_enqueue_refuses_a_trashed_revision(
+        self, remote, printer_workflow, e2e_db
+    ):
+        _, printer, artifact = printer_workflow
+        model = e2e_db.get_one(Model, artifact.model_id)
+        trashed = build_file(e2e_db, model, file_type=FileType.GCODE, trashed=True)
+        reply = await printer_tool(
+            remote,
+            "enqueue_print",
+            printer_id=printer.id,
+            file_id=trashed.id,
+            request_id=str(uuid4()),
+        )
+        assert reply["isError"]
+        assert "404" in reply["content"][0]["text"]
+        assert e2e_db.exec(select(PrintJob)).all() == []
 
     async def test_queue_writes_require_oauth_grant(self, remote, printer_workflow):
         _, printer, artifact = printer_workflow
