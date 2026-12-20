@@ -14,7 +14,8 @@ import { ApiError } from "@/lib/errors";
 import type { GeometryDiffRequest } from "@/lib/geometry-diff-protocol";
 import type { MeshSource } from "@/lib/use-mesh-source";
 import { aRevision } from "@/test-support/factories";
-import { inProcessWorkers } from "@/test-support/geometry-diff";
+import type { MeshReadings } from "@/lib/measured-mesh";
+import { buffersReactWouldList, inProcessWorkers } from "@/test-support/geometry-diff";
 import { boxSoup, bracketSoup, joinSoups, moveSoup } from "@/test-support/meshes";
 import type { DesignVersionRead, FileRead } from "@/types";
 import { GeometryDiffPanel, type MeshReaderProps } from "../geometry-diff";
@@ -29,30 +30,40 @@ function MeshReader({ file, children }: MeshReaderProps) {
   return children(source);
 }
 
-/** How many corners lean to the removed hue (blue) or the added one (ochre). */
-function hues(colors: Uint8Array | null) {
-  if (!colors) return "none";
-  let blue = 0;
-  let ochre = 0;
-  for (let at = 0; at < colors.length; at += 4) {
-    if (colors[at + 2] > colors[at]) blue += 1;
-    else if (colors[at] > colors[at + 2]) ochre += 1;
+/** Whether any corner reads beyond the tolerance outside (ochre) or inside (blue) the other mesh. */
+function hues(readings: MeshReadings, tolerance: number, mirrored = false) {
+  let outside = false;
+  let inside = false;
+  for (const value of readings.distances) {
+    if (value > tolerance) outside = true;
+    else if (value < -tolerance) inside = true;
   }
-  return `blue ${blue > 0 ? "some" : "none"}, ochre ${ochre > 0 ? "some" : "none"}`;
+  // The reference reads the other way round: outside the new version is removed.
+  const [blue, ochre] = mirrored ? [outside, inside] : [inside, outside];
+  return `blue ${blue ? "some" : "none"}, ochre ${ochre ? "some" : "none"}`;
 }
+
+/** Every set of props the scene was drawn with, latest last. */
+const drawn: GeometryDiffViewerProps[] = [];
 
 // WebGL does not run in jsdom: the scene reports what it was asked to draw.
 function Scene(props: GeometryDiffViewerProps) {
+  drawn.push(props);
+  const { deviations, tolerance, view } = props;
+  const shell =
+    view === "deviation" && props.showRemoved
+      ? deviations.reference.at(tolerance).outsideCorners / 3
+      : 0;
   return (
     <div
       role="img"
       aria-label="Deviation scene"
-      data-view={props.view}
+      data-view={view}
       data-placement={props.matrix ? "aligned" : "original"}
-      data-removed={(props.removed?.length ?? 0) / 9}
-      data-colored={props.colors ? "yes" : "no"}
-      data-reference-hues={hues(props.referenceColors)}
-      data-compare-hues={hues(props.colors)}
+      data-removed={shell}
+      data-colored={view === "overlay" ? "no" : "yes"}
+      data-reference-hues={view === "split" ? hues(deviations.reference, tolerance, true) : "none"}
+      data-compare-hues={hues(deviations.compare, tolerance)}
       data-names={`${props.names.reference} | ${props.names.compare}`}
     />
   );
@@ -152,6 +163,7 @@ beforeEach(() => {
 afterEach(() => {
   document.documentElement.removeAttribute("style");
   meshes.clear();
+  drawn.length = 0;
 });
 
 // The real engine measures in process, a few seconds a pair on a busy runner.
@@ -195,10 +207,32 @@ describe("GeometryDiffPanel", { timeout: 20_000 }, () => {
     expect(await figure("Most added")).toHaveTextContent("+0.3 mm");
     const measured = log.filter((type) => type === "measure").length;
 
+    const before = drawn.at(-1)!;
+
     await user.selectOptions(screen.getByRole("combobox", { name: /^Tolerance/ }), "0.5");
     expect(await screen.findByText("No differences beyond ±0.5 mm.")).toBeVisible();
     expect(await figure("Most added")).toHaveTextContent("—");
     expect(log.filter((type) => type === "measure")).toHaveLength(measured);
+    // Only the scale changes: the scene keeps the same meshes and readings.
+    const after = drawn.at(-1)!;
+    expect(after.tolerance).toBe(0.5);
+    expect(after.pair).toBe(before.pair);
+    expect(after.deviations).toBe(before.deviations);
+  });
+
+  it("keeps every mesh buffer out of what React lists of the scene's props", async () => {
+    const user = userEvent.setup();
+    meshes.set(100, ready(100, longer));
+    meshes.set(200, ready(200, bracket));
+    show([part(100, "bracket_v1.stl", 1), part(200, "bracket_v2.stl", 2)]);
+    await figure("Most removed");
+    await user.selectOptions(screen.getByRole("combobox", { name: /^Tolerance/ }), "0.02");
+    await user.click(screen.getByRole("radio", { name: "Side by side" }));
+
+    // React's development build lists changed props element by element; a
+    // comparison's buffers there held each control for seconds.
+    expect(drawn.length).toBeGreaterThan(2);
+    for (const props of drawn) expect(buffersReactWouldList(props)).toEqual([]);
   });
 
   it("aligns a part exported elsewhere for the reader, saying how far it moved", async () => {

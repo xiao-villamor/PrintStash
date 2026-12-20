@@ -11,6 +11,7 @@
  */
 import { BufferAttribute, BufferGeometry, DoubleSide, Matrix4, Ray, Vector3 } from "three";
 import { MeshBVH, type HitPointInfo } from "three-mesh-bvh";
+import type { MeshBounds } from "./measured-mesh";
 
 export interface MeshSurface {
   bvh: MeshBVH;
@@ -157,8 +158,8 @@ export function enclosedVolume(positions: Float32Array): number {
   return Math.abs(volume / 6);
 }
 
-/** The diagonal of a soup's bounding box. */
-export function boundsDiagonal(positions: Float32Array): number {
+/** The box a soup spans. */
+export function soupBounds(positions: Float32Array): MeshBounds {
   const lower = [Infinity, Infinity, Infinity];
   const upper = [-Infinity, -Infinity, -Infinity];
   for (let index = 0; index < positions.length; index += 1) {
@@ -166,5 +167,11 @@ export function boundsDiagonal(positions: Float32Array): number {
     if (positions[index] < lower[axis]) lower[axis] = positions[index];
     if (positions[index] > upper[axis]) upper[axis] = positions[index];
   }
-  return Math.hypot(upper[0] - lower[0], upper[1] - lower[1], upper[2] - lower[2]);
+  return { min: [lower[0], lower[1], lower[2]], max: [upper[0], upper[1], upper[2]] };
+}
+
+/** The diagonal of a soup's bounding box. */
+export function boundsDiagonal(positions: Float32Array): number {
+  const { min, max } = soupBounds(positions);
+  return Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
 }

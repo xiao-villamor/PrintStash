@@ -230,6 +230,18 @@ test.describe("design versions", () => {
     await expect(figure("Most removed")).toHaveText("—");
     await expect(figure("Volume")).toHaveText("1 cm³ → 1.4 cm³");
     await expect(geometry.getByRole("figure", { name: "Deviation scale" })).toBeVisible();
+    await expect(geometry.locator("[data-diff-rendered]")).toHaveCount(1, { timeout: 30_000 });
+
+    // The map colours the added end ochre, through the scale the GPU reads.
+    const viewer = geometry.getByLabel("Geometry comparison");
+    expect(await ochrePixels(page, await viewer.screenshot())).toBeGreaterThan(100);
+    // Another tolerance reads the same measurement again: the 4 mm still shows.
+    await geometry.getByRole("combobox", { name: /^Tolerance/ }).selectOption("1");
+    await expect(geometry.getByText("Beyond ±1 mm")).toBeVisible();
+    await expect(figure("Most added")).toHaveText("+4 mm");
+    await expect
+      .poll(async () => ochrePixels(page, await viewer.screenshot()), { timeout: 10_000 })
+      .toBeGreaterThan(100);
 
     // Side by side draws each version in its own viewer, both coloured.
     await geometry.getByRole("radio", { name: "Side by side" }).click();
@@ -243,3 +255,21 @@ test.describe("design versions", () => {
     ).toBeVisible();
   });
 });
+
+/** Pixels leaning to the deviation map's added hue in a screenshot. */
+async function ochrePixels(page: Page, png: Buffer): Promise<number> {
+  return page.evaluate(
+    async (source) => {
+      const image = await createImageBitmap(await (await fetch(source)).blob());
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      const { data } = context.getImageData(0, 0, image.width, image.height);
+      let count = 0;
+      for (let at = 0; at < data.length; at += 4)
+        if (data[at] > data[at + 2] * 1.4 && data[at] - data[at + 2] > 40) count += 1;
+      return count;
+    },
+    `data:image/png;base64,${png.toString("base64")}`,
+  );
+}

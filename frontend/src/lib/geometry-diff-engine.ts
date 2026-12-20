@@ -5,10 +5,12 @@
 import { Matrix4 } from "three";
 import type { GeometryDiffReply, GeometryDiffRequest } from "./geometry-diff-protocol";
 import { alignMesh } from "./mesh-alignment";
+import { readDeviations } from "./deviation-levels";
 import {
   boundsDiagonal,
   enclosedVolume,
   meshSurface,
+  soupBounds,
   signedDistances,
   triangleAreas,
   type DistanceLimits,
@@ -25,6 +27,8 @@ const REFINE_BUDGET = 600_000;
 interface Prepared {
   surface: MeshSurface;
   soup: Float32Array;
+  /** Area of each triangle of `soup`. */
+  areas: Float32Array;
   welded: WeldedCorners;
   limits: DistanceLimits;
 }
@@ -45,13 +49,22 @@ export function geometryDiffEngine(
       const soup = refineSoup(request.points, refinementEdge(request.points, REFINE_BUDGET));
       const welded = weldCorners(soup);
       const cap = Math.max(1, boundsDiagonal(request.surface) / 4);
-      prepared = { surface, soup, welded, limits: { floor: FLOOR_MM, cap } };
       const areas = triangleAreas(soup);
+      prepared = { surface, soup, areas, welded, limits: { floor: FLOOR_MM, cap } };
+      let area = 0;
+      for (const each of areas) area += each;
       const shown = soup.slice();
-      reply({ type: "prepared", soup: shown, areas, volume: enclosedVolume(soup), cap }, [
-        areas.buffer,
-        shown.buffer,
-      ]);
+      reply(
+        {
+          type: "prepared",
+          soup: shown,
+          bounds: soupBounds(soup),
+          area,
+          volume: enclosedVolume(soup),
+          cap,
+        },
+        [shown.buffer],
+      );
       return;
     }
     if (prepared === null) throw new Error("geometry_diff_not_prepared");
@@ -60,7 +73,7 @@ export function geometryDiffEngine(
       reply({ type: "aligned", matrix, residual });
       return;
     }
-    const { surface, welded, limits } = prepared;
+    const { surface, areas, welded, limits } = prepared;
     const transform = request.matrix === null ? null : new Matrix4().fromArray(request.matrix);
     const total = welded.points.length / 3;
     const atPoints = signedDistances(surface, welded.points, transform, limits, (done) =>
@@ -69,7 +82,9 @@ export function geometryDiffEngine(
     const distances = new Float32Array(welded.corners.length);
     for (let corner = 0; corner < distances.length; corner += 1)
       distances[corner] = atPoints[welded.corners[corner]];
-    reply({ type: "measured", distances }, [distances.buffer]);
+    // Every tolerance is read here, once, so the page never walks the readings.
+    const reading = readDeviations(distances, areas);
+    reply({ type: "measured", distances, ...reading }, [distances.buffer, reading.outside.buffer]);
   }
   return (request) => {
     try {

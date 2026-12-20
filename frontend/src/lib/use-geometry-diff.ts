@@ -12,14 +12,13 @@ import {
   openGeometryDiff,
   type GeometryDiffSession,
   type GeometryDiffWorkerFactory,
-  type MeshDeviations,
-  type PreparedMeshes,
 } from "./geometry-diff-client";
+import type { MeasuredPair, MeshDeviations } from "./geometry-diff-summary";
 
 export type GeometryPlacement = "original" | "aligned";
 
 export interface MeasuredDiff {
-  prepared: PreparedMeshes;
+  pair: MeasuredPair;
   deviations: MeshDeviations;
   /** Moves the compare mesh into the reference's frame; null where it stands. */
   matrix: number[] | null;
@@ -34,7 +33,7 @@ export type GeometryDiff =
   | ({ state: "ready" } & MeasuredDiff)
   | { state: "failed"; error: Error };
 
-type Placed = Omit<MeasuredDiff, "prepared">;
+type Placed = Omit<MeasuredDiff, "pair">;
 
 interface Opened {
   reference: Float32Array;
@@ -93,7 +92,7 @@ export function useGeometryDiff(
     const show = (diff: GeometryDiff) => {
       if (live) setReading({ reference, compare, placement, diff });
     };
-    const pair = current;
+    const comparison = current;
     const measureAt = async (): Promise<Placed> => {
       let matrix: number[] | null = null;
       let residual: number | null = null;
@@ -104,13 +103,13 @@ export function useGeometryDiff(
       return { deviations, matrix, residual };
     };
     const run = async () => {
-      const prepared = await session.prepared;
-      let reading = pair.readings.get(placement);
+      const pair = await session.prepared;
+      let reading = comparison.readings.get(placement);
       if (reading === undefined) {
         reading = measureAt();
-        pair.readings.set(placement, reading);
+        comparison.readings.set(placement, reading);
         // A failed reading is not kept: asking again measures again.
-        reading.catch(() => pair.readings.delete(placement));
+        reading.catch(() => comparison.readings.delete(placement));
       }
       progressed.current = (progress) => show({ state: "working", step: "measuring", progress });
       show({
@@ -119,7 +118,7 @@ export function useGeometryDiff(
         progress: null,
       });
       const placed = await reading;
-      show({ state: "ready", prepared, ...placed });
+      show({ state: "ready", pair, ...placed });
     };
     run().catch((error: Error) => show({ state: "failed", error }));
     return () => {

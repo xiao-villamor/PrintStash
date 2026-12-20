@@ -10,6 +10,8 @@
  */
 import { Matrix4 } from "three";
 import type { GeometryDiffReply, GeometryDiffRequest } from "./geometry-diff-protocol";
+import type { MeasuredPair, MeshDeviations } from "./geometry-diff-summary";
+import { MeasuredMesh, MeshReadings } from "./measured-mesh";
 
 export interface GeometryDiffWorker {
   onmessage: ((event: MessageEvent<GeometryDiffReply>) => void) | null;
@@ -23,27 +25,8 @@ export type GeometryDiffWorkerFactory = () => GeometryDiffWorker;
 export const createGeometryDiffWorker: GeometryDiffWorkerFactory = () =>
   new Worker(new URL("../workers/geometry-diff.worker.ts", import.meta.url), { type: "module" });
 
-export interface PreparedMeshes {
-  /** Both meshes as measured, long edges split; draw these with the readings. */
-  referenceSoup: Float32Array<ArrayBuffer>;
-  compareSoup: Float32Array<ArrayBuffer>;
-  referenceAreas: Float32Array;
-  compareAreas: Float32Array;
-  referenceVolume: number;
-  compareVolume: number;
-  /** Readings at or beyond this distance are only known to be at least it. */
-  cap: number;
-}
-
-export interface MeshDeviations {
-  /** At every corner of the compare mesh, its signed distance to the reference. */
-  compare: Float32Array;
-  /** At every corner of the reference mesh, its signed distance to the compare mesh. */
-  reference: Float32Array;
-}
-
 export interface GeometryDiffSession {
-  prepared: Promise<PreparedMeshes>;
+  prepared: Promise<MeasuredPair>;
   /** The placement laying the compare mesh onto the reference, column-major. */
   align(): Promise<{ matrix: number[]; residual: number }>;
   measure(
@@ -99,14 +82,21 @@ function channel(worker: GeometryDiffWorker, onProgress: (done: number, total: n
 function unexpected(reply: Terminal): never {
   throw new Error(`geometry_diff_unexpected_${reply.type}`);
 }
-function asPrepared(reply: Terminal) {
-  return reply.type === "prepared" ? reply : unexpected(reply);
+function capOf(reply: Terminal) {
+  return reply.type === "prepared" ? reply.cap : unexpected(reply);
 }
 function asAligned(reply: Terminal) {
   return reply.type === "aligned" ? reply : unexpected(reply);
 }
-function asMeasured(reply: Terminal) {
-  return reply.type === "measured" ? reply : unexpected(reply);
+function asMesh(reply: Terminal) {
+  if (reply.type !== "prepared") unexpected(reply);
+  const { soup, bounds, area, volume } = reply;
+  return new MeasuredMesh(soup, { bounds, area, volume });
+}
+function asReadings(reply: Terminal) {
+  if (reply.type !== "measured") unexpected(reply);
+  const { distances, outside, furthestOutside, furthestInside, levels } = reply;
+  return new MeshReadings(distances, outside, { furthestOutside, furthestInside, levels });
 }
 
 export function openGeometryDiff(
@@ -133,19 +123,11 @@ export function openGeometryDiff(
   const prepared = Promise.all([
     forward.request({ type: "prepare", surface: reference, points: compare }),
     backward.request({ type: "prepare", surface: compare, points: reference }),
-  ]).then(([toReference, toCompare]) => {
-    const a = asPrepared(toReference);
-    const b = asPrepared(toCompare);
-    return {
-      compareSoup: a.soup,
-      referenceSoup: b.soup,
-      compareAreas: a.areas,
-      referenceAreas: b.areas,
-      compareVolume: a.volume,
-      referenceVolume: b.volume,
-      cap: Math.min(a.cap, b.cap),
-    };
-  });
+  ]).then(([toReference, toCompare]) => ({
+    compare: asMesh(toReference),
+    reference: asMesh(toCompare),
+    cap: Math.min(capOf(toReference), capOf(toCompare)),
+  }));
   // Closing before anyone awaited the preparation is not an unhandled failure.
   prepared.catch(() => {});
   return {
@@ -166,10 +148,7 @@ export function openGeometryDiff(
           forward.request({ type: "measure", matrix }),
           backward.request({ type: "measure", matrix: inverse }),
         ]);
-        return {
-          compare: asMeasured(toReference).distances,
-          reference: asMeasured(toCompare).distances,
-        };
+        return { compare: asReadings(toReference), reference: asReadings(toCompare) };
       } finally {
         if (listener === onProgress) listener = undefined;
       }

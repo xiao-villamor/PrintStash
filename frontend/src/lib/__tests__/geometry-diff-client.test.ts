@@ -19,18 +19,21 @@ describe("openGeometryDiff", { timeout: 20_000 }, () => {
   it("measures both directions, so removed material shows too", async () => {
     const { factory } = inProcessWorkers();
     const session = openGeometryDiff(bracket, longer, factory);
-    const prepared = await session.prepared;
+    const pair = await session.prepared;
     const deviations = await session.measure(null);
-    const summary = summarizeDeviation(deviations, prepared, 0.1);
+    const summary = summarizeDeviation(pair, deviations, 0.1);
     expect(summary.maxAdded).toBeCloseTo(4, 3);
     expect(summary.maxRemoved).toBe(0);
     const reversed = openGeometryDiff(longer, bracket, factory);
-    const back = summarizeDeviation(await reversed.measure(null), await reversed.prepared, 0.1);
+    const back = summarizeDeviation(await reversed.prepared, await reversed.measure(null), 0.1);
     expect(back.maxRemoved).toBeCloseTo(4, 3);
     expect(back.maxAdded).toBe(0);
-    expect(prepared.compareVolume - prepared.referenceVolume).toBeCloseTo(200, 1);
-    expect(deviations.compare).toHaveLength(prepared.compareSoup.length / 3);
-    expect(deviations.reference).toHaveLength(prepared.referenceSoup.length / 3);
+    expect(pair.compare.volume - pair.reference.volume).toBeCloseTo(200, 1);
+    expect(pair.compare.bounds).toEqual({ min: [0, 0, 0], max: [30, 29, 8] });
+    expect(deviations.compare.distances).toHaveLength(pair.compare.positions.length / 3);
+    expect(deviations.reference.distances).toHaveLength(pair.reference.positions.length / 3);
+    // The worker already read the removed side at every tolerance: none here.
+    expect(deviations.reference.at(0.1).outsideCorners).toBe(0);
     session.dispose();
     reversed.dispose();
   });
@@ -40,10 +43,10 @@ describe("openGeometryDiff", { timeout: 20_000 }, () => {
     const { factory } = inProcessWorkers(log);
     const moved = moveSoup(longer, new Matrix4().makeTranslation(50, -30, 8));
     const session = openGeometryDiff(bracket, moved, factory);
-    const original = summarizeDeviation(await session.measure(null), await session.prepared, 0.1);
+    const original = summarizeDeviation(await session.prepared, await session.measure(null), 0.1);
     expect(original.changedFraction).toBeGreaterThan(0.9);
     const { matrix } = await session.align();
-    const aligned = summarizeDeviation(await session.measure(matrix), await session.prepared, 0.1);
+    const aligned = summarizeDeviation(await session.prepared, await session.measure(matrix), 0.1);
     expect(aligned.maxAdded).toBeCloseTo(4, 2);
     expect(aligned.maxRemoved).toBeLessThan(0.05);
     expect(log.filter((type) => type === "align")).toHaveLength(1);
@@ -53,7 +56,7 @@ describe("openGeometryDiff", { timeout: 20_000 }, () => {
   it("reads a rib added by a union as added only", async () => {
     const { factory } = inProcessWorkers();
     const session = openGeometryDiff(teeSoup(0), teeSoup(4), factory);
-    const summary = summarizeDeviation(await session.measure(null), await session.prepared, 0.1);
+    const summary = summarizeDeviation(await session.prepared, await session.measure(null), 0.1);
     expect(summary.maxAdded).toBeCloseTo(4, 2);
     expect(summary.maxRemoved).toBe(0);
     session.dispose();

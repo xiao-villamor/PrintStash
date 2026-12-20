@@ -26,17 +26,14 @@ import { Reading } from "@/components/statistics/figure";
 import { getAssetUrl } from "@/lib/api/request";
 import { formatBytes, formatNumber } from "@/lib/format";
 import {
-  deviationColors,
-  deviationRange,
-  removedTriangles,
-  summarizeDeviation,
-  linearRgb,
-  type DeviationPalette,
-} from "@/lib/geometry-diff-summary";
+  DEVIATION_TOLERANCES,
+  isDeviationTolerance,
+  type DeviationTolerance,
+} from "@/lib/deviation-levels";
+import { summarizeDeviation } from "@/lib/geometry-diff-summary";
 import type { GeometryDiffWorkerFactory } from "@/lib/geometry-diff-client";
 import { uiText } from "@/lib/locale";
 import { meshLoadPolicy } from "@/lib/mesh-load-policy";
-import { useDeviationColors } from "@/lib/theme-tokens";
 import {
   useGeometryDiff,
   type GeometryDiff,
@@ -79,9 +76,7 @@ function PartMeshReader({ file, children }: MeshReaderProps) {
   return children(source);
 }
 
-/** Tolerances a person can choose, in millimetres. */
-const TOLERANCES = [0.02, 0.05, 0.1, 0.2, 0.5, 1] as const;
-const DEFAULT_TOLERANCE = 0.1;
+const DEFAULT_TOLERANCE: DeviationTolerance = 0.1;
 /** Above this share of changed surface, the parts probably stand apart. */
 const MISPLACED_FRACTION = 0.5;
 
@@ -320,7 +315,7 @@ function Measured({
   // changed almost everywhere is aligned for them, and the panel says so.
   const [placementChosen, setPlacementChosen] = useState(false);
   const [view, setView] = useState<GeometryDiffView>("deviation");
-  const [tolerance, setTolerance] = useState<number>(DEFAULT_TOLERANCE);
+  const [tolerance, setTolerance] = useState<DeviationTolerance>(DEFAULT_TOLERANCE);
   const [showRemoved, setShowRemoved] = useState(true);
   const [fit, setFit] = useState<{ run: () => void } | null>(null);
   const onFitReady = useCallback(
@@ -333,19 +328,8 @@ function Measured({
   const [shown, setShown] = useState<Extract<GeometryDiff, { state: "ready" }> | null>(null);
   if (diff.state === "ready" && shown !== diff) setShown(diff);
 
-  const colors = useDeviationColors();
-  const palette = useMemo<DeviationPalette>(
-    () => ({
-      same: linearRgb(colors.same),
-      added: linearRgb(colors.added),
-      removed: linearRgb(colors.removed),
-    }),
-    [colors],
-  );
-  const summary = useMemo(
-    () => shown && summarizeDeviation(shown.deviations, shown.prepared, tolerance),
-    [shown, tolerance],
-  );
+  // A lookup: the workers read every tolerance when they measured.
+  const summary = shown && summarizeDeviation(shown.pair, shown.deviations, tolerance);
   const misplaced =
     shown !== null &&
     shown.matrix === null &&
@@ -357,35 +341,6 @@ function Measured({
     setPlacementChosen(true);
     setPlacement(aligned ? "aligned" : "original");
   };
-  const range = useMemo(
-    () => (shown ? deviationRange(shown.deviations.compare, tolerance) : tolerance * 4),
-    [shown, tolerance],
-  );
-  const vertexColors = useMemo(
-    () => shown && deviationColors(shown.deviations.compare, tolerance, range, palette),
-    [shown, tolerance, range, palette],
-  );
-  // The reference reads the other way round: its surface outside the new
-  // version is what was removed, the part inside it is where material went on.
-  const referenceColors = useMemo(
-    () =>
-      shown && view === "split"
-        ? deviationColors(shown.deviations.reference, tolerance, range, {
-            same: palette.same,
-            added: palette.removed,
-            removed: palette.added,
-          })
-        : null,
-    [shown, view, tolerance, range, palette],
-  );
-  const removed = useMemo(
-    () =>
-      shown && showRemoved && view === "deviation"
-        ? removedTriangles(shown.prepared.referenceSoup, shown.deviations.reference, tolerance)
-        : null,
-    [shown, showRemoved, view, tolerance],
-  );
-
   if (diff.state === "failed")
     return (
       <div className="border-border not-first:border-t p-4">
@@ -404,16 +359,16 @@ function Measured({
   return (
     <div className="grid border-border not-first:border-t @5xl:grid-cols-[minmax(0,1fr)_20rem]">
       <div className="relative h-[38rem] bg-surface-container-low">
-        {shown ? (
+        {shown && summary ? (
           <Suspense fallback={<Working label={uiText("designVersions.loadingPreview")} />}>
             <Scene
-              reference={shown.prepared.referenceSoup}
-              compare={shown.prepared.compareSoup}
+              pair={shown.pair}
+              deviations={shown.deviations}
               matrix={shown.matrix}
               view={view}
-              colors={vertexColors}
-              referenceColors={referenceColors}
-              removed={removed}
+              tolerance={tolerance}
+              range={summary.range}
+              showRemoved={showRemoved}
               names={props.names}
               onFitReady={onFitReady}
             />
@@ -512,7 +467,7 @@ function Measured({
           </p>
         ) : (
           <div className="flex flex-col gap-2">
-            <Legend tolerance={tolerance} range={range} />
+            {summary && <Legend tolerance={tolerance} range={summary.range} />}
             {view === "split" && (
               <p className="text-xs text-muted-foreground">
                 {uiText("designVersions.splitLegend", {
@@ -528,10 +483,13 @@ function Measured({
             {uiText("designVersions.tolerance")}
             <select
               value={tolerance}
-              onChange={(event) => setTolerance(Number(event.target.value))}
+              onChange={(event) => {
+                const chosen = Number(event.target.value);
+                if (isDeviationTolerance(chosen)) setTolerance(chosen);
+              }}
               className="h-9 rounded-md border border-input bg-field-surface px-3 text-sm text-foreground"
             >
-              {TOLERANCES.map((value) => (
+              {DEVIATION_TOLERANCES.map((value) => (
                 <option key={value} value={value}>
                   {uiText("designVersions.toleranceValue", {
                     value: formatNumber(value, { maximumFractionDigits: 2 }),

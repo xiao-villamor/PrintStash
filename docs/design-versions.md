@@ -110,7 +110,9 @@ added and removed and both volumes. A figure marked "at least" reached the
 measuring range, a quarter of the part's diagonal.
 
 - **Tolerance** sets what counts as unchanged, from ±0.02 mm to ±1 mm.
-  Changing it redraws without measuring again.
+  Changing it takes effect at once: each measurement is read at every
+  tolerance as it finishes, and the viewer recolours the parts on the
+  graphics card.
 - A version exported in another position or orientation reads as changed
   almost everywhere, so the panel aligns it for you and says so. **Align
   parts** turns this on or off: it searches for the rigid placement that fits

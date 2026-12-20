@@ -25,6 +25,16 @@ import {
   createComparisonCamera,
   type ComparisonCamera,
 } from "@/lib/comparison-camera";
+import type { DeviationTolerance } from "@/lib/deviation-levels";
+import {
+  deviationRamp,
+  linearRgb,
+  RAMP_TEXELS,
+  type DeviationPalette,
+  type MeasuredPair,
+  type MeshDeviations,
+} from "@/lib/geometry-diff-summary";
+import type { MeasuredMesh, MeshBounds, MeshReadings } from "@/lib/measured-mesh";
 import { useDeviationColors } from "@/lib/theme-tokens";
 import {
   fitCameraToBounds,
@@ -36,21 +46,19 @@ import {
 export type GeometryDiffView = "deviation" | "overlay" | "split";
 
 export interface GeometryDiffViewerProps {
-  /** Reference triangles, xyz per corner. */
-  reference: Float32Array;
-  /** Compare triangles, xyz per corner, before the placement. */
-  compare: Float32Array;
+  pair: MeasuredPair;
+  /** Both meshes' readings at the placement shown. */
+  deviations: MeshDeviations;
   /** Column-major; moves the compare mesh into the reference's frame. */
   matrix: number[] | null;
   view: GeometryDiffView;
-  /** RGBA bytes per compare corner, for the deviation map and side by side. */
-  colors: Uint8Array | null;
-  /** RGBA bytes per reference corner, for side by side. */
-  referenceColors: Uint8Array | null;
+  tolerance: DeviationTolerance;
+  /** End of the colour scale, in millimetres. */
+  range: number;
+  /** Shows the reference surface the compare mesh no longer covers, on the deviation map. */
+  showRemoved: boolean;
   /** Captions for the two viewers side by side. */
   names: { reference: string; compare: string };
-  /** Reference triangles the compare mesh no longer covers. */
-  removed: Float32Array | null;
   /** Called with a function that frames both meshes again. */
   onFitReady?: (fit: () => void) => void;
 }
@@ -60,46 +68,151 @@ const NORMALIZED_SIZE = 10;
 const FRAME_FILL = 0.86;
 const CAMERA_START = heroCameraDirection().multiplyScalar(18).toArray();
 
-/** A flat-shaded soup; `colored` adds an RGBA byte per corner for the deviation map. */
-function soupGeometry(positions: Float32Array, colored: boolean): THREE.BufferGeometry {
+/**
+ * A mesh as measured, ready to colour: its distance at each corner rides in
+ * the texture coordinate and looks the colour up in the scale. Flat shading
+ * finds each face's normal on the GPU, so none is computed or uploaded.
+ */
+function surfaceGeometry(mesh: MeasuredMesh): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geometry.computeVertexNormals();
-  if (colored)
-    geometry.setAttribute(
-      "color",
-      new THREE.BufferAttribute(new Uint8Array((positions.length / 3) * 4), 4, true),
-    );
-  return geometry;
-}
-
-/** Owns a geometry for as long as its input lives. */
-function useSoupGeometry(
-  positions: Float32Array | null,
-  colored = false,
-): THREE.BufferGeometry | null {
-  const geometry = useMemo(
-    () => (positions ? soupGeometry(positions, colored) : null),
-    [positions, colored],
+  geometry.setAttribute("position", new THREE.BufferAttribute(mesh.positions, 3));
+  geometry.setAttribute(
+    "uv",
+    new THREE.BufferAttribute(new Float32Array(mesh.positions.length / 3), 1),
   );
-  useEffect(() => () => geometry?.dispose(), [geometry]);
+  // The bounds come with the mesh, so three need not walk it to cull it.
+  const { min, max } = mesh.bounds;
+  geometry.boundingBox = new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max));
+  geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
   return geometry;
 }
 
-/** Refills a geometry's colour attribute in place as the scale changes. */
-function useCornerColors(
+/**
+ * The reference surface the compare mesh no longer covers: the reference's
+ * own corners, drawn through an index the readings fill furthest first, so
+ * each tolerance draws a prefix of it.
+ */
+interface Shell {
+  geometry: THREE.BufferGeometry;
+  /** Refills the index, in place, from a new measurement. */
+  fill(readings: MeshReadings): void;
+}
+
+function shellGeometry(surface: THREE.BufferGeometry): Shell {
+  const position = surface.getAttribute("position");
+  const order = new Uint32Array(position.count);
+  const index = new THREE.BufferAttribute(order, 1);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", position);
+  geometry.setIndex(index);
+  geometry.boundingBox = surface.boundingBox;
+  geometry.boundingSphere = surface.boundingSphere;
+  geometry.setDrawRange(0, 0);
+  return {
+    geometry,
+    fill({ outside }) {
+      order.set(outside);
+      index.clearUpdateRanges();
+      index.addUpdateRange(0, outside.length);
+      index.needsUpdate = true;
+    },
+  };
+}
+
+interface ReferenceGeometry {
+  surface: THREE.BufferGeometry;
+  shell: Shell;
+}
+
+/** Owns the meshes' geometries for as long as the meshes live. */
+function useGeometries(pair: MeasuredPair, withReference: boolean) {
+  const compare = useMemo(() => surfaceGeometry(pair.compare), [pair.compare]);
+  const reference = useMemo<ReferenceGeometry | null>(() => {
+    if (!withReference) return null;
+    const surface = surfaceGeometry(pair.reference);
+    return { surface, shell: shellGeometry(surface) };
+  }, [pair.reference, withReference]);
+  useEffect(() => () => compare.dispose(), [compare]);
+  useEffect(
+    () => () => {
+      // The shell shares the surface's corners; both go together.
+      reference?.shell.geometry.dispose();
+      reference?.surface.dispose();
+    },
+    [reference],
+  );
+  return { compare, reference };
+}
+
+/** Copies a mesh's readings into its geometry, in place, once per measurement. */
+function useReadings(
   geometry: THREE.BufferGeometry | null,
-  colors: Uint8Array | null,
+  readings: MeshReadings | null,
   invalidate: () => void,
 ) {
   useEffect(() => {
-    const attribute = geometry?.getAttribute("color");
-    if (!(attribute instanceof THREE.BufferAttribute) || colors?.length !== attribute.array.length)
-      return;
-    attribute.copyArray(colors);
+    const attribute = geometry?.getAttribute("uv");
+    if (!(attribute instanceof THREE.BufferAttribute) || !readings) return;
+    if (attribute.array.length !== readings.distances.length)
+      throw new Error("geometry_diff_readings_mismatched");
+    attribute.copyArray(readings.distances);
     attribute.needsUpdate = true;
     invalidate();
-  }, [geometry, colors, invalidate]);
+  }, [geometry, readings, invalidate]);
+}
+
+/** Fills the shell's index from the readings, once per measurement. */
+function useShellIndex(shell: Shell | null, readings: MeshReadings, invalidate: () => void) {
+  useEffect(() => {
+    shell?.fill(readings);
+    invalidate();
+  }, [shell, readings, invalidate]);
+}
+
+/** The colour scale as a one-row texture, repainted in place. */
+interface Scale {
+  texture: THREE.DataTexture;
+  paint(tolerance: number, range: number, palette: DeviationPalette, mirrored: boolean): void;
+}
+
+/**
+ * The texture's transform maps a distance in millimetres onto the scale, so a
+ * new tolerance or range repaints a few thousand texels and leaves the meshes
+ * alone.
+ */
+function createScale(): Scale {
+  const texels = new Uint8Array(RAMP_TEXELS * 4);
+  const texture = new THREE.DataTexture(texels, RAMP_TEXELS, 1);
+  // The texels are sRGB-encoded; the GPU decodes them to linear light.
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+  texture.generateMipmaps = false;
+  texture.offset.set(0.5, 0);
+  return {
+    texture,
+    paint(tolerance, range, palette, mirrored) {
+      deviationRamp(tolerance, range, palette, mirrored, texels);
+      texture.repeat.set(1 / (2 * range), 1);
+      texture.needsUpdate = true;
+    },
+  };
+}
+
+function useScale(
+  tolerance: number,
+  range: number,
+  mirrored: boolean,
+  palette: DeviationPalette,
+  invalidate: () => void,
+): THREE.DataTexture {
+  const scale = useMemo(() => createScale(), []);
+  useEffect(() => () => scale.texture.dispose(), [scale]);
+  useLayoutEffect(() => {
+    scale.paint(tolerance, range, palette, mirrored);
+    invalidate();
+  }, [scale, tolerance, range, mirrored, palette, invalidate]);
+  return scale.texture;
 }
 
 /** Which meshes one viewer draws: both in one scene, or one side of a pair. */
@@ -115,43 +228,65 @@ interface SceneProps extends GeometryDiffViewerProps {
 }
 
 function Scene({
-  reference,
-  compare,
+  pair,
+  deviations,
   matrix,
   view,
-  colors,
-  referenceColors,
-  removed,
+  tolerance,
+  range,
+  showRemoved,
   onFitReady,
   pane,
   active,
   camera: linked,
   onRendered,
 }: SceneProps) {
-  const palette = useDeviationColors();
+  const colors = useDeviationColors();
+  const palette = useMemo<DeviationPalette>(
+    () => ({
+      same: linearRgb(colors.same),
+      added: linearRgb(colors.added),
+      removed: linearRgb(colors.removed),
+    }),
+    [colors],
+  );
   const { invalidate, size: canvas } = useThree();
   const cameraRef = useRef<THREE.PerspectiveCamera>(null);
   const orbitRef = useRef<OrbitControlsImpl>(null);
   const sender = useRef(Symbol("geometry-diff-pane"));
   const syncing = useRef(false);
   // The first viewer turns from one scene into the reference side and back,
-  // so it keeps both meshes, coloured or not, and only changes what it draws.
-  const referenceGeometry = useSoupGeometry(pane === "compare" ? null : reference, true);
-  const compareGeometry = useSoupGeometry(compare, true);
-  const removedGeometry = useSoupGeometry(pane === "both" ? removed : null);
+  // so it keeps both meshes and every material, and only changes what it
+  // draws: nothing is rebuilt or compiled again on a change of view.
+  const geometries = useGeometries(pair, pane !== "compare");
+  const reference = geometries.reference;
   const placement = useMemo(
     () => (matrix ? new THREE.Matrix4().fromArray(matrix) : new THREE.Matrix4()),
     [matrix],
   );
-  useCornerColors(compareGeometry, colors, invalidate);
-  useCornerColors(referenceGeometry, pane === "reference" ? referenceColors : null, invalidate);
+  useReadings(geometries.compare, deviations.compare, invalidate);
+  useReadings(reference?.surface ?? null, deviations.reference, invalidate);
+  useShellIndex(reference?.shell ?? null, deviations.reference, invalidate);
+  // The reference reads the other way round: its surface outside the new
+  // version is what was removed, the part inside it is where material went on.
+  const scale = useScale(tolerance, range, pane === "reference", palette, invalidate);
+  const shellCorners =
+    pane === "both" && view === "deviation" && showRemoved
+      ? deviations.reference.at(tolerance).outsideCorners
+      : 0;
+  useEffect(() => {
+    reference?.shell.geometry.setDrawRange(0, shellCorners);
+    invalidate();
+  }, [reference, shellCorners, invalidate]);
 
   // Both meshes in the reference's frame, centred on what they span together.
   // Each viewer of a pair frames the pair, so a part that moved shows as moved.
   const frame = useMemo(() => {
-    const bounds = new THREE.Box3()
-      .setFromArray(reference)
-      .union(new THREE.Box3().setFromArray(compare).applyMatrix4(placement));
+    const box = ({ min, max }: MeshBounds) =>
+      new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max));
+    const bounds = box(pair.reference.bounds).union(
+      box(pair.compare.bounds).applyMatrix4(placement),
+    );
     if (bounds.isEmpty()) return null;
     const size = bounds.getSize(new THREE.Vector3());
     const scale = NORMALIZED_SIZE / Math.max(size.x, size.y, size.z, 1e-6);
@@ -162,7 +297,7 @@ function Scene({
       offset: center.multiplyScalar(-scale),
       upright: new THREE.Vector3(size.x, size.z, size.y).multiplyScalar(scale),
     };
-  }, [reference, compare, placement]);
+  }, [pair, placement]);
 
   const fit = useCallback(() => {
     const camera = cameraRef.current;
@@ -184,14 +319,14 @@ function Scene({
   const unframed = useRef(true);
   useLayoutEffect(() => {
     unframed.current = true;
-  }, [compare, pane, active]);
+  }, [pair, pane, active]);
   useLayoutEffect(() => {
     if (!unframed.current || !active || canvas.width === 0 || canvas.height === 0) return;
     unframed.current = false;
     fit();
-  }, [fit, compare, pane, active, canvas.width, canvas.height]);
+  }, [fit, pair, pane, active, canvas.width, canvas.height]);
   useEffect(() => onFitReady?.(fit), [fit, onFitReady]);
-  useEffect(() => invalidate(), [view, removedGeometry, placement, invalidate]);
+  useEffect(() => invalidate(), [view, pane, placement, invalidate]);
   useEffect(
     () =>
       linked?.subscribe((origin, next) => {
@@ -215,66 +350,66 @@ function Scene({
     linked.publish(sender.current, pose(camera, orbitRef.current));
   }, [linked, invalidate]);
 
-  if (!compareGeometry || !frame) return null;
+  if (!frame) return null;
+  const compareShown = pane !== "reference";
   return (
     <>
       <PerspectiveCamera ref={cameraRef} makeDefault position={CAMERA_START} />
       <ambientLight intensity={0.5} />
-      <hemisphereLight args={[palette.lightSky, palette.lightGround, 0.65]} />
+      <hemisphereLight args={[colors.lightSky, colors.lightGround, 0.65]} />
       <directionalLight position={[8, 12, 6]} intensity={1.2} />
       <directionalLight position={[-6, 3, -8]} intensity={0.5} />
-      <directionalLight position={[0, -8, 0]} intensity={0.15} color={palette.lightGround} />
+      <directionalLight position={[0, -8, 0]} intensity={0.15} color={colors.lightGround} />
       <group rotation-x={-Math.PI / 2}>
         <group scale={frame.scale} position={frame.offset}>
-          {pane !== "reference" && (
+          <group matrix={placement} matrixAutoUpdate={false}>
             <mesh
-              geometry={compareGeometry}
-              matrix={placement}
-              matrixAutoUpdate={false}
+              geometry={geometries.compare}
+              visible={compareShown && view !== "overlay"}
               onAfterRender={onRendered}
             >
-              {/* Keyed: a material compiles its shader once, so turning vertex
-                  colours on or off needs a new one, not a changed prop. */}
-              {view === "overlay" ? (
+              <meshStandardMaterial map={scale} flatShading roughness={0.7} metalness={0} />
+            </mesh>
+            <mesh
+              geometry={geometries.compare}
+              visible={compareShown && view === "overlay"}
+              onAfterRender={onRendered}
+            >
+              <meshStandardMaterial color={colors.same} flatShading roughness={0.7} metalness={0} />
+            </mesh>
+          </group>
+          {reference && (
+            <>
+              <mesh
+                geometry={reference.surface}
+                visible={pane === "reference"}
+                onAfterRender={onRendered}
+              >
+                <meshStandardMaterial map={scale} flatShading roughness={0.7} metalness={0} />
+              </mesh>
+              <mesh geometry={reference.surface} visible={pane === "both" && view === "overlay"}>
                 <meshStandardMaterial
-                  key="overlay"
-                  color={palette.same}
-                  roughness={0.7}
-                  metalness={0}
+                  color={colors.overlay}
+                  flatShading
+                  roughness={0.45}
+                  metalness={0.1}
+                  transparent
+                  opacity={0.42}
+                  depthWrite={false}
                 />
-              ) : (
-                <meshStandardMaterial key="deviation" vertexColors roughness={0.7} metalness={0} />
-              )}
-            </mesh>
-          )}
-          {pane === "reference" && referenceGeometry && (
-            <mesh geometry={referenceGeometry} onAfterRender={onRendered}>
-              <meshStandardMaterial vertexColors roughness={0.7} metalness={0} />
-            </mesh>
-          )}
-          {pane === "both" && view === "overlay" && referenceGeometry && (
-            <mesh geometry={referenceGeometry}>
-              <meshStandardMaterial
-                color={palette.overlay}
-                roughness={0.45}
-                metalness={0.1}
-                transparent
-                opacity={0.42}
-                depthWrite={false}
-              />
-            </mesh>
-          )}
-          {view === "deviation" && removedGeometry && (
-            <mesh geometry={removedGeometry}>
-              <meshStandardMaterial
-                color={palette.removed}
-                roughness={0.6}
-                transparent
-                opacity={0.35}
-                depthWrite={false}
-                side={THREE.DoubleSide}
-              />
-            </mesh>
+              </mesh>
+              <mesh geometry={reference.shell.geometry} visible={shellCorners > 0}>
+                <meshStandardMaterial
+                  color={colors.removed}
+                  flatShading
+                  roughness={0.6}
+                  transparent
+                  opacity={0.35}
+                  depthWrite={false}
+                  side={THREE.DoubleSide}
+                />
+              </mesh>
+            </>
           )}
         </group>
       </group>
