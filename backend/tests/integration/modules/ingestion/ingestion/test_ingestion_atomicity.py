@@ -101,7 +101,7 @@ def _persist(db_session: Session, model: Model, staged: Path, **kwargs):
         staged_path=staged,
         original_filename=staged.name,
         file_type=FileType.STL,
-        blob_hash="b" * 64,
+        blob_hash=hashlib.sha256(staged.read_bytes()).hexdigest(),
         meta={"estimated_time_s": 120},
     )
     defaults.update(kwargs)

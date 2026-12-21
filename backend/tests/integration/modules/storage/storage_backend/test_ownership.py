@@ -87,14 +87,16 @@ class TestCreationMatches:
         assert backend.creation_matches(receipt) is False
 
     def test_refuses_a_replacement_at_the_same_path(
-        self, backend: LocalStorageBackend, owned
+        self, backend: LocalStorageBackend, owned, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         receipt = owned()
         path = Path(receipt.key)
-        path.unlink()
-        path.write_bytes(b"payload")
+        replacement = path.with_suffix(".other")
+        replacement.write_bytes(b"payload")
+        replacement.replace(path)
+        _set_ctime(monkeypatch, path, receipt.ctime_ns)
 
-        # Same bytes, different inode: not the object the receipt describes.
+        assert path.stat().st_ino != receipt.inode
         assert backend.creation_matches(receipt) is False
 
     def test_refuses_an_object_whose_size_changed(
@@ -434,6 +436,20 @@ class TestContentProof:
         )
         assert not same_creation(receipt, changed)
         assert not same_creation(changed, historical)
+
+    def test_stale_staged_digest_cannot_authorize_rollback(self, backend, tmp_path):
+        staged = tmp_path / "source"
+        staged.write_bytes(b"diff")
+        inode = staged.stat().st_ino
+        key = backend.blob_key("proof", 3, "file.bin")
+        receipt = backend.move_in(
+            staged, key, expected_sha256=hashlib.sha256(b"same").hexdigest()
+        )
+
+        assert receipt.inode == inode
+        assert not backend.creation_matches(receipt)
+        assert not backend.rollback_create(receipt)
+        assert Path(key).read_bytes() == b"diff"
 
     def test_reuses_staged_digest_without_rereading(
         self, backend, tmp_path, monkeypatch
