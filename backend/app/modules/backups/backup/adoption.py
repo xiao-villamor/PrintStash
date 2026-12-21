@@ -16,7 +16,6 @@ from sqlmodel import select
 import app.modules.backups.backup.archive_format as _archive_format_module
 import app.modules.backups.backup.catalogue as _catalogue_module
 import app.modules.backups.backup.contracts as _contracts_module
-import app.modules.backups.backup.snapshot as _snapshot_module
 import app.modules.backups.backup.targets as _targets_module
 import app.modules.backups.backup.verification as _verification_module
 import app.modules.backups.backup_destination as _backup_destination_module
@@ -44,61 +43,27 @@ logger = get_logger(__name__)
 
 
 def _validate_archive_for_adoption(archive_path: Path) -> _contracts_module.BackupMeta:
-    """Validate an unowned local archive before making it listable.
+    """Admit an archive this installation does not own yet.
 
     Legacy archives are intentionally not auto-adopted during listing: an
-    administrator must identify the exact file.  The same manifest, storage
-    namespace, member, hash, and SQLite checks used by restore run before a
-    durable ownership row is created.
+    administrator must identify the exact file. Verification judges the archive
+    and restore's own reader judges whether this storage could take it back, so
+    nothing becomes listable that either would refuse. A v1 archive this vault
+    already owns may restore members its manifest never declared; one arriving
+    from outside has to account for them.
     """
     meta = _archive_format_module._read_manifest(archive_path)
     if meta is None:
         raise RuntimeError("backup_manifest_invalid")
-    # Use the same complete validator as operator verification, including
-    # exact manifest membership, member sizes/digests, safe paths, and the
-    # archived SQLite integrity check.  Discovery and adoption must never
-    # commit a merely parseable tarball.
     verification = _verification_module.verify_backup(
         meta.id, archive_path=archive_path, record_audit=False
     )
     if not verification.valid:
-        raise RuntimeError(
-            str(verification.findings[0].get("code", "backup_manifest_invalid"))
-        )
+        raise RuntimeError(str(verification.findings[0]["code"]))
     with tarfile.open(archive_path, mode="r:gz") as tar:
-        members = tar.getmembers()
-        if any(
-            _archive_format_module._unsafe_member_name(member.name)
-            or member.issym()
-            or member.islnk()
-            for member in members
-        ):
+        _, entries, _ = _archive_format_module._read_restore_archive(tar)
+        if _archive_format_module._undeclared_members(tar.getmembers(), entries):
             raise RuntimeError("backup_manifest_invalid")
-        manifest, entries = _archive_format_module._restore_manifest_entries(tar)
-        declared = set(entries)
-        regular = {member.name for member in members if member.isfile()}
-        if regular != {"manifest.json", "db.sqlite3", *declared}:
-            raise RuntimeError("backup_manifest_invalid")
-        if manifest.get("file_count") is not None and manifest.get("file_count") != len(
-            entries
-        ):
-            raise RuntimeError("backup_manifest_invalid")
-        db_members = [member for member in members if member.name == "db.sqlite3"]
-        if len(db_members) != 1 or not db_members[0].isfile():
-            raise RuntimeError("backup_member_missing:db.sqlite3")
-        # Validate the archived DB without trusting the current database.
-        fd, raw_db = tempfile.mkstemp(prefix=".printstash-adopt-db-")
-        os.close(fd)
-        db_path = Path(raw_db)
-        try:
-            stream = tar.extractfile(db_members[0])
-            if stream is None:
-                raise RuntimeError("backup_member_missing:db.sqlite3")
-            with db_path.open("wb") as destination:
-                shutil.copyfileobj(stream, destination)
-            _snapshot_module._validate_sqlite_snapshot(db_path)
-        finally:
-            db_path.unlink(missing_ok=True)
     return meta
 
 
