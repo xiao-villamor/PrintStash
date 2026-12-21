@@ -33,3 +33,19 @@ class TestMigrationControls:
         response = client.get("/api/v1/storage/migrations", headers=headers)
         assert response.status_code == 200
         assert response.json() == []
+
+    def test_recovering_a_missing_run_keeps_writes_available(
+        self, client, auth_headers
+    ):
+        # A refused recovery leaves the restore gate held: every later write
+        # answers 503 `restore_in_progress`.
+        refused = client.post(
+            "/api/v1/storage/migrations/missing/recover", headers=auth_headers
+        )
+        assert refused.json() == {"detail": "migration_not_found"}
+
+        write = client.post(
+            "/api/v1/tags", headers=auth_headers, json={"name": "after-recovery"}
+        )
+
+        assert write.status_code == 201, write.text

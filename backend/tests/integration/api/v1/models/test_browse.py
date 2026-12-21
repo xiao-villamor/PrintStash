@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from app.db.models import CollectionRole, FileType, PrintJobState
@@ -804,6 +805,26 @@ class TestCollectionPreview:
             response.json()["authorization_revision"]
             == revision["authorization_revision"]
         )
+
+    def test_previews_a_collection_nested_past_the_filter_limit(
+        self, app, auth_headers, make_collection, make_model
+    ):
+        # The path column and CollectionPreviewQuery hold 2048 characters, but
+        # the BrowseQuery built from them stops at 512 and raises inside the route.
+        folder = None
+        for name in ("a" * 200, "b" * 200, "c" * 200):
+            folder = make_collection(name, parent=folder)
+        model = make_model(collection=folder)
+        assert len(folder.path) > 512
+
+        response = TestClient(app, raise_server_exceptions=False).get(
+            BROWSE + "/collection-preview",
+            params={"collection": folder.path},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        assert [item["id"] for item in response.json()["items"]] == [model.id]
 
     def test_previews_multipart_without_visible_member_models(
         self,

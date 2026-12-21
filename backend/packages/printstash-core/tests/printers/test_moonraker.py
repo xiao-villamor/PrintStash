@@ -375,6 +375,17 @@ class TestRequest:
         assert seen == [path]
 
     @pytest.mark.asyncio
+    async def test_reports_a_malformed_address_as_a_provider_error(self) -> None:
+        # `httpx.InvalidURL` is not an `httpx.HTTPError`: a typo in the saved
+        # port escapes, and the printer's inspection routes answer 500.
+        client = MoonrakerClient(MoonrakerConfig("http://printer.local:71z5", None))
+        try:
+            with pytest.raises(MoonrakerError):
+                await client.info()
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
     async def test_reports_a_transport_failure_as_a_provider_error(self) -> None:
         def handler(_request: httpx.Request) -> httpx.Response:
             raise httpx.ConnectError("no route to host")

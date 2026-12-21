@@ -74,6 +74,7 @@ from tests.factories import (
     build_model,
     build_print_job,
     build_printer,
+    build_printer_maintenance_window,
     build_printer_profile,
     build_printer_tool,
     build_user,
@@ -1850,6 +1851,23 @@ class TestPatchMaintenanceWindow:
         )
         assert resp.status_code == 200
         assert resp.json()["reason"] == "Extended"
+
+    def test_extends_a_window_by_its_end_alone(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        # The stored start comes back from SQLite without its offset, and
+        # comparing it with the offset-aware end from the request raises.
+        printer = build_printer(db_session)
+        window = build_printer_maintenance_window(db_session, printer)
+        later = utcnow() + timedelta(days=1)
+
+        resp = client.patch(
+            f"/api/v1/fleet/printers/{printer.id}/maintenance-windows/{window.id}",
+            headers=auth_headers,
+            json={"ends_at": later.isoformat()},
+        )
+
+        assert resp.status_code == 200, resp.text
 
     def test_patch_maintenance_window_invalid_range_404(
         self, client: TestClient, auth_headers: dict[str, str], db_session: Session
