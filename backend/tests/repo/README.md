@@ -7,7 +7,8 @@ change nobody's feature test would.
   re-shaped without regenerating it is a silent break for every generated client.
 - **`test_forbidden_imports.py`** — the import boundaries. `printstash_core` must not
   import `app`, and the layering below that must hold.
-- **`test_ci_workflows.py`** — the CI config still runs what it claims to.
+- **`test_ci_workflows.py`** — the CI config still runs what it claims to, and every
+  external action it runs is pinned to a commit SHA with its version in a comment.
 - **`test_schema_ddl.py`** — the models still render every foreign key they declare
   on SQLite. `create_all` against an ALTER-capable dialect suppresses the two tables'
   cycle-breaking constraints *on the shared metadata*, permanently and process-wide,
