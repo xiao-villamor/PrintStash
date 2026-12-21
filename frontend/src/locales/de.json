@@ -824,6 +824,8 @@
   "Needs review": "Prüfung erforderlich",
   "In progress": "In Bearbeitung",
   "Release": "Freigeben",
+  "Restored from a backup. Check that it has not printed yet, then release it.": "Aus einer Sicherung wiederhergestellt. Prüfe, ob der Auftrag nicht schon gedruckt wurde, und gib ihn dann frei.",
+  "Release {value1}": "{value1} freigeben",
   "Hold": "Gesperrt lassen",
   "release needed": "Freigabe erforderlich",
   "Batch #": "Charge Nr.",

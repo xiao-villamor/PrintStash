@@ -1,4 +1,4 @@
-import { feedHoldLabel } from "./project-feed-picker";
+import { queueHoldLabel } from "@/lib/queue-holds";
 import { routingLayout, type StationKind } from "./fleet-routing-layout";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -349,7 +349,7 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
       label: uiText("Routing rule"),
       title: strategyLabel(job.routing_strategy),
       detail: job.hold_reason
-        ? feedHoldLabel(job.hold_reason)
+        ? queueHoldLabel(job.hold_reason)
         : job.blocked_reason
           ? knownUiText(job.blocked_reason)
           : job.target_group || uiText("All groups"),
@@ -561,7 +561,7 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
                     <dt>{uiText("Status")}</dt>
                     <dd>
                       {selectedJob.hold_reason
-                        ? feedHoldLabel(selectedJob.hold_reason)
+                        ? queueHoldLabel(selectedJob.hold_reason)
                         : knownUiText(selectedJob.blocked_reason ?? "")}
                     </dd>
                   </>

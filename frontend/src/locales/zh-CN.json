@@ -815,6 +815,8 @@
   "Needs review": "待审核",
   "In progress": "进行中",
   "Release": "放行",
+  "Restored from a backup. Check that it has not printed yet, then release it.": "从备份恢复。请确认尚未打印，然后放行。",
+  "Release {value1}": "放行 {value1}",
   "Hold": "暂缓接单",
   "release needed": "需要放行",
   "Batch #": "批次 #",

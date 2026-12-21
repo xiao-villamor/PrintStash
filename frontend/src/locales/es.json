@@ -824,6 +824,8 @@
   "Needs review": "Necesita revisión",
   "In progress": "En curso",
   "Release": "Liberar",
+  "Restored from a backup. Check that it has not printed yet, then release it.": "Restaurado desde una copia de seguridad. Comprueba que no se haya impreso ya y libéralo.",
+  "Release {value1}": "Liberar {value1}",
   "Hold": "Retener",
   "release needed": "liberación pendiente",
   "Batch #": "Lote n.º ",

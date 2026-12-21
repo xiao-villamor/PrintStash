@@ -5,27 +5,9 @@ import { printerMaterialsOptions } from "@/features/printers/materials";
 import { FLEET_LIVE_REFRESH_MS } from "@/features/printers/queries";
 import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
+import { queueHoldLabel } from "@/lib/queue-holds";
 import type { PlateFilament } from "@/lib/api/plates";
 import type { FeedSelection, MaterialSlotRead } from "@/types/printers";
-
-export function feedHoldLabel(code: string): string {
-  switch (code) {
-    case "feed_assignment_required":
-      return uiText("Assign a feed for each filament.");
-    case "feed_slot_empty":
-      return uiText("An assigned feed is empty.");
-    case "feed_material_changed":
-      return uiText("An assigned feed has a different material.");
-    case "feed_color_changed":
-      return uiText("An assigned feed has a different color.");
-    case "feed_unit_missing":
-      return uiText("An assigned AMS unit is missing.");
-    case "feed_mapping_unsupported":
-      return uiText("Feed assignment is unavailable for this printer or AMS.");
-    default:
-      return uiText("Current feed information is unavailable.");
-  }
-}
 
 function swatch(color: string | null | undefined) {
   if (!color) return null;
@@ -85,7 +67,7 @@ export function useProjectFeeds(
         loading: read.isPending,
         field: hasAms ? (
           <p key={target.id} className="text-sm text-warning">
-            {feedHoldLabel("feed_state_unknown")}
+            {queueHoldLabel("feed_state_unknown")}
           </p>
         ) : null,
       };
@@ -224,7 +206,7 @@ export function useProjectFeeds(
           </p>
         )}
         {read.isError && (
-          <p className="text-sm text-warning">{feedHoldLabel("feed_state_unknown")}</p>
+          <p className="text-sm text-warning">{queueHoldLabel("feed_state_unknown")}</p>
         )}
         {read.isSuccess && rows.map((row) => row.field)}
       </fieldset>
