@@ -64,6 +64,8 @@ address from session context; GitHub attributes by verified email.
 - Fill `.github/PULL_REQUEST_TEMPLATE.md`: Summary bullets, the three Testing
   checkboxes (check them truthfully), and Notes for any schema, API, storage,
   or printer-provider behavior change.
+- Fill **Visual changes** with [images or a GIF](visual-evidence.md) when the
+  PR changes something people can see. Otherwise write "None" and why.
 - Title reads like a commit subject: `fix(backup): quiesce background loops
   during restore`.
 - Link the issue on the body's first line so the PR and issue lifecycles stay
