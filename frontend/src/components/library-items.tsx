@@ -603,8 +603,6 @@ export function LibraryItems<T>({
   useLayoutEffect(() => {
     virtualizer.measure();
     for (const row of root.current?.querySelectorAll<HTMLElement>("[data-index]") ?? [])
-      // measureElement defers while the grid scrolls, which would leave a rotation
-      // restoring its anchor against estimated rows.
       virtualizer.resizeItem(Number(row.dataset.index), measureRowHeight(row, undefined));
   }, [columns, track, compact, layout, virtual, virtualizer, rowEstimate, measureRowHeight]);
 
