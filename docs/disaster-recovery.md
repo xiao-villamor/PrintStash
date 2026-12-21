@@ -115,7 +115,9 @@ independent. See [Storage Data Safety](./storage-data-safety.md).
 3. Keep a copy of the current broken volume or data directory if disk space
    allows.
 4. Start only the API container with the same storage settings used by the
-   backup.
+   backup. A backup records the full location of every file, so another
+   installation must keep its files at the same path, or in the same bucket and
+   prefix. PrintStash refuses any other backup and changes nothing.
 5. If more than one backup location has the same backup id, first list exact
    sources and choose the intended opaque `source_ref` after checking its
    namespace, key, size, digest, and provider identity:

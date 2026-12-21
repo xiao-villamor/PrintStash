@@ -325,6 +325,12 @@ const ERROR_MESSAGES = {
   backup_filename_invalid: "settings.backupFilenameInvalid",
   backup_archive_invalid: "settings.backupArchiveInvalid",
   backup_manifest_invalid: "settings.backupArchiveInvalid",
+  backup_member_missing: "settings.backupArchiveInvalid",
+  backup_member_size_mismatch: "settings.backupArchiveInvalid",
+  backup_member_hash_mismatch: "settings.backupArchiveInvalid",
+  backup_telemetry_invalid: "settings.backupArchiveInvalid",
+  backup_restore_key_outside_storage: "settings.backupOtherLocation",
+  backup_storage_namespace_mismatch: "settings.backupOtherLocation",
   backup_already_exists: "settings.backupAlreadyExists",
   backup_destination_required: "Select at least one available destination for this backup.",
   backup_all_destinations_failed:

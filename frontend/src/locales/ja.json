@@ -5439,6 +5439,7 @@
   "Saved to an existing Model. Open it to review files and revisions.": "既存のモデルに保存しました。ファイルとリビジョンを確認するにはモデルを開いてください。",
   "settings.backupFilenameInvalid": "PrintStashの元のバックアップファイル名を使用してください。名前を変更した場合は、バックアップをもう一度ダウンロードしてください。",
   "settings.backupArchiveInvalid": "このファイルは有効なPrintStashバックアップではありません。新しいバックアップをダウンロードまたは作成してから、アップロードしてください。",
+  "settings.backupOtherLocation": "このバックアップは、別のフォルダーまたはストレージにファイルを保存しているインストールのものです。このインストールに同じ保存場所を設定してから、もう一度アップロードしてください。",
   "settings.backupAlreadyExists": "このバックアップコピーはすでに存在します。一覧のバックアップを使うか、別のアーカイブを選択してください。",
   "similarity.matchesTab": "一致",
   "similarity.settingsTab": "分析設定",

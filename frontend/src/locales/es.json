@@ -5489,6 +5489,7 @@
   "Saved to an existing Model. Open it to review files and revisions.": "Se ha guardado en un Modelo existente. Ábrelo para revisar los archivos y las revisiones.",
   "settings.backupFilenameInvalid": "Usa el nombre original de la copia de PrintStash. Si lo has cambiado, vuelve a descargar la copia.",
   "settings.backupArchiveInvalid": "Este archivo no es una copia válida de PrintStash. Descarga o crea una nueva copia y vuelve a subirla.",
+  "settings.backupOtherLocation": "Esta copia pertenece a una instalación que guarda sus archivos en otra carpeta o almacenamiento. Configura la misma ubicación en esta instalación y vuelve a subir la copia.",
   "settings.backupAlreadyExists": "Esta copia ya existe. Usa la copia de la lista o elige otro archivo.",
   "similarity.matchesTab": "Coincidencias",
   "similarity.settingsTab": "Ajustes del análisis",
