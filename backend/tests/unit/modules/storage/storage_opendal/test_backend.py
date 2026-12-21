@@ -8,11 +8,15 @@ without requiring a remote service.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from typing import BinaryIO
 from unittest.mock import Mock
@@ -21,7 +25,9 @@ import httpx
 import pytest
 from opendal.exceptions import NotFound, Unexpected
 
-from app.modules.storage import remote_io_adapters, storage_opendal
+from app.core.config import _overlay
+from app.modules.storage import remote_deadline, remote_io_adapters, storage_opendal
+from app.modules.storage.remote_deadline import remote_budget
 from app.modules.storage.remote_io import RemoteEntry
 from app.modules.storage.storage_backend.contracts import (
     StorageCollisionError,
@@ -254,6 +260,148 @@ class _CleanupFailureOperator(_RenameFailureOperator):
 class _CheckFailureOperator(_MemoryOperator):
     def check(self) -> None:
         raise OSError("remote unavailable")
+
+
+class TestWebDAVPublication:
+    @pytest.fixture
+    def publishing(self, monkeypatch):
+        operator = _MemoryOperator()
+        backend = _backend(operator=operator)
+        key = backend.thumbnail_key(1)
+        rename = operator.rename
+        entered = Event()
+        release = Event()
+
+        def hold_move(source, destination):
+            if operator.objects[source] == b"winner":
+                entered.set()
+                assert release.wait(5)
+            rename(source, destination)
+
+        monkeypatch.setattr(operator, "rename", hold_move)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            winner = pool.submit(backend.create_bytes, b"winner", key)
+            try:
+                assert entered.wait(5)
+                yield operator
+            finally:
+                release.set()
+                winner.result(timeout=5)
+        assert operator.objects["thumbs/1.webp"] == b"winner"
+
+    def test_waiting_publisher_expires_without_sending_move(
+        self, publishing, monkeypatch
+    ):
+        peer = _backend(operator=publishing)
+        monkeypatch.setattr(peer, "_webdav_endpoint", "https://UNIT.test:443/dav")
+        request = peer._webdav_request
+        methods = []
+
+        def observe(method, url, **kwargs):
+            methods.append(method)
+            return request(method, url, **kwargs)
+
+        monkeypatch.setattr(peer, "_webdav_request", observe)
+        now = time.monotonic()
+        deadline = now + 1
+
+        def expire(_pause):
+            nonlocal now
+            now = deadline
+
+        clock = SimpleNamespace(monotonic=lambda: now, sleep=expire)
+        monkeypatch.setattr(remote_deadline, "time", clock)
+        with remote_budget(deadline=deadline):
+            with pytest.raises(
+                StorageConfigurationError, match="remote_scan_slice_deadline"
+            ):
+                peer.create_bytes(b"loser", peer.thumbnail_key(1))
+
+        assert now == deadline
+        assert methods == ["MKCOL"]
+        assert list(publishing.objects.values()) == [b"winner"]
+
+    def test_unrelated_destination_can_publish_while_move_is_pending(self, publishing):
+        peer = _backend(operator=publishing)
+        with remote_budget(deadline=time.monotonic() + 1):
+            peer.create_bytes(b"other", peer.thumbnail_key(2))
+        assert publishing.objects["thumbs/2.webp"] == b"other"
+
+    def test_failed_move_releases_destination(self, monkeypatch):
+        operator = _MemoryOperator()
+        backend = _backend(operator=operator)
+        key = backend.thumbnail_key(1)
+        request = backend._webdav_request
+
+        def disconnect(method, url, **kwargs):
+            if method == "MOVE":
+                raise httpx.ReadTimeout("connection lost")
+            return request(method, url, **kwargs)
+
+        with monkeypatch.context() as fault:
+            fault.setattr(backend, "_webdav_request", disconnect)
+            with pytest.raises(httpx.ReadTimeout):
+                backend.create_bytes(b"failed", key)
+        assert operator.objects == {}
+        with remote_budget(deadline=time.monotonic() + 1):
+            _backend(operator=operator).create_bytes(b"retry", key)
+        assert operator.objects == {"thumbs/1.webp": b"retry"}
+
+    def test_withdrawal_after_staging_prevents_publication(self, monkeypatch):
+        operator = _MemoryOperator()
+        backend = _backend(operator=operator)
+        cancelled = Event()
+        write = operator.write
+
+        def withdraw(key, data):
+            write(key, data)
+            cancelled.set()
+
+        monkeypatch.setattr(operator, "write", withdraw)
+        with remote_budget(cancelled=cancelled), pytest.raises(asyncio.CancelledError):
+            backend.create_bytes(b"cancelled", backend.thumbnail_key(1))
+        assert operator.objects == {}
+
+    def test_move_respects_remaining_budget(self, monkeypatch):
+        backend = _backend(operator=_MemoryOperator())
+        request = backend._webdav_request
+        timeouts = []
+
+        def observe(method, url, **kwargs):
+            if method == "MOVE":
+                timeouts.append(kwargs["timeout"])
+            return request(method, url, **kwargs)
+
+        monkeypatch.setattr(backend, "_webdav_request", observe)
+        with remote_budget(deadline=time.monotonic() + 2):
+            backend.create_bytes(b"data", backend.thumbnail_key(1))
+        [timeout] = timeouts
+        assert 0 < timeout <= 2
+
+    def test_unavailable_runtime_directory_blocks_publication(
+        self, tmp_path, monkeypatch
+    ):
+        blocked = tmp_path / "blocked"
+        blocked.write_bytes(b"keep")
+        monkeypatch.setitem(_overlay, "db_url", f"sqlite:///{blocked / 'vault.db'}")
+        operator = _MemoryOperator()
+        backend = _backend(operator=operator)
+
+        with pytest.raises(
+            StorageConfigurationError, match="webdav_publication_lock_unavailable"
+        ):
+            backend.create_bytes(b"unpublished", backend.thumbnail_key(1))
+        assert operator.objects == {}
+        assert blocked.read_bytes() == b"keep"
+
+    def test_many_destinations_reuse_private_lock_files(self, tmp_path, monkeypatch):
+        monkeypatch.setitem(_overlay, "db_url", f"sqlite:///{tmp_path / 'vault.db'}")
+        backend = _backend(operator=_MemoryOperator())
+        for index in range(300):
+            backend.create_bytes(b"data", backend.thumbnail_key(index))
+        locks = list(tmp_path.iterdir())
+        assert 1 < len(locks) <= 256
+        assert all(path.stat().st_mode & 0o077 == 0 for path in locks)
 
 
 class TestOpenDALStorageBackend:

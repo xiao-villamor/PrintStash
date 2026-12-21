@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib
 import mmap
 import os
 import posixpath
 import tempfile
+import time
 import uuid
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
@@ -19,8 +21,13 @@ from types import SimpleNamespace
 from typing import Any, Awaitable, BinaryIO, Callable, Iterator, TypeVar
 from urllib.parse import quote, urlsplit, urlunsplit
 
+from app.core.topology import try_lease
 from app.modules.storage.access_errors import raise_storage_access_error
-from app.modules.storage.remote_deadline import operation_timeout
+from app.modules.storage.remote_deadline import (
+    operation_timeout,
+    paced_sleep,
+    remote_budget,
+)
 from app.modules.storage.remote_io import (
     IdentityDeletion,
     ManagedCreation,
@@ -35,6 +42,7 @@ from app.modules.storage.storage_backend.contracts import (
     StorageObjectInfo,
 )
 from app.modules.storage.storage_identity import StorageTargetIdentity
+from app.modules.storage.target_identity import locator_endpoint
 from app.modules.storage.transports import remote_transport
 from app.modules.storage.transports.base import (
     AsyncSSHRuntime,
@@ -46,6 +54,26 @@ from app.modules.storage.transports.base import (
 )
 
 _Result = TypeVar("_Result")
+
+
+@contextmanager
+def _webdav_publication(destination_url: str) -> Iterator[float]:
+    """Share a bounded set of MOVE locks across processes on the vault volume."""
+    location = locator_endpoint(destination_url)
+    slot = hashlib.sha256(location.encode()).hexdigest()[:2]
+    with remote_budget(deadline=time.monotonic() + operation_timeout()):
+        while True:
+            try:
+                lease = try_lease(f"webdav-{slot}")
+            except OSError as exc:
+                raise StorageConfigurationError(
+                    "webdav_publication_lock_unavailable"
+                ) from exc
+            if lease is not None:
+                break
+            paced_sleep(0.01)
+        with lease:
+            yield operation_timeout()
 
 
 class _RemoteAdapter:
@@ -127,35 +155,27 @@ class _RemoteAdapter:
     def _webdav_move_create_only(self, temporary: str, destination: str) -> None:
         """Publish a staged object with WebDAV MOVE ``Overwrite: F``.
 
-        OpenDAL 0.47 exposes common IO ``rename`` but not rename options, and
-        its WebDAV implementation may overwrite a destination.  The protocol
-        itself has the required atomic primitive, so issue that one request
-        after OpenDAL has staged the bytes.  A server's 412 is a collision,
-        never a generic publication failure.
+        Some servers check for an existing destination before a separate
+        filesystem rename. Serialize the final request among vault writers
+        and retain the server precondition for independent clients.
         """
 
         options = self._spec.options
-        response = self._webdav_request(
-            "MOVE",
-            self._webdav_url(temporary),
-            headers={
-                "Destination": self._webdav_url(destination),
-                "Overwrite": "F",
-            },
-            auth=(
-                str(options.get("username") or ""),
-                str(options.get("password") or ""),
-            ),
-            timeout=60.0,
-        )
-        if response.status_code == 412:
-            raise StorageCollisionError(destination)
-        if response.status_code not in {201, 204}:
-            # Nextcloud can answer 500 instead of the WebDAV-required 412 when
-            # two Overwrite:F MOVE requests race. Do not broadly translate
-            # server errors: only classify the failure as a collision after
-            # confirming that the destination now exists.
-            if self._operator.exists(destination):
+        destination_url = self._webdav_url(destination)
+        with _webdav_publication(destination_url) as timeout:
+            response = self._webdav_request(
+                "MOVE",
+                self._webdav_url(temporary),
+                headers={"Destination": destination_url, "Overwrite": "F"},
+                auth=(
+                    str(options.get("username") or ""),
+                    str(options.get("password") or ""),
+                ),
+                timeout=timeout,
+            )
+            if response.status_code in {201, 204}:
+                return
+            if response.status_code == 412 or self._io_operator.exists(destination):
                 raise StorageCollisionError(destination)
             raise StorageConfigurationError(
                 f"webdav_move_failed:{response.status_code}"
@@ -188,7 +208,7 @@ class _RemoteAdapter:
                     str(options.get("username") or ""),
                     str(options.get("password") or ""),
                 ),
-                timeout=60.0,
+                timeout=operation_timeout(),
             )
             if response.status_code in {201, 405}:
                 continue

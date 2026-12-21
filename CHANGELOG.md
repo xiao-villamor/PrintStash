@@ -52,6 +52,7 @@
 
 ### Fixed
 
+- **WebDAV.** Concurrent uploads from the same PrintStash installation now take turns publishing to the same destination. The second upload reports a conflict when the first one succeeds.
 - **Local storage.** Cleanup and replacement now check file contents even when a rewrite leaves the size and timestamp unchanged. Older files without a recorded content hash are kept if ownership cannot be verified.
 - **Printer files.** Starting a known upload now checks its linked Revision even when the request omits the Revision ID. A conflicting ID can no longer attribute the print to another Revision.
 - **Moonraker.** When the printer may have received a start command but its reply was lost or the server returned an error, PrintStash keeps the printer reserved until the outcome is known. This also protects jobs without a verified spool selection.
