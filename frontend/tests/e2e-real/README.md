@@ -137,6 +137,39 @@ failure line gives its path under `reports/library-roundtrip-*/trace.zip`.
 Keep traces private. A failed run or a `--grep` filter matching no tests
 returns a nonzero exit code.
 
+## Two installations
+
+```bash
+pnpm test:e2e:installations
+```
+
+Each test starts the installations it needs and removes them afterwards. An
+[installation](installations/installation.ts) has its own database, storage,
+secrets and free loopback ports, and serves the production web build. The
+[site fixture](installations/fixtures.ts) completes first-run setup and signs in
+through the login form. A restart sets `PLAYWRIGHT_REAL_KEEP_DATA=1`, so the
+start script keeps the existing state. A launch has its own two-minute deadline
+and does not consume the test's.
+
+A local backup only returns to the absolute vault path it came from. The suite
+binds one path to a different directory for each backend, which needs Linux
+user and mount namespaces and util-linux. Use a checkout without `backend/.env`.
+
+- [Restore](installations/restore.spec.ts) downloads a backup from Settings,
+  uploads and restores it in the other installation and restarts the backend.
+  It compares the description, revisions and Artifact bytes. A second test
+  compares the printer telemetry history.
+- [Refused archives](installations/rejected-archives.spec.ts) uploads damaged
+  archives and one from another vault path. The receiver must give a reason,
+  record nothing and keep its own Library. The intact archive must still upload
+  under the same name.
+- [Restored queue](installations/restored-queue.spec.ts) restores a print that
+  was still queued. The Moonraker emulator logs every request, so the test can
+  require no commands until an operator releases the print.
+
+The backend logs are attached to a failed test. The suite runs on demand and is
+not part of `@pr-smoke` or Deep CI.
+
 ## Seeded Library exploration
 
 Run from a trusted checkout on Linux with user, PID and network namespaces,
