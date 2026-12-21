@@ -52,7 +52,6 @@ from sqlalchemy import create_engine, create_mock_engine, inspect
 from sqlmodel import SQLModel
 
 import app.db.models  # noqa: F401 - registers every table on SQLModel.metadata
-from alembic import command
 from app.db import migrate as migrate_mod
 from tests.conftest import restore_inline_foreign_key_rendering
 
@@ -124,13 +123,9 @@ def fresh_install_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     return _fresh_install(tmp_path_factory.mktemp("fresh") / "fresh.sqlite")
 
 
-@pytest.fixture(scope="module")
-def upgraded_install_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """The migration chain, as an upgraded installation has it."""
-    path: Path = tmp_path_factory.mktemp("upgraded") / "upgraded.sqlite"
-    url = f"sqlite:///{path}"
-    command.upgrade(migrate_mod._alembic_config(url), "head")  # noqa: SLF001
-    return url
+@pytest.fixture
+def upgraded_install_url(sqlite_at_revision) -> str:
+    return sqlite_at_revision("head")
 
 
 @pytest.fixture(scope="module")
@@ -139,7 +134,7 @@ def fresh_install_keys(fresh_install_url: str) -> set[tuple[str, str]]:
     return _foreign_keys(fresh_install_url)
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def upgraded_install_keys(upgraded_install_url: str) -> set[tuple[str, str]]:
     """The foreign keys the chain builds — what an upgraded installation has."""
     return _foreign_keys(upgraded_install_url)
@@ -259,13 +254,9 @@ class TestStructuralParity:
     """
 
     def test_the_migrated_schema_differs_from_the_models_only_as_recorded(
-        self, tmp_path_factory: pytest.TempPathFactory
+        self, upgraded_install_url: str
     ) -> None:
-        path = tmp_path_factory.mktemp("structural") / "chain.sqlite"
-        url = f"sqlite:///{path}"
-        command.upgrade(migrate_mod._alembic_config(url), "head")
-
-        engine = create_engine(url)
+        engine = create_engine(upgraded_install_url)
         try:
             issues = migrate_mod._orphan_schema_issues(engine)  # noqa: SLF001
         finally:
@@ -323,13 +314,9 @@ class TestAutogenerateIsEmpty:
     """
 
     def test_a_chain_built_database_needs_no_further_migration(
-        self, tmp_path_factory: pytest.TempPathFactory
+        self, upgraded_install_url: str
     ) -> None:
-        path = tmp_path_factory.mktemp("autogen") / "chain.sqlite"
-        url = f"sqlite:///{path}"
-        command.upgrade(migrate_mod._alembic_config(url), "head")
-
-        engine = create_engine(url)
+        engine = create_engine(upgraded_install_url)
         try:
             with engine.connect() as connection:
                 with warnings.catch_warnings():
