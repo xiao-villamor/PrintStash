@@ -14,7 +14,7 @@ import json
 import tempfile
 import time
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -889,9 +889,9 @@ def _derive_mesh(
 def _replace_material_requirements(
     session: Session, file_id: int, requirements: Any
 ) -> None:
-    session.execute(
+    session.exec(
         delete(ArtifactMaterialRequirement).where(
-            ArtifactMaterialRequirement.file_id == file_id  # type: ignore[arg-type]
+            col(ArtifactMaterialRequirement.file_id) == file_id
         )
     )
     if not isinstance(requirements, list):
@@ -1253,7 +1253,7 @@ class _ProducePhases:
         self.ns: dict[str, int] = {}
 
     @contextmanager
-    def phase(self, name: str) -> Iterator[None]:
+    def phase(self, name: str) -> Generator[None]:
         started = time.monotonic_ns()
         try:
             yield
@@ -1712,7 +1712,7 @@ _PACKAGE_DETERMINISTIC = frozenset(
 @contextmanager
 def _canonical_3mf_package(
     file: File, source: Path, workspace: Path
-) -> Iterator[tuple[PreparedSTL, dict[str, Any]]]:
+) -> Generator[tuple[PreparedSTL, dict[str, Any]]]:
     from app.modules.media import canonical_3mf
 
     source_format = {
@@ -1748,7 +1748,7 @@ def _derive_canonical_3mf(
 @contextmanager
 def _converted_project(
     file: File, source: Path, workspace: Path
-) -> Iterator[tuple[PreparedSTL, dict[str, Any]]]:
+) -> Generator[tuple[PreparedSTL, dict[str, Any]]]:
     from app.modules.media import project_conversion
     from app.modules.media.three_mf_profile import (
         ProfileError,

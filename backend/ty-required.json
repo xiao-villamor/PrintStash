@@ -3,6 +3,7 @@
     "app/core/security.py",
     "app/modules/analytics/duckdb_metrics.py",
     "app/modules/analytics/metric_catalog.py",
+    "app/modules/derivatives/producers.py",
     "app/modules/printing/dispatch.py",
     "app/modules/printing/dispatch_leases.py",
     "app/modules/printing/dispatch_readiness.py",
