@@ -137,6 +137,37 @@ failure line gives its path under `reports/library-roundtrip-*/trace.zip`.
 Keep traces private. A failed run or a `--grep` filter matching no tests
 returns a nonzero exit code.
 
+## Seeded Library exploration
+
+Run from a trusted checkout on Linux with user, PID and network namespaces,
+util-linux, iproute2, the backend dev environment and Playwright Chromium.
+Install dependencies beforehand. The command starts a fresh real API, SQLite
+store and desktop Chromium inside a loopback-only network. No external
+printer, Docker build or network access is needed for this text-only case.
+
+```bash
+pnpm test:e2e:explore:list
+pnpm test:e2e:explore 158
+pnpm test:e2e:explore 158 --minimal
+```
+
+The [journey](../exploration/library.spec.ts) varies history, reloads and
+browse latency. Use an unsigned 32-bit seed. For a post-delivery check, use
+the first eight hex digits of the delivered SHA as a decimal seed. Replay
+with the same seed. The minimal path opens a filtered New collection link,
+cancels it and reloads. It checks focus, URL, collection, filter, dialog
+dismissal and unexpected domain writes. Exploration runs separately from
+the PR suite and Deep CI.
+
+The [runner](../../scripts/library-explore.ts) returns a failure even when
+it can suggest a reproduction. On a clean checkout, if the dialog reappears
+it runs three independent minimal checks with retries disabled. Only three
+matching failures produce a local draft in `reports/library-exploration/`
+keyed by commit. No page text or traces go into the draft. Inspect the
+cause and check for duplicates before proposing a change. The runner
+does not publish, modify tests or merge. A failed minimum or an environment
+failure cannot start another confirmation cycle.
+
 ## Model-detail review
 
 ```bash
