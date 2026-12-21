@@ -21,6 +21,9 @@ better to leave two files for an operator than to delete one that mattered.
 
 from __future__ import annotations
 
+import hashlib
+import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -189,17 +192,17 @@ class TestQuarantineOwned:
     ) -> None:
         receipt = owned()
         path = Path(receipt.key)
-        calls = {"n": 0}
-        real_matches = backend.creation_matches
+        rename = os.replace
 
-        def only_the_first_time(candidate: CreationReceipt) -> bool:
-            calls["n"] += 1
-            return real_matches(candidate) if calls["n"] == 1 else False
+        def race(src, dest):
+            replacement = path.with_suffix(".other")
+            replacement.write_bytes(b"payload")
+            rename(replacement, path)
+            rename(src, dest)
 
-        monkeypatch.setattr(backend, "creation_matches", only_the_first_time)
-
+        monkeypatch.setattr(os, "replace", race)
         assert backend._quarantine_owned(receipt) is None
-        # Restored, and with its bytes intact.
+        assert path.stat().st_ino != receipt.inode
         assert path.read_bytes() == b"payload"
 
     def test_raises_when_the_destination_was_taken_while_quarantined(
@@ -207,24 +210,21 @@ class TestQuarantineOwned:
     ) -> None:
         receipt = owned()
         path = Path(receipt.key)
-        calls = {"n": 0}
-        real_matches = backend.creation_matches
+        rename = os.replace
 
-        def only_the_first_time(candidate: CreationReceipt) -> bool:
-            calls["n"] += 1
-            if calls["n"] == 1:
-                return real_matches(candidate)
-            # Another process publishes at the destination while our inode is
-            # in quarantine, so the restore cannot link back.
+        def race(src, dest):
+            rename(src, dest)
+            Path(dest).write_bytes(b"changed")
             path.write_bytes(b"claimed by somebody else")
-            return False
 
-        monkeypatch.setattr(backend, "creation_matches", only_the_first_time)
+        monkeypatch.setattr(os, "replace", race)
 
         # Both files survive and the caller is told, rather than one being lost.
         with pytest.raises(StorageCollisionError):
             backend._quarantine_owned(receipt)
         assert path.read_bytes() == b"claimed by somebody else"
+        [saved] = path.parent.glob(".printstash-quarantine-*")
+        assert saved.read_bytes() == b"changed"
 
 
 class TestReplaceBytes:
@@ -323,10 +323,140 @@ class TestVerifyDestructiveAccess:
             backend.verify_destructive_access(["some/remote/key.bin"])
 
 
+def _set_ctime(monkeypatch, path, ctime_ns):
+    target = path.stat()
+
+    def fixed(stat):
+        def read(*args, **kwargs):
+            result = stat(*args, **kwargs)
+            if (result.st_dev, result.st_ino) == (target.st_dev, target.st_ino):
+                return os.stat_result(result, {"st_ctime_ns": ctime_ns})
+            return result
+
+        return read
+
+    monkeypatch.setattr(os, "stat", fixed(os.stat))
+    monkeypatch.setattr(os, "fstat", fixed(os.fstat))
+
+
+class TestContentProof:
+    @pytest.mark.parametrize("operation", ["match", "rollback", "replace"])
+    @pytest.mark.parametrize("origin", ["create", "adopt", "move", "replace", "legacy"])
+    def test_preserves_rewritten_bytes_with_identical_metadata(
+        self, backend, tmp_path, monkeypatch, origin, operation
+    ):
+        key = backend.blob_key("proof", 1, "same.bin")
+        path = Path(key)
+        digest = hashlib.sha256(b"same").hexdigest()
+        if origin == "move":
+            staged = tmp_path / "staged"
+            staged.write_bytes(b"same")
+            receipt = backend.move_in(staged, key)
+        else:
+            receipt = backend.create_bytes(b"same", key)
+            if origin == "adopt":
+                receipt = backend.adopt_existing(
+                    key, expected_size=4, expected_sha256=digest
+                )
+            elif origin == "replace":
+                receipt = backend.replace_bytes(b"same", receipt)
+            elif origin == "legacy":
+                receipt = replace(receipt, token=digest)
+        _set_ctime(monkeypatch, path, receipt.ctime_ns)
+        assert backend.creation_matches(receipt)
+        path.write_bytes(b"diff")
+        changed = path.stat()
+        assert (changed.st_ino, changed.st_ctime_ns, changed.st_size) == (
+            receipt.inode,
+            receipt.ctime_ns,
+            receipt.size,
+        )
+        if operation == "match":
+            assert not backend.creation_matches(receipt)
+        elif operation == "rollback":
+            assert not backend.rollback_create(receipt)
+        else:
+            with pytest.raises(StorageCollisionError):
+                backend.replace_bytes(b"new", receipt)
+        assert path.read_bytes() == b"diff"
+        assert not list(path.parent.glob(".printstash-*"))
+
+    def test_restores_changed_bytes_after_quarantine(self, backend, owned, monkeypatch):
+        receipt = owned(b"same")
+        path = Path(receipt.key)
+        rename = os.replace
+
+        def race(src, dest, *args, **kwargs):
+            rename(src, dest, *args, **kwargs)
+            if src == path:
+                Path(dest).write_bytes(b"diff")
+
+        monkeypatch.setattr(os, "replace", race)
+        assert not backend.rollback_create(receipt)
+        assert path.read_bytes() == b"diff"
+
+    def test_preserves_quarantine_changed_during_publication(
+        self, backend, owned, monkeypatch
+    ):
+        receipt = owned(b"same")
+        path = Path(receipt.key)
+        publish = storage_local.publish_staged_file
+
+        def race(src, dest, **kwargs):
+            result = publish(src, dest, **kwargs)
+            [quarantine] = path.parent.glob(".printstash-quarantine-*")
+            quarantine.write_bytes(b"diff")
+            return result
+
+        monkeypatch.setattr(storage_local, "publish_staged_file", race)
+        replacement = backend.replace_bytes(b"new", receipt)
+        assert backend.creation_matches(replacement)
+        assert path.read_bytes() == b"new"
+        [saved] = path.parent.glob(".printstash-quarantine-*")
+        assert saved.read_bytes() == b"diff"
+
+    def test_compares_content_when_generations_share_metadata(
+        self, backend, owned, monkeypatch
+    ):
+        from app.modules.storage.storage_publication import same_creation
+
+        receipt = owned(b"same")
+        path = Path(receipt.key)
+        _set_ctime(monkeypatch, path, receipt.ctime_ns)
+        historical = replace(receipt, token=hashlib.sha256(b"same").hexdigest())
+        assert same_creation(receipt, historical)
+        assert same_creation(historical, receipt)
+        path.write_bytes(b"diff")
+        changed = backend.adopt_existing(
+            receipt.key,
+            expected_size=4,
+            expected_sha256=hashlib.sha256(b"diff").hexdigest(),
+        )
+        assert not same_creation(receipt, changed)
+        assert not same_creation(changed, historical)
+
+    def test_reuses_staged_digest_without_rereading(
+        self, backend, tmp_path, monkeypatch
+    ):
+        staged = tmp_path / "source"
+        staged.write_bytes(b"same")
+        key = backend.blob_key("proof", 2, "file.bin")
+        inode = staged.stat().st_ino
+
+        def unexpected_read(fd):
+            pytest.fail("staged file was hashed twice")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(storage_local, "_descriptor_digest", unexpected_read)
+            receipt = backend.move_in(
+                staged, key, expected_sha256=hashlib.sha256(b"same").hexdigest()
+            )
+        assert receipt.inode == inode
+        assert backend.rollback_create(receipt)
+
+
 class TestAdoptExisting:
     def test_distinguishes_equal_bytes_on_distinct_inodes(self, backend):
-        import hashlib
-
         key = backend.blob_key("adoption", 1, "same.bin")
         created = backend.create_bytes(b"same", key)
         digest = hashlib.sha256(b"same").hexdigest()
@@ -339,8 +469,6 @@ class TestAdoptExisting:
         assert first.token != second.token
 
     def test_repeats_the_token_for_the_same_inode(self, backend):
-        import hashlib
-
         key = backend.blob_key("adoption", 2, "same.bin")
         backend.create_bytes(b"same", key)
         digest = hashlib.sha256(b"same").hexdigest()
@@ -350,25 +478,22 @@ class TestAdoptExisting:
 
         assert first == second
 
-    def test_changes_the_token_after_same_inode_content_replacement(self, backend):
-        import hashlib
-
+    def test_distinguishes_same_inode_when_ctime_changes(self, backend, monkeypatch):
         key = backend.blob_key("adoption", 3, "same.bin")
         backend.create_bytes(b"same", key)
         digest = hashlib.sha256(b"same").hexdigest()
         first = backend.adopt_existing(key, expected_size=4, expected_sha256=digest)
         Path(key).write_bytes(b"same")
+        _set_ctime(monkeypatch, Path(key), first.ctime_ns + 1)
 
         second = backend.adopt_existing(key, expected_size=4, expected_sha256=digest)
 
         assert first.inode == second.inode
         assert first.ctime_ns != second.ctime_ns
+        assert not backend.creation_matches(first)
         assert first.token != second.token
 
     def test_accepts_historical_content_tokens_for_exact_cleanup(self, backend):
-        import hashlib
-        from dataclasses import replace
-
         key = backend.blob_key("adoption", 4, "same.bin")
         created = backend.create_bytes(b"same", key)
         historical = replace(created, token=hashlib.sha256(b"same").hexdigest())

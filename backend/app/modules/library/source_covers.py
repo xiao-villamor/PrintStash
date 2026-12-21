@@ -52,6 +52,7 @@ from app.modules.storage.storage_publication import (
     lock_publication_locator,
     same_creation,
 )
+from app.modules.storage.storage_receipts import owned_receipt
 
 logger = get_logger(__name__)
 
@@ -409,7 +410,7 @@ def _delete_durable_cover_intent(
                 if proof.token is not None and proof.size_bytes is not None:
                     enqueue_prevalidated_receipt(
                         intent,
-                        _owned_receipt(proof),
+                        owned_receipt(proof),
                         object_kind=proof.object_kind,
                         sha256=proof.sha256,
                     )
@@ -526,22 +527,6 @@ def _cover_lease(session: Session, cover_id: int) -> StagingLease | None:
     ).first()
 
 
-def _owned_receipt(row: OwnedStorageObject) -> CreationReceipt:
-    return CreationReceipt(
-        key=row.key,
-        size=row.size_bytes,
-        token=row.token,
-        backend=row.backend,
-        namespace=row.namespace,
-        etag=row.etag,
-        version_id=row.version_id,
-        device=row.device,
-        inode=row.inode,
-        ctime_ns=row.ctime_ns,
-        provider_ref=row.provider_ref,
-    )
-
-
 def _durable_pending_cover_intent(
     session: Session,
     backend: StorageBackend,
@@ -591,7 +576,7 @@ def _durable_pending_cover_intent(
                         OwnedStorageObject.key == persisted.storage_key,
                     )
                 ).all():
-                    if backend.creation_matches(_owned_receipt(proof)):
+                    if backend.creation_matches(owned_receipt(proof)):
                         current_owned = True
                         break
                 if not current_owned:
@@ -783,7 +768,7 @@ def _prepare_absent_cover(session, backend, *, cover, lease):
         _ObservedCoverProof(
             PublicationReservation.of(proof),
             proof.state,
-            _owned_receipt(proof)
+            owned_receipt(proof)
             if proof.token is not None and proof.size_bytes is not None
             else None,
         )
@@ -855,7 +840,7 @@ def _apply_cover_recoveries(session: Session, recoveries: list[_CoverRecovery]) 
             for proof in current:
                 previous = observed.get(PublicationReservation.of(proof))
                 receipt = (
-                    _owned_receipt(proof)
+                    owned_receipt(proof)
                     if proof.token is not None and proof.size_bytes is not None
                     else None
                 )
@@ -884,7 +869,7 @@ def _apply_cover_recoveries(session: Session, recoveries: list[_CoverRecovery]) 
                 if proof.token is not None and proof.size_bytes is not None:
                     enqueue_prevalidated_receipt(
                         session,
-                        _owned_receipt(proof),
+                        owned_receipt(proof),
                         object_kind=proof.object_kind,
                         sha256=proof.sha256,
                     )

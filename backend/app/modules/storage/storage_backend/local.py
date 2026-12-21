@@ -8,7 +8,6 @@ import os
 import stat as stat_module
 import tempfile
 import uuid
-from dataclasses import replace
 from pathlib import Path
 from typing import BinaryIO, Callable, Iterator
 
@@ -37,6 +36,7 @@ from .contracts import (
     StorageCollisionError,
     StorageConfigurationError,
     StorageObjectInfo,
+    local_generation_token,
 )
 from .io import _copy_stream_create_only, fsync_directory
 from .probes import probe_local_root
@@ -46,6 +46,60 @@ logger = get_logger(__name__)
 # link(2) cannot place the staged file, but a copy can: the destination is on
 # another mount, the filesystem has no hard links, or the inode is at its limit.
 _LINK_UNAVAILABLE = LINK_UNAVAILABLE_ERRNOS
+
+
+def _stage_stream(src: BinaryIO, out: BinaryIO) -> tuple[int, str]:
+    digest = hashlib.sha256()
+    written = 0
+    while chunk := src.read(1024 * 1024):
+        out.write(chunk)
+        digest.update(chunk)
+        written += len(chunk)
+    out.flush()
+    os.fsync(out.fileno())
+    return written, digest.hexdigest()
+
+
+def _descriptor_digest(fd: int) -> str:
+    digest = hashlib.sha256()
+    while chunk := os.read(fd, 1024 * 1024):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _identity(stat: os.stat_result) -> tuple[int, int, int, int]:
+    return stat.st_dev, stat.st_ino, stat.st_ctime_ns, stat.st_size
+
+
+def _read_proof(
+    path: Path, expected_size: int, *, receipt: CreationReceipt | None = None
+) -> tuple[os.stat_result, str]:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise StorageCollisionError("legacy_storage_object_unavailable") from exc
+    try:
+        before = os.fstat(fd)
+        if not stat_module.S_ISREG(before.st_mode) or before.st_size != expected_size:
+            raise StorageCollisionError("legacy_storage_content_mismatch")
+        if receipt is not None and (
+            before.st_dev != receipt.device
+            or before.st_ino != receipt.inode
+            or (path == Path(receipt.key) and before.st_ctime_ns != receipt.ctime_ns)
+        ):
+            raise StorageCollisionError("legacy_storage_object_changed")
+        digest = _descriptor_digest(fd)
+        after = os.fstat(fd)
+        try:
+            current = path.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise StorageCollisionError("legacy_storage_object_changed") from exc
+        if not (_identity(before) == _identity(after) == _identity(current)):
+            raise StorageCollisionError("legacy_storage_object_changed")
+        return after, digest
+    finally:
+        os.close(fd)
 
 
 def _open_linkable(src: Path) -> int | None:
@@ -603,13 +657,6 @@ class LocalStorageBackend(StorageBackend):
     def direct_path(self, key: str) -> Path | None:
         return Path(key)
 
-    @staticmethod
-    def _relocated_receipt(receipt: CreationReceipt, path: Path) -> CreationReceipt:
-        # rename(2) updates ctime on Linux. Device/inode/size still prove that
-        # quarantine captured the same object selected by the preflight check.
-        current = path.stat(follow_symlinks=False)
-        return replace(receipt, key=str(path), ctime_ns=current.st_ctime_ns)
-
     def blob_key(self, slug: str, version: int, filename: str) -> str:
         return str(self.data_dir / slug / f"v{version}" / filename)
 
@@ -676,16 +723,8 @@ class LocalStorageBackend(StorageBackend):
                 dir_fd=parent_fd,
             )
             temp_created = True
-            written = 0
             with os.fdopen(temp_fd, "wb") as staged:
-                while True:
-                    chunk = src.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    staged.write(chunk)
-                    written += len(chunk)
-                staged.flush()
-                os.fsync(staged.fileno())
+                written, digest = _stage_stream(src, staged)
 
             # Check both the durable marker and the directory identity just
             # before publication.  The final check below handles a remount or
@@ -717,7 +756,9 @@ class LocalStorageBackend(StorageBackend):
             return CreationReceipt(
                 key=str(dest),
                 size=written,
-                token=uuid.uuid4().hex,
+                token=local_generation_token(digest, *_identity(stat_result))
+                if verified_identity
+                else uuid.uuid4().hex,
                 backend="local",
                 namespace=self._owned_namespace(dest)
                 or f"external:{dest.parent.resolve(strict=False)}",
@@ -766,17 +807,9 @@ class LocalStorageBackend(StorageBackend):
         dest.parent.mkdir(parents=True, exist_ok=True)
         fd, temp_name = tempfile.mkstemp(prefix=".printstash-create-", dir=dest.parent)
         temp = Path(temp_name)
-        written = 0
         try:
             with os.fdopen(fd, "wb") as out:
-                while True:
-                    chunk = src.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    out.write(chunk)
-                    written += len(chunk)
-                out.flush()
-                os.fsync(out.fileno())
+                written, digest = _stage_stream(src, out)
             # Revalidate the mount after staging bytes and immediately before
             # publication. This closes the common split-brain window where a
             # bind mount is replaced while a slow upload is in progress.
@@ -812,7 +845,7 @@ class LocalStorageBackend(StorageBackend):
             return CreationReceipt(
                 key=str(dest),
                 size=written,
-                token=uuid.uuid4().hex,
+                token=local_generation_token(digest, *_identity(stat)),
                 backend="local",
                 namespace=self._owned_namespace(dest)
                 or f"external:{dest.parent.resolve(strict=False)}",
@@ -828,12 +861,14 @@ class LocalStorageBackend(StorageBackend):
                     "storage create temp cleanup failed", extra={"path": str(temp)}
                 )
 
-    def move_in(self, src: Path, dest_key: str) -> CreationReceipt:
+    def move_in(
+        self, src: Path, dest_key: str, *, expected_sha256: str | None = None
+    ) -> CreationReceipt:
         """Publish a staged file by hard link, copying only when no link is possible.
 
         When staging shares the destination's mount, link(2) turns the staged
-        inode into the vault object: atomic, create-only and O(1) whatever the
-        file's size, with no second copy on disk even briefly. Another mount
+        inode into the vault object with no second copy. A staged digest
+        keeps publication O(1); otherwise hash the pinned file once. Another mount
         (EXDEV), a filesystem without hard links, or a staged path that is not
         a regular file takes the generic stream copy instead.
         """
@@ -855,7 +890,12 @@ class LocalStorageBackend(StorageBackend):
         staged_fd = _open_linkable(src)
         if staged_fd is not None:
             try:
-                receipt = self._link_in(src, os.fstat(staged_fd), dest)
+                digest = (
+                    expected_sha256.lower()
+                    if expected_sha256
+                    else _descriptor_digest(staged_fd)
+                )
+                receipt = self._link_in(src, os.fstat(staged_fd), dest, digest)
             finally:
                 os.close(staged_fd)
             if receipt is not None:
@@ -864,7 +904,7 @@ class LocalStorageBackend(StorageBackend):
         return super().move_in(src, dest_key)
 
     def _link_in(
-        self, src: Path, staged: os.stat_result, dest: Path
+        self, src: Path, staged: os.stat_result, dest: Path, digest: str
     ) -> CreationReceipt | None:
         pinned = self._open_pinned_parent(dest)
         if pinned is not None:
@@ -892,7 +932,7 @@ class LocalStorageBackend(StorageBackend):
 
         try:
             return self._link_staged(
-                src, staged, dest, parent_fd, dest_name, revalidate
+                src, staged, dest, parent_fd, dest_name, revalidate, digest
             )
         finally:
             os.close(parent_fd)
@@ -907,6 +947,7 @@ class LocalStorageBackend(StorageBackend):
         parent_fd: int,
         dest_name: str,
         revalidate: Callable[[], None],
+        digest: str,
     ) -> CreationReceipt | None:
         try:
             publish_staged_file(
@@ -958,7 +999,7 @@ class LocalStorageBackend(StorageBackend):
         return CreationReceipt(
             key=str(dest),
             size=published.st_size,
-            token=uuid.uuid4().hex,
+            token=local_generation_token(digest, *_identity(published)),
             backend="local",
             namespace=self._owned_namespace(dest)
             or f"external:{dest.parent.resolve(strict=False)}",
@@ -992,8 +1033,7 @@ class LocalStorageBackend(StorageBackend):
             # quarantine path for a second proof check.
             os.replace(dest, quarantine)
             moved = True
-            moved_receipt = self._relocated_receipt(receipt, quarantine)
-            if self.creation_matches(moved_receipt):
+            if self._matches(receipt, quarantine):
                 return quarantine
 
             # The path changed after the first check. Restore without replacing
@@ -1034,8 +1074,7 @@ class LocalStorageBackend(StorageBackend):
                 extra={"key": receipt.key},
             )
             return False
-        moved_receipt = self._relocated_receipt(receipt, quarantine)
-        if not self.creation_matches(moved_receipt):
+        if not self._matches(receipt, quarantine):
             logger.critical(
                 "storage quarantine changed before deletion; preserving it",
                 extra={"quarantine": str(quarantine)},
@@ -1054,14 +1093,9 @@ class LocalStorageBackend(StorageBackend):
         self._assert_root_binding_for(dest)
         fd, temp_name = tempfile.mkstemp(prefix=".printstash-replace-", dir=dest.parent)
         temp = Path(temp_name)
-        written = 0
         try:
             with os.fdopen(fd, "wb") as out:
-                while chunk := src.read(1024 * 1024):
-                    out.write(chunk)
-                    written += len(chunk)
-                out.flush()
-                os.fsync(out.fileno())
+                written, digest = _stage_stream(src, out)
             quarantine = self._quarantine_owned(receipt)
             if quarantine is None:
                 raise StorageCollisionError(receipt.key)
@@ -1081,7 +1115,7 @@ class LocalStorageBackend(StorageBackend):
             replacement_receipt = CreationReceipt(
                 key=str(dest),
                 size=written,
-                token=uuid.uuid4().hex,
+                token=local_generation_token(digest, *_identity(stat_result)),
                 backend="local",
                 namespace=receipt.namespace,
                 device=stat_result.st_dev,
@@ -1089,7 +1123,13 @@ class LocalStorageBackend(StorageBackend):
                 ctime_ns=stat_result.st_ctime_ns,
             )
             try:
-                quarantine.unlink()
+                if self._matches(receipt, quarantine):
+                    quarantine.unlink()
+                else:
+                    logger.critical(
+                        "storage replacement retained changed quarantine",
+                        extra={"quarantine": str(quarantine)},
+                    )
             except OSError:
                 # The new object and receipt are durable. Preserve an uncertain
                 # old quarantine rather than failing and orphaning the new one.
@@ -1102,30 +1142,25 @@ class LocalStorageBackend(StorageBackend):
             temp.unlink(missing_ok=True)
 
     def creation_matches(self, receipt: CreationReceipt) -> bool:
+        return self._matches(receipt)
+
+    def _matches(
+        self, receipt: CreationReceipt, quarantine: Path | None = None
+    ) -> bool:
+        """A rename changes ctime. Verify the moved bytes against the original generation."""
         if self.capabilities.object_identity is not ObjectIdentity.INODE:
             return False
-        if receipt.backend != "local":
+        if receipt.backend != "local" or receipt.ctime_ns is None:
             return False
-        path = Path(receipt.key)
-        current_namespace = self._owned_namespace(path)
-        if current_namespace is None or current_namespace != receipt.namespace:
-            logger.warning(
-                "storage delete skipped: key is outside its recorded current root",
-                extra={"key": receipt.key},
-            )
+        path = quarantine or Path(receipt.key)
+        namespace = self._owned_namespace(path)
+        if namespace is None or namespace != receipt.namespace:
             return False
         try:
-            stat = path.stat(follow_symlinks=False)
-        except FileNotFoundError:
+            _, digest = _read_proof(path, receipt.size, receipt=receipt)
+        except OSError:
             return False
-        if (
-            stat.st_dev != receipt.device
-            or stat.st_ino != receipt.inode
-            or stat.st_ctime_ns != receipt.ctime_ns
-            or stat.st_size != receipt.size
-        ):
-            return False
-        return True
+        return receipt.proves_local_digest(digest)
 
     def adopt_existing(
         self, key: str, *, expected_size: int, expected_sha256: str
@@ -1133,56 +1168,29 @@ class LocalStorageBackend(StorageBackend):
         """Adopt one pre-ledger local Artifact after content + inode proof.
 
         The open uses ``O_NOFOLLOW`` where available and hashes through the
-        descriptor. Matching ``fstat`` snapshots before/after ensure the bytes
-        did not change while they were verified. The resulting receipt then
-        uses the same device/inode/ctime guard as a newly-created object.
+        descriptor. Check that the path still identifies the open file
+        before returning a content-bound receipt.
         """
         path = Path(key)
         self._assert_root_binding_for(path)
         namespace = self._owned_namespace(path)
         if namespace is None:
             raise StorageCollisionError("storage_key_outside_managed_root")
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-        try:
-            fd = os.open(path, flags)
-        except OSError as exc:
-            raise StorageCollisionError("legacy_storage_object_unavailable") from exc
-        try:
-            before = os.fstat(fd)
-            if (
-                not stat_module.S_ISREG(before.st_mode)
-                or before.st_size != expected_size
-            ):
-                raise StorageCollisionError("legacy_storage_content_mismatch")
-            digest = hashlib.sha256()
-            while chunk := os.read(fd, 1024 * 1024):
-                digest.update(chunk)
-            after = os.fstat(fd)
-        finally:
-            os.close(fd)
-        identity = (before.st_dev, before.st_ino, before.st_ctime_ns, before.st_size)
-        if identity != (after.st_dev, after.st_ino, after.st_ctime_ns, after.st_size):
+        if self.capabilities.object_identity is not ObjectIdentity.INODE:
             raise StorageCollisionError("legacy_storage_object_changed")
-        if digest.hexdigest() != expected_sha256.lower():
+        after, digest = _read_proof(path, expected_size)
+        if digest != expected_sha256.lower():
             raise StorageCollisionError("legacy_storage_content_mismatch")
-        receipt = CreationReceipt(
+        return CreationReceipt(
             key=str(path),
             size=after.st_size,
-            # The opaque token identifies this physical generation. Content
-            # alone aliases later same-byte objects in the deletion outbox.
-            token=hashlib.sha256(
-                f"local-adoption:{expected_sha256.lower()}:{after.st_dev}:"
-                f"{after.st_ino}:{after.st_ctime_ns}:{after.st_size}".encode("ascii")
-            ).hexdigest(),
+            token=local_generation_token(digest, *_identity(after)),
             backend="local",
             namespace=namespace,
             device=after.st_dev,
             inode=after.st_ino,
             ctime_ns=after.st_ctime_ns,
         )
-        if not self.creation_matches(receipt):
-            raise StorageCollisionError("legacy_storage_object_changed")
-        return receipt
 
     def verify_destructive_access(self, keys: list[str]) -> None:
         # Probe every distinct parent because nested ACLs/read-only submounts

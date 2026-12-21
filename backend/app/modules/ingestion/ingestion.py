@@ -703,7 +703,9 @@ def _publish(
         # the backend's atomic create-only primitive. Linked NAS bytes remain
         # user-owned: publish add-only and do not create a vault
         # ownership-ledger row or delete intent.
-        receipt = external_backend.move_in(command.staged_path, reserved.key)
+        receipt = external_backend.move_in(
+            command.staged_path, reserved.key, expected_sha256=command.blob_hash
+        )
         # Capture the on-disk mtime of the file just written so the next scan
         # recognises it as unchanged (no re-import).
         return _Published(

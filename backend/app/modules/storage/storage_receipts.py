@@ -9,7 +9,7 @@ import hashlib
 import json
 
 from app.core.config import settings
-from app.db.models import OwnedStorageObject
+from app.db.models import OwnedStorageObject, StorageDeleteIntent
 from app.modules.storage.remote_io import RemoteIO
 from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
@@ -107,7 +107,7 @@ def provider_ref_for_backend(
     ).hexdigest()
 
 
-def owned_receipt(row: OwnedStorageObject) -> CreationReceipt:
+def owned_receipt(row: OwnedStorageObject | StorageDeleteIntent) -> CreationReceipt:
     if row.token is None or row.size_bytes is None:
         raise UnsafeStorageDeleteError("storage_ownership_incomplete")
     return CreationReceipt(
@@ -122,4 +122,9 @@ def owned_receipt(row: OwnedStorageObject) -> CreationReceipt:
         inode=row.inode,
         ctime_ns=row.ctime_ns,
         provider_ref=row.provider_ref,
+        legacy_local_sha256=(
+            row.sha256.lower()
+            if row.backend == "local" and len(row.token) == 32 and row.sha256
+            else None
+        ),
     )
