@@ -330,7 +330,7 @@ class TestOpenDALStorageBackend:
         spec.options["password"] = "not-the-contract-password"
         backend = OpenDALStorageBackend(spec)
 
-        with pytest.raises(opendal.exceptions.Unexpected):
+        with pytest.raises(opendal.exceptions.PermissionDenied):
             backend.ensure_setup()
 
     def test_webdav_stream_round_trip_preserves_evidence(

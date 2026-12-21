@@ -25,11 +25,9 @@ pub fn records(data: &[u8]) -> Result<&[[u8; RECORD_BYTES]], Refusal> {
 #[inline]
 pub fn decode(record: &[u8; RECORD_BYTES]) -> Result<Triangle, Refusal> {
     let mut triangle = [[0.0; 3]; 3];
-    for (field, out) in record[12..48]
-        .chunks_exact(4)
-        .zip(triangle.as_flattened_mut())
-    {
-        let value = f32::from_le_bytes(field.try_into().expect("four-byte field"));
+    let (fields, _) = record[12..48].as_chunks::<4>();
+    for (field, out) in fields.iter().zip(triangle.as_flattened_mut()) {
+        let value = f32::from_le_bytes(*field);
         if !value.is_finite() {
             return Err(Refusal::Coordinate);
         }
@@ -116,7 +114,7 @@ mod tests {
     fn record(values: [f32; 9]) -> [u8; RECORD_BYTES] {
         // Bit patterns outside the coordinates may include NaN normals.
         let mut bytes = [0xff; RECORD_BYTES];
-        for (out, value) in bytes[12..48].chunks_exact_mut(4).zip(values) {
+        for (out, value) in bytes[12..48].as_chunks_mut::<4>().0.iter_mut().zip(values) {
             out.copy_from_slice(&value.to_le_bytes());
         }
         bytes
