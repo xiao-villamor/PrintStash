@@ -351,15 +351,22 @@ class TestOpenDALStorageBackend:
         with pytest.raises(StorageCollisionError):
             backend.create_bytes(b"replacement", key)
 
+    @pytest.mark.parametrize("separate_clients", [False, True])
     def test_concurrent_webdav_create_only_allows_one_publisher(
-        self, webdav_endpoint: str
+        self, webdav_endpoint: str, separate_clients: bool
     ) -> None:
         backend = OpenDALStorageBackend(_spec(webdav_endpoint))
+        clients = (
+            backend,
+            OpenDALStorageBackend(_spec(webdav_endpoint))
+            if separate_clients
+            else backend,
+        )
         key = backend.blob_key("race", 1, "part.stl")
 
         def publish(index: int) -> tuple[int, str]:
             try:
-                backend.create_bytes(f"publisher-{index}".encode(), key)
+                clients[index].create_bytes(f"publisher-{index}".encode(), key)
             except StorageCollisionError:
                 return index, "collision"
             return index, "created"
@@ -371,6 +378,7 @@ class TestOpenDALStorageBackend:
         assert [outcome for _index, outcome in outcomes].count("collision") == 1
         assert len(winners) == 1
         assert backend.read_bytes(key) == f"publisher-{winners[0]}".encode()
+        assert backend.list_keys() == [key]
 
     def test_sftp_mounted_key_stream_round_trip(self, sftp_endpoint) -> None:
         port, private_key, known_hosts = sftp_endpoint

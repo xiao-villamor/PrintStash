@@ -104,6 +104,14 @@ for published builds. Anything marked beta here remains beta.
   and the generic/native S3 path are stable. Cloudflare R2, Backblaze B2, Wasabi,
   self-hosted S3 presets, Nextcloud, generic WebDAV, and SFTP are beta until their
   real-service compatibility matrices and independent deployments are broader.
+- WebDAV uploads can run in parallel. PrintStash coordinates the final `MOVE`
+  for the same destination URL across processes that share the vault's lock
+  directory. SQLite uses the database directory. PostgreSQL uses the staging
+  directory. Keep that directory writable and use a filesystem that supports
+  file locks. Up to 256 lock files are reused, so unrelated destinations can
+  occasionally wait for one another. Other installations, alternate URLs for
+  the same resource and external clients rely on the server enforcing
+  `Overwrite: F` atomically.
 - Library-source discovery supports mounted folders plus OpenDAL-backed S3,
   WebDAV and Google Drive. SFTP shares the same connection/source layer but uses
   AsyncSSH to preserve pinned-host-key and exclusive-create guarantees.
