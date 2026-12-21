@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, text
 
-from tests.e2e._processes import vault_environment
+from tests.e2e._processes import configure_recovery_queues, vault_environment
 from tests.paths import BACKEND_DIR
 
 _ROLE = "tests.fakes.ingestion_scratch_process"
@@ -62,6 +62,7 @@ class TestScratchCrashRecovery:
             tmp_path, f"sqlite:///{tmp_path / 'vault.sqlite'}"
         )
         environment.update(VAULT_PROCESS_ROLE="all", VAULT_API_RUNS_JOBS="true")
+        configure_recovery_queues(environment)
         killed_environment = dict(environment)
         # SIGKILL cannot flush an instrumented SQLite coverage shard. The
         # converging child still records normal coverage on its clean exit.

@@ -11,7 +11,12 @@ import subprocess
 import sys
 import tempfile
 
-from tests.e2e._processes import _first_outcome, _stop, vault_environment
+from tests.e2e._processes import (
+    _first_outcome,
+    _stop,
+    configure_recovery_queues,
+    vault_environment,
+)
 from tests.paths import BACKEND_DIR
 
 
@@ -26,6 +31,7 @@ class TestPreviewRecovery:
             VAULT_API_RUNS_JOBS="true",
             VAULT_DERIVATIVES_PREVIEWS_ENABLED="true",
         )
+        configure_recovery_queues(environment)
         native_pid = None
         with tempfile.TemporaryFile(mode="w+") as log:
             process = subprocess.Popen(
@@ -44,6 +50,7 @@ class TestPreviewRecovery:
                 assert held["published_count"] == 0
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=15)
+                assert process.returncode == -signal.SIGKILL
                 # The parent-death signal may have already killed the native group.
                 _stop(process, native_pid)
                 # Re-open the same vault using the real DBOS/reconciler composition.
