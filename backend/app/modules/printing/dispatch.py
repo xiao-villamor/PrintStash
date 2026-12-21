@@ -12,7 +12,7 @@ from typing import Callable
 
 from printstash_core.gcode import declared_print_artifact_format
 from sqlalchemy import update
-from sqlmodel import Session
+from sqlmodel import Session, col
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.logging import get_logger
@@ -76,7 +76,10 @@ async def require_ready_before_send(provider: PrinterProviderClient) -> None:
 
 
 def require_live_gcode(session: Session, file_id: int) -> File:
-    """Treat a withdrawn selection as missing before revealing its format."""
+    """Prove that `file_id` identifies live G-code, the identity a Job records.
+
+    Treat a withdrawn selection as missing before revealing its format.
+    """
     artifact = _require_live_row(session, File, file_id, "file_not_found")
     if artifact.file_type != FileType.GCODE:
         raise OperationError("file_not_gcode", kind=ErrorKind.INVALID)
@@ -232,7 +235,7 @@ async def send_to_printer(
     )
     job = PrintJob(
         printer_id=printer_id,
-        file_id=f.id,  # type: ignore[arg-type]
+        file_id=payload.file_id,
         model_id=f.model_id,
         remote_filename=remote_name,
         state=PrintJobState.UPLOADING,
@@ -377,7 +380,10 @@ async def send_to_printer(
         now = utcnow()
         session.exec(
             update(PrintJob)
-            .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
+            .where(
+                col(PrintJob.id) == job_id,
+                col(PrintJob.state) == PrintJobState.UPLOADING,
+            )
             .values(state=PrintJobState.COMPLETED, finished_at=now, updated_at=now)
         )
         dispatch_leases.release(session, job_id)
