@@ -188,6 +188,43 @@ rehearsed manually with `./scripts/test_minio_migration.sh` when needed.
 The manual **Tooling experiments** GitHub workflow runs the same lanes on a
 hosted runner without adding experimental work to normal pull-request CI.
 
+### Compare CI timings
+
+From the repository root, use Python 3.11+ and an authenticated GitHub CLI
+with read access to Actions and repository contents. This reads CI metadata
+without downloading logs or triggering workflows.
+
+```bash
+python3 scripts/ci_timings.py 2026-12-20T19:30Z 2026-12-20T19:48Z 2026-12-20T20:04Z --jobs
+```
+
+The three timestamps define two adjacent windows by run creation time.
+Each includes its start and excludes its end. Compare PRs and pushes to
+`main` separately within the same `ci.yml` blob at the run head. That blob
+is a proxy when a PR's merge commit differs from its head. Attempt 1 gives
+the first-pass rate. Later attempts retain elapsed time since creation,
+including the delay before retry, and exclude inherited jobs with matching
+names and execution timestamps.
+
+Read each timing as median / nearest-rank p90 (sample count), in seconds
+except for summed runner minutes. Missing measurements show as `n/a`.
+`gate` ends at PR gate completion and `green` selects successful attempts.
+`last` counts the last worker to finish, including ties. With `--jobs`,
+`wait` runs from job creation to start, `prep` ends at the first recognized
+test step and `tests` sums those steps, including any combined build work.
+Parallel jobs accumulate runner minutes simultaneously. `main_overlap`
+counts wall seconds until the gate with at least one observed main job
+running. It can miss runs created outside the selection and cannot establish
+runner contention.
+
+For offline use, add `--fixture path.json`. Supply an array of runs with
+`event`, `head_branch` for pushes, `created_at`, `workflow_sha` and ordered
+`attempts`. Each attempt contains its `conclusion` and the GitHub `jobs`
+array, as in the [offline CLI test](backend/tests/e2e/scripts/test_ci_timings.py).
+An empty window prints `No data`. Two empty windows exit 3. A read failure
+exits 1 and invalid arguments exit 2. Narrow the range if GitHub truncates
+the result.
+
 ## Project Boundaries
 
 - Self-hosted first. Cloud-style features should stay optional.
