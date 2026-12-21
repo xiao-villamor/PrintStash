@@ -88,6 +88,13 @@ def _client(handler: Any) -> OctoPrintClient:
     )
 
 
+def failing(fault: type[httpx.RequestError]) -> Any:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        raise fault("private upstream detail")
+
+    return handler
+
+
 def printing_client() -> OctoPrintClient:
     """A client whose printer reports a print in progress."""
 
@@ -436,6 +443,124 @@ class TestStart:
         assert paths == ["/api/files/local/sub/dir/cube.gcode"]
         assert b'"command":"select"' in bodies[0].replace(b" ", b"")
         assert b'"print":true' in bodies[0].replace(b" ", b"")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("reply", "code"),
+        [
+            pytest.param(
+                httpx.Response(400), "provider_transport_error", id="bad-request"
+            ),
+            pytest.param(
+                httpx.Response(401), "provider_authentication_failed", id="unauthorized"
+            ),
+            pytest.param(
+                httpx.Response(403), "provider_authentication_failed", id="forbidden"
+            ),
+            pytest.param(
+                httpx.Response(404), "provider_endpoint_not_supported", id="not-found"
+            ),
+            pytest.param(httpx.Response(409), "provider_no_active_job", id="conflict"),
+        ],
+    )
+    async def test_preserves_an_explicit_start_refusal(
+        self, reply: httpx.Response, code: str
+    ) -> None:
+        with pytest.raises(OctoPrintError) as failure:
+            await _client(lambda _request: reply).start("cube.gcode")
+
+        assert failure.value.code == code
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            pytest.param(httpx.Response(302), id="empty-redirect"),
+            pytest.param(httpx.Response(303, json={}), id="json-redirect"),
+            pytest.param(httpx.Response(307, text="Moved"), id="text-redirect"),
+            pytest.param(httpx.Response(500), id="server-error"),
+            pytest.param(httpx.Response(502), id="bad-gateway"),
+            pytest.param(httpx.Response(503), id="unavailable"),
+            pytest.param(httpx.Response(504), id="gateway-timeout"),
+            pytest.param(httpx.Response(200, text="<html>Proxy</html>"), id="html"),
+            pytest.param(httpx.Response(200, text='{"result":'), id="truncated-json"),
+        ],
+    )
+    async def test_an_unreadable_start_reply_is_uncertain(
+        self, reply: httpx.Response
+    ) -> None:
+        with pytest.raises(OctoPrintError) as failure:
+            await _client(lambda _request: reply).start("cube.gcode")
+
+        assert failure.value.code == "dispatch_outcome_unknown"
+        assert str(failure.value) == "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("fault", "code"),
+        [
+            (httpx.ConnectError, "provider_transport_error"),
+            (httpx.ConnectTimeout, "provider_timeout"),
+            (httpx.PoolTimeout, "provider_timeout"),
+            (httpx.ProxyError, "provider_transport_error"),
+            (httpx.UnsupportedProtocol, "provider_transport_error"),
+            (httpx.LocalProtocolError, "provider_transport_error"),
+        ],
+        ids=lambda value: value if isinstance(value, str) else value.__name__,
+    )
+    async def test_preserves_failures_before_start_delivery(
+        self, fault: type[httpx.RequestError], code: str
+    ) -> None:
+        with pytest.raises(OctoPrintError) as failure:
+            await _client(failing(fault)).start("cube.gcode")
+
+        assert failure.value.code == code
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "fault",
+        [
+            httpx.ReadTimeout,
+            httpx.WriteTimeout,
+            httpx.ReadError,
+            httpx.WriteError,
+            httpx.CloseError,
+            httpx.RemoteProtocolError,
+            httpx.DecodingError,
+        ],
+        ids=lambda fault: fault.__name__,
+    )
+    async def test_lost_start_receipt_is_uncertain(
+        self, fault: type[httpx.RequestError]
+    ) -> None:
+        with pytest.raises(OctoPrintError) as failure:
+            await _client(failing(fault)).start("cube.gcode")
+
+        assert failure.value.code == "dispatch_outcome_unknown"
+        assert str(failure.value) == "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "command", ["pause", "resume", "cancel", "delete_file", "upload"]
+    )
+    async def test_a_lost_reply_to_another_command_keeps_its_own_code(
+        self, tmp_path: Path, command: str
+    ) -> None:
+        source = tmp_path / "cube.gcode"
+        source.write_bytes(b"G28\n")
+        client = _client(failing(httpx.ReadTimeout))
+        calls = {
+            "pause": client.pause,
+            "resume": client.resume,
+            "cancel": client.cancel,
+            "delete_file": lambda: client.delete_file("cube.gcode"),
+            "upload": lambda: client.upload(source, "cube.gcode"),
+        }
+
+        with pytest.raises(OctoPrintError) as failure:
+            await calls[command]()
+
+        assert failure.value.code == "provider_timeout"
 
 
 class TestDeleteFile:

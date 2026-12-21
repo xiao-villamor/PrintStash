@@ -109,6 +109,26 @@ def recording(seen: list[tuple[str, str]], **by_path: Any) -> Any:
     return handler
 
 
+def failing(fault: type[httpx.RequestError]) -> Any:
+    def reply() -> httpx.Response:
+        raise fault("private upstream detail")
+
+    return reply
+
+
+def commanding(reply: Any) -> Any:
+    """Answers the reads every command starts with, then replies to the command."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/job":
+            return httpx.Response(200, json={"id": 7})
+        if request.method == "GET":
+            return httpx.Response(204)
+        return reply()
+
+    return handler
+
+
 def recording_raw(seen: list[str], **by_path: Any) -> Any:
     """Records the *encoded* path, which is what actually goes on the wire.
 
@@ -1082,6 +1102,164 @@ class TestStart:
             ("GET", "/api/v1/storage"),
             ("POST", "/api/v1/files/usb/cube.gcode"),
         ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("reply", "code"),
+        [
+            pytest.param(
+                httpx.Response(400), "provider_transport_error", id="bad-request"
+            ),
+            pytest.param(
+                httpx.Response(401), "provider_authentication_failed", id="unauthorized"
+            ),
+            pytest.param(
+                httpx.Response(403), "provider_authentication_failed", id="forbidden"
+            ),
+            pytest.param(
+                httpx.Response(404), "provider_endpoint_not_supported", id="not-found"
+            ),
+            pytest.param(
+                httpx.Response(409), "provider_transport_error", id="conflict"
+            ),
+        ],
+    )
+    async def test_preserves_an_explicit_start_refusal(
+        self, reply: httpx.Response, code: str
+    ) -> None:
+        with pytest.raises(PrusaLinkError) as failure:
+            await make_client(commanding(lambda: reply)).start("cube.gcode")
+
+        assert failure.value.code == code
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            pytest.param(httpx.Response(302), id="empty-redirect"),
+            pytest.param(httpx.Response(303, json={}), id="json-redirect"),
+            pytest.param(httpx.Response(307, text="Moved"), id="text-redirect"),
+            pytest.param(httpx.Response(500), id="server-error"),
+            pytest.param(httpx.Response(502), id="bad-gateway"),
+            pytest.param(httpx.Response(503), id="unavailable"),
+            pytest.param(httpx.Response(504), id="gateway-timeout"),
+            pytest.param(httpx.Response(200, text="<html>Proxy</html>"), id="html"),
+            pytest.param(httpx.Response(200, text='{"result":'), id="truncated-json"),
+        ],
+    )
+    async def test_an_unreadable_start_reply_is_uncertain(
+        self, reply: httpx.Response
+    ) -> None:
+        with pytest.raises(PrusaLinkError) as failure:
+            await make_client(commanding(lambda: reply)).start("cube.gcode")
+
+        assert failure.value.code == "dispatch_outcome_unknown"
+        assert str(failure.value) == "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("fault", "code"),
+        [
+            (httpx.ConnectError, "provider_transport_error"),
+            (httpx.ConnectTimeout, "provider_timeout"),
+            (httpx.PoolTimeout, "provider_timeout"),
+            (httpx.ProxyError, "provider_transport_error"),
+            (httpx.UnsupportedProtocol, "provider_transport_error"),
+            (httpx.LocalProtocolError, "provider_transport_error"),
+        ],
+        ids=lambda value: value if isinstance(value, str) else value.__name__,
+    )
+    async def test_preserves_failures_before_start_delivery(
+        self, fault: type[httpx.RequestError], code: str
+    ) -> None:
+        with pytest.raises(PrusaLinkError) as failure:
+            await make_client(commanding(failing(fault))).start("cube.gcode")
+
+        assert failure.value.code == code
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "fault",
+        [
+            httpx.ReadTimeout,
+            httpx.WriteTimeout,
+            httpx.ReadError,
+            httpx.WriteError,
+            httpx.CloseError,
+            httpx.RemoteProtocolError,
+            httpx.DecodingError,
+        ],
+        ids=lambda fault: fault.__name__,
+    )
+    async def test_lost_start_receipt_is_uncertain(
+        self, fault: type[httpx.RequestError]
+    ) -> None:
+        with pytest.raises(PrusaLinkError) as failure:
+            await make_client(commanding(failing(fault))).start("cube.gcode")
+
+        assert failure.value.code == "dispatch_outcome_unknown"
+        assert str(failure.value) == "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "command", ["pause", "resume", "cancel", "delete_file", "upload"]
+    )
+    async def test_a_lost_reply_to_another_command_keeps_its_own_code(
+        self, tmp_path: Path, command: str
+    ) -> None:
+        source = tmp_path / "cube.gcode"
+        source.write_bytes(b"G28\n")
+        client = make_client(commanding(failing(httpx.ReadTimeout)))
+        calls = {
+            "pause": client.pause,
+            "resume": client.resume,
+            "cancel": client.cancel,
+            "delete_file": lambda: client.delete_file("cube.gcode"),
+            "upload": lambda: client.upload(source, "cube.gcode"),
+        }
+
+        with pytest.raises(PrusaLinkError) as failure:
+            await calls[command]()
+
+        assert failure.value.code == "provider_timeout"
+
+    @pytest.mark.asyncio
+    async def test_a_lost_storage_lookup_never_reaches_the_start(self) -> None:
+        seen: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request.method)
+            raise httpx.ReadTimeout("private upstream detail")
+
+        async def guard() -> None:
+            seen.append("GUARD")
+
+        with pytest.raises(PrusaLinkError) as failure:
+            await make_client(handler).start("cube.gcode", before_publish=guard)
+
+        assert failure.value.code == "provider_timeout"
+        assert seen == ["GET"]
+
+    @pytest.mark.asyncio
+    async def test_a_reply_lost_after_the_digest_challenge_is_uncertain(self) -> None:
+        authorized: list[bool] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "GET":
+                return httpx.Response(204)
+            authorized.append("Authorization" in request.headers)
+            if authorized[-1]:
+                raise httpx.ReadError("private upstream detail")
+            return httpx.Response(
+                401,
+                headers={"WWW-Authenticate": 'Digest realm="Prusa", nonce="abc"'},
+            )
+
+        with pytest.raises(PrusaLinkError) as failure:
+            await make_client(handler, auth_mode="digest").start("cube.gcode")
+
+        assert authorized == [False, True]
+        assert failure.value.code == "dispatch_outcome_unknown"
 
 
 class TestActiveJobId:
