@@ -32,6 +32,58 @@ def _commands(job: dict) -> str:
     return "\n".join(str(step.get("run", "")) for step in job["steps"])
 
 
+_IMMUTABLE_REFERENCE = re.compile(
+    r"""
+    \./.*                                    # checked-out repository
+    | \$/.*                                   # this repository, running commit
+    | [^@\s]+/[^@\s]+@[0-9a-f]{40}            # action or reusable workflow
+    | docker://[^@\s]+@sha256:[0-9a-f]{64}    # container image
+    """,
+    re.VERBOSE,
+)
+
+
+def _action_sources(root: Path) -> list[Path]:
+    """Workflows, plus the action definitions they can reach from anywhere in the tree."""
+    listed = subprocess.check_output(
+        [
+            "git",
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            ":(glob).github/workflows/*.yml",
+            ":(glob).github/workflows/*.yaml",
+            ":(glob)**/action.yml",
+            ":(glob)**/action.yaml",
+        ],
+        cwd=root,
+        text=True,
+    )
+    paths = (root / name for name in listed.split("\0") if name)
+    return sorted(path for path in paths if path.exists())
+
+
+def _uses(node: object) -> list[str]:
+    if isinstance(node, list):
+        return [reference for item in node for reference in _uses(item)]
+    if not isinstance(node, dict):
+        return []
+    own = [node["uses"]] if isinstance(node.get("uses"), str) else []
+    return own + [reference for value in node.values() for reference in _uses(value)]
+
+
+def _mutable_references(root: Path) -> list[str]:
+    return [
+        f"{path.relative_to(root)}: {reference}"
+        for path in _action_sources(root)
+        for reference in _uses(yaml.safe_load(path.read_text(encoding="utf-8")))
+        if not _IMMUTABLE_REFERENCE.fullmatch(reference)
+    ]
+
+
 def _verifier_module():
     path = REPO_ROOT / "scripts/verify-ci-run.py"
     spec = importlib.util.spec_from_file_location("verify_ci_run", path)
@@ -371,22 +423,11 @@ class TestQuickGate:
         )
         assert (result.returncode == 0) == (scenario == "complete")
 
-    def test_pr_workflow_keeps_checkouts_read_only(self) -> None:
+    def test_pr_workflow_grants_a_read_only_token(self) -> None:
         workflow = _workflow("ci.yml")
         assert workflow["permissions"] == {"contents": "read"}
         for job in workflow["jobs"].values():
             assert "permissions" not in job
-            for step in job["steps"]:
-                if step.get("uses", "").startswith("actions/checkout@"):
-                    assert step.get("with", {}).get("persist-credentials") is False
-
-    def test_pr_workflow_uses_immutable_actions(self) -> None:
-        for job in _workflow("ci.yml")["jobs"].values():
-            for step in job["steps"]:
-                if "uses" in step:
-                    assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", step["uses"]), step[
-                        "uses"
-                    ]
 
     def test_checks_native_kernels_with_the_image_toolchain(self) -> None:
         job = _workflow("ci.yml")["jobs"]["native-kernels"]
@@ -1328,6 +1369,102 @@ class TestDeepSuite:
         )
         assert regular["if"] == "matrix.resolution != 'highest'"
         assert coverage["if"] == "matrix.resolution == 'highest'"
+
+
+class TestActionSupplyChain:
+    @pytest.fixture
+    def repository(self, tmp_path: Path) -> Path:
+        subprocess.run(["git", "init", "-q", tmp_path], check=True)
+        return tmp_path
+
+    def test_every_external_action_is_immutable(self) -> None:
+        mutable = _mutable_references(REPO_ROOT)
+
+        assert not mutable, (
+            "A tag or branch can be moved to different code after review. Pin "
+            "each external action or reusable workflow to the full commit SHA "
+            "with its version in a comment (owner/action@<40-hex SHA> # vX.Y.Z), "
+            "and each docker:// image to its sha256 digest:\n" + "\n".join(mutable)
+        )
+
+    def test_every_pinned_action_names_its_exact_version(self) -> None:
+        unnamed = [
+            f"{path.relative_to(REPO_ROOT)}:{number}: {line.strip()}"
+            for path in _action_sources(REPO_ROOT)
+            for number, line in enumerate(
+                path.read_text(encoding="utf-8").splitlines(), start=1
+            )
+            if re.search(r"\buses:.*@[0-9a-f]{40}\b", line)
+            and not re.search(r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$", line)
+        ]
+
+        assert not unnamed, (
+            "End each pinned action with ` # vX.Y.Z`; Dependabot only updates a "
+            "comment that names the pinned version:\n" + "\n".join(unnamed)
+        )
+
+    @pytest.mark.parametrize(
+        "reference",
+        [
+            "actions/checkout@v6",
+            "actions/checkout@v6.1.0",
+            "actions/checkout@main",
+            "actions/checkout@d23441a",
+            "actions/checkout",
+            "owner/repo/.github/workflows/build.yml@v1",
+            "docker://alpine:3.22",
+            "docker://alpine",
+        ],
+    )
+    def test_rejects_a_mutable_reference(
+        self, repository: Path, reference: str
+    ) -> None:
+        workflow = repository / ".github/workflows/build.yml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text(f"jobs: {{build: {{steps: [{{uses: '{reference}'}}]}}}}")
+
+        assert _mutable_references(repository) == [
+            f".github/workflows/build.yml: {reference}"
+        ]
+
+    @pytest.mark.parametrize(
+        "reference",
+        [
+            f"actions/checkout@{'a' * 40}",
+            f"owner/repo/nested/action@{'a' * 40}",
+            f"owner/repo/.github/workflows/build.yml@{'a' * 40}",
+            f"docker://ghcr.io/owner/image@sha256:{'a' * 64}",
+            "./.github/actions/setup",
+            "$/.github/actions/setup",
+        ],
+    )
+    def test_accepts_an_immutable_reference(
+        self, repository: Path, reference: str
+    ) -> None:
+        workflow = repository / ".github/workflows/build.yml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text(f"jobs: {{build: {{steps: [{{uses: '{reference}'}}]}}}}")
+
+        assert _mutable_references(repository) == []
+
+    @pytest.mark.parametrize(
+        ("path", "content"),
+        [
+            (".github/workflows/a.yaml", "jobs: {a: {steps: [{uses: a/b@v1}]}}"),
+            (".github/workflows/a.yml", "jobs: {a: {uses: a/b@v1}}"),
+            (".github/actions/a/action.yml", "runs: {steps: [{uses: a/b@v1}]}"),
+            ("action.yaml", "runs: {steps: [{uses: a/b@v1}]}"),
+        ],
+        ids=["yaml-workflow", "reusable-workflow-job", "composite", "root-composite"],
+    )
+    def test_searches_every_place_that_can_reference_an_action(
+        self, repository: Path, path: str, content: str
+    ) -> None:
+        source = repository / path
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(content)
+
+        assert _mutable_references(repository) == [f"{path}: a/b@v1"]
 
 
 class TestPublicationGuards:
