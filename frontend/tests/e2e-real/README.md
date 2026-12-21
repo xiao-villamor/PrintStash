@@ -141,32 +141,45 @@ returns a nonzero exit code.
 
 Run from a trusted checkout on Linux with user, PID and network namespaces,
 util-linux, iproute2, the backend dev environment and Playwright Chromium.
-Install dependencies beforehand. The command starts a fresh real API, SQLite
-store and desktop Chromium inside a loopback-only network. No external
-printer, Docker build or network access is needed for this text-only case.
+Install dependencies beforehand. Use a checkout without local backend or
+Vite environment files. Each run starts a real API, temporary account,
+SQLite store and desktop Chromium inside a loopback-only network. Both
+journeys run separately from the PR suite and Deep CI.
 
 ```bash
 pnpm test:e2e:explore:list
 pnpm test:e2e:explore 158
 pnpm test:e2e:explore 158 --minimal
+pnpm test:e2e:explore print 7
+pnpm test:e2e:explore print 7 --minimal
 ```
 
-The [journey](./exploration/library.spec.ts) varies history, reloads and
-browse latency. Use an unsigned 32-bit seed. For a post-delivery check, use
-the first eight hex digits of the delivered SHA as a decimal seed. Replay
-with the same seed. The minimal path opens a filtered New collection link,
-cancels it and reloads. It checks focus, URL, collection, filter, dialog
-dismissal and unexpected domain writes. Exploration runs separately from
-the PR suite and Deep CI.
+Replay with the same unsigned 32-bit seed to keep the actions and latency.
+For a post-delivery check, use the first eight hex digits of the delivered
+SHA as a decimal seed.
 
-The [runner](../../scripts/library-explore.ts) returns a failure even when
-it can suggest a reproduction. On a clean checkout, if the dialog reappears
-it runs three independent minimal checks with retries disabled. Only three
-matching failures produce a local draft in `reports/library-exploration/`
-keyed by commit. No page text or traces go into the draft. Inspect the
-cause and check for duplicates before proposing a change. The runner
-does not publish, modify tests or merge. A failed minimum or an environment
-failure cannot start another confirmation cycle.
+- [Library](./exploration/library.spec.ts) varies history, reloads and
+  browse latency. Its minimal path opens a filtered New collection link,
+  cancels it and reloads. It checks focus, URL, collection, filter, dialog
+  dismissal and unexpected domain writes.
+- [Send to printer](./exploration/print-preparation.spec.ts) opens the
+  inspector, selects another Revision and plate, then refreshes and
+  replaces or withdraws a Revision. It checks cancellation, reopens and
+  activates Send twice. Only an upload to the local emulator with
+  `start_print: false` is allowed. The test checks the destination, exact
+  bytes and a single delivery. It signals reconnection in the isolated
+  browser. The minimal path drops optional steps.
+
+The [runner](../../scripts/library-explore.ts) exits with 0 for a pass,
+1 for a failed product check and 2 for invalid usage, an environment
+problem or an unclassified result. A failed check still needs confirmation.
+On a clean checkout the runner repeats the minimal journey three times
+with fresh data and retries disabled. The same check must fail at the
+same step each time before it writes a private draft under
+`reports/library-exploration/` keyed by commit. The draft includes the
+seed and actions without page text or traces. Running with `--minimal`
+skips automatic confirmation. Check the cause and look for duplicates
+before proposing a change. The runner never publishes or merges changes.
 
 ## Model-detail review
 
