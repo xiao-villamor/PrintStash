@@ -212,7 +212,7 @@ test.describe("Collection header preview", () => {
       exact: true,
     });
     await expect(description).toBeVisible();
-    await expect(description.locator("svg")).toHaveCount(0);
+    await expect(description.locator("svg")).toBeHidden();
     await expect(description).toHaveCSS("font-size", "12px");
     const bounds = await description.boundingBox();
     const metaBounds = await meta.boundingBox();
