@@ -61,7 +61,7 @@ def _shape(connection: Connection) -> tuple[set[str], set[str | None]]:
 
 
 class TestRestoredJobHoldMigration:
-    def test_keeps_existing_jobs_and_their_objects(
+    def test_changes_no_existing_job(
         self, sqlite_at_revision: Callable[[str], str]
     ) -> None:
         url = sqlite_at_revision(PREVIOUS)

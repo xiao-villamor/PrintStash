@@ -8,7 +8,6 @@ resumed from its journal, or start from an archive older than the hold itself.
 
 from __future__ import annotations
 
-import hashlib
 import io
 import sqlite3
 import tarfile
@@ -44,12 +43,10 @@ from app.modules.backups.backup import (
 from app.modules.backups.backup.contracts import BackupMeta
 from app.modules.printing.jobs import DispatchSource
 from app.modules.printing.printer_jobs import _claim_next_sync
-from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import replace_owned_bytes
 from app.runtime.maintenance import RestoreConflictError
 from tests.factories import (
-    build_file,
-    build_model,
+    a_stored_gcode_artifact,
     build_print_job,
     build_printer,
 )
@@ -59,24 +56,13 @@ BEFORE_THE_HOLD = "b261c83808ab"
 BEFORE_ANY_HOLD = "be5cd8cdd20b"
 
 
-def _artifact(session: Session) -> File:
-    content = b"G28\n"
-    key = get_backend().blob_key("queued-plate", 1, "plate.gcode")
-    get_backend().write_bytes(content, key)
-    return build_file(
-        session,
-        build_model(session, "Queued plate"),
-        filename="plate.gcode",
-        path=key,
-        size_bytes=len(content),
-        sha256=hashlib.sha256(content).hexdigest(),
-    )
-
-
 def _queue(env: BackupEnv, **values: object) -> int:
     with env.new_session() as session:
         job = build_print_job(
-            session, _artifact(session), printer=build_printer(session), **values
+            session,
+            a_stored_gcode_artifact(session),
+            printer=build_printer(session),
+            **values,
         )
         assert job.id is not None
         return job.id
@@ -173,7 +159,9 @@ class TestRestoredQueue:
         arrange: Callable[[Session, File, Printer], PrintJob],
     ) -> None:
         with backup_env.new_session() as session:
-            job_id = arrange(session, _artifact(session), build_printer(session)).id
+            job_id = arrange(
+                session, a_stored_gcode_artifact(session), build_printer(session)
+            ).id
         assert job_id is not None
         backup = creation.create_backup()
         _finish(backup_env, job_id)

@@ -163,6 +163,7 @@ from tests.factories.scenarios import (
     a_gcode_artifact,
     a_member_who_can_see_one_collection,
     a_printer_with_a_queue,
+    a_stored_gcode_artifact,
 )
 from tests.factories.search import build_search_dependency as build_search_dependency
 from tests.factories.search import build_search_expansion as build_search_expansion
@@ -233,6 +234,7 @@ __all__ = [
     "PASSWORD",
     "a_member_who_can_see_one_collection",
     "a_gcode_artifact",
+    "a_stored_gcode_artifact",
     "a_printer_with_a_queue",
     "bearer",
     "build_artifact_link",

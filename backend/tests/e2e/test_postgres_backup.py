@@ -1,6 +1,5 @@
 """A PostgreSQL installation can back up and restore through the public API."""
 
-import hashlib
 from uuid import uuid4
 
 import pytest
@@ -20,13 +19,11 @@ from app.db.session import (
 from app.db.url import normalize_database_url
 from app.modules.printing.jobs import DispatchSource
 from app.modules.search.projection import LibraryProjection
-from app.modules.storage.storage_backend.runtime import get_backend
 from tests.containers import postgres_url
 from tests.e2e._backup_helpers import setup_and_login
 from tests.e2e._jobs import create_backup
 from tests.factories import (
-    build_file,
-    build_model,
+    a_stored_gcode_artifact,
     build_print_job,
     build_printer,
 )
@@ -152,16 +149,7 @@ class TestPostgresBackup:
         self, api, tmp_path, postgres_e2e_db
     ):
         headers = await setup_and_login(api, tmp_path)
-        content = b"G28\n"
-        artifact = build_file(
-            postgres_e2e_db,
-            build_model(postgres_e2e_db, "Queued plate"),
-            filename="plate.gcode",
-            path=get_backend().blob_key("queued-plate", 1, "plate.gcode"),
-            size_bytes=len(content),
-            sha256=hashlib.sha256(content).hexdigest(),
-        )
-        get_backend().write_bytes(content, artifact.path)
+        artifact = a_stored_gcode_artifact(postgres_e2e_db, "Queued plate")
         job_id = build_print_job(
             postgres_e2e_db, artifact, printer=build_printer(postgres_e2e_db)
         ).id

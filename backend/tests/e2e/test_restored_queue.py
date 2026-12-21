@@ -7,7 +7,6 @@ left PrintStash rather than what its database says.
 
 from __future__ import annotations
 
-import hashlib
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -21,12 +20,10 @@ from app.core.time import utcnow
 from app.db.models import PrinterStatus, PrintJob, PrintJobState, SystemConfig
 from app.modules.backups.backup.creation import create_backup
 from app.modules.printing.jobs import wake_dispatch
-from app.modules.storage.storage_backend.runtime import get_backend
 from tests.e2e._jobs import settle
 from tests.factories import (
-    build_file,
+    a_stored_gcode_artifact,
     build_metadata,
-    build_model,
     build_printer,
     build_system_config,
 )
@@ -78,16 +75,9 @@ def farm(e2e_db: Session, superuser_headers) -> Iterator[Farm]:
 
 @pytest.fixture
 def artifact_id(e2e_db: Session, farm: Farm) -> int:
-    content = b"; filament used [g] = 6\nG28\n"
-    artifact = build_file(
-        e2e_db,
-        build_model(e2e_db, "Restored plate"),
-        filename="plate.gcode",
-        path=get_backend().blob_key("restored-plate", 1, "plate.gcode"),
-        size_bytes=len(content),
-        sha256=hashlib.sha256(content).hexdigest(),
+    artifact = a_stored_gcode_artifact(
+        e2e_db, "Restored plate", content=b"; filament used [g] = 6\nG28\n"
     )
-    get_backend().write_bytes(content, artifact.path)
     build_metadata(
         e2e_db,
         artifact,
