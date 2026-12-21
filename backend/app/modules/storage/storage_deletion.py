@@ -55,19 +55,7 @@ def cleanup_status(result: DeleteIntentResult) -> str:
 
 
 def intent_receipt(row: StorageDeleteIntent) -> CreationReceipt:
-    return CreationReceipt(
-        key=row.key,
-        size=row.size_bytes,
-        token=row.token,
-        backend=row.backend,
-        namespace=row.namespace,
-        etag=row.etag,
-        version_id=row.version_id,
-        device=row.device,
-        inode=row.inode,
-        ctime_ns=row.ctime_ns,
-        provider_ref=row.provider_ref,
-    )
+    return owned_receipt(row)
 
 
 def _content_sha256(backend: StorageBackend, key: str) -> str | None:

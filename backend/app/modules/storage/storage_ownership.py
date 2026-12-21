@@ -911,7 +911,7 @@ def prepare_file(
             if move:
                 _release_staged_copy(source, key)
         elif move:
-            receipt = backend.move_in(source, key)
+            receipt = backend.move_in(source, key, expected_sha256=digest)
         else:
             with source.open("rb") as handle:
                 receipt = backend.create_stream(handle, key)

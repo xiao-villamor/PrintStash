@@ -89,11 +89,16 @@ def same_creation(first: CreationReceipt, second: CreationReceipt) -> bool:
     if first.backend == "local" and all(
         value is not None for value in (first.device, first.inode, first.ctime_ns)
     ):
-        return (first.device, first.inode, first.ctime_ns) == (
+        if (first.device, first.inode, first.ctime_ns) != (
             second.device,
             second.inode,
             second.ctime_ns,
-        )
+        ):
+            return False
+        left, right = first.local_content_proof, second.local_content_proof
+        if left is None or right is None:
+            return True
+        return first.proves_local_digest(right) or second.proves_local_digest(left)
     if first.backend != "local" and (
         first.version_id not in (None, "", "null")
         and second.version_id not in (None, "", "null")

@@ -26,13 +26,13 @@ from app.db.models import (
     StorageObjectState,
 )
 from app.db.session import get_session_factory
-from app.modules.storage.storage_backend.contracts import CreationReceipt
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_ownership import (
     provider_ref_for_backend,
     publish_file,
     record_creation,
 )
+from app.modules.storage.storage_receipts import owned_receipt
 
 logger = get_logger(__name__)
 
@@ -64,19 +64,7 @@ def _require_backup_archive_owned(
             for row in rows:
                 if row.token is None or row.size_bytes is None:
                     continue
-                receipt = CreationReceipt(
-                    key=row.key,
-                    size=row.size_bytes,
-                    token=row.token,
-                    backend=row.backend,
-                    namespace=row.namespace,
-                    etag=row.etag,
-                    version_id=row.version_id,
-                    device=row.device,
-                    inode=row.inode,
-                    ctime_ns=row.ctime_ns,
-                    provider_ref=row.provider_ref,
-                )
+                receipt = owned_receipt(row)
                 try:
                     if backend.creation_matches(receipt):
                         return row

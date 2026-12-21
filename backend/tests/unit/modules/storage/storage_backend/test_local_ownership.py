@@ -585,14 +585,13 @@ class TestLocalRootSafetyBranches:
 
         key = Path(settings.data_dir) / "quarantine.bin"
         receipt = backend.create_bytes(b"payload", str(key))
-        checks = 0
+        rename = os.replace
 
-        def first_check_only(_receipt: CreationReceipt) -> bool:
-            nonlocal checks
-            checks += 1
-            return checks == 1
+        def race(src, dest):
+            rename(src, dest)
+            Path(dest).write_bytes(b"changed")
 
-        monkeypatch.setattr(backend, "creation_matches", first_check_only)
+        monkeypatch.setattr(os, "replace", race)
 
         def fail_restore_link(*_args: object, **_kwargs: object) -> None:
             raise OSError("link unavailable")
@@ -1087,7 +1086,16 @@ class TestLocalRootSafetyBranches:
 
         key = Path(settings.data_dir) / "legacy.stl"
         key.write_bytes(b"legacy")
-        monkeypatch.setattr(backend, "creation_matches", lambda _receipt: False)
+        read = os.read
+
+        def replace_while_open(fd, size):
+            data = read(fd, size)
+            if data == b"legacy":
+                key.unlink()
+                key.write_bytes(b"legacy")
+            return data
+
+        monkeypatch.setattr(os, "read", replace_while_open)
         with pytest.raises(StorageCollisionError, match="object_changed"):
             backend.adopt_existing(
                 str(key),

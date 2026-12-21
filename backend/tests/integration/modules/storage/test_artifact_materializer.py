@@ -284,12 +284,21 @@ class TestArtifactMaterializer:
             pass
         assert cache.inspect_entries(full=True) == {"checked": 1, "corrupt": 0}
 
-    def test_cache_audit_preserves_leased_corrupt_entry(self, cache, representation):
+    @pytest.mark.parametrize("full", [False, True])
+    def test_cache_audit_preserves_leased_corrupt_entry(
+        self, cache, representation, full
+    ):
+        import os
+
         with cache.materialize(
             representation, lambda: iter([b"verified bytes"])
         ) as path:
+            before = path.stat()
             path.write_bytes(b"incorrect byte")
-            assert cache.inspect_entries(full=False)["corrupt"] == 1
+            mtime = before.st_mtime_ns if full else before.st_mtime_ns - 2_000_000_000
+            os.utime(path, ns=(before.st_atime_ns, mtime))
+            assert (path.stat().st_mtime_ns == before.st_mtime_ns) is full
+            assert cache.inspect_entries(full=full)["corrupt"] == 1
             assert cache.status()["bytes"] == representation.size
         assert cache.status()["bytes"] == 0
 

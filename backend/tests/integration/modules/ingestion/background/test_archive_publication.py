@@ -130,7 +130,7 @@ class TestArchivePublication:
         publications = []
         failed = []
 
-        def observe_link(self, src, staged, dest, parent_fd, dest_name, revalidate):
+        def observe_link(self, src, staged, dest, parent_fd, *args, **kwargs):
             publications.append(dest)
 
             def fail_destination(fd):
@@ -141,7 +141,7 @@ class TestArchivePublication:
 
             with monkeypatch.context() as fault:
                 fault.setattr(os, "fsync", fail_destination)
-                return link(self, src, staged, dest, parent_fd, dest_name, revalidate)
+                return link(self, src, staged, dest, parent_fd, *args, **kwargs)
 
         def select_archive():
             context = build_job_context(request.job_id)
@@ -171,6 +171,7 @@ class TestArchivePublication:
         with monkeypatch.context() as fault:
             fault.setattr(LocalStorageBackend, "_link_staged", observe_link)
             select_archive()
+        assert len(publications) >= 2
         assert failed == [publications[1]]
         first, third = committed()
         assert first[1:] == ("sync-0.gcode", members["sync-0.gcode"])

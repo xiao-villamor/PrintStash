@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import secrets
 import tempfile
@@ -162,6 +163,15 @@ class StorageConfigurationError(RuntimeError):
     """The selected storage target is missing or cannot be accessed safely."""
 
 
+def local_generation_token(
+    digest: str, device: int, inode: int, ctime_ns: int, size: int
+) -> str:
+    """Preserve the on-disk adoption format for all verified local writes."""
+    return hashlib.sha256(
+        f"local-adoption:{digest}:{device}:{inode}:{ctime_ns}:{size}".encode("ascii")
+    ).hexdigest()
+
+
 @dataclass(frozen=True)
 class CreationReceipt:
     """Positive evidence that one storage operation created one exact object.
@@ -185,6 +195,29 @@ class CreationReceipt:
     # receipts omit it and are accepted only by explicitly compatible local
     # recovery paths; remote recovery fails closed.
     provider_ref: str | None = None
+    legacy_local_sha256: str | None = None
+
+    @property
+    def local_content_proof(self) -> str | None:
+        if len(self.token) == 64:
+            return self.token
+        return self.legacy_local_sha256
+
+    def proves_local_digest(self, digest: str) -> bool:
+        if (
+            self.backend != "local"
+            or self.device is None
+            or self.inode is None
+            or self.ctime_ns is None
+        ):
+            return False
+        return (
+            digest == self.local_content_proof
+            or self.token
+            == local_generation_token(
+                digest, self.device, self.inode, self.ctime_ns, self.size
+            )
+        )
 
 
 @dataclass(frozen=True)
@@ -644,7 +677,9 @@ class StorageBackend(ABC):
         finally:
             tmp.unlink(missing_ok=True)
 
-    def move_in(self, src: Path, dest_key: str) -> CreationReceipt:
+    def move_in(
+        self, src: Path, dest_key: str, *, expected_sha256: str | None = None
+    ) -> CreationReceipt:
         """Move a local staged file into the vault at *dest_key*.
 
         Concrete local storage overrides this with create-only placement;

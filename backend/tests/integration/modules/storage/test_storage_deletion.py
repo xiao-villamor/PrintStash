@@ -426,6 +426,33 @@ class TestRecordLegacyBlockedIntent:
 
 
 class TestProcessStorageDeleteIntents:
+    @pytest.mark.parametrize("evidence", ["correct", "incorrect", "missing"])
+    def test_historical_local_uuid_requires_saved_digest(
+        self, db_session, owned, evidence
+    ):
+        digest = hashlib.sha256(b"same").hexdigest()
+        key, _ = owned(b"same", sha256=digest)
+        row = db_session.exec(
+            select(OwnedStorageObject).where(OwnedStorageObject.key == key)
+        ).one()
+        row.token = "afbc1a40b55745d28b688442655a1740"
+        if evidence == "incorrect":
+            row.sha256 = "0" * 64
+        if evidence == "missing":
+            row.sha256 = None
+        db_session.commit()
+        backend = get_backend()
+        if evidence != "correct":
+            assert not enqueue_owned_key(db_session, backend, key)
+            assert not _intents(db_session)
+            assert backend.read_bytes(key) == b"same"
+            return
+        assert enqueue_owned_key(db_session, backend, key)
+        db_session.commit()
+        assert _intents(db_session)[0].token == row.token
+        assert process_storage_delete_intents() == DeleteIntentResult(completed=1)
+        assert not backend.exists(key)
+
     def test_recovers_a_previously_blocked_guarded_intent(self, db_session, owned):
         data = b"previously retained bytes"
         key, _receipt = owned(data, sha256=hashlib.sha256(data).hexdigest())
