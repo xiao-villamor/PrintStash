@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import batched
@@ -36,6 +37,10 @@ from app.modules.storage.storage_receipts import (
 
 logger = get_logger(__name__)
 _DELETE_BATCH_SIZE = 100
+_BACKUP_S3_BACKEND = "backup-s3"
+_BACKUP_OPENDAL_PREFIX = "backup-opendal-"
+
+type BackupReceiptReclaimer = Callable[[CreationReceipt], ReceiptReclaimResult]
 
 
 @dataclass(frozen=True)
@@ -427,21 +432,31 @@ def _mark_retry(intent: StorageDeleteIntent, exc: Exception) -> None:
     intent.updated_at = utcnow()
 
 
+def _is_backup_receipt(intent: StorageDeleteIntent) -> bool:
+    return intent.backend == _BACKUP_S3_BACKEND or intent.backend.startswith(
+        _BACKUP_OPENDAL_PREFIX
+    )
+
+
 def process_storage_delete_intents(
     *,
     limit: int = _DELETE_BATCH_SIZE,
     allow_unverified: bool = False,
     backend: StorageBackend | None = None,
     intent_ids: tuple[int, ...] | None = None,
+    reclaim_backup: BackupReceiptReclaimer | None = None,
 ) -> DeleteIntentResult:
     """Consume intents, using only the policy persisted on each row.
+
+    Backup receipts share this outbox but live behind their own credentials, so
+    only a caller that supplies ``reclaim_backup`` consumes them. Every other
+    drain leaves them untouched for the hourly pass of the backups' owner.
 
     ``allow_unverified`` is retained as a compatibility keyword for older
     callers, but cannot change the outcome of an already-authorized intent.
     """
     del allow_unverified
     completed = pending = blocked = 0
-    explicit_backend = backend is not None
     if backend is None:
         backend = get_backend()
     now = utcnow()
@@ -465,15 +480,19 @@ def process_storage_delete_intents(
         )
         if intent_ids is not None:
             statement = statement.where(StorageDeleteIntent.id.in_(intent_ids))
+        if reclaim_backup is None:
+            statement = statement.where(
+                col(StorageDeleteIntent.backend) != _BACKUP_S3_BACKEND,
+                ~col(StorageDeleteIntent.backend).startswith(
+                    _BACKUP_OPENDAL_PREFIX, autoescape=True
+                ),
+            )
         intents = session.exec(
             statement.order_by(StorageDeleteIntent.id.asc()).limit(limit)
         ).all()
         for intent in intents:
-            backup_owner = not explicit_backend and (
-                intent.backend == "backup-s3"
-                or intent.backend.startswith("backup-opendal-")
-            )
-            if not backup_owner:
+            reclaim = reclaim_backup if _is_backup_receipt(intent) else None
+            if reclaim is None:
                 if intent.backend != getattr(backend, "backend_name", intent.backend):
                     intent.status = "blocked"
                     intent.last_error = "storage_backend_mismatch"
@@ -546,12 +565,8 @@ def process_storage_delete_intents(
                 session.add(intent)
                 session.commit()
                 receipt = intent_receipt(intent)
-                if backup_owner:
-                    from app.modules.backups.backup.receipt_cleanup import (
-                        reclaim_receipt,
-                    )
-
-                    outcome = reclaim_receipt(receipt)
+                if reclaim is not None:
+                    outcome = reclaim(receipt)
                 else:
                     if intent.authorization_mode == StorageTier.GUARDED.value:
                         assert intent.sha256 is not None

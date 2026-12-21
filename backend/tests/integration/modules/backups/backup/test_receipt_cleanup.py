@@ -8,13 +8,23 @@ import boto3
 import pytest
 from botocore.exceptions import ClientError
 from botocore.stub import Stubber
+from sqlmodel import Session, select
 
+from app.core.time import utcnow
+from app.db.models import StorageDeleteIntent
 from app.modules.backups import backup_destination
 from app.modules.backups.backup import receipt_cleanup
 from app.modules.backups.backup_destination import RemoteBackupDestination
+from app.modules.backups.gc_planner import run_scheduled_gc
 from app.modules.storage.remote_io import RemoteIO
 from app.modules.storage.storage_backend.contracts import CreationReceipt
+from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_deletion import (
+    enqueue_owned_key,
+    enqueue_prevalidated_receipt,
+)
 from app.modules.storage.storage_publication import ReceiptReclaimResult
+from tests.factories import store_owned_bytes
 
 
 class TestReclaimReceipt:
@@ -385,3 +395,133 @@ class TestReclaimReceiptOpenDAL:
         with pytest.raises(RuntimeError, match="backup_delete_provider_unavailable"):
             receipt_cleanup.reclaim_receipt(receipt)
         assert versions.objects == {"captured-version": b"old!", "replacement": b"new!"}
+
+
+def _outbox(session: Session) -> StorageDeleteIntent:
+    session.expire_all()
+    return session.exec(select(StorageDeleteIntent)).one()
+
+
+@pytest.fixture
+def authorize_deletion(db_session):
+    """Leave one backup receipt in the outbox, as a failed deletion would."""
+
+    def authorize(receipt: CreationReceipt) -> None:
+        enqueue_prevalidated_receipt(
+            db_session, receipt, object_kind="backup", sha256=None
+        )
+        db_session.commit()
+
+    return authorize
+
+
+@pytest.fixture
+def expire_backoff(db_session):
+    def expire() -> None:
+        intent = _outbox(db_session)
+        intent.next_attempt_at = utcnow()
+        db_session.add(intent)
+        db_session.commit()
+
+    return expire
+
+
+class TestScheduledReceiptCleanup:
+    def test_settles_a_deletion_whose_first_reply_was_lost(
+        self,
+        db_session,
+        backup_s3_stub,
+        versioned_receipt,
+        authorize_deletion,
+        expire_backoff,
+    ):
+        locator = {
+            "Bucket": "bucket",
+            "Key": versioned_receipt.key,
+            "VersionId": versioned_receipt.version_id,
+        }
+        backup_s3_stub.add_client_error(
+            "delete_object",
+            service_error_code="InternalError",
+            http_status_code=500,
+            expected_params=locator,
+        )
+        authorize_deletion(versioned_receipt)
+
+        run_scheduled_gc()
+
+        failed = _outbox(db_session)
+        assert (failed.status, failed.attempts) == ("retry", 1)
+        assert failed.last_error == "ClientError"
+        assert failed.quarantine_state == "pending"
+        assert failed.next_attempt_at is not None
+
+        backup_s3_stub.add_client_error(
+            "delete_object",
+            service_error_code="NoSuchVersion",
+            http_status_code=404,
+            expected_params=locator,
+        )
+        expire_backoff()
+
+        run_scheduled_gc()
+
+        settled = _outbox(db_session)
+        assert (settled.status, settled.attempts) == ("completed", 2)
+        assert settled.last_error is None
+        assert settled.quarantine_state == "deleted"
+
+    def test_waits_for_the_backoff_before_calling_the_provider_again(
+        self, db_session, backup_s3_stub, versioned_receipt, authorize_deletion
+    ):
+        backup_s3_stub.add_client_error("delete_object", http_status_code=500)
+        authorize_deletion(versioned_receipt)
+
+        run_scheduled_gc()
+        run_scheduled_gc()
+
+        assert _outbox(db_session).attempts == 1
+
+    def test_keeps_the_authorization_while_the_provider_is_unconfigured(
+        self, db_session, monkeypatch, versioned_receipt, authorize_deletion
+    ):
+        monkeypatch.setattr(
+            receipt_cleanup.targets, "_get_backup_s3_target", lambda: None
+        )
+        authorize_deletion(versioned_receipt)
+
+        run_scheduled_gc()
+
+        intent = _outbox(db_session)
+        assert (intent.status, intent.last_error) == ("retry", "RuntimeError")
+        assert intent.version_id == "captured-version"
+
+    def test_never_retries_a_receipt_bound_to_another_provider(
+        self, db_session, backup_s3_stub, versioned_receipt, authorize_deletion
+    ):
+        authorize_deletion(replace(versioned_receipt, provider_ref="other-profile"))
+
+        run_scheduled_gc()
+        run_scheduled_gc()
+
+        intent = _outbox(db_session)
+        assert (intent.status, intent.attempts) == ("blocked", 1)
+        assert intent.last_error == ReceiptReclaimResult.PROVIDER_MISMATCH.value
+
+    def test_drains_vault_objects_in_the_same_pass(
+        self, db_session, backup_s3_stub, versioned_receipt, authorize_deletion
+    ):
+        backend = get_backend()
+        key = backend.blob_key("purged", 1, "purged.stl")
+        store_owned_bytes(db_session, backend, key)
+        assert enqueue_owned_key(db_session, backend, key)
+        backup_s3_stub.add_response("delete_object", {})
+        authorize_deletion(versioned_receipt)
+
+        run_scheduled_gc()
+
+        db_session.expire_all()
+        assert [
+            intent.status for intent in db_session.exec(select(StorageDeleteIntent))
+        ] == ["completed", "completed"]
+        assert not backend.exists(key)

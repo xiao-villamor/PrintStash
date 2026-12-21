@@ -41,7 +41,7 @@ from app.modules.storage.capacity import (
     CapacityReservationHandle,
     CapacityResource,
 )
-from app.modules.storage.migration_backup import verify_migration_backup as _backup
+from app.modules.storage.migration_backup import MigrationBackupVerifier
 from app.modules.storage.migration_census import census
 from app.modules.storage.migration_identity import namespace_ref, validate_isolation
 from app.modules.storage.migration_progress import transition
@@ -195,6 +195,7 @@ class VaultMigrations:
         destination: dict,
         *,
         backup_id: str,
+        verify_backup: MigrationBackupVerifier,
         backup_source_ref: str | None = None,
         actor_id: int | None = None,
         policy: dict | None = None,
@@ -208,7 +209,7 @@ class VaultMigrations:
                     for run in session.exec(select(VaultMigrationRun)).all()
                 ):
                     raise ValueError("migration_already_running")
-            backup_summary = _backup(backup_id, backup_source_ref)
+            backup_summary = verify_backup(backup_id, backup_source_ref)
             migration_policy = MigrationPolicy.model_validate(policy or {})
             candidate_config = parse_provider_config(destination)
             candidate = build_configured_backend(candidate_config)
@@ -762,7 +763,9 @@ class VaultMigrations:
             transition(session, self._run(session, run_id), state, **kwargs)
             session.commit()
 
-    def cutover(self, run_id: str) -> dict[str, object]:
+    def cutover(
+        self, run_id: str, *, verify_backup: MigrationBackupVerifier
+    ) -> dict[str, object]:
         with _migration_operation():
             with self.factory.scoped_session() as session:
                 run = self._run(session, run_id)
@@ -810,7 +813,7 @@ class VaultMigrations:
                     objects = [obj for obj in _objects(session, run_id) if obj.in_final]
                     if any(obj.state not in {"verified", "skipped"} for obj in objects):
                         raise ValueError("migration_partial_destination")
-                    _backup(
+                    verify_backup(
                         run.backup_id,
                         run.backup_source_ref,
                         expected_digest=json.loads(run.backup_summary_json)[
@@ -1186,6 +1189,7 @@ class VaultMigrations:
         *,
         confirmation: str,
         source: bool,
+        verify_backup: MigrationBackupVerifier,
         backup_id: str | None = None,
         backup_source_ref: str | None = None,
     ) -> dict[str, object]:
@@ -1225,7 +1229,7 @@ class VaultMigrations:
                         or audit["critical_count"]
                     ):
                         raise ValueError("migration_full_audit_required")
-                    _backup(
+                    verify_backup(
                         backup_id or "",
                         backup_source_ref,
                         created_after=run.activated_at,

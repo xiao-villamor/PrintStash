@@ -25,7 +25,7 @@ from pathlib import Path
 ONE_WAY_OWNERS: Mapping[str, tuple[str, ...]] = {
     "app.db": ("app.modules",),
     "app.modules.identity": ("app.modules",),
-    "app.modules.storage": ("app.modules.library",),
+    "app.modules.storage": ("app.modules.library", "app.modules.backups"),
     "app.core": ("app.modules.library", "app.modules.storage"),
 }
 _KIND_STRENGTH = {"runtime": 0, "deferred": 1, "type": 2}
