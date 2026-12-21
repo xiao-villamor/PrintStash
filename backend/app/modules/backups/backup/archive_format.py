@@ -180,12 +180,9 @@ def _read_restore_archive(
         raise RuntimeError(_RestoreRefusal.MANIFEST.value)
     manifest, entries = _restore_manifest_entries(archive)
     telemetry = _telemetry_member(archive, manifest)
-    # A directory can shadow a regular file when the reader looks it up by name.
     counts = Counter(member.name for member in members)
     if counts["db.sqlite3"] != 1 or not archive.getmember("db.sqlite3").isfile():
         raise RuntimeError(_RestoreRefusal.MANIFEST.value)
-    # Releases before 0.11.1 left out a blob that vanished mid-backup, so
-    # only v2 and later promise that every declared member is present.
     if str(manifest["version"]) in _EVIDENCE_VERSIONS and (
         _undeclared_members(members, entries)
         or any(counts[name] != 1 for name in entries)
@@ -205,7 +202,6 @@ def _undeclared_members(
     """Regular members a v2 or later archive carries without accounting for them."""
     from app.modules.analytics.telemetry_archive import ARTIFACT
 
-    # ``_telemetry_member`` owns whether the ledger itself was declared.
     known = {"manifest.json", "db.sqlite3", ARTIFACT, *entries}
     return [
         member.name
@@ -358,7 +354,6 @@ def _require_current_storage(manifest: dict, structure: _ManifestStructure) -> N
             or entry["provider"] != backend.backend_name
         ):
             raise RuntimeError(_RestoreRefusal.IDENTITY.value)
-    # Entries already agree with the archive-level provider and transport.
     if structure.version == _contracts_module.MANIFEST_VERSION and (
         manifest["provider_id"]
         != str(getattr(backend, "provider_id", backend.backend_name))

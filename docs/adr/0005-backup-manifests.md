@@ -1,0 +1,9 @@
+# Check backup structure before staging a restore
+
+A backup can be intact and belong to another storage provider. [Verification](../../backend/app/modules/backups/backup/verification.py) checks the archive independently of the current destination. [Restore](../../backend/app/modules/backups/backup/restore_staging.py) also checks each key and the identity of the configured store before writing staging files.
+
+Both paths use the [manifest rules](../../backend/app/modules/backups/backup/archive_format.py) for the declared version. Numeric and text versions carry the same obligations. A directory can hide a regular file with the same name when the archive reader looks up a member. Count every occurrence of each required name and require a single regular file.
+
+Before 0.11.1, a blob that disappeared during backup could leave a version 1 manifest pointing to missing data. Verification reports the loss. Restore keeps the remaining data recoverable. Versions 2 and 3 require every declared blob to be present exactly once.
+
+The [archive contract tests](../../backend/tests/integration/modules/backups/backup/test_archive_contract.py) exercise the shared rules, historical exception and destination checks against temporary archives.

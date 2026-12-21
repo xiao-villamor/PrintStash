@@ -226,7 +226,6 @@ ACCEPTED = [
     pytest.param(_then(_v1, _unset("file_count")), id="v1-no-file-count"),
 ]
 
-# Deviation, the finding verification reports, the code restore refuses with.
 REFUSED = [
     pytest.param(
         _add_member(SECOND, tarfile.DIRTYPE),
