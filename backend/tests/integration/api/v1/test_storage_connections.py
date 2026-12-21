@@ -6,6 +6,7 @@ import sys
 from types import ModuleType, SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlmodel import Session
@@ -692,6 +693,24 @@ class TestStorageConnections:
             f"/api/v1/storage-connections/{created['id']}", headers=_headers(admin)
         )
         assert deleted.status_code == 204
+
+    def test_deletes_an_unused_backup_connection_without_its_transport(
+        self,
+        app: FastAPI,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # The lite image ships without OpenDAL. It accepts the connection, but
+        # the delete route resolves its transport to look for backups and raises.
+        monkeypatch.setitem(sys.modules, "opendal", None)
+        connection = build_storage_connection(db_session)
+
+        response = TestClient(app, raise_server_exceptions=False).delete(
+            f"/api/v1/storage-connections/{connection.id}", headers=auth_headers
+        )
+
+        assert response.status_code == 204, response.text
 
     def test_updates_independent_backup_selections(
         self, client: TestClient, db_session: Session
