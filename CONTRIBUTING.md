@@ -95,7 +95,7 @@ uv run pytest tests -v
 uv run ruff check app/ tests/
 uv run ruff format app/ tests/
 uv run pyright
-uv run ty check app/  # advisory while ty is pre-1.0
+uv run ty check app/  # Optional full-app diagnostics. CI requires Pyright.
 ```
 
 ```bash
