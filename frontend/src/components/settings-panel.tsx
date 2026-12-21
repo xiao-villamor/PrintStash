@@ -2,6 +2,7 @@
 
 import { StartupSetting } from "@/features/workshop-home/startup-setting";
 import { CameraGrantField } from "@/features/printers/cameras";
+import { useWorkMutation, workApi } from "@/features/work/queries";
 import {
   SETTINGS_SECTION_LABELS,
   settingsSection,
@@ -79,7 +80,7 @@ import {
 } from "@/lib/queries/settings-trash";
 import { useBackupPolicyDraft } from "@/lib/queries/settings-backup-policy";
 import { auditHistoryOptions } from "@/lib/queries/settings-maintenance";
-import { getSessionVersion } from "@/lib/session-transport";
+import { getSessionVersion, withSessionRequest } from "@/lib/session-transport";
 import {
   collectionAccessOptions,
   useCollectionAccessCommand,
@@ -177,7 +178,6 @@ import {
   downloadModelExport,
   downloadLibraryArchive,
   importLibraryArchive,
-  regenerateDerivatives,
   restartPrintStash,
 } from "@/lib/api";
 import type {
@@ -909,6 +909,7 @@ export function SettingsPanel() {
     preferenceIntent?.kind === "thumbnail-supersample"
       ? preferenceIntent.value
       : remoteConfigData?.model_thumbnail_supersample;
+  const workCommand = useWorkMutation(workApi, "always");
   const [previewBusy, setPreviewBusy] = useState<"rebuild" | null>(null);
   const [purgeTarget, setPurgeTarget] = useState<TrashRow | null>(null);
   const [trashSelection, setTrashSelection] = useState<ReadonlySet<TrashRowKey>>(() => new Set());
@@ -1352,17 +1353,24 @@ export function SettingsPanel() {
     }
   }
   async function recreateModelImages() {
+    const session = getSessionVersion();
     setPreviewBusy("rebuild");
     try {
-      // Every current preview stays visible until its replacement is ready.
-      // Mark views first so each cover pass can render them from the same mesh load.
-      if (selectedPreviewMode !== "single") await regenerateDerivatives("previews", "all");
-      await regenerateDerivatives("thumbnail", "all");
-      toast.success(uiText("Model preview recreation queued. Follow it in Background work."));
-    } catch (e) {
-      toast.error(e);
+      await withSessionRequest(async (request) => {
+        await workCommand.mutateAsync({
+          kind: "regenerate-in-order",
+          // Every current preview stays visible until its replacement is ready.
+          // Mark views first so each cover pass can render them from the same mesh load.
+          derivatives: selectedPreviewMode === "single" ? ["thumbnail"] : ["previews", "thumbnail"],
+          signal: request.signal,
+        });
+        request.assertCurrent();
+        toast.success(uiText("Model preview recreation queued. Follow it in Background work."));
+      });
+    } catch (error) {
+      if (session === getSessionVersion()) toast.error(error);
     } finally {
-      setPreviewBusy(null);
+      if (session === getSessionVersion()) setPreviewBusy(null);
     }
   }
 

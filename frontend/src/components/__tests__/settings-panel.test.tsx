@@ -20,6 +20,7 @@
  */
 
 import "@testing-library/jest-dom/vitest";
+import { onlineManager } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,7 +35,10 @@ import { listTasks, syncImportJobs } from "@/lib/task-center";
 import { storageConnectionKeys } from "@/lib/queries/settings-storage";
 import { queryKeys } from "@/lib/query-client";
 import { setLocale } from "@/lib/locale";
-import { clearLogin } from "@/lib/auth-store";
+import { clearLogin, storeLogin } from "@/lib/auth-store";
+import { AuthProvider } from "@/lib/auth-provider";
+import { getSessionVersion } from "@/lib/session-transport";
+import { workKeys } from "@/features/work/queries";
 import { BROWSER_EXTENSION_SETUP_STORAGE_KEY } from "@/lib/browser-extension-setup";
 import {
   aCollection,
@@ -44,6 +48,7 @@ import {
   aPrinter,
   aStorageConnection,
   aVaultConfig,
+  aWorkOverview,
   vaultStats,
 } from "@/test-support/factories";
 import {
@@ -107,9 +112,9 @@ const ISSUED_KEY = aApiKey();
 /** The mint response, which carries the secret a listing never returns again. */
 const MINTED_KEY = { ...ISSUED_KEY, api_key: "ps_test_this-is-not-a-real-key" };
 
-function renderSettings(options: RenderAppOptions = {}) {
+function renderSettings(options: RenderAppOptions = {}, ui = <SettingsPanel />) {
   const { seed = [], routes = {}, ...rest } = options;
-  return renderApp(<SettingsPanel />, {
+  return renderApp(ui, {
     seed: [[queryKeys.vaultStats, VAULT_STATS], ...seed],
     routes: {
       "GET /api/v1/health/details": json(HEALTH),
@@ -5195,5 +5200,211 @@ describe("Multipart Trash selection", () => {
     expect(app.requestsWithMethod("POST").map((request) => request.url)).toEqual([
       `/api/v1/multipart-models/${set.id}/restore`,
     ]);
+  });
+});
+
+describe("Model image recreation across sessions", () => {
+  const QUEUED = "Model preview recreation queued. Follow it in Background work.";
+  const SERVER_FAILURE = "The server had a problem. Try again in a moment.";
+  const MODES = [
+    { mode: "one thumbnail", views: false, kinds: ["thumbnail"] },
+    { mode: "several views", views: true, kinds: ["previews", "thumbnail"] },
+  ];
+
+  interface HeldCommand {
+    kind: string;
+    session: number;
+    answer: (response: Response) => void;
+  }
+
+  const accepted = (command: HeldCommand) =>
+    command.answer(json({ kind: command.kind, mode: "all" }));
+  const refused = (command: HeldCommand) =>
+    command.answer(json({ detail: "internal_server_error" }, 500));
+
+  function renderRecreation(views: boolean) {
+    const commands: HeldCommand[] = [];
+    const hold = (kind: string) => () => {
+      const response = Promise.withResolvers<Response>();
+      commands.push({ kind, session: getSessionVersion(), answer: response.resolve });
+      return response.promise;
+    };
+    const app = renderSettings(
+      {
+        at: "/settings?section=previews",
+        routes: {
+          "GET /api/v1/config": json({ ...VAULT_CONFIG, derivatives_previews_enabled: views }),
+          "POST /api/v1/admin/work/derivatives/previews/regenerate": hold("previews"),
+          "POST /api/v1/admin/work/derivatives/thumbnail/regenerate": hold("thumbnail"),
+        },
+      },
+      <AuthProvider
+        api={{
+          login: async () => {
+            throw new Error("not used");
+          },
+          logout: async () => {},
+          getMe: async () => aUser({ id: 1, username: "admin", is_superuser: true }),
+        }}
+      >
+        <SettingsPanel />
+      </AuthProvider>,
+    );
+    return { app, commands };
+  }
+
+  async function readyToRecreate(views: boolean) {
+    const mode = await screen.findByRole("radio", {
+      name: views ? "Angle views" : "One thumbnail",
+    });
+    await waitFor(() => expect(mode).toBeEnabled());
+    await waitFor(() => expect(mode).toBeChecked());
+    return screen.getByRole("button", { name: "Recreate all images" });
+  }
+
+  const signInAsAnotherAdmin = () =>
+    storeLogin("", { id: 9, username: "next-admin", email: null, is_superuser: true });
+
+  async function sentCommands(commands: HeldCommand[], count: number) {
+    await waitFor(() => expect(commands).toHaveLength(count));
+    return commands[count - 1];
+  }
+
+  const toastTexts = () =>
+    [...document.querySelectorAll("[data-sonner-toast]")].map((toast) => toast.textContent);
+
+  it.each(MODES)("refreshes background work after queueing $mode", async ({ views, kinds }) => {
+    const { app, commands } = renderRecreation(views);
+    const button = await readyToRecreate(views);
+    app.client.setQueryData(workKeys.overview, aWorkOverview());
+    app.client.setQueryData(workKeys.jobs, []);
+
+    await userEvent.click(button);
+    for (const index of kinds.keys()) {
+      expect(button).toBeDisabled();
+      accepted(await sentCommands(commands, index + 1));
+    }
+
+    expect(await screen.findByText(QUEUED)).toBeVisible();
+    expect(button).toBeEnabled();
+    expect(commands.map((command) => command.kind)).toEqual(kinds);
+    expect(app.client.getQueryState(workKeys.overview)?.isInvalidated).toBe(true);
+    expect(app.client.getQueryState(workKeys.jobs)?.isInvalidated).toBe(true);
+  });
+
+  it.each(MODES)("allows a retry after the first $mode write fails", async ({ views, kinds }) => {
+    const { commands } = renderRecreation(views);
+    const button = await readyToRecreate(views);
+
+    await userEvent.click(button);
+    refused(await sentCommands(commands, 1));
+
+    expect(await screen.findByText(SERVER_FAILURE)).toBeVisible();
+    expect(button).toBeEnabled();
+    expect(commands.map((command) => command.kind)).toEqual(kinds.slice(0, 1));
+
+    await userEvent.click(button);
+    for (const index of kinds.keys()) accepted(await sentCommands(commands, index + 2));
+    expect(await screen.findByText(QUEUED)).toBeVisible();
+    expect(commands.map((command) => command.kind)).toEqual([kinds[0], ...kinds]);
+  });
+
+  it("tries the local server immediately while the browser reports offline", async () => {
+    const { commands } = renderRecreation(true);
+    const button = await readyToRecreate(true);
+    try {
+      act(() => onlineManager.setOnline(false));
+      await userEvent.click(button);
+      refused(await sentCommands(commands, 1));
+      expect(await screen.findByText(SERVER_FAILURE)).toBeVisible();
+      expect(button).toBeEnabled();
+    } finally {
+      await act(async () => onlineManager.setOnline(true));
+    }
+    expect(commands.map((command) => command.kind)).toEqual(["previews"]);
+  });
+
+  it("refreshes background work when covers fail after accepted views", async () => {
+    const { app, commands } = renderRecreation(true);
+    const button = await readyToRecreate(true);
+    app.client.setQueryData(workKeys.overview, aWorkOverview());
+    app.client.setQueryData(workKeys.jobs, []);
+
+    await userEvent.click(button);
+    accepted(await sentCommands(commands, 1));
+    refused(await sentCommands(commands, 2));
+
+    expect(await screen.findByText(SERVER_FAILURE)).toBeVisible();
+    expect(screen.queryByText(QUEUED)).toBeNull();
+    expect(button).toBeEnabled();
+    expect(app.client.getQueryState(workKeys.overview)?.isInvalidated).toBe(true);
+    expect(app.client.getQueryState(workKeys.jobs)?.isInvalidated).toBe(true);
+  });
+
+  it("finishes the covers after leaving Settings in the same session", async () => {
+    const { app, commands } = renderRecreation(true);
+    await userEvent.click(await readyToRecreate(true));
+    const views = await sentCommands(commands, 1);
+
+    app.unmount();
+    accepted(views);
+
+    expect((await sentCommands(commands, 2)).kind).toBe("thumbnail");
+  });
+
+  it.each(
+    [
+      { step: "the only cover write", views: false, before: 0 },
+      { step: "the views write", views: true, before: 0 },
+      { step: "the covers write", views: true, before: 1 },
+    ].flatMap((scenario) => [
+      { ...scenario, outcome: "success", answer: accepted },
+      { ...scenario, outcome: "failure", answer: refused },
+    ]),
+  )("keeps a late $outcome of $step out of the next session", async ({ views, before, answer }) => {
+    const { app, commands } = renderRecreation(views);
+    await userEvent.click(await readyToRecreate(views));
+    if (before === 1) accepted(await sentCommands(commands, 1));
+    const late = await sentCommands(commands, before + 1);
+
+    await act(async () => signInAsAnotherAdmin());
+    const button = await readyToRecreate(views);
+    expect(button).toBeEnabled();
+    await userEvent.click(button);
+    const own = await sentCommands(commands, before + 2);
+    app.client.setQueryData(workKeys.overview, aWorkOverview());
+
+    await act(async () => answer(late));
+
+    expect(button).toBeDisabled();
+    expect(commands).toHaveLength(before + 2);
+    expect(app.client.getQueryState(workKeys.overview)?.isInvalidated).toBe(false);
+
+    accepted(own);
+    if (views) accepted(await sentCommands(commands, before + 3));
+    expect(await screen.findByText(QUEUED)).toBeVisible();
+    expect(toastTexts()).toEqual([QUEUED]);
+    expect(button).toBeEnabled();
+  });
+
+  it.each(MODES)("drops $mode requested as the session changes", async ({ views, kinds }) => {
+    const { commands } = renderRecreation(views);
+    const requested = await readyToRecreate(views);
+
+    await act(async () => {
+      fireEvent.click(requested);
+      signInAsAnotherAdmin();
+    });
+    await act(async () => {
+      for (const command of commands) accepted(command);
+    });
+    const button = await readyToRecreate(views);
+    const stale = commands.length;
+    expect(commands.filter((command) => command.session === getSessionVersion())).toEqual([]);
+
+    await userEvent.click(button);
+    for (const index of kinds.keys()) accepted(await sentCommands(commands, stale + index + 1));
+    expect(await screen.findByText(QUEUED)).toBeVisible();
+    expect(toastTexts()).toEqual([QUEUED]);
   });
 });

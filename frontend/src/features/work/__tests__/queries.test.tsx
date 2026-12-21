@@ -3,15 +3,16 @@
  * and exact reconciliation. Session and view retirement must discard late results
  * without turning a permission failure into a successful cached update.
  */
-import { act, screen } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useWorkMutation, workKeys, type WorkChange } from "@/features/work/queries";
 import { queryClient, queryKeys } from "@/lib/query-client";
 import { getUser, retirePrivateSessionScope } from "@/lib/auth-store";
+import { getSessionVersion } from "@/lib/session-transport";
 import { ApiError } from "@/lib/errors";
 import { aJob, aWorkOverview } from "@/test-support/factories";
-import { json, renderApp } from "@/test-support/render";
+import { json, renderApp, type RouteAnswer } from "@/test-support/render";
 import type { WorkOverview } from "@/types";
 
 function MutationProbe({ change }: { change: WorkChange }) {
@@ -55,6 +56,16 @@ const cases: Array<{ label: string; change: WorkChange; route: string }> = [
     label: "policy",
     change: { kind: "policy", body: { derivatives_mesh_enabled: false } },
     route: "PUT /api/v1/config",
+  },
+  {
+    label: "one derivative",
+    change: { kind: "regenerate", derivative: "previews", mode: "missing" },
+    route: "POST /api/v1/admin/work/derivatives/previews/regenerate",
+  },
+  {
+    label: "ordered derivatives",
+    change: { kind: "regenerate-in-order", derivatives: ["previews", "thumbnail"] },
+    route: "POST /api/v1/admin/work/derivatives/",
   },
 ];
 
@@ -221,5 +232,111 @@ describe("work command retries", () => {
 
     expect(await screen.findByText("failure:403")).toBeVisible();
     expect(commands).toBe(1);
+  });
+});
+
+describe("ordered regeneration", () => {
+  const IMAGES: WorkChange = {
+    kind: "regenerate-in-order",
+    derivatives: ["previews", "thumbnail"],
+  };
+  const PREVIEWS = "/api/v1/admin/work/derivatives/previews/regenerate";
+  const THUMBNAIL = "/api/v1/admin/work/derivatives/thumbnail/regenerate";
+  const accepted = () => json({ kind: "previews", mode: "all" });
+  const unavailable = () => json({ detail: "unavailable" }, 503);
+
+  function renderImages(previews: RouteAnswer, thumbnail: RouteAnswer, change = IMAGES) {
+    const app = renderApp(<MutationProbe change={change} />, {
+      routes: { [`POST ${PREVIEWS}`]: previews, [`POST ${THUMBNAIL}`]: thumbnail },
+    });
+    queryClient.setQueryData(workKeys.overview, aWorkOverview());
+    queryClient.setQueryData(workKeys.jobs, []);
+    return { ...app, sent: () => app.requestsWithMethod("POST") };
+  }
+
+  it("sends each derivative once in the requested order", async () => {
+    const app = renderImages(accepted, accepted);
+
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(await screen.findByText("saved")).toBeVisible();
+    expect(app.sent()).toEqual([
+      expect.objectContaining({ url: PREVIEWS, body: JSON.stringify({ mode: "all" }) }),
+      expect.objectContaining({ url: THUMBNAIL, body: JSON.stringify({ mode: "all" }) }),
+    ]);
+  });
+
+  it("stops at the first refused derivative", async () => {
+    const app = renderImages(unavailable, accepted);
+
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(await screen.findByText("failure:503")).toBeVisible();
+    expect(app.sent().map((request) => request.url)).toEqual([PREVIEWS]);
+    expect(queryClient.getQueryState(workKeys.overview)?.isInvalidated).toBe(false);
+  });
+
+  it("reconciles accepted derivatives when a later one is refused", async () => {
+    renderImages(accepted, unavailable);
+
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(await screen.findByText("failure:503")).toBeVisible();
+    expect(queryClient.getQueryState(workKeys.overview)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(workKeys.jobs)?.isInvalidated).toBe(true);
+  });
+
+  it("preserves an unauthorized failure after an accepted derivative", async () => {
+    renderImages(accepted, () => json({ detail: "session_expired" }, 401));
+
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(await screen.findByText("failure:401")).toBeVisible();
+    expect(getUser()).toBeNull();
+  });
+
+  it("sends nothing once its caller has retired", async () => {
+    const caller = new AbortController();
+    const app = renderImages(accepted, accepted, { ...IMAGES, signal: caller.signal });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+      caller.abort(new DOMException("caller_retired", "AbortError"));
+    });
+
+    expect(await screen.findByText("AbortError")).toBeVisible();
+    expect(app.sent()).toEqual([]);
+  });
+
+  it("never continues under the session that replaced its own", async () => {
+    let requestedBy: number | null = null;
+    let continuedBy: number | null = null;
+
+    for (let turns = 0; continuedBy === null && turns < 100; turns++) {
+      const previews = Promise.withResolvers<Response>();
+      const thumbnail = Promise.withResolvers<Response>();
+      const app = renderImages(
+        () => previews.promise,
+        () => {
+          continuedBy = getSessionVersion();
+          return thumbnail.promise;
+        },
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+      await waitFor(() => expect(app.sent()).toHaveLength(1));
+      requestedBy = getSessionVersion();
+
+      await act(async () => {
+        previews.resolve(accepted());
+        for (let turn = 0; turn < turns; turn++) await Promise.resolve();
+        retirePrivateSessionScope();
+        thumbnail.resolve(accepted());
+      });
+      expect(await screen.findByText("AbortError")).toBeVisible();
+      app.unmount();
+    }
+
+    expect(continuedBy).not.toBeNull();
+    expect(continuedBy).toBe(requestedBy);
   });
 });
