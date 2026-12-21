@@ -9,6 +9,9 @@
     "app/modules/printing/printer_jobs.py",
     "app/modules/printing/printer_provider.py",
     "app/modules/storage/storage_backend/local.py",
-    "app/modules/storage/storage_backend/s3.py"
+    "app/modules/storage/storage_backend/s3.py",
+    "app/modules/work/contracts.py",
+    "app/runtime/engine/dbos_engine.py",
+    "app/runtime/engine/inline.py"
   ]
 }
