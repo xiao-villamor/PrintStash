@@ -1038,4 +1038,236 @@ describe("CostReportsPanel", () => {
       expect(table.getByRole("columnheader", { name: reportText("coverage") })).toBeVisible();
     });
   });
+
+  describe("closed lots", () => {
+    const lot = (
+      id: number,
+      over: Partial<ReportTotals["manufacturing"]> = {},
+    ): CostReport["lots"][number] => ({
+      lot_id: id,
+      receipt_version: 1,
+      closed_at: finished,
+      attempts: [],
+      totals: { ...totals.manufacturing, ...over },
+    });
+    /** A lot as it stands today: its name and the pieces still free to ship. */
+    const live = (id: number, reference: string, available: number | null) =>
+      json({ id, reference, available_units: available });
+
+    function overview(report: Partial<CostReport>, routes: RenderAppOptions["routes"] = {}) {
+      return renderCostReportsPanel({
+        routes: { [`GET ${path}?`]: (url) => json({ ...payload(url), ...report }), ...routes },
+      });
+    }
+    const manufacturing = (over: Partial<ReportTotals["manufacturing"]>): Partial<CostReport> => ({
+      totals: { ...totals, manufacturing: { ...totals.manufacturing, ...over } },
+    });
+    const row = (name: RegExp) => screen.findByRole("row", { name });
+
+    it("ranks the lots by cost with their price per accepted piece", async () => {
+      overview(
+        {
+          lots: [
+            lot(20, { technical_cost: "3", accepted_units: "2" }),
+            lot(21, { technical_cost: "8", accepted_units: "4" }),
+            lot(22, { technical_cost: null }),
+          ],
+        },
+        {
+          "GET /api/v1/cost-lots/20": live(20, "Hooks", 1),
+          "GET /api/v1/cost-lots/21": live(21, "Brackets", 5),
+          "GET /api/v1/cost-lots/22": live(22, "Clips", 0),
+        },
+      );
+
+      expect(await row(/^Brackets 8\.00 EUR 2\.00 EUR 5 pieces$/)).toBeVisible();
+      expect(screen.getAllByRole("rowheader").map((header) => header.textContent)).toEqual([
+        "Brackets",
+        "Hooks",
+        "Clips",
+      ]);
+      expect(await row(/^Clips/)).toHaveTextContent("This lot's cost is missing.");
+      expect(screen.getByText("Available to ship now").parentElement).toHaveTextContent("6 pieces");
+    });
+
+    it("opens a lot without losing the report it came from", async () => {
+      overview({ lots: [lot(20)] }, { "GET /api/v1/cost-lots/20": live(20, "Hooks", 1) });
+
+      const link = await screen.findByRole("link", { name: "Hooks" });
+      const params = new URL(link.getAttribute("href")!, "http://localhost").searchParams;
+      expect(params.get("view")).toBe("lots");
+      expect(params.get("lot")).toBe("20");
+      expect(params.get("through")).toBe("2026-03-15");
+    });
+
+    it("keeps availability unknown until every lot answers", async () => {
+      const app = overview(
+        { lots: [lot(20), lot(21)] },
+        {
+          "GET /api/v1/cost-lots/20": live(20, "Hooks", 1),
+          "GET /api/v1/cost-lots/21": json({ detail: "unavailable" }, 503),
+        },
+      );
+
+      expect(
+        await screen.findByText("Availability is missing for one or more lots."),
+      ).toBeVisible();
+      expect(await row(/^Lot name unavailable/)).toHaveTextContent(
+        "This lot's availability is missing.",
+      );
+
+      app.route({ "GET /api/v1/cost-lots/21": live(21, "Brackets", 4) });
+      await app.user.click(screen.getByRole("button", { name: "Retry" }));
+
+      expect(await screen.findByText("From these lots only")).toBeVisible();
+      expect(screen.getByText("Available to ship now").parentElement).toHaveTextContent("5 pieces");
+    });
+
+    it("prices no piece of a lot that lost them all", async () => {
+      overview(
+        {
+          ...manufacturing({
+            accepted_units: "0",
+            loss_lot_count: 1,
+            loss_lot_cost: "2.5",
+          }),
+          lots: [lot(20, { accepted_units: "0", technical_cost: "2.5" })],
+        },
+        { "GET /api/v1/cost-lots/20": live(20, "Failed batch", 0) },
+      );
+
+      expect(await row(/^Failed batch/)).toHaveTextContent("Failed batchLoss2.50 EURNone accepted");
+      expect(screen.getByText("No pieces were accepted in these lots.")).toBeVisible();
+      expect(
+        screen.getByText("Includes 2.50 EUR from 1 lot with no accepted pieces."),
+      ).toBeVisible();
+    });
+
+    it("states what the period's cost is missing", async () => {
+      overview(
+        {
+          ...manufacturing({ technical_cost: null, loss_lot_count: 2, loss_lot_cost: null }),
+          lots: [lot(20, { technical_cost: null })],
+        },
+        { "GET /api/v1/cost-lots/20": live(20, "Hooks", null) },
+      );
+
+      expect(await screen.findByText("The report has no cost for these lots.")).toBeVisible();
+      expect(screen.getByText("The total cost is missing.")).toBeVisible();
+      expect(screen.getByText("2 lots had no accepted pieces.")).toBeVisible();
+    });
+
+    it("breaks the cost down with an unknown category as other costs", async () => {
+      overview(
+        {
+          ...manufacturing({ by_category: { material: "2", future_category: "6" } }),
+          lots: [lot(20)],
+        },
+        { "GET /api/v1/cost-lots/20": live(20, "Hooks", 1) },
+      );
+
+      const breakdown = await screen.findByRole("list", { name: "Cost breakdown" });
+      expect(
+        within(breakdown)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual([
+        expect.stringMatching(/Other costs.*6\.00 EUR/),
+        expect.stringMatching(/Material.*2\.00 EUR/),
+      ]);
+    });
+
+    it.each([
+      { priced: { n: 0, eligible: 3 }, note: "No prints are fully priced." },
+      { priced: { n: 3, eligible: 3 }, note: "All 3 prints fully priced" },
+      { priced: { n: 1, eligible: 3 }, note: "1 of 3 prints fully priced" },
+      { priced: { n: 0, eligible: 0 }, note: "No prints finished in this period." },
+    ])("describes the prints detail as: $note", async ({ priced, note }) => {
+      const app = overview({
+        totals: { ...totals, attempts: { ...attempts, cost_coverage: priced } },
+      });
+      await app.ready();
+
+      expect(screen.getByRole("button", { name: "Prints" })).toHaveAccessibleDescription(note);
+    });
+  });
+
+  describe("period picker", () => {
+    async function openPicker(search?: string) {
+      const app = renderCostReportsPanel({ at: reportAt("summary", search) });
+      await app.ready();
+      await app.user.click(screen.getByRole("button", { expanded: false, name: /–/ }));
+      return { ...app, picker: within(screen.getByRole("dialog", { name: "Report period" })) };
+    }
+    const lastCut = (app: { reads: () => { url: string }[] }) => {
+      const params = new URL(app.reads().at(-1)!.url, "http://localhost").searchParams;
+      return [params.get("start"), params.get("end")];
+    };
+
+    it("applies a range picked in the calendar in either order", async () => {
+      const { picker, user, ...app } = await openPicker("from=2026-03-07&through=2026-03-15");
+      const before = app.reads().length;
+
+      await user.click(picker.getByRole("button", { name: "Friday, March 20, 2026" }));
+      expect(picker.getByText("Now pick the last day")).toBeVisible();
+      expect(picker.getByRole("button", { name: "Apply" })).toBeDisabled();
+      await user.click(picker.getByRole("button", { name: "Tuesday, February 10, 2026" }));
+      expect(app.reads()).toHaveLength(before);
+      await user.click(picker.getByRole("button", { name: "Apply" }));
+
+      await waitFor(() =>
+        expect(lastCut(app)).toEqual([
+          new Date(2026, 1, 10).toISOString(),
+          new Date(2026, 2, 21).toISOString(),
+        ]),
+      );
+    });
+
+    it("applies a ready-made period", async () => {
+      const { picker, user, ...app } = await openPicker();
+      const today = new Date();
+
+      await user.click(picker.getByRole("button", { name: "Last month" }));
+      expect(picker.getByRole("button", { name: "Last month", pressed: true })).toBeVisible();
+      await user.click(picker.getByRole("button", { name: "Apply" }));
+
+      await waitFor(() =>
+        expect(lastCut(app)).toEqual([
+          new Date(today.getFullYear(), today.getMonth() - 1, 1).toISOString(),
+          new Date(today.getFullYear(), today.getMonth(), 1).toISOString(),
+        ]),
+      );
+    });
+
+    it("explains a currency it cannot use without reading the report again", async () => {
+      const { picker, user, ...app } = await openPicker();
+      const before = app.reads().length;
+
+      const currency = picker.getByRole("textbox", { name: "Currency" });
+      await user.clear(currency);
+      await user.type(currency, "E1");
+      await user.click(picker.getByRole("button", { name: "Apply" }));
+
+      expect(currency).toBeInvalid();
+      expect(currency).toHaveAccessibleDescription(reportText("invalidCurrency"));
+      expect(app.reads()).toHaveLength(before);
+    });
+
+    it("forgets an abandoned pick", async () => {
+      const { picker, user } = await openPicker("from=2026-03-07&through=2026-03-15");
+
+      await user.click(picker.getByRole("button", { name: "Last month" }));
+      await user.click(picker.getByRole("button", { name: "Cancel" }));
+      await user.click(screen.getByRole("button", { expanded: false, name: /–/ }));
+
+      const reopened = within(screen.getByRole("dialog", { name: "Report period" }));
+      expect(reopened.getByText("Mar 7, 2026 – Mar 15, 2026")).toBeVisible();
+      expect(
+        reopened
+          .getAllByRole("button", { pressed: true })
+          .map((day) => day.getAttribute("aria-label"))
+          .slice(0, 1),
+      ).toEqual(["Saturday, March 7, 2026"]);
+    });
+  });
 });
