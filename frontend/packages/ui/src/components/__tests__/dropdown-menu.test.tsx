@@ -1576,4 +1576,81 @@ describe("DropdownMenu viewport placement", () => {
     act(() => viewport.dispatchEvent(new Event("scroll")));
     expect(screen.getByRole("menu")).toHaveStyle({ left: "148px", top: "128px" });
   });
+
+  it("keeps the focused item visible when the menu loses height", () => {
+    panelGeometry(180, 40);
+    const reveal = vi.fn<typeof HTMLElement.prototype.scrollIntoView>();
+    openMenu(
+      <DropdownMenu portal open onOpenChange={() => {}} trigger={TRIGGER}>
+        <MenuItems />
+      </DropdownMenu>,
+    );
+    const item = screen.getByRole("menuitem", { name: "Delete" });
+    item.scrollIntoView = reveal;
+    act(() => item.focus());
+
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValueOnce(180)
+      .mockReturnValue(90);
+    fireEvent(window, new Event("resize"));
+
+    expect(reveal).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+  });
+
+  describe("as a bottom sheet", () => {
+    function Sheet({ onOpenChange = () => {} }: { onOpenChange?: (open: boolean) => void }) {
+      return (
+        <DropdownMenu portal="bottom-sheet" open onOpenChange={onOpenChange} trigger={TRIGGER}>
+          <MenuItems />
+        </DropdownMenu>
+      );
+    }
+    const frame = () => screen.getByRole("menu").parentElement!;
+
+    it("ends above the bar that holds its trigger", () => {
+      panelGeometry(180, 440);
+      openMenu(<Sheet />);
+
+      expect(frame()).toHaveStyle({ top: "0px", height: "440px" });
+    });
+
+    it("stays inside the visual viewport above an open keyboard", () => {
+      const viewport = Object.assign(new EventTarget(), {
+        width: 500,
+        height: 220,
+        offsetLeft: 0,
+        offsetTop: 30,
+      });
+      vi.stubGlobal("visualViewport", viewport);
+      panelGeometry(180, 440);
+      openMenu(<Sheet />);
+
+      expect(frame()).toHaveStyle({ top: "30px", height: "220px" });
+    });
+
+    it("keeps the focused item visible when rotation shortens the sheet", () => {
+      panelGeometry(400, 440);
+      const reveal = vi.fn<typeof HTMLElement.prototype.scrollIntoView>();
+      openMenu(<Sheet />);
+      const item = screen.getByRole("menuitem", { name: "Delete" });
+      item.scrollIntoView = reveal;
+      act(() => item.focus());
+
+      panelGeometry(160, 200);
+      fireEvent(window, new Event("resize"));
+
+      expect(frame()).toHaveStyle({ height: "200px" });
+      expect(reveal).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+    });
+
+    it("dismisses from the scrim with focus back on its trigger", () => {
+      const onOpenChange = vi.fn<(open: boolean) => void>();
+      openMenu(<Sheet onOpenChange={onOpenChange} />);
+
+      fireEvent.click(frame().querySelector("[aria-hidden]")!);
+
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+      expect(screen.getByRole("button", { name: "Actions" })).toHaveFocus();
+    });
+  });
 });
