@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 from app.core.config import _overlay
@@ -21,6 +22,7 @@ def main():
     root = Path(sys.argv[1])
     client.bind(root)
     address = client.directory()
+    assert address is not None
     stop, collecting = threading.Event(), threading.Event()
     order = []
     _overlay["compute_batch_wait_ms"] = (
@@ -67,6 +69,19 @@ def main():
     if scenario == "rss":
         broker.process_rss_bytes = lambda pid: 8 * 1024**3
 
+    poll_expired = threading.Event()
+    if scenario == "late-poll":
+
+        class ResumeAfterCompletion(threading.Event):
+            def wait(self, timeout=None):
+                observed = super().wait(timeout)
+                if not observed:
+                    poll_expired.set()
+                    assert super().wait(2)
+                return observed
+
+        broker.Ticket = partial(broker.Ticket, ready=ResumeAfterCompletion())
+
     class NativeFault(Exception):
         pass
 
@@ -83,7 +98,10 @@ def main():
 
         def execute(self, request):
             order.append(request.request_id)
-            if scenario == "memory":
+            if scenario == "late-poll":
+                if not poll_expired.wait(2):
+                    return b"poll did not expire"
+            if scenario in {"memory", "late-poll"}:
                 raise MemoryError()
             if scenario == "plugin":
                 raise NativeFault("private native failure")

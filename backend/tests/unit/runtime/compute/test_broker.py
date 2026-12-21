@@ -129,3 +129,45 @@ class TestPrivateOwnerElection:
             fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
             assert serve(tmp_path, dispatcher_factory=factory) is None
         factory.assert_not_called()
+
+    @pytest.mark.parametrize("stale", [False, True])
+    def test_hides_socket_until_listening(self, tmp_path, monkeypatch, stale):
+        import socket
+
+        from app.core.config import _overlay
+        from app.runtime.compute.broker import serve
+
+        monkeypatch.setitem(_overlay, "compute_mode", "cpu")
+        root = tmp_path / "compute"
+        if stale:
+            root.mkdir(mode=0o700)
+            with socket.socket(socket.AF_UNIX) as abandoned:
+                abandoned.bind(str(root / "startup.sock"))
+        published = []
+
+        def fail_listen(server, backlog):
+            published.append((root / "broker.sock").exists())
+            raise OSError("listener unavailable")
+
+        monkeypatch.setattr(socket.socket, "listen", fail_listen)
+        with pytest.raises(OSError, match="listener unavailable"):
+            serve(root)
+
+        assert published == [False]
+        assert not list(root.glob("*.sock"))
+
+    def test_preserves_unrelated_file_at_staging_path(self, tmp_path, monkeypatch):
+        import errno
+
+        from app.core.config import _overlay
+        from app.runtime.compute.broker import serve
+
+        monkeypatch.setitem(_overlay, "compute_mode", "cpu")
+        staging = tmp_path / "startup.sock"
+        staging.write_bytes(b"unrelated")
+
+        with pytest.raises(OSError) as exc:
+            serve(tmp_path)
+
+        assert exc.value.errno == errno.EADDRINUSE
+        assert staging.read_bytes() == b"unrelated"
