@@ -434,7 +434,8 @@ class TestQuickGate:
         commands = _commands(job)
         dockerfile = (REPO_ROOT / "backend/Dockerfile").read_text()
 
-        assert f"FROM rust:{job['env']['RUSTUP_TOOLCHAIN']}-" in dockerfile
+        toolchains = re.findall(r"^FROM rust:([\d.]+)-", dockerfile, re.MULTILINE)
+        assert toolchains == [job["env"]["RUSTUP_TOOLCHAIN"]] * 2
         assert "--features python --lib" in dockerfile
         for command in (
             "cargo fmt --check",
