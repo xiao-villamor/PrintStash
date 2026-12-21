@@ -2221,7 +2221,7 @@ requires-dist = [
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.8,<4" },
     { name = "python-multipart", specifier = ">=0.0.32,<0.1" },
     { name = "rarfile", specifier = ">=4.5,<5" },
-    { name = "rhino3dm", specifier = ">=8.35,<9" },
+    { name = "rhino3dm", specifier = ">=9.2,<10" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.16.10" },
     { name = "scipy", specifier = ">=1.18.1,<2" },
     { name = "sqlalchemy", specifier = ">=2.1,<2.2" },
@@ -2942,16 +2942,15 @@ wheels = [
 
 [[package]]
 name = "rhino3dm"
-version = "8.35.0"
+version = "9.2.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/f6/0a/b60de8b663fb898b7a9bc7f8a3b93c5fa32733defccbafb70d0b0bad8e4b/rhino3dm-8.35.0.tar.gz", hash = "sha256:8315ec0c177ad4c69e8cc4e6d331c584110e8e8cc9bad294f121f18b4b7ec81a", size = 76223754, upload-time = "2026-09-15T15:34:24.275Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/05/34/a2f5e61a26498266647f79fade178e16ad7de7b5bb86897b396eebdae8e1/rhino3dm-9.2.0.tar.gz", hash = "sha256:34dc4a57963a93f2978f380b2cf1dfc663a3f00be736c978de2f2cb09a02cdc5", size = 7047945, upload-time = "2026-12-09T11:12:21.045Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a3/ab/07e55e551a295254f2497ef2e0fccce6940125b53dc7003b40ba88cbfaad/rhino3dm-8.35.0-cp314-cp314-macosx_14_0_universal2.whl", hash = "sha256:78239b0521c4ccf0b2c08dd8b24cf8f61e101980fc89dc2d99104436c3c514e2", size = 5608727, upload-time = "2026-09-15T15:33:56.73Z" },
-    { url = "https://files.pythonhosted.org/packages/a7/e9/ec515088c283b8ed189bc30f158151ba1ae0e5314a20b72f04eb42289bd9/rhino3dm-8.35.0-cp314-cp314-macosx_15_0_universal2.whl", hash = "sha256:bec9a98e7ec58bab950b319b5af34ea63c6258a7ffe1919c88c463a0d2424136", size = 5459077, upload-time = "2026-09-15T15:33:58.993Z" },
-    { url = "https://files.pythonhosted.org/packages/bf/01/fa34a44594b19ec71ecaefe2d42fd0125f8385fb2ed7ba93d32e0281e718/rhino3dm-8.35.0-cp314-cp314-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:cd212ce1c44c2c1fbbfddd321ac4be7b58db3597ce6483d5965f0a73f2727755", size = 5093290, upload-time = "2026-09-15T15:34:01.709Z" },
-    { url = "https://files.pythonhosted.org/packages/93/60/1ce6d5c574b9ebfef63fe8f3b223452db7998b9ea35bc412268e91564ad6/rhino3dm-8.35.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a5054db44351c883897bab6fbbce85a1076bcef612a268b892e3c3c4bfb9fda3", size = 5348895, upload-time = "2026-09-15T15:34:04.447Z" },
-    { url = "https://files.pythonhosted.org/packages/17/62/8beb8872b548f2b01b05c94ebcc391269febf5ea7e1e84096f5aef2fe8d0/rhino3dm-8.35.0-cp314-cp314-win_amd64.whl", hash = "sha256:532c438aff6fca309c85dec61f6f280e9e85ef1a3dd18510c813476c7a7d48d6", size = 2629246, upload-time = "2026-09-15T15:34:06.983Z" },
-    { url = "https://files.pythonhosted.org/packages/7a/2c/70ae0442883846cfa984c07632cbbc3cca60e39fd91644f168fcaaacf7f6/rhino3dm-8.35.0-cp314-cp314-win_arm64.whl", hash = "sha256:7e743637ab3bc58a54ef1f43632a06abd46b2f31b7b6353f55af5e46f1248f41", size = 2463456, upload-time = "2026-09-15T15:34:09.223Z" },
+    { url = "https://files.pythonhosted.org/packages/4a/25/411345db67213a27a47d9cdb797d421bdb2cefadad73ec86a072cf609247/rhino3dm-9.2.0-cp312-abi3-macosx_14_0_universal2.whl", hash = "sha256:597375e373297cc6cea1da9e0aedc2652362535b142c099aa47bd05782dcd04e", size = 6139098, upload-time = "2026-12-09T11:12:13.417Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/b4/59ca43a52a89bd734f88d486adc8f499ab2a238a29855f5eb49b0b050fef/rhino3dm-9.2.0-cp312-abi3-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:5d3e56fb588f9660fd7cd17a714b779b8fd8b444c1aaafab2a261fbe4b7a1fb7", size = 3714028, upload-time = "2026-12-09T11:12:15.031Z" },
+    { url = "https://files.pythonhosted.org/packages/63/7a/271c7b9327d3b4afdd4149bb62a7d4227ae3947c1daab22aa79ad5eae2c8/rhino3dm-9.2.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:644ee2ef8f10102368432eee8a3590fe074e0a391cc54a237ad1632085a3a1d4", size = 3885728, upload-time = "2026-12-09T11:12:16.704Z" },
+    { url = "https://files.pythonhosted.org/packages/8b/67/b37c4b603ab435e56075600dacf2203f1c0b046e58f83edd035a1cb4d741/rhino3dm-9.2.0-cp312-abi3-win_amd64.whl", hash = "sha256:c871a3f7f64d9596c8ea50d35bd7fee71219c447755830937543ed59e9e7802c", size = 5122661, upload-time = "2026-12-09T11:12:18.109Z" },
+    { url = "https://files.pythonhosted.org/packages/cc/8b/a737ef07578db1afb261b596a745551154b99c1782894e9835a6c57f4c0e/rhino3dm-9.2.0-cp312-abi3-win_arm64.whl", hash = "sha256:f9a8d3a973ec226a67f540e2c26ab8194b59dc1777435876d4a79129515f49c0", size = 5897194, upload-time = "2026-12-09T11:12:19.553Z" },
 ]
 
 [[package]]
