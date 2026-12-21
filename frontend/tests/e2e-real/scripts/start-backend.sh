@@ -10,15 +10,17 @@ BACKEND_DIR="$(cd "$SCRIPT_DIR/../../../../backend" && pwd)"
 DATA_ROOT="${PLAYWRIGHT_REAL_DATA_DIR:-$SCRIPT_DIR/../.data}"
 PORT="${PLAYWRIGHT_REAL_API_PORT:-8410}"
 
-rm -rf "$DATA_ROOT"
+if [ "${PLAYWRIGHT_REAL_KEEP_DATA:-0}" != "1" ]; then
+  rm -rf "$DATA_ROOT"
+fi
 mkdir -p "$DATA_ROOT/files" "$DATA_ROOT/thumbs" "$DATA_ROOT/staging" "$DATA_ROOT/backups"
 
 # Every app path, the SQLite database included, derives from this one root;
 # drop any per-directory override a developer shell exports.
 unset VAULT_DB_URL VAULT_DATA_DIR VAULT_THUMB_DIR VAULT_STAGING_DIR VAULT_BACKUP_DIR
 export VAULT_DATA_ROOT="$DATA_ROOT"
-export VAULT_JWT_SECRET="e2e-real-secret-at-least-32-bytes"
-export VAULT_SECRETS_KEY="e2e-real-secrets-key"
+export VAULT_JWT_SECRET="${PLAYWRIGHT_REAL_JWT_SECRET:-e2e-real-secret-at-least-32-bytes}"
+export VAULT_SECRETS_KEY="${PLAYWRIGHT_REAL_SECRETS_KEY:-e2e-real-secrets-key}"
 export VAULT_RESTART_ENABLED="true"
 
 cd "$BACKEND_DIR"
