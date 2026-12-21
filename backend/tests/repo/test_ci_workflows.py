@@ -9,7 +9,9 @@ import runpy
 import subprocess
 import sys
 import tomllib
+from collections import defaultdict
 from fnmatch import fnmatch
+from glob import glob
 from io import BytesIO
 from itertools import product
 from pathlib import Path
@@ -168,6 +170,40 @@ class TestOptionalDependencyBoundary:
 
         assert result.returncode != 0
         assert "uv.lock" in result.stderr
+
+
+def _pr_owners(backend: Path, rows: list[dict[str, str]]) -> dict[Path, str]:
+    def tests(target: Path):
+        for path in target.rglob("*.py") if target.is_dir() else [target]:
+            if path.is_file() and (path.match("test_*.py") or path.match("*_test.py")):
+                yield path.relative_to(backend)
+
+    tiers = ("unit", "integration", "contract", "e2e", "repo")
+    expected = {p for tier in tiers for p in tests(backend / "tests" / tier)}
+    owners = defaultdict(list)
+    for row in rows:
+        patterns = row["paths"].split()
+        assert patterns, row["suite"]
+        for pattern in patterns:
+            paths = [
+                p
+                for arg in glob(pattern, root_dir=backend)
+                for p in tests(backend / arg)
+            ]
+            assert paths, f"Empty test pattern: {pattern}"
+            for path in paths:
+                owners[path].append(row["suite"])
+
+    assert set(owners) == expected, expected ^ set(owners)
+    duplicates = {path: names for path, names in owners.items() if len(names) != 1}
+    assert not duplicates, duplicates
+    return {path: names[0] for path, names in owners.items()}
+
+
+def _test_file(root: Path, path: str) -> None:
+    file = root / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.touch()
 
 
 class TestQuickGate:
@@ -353,45 +389,70 @@ class TestQuickGate:
 
     def test_backend_shards_cover_every_test_file_once(self) -> None:
         rows = _workflow("ci.yml")["jobs"]["backend"]["strategy"]["matrix"]["include"]
-        roots = [path for row in rows for path in row["paths"].split()]
         assert len({row["suite"] for row in rows}) == len(rows)
-        for test in (REPO_ROOT / "backend/tests").rglob("test_*.py"):
-            relative = test.relative_to(REPO_ROOT / "backend")
-            if relative.parts[1] not in {
-                "unit",
-                "integration",
-                "contract",
-                "e2e",
-                "repo",
-            }:
-                continue
+        _pr_owners(REPO_ROOT / "backend", rows)
+
+    def test_keeps_recovery_separate_from_job_engine(self) -> None:
+        rows = _workflow("ci.yml")["jobs"]["backend"]["strategy"]["matrix"]["include"]
+        owners = _pr_owners(REPO_ROOT / "backend", rows)
+        e2e = Path("tests/e2e")
+        for recovery in ("ingestion_batch", "ingestion_scratch", "preview"):
             assert (
-                sum(
-                    fnmatch(str(relative), path)
-                    if "*" in path
-                    else relative.is_relative_to(path)
-                    for path in roots
-                )
-                == 1
-            ), relative
+                owners[e2e / f"test_{recovery}_recovery.py"]
+                != owners[e2e / "test_job_engine.py"]
+            )
+
+    @pytest.mark.parametrize("missing", ["missed_test.py", "test_sub/test_nested.py"])
+    def test_rejects_an_omitted_file(self, tmp_path, missing):
+        _test_file(tmp_path, "tests/e2e/test_here.py")
+        _test_file(tmp_path, "tests/e2e/" + missing)
+        with pytest.raises(AssertionError, match=missing):
+            _pr_owners(tmp_path, [{"suite": "a", "paths": "tests/e2e/test_*.py"}])
+
+    @pytest.mark.parametrize(
+        "pattern", ["tests/e2e/test_z*.py", "tests/e2e/missing.py", "tests/e2e/empty"]
+    )
+    def test_rejects_unmatched_paths(self, tmp_path, pattern):
+        _test_file(tmp_path, "tests/e2e/test_here.py")
+        (tmp_path / "tests/e2e/empty").mkdir()
+        with pytest.raises(AssertionError, match="Empty test pattern"):
+            _pr_owners(tmp_path, [{"suite": "a", "paths": "tests/e2e " + pattern}])
+
+    @pytest.mark.parametrize("same_job", [True, False])
+    def test_rejects_duplicate_targets(self, tmp_path, same_job):
+        _test_file(tmp_path, "tests/e2e/nested/test_duplicate.py")
+        rows = [{"suite": "a", "paths": "tests/e2e"}]
+        pattern = "tests/e2e/nested/test_*.py"
+        if same_job:
+            rows[0]["paths"] += " " + pattern
+        else:
+            rows.append({"suite": "b", "paths": pattern})
+        with pytest.raises(AssertionError, match="test_duplicate.py"):
+            _pr_owners(tmp_path, rows)
 
     def test_pr_selection_excludes_container_backed_e2e(self) -> None:
         result = subprocess.run(
             [
-                sys.executable,
-                "-m",
-                "pytest",
+                "bash",
+                "scripts/test.sh",
+                "pr",
+                "-n0",
                 "--collect-only",
                 "-q",
                 "-p",
                 "no:randomly",
-                "-m",
-                "not slow and not coverage_gate and not postgres and not s3 and not remote_storage and not bgcode",
                 "tests/e2e/test_job_engine.py",
                 "tests/e2e/test_split_topology.py",
                 "tests/contract/runtime/test_realtime.py",
                 "tests/integration/db/migrations/test_multipart_guides_migration.py",
+                "tests/e2e/test_ingestion_fairness.py",
+                "tests/e2e/test_remote_backup.py",
+                "tests/contract/modules/printing/test_prusalink.py",
+                "tests/repo/test_read_scale_budgets.py",
+                "tests/repo/test_coverage_floors.py",
+                "tests/e2e/test_frontend_forwarded_proto.py",
             ],
+            env={**os.environ, "UV_NO_SYNC": "1"},
             cwd=REPO_ROOT / "backend",
             capture_output=True,
             text=True,
@@ -404,6 +465,15 @@ class TestQuickGate:
         assert "test_realtime.py::" not in result.stdout
         assert "test_postgres_group_delete_detaches_its_guide" not in result.stdout
         assert "test_upgrade_preserves_a_document_before_linking_it" in result.stdout
+        assert "test_preview_then_upload_preserves_bgcode_bytes" not in result.stdout
+        for excluded in (
+            "test_ingestion_fairness",
+            "test_remote_backup",
+            "test_read_scale_budgets",
+            "test_coverage_floors",
+            "test_frontend_forwarded_proto",
+        ):
+            assert f"{excluded}.py::" not in result.stdout
 
     @pytest.mark.parametrize(
         ("script", "folder"), [("test:mesh", "mesh"), ("test:e2e:pr", "pr-smoke")]
