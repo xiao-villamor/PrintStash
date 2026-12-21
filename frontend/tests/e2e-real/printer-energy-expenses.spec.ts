@@ -7,24 +7,27 @@ test.describe("Production expenses", () => {
     const label = `Shipping box ${Date.now()}`;
     await page.goto("/statistics?tab=costs&view=expenses");
     await collapseNavigationSidebar(page);
+    const manage = page.getByRole("button", { name: "Manage templates" });
+    await manage.click();
     await page.getByRole("button", { name: "New template" }).click();
     const dialog = page.getByRole("dialog", { name: "New template" });
     await dialog.getByLabel("Currency").fill("EUR");
     await dialog.getByLabel("Expense label").fill(label);
     await dialog.getByRole("combobox", { name: "Category" }).selectOption("packaging");
     await dialog.getByLabel("Amount", { exact: true }).fill("1,15");
-    await dialog.getByRole("checkbox", { name: "Per attempt" }).click();
-    await dialog.getByRole("checkbox", { name: "Per shipment" }).click();
+    await dialog.getByRole("checkbox", { name: "Per period" }).uncheck();
+    await dialog.getByRole("checkbox", { name: "Per shipment" }).check();
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     const actions = page.getByRole("button", { name: label });
     await expect(actions).toBeVisible();
     await page.reload();
+    await manage.click();
     await actions.click();
     await page.getByRole("menuitem", { name: "Revise template" }).click();
     const revision = page.getByRole("dialog", { name: "Revise template" });
     await expect(revision.getByRole("combobox", { name: "Category" })).toHaveValue("packaging");
     await expect(revision.getByRole("checkbox", { name: "Per shipment" })).toBeChecked();
-    await expect(revision.getByRole("checkbox", { name: "Per attempt" })).not.toBeChecked();
+    await expect(revision.getByRole("checkbox", { checked: true })).toHaveCount(1);
     await expect(revision.getByLabel("Amount", { exact: true })).toHaveValue(/^1[.,]150*$/);
     await page.keyboard.press("Escape");
     await actions.click();
@@ -68,22 +71,14 @@ test.describe("Production expenses", () => {
     await dialog.getByLabel("Amount", { exact: true }).fill("14.65");
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("dialog", { name: reference })).toBeVisible();
-    await page.goto("/statistics?tab=costs&view=reports");
-    await page.getByLabel("From", { exact: true }).fill(`${month}-01`);
-    await page.getByLabel("Through (inclusive)").fill(lastDay);
-    await page.getByLabel("Currency code").fill("EUR");
-    await page.getByRole("button", { name: "Apply filters" }).click();
-    // Summary figures use display precision; receipts keep the stored decimal.
-    await expect(page.getByRole("region", { name: "Period expenses" })).toContainText("14.65 EUR");
-    // A period without prints shows the three ledgers side by side on desktop.
-    const ledgers = [];
-    for (const name of ["Manufacturing cost", "Deliveries", "Period expenses"])
-      ledgers.push(await page.getByRole("region", { name, exact: true }).boundingBox());
-    for (const [index, box] of ledgers.entries()) {
-      expect(box).not.toBeNull();
-      if (index > 0)
-        expect(box!.x).toBeGreaterThan(ledgers[index - 1]!.x + ledgers[index - 1]!.width);
-    }
+    await page.goto(
+      `/statistics?tab=costs&view=reports&reportFrom=${month}-01&through=${lastDay}&currency=EUR`,
+    );
+    await page.getByRole("button", { name: "Records", exact: true }).click();
+    // The period expense is the only entry, so no print, lot or delivery claims it.
+    const ledger = page.getByRole("region", { name: "Reconcile costs" }).getByRole("row");
+    await expect(ledger).toHaveCount(2);
+    await expect(ledger.nth(1)).toHaveAccessibleName(/^Period 1 14\.65 EUR/);
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download CSV ZIP" }).click();
     expect((await download).suggestedFilename()).toBe("cost-report.zip");
@@ -145,13 +140,21 @@ test.describe("Attempt reconciliation", () => {
     await dialog.getByLabel("Reason (required)", { exact: true }).fill("Historical run in EUR");
     await dialog.getByRole("button", { name: "Save reconciliation" }).click();
     await expect(dialog.getByText("Saved receipt revision 1.")).toBeVisible();
-    await page.goto("/statistics?tab=costs&view=reports");
-    await page.getByLabel("From", { exact: true }).fill("2025-03-01");
-    await page.getByLabel("Through (inclusive)").fill("2025-03-31");
-    await page.getByLabel("Currency code").fill("EUR");
-    await page.getByRole("button", { name: "Apply filters" }).click();
+    await page.goto(
+      "/statistics?tab=costs&view=reports&reportFrom=2025-04-01&through=2025-04-30&currency=USD",
+    );
+    await page.getByRole("button", { name: /–.*USD/ }).click();
+    const picker = page.getByRole("dialog", { name: "Report period" });
+    await picker.getByRole("button", { name: "Saturday, March 1, 2025" }).click();
+    await picker.getByRole("button", { name: "Monday, March 31, 2025" }).click();
+    await picker.getByLabel("Currency").fill("EUR");
+    await picker.getByRole("button", { name: "Apply" }).click();
+    await page.getByRole("button", { name: "Records", exact: true }).click();
     await page.getByRole("button", { name: new RegExp(`^Attempt #.+ · Job #${id}\\b`) }).click();
     await expect(page.getByText(warning)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Back to report" }).click();
+    await page.getByRole("button", { name: "Trends", exact: true }).click();
     await expect(page.getByRole("rowheader", { name: "Mar 7", exact: true })).toBeVisible();
   });
 });
