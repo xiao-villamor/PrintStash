@@ -25,11 +25,11 @@ test.describe("authentication", () => {
         const brand = page.getByRole("banner");
         await expect(brand.locator(`path[d="${brandMarkOutline}"]`)).toHaveCSS(
           "fill",
-          theme === "light" ? "rgb(20, 25, 35)" : "rgb(241, 244, 250)",
+          theme === "light" ? "rgb(23, 23, 23)" : "rgb(250, 250, 250)",
         );
         await expect(brand.locator(`path[d="${brandMarkFold}"]`)).toHaveCSS(
           "fill",
-          theme === "light" ? "rgb(79, 83, 91)" : "rgb(183, 187, 193)",
+          theme === "light" ? "rgb(82, 82, 82)" : "rgb(161, 161, 161)",
         );
         const form = page.getByRole("main").locator("form");
         const artwork = page.locator(".auth-split-art");
@@ -51,23 +51,23 @@ test.describe("authentication", () => {
       const bed = artwork.locator("polygon");
       const outline = artwork.locator('path[fill-rule="evenodd"]').last().locator("..");
       const toggle = page.getByRole("button", { name: "Toggle theme" });
-      await expect(artwork).toHaveCSS("background-color", "rgb(37, 44, 55)");
+      await expect(artwork).toHaveCSS("background-color", "rgb(38, 38, 38)");
       await expect(bed).toHaveCSS("fill", "none");
       await toggle.click();
-      await expect(artwork).toHaveCSS("background-color", "rgb(19, 23, 30)");
+      await expect(artwork).toHaveCSS("background-color", "rgb(23, 23, 23)");
       await expect(bed).toHaveCSS("fill", "none");
-      await expect(outline).toHaveCSS("stroke", "rgb(237, 241, 247)");
+      await expect(outline).toHaveCSS("stroke", "rgb(250, 250, 250)");
       await toggle.click();
-      await expect(artwork).toHaveCSS("background-color", "rgb(37, 44, 55)");
+      await expect(artwork).toHaveCSS("background-color", "rgb(38, 38, 38)");
       await expect(bed).toHaveCSS("fill", "none");
-      await expect(outline).toHaveCSS("stroke", "rgb(237, 241, 247)");
+      await expect(outline).toHaveCSS("stroke", "rgb(250, 250, 250)");
     });
 
     test("the build plate grid stays visible in dark mode", async ({ page }) => {
       await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
       await page.goto("/login");
       const grid = page.locator(".auth-split-art polygon + path");
-      await expect(grid).toHaveCSS("stroke", "color(srgb 0.639216 0.678431 0.737255 / 0.24)");
+      await expect(grid).toHaveCSS("stroke", "color(srgb 0.631373 0.631373 0.631373 / 0.24)");
     });
 
     test("the favicon follows the saved theme", async ({ page }) => {
