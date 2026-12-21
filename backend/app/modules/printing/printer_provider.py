@@ -138,7 +138,6 @@ def _require(printer: Printer, *fields: str) -> None:
 class BaseProvider:
     """Capability-gated product adapter with no wire-protocol implementation."""
 
-    provider: PrinterProvider
     capabilities: ProviderCapabilities
 
     @classmethod
@@ -294,7 +293,17 @@ class DelegatingProvider(BaseProvider):
 PROVIDERS: dict[PrinterProvider, type[Any]] = {}
 
 
-def register(cls: type[Any]) -> type[Any]:
+class DeclaresProvider(Protocol):
+    """A class filed under the provider it names.
+
+    ``BaseProvider`` does not annotate ``provider``: an inherited annotation would
+    let a subclass that never assigns one satisfy this protocol.
+    """
+
+    provider: PrinterProvider
+
+
+def register[AdapterT: DeclaresProvider](cls: type[AdapterT]) -> type[AdapterT]:
     PROVIDERS[cls.provider] = cls
     return cls
 
