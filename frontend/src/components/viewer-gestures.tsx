@@ -6,6 +6,16 @@ import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 
+const GUARD_CLASS =
+  "viewer-gestures absolute inset-0 hidden items-start justify-end p-3 max-[54rem]:flex pointer-coarse:flex [@media(max-height:32rem)]:items-center";
+
+/** Lets a swipe scroll past a canvas whose preview is still loading. */
+export function ViewerGestureGuard() {
+  return (
+    <div data-slot="viewer-gesture-guard" className={cn(GUARD_CLASS, "pointer-events-auto")} />
+  );
+}
+
 // The guard lets a swipe scroll past the canvas. Only the visible button
 // opts into OrbitControls, so tapping the model does not trap the next swipe.
 export function ViewerGestures() {
@@ -15,10 +25,8 @@ export function ViewerGestures() {
 
   return (
     <div
-      className={cn(
-        "viewer-gestures absolute inset-0 hidden items-start justify-end p-3 max-[54rem]:flex pointer-coarse:flex [@media(max-height:32rem)]:items-center",
-        rotating ? "pointer-events-none" : "pointer-events-auto",
-      )}
+      data-slot="viewer-gesture-guard"
+      className={cn(GUARD_CLASS, rotating ? "pointer-events-none" : "pointer-events-auto")}
     >
       <button
         type="button"
