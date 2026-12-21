@@ -150,6 +150,7 @@ class TestRestoredQueue:
     async def test_prints_only_what_the_operator_releases(
         self, api, superuser_headers, e2e_db, farm, artifact_id
     ) -> None:
+        """Without a restore the queue runs: its first job prints after the backup."""
         batch = await _post(
             api,
             superuser_headers,
@@ -169,7 +170,6 @@ class TestRestoredQueue:
         )
         queued = [job["id"] for job in batch["jobs"]] + [routed["id"]]
         backup = create_backup()
-        # Without a restore the queue runs: this job prints after the backup.
         settle()
         assert (0, START) in farm.commands
         for state in farm.printers:
@@ -204,6 +204,7 @@ class TestRestoredQueue:
     async def test_keeps_the_hold_when_reserved_spools_are_reviewed(
         self, api, superuser_headers, e2e_db, farm, artifact_id
     ) -> None:
+        """Choosing the roll again says which filament to use, not whether to print."""
         config = e2e_db.get(SystemConfig, 1) or build_system_config(e2e_db)
         config.spoolman_base_url = farm.spoolman_url
         config.spoolman_enabled = True
@@ -226,8 +227,6 @@ class TestRestoredQueue:
         backup = create_backup()
 
         await _restore(api, superuser_headers, backup.id)
-        # A restore already voids the spool selection; choosing the roll again
-        # answers which filament to use, not whether to print.
         await _choose_the_roll_again(api, superuser_headers, job["id"])
         _try_to_dispatch(e2e_db)
 

@@ -203,8 +203,11 @@ class TestRestoredQueue:
     def test_does_not_queue_an_expired_spool_upload_again(
         self, backup_env: BackupEnv
     ) -> None:
-        # Outside a restore this claim proves the start was never sent, so the
-        # dispatcher queues it again. In a restored database it proves nothing.
+        """Outside a restore this claim proves the start was never sent.
+
+        The dispatcher then queues it again. In a restored database it proves
+        nothing.
+        """
         claimed = utcnow() - timedelta(days=1)
         job_id = _queue(
             backup_env,

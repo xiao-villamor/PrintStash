@@ -532,7 +532,6 @@ class PrintJob(SQLModel, table=True):
         default=None,
         sa_column=Column(EnumText((FeedHoldReason, RestoreHoldReason)), nullable=True),
     )
-    # Returns to ``hold_reason`` when an operator releases a restored job.
     hold_reason_before_restore: FeedHoldReason | None = Field(
         default=None, sa_column=Column(EnumText(FeedHoldReason), nullable=True)
     )
