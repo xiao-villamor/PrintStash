@@ -243,6 +243,31 @@ rehearsed manually with `./scripts/test_minio_migration.sh` when needed.
 The manual **Tooling experiments** GitHub workflow runs the same lanes on a
 hosted runner without adding experimental work to normal pull-request CI.
 
+### Add or update a GitHub Action
+
+Pin each external action and reusable workflow to the full commit SHA of a
+release, with the exact version in a comment on the same line:
+
+```yaml
+- uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+```
+
+Resolve the SHA from the action's own repository. This prints the commit for
+lightweight and annotated tags:
+
+```bash
+gh api repos/actions/checkout/commits/v6.1.0 --jq .sha
+```
+
+Pin a `docker://` image to its `sha256` digest. Dependabot does not update
+those images. References to this repository (`./` or `$/`) need no SHA.
+`backend/tests/repo/test_ci_workflows.py` rejects any other reference.
+Dependabot proposes new action versions weekly and updates the SHA and its
+comment together.
+
+Set `persist-credentials: false` on `actions/checkout` unless a later step
+runs an authenticated Git command.
+
 ### Diagnose a browser smoke failure
 
 The PR gate requires both the mesh and real-backend browser checks to pass
