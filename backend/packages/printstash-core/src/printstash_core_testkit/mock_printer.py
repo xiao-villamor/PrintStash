@@ -787,6 +787,11 @@ def main() -> None:
     parser.add_argument("--moonraker-instance-id", default=None)
     parser.add_argument("--announce-history-start", action="store_true")
     parser.add_argument("--uncertain-spoolman-use", action="store_true")
+    parser.add_argument(
+        "--log-requests",
+        action="store_true",
+        help="Print every request received, so a caller can prove what never arrived.",
+    )
     args = parser.parse_args()
 
     import uvicorn
@@ -806,7 +811,7 @@ def main() -> None:
         host=args.host,
         port=args.port,
         # Report the OS-assigned port to test callers without an access log.
-        log_level="info" if args.port == 0 else "warning",
+        log_level="info" if args.port == 0 or args.log_requests else "warning",
         access_log=args.port != 0,
     )
 
