@@ -4,6 +4,7 @@
 
 ### Security
 
+- **Open live connections.** Signing out, deactivating an account, resetting its password or removing a printer or collection grant now also ends the live status and event connections that were already open, within five seconds. Before, they kept receiving updates until the page was closed.
 - **Development server.** The app, browser extension and viewer pilot now resolve Vite 8.4.4. Reinstall dependencies before starting a development server. [GHSA-p4f5-76q4-ffq7](https://github.com/vitejs/vite/security/advisories/GHSA-p4f5-76q4-ffq7) affects Vite development servers exposed to the network. The static production build does not run that server.
 
 ### Added

@@ -932,7 +932,7 @@ class TestEventsSocket:
         monkeypatch.setattr(
             jobs_routes,
             "_subscription_allowed",
-            lambda _user, channel: checks.append(channel) or False,
+            lambda _identity, channel: checks.append(channel) or False,
         )
         with pytest.raises(WebSocketDisconnect) as closed:
             with client.websocket_connect(

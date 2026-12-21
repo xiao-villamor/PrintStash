@@ -136,6 +136,7 @@ BACKGROUND_TASK_OWNERS = {
     "app/modules/sources/library_watcher.py": "folder watchers, which nudge",
     "app/api/vault_generation.py": "an admission the request itself awaits",
     "app/api/v1/system.py": "a restart of this API process after the response",
+    "app/api/live_access.py": "one WebSocket's reader and access check, ended with it",
 }
 
 

@@ -130,6 +130,7 @@ screenshots/gif-frames/
 !/docs/adr/0003-print-dispatch.md
 !/docs/adr/0004-printer-observations.md
 !/docs/adr/0005-backup-manifests.md
+!/docs/adr/0006-live-connection-access.md
 !/docs/agents/
 !/docs/agents/domain.md
 !/docs/agents/issue-tracker.md

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Mapping
 from functools import partial
 from itertools import batched
@@ -33,6 +34,7 @@ from sqlmodel import Session, col, select
 from app.api.command_actor import CommandActor, command_session, require_command_user
 from app.api.command_execution import run_command
 from app.api.edit_preconditions import edit_precondition
+from app.api.live_access import LiveAccess
 from app.bootstrap.dependencies import get_hub, get_hub_from_ws
 from app.core.errors import OperationError
 from app.core.http import get_or_404
@@ -63,10 +65,14 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
-from app.db.session import get_session
+from app.db.session import get_session, get_session_factory
 from app.db.transactions import begin_write
 from app.modules.identity import printer_rbac, rbac, ws_tickets
-from app.modules.identity.auth import get_user_by_id, verify_access_token
+from app.modules.identity.auth import (
+    SessionIdentity,
+    resolve_session,
+    verify_access_token,
+)
 from app.modules.media.sliced_gcode import is_sliced_filename
 from app.modules.printing import (
     dispatch,
@@ -1661,7 +1667,6 @@ async def printer_ws(
     websocket: WebSocket,
     printer_id: int,
     hub: PrinterHub = Depends(get_hub_from_ws),
-    session: Session = Depends(get_session),
 ) -> None:
     """Live status stream for a single printer.
 
@@ -1671,48 +1676,63 @@ async def printer_ws(
         {"type": "update",   "printer_id": <id>, "data": {...changed objects...}}
         {"type": "offline",  "printer_id": <id>}
     """
-    ticket = websocket.query_params.get("ticket")
-    token = None
-    payload = None
-    auth_header = websocket.headers.get("authorization")
-    if auth_header and auth_header.lower().startswith("bearer "):
-        token = auth_header.split(" ", 1)[1].strip()
-    user_id = (
-        await asyncio.to_thread(
-            ws_tickets.consume, ticket, ws_tickets.printer_scope(printer_id)
-        )
-        if ticket
-        else None
-    )
-    if user_id is None and token:
-        payload = verify_access_token(token)
-        try:
-            user_id = int(payload["sub"]) if payload and payload.get("sub") else None
-        except TypeError, ValueError, KeyError:
-            user_id = None
-    user = get_user_by_id(session, user_id) if user_id is not None else None
-    p = session.get(Printer, printer_id)
-    if (
-        user is None
-        or not user.is_active
-        or not printer_rbac.role_allows(
-            printer_rbac.effective_printer_role(session, user, printer_id),
-            PrinterRole.VIEW,
-        )
-        or (payload is not None and payload.get("auth_version") != user.auth_version)
-        or p is None
-        or p.deleted_at is not None
+    identity = await _printer_ws_identity(websocket, printer_id)
+    confirmed_at = time.monotonic()
+    if identity is None or not await asyncio.to_thread(
+        _may_watch, identity, printer_id
     ):
         await websocket.close(code=1008)
         return
 
     await websocket.accept()
-    await hub.attach(printer_id, websocket.send_json)
+    access = LiveAccess(
+        websocket,
+        partial(asyncio.to_thread, _may_watch, identity, printer_id),
+        confirmed_at=confirmed_at,
+    )
+    try:
+        await hub.attach(printer_id, access.send)
+        await access.serve(_until_disconnect(websocket))
+    finally:
+        await hub.detach(printer_id, access.send)
+
+
+async def _until_disconnect(websocket: WebSocket) -> None:
+    """Discard client messages; only the disconnect matters."""
     try:
         while True:
-            # Client messages are ignored; we just need to detect disconnect.
             await websocket.receive_text()
     except WebSocketDisconnect:
         pass
-    finally:
-        await hub.detach(printer_id, websocket.send_json)
+
+
+async def _printer_ws_identity(
+    websocket: WebSocket, printer_id: int
+) -> SessionIdentity | None:
+    """The session behind a one-use ticket, or else behind a bearer header."""
+    ticket = websocket.query_params.get("ticket")
+    if ticket:
+        identity = await asyncio.to_thread(
+            ws_tickets.consume, ticket, ws_tickets.printer_scope(printer_id)
+        )
+        if identity is not None:
+            return identity
+    auth_header = websocket.headers.get("authorization")
+    if auth_header is None or not auth_header.lower().startswith("bearer "):
+        return None
+    payload = verify_access_token(auth_header.split(" ", 1)[1].strip())
+    if payload is None:
+        return None
+    try:
+        return SessionIdentity(int(payload["sub"]), int(payload["auth_version"]))
+    except KeyError, TypeError, ValueError:
+        return None
+
+
+def _may_watch(identity: SessionIdentity, printer_id: int) -> bool:
+    """Whether the session is current and may still view this live printer."""
+    with get_session_factory().scoped_session() as session:
+        user = resolve_session(session, identity)
+        return user is not None and printer_id in printer_rbac.accessible_printer_ids(
+            session, user
+        )

@@ -563,8 +563,9 @@ class TestSharedTicket:
         outcomes = _race(
             4, lambda _: ws_tickets.consume(ticket, ws_tickets.EVENTS_SCOPE)
         )
-        assert outcomes.count(user.id) == 1
-        assert outcomes.count(None) == 3
+        assert [outcome.user_id for outcome in outcomes if outcome is not None] == [
+            user.id
+        ]
 
 
 class TestConcurrentAdministration:
