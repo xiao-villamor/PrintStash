@@ -219,9 +219,7 @@ def start_failure_code(exc: Exception) -> str:
     """The job error for a failed start command.
 
     Providers report ``dispatch_outcome_unknown`` when they cannot confirm a
-    command that may have reached the printer. This includes Bambu failures
-    after publishing and Moonraker success statuses with malformed
-    acknowledgements. Moonraker transport errors keep their provider code.
+    command that may have reached the printer.
     """
     if isinstance(exc, ProviderError):
         return exc.code

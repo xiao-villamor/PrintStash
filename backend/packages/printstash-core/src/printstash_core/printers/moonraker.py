@@ -70,6 +70,16 @@ class _StartOutcomeUnknown(MoonrakerError):
         super().__init__(self.code)
 
 
+_PRE_SEND_ERRORS = (
+    httpx.PoolTimeout,
+    httpx.ConnectTimeout,
+    httpx.ConnectError,
+    httpx.ProxyError,
+    httpx.UnsupportedProtocol,
+    httpx.LocalProtocolError,
+)
+
+
 SUBSCRIPTIONS: dict[str, list[str] | None] = {
     "print_stats": [
         "state",
@@ -451,7 +461,9 @@ class MoonrakerClient:
                     "POST", "/printer/print/start", params={"filename": remote_filename}
                 )
             except MoonrakerError as error:
-                if not error.invalid_response:
+                if isinstance(error.__cause__, _PRE_SEND_ERRORS):
+                    raise
+                if error.status_code is not None and error.status_code < 500:
                     raise
                 raise _StartOutcomeUnknown() from error
             # An ambiguous reply can arrive after Klipper accepted the start.
