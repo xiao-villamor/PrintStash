@@ -278,7 +278,7 @@ def rhino_cube(*, unit: str = "Millimeters", block_offsets: tuple = ()) -> bytes
         for offset in block_offsets:
             placement = rhino3dm.Transform.Translation(*map(float, offset))
             model.Objects.AddInstanceObject(
-                rhino3dm.InstanceReference(definition.Id, placement)
+                rhino3dm.InstanceReferenceGeometry(definition.Id, placement)
             )
     else:
         model.Objects.AddMesh(mesh)
