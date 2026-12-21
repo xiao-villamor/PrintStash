@@ -10,7 +10,6 @@ const base: ShipmentDraft = {
   items: [{ lot_id: 20, quantity: 2 }],
   lines: [{ kind: "fixed", label: "Box", category: "packaging", amount: "1.15" }],
 };
-/** What another session stored meanwhile: every field differs. */
 const latest: ShipmentDraft = {
   reference: null,
   currency: "USD",

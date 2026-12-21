@@ -341,8 +341,6 @@ describe("LibraryItems", () => {
     scroller.scrollTop = 30 * (320 + 16);
     fireEvent.scroll(scroller);
 
-    // One column of taller cards. An estimated layout would place the restored
-    // card thousands of pixels away from where its measured row ends up.
     width = 500;
     act(() => window.dispatchEvent(new Event(PANE_SETTLED_EVENT)));
 

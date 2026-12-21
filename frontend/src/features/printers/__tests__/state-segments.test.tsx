@@ -20,7 +20,6 @@ describe("StateSegments", () => {
     vi.restoreAllMocks();
   });
 
-  /** Four hours: printing, then paused, then nothing recorded. */
   function track() {
     const intervals: StateInterval[] = [
       { printer_id: 1, state: "printing", starts_at: stamp(0), ends_at: stamp(1.5) },

@@ -15,7 +15,6 @@ import { useHomeEditor } from "../use-home-editor";
 
 const CLOCK: Placement = { widget: "clock", x: 0, y: 0, w: 3, h: 2 };
 const ATTENTION: Placement = { widget: "attention", x: 3, y: 0, w: 3, h: 2 };
-/** The stubbed grid is 1424 px wide, so a cell and its gap are 120 by 88 px. */
 const GRID_WIDTH = 1424;
 const COLUMN = 120;
 const ROW = 88;
@@ -34,7 +33,6 @@ function Home() {
   );
 }
 
-/** Home as the account stored it, with every widget read answered. */
 async function openHome(
   widgets: Placement[] = [CLOCK, ATTENTION],
   { routes, ...options }: Omit<RenderAppOptions, "auth" | "at"> = {},
@@ -65,7 +63,6 @@ const customize = async () =>
   userEvent.click(await screen.findByRole("button", { name: "Customize" }));
 const done = () => userEvent.click(screen.getByRole("button", { name: "Done" }));
 const grip = (name: string) => screen.getByRole("button", { name: `Move ${name}` });
-/** The whole card is the handle that picks a widget up. */
 const card = (name: string) => grip(name).parentElement!;
 
 function drag(handle: Element, columns: number, rows: number) {
@@ -78,7 +75,6 @@ function drag(handle: Element, columns: number, rows: number) {
 }
 const release = (handle: Element) => fireEvent.pointerUp(handle, { pointerId: 1 });
 
-/** jsdom has no `DOMMatrixReadOnly`; the grid reads a card's own translation from it. */
 class TranslationMatrix {
   readonly e: number;
   readonly f: number;
@@ -249,7 +245,6 @@ describe("HomeDashboard", () => {
     grip("Clock").focus();
     await userEvent.keyboard("{ArrowRight}");
 
-    // Clock moves one cell over its neighbour, which makes room two rows down.
     expect(starts).toEqual(["clock translate(-120px, 0px)", "attention translate(0px, -176px)"]);
     expect(card("Clock").parentElement!.style.transform).toBe("");
   });
@@ -312,7 +307,6 @@ describe("HomeDashboard", () => {
     await customize();
     expect(grip("Requires attention")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Move Clock" })).toBeNull();
-    // The default layout has nothing to restore.
     expect(screen.queryByRole("button", { name: "Restore default layout" })).toBeNull();
   });
 

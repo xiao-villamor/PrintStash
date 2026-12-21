@@ -1050,7 +1050,6 @@ describe("CostReportsPanel", () => {
       attempts: [],
       totals: { ...totals.manufacturing, ...over },
     });
-    /** A lot as it stands today: its name and the pieces still free to ship. */
     const live = (id: number, reference: string, available: number | null) =>
       json({ id, reference, available_units: available });
 

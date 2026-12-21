@@ -124,7 +124,6 @@ class TestServe:
         socket.send_fds(owner, [b"hey"], [write_end])
         os.close(write_end)
 
-        # The pipe ends only once the template has closed its copy.
         released = os.read(read_end, 16)
         still_serving = process.poll() is None
         os.close(read_end)
@@ -134,7 +133,6 @@ class TestServe:
         assert (released, still_serving) == (b"", True)
 
     def test_keeps_serving_when_a_finished_job_has_no_listener(self) -> None:
-        # Each worker here lives until the pipe it was handed ends.
         process, owner = _template(
             "import os, sys\n"
             "from app.modules.media import worker_template as template\n"

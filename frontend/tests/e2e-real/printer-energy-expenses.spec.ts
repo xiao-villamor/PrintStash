@@ -75,7 +75,6 @@ test.describe("Production expenses", () => {
       `/statistics?tab=costs&view=reports&reportFrom=${month}-01&through=${lastDay}&currency=EUR`,
     );
     await page.getByRole("button", { name: "Records", exact: true }).click();
-    // The period expense is the only entry, so no print, lot or delivery claims it.
     const ledger = page.getByRole("region", { name: "Reconcile costs" }).getByRole("row");
     await expect(ledger).toHaveCount(2);
     await expect(ledger.nth(1)).toHaveAccessibleName(/^Period 1 14\.65 EUR/);

@@ -183,7 +183,6 @@ test.describe("AI Search", () => {
       await expect(page.getByText("Local model verified", { exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Estimate resources" }).click();
       await expect(page.getByRole("status").filter({ hasText: /passages · up to/ })).toBeVisible();
-      // Ends on desktop, whose sidebar holds the Search link the test follows later.
       for (const [label, width, height] of [
         ["mobile", 390, 844],
         ["desktop", 1920, 1080],

@@ -42,7 +42,6 @@ describe("PeriodLedger", () => {
   it("orders receipts from the latest expense date", () => {
     show([february, march, lateMarch, dollars]);
 
-    // Receipts of one instant keep the most recently recorded first.
     expect(receipts()).toEqual(["Receipt 2", "Receipt 4", "Receipt 1", "Receipt 3"]);
   });
 

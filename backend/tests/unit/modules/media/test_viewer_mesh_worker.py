@@ -127,7 +127,6 @@ class TestRefusal:
     def test_refuses_a_mesh_over_the_limit(
         self, monkeypatch, encoder, report, tmp_path
     ):
-        # The source has to stay under the same limit, so only the mesh exceeds it.
         limit = len(_stl())
         monkeypatch.setattr(viewer_mesh_worker, "MAX_VIEWER_MESH_BYTES", limit)
         encoder(lambda _triangles, _color: b"x" * (limit + 1))
@@ -163,5 +162,4 @@ class TestSourceCustody:
 
         encoder(encode)
 
-        # The colour is read before the encoder runs, so only the last check sees it.
         assert report() == _failure(ThumbnailFailureReason.STORAGE)

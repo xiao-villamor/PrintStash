@@ -63,7 +63,6 @@ describe("AttentionWidget", () => {
 
     expect(await screen.findByText("Import 7")).toBeVisible();
     await waitFor(async () =>
-      // A stopped printer opens itself; the rest open their job in the queue.
       expect(await links()).toEqual([
         "/printers?tab=queue&job=101",
         "/printers/2",
