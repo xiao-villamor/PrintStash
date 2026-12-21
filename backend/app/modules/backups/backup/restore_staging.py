@@ -24,46 +24,10 @@ def _stage_restore_archive(
     database_path = staging_dir / "db.sqlite3"
     staged_blobs: list[_contracts_module._StagedBlob] = []
     with tarfile.open(archive_path, mode="r:gz") as tar:
-        members = tar.getmembers()
-        for member in members:
-            if (
-                _archive_format_module._unsafe_member_name(member.name)
-                or member.issym()
-                or member.islnk()
-            ):
-                raise RuntimeError("backup_manifest_invalid")
-
-        manifest, manifest_entries = _archive_format_module._restore_manifest_entries(
+        _, manifest_entries, telemetry = _archive_format_module._read_restore_archive(
             tar
         )
-        telemetry = _archive_format_module._telemetry_member(tar, manifest)
-        version = str(manifest["version"])
-        if version in {
-            _contracts_module._LEGACY_MANIFEST_V2,
-            _contracts_module.MANIFEST_VERSION,
-        }:
-            regular_by_name: dict[str, list[tarfile.TarInfo]] = {}
-            for member in members:
-                if member.isfile():
-                    regular_by_name.setdefault(member.name, []).append(member)
-            if len(regular_by_name.get("manifest.json", [])) != 1:
-                raise RuntimeError("backup_manifest_invalid")
-            if len(regular_by_name.get("db.sqlite3", [])) != 1:
-                raise RuntimeError("backup_manifest_invalid")
-            archived_files = {
-                name for name in regular_by_name if name.startswith("files/")
-            }
-            if archived_files != set(manifest_entries):
-                raise RuntimeError("backup_manifest_invalid")
-            if any(len(regular_by_name[name]) != 1 for name in archived_files):
-                raise RuntimeError("backup_manifest_invalid")
-            if set(regular_by_name) != {
-                "manifest.json",
-                "db.sqlite3",
-                *manifest_entries,
-                *([ARTIFACT] if telemetry is not None else []),
-            }:
-                raise RuntimeError("backup_manifest_invalid")
+        members = tar.getmembers()
         arc_to_key = _archive_format_module._restore_key_map(tar)
         db_member = (
             tar.extractfile("db.sqlite3")

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import json
 import os
 import shutil
 import tarfile
@@ -76,33 +75,15 @@ def verify_backup(
         ):
             members = tar.getmembers()
             for member in members:
-                if (
-                    _archive_format_module._unsafe_member_name(member.name)
-                    or member.issym()
-                    or member.islnk()
-                ):
+                if _archive_format_module._unsafe_member(member):
                     findings.append(
                         {"code": "backup_manifest_invalid", "member": member.name[:255]}
                     )
-            manifests = [member for member in members if member.name == "manifest.json"]
-            if len(manifests) != 1:
+            manifest = _archive_format_module._load_manifest(tar)
+            if manifest is None:
                 findings.append(
                     {"code": "backup_manifest_invalid", "member": "manifest.json"}
                 )
-            else:
-                stream = tar.extractfile(manifests[0])
-                try:
-                    parsed = (
-                        json.loads(stream.read().decode("utf-8")) if stream else None
-                    )
-                except ValueError, UnicodeDecodeError:
-                    parsed = None
-                if isinstance(parsed, dict):
-                    manifest = parsed
-                else:
-                    findings.append(
-                        {"code": "backup_manifest_invalid", "member": "manifest.json"}
-                    )
             if sum(member.name == "db.sqlite3" for member in members) != 1:
                 findings.append(
                     {"code": "backup_member_missing", "member": "db.sqlite3"}
@@ -139,140 +120,21 @@ def verify_backup(
                     finally:
                         db_path.unlink(missing_ok=True)
             if manifest is not None:
-                if manifest.get("version") == _contracts_module.MANIFEST_VERSION and (
-                    not isinstance(manifest.get("provider_id"), str)
-                    or not isinstance(manifest.get("transport"), str)
-                    or not isinstance(manifest.get("namespace"), (str, type(None)))
-                    or not isinstance(manifest.get("namespaces"), list)
-                    or any(
-                        not isinstance(value, str) for value in manifest["namespaces"]
-                    )
-                ):
-                    findings.append(
-                        {"code": "backup_manifest_invalid", "member": "manifest.json"}
-                    )
+                structure = _archive_format_module._manifest_structure(manifest)
+                findings.extend(
+                    {"code": "backup_manifest_invalid", "member": defect.member[:255]}
+                    for defect in structure.defects
+                )
                 try:
                     _archive_format_module._verify_telemetry_member(tar, manifest)
                 except RuntimeError:
                     findings.append({"code": "backup_telemetry_invalid"})
-                expected_entries = manifest.get("files")
-                if not isinstance(expected_entries, list):
-                    findings.append(
-                        {"code": "backup_manifest_invalid", "member": "files"}
-                    )
-                else:
-                    by_name: dict[str, list[tarfile.TarInfo]] = {}
-                    for member in members:
-                        by_name.setdefault(member.name, []).append(member)
-                    declared_members: set[str] = set()
-                    for entry in expected_entries:
-                        if not isinstance(entry, dict):
-                            findings.append(
-                                {"code": "backup_manifest_invalid", "member": "files"}
-                            )
-                            continue
-                        arc = entry.get("member", entry.get("arc"))
-                        if not isinstance(arc, str):
-                            findings.append(
-                                {"code": "backup_manifest_invalid", "member": "files"}
-                            )
-                            continue
-                        if arc in declared_members:
-                            findings.append(
-                                {"code": "backup_manifest_invalid", "member": arc[:255]}
-                            )
-                            continue
-                        declared_members.add(arc)
-                        matches = by_name.get(arc, [])
-                        if len(matches) != 1 or not matches[0].isfile():
-                            findings.append(
-                                {"code": "backup_member_missing", "member": arc[:255]}
-                            )
-                            continue
-                        expected_size = entry.get("size")
-                        if (
-                            isinstance(expected_size, int)
-                            and matches[0].size != expected_size
-                        ):
-                            findings.append(
-                                {
-                                    "code": "backup_member_size_mismatch",
-                                    "member": arc[:255],
-                                    "expected_size": expected_size,
-                                    "actual_size": matches[0].size,
-                                }
-                            )
-                        expected_sha = entry.get("sha256")
-                        if str(manifest.get("version")) in {
-                            _contracts_module._LEGACY_MANIFEST_V2,
-                            _contracts_module.MANIFEST_VERSION,
-                        } and (
-                            not isinstance(entry.get("key"), str)
-                            or not isinstance(entry.get("namespace"), str)
-                            or not isinstance(expected_size, int)
-                            or not isinstance(expected_sha, str)
-                            or (
-                                str(manifest.get("version"))
-                                == _contracts_module._LEGACY_MANIFEST_V2
-                                and not isinstance(entry.get("provider"), str)
-                            )
-                            or (
-                                str(manifest.get("version"))
-                                == _contracts_module.MANIFEST_VERSION
-                                and (
-                                    not isinstance(entry.get("provider"), str)
-                                    or not isinstance(entry.get("provider_id"), str)
-                                    or not isinstance(entry.get("transport"), str)
-                                )
-                            )
-                        ):
-                            findings.append(
-                                {"code": "backup_manifest_invalid", "member": arc[:255]}
-                            )
-                            continue
-                        if isinstance(expected_sha, str) and len(expected_sha) == 64:
-                            stream = tar.extractfile(matches[0])
-                            digest = hashlib.sha256()
-                            if stream is not None:
-                                while chunk := stream.read(1024 * 1024):
-                                    digest.update(chunk)
-                            if digest.hexdigest() != expected_sha.lower():
-                                findings.append(
-                                    {
-                                        "code": "backup_member_hash_mismatch",
-                                        "member": arc[:255],
-                                    }
-                                )
-                    if str(manifest.get("version")) in {
-                        _contracts_module._LEGACY_MANIFEST_V2,
-                        _contracts_module.MANIFEST_VERSION,
-                    }:
-                        archived_regular_files = {
-                            member.name
-                            for member in members
-                            if member.isfile() and member.name.startswith("files/")
-                        }
-                        if archived_regular_files != declared_members:
-                            findings.append(
-                                {
-                                    "code": "backup_manifest_invalid",
-                                    "member": "files",
-                                }
-                            )
-                        if manifest.get("file_count") != len(expected_entries):
-                            findings.append(
-                                {
-                                    "code": "backup_manifest_invalid",
-                                    "member": "file_count",
-                                }
-                            )
+                findings.extend(_member_findings(tar, members, structure))
     except tarfile.TarError, OSError, EOFError:
         findings.append({"code": "backup_manifest_invalid", "member": "archive"})
 
     manifest_version = str(manifest.get("version")) if manifest else None
     app_compatible = manifest_version in _contracts_module._SUPPORTED_MANIFEST_VERSIONS
-    if manifest is not None and not app_compatible:
-        findings.append({"code": "backup_manifest_invalid", "member": "version"})
     result = _contracts_module.BackupVerification(
         backup_id=backup_id,
         valid=not findings,
@@ -305,6 +167,61 @@ def verify_backup(
                 },
             )
     return result
+
+
+def _member_findings(
+    tar: tarfile.TarFile,
+    members: list[tarfile.TarInfo],
+    structure: _archive_format_module._ManifestStructure,
+) -> list[dict[str, str | int]]:
+    """Compare the archived bytes with what a manifest declares about them."""
+    findings: list[dict[str, str | int]] = []
+    by_name: dict[str, list[tarfile.TarInfo]] = {}
+    for member in members:
+        by_name.setdefault(member.name, []).append(member)
+    defective = {defect.member for defect in structure.defects}
+    for name, entry in structure.entries.items():
+        matches = by_name.get(name, [])
+        if len(matches) != 1 or not matches[0].isfile():
+            findings.append({"code": "backup_member_missing", "member": name[:255]})
+            continue
+        expected_size = entry.get("size")
+        if isinstance(expected_size, int) and matches[0].size != expected_size:
+            findings.append(
+                {
+                    "code": "backup_member_size_mismatch",
+                    "member": name[:255],
+                    "expected_size": expected_size,
+                    "actual_size": matches[0].size,
+                }
+            )
+        expected_sha = entry.get("sha256")
+        if isinstance(expected_sha, str) and name not in defective:
+            stream = tar.extractfile(matches[0])
+            digest = hashlib.sha256()
+            if stream is not None:
+                while chunk := stream.read(1024 * 1024):
+                    digest.update(chunk)
+            if digest.hexdigest() != expected_sha:
+                findings.append(
+                    {"code": "backup_member_hash_mismatch", "member": name[:255]}
+                )
+    if structure.version in _archive_format_module._EVIDENCE_VERSIONS:
+        archived_files = {
+            member.name
+            for member in members
+            if member.isfile() and member.name.startswith("files/")
+        }
+        if archived_files != set(structure.entries) and "files" not in defective:
+            findings.append({"code": "backup_manifest_invalid", "member": "files"})
+        findings.extend(
+            {"code": "backup_manifest_invalid", "member": name[:255]}
+            for name in _archive_format_module._undeclared_members(
+                members, structure.entries
+            )
+            if not name.startswith("files/")
+        )
+    return findings
 
 
 def verify_backup_ownership(

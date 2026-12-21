@@ -6,6 +6,9 @@ import gzip
 import hashlib
 import json
 import tarfile
+from collections import Counter
+from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -14,6 +17,37 @@ from app.core.logging import get_logger
 from app.modules.storage.storage_backend.runtime import get_backend
 
 logger = get_logger(__name__)
+
+_EVIDENCE_VERSIONS = {
+    _contracts_module._LEGACY_MANIFEST_V2,
+    _contracts_module.MANIFEST_VERSION,
+}
+
+
+class _RestoreRefusal(StrEnum):
+    MANIFEST = "backup_manifest_invalid"
+    IDENTITY = "backup_storage_namespace_mismatch"
+
+
+@dataclass(frozen=True)
+class _ManifestDefect:
+    """One broken structural rule: what verification names, what restore raises."""
+
+    member: str
+    refusal: _RestoreRefusal = _RestoreRefusal.MANIFEST
+
+
+@dataclass(frozen=True)
+class _ManifestStructure:
+    """What a manifest declares, judged without consulting the current storage.
+
+    ``entries`` keeps the first declaration of every member, defective or not,
+    so verification can still report on its bytes.
+    """
+
+    version: str
+    entries: dict[str, dict]
+    defects: tuple[_ManifestDefect, ...]
 
 
 def _read_manifest(archive_path: Path) -> _contracts_module.BackupMeta | None:
@@ -133,32 +167,82 @@ def _restore_key_map(tar: tarfile.TarFile) -> dict[str, str]:
 def read_archive_manifest(archive_path: Path) -> dict:
     """Read a validated restore manifest for recovery-prerequisite consumers."""
     with tarfile.open(archive_path, "r:gz") as archive:
-        manifest, _entries = _restore_manifest_entries(archive)
+        manifest, _, _ = _read_restore_archive(archive)
     return manifest
 
 
-def _restore_manifest_entries(tar: tarfile.TarFile) -> tuple[dict, dict[str, dict]]:
-    """Read and validate manifest metadata before any destination is written."""
-    if not _has_member(tar, "manifest.json"):
-        raise RuntimeError("backup_manifest_invalid")
-    source = tar.extractfile("manifest.json")
+def _read_restore_archive(
+    archive: tarfile.TarFile,
+) -> tuple[dict, dict[str, dict], tuple[tarfile.TarInfo, dict] | None]:
+    """Check all restore prerequisites before staging any bytes."""
+    members = archive.getmembers()
+    if any(_unsafe_member(member) for member in members):
+        raise RuntimeError(_RestoreRefusal.MANIFEST.value)
+    manifest, entries = _restore_manifest_entries(archive)
+    telemetry = _telemetry_member(archive, manifest)
+    # A directory can shadow a regular file when the reader looks it up by name.
+    counts = Counter(member.name for member in members)
+    if counts["db.sqlite3"] != 1 or not archive.getmember("db.sqlite3").isfile():
+        raise RuntimeError(_RestoreRefusal.MANIFEST.value)
+    # Releases before 0.11.1 left out a blob that vanished mid-backup, so
+    # only v2 and later promise that every declared member is present.
+    if str(manifest["version"]) in _EVIDENCE_VERSIONS and (
+        _undeclared_members(members, entries)
+        or any(counts[name] != 1 for name in entries)
+        or any(not member.isfile() and member.name in entries for member in members)
+    ):
+        raise RuntimeError(_RestoreRefusal.MANIFEST.value)
+    return manifest, entries, telemetry
+
+
+def _unsafe_member(member: tarfile.TarInfo) -> bool:
+    return _unsafe_member_name(member.name) or member.issym() or member.islnk()
+
+
+def _undeclared_members(
+    members: list[tarfile.TarInfo], entries: dict[str, dict]
+) -> list[str]:
+    """Regular members a v2 or later archive carries without accounting for them."""
+    from app.modules.analytics.telemetry_archive import ARTIFACT
+
+    # ``_telemetry_member`` owns whether the ledger itself was declared.
+    known = {"manifest.json", "db.sqlite3", ARTIFACT, *entries}
+    return [
+        member.name
+        for member in members
+        if member.isfile() and member.name not in known
+    ]
+
+
+def _load_manifest(tar: tarfile.TarFile) -> dict | None:
+    """Return the archive's only manifest, or ``None`` when it has no usable one."""
+    manifests = [
+        member for member in tar.getmembers() if member.name == "manifest.json"
+    ]
+    if len(manifests) != 1 or not manifests[0].isfile():
+        return None
+    source = tar.extractfile(manifests[0])
     if source is None:
-        raise RuntimeError("backup_manifest_invalid")
+        return None
     try:
         manifest = json.loads(source.read().decode("utf-8"))
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise RuntimeError("backup_manifest_invalid") from exc
-    if (
-        not isinstance(manifest, dict)
-        or str(manifest.get("version"))
-        not in _contracts_module._SUPPORTED_MANIFEST_VERSIONS
-    ):
-        raise RuntimeError("backup_manifest_invalid")
-    files = manifest.get("files")
-    if not isinstance(files, list):
-        raise RuntimeError("backup_manifest_invalid")
+    except ValueError:
+        return None
+    return manifest if isinstance(manifest, dict) else None
 
-    version = str(manifest["version"])
+
+def _manifest_structure(manifest: dict) -> _ManifestStructure:
+    """Apply every manifest rule that holds whatever storage is configured.
+
+    Verification and restore both judge a manifest here, so neither can accept
+    a shape the other refuses. The version is compared as text once: a numeric
+    ``3`` answers to the same rules as ``"3"``.
+    """
+    version = str(manifest.get("version"))
+    defects: list[_ManifestDefect] = []
+    entries: dict[str, dict] = {}
+    if version not in _contracts_module._SUPPORTED_MANIFEST_VERSIONS:
+        defects.append(_ManifestDefect("version"))
     if version == _contracts_module.MANIFEST_VERSION and (
         not isinstance(manifest.get("provider_id"), str)
         or not isinstance(manifest.get("transport"), str)
@@ -166,80 +250,122 @@ def _restore_manifest_entries(tar: tarfile.TarFile) -> tuple[dict, dict[str, dic
         or not isinstance(manifest.get("namespaces"), list)
         or any(not isinstance(value, str) for value in manifest["namespaces"])
     ):
-        raise RuntimeError("backup_manifest_invalid")
-    entries: dict[str, dict] = {}
+        defects.append(_ManifestDefect("manifest.json"))
+    declared = manifest.get("files")
+    if not isinstance(declared, list):
+        defects.append(_ManifestDefect("files"))
+        return _ManifestStructure(version, entries, tuple(defects))
+
     keys: set[str] = set()
-    backend = get_backend()
-    for entry in files:
-        if not isinstance(entry, dict):
-            raise RuntimeError("backup_manifest_invalid")
-        member = entry.get("member", entry.get("arc"))
+    for entry in declared:
+        member = (
+            entry.get("member", entry.get("arc")) if isinstance(entry, dict) else None
+        )
+        if not isinstance(member, str):
+            defects.append(_ManifestDefect("files"))
+            continue
+        if member in entries:
+            defects.append(_ManifestDefect(member))
+            continue
+        entries[member] = entry
         key = entry.get("key")
-        if not isinstance(member, str) or not isinstance(key, str):
-            raise RuntimeError("backup_manifest_invalid")
         if (
-            member in entries
+            not isinstance(key, str)
             or key in keys
             or _unsafe_member_name(member)
             or not member.startswith("files/")
         ):
-            raise RuntimeError("backup_manifest_invalid")
-        _validate_restore_key(key)
-        if version in {
-            _contracts_module._LEGACY_MANIFEST_V2,
-            _contracts_module.MANIFEST_VERSION,
-        }:
-            provider_id = str(getattr(backend, "provider_id", backend.backend_name))
-            transport = str(getattr(backend, "transport", backend.backend_name))
-            sha256 = entry.get("sha256")
-            if (
-                entry.get("namespace") != backend.namespace_for(key)
-                or not isinstance(entry.get("size"), int)
-                or entry["size"] < 0
-                or not isinstance(sha256, str)
-                or len(sha256) != 64
-                or any(character not in "0123456789abcdef" for character in sha256)
-                or (
-                    version == _contracts_module._LEGACY_MANIFEST_V2
-                    and entry.get("provider") != backend.backend_name
-                )
-                or (
-                    version == _contracts_module.MANIFEST_VERSION
-                    and (
-                        entry.get("provider_id") != provider_id
-                        or entry.get("transport") != transport
-                        # v3 keeps the v2 ``provider`` field for old readers.
-                        # When present it is still identity evidence, so a
-                        # foreign value must not be silently ignored.
-                        or (
-                            entry.get("provider") is not None
-                            and entry.get("provider") != backend.backend_name
-                        )
-                    )
-                )
-            ):
-                raise RuntimeError("backup_storage_namespace_mismatch")
-        entries[member] = entry
-        keys.add(key)
-    if version == _contracts_module.MANIFEST_VERSION and manifest.get(
-        "file_count"
-    ) != len(entries):
-        raise RuntimeError("backup_manifest_invalid")
+            defects.append(_ManifestDefect(member))
+        elif version in _EVIDENCE_VERSIONS and not _has_entry_evidence(version, entry):
+            defects.append(_ManifestDefect(member, _RestoreRefusal.IDENTITY))
+        if isinstance(key, str):
+            keys.add(key)
+    if version in _EVIDENCE_VERSIONS and (
+        type(manifest.get("file_count")) is not int
+        or manifest["file_count"] != len(declared)
+    ):
+        defects.append(_ManifestDefect("file_count"))
+    if not defects and version in _EVIDENCE_VERSIONS:
+        defects.extend(_identity_conflicts(version, manifest, entries))
+    return _ManifestStructure(version, entries, tuple(defects))
+
+
+def _has_entry_evidence(version: str, entry: dict) -> bool:
+    """Whether a v2 or later entry carries all the evidence its version writes."""
+    identity = ["provider", "namespace"]
     if version == _contracts_module.MANIFEST_VERSION:
-        expected_provider_id = str(
-            getattr(backend, "provider_id", backend.backend_name)
-        )
-        expected_transport = str(getattr(backend, "transport", backend.backend_name))
-        namespaces = sorted({str(item["namespace"]) for item in entries.values()})
-        if (
-            manifest.get("provider_id") != expected_provider_id
-            or manifest.get("transport") != expected_transport
-            or manifest.get("namespaces") != namespaces
-            or manifest.get("namespace")
-            != (namespaces[0] if len(namespaces) == 1 else None)
+        identity += ["provider_id", "transport"]
+    size = entry.get("size")
+    return (
+        all(isinstance(entry.get(name), str) for name in identity)
+        and type(size) is int
+        and size >= 0
+        and _is_sha256(entry.get("sha256"))
+    )
+
+
+def _identity_conflicts(
+    version: str, manifest: dict, entries: dict[str, dict]
+) -> list[_ManifestDefect]:
+    """Contradictions that leave no storage the archive could be restored to."""
+    conflicts: list[_ManifestDefect] = []
+    if version == _contracts_module.MANIFEST_VERSION:
+        namespaces = sorted({entry["namespace"] for entry in entries.values()})
+        if manifest["namespaces"] != namespaces or manifest.get("namespace") != (
+            namespaces[0] if len(namespaces) == 1 else None
         ):
-            raise RuntimeError("backup_storage_namespace_mismatch")
-    return manifest, entries
+            conflicts.append(_ManifestDefect("manifest.json", _RestoreRefusal.IDENTITY))
+    provider = next((entry["provider"] for entry in entries.values()), None)
+    for member, entry in entries.items():
+        if entry["provider"] != provider or (
+            version == _contracts_module.MANIFEST_VERSION
+            and (
+                entry["provider_id"] != manifest["provider_id"]
+                or entry["transport"] != manifest["transport"]
+            )
+        ):
+            conflicts.append(_ManifestDefect(member, _RestoreRefusal.IDENTITY))
+    return conflicts
+
+
+def _is_sha256(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )
+
+
+def _restore_manifest_entries(tar: tarfile.TarFile) -> tuple[dict, dict[str, dict]]:
+    """Read and validate manifest metadata before any destination is written."""
+    manifest = _load_manifest(tar)
+    if manifest is None:
+        raise RuntimeError(_RestoreRefusal.MANIFEST.value)
+    structure = _manifest_structure(manifest)
+    if structure.defects:
+        raise RuntimeError(structure.defects[0].refusal.value)
+    _require_current_storage(manifest, structure)
+    return manifest, structure.entries
+
+
+def _require_current_storage(manifest: dict, structure: _ManifestStructure) -> None:
+    """Refuse a well-formed manifest that belongs to some other storage."""
+    backend = get_backend()
+    for entry in structure.entries.values():
+        _validate_restore_key(entry["key"])
+        if structure.version in _EVIDENCE_VERSIONS and (
+            entry["namespace"] != backend.namespace_for(entry["key"])
+            or entry["provider"] != backend.backend_name
+        ):
+            raise RuntimeError(_RestoreRefusal.IDENTITY.value)
+    # Entries already agree with the archive-level provider and transport.
+    if structure.version == _contracts_module.MANIFEST_VERSION and (
+        manifest["provider_id"]
+        != str(getattr(backend, "provider_id", backend.backend_name))
+        or manifest["transport"]
+        != str(getattr(backend, "transport", backend.backend_name))
+    ):
+        raise RuntimeError(_RestoreRefusal.IDENTITY.value)
 
 
 def _validate_restore_key(key: str) -> None:
@@ -266,9 +392,7 @@ def _telemetry_member(tar: tarfile.TarFile, manifest: dict):
         or type(metadata.get("rows")) is not int
         or metadata["size"] < 0
         or metadata["rows"] < 0
-        or not isinstance(metadata.get("sha256"), str)
-        or len(metadata["sha256"]) != 64
-        or any(character not in "0123456789abcdef" for character in metadata["sha256"])
+        or not _is_sha256(metadata.get("sha256"))
         or len(members) != 1
         or not members[0].isfile()
         or members[0].size != metadata["size"]
