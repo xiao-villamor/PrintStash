@@ -77,6 +77,7 @@ class Extraction(unittest.TestCase):
             ("a.py", "x = 0 # noqa: F401", "directive"),
             ("a.py", "# type: ignore[attr-defined]", "directive"),
             ("a.sh", "# shellcheck disable=SC1090", "directive"),
+            ("a.yml", f"- uses: a/b@{'0' * 40} # v1.2.3", "directive"),
             ("a.ts", "// oxlint-disable-next-line no-console", "directive"),
             (
                 "a.ts",
@@ -112,6 +113,16 @@ class Extraction(unittest.TestCase):
         ):
             with self.subTest(source=source):
                 self.assertEqual(len(list(lint.prose("a.ts", source))), 1)
+
+    def test_rejects_prose_beside_actions(self):
+        for line in (
+            f"- uses: a/b@{'0' * 40} # v1.2.3 for now",
+            f"- uses: a/b@{'0' * 40} # note",
+            "- uses: a/b@v1 # v1.2.3",
+            "- run: a # v1.2.3",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(len(list(lint.prose("a.yml", line.encode()))), 1)
 
     def test_limits_header_to_leading_lines(self):
         path = "frontend/tests/a.spec.ts"
