@@ -41,4 +41,3 @@ jobs:
     uses: ./.github/workflows/container-publish.yml
     with:
       nightly: true
-    secrets: inherit

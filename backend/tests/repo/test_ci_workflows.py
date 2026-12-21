@@ -1478,6 +1478,10 @@ class TestActionSupplyChain:
 
         assert keeps_credentials == {("ghcr.yml", "guard")}
 
+    @pytest.mark.parametrize("name", ["docker-publish.yml", "ghcr.yml", "nightly.yml"])
+    def test_image_publication_receives_no_repository_secrets(self, name: str) -> None:
+        assert "secrets" not in _workflow(name)["jobs"]["publish"]
+
 
 class TestPublicationGuards:
     def test_release_requires_both_results_for_the_tag_commit(self) -> None:
