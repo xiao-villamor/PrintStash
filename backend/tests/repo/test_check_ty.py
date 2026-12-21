@@ -307,3 +307,35 @@ class TestRequiredSelection:
 
         assert result.returncode != 0, result.stdout + result.stderr
         assert "No module named ty" in result.stderr
+
+
+class TestPrinterRegistration:
+    def test_registration_preserves_the_adapter_type(self, tmp_path: Path) -> None:
+        module = tmp_path / "adapter.py"
+        module.write_text(
+            "from typing import assert_type\n"
+            "from app.modules.printing.printer_provider import MoonrakerProvider, register\n"
+            "assert_type(register(MoonrakerProvider), type[MoonrakerProvider])\n"
+        )
+
+        result = _check(BACKEND_DIR, str(module))
+
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    @pytest.mark.parametrize(
+        "body", ["pass", 'provider = "moonraker"'], ids=["missing", "plain-string"]
+    )
+    def test_registration_requires_a_provider(self, tmp_path: Path, body: str) -> None:
+        module = tmp_path / "adapter.py"
+        module.write_text(
+            "from app.modules.printing.printer_provider import DelegatingProvider, register\n"
+            "class Invalid(DelegatingProvider):\n"
+            f"    {body}\n"
+            "register(Invalid)\n"
+        )
+
+        result = _check(BACKEND_DIR, str(module))
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "error[invalid-argument-type]" in result.stdout
+        assert "DeclaresProvider" in result.stdout

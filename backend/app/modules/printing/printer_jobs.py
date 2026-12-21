@@ -286,14 +286,14 @@ async def transfer_artifact(
                 )
                 if not provider.capabilities.accepts_format(artifact_format):
                     raise PrinterJobError("artifact_format_not_supported")
-                project = plate_index is not None and remote_filename.lower().endswith(
-                    ".3mf"
-                )
-                if project and not isinstance(provider, ProjectPrintClient):
-                    raise PrinterJobError("artifact_format_not_supported")
-                if project and start_print and subtask_id is None:
-                    raise PrinterJobError("project_subtask_required")
-                if not project:
+                project_client = None
+                if plate_index is not None and remote_filename.lower().endswith(".3mf"):
+                    if not isinstance(provider, ProjectPrintClient):
+                        raise PrinterJobError("artifact_format_not_supported")
+                    if start_print and subtask_id is None:
+                        raise PrinterJobError("project_subtask_required")
+                    project_client = provider
+                else:
                     local = toolpath
                 size_bytes = local.stat().st_size
                 sha256 = await asyncio.to_thread(sha256_file, local)
@@ -323,9 +323,7 @@ async def transfer_artifact(
                 if start_print:
                     before_publish = None
                     prusalink = (
-                        cast(PrusaLinkProvider, provider)
-                        if isinstance(provider, PrusaLinkProvider)
-                        else None
+                        provider if isinstance(provider, PrusaLinkProvider) else None
                     )
                     if managed_start is not None:
                         assert job_id is not None
@@ -359,7 +357,7 @@ async def transfer_artifact(
                         )
                     try:
                         if (
-                            project
+                            project_client is not None
                             and plate_index is not None
                             and subtask_id is not None
                         ):
@@ -381,7 +379,7 @@ async def transfer_artifact(
                                     before_publish=before_publish,
                                 )
                             else:
-                                await provider.start_project(
+                                await project_client.start_project(
                                     remote_filename,
                                     plate_index,
                                     subtask_id,

@@ -43,6 +43,7 @@ from app.modules.printing.printer_provider import (
     ProviderCapabilities,
     ProviderError,
 )
+from app.modules.storage.storage_backend.local import LocalStorageBackend
 from tests.factories import (
     a_gcode_artifact,
     build_print_job,
@@ -51,6 +52,7 @@ from tests.factories import (
     printer_config,
     user_config,
 )
+from tests.fixtures.three_mf_projects import build_sliced_project
 
 
 def _provider_builder(provider: PrinterProviderClient):
@@ -121,6 +123,38 @@ class TestProjectSubtaskId:
 
 
 class TestTransferArtifact:
+    @pytest.mark.asyncio
+    async def test_refuses_a_native_project_before_upload_to_a_toolpath_only_client(
+        self, local_storage: Path
+    ) -> None:
+        backend = LocalStorageBackend()
+        artifact = detached_file(
+            id=1,
+            path=str(local_storage / "files" / "native.gcode.3mf"),
+            original_filename="native.gcode.3mf",
+            file_type=FileType.GCODE,
+        )
+        backend.write_bytes(build_sliced_project(), artifact.path)
+        provider = AsyncMock(spec=PrinterProviderClient)
+        provider.capabilities = ProviderCapabilities(
+            supported=frozenset({Capability.START, Capability.UPLOAD}),
+            accepted_print_formats=frozenset({PrintArtifactFormat.GCODE_TEXT}),
+        )
+
+        with pytest.raises(PrinterJobError, match="artifact_format_not_supported"):
+            await transfer_artifact(
+                backend,
+                provider,
+                artifact,
+                "native.gcode.3mf",
+                start_print=True,
+                plate_index=2,
+                subtask_id="1",
+            )
+
+        provider.upload.assert_not_awaited()
+        provider.start.assert_not_awaited()
+
     def test_transfer_artifact_wraps_download_failure_as_storage_error(
         self,
         tmp_path: Path,
