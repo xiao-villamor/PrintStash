@@ -21,6 +21,7 @@ workflow delivers through an open PR. Merging requires separate authorization.
    against upstream `main`, using [.github/PULL_REQUEST_TEMPLATE.md](../../../.github/PULL_REQUEST_TEMPLATE.md).
    Use `Closes #N` for a fully delivered issue and `Refs #N` for partial work.
    Include behavior, test outcomes, and the coverage matrix where applicable.
+   For a change people can see, [add images or a GIF](references/visual-evidence.md).
 4. Confirm the remote head matches the delivered commit. Verify `PR gate`
    succeeds for that head and resolve failed required checks. For a fork PR
    with an Actions approval requirement, report which run awaits a maintainer.
