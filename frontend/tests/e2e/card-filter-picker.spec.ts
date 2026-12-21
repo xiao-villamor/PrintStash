@@ -188,6 +188,10 @@ test.describe("Library filters and card actions", () => {
     await expect(picker.getByRole("checkbox", { name: "PLA", exact: true })).toBeFocused();
     await page.keyboard.press("Space");
     await expect(picker.getByRole("checkbox", { name: "PLA", exact: true })).toBeChecked();
+    // The sheet slides in from below; its resting place is what must fit.
+    await picker.evaluate((sheet) =>
+      Promise.all(sheet.getAnimations().map((animation) => animation.finished)),
+    );
     const bounds = await picker.boundingBox();
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
