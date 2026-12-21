@@ -22,7 +22,9 @@ from printstash_core.printers import Capability, PrintArtifactFormat
 from sqlmodel import Session
 
 from app.db.models import (
+    CollectionRole,
     FileType,
+    Model,
     Printer,
     PrinterPermission,
     PrinterProvider,
@@ -42,8 +44,10 @@ from app.modules.printing.printer_provider import (
     PrinterProviderClient,
     ProviderCapabilities,
     ProviderError,
+    capabilities_for_provider,
 )
 from app.modules.storage.storage_backend.local import LocalStorageBackend
+from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import (
     a_gcode_artifact,
     build_print_job,
@@ -703,3 +707,132 @@ class TestPrinter:
         db_session.refresh(job)
         assert job.state == PrintJobState.QUEUED
         assert job.blocked_reason == "printer_access_revoked"
+
+
+@pytest.fixture
+def member_queue(
+    db_session: Session,
+    make_user,
+    make_printer,
+    make_collection,
+    grant_role,
+    grant_printer_role,
+):
+    """Queue one member's job, with every grant dispatch needs unless withheld."""
+
+    def queue(*, printer_role=PrinterRole.PRINT, collection_role=CollectionRole.EDIT):
+        member = make_user()
+        printer = make_printer()
+        folder = make_collection(f"Folder {member.id}")
+        artifact = a_gcode_artifact(db_session, collection=folder)
+        get_backend().write_bytes(b"G28\n", artifact.path)
+        if printer_role is not None:
+            grant_printer_role(member, printer, printer_role)
+        if collection_role is not None:
+            grant_role(member, folder, collection_role)
+        job = build_print_job(
+            db_session, artifact, printer=printer, requested_by=member.id
+        )
+        return job, member
+
+    return queue
+
+
+class TestDispatchNext:
+    """Grants are read again when a job is selected, not trusted from its enqueue."""
+
+    @staticmethod
+    def _accepting_provider() -> AsyncMock:
+        provider = AsyncMock(spec=PrinterProviderClient)
+        provider.capabilities = capabilities_for_provider(PrinterProvider.MOONRAKER)
+        return provider
+
+    def test_member_holding_both_grants_prints(
+        self, db_session: Session, member_queue
+    ) -> None:
+        job, _ = member_queue()
+        provider = self._accepting_provider()
+
+        dispatched = asyncio.run(
+            printer_jobs.dispatch_next(_provider_builder(provider))
+        )
+
+        assert dispatched == job.id
+        db_session.refresh(job)
+        assert job.state is PrintJobState.STARTED
+        provider.start.assert_awaited_once_with(job.remote_filename)
+
+    @pytest.mark.parametrize(
+        ("grants", "reason"),
+        [
+            pytest.param(
+                {"printer_role": None}, "printer_access_revoked", id="no-printer-grant"
+            ),
+            pytest.param(
+                {"printer_role": PrinterRole.VIEW},
+                "printer_access_revoked",
+                id="view-only-printer",
+            ),
+            pytest.param(
+                {"collection_role": None},
+                "collection_access_revoked",
+                id="no-collection-grant",
+            ),
+            pytest.param(
+                {"collection_role": CollectionRole.VIEW},
+                "collection_access_revoked",
+                id="view-only-collection",
+            ),
+        ],
+    )
+    def test_missing_grant_blocks_the_job(
+        self, db_session: Session, member_queue, grants, reason
+    ) -> None:
+        job, _ = member_queue(**grants)
+
+        assert asyncio.run(printer_jobs.dispatch_next(_unused_provider_builder)) is None
+
+        db_session.refresh(job)
+        assert job.state is PrintJobState.QUEUED
+        assert job.blocked_reason == reason
+
+    def test_disabled_requester_blocks_the_job(
+        self, db_session: Session, member_queue
+    ) -> None:
+        job, member = member_queue()
+        member.is_active = False
+        db_session.commit()
+
+        assert asyncio.run(printer_jobs.dispatch_next(_unused_provider_builder)) is None
+
+        db_session.refresh(job)
+        assert job.state is PrintJobState.QUEUED
+        assert job.blocked_reason == "requester_access_revoked"
+
+    def test_model_outside_any_collection_blocks_a_member(
+        self, db_session: Session, member_queue
+    ) -> None:
+        job, _ = member_queue()
+        db_session.get_one(Model, job.model_id).collection_id = None
+        db_session.commit()
+
+        assert asyncio.run(printer_jobs.dispatch_next(_unused_provider_builder)) is None
+
+        db_session.refresh(job)
+        assert job.blocked_reason == "collection_access_revoked"
+
+    def test_blocked_job_yields_to_another_members_job(
+        self, db_session: Session, member_queue
+    ) -> None:
+        """Both jobs share one batch, so each must be judged by its own grants."""
+        blocked, _ = member_queue(printer_role=None)
+        runnable, _ = member_queue()
+
+        dispatched = asyncio.run(
+            printer_jobs.dispatch_next(_provider_builder(self._accepting_provider()))
+        )
+
+        assert dispatched == runnable.id
+        db_session.refresh(blocked)
+        assert blocked.state is PrintJobState.QUEUED
+        assert blocked.blocked_reason == "printer_access_revoked"

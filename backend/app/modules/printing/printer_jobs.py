@@ -7,7 +7,8 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
-from typing import Any, Callable, cast
+from pathlib import Path
+from typing import Any, Callable, Protocol, cast
 
 from printstash_core.gcode import PrintArtifactFormatError, classify_print_artifact
 from printstash_core.printers.bambu import BambuClient
@@ -60,6 +61,7 @@ from app.modules.printing.printer_files import (
 )
 from app.modules.printing.printer_provider import (
     PrinterProviderClient,
+    ProviderCapabilities,
     ProviderError,
     PrusaLinkProvider,
 )
@@ -69,6 +71,7 @@ from app.modules.storage.artifact_content import (
     resolve,
 )
 from app.modules.storage.hashing import sha256_file
+from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 
 logger = get_logger(__name__)
@@ -187,6 +190,18 @@ class DispatchOutcomeUnknownError(PrinterJobError):
         super().__init__(dispatch_leases.OUTCOME_UNKNOWN)
 
 
+class TransferClient(Protocol):
+    """The printer operations a transfer uses, whichever provider supplies them."""
+
+    capabilities: ProviderCapabilities
+
+    async def upload(
+        self, local_path: Path, remote_filename: str
+    ) -> dict[str, Any]: ...
+
+    async def start(self, remote_filename: str) -> dict[str, Any]: ...
+
+
 @dataclass(frozen=True)
 class TransferReceipt:
     size_bytes: int
@@ -204,8 +219,8 @@ def project_subtask_id(session: Session, printer_id: int) -> str:
                 .where(
                     PrintJob.printer_id == printer_id,
                     or_(
-                        PrintJob.provider_job_id == identity,
-                        PrintJob.external_subtask_id == identity,
+                        col(PrintJob.provider_job_id) == identity,
+                        col(PrintJob.external_subtask_id) == identity,
                     ),
                 )
                 .limit(1)
@@ -249,8 +264,8 @@ def _record_upload(
 
 
 async def transfer_artifact(
-    backend,
-    provider,
+    backend: StorageBackend,
+    provider: TransferClient,
     artifact: File,
     remote_filename: str,
     *,
@@ -286,6 +301,7 @@ async def transfer_artifact(
                 )
                 if not provider.capabilities.accepts_format(artifact_format):
                     raise PrinterJobError("artifact_format_not_supported")
+                bambu = provider if isinstance(provider, BambuClient) else None
                 project_client = None
                 if plate_index is not None and remote_filename.lower().endswith(".3mf"):
                     if not isinstance(provider, ProjectPrintClient):
@@ -347,7 +363,7 @@ async def transfer_artifact(
                                 ),
                             )
 
-                        if prusalink is not None or isinstance(provider, BambuClient):
+                        if prusalink is not None or bambu is not None:
                             before_publish = fence
                         else:
                             await asyncio.to_thread(fence)
@@ -366,11 +382,8 @@ async def transfer_artifact(
                                 if job_id is not None
                                 else None
                             )
-                            if (
-                                isinstance(provider, BambuClient)
-                                and before_publish is not None
-                            ):
-                                await provider.start_project(
+                            if bambu is not None and before_publish is not None:
+                                await bambu.start_project(
                                     remote_filename,
                                     plate_index,
                                     subtask_id,
@@ -386,11 +399,8 @@ async def transfer_artifact(
                                     feeds=feeds,
                                     on_validated=evidence,
                                 )
-                        elif (
-                            isinstance(provider, BambuClient)
-                            and before_publish is not None
-                        ):
-                            await provider.start(
+                        elif bambu is not None and before_publish is not None:
+                            await bambu.start(
                                 remote_filename, before_publish=before_publish
                             )
                         elif prusalink is not None and before_publish is not None:
@@ -407,7 +417,7 @@ async def transfer_artifact(
                         # unless the provider positively rejected it.
                         code = start_failure_code(exc)
                         refused_before_publish = (
-                            isinstance(provider, BambuClient)
+                            bambu is not None
                             and code in FeedHoldReason._value2member_map_
                         )
                         if mark_outcome_unknown and (
@@ -474,23 +484,23 @@ def _claim_next_sync(
             session.exec(
                 select(PrintJob)
                 .where(
-                    PrintJob.state == PrintJobState.QUEUED,
+                    col(PrintJob.state) == PrintJobState.QUEUED,
                     candidate_scope,
                     col(PrintJob.id).not_in(spool_reservations.held_jobs()),
                     col(PrintJob.hold_reason).is_(None),
-                    PrintJob.dispatch_claimed_at.is_(None),  # type: ignore[union-attr]
+                    col(PrintJob.dispatch_claimed_at).is_(None),
                     live(PrintJob),
                 )
                 .order_by(
-                    PrintJob.blocked_reason.is_not(None),  # type: ignore[union-attr]
+                    col(PrintJob.blocked_reason).is_not(None),
                     case(
-                        (PrintJob.priority == JobPriority.RUSH, 0),
-                        (PrintJob.priority == JobPriority.NORMAL, 1),
+                        (col(PrintJob.priority) == JobPriority.RUSH, 0),
+                        (col(PrintJob.priority) == JobPriority.NORMAL, 1),
                         else_=2,
                     ),
-                    PrintJob.queue_position,
-                    PrintJob.created_at,
-                    PrintJob.id,
+                    col(PrintJob.queue_position),
+                    col(PrintJob.created_at),
+                    col(PrintJob.id),
                 )
                 .limit(_CANDIDATE_BATCH_SIZE)
             ).all()
@@ -505,26 +515,31 @@ def _claim_next_sync(
         model_ids = {int(row.model_id) for row in candidates}
         routing = fleet.build_routing_snapshot(session, file_ids)
         assigned_feeds = feed_assignments.selections_for_jobs(
-            session, {int(job.id) for job in candidates if job.plate_index is not None}
+            session,
+            {
+                job.id
+                for job in candidates
+                if job.id is not None and job.plate_index is not None
+            },
         )
         users = {
             int(row.id): row
             for row in session.exec(
-                select(User).where(User.id.in_(requester_ids))  # type: ignore[union-attr]
+                select(User).where(col(User.id).in_(requester_ids))
             ).all()
             if row.id is not None
         }
         artifacts = {
             int(row.id): row
             for row in session.exec(
-                select(File).where(File.id.in_(file_ids))  # type: ignore[union-attr]
+                select(File).where(col(File.id).in_(file_ids))
             ).all()
             if row.id is not None
         }
         models = {
             int(row.id): row
             for row in session.exec(
-                select(Model).where(Model.id.in_(model_ids))  # type: ignore[union-attr]
+                select(Model).where(col(Model.id).in_(model_ids))
             ).all()
             if row.id is not None
         }
@@ -532,6 +547,7 @@ def _claim_next_sync(
         resolved: list[tuple[PrintJob, Printer | None, str | None]] = []
         selected_printer_ids: set[int] = set()
         for row in candidates:
+            assert row.id is not None
             requested_printer_id = (
                 row.printer_id if row.routing_strategy.value == "manual" else None
             )
@@ -543,7 +559,7 @@ def _claim_next_sync(
                     snapshot=routing,
                     file_id=row.file_id,
                     plate_index=row.plate_index,
-                    assignments=assigned_feeds.get(int(row.id), []),
+                    assignments=assigned_feeds.get(row.id, []),
                     check_feeds=True,
                     target_group=row.target_group,
                     compatibility_policy=(
@@ -584,6 +600,18 @@ def _claim_next_sync(
             model = models.get(int(row.model_id))
             assigned_id = printer.id if printer else None
             assert row.id is not None
+            printer_role = (
+                printer_roles.get((row.requested_by, assigned_id))
+                if row.requested_by is not None and assigned_id is not None
+                else None
+            )
+            collection_role = (
+                collection_roles.get((row.requested_by, model.collection_id))
+                if row.requested_by is not None
+                and model is not None
+                and model.collection_id is not None
+                else None
+            )
             routed = blocked_reason is None
             if row.requested_by is not None and (
                 requester is None
@@ -595,9 +623,7 @@ def _claim_next_sync(
                 requester is not None
                 and printer is not None
                 and not printer_rbac.role_allows(
-                    PrinterRole.ADMIN
-                    if requester.is_superuser
-                    else printer_roles.get((int(requester.id), int(printer.id))),
+                    PrinterRole.ADMIN if requester.is_superuser else printer_role,
                     PrinterRole.PRINT,
                 )
             ):
@@ -606,13 +632,7 @@ def _claim_next_sync(
                 artifact is None
                 or model is None
                 or not rbac.role_allows(
-                    CollectionRole.ADMIN
-                    if requester.is_superuser
-                    else collection_roles.get(
-                        (int(requester.id), int(model.collection_id))
-                    )
-                    if model.collection_id is not None
-                    else None,
+                    CollectionRole.ADMIN if requester.is_superuser else collection_role,
                     CollectionRole.EDIT,
                 )
             ):
@@ -681,7 +701,6 @@ def _claim_next_sync(
         if pending_updates:
             # One bounded batch. A concurrent queue edit can supersede an
             # advisory routing decision, including one that would set a hold.
-            jobs = PrintJob.__table__
             if (
                 len(pending_updates) > 1
                 and session.get_bind().dialect.name == "postgresql"
@@ -698,11 +717,11 @@ def _claim_next_sync(
                     .with_for_update()
                 ).all()
             session.connection().execute(
-                jobs.update()
+                update(PrintJob)
                 .where(
-                    jobs.c.id == bindparam("job_id"),
-                    jobs.c.updated_at == bindparam("job_version"),
-                    jobs.c.state == PrintJobState.QUEUED,
+                    col(PrintJob.id) == bindparam("job_id"),
+                    col(PrintJob.updated_at) == bindparam("job_version"),
+                    col(PrintJob.state) == PrintJobState.QUEUED,
                 )
                 .values(
                     printer_id=bindparam("printer_id"),
@@ -751,8 +770,8 @@ def _stage_dispatch_claim(
     expected_updated_at: datetime,
     claimed_at: datetime,
     printer_name: str,
-    rates: Any,
-    estimate: Any,
+    rates: dict[str, Any] | None,
+    estimate: dict[str, Any] | None,
     *,
     leased: bool = False,
 ) -> bool:
@@ -763,7 +782,7 @@ def _stage_dispatch_claim(
             col(PrintJob.updated_at) == expected_updated_at,
             col(PrintJob.hold_reason).is_(None),
             col(PrintJob.state) == PrintJobState.QUEUED,
-            PrintJob.dispatch_claimed_at.is_(None),  # type: ignore[union-attr]
+            col(PrintJob.dispatch_claimed_at).is_(None),
             live(PrintJob),
         )
         .values(
@@ -780,7 +799,7 @@ def _stage_dispatch_claim(
             updated_at=claimed_at,
         )
     )
-    if result.rowcount != 1:  # type: ignore[attr-defined]
+    if result.rowcount != 1:
         return False
     if not leased and not dispatch_leases.acquire(session, printer_id, candidate_id):
         return False
@@ -1133,10 +1152,11 @@ def _mark_dispatch_failed(
                 return
             dispatch_leases.lock_stock_settlement(session, [job])
             changed = (
-                session.execute(
+                session.exec(
                     update(PrintJob)
                     .where(
-                        PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING
+                        col(PrintJob.id) == job_id,
+                        col(PrintJob.state) == PrintJobState.UPLOADING,
                     )
                     .values(
                         state=PrintJobState.QUEUED,
@@ -1175,7 +1195,10 @@ def _mark_dispatch_started(job_id: int, receipt: TransferReceipt) -> None:
             # MQTT progress or completion can arrive before the start acknowledgement.
             session.exec(
                 update(PrintJob)
-                .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
+                .where(
+                    col(PrintJob.id) == job_id,
+                    col(PrintJob.state) == PrintJobState.UPLOADING,
+                )
                 .values(
                     state=PrintJobState.STARTED,
                     started_at=now,
@@ -1230,7 +1253,13 @@ async def _dispatch_claimed(
         managed_start=context.stock_start,
     )
 
-    await asyncio.to_thread(_mark_dispatch_started, job_id, receipt)
+    try:
+        await asyncio.to_thread(_mark_dispatch_started, job_id, receipt)
+    except Exception as exc:
+        logger.error(
+            "fleet start not recorded job=%s error=%s", job_id, type(exc).__name__
+        )
+        raise DispatchOutcomeUnknownError() from exc
 
 
 async def drain_dispatch_queue(
