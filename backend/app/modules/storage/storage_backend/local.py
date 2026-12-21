@@ -909,6 +909,7 @@ class LocalStorageBackend(StorageBackend):
         pinned = self._open_pinned_parent(dest)
         if pinned is not None:
             root_fd, parent_fd, dest_name, root, role = pinned
+            opened = (parent_fd, root_fd)
 
             def revalidate() -> None:
                 self._assert_pinned_root_current(root_fd, root)
@@ -921,10 +922,10 @@ class LocalStorageBackend(StorageBackend):
             # Backup archives and other unmanaged local destinations have no
             # enrolled root to pin; the binding check is a no-op outside one.
             dest.parent.mkdir(parents=True, exist_ok=True)
-            root_fd = None
             parent_fd = os.open(
                 dest.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
             )
+            opened = (parent_fd,)
             dest_name = dest.name
 
             def revalidate() -> None:
@@ -935,9 +936,8 @@ class LocalStorageBackend(StorageBackend):
                 src, staged, dest, parent_fd, dest_name, revalidate, digest
             )
         finally:
-            os.close(parent_fd)
-            if root_fd is not None:
-                os.close(root_fd)
+            for descriptor in opened:
+                os.close(descriptor)
 
     def _link_staged(
         self,

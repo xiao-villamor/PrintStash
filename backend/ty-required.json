@@ -4,6 +4,8 @@
     "app/modules/analytics/metric_catalog.py",
     "app/modules/printing/dispatch_leases.py",
     "app/modules/printing/dispatch_readiness.py",
-    "app/modules/printing/printer_provider.py"
+    "app/modules/printing/printer_provider.py",
+    "app/modules/storage/storage_backend/local.py",
+    "app/modules/storage/storage_backend/s3.py"
   ]
 }
