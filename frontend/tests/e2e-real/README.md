@@ -172,7 +172,17 @@ SHA as a decimal seed.
 
 The [runner](../../scripts/library-explore.ts) exits with 0 for a pass,
 1 for a failed product check and 2 for invalid usage, an environment
-problem or an unclassified result. A failed check still needs confirmation.
+problem or an unclassified result. An inconclusive run names its cause in
+one line and gives a command to try next. It never prints process output.
+
+- `browser-missing`: Playwright has no Chromium executable.
+- `isolation-unavailable`: the sandbox could not leave only loopback, so
+  nothing else started.
+- `server-unavailable`: the application or the printer emulator did not
+  start, or stopped answering during the journey.
+- `unclassified`: anything else, including an interrupted run.
+
+A failed check still needs confirmation.
 On a clean checkout the runner repeats the minimal journey three times
 with fresh data and retries disabled. The same check must fail at the
 same step each time before it writes a private draft under
