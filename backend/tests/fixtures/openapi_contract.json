@@ -2933,6 +2933,7 @@
           "file": {
             "contentMediaType": "application/octet-stream",
             "description": "The .gcode revision file",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -2999,6 +3000,7 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -3032,6 +3034,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -3059,6 +3062,7 @@
           "file": {
             "contentMediaType": "application/octet-stream",
             "description": "A .stl, .3mf, .obj, .glb, .gltf, .ply, .3dm, .fbx, .step, .stp, .dxf, .ctb, or .goo file",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -3122,6 +3126,7 @@
           "file": {
             "contentMediaType": "application/octet-stream",
             "description": "The .gcode file",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -3254,6 +3259,7 @@
           "file": {
             "contentMediaType": "application/octet-stream",
             "description": "A .zip, .7z, .rar, .tar, .tar.gz or .tgz archive",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -3268,6 +3274,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -3282,6 +3289,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -3296,6 +3304,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -3310,6 +3319,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -3325,6 +3335,7 @@
           "file": {
             "contentMediaType": "application/octet-stream",
             "description": "A PNG/JPEG/GIF/WebP image",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -3350,6 +3361,7 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -3398,6 +3410,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
