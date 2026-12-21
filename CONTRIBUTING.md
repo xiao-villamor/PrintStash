@@ -95,8 +95,38 @@ uv run pytest tests -v
 uv run ruff check app/ tests/
 uv run ruff format app/ tests/
 uv run pyright
-uv run ty check app/  # Optional full-app diagnostics. CI requires Pyright.
 ```
+
+### Compare backend type checks
+
+CI requires Pyright. For an optional comparison from `backend/`, use the
+same Python version and dependencies for both tools. Run each check separately
+so a diagnostic exit from one tool does not skip the next check.
+
+```bash
+export UV_PYTHON=3.14
+uv sync --locked --extra dev --extra full
+
+# Files selected by pyrightconfig.json
+uv run --locked pyright
+uv run --locked python scripts/check_ty.py
+
+# All application modules
+uv run --locked ty check app --output-format concise
+NODE_OPTIONS=--max-old-space-size=4096 uv run --locked pyright app
+```
+
+To focus on one change, pass files or directories directly, for example
+`uv run --locked python scripts/check_ty.py app/modules/printing/dispatch_leases.py`.
+The [selection helper](backend/scripts/check_ty.py) counts overlapping paths
+once. Imports provide types, while diagnostics cover the selected files.
+Missing paths, directories without Python files and unsupported Pyright
+selection settings (`exclude`, `extends`, `ignore`) stop the command with
+exit code 2. Once analysis starts, the helper returns ty’s exit status.
+The pinned version can exit 1 for warnings alone. Check the output for
+tool failures before interpreting the result.
+
+### Frontend checks
 
 ```bash
 cd frontend
