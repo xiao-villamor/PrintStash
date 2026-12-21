@@ -88,6 +88,12 @@ class FeedHoldReason(StrEnum):
     UNSUPPORTED = "feed_mapping_unsupported"
 
 
+class RestoreHoldReason(StrEnum):
+    """A restored queue entry may already have printed after its backup."""
+
+    RESTORED = "restored_from_backup"
+
+
 DISPATCH_OUTCOME_UNKNOWN = "dispatch_outcome_unknown"
 
 

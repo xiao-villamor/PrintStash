@@ -14,6 +14,10 @@ the fleet view why a machine stopped taking work.
 A decision is answerable once. Answering twice is either a double-click or two
 operators disagreeing, and silently letting the second answer win would undo a
 hold somebody made deliberately.
+
+A job restored from a backup waits for the same release, for another reason: the
+backup cannot tell whether it has printed since. Holding it says nothing about
+the printer, so the only answer it accepts is release.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ from app.db.models import (
     Printer,
     PrinterStatus,
     PrintJobState,
+    RestoreHoldReason,
     User,
 )
 from app.modules.printing import fleet
@@ -141,3 +146,48 @@ class TestOperatorDecision:
         # printer has nothing to act on and must not report success.
         with pytest.raises(fleet.FleetError, match="printer_not_found"):
             fleet.operator_decision(db_session, int(orphan.id), "release", operator)
+
+
+class TestRestoredJob:
+    @pytest.fixture
+    def restored_job(self, db_session: Session, artifact: File, printer: Printer):
+        return build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            hold_reason=RestoreHoldReason.RESTORED,
+        )
+
+    def test_releases_only_the_named_job(
+        self, db_session: Session, operator: User, artifact: File, restored_job
+    ) -> None:
+        other = build_print_job(
+            db_session, artifact, hold_reason=RestoreHoldReason.RESTORED
+        )
+
+        decided = fleet.operator_decision(
+            db_session, int(restored_job.id), "release", operator
+        )
+
+        assert decided.hold_reason is None
+        db_session.refresh(other)
+        assert other.hold_reason is RestoreHoldReason.RESTORED
+
+    def test_refuses_a_second_release(
+        self, db_session: Session, operator: User, restored_job
+    ) -> None:
+        fleet.operator_decision(db_session, int(restored_job.id), "release", operator)
+
+        with pytest.raises(fleet.FleetError, match="operator_decision_not_pending"):
+            fleet.operator_decision(
+                db_session, int(restored_job.id), "release", operator
+            )
+
+    def test_does_not_drain_the_printer_on_hold(
+        self, db_session: Session, operator: User, printer: Printer, restored_job
+    ) -> None:
+        with pytest.raises(fleet.FleetError, match="operator_decision_not_pending"):
+            fleet.operator_decision(db_session, int(restored_job.id), "hold", operator)
+
+        db_session.refresh(printer)
+        assert printer.drain_mode is False

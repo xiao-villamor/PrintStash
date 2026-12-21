@@ -118,9 +118,18 @@ def reconcile_attempt(session: Session, job: PrintJob, now: datetime) -> bool:
             INTERRUPTED_BEFORE_START,
             queued=job.dispatch_claimed_at is not None,
         )
+    return settle_as_unknown(session, job)
+
+
+def settle_as_unknown(session: Session, job: PrintJob) -> bool:
+    """End an upload nobody can vouch for, and keep its printer reserved."""
+    assert job.id is not None
     if not fail(session, job.id, OUTCOME_UNKNOWN):
         return False
-    if lease is None and job.printer_id is not None:
+    if (
+        job.printer_id is not None
+        and session.get(PrinterDispatchLease, job.printer_id) is None
+    ):
         acquire(session, job.printer_id, job.id)
     return True
 

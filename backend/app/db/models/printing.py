@@ -41,6 +41,7 @@ from .types import (
     PrinterStatus,
     PrintJobState,
     PrintSpoolRole,
+    RestoreHoldReason,
     RoutingStrategy,
 )
 
@@ -388,7 +389,7 @@ LIVE_UNKNOWN_DISPATCH_PREDICATE = text(
 class PrintJob(SQLModel, table=True):
     __tablename__ = "print_jobs"
     __table_args__ = (
-        enum_check("hold_reason", FeedHoldReason),
+        enum_check("hold_reason", (FeedHoldReason, RestoreHoldReason)),
         Index("ix_print_jobs_printer_history", "printer_id", "created_at"),
         Index("ix_print_jobs_model_history", "model_id", "created_at"),
         Index(
@@ -526,8 +527,9 @@ class PrintJob(SQLModel, table=True):
     provider_job_id: Optional[str] = Field(default=None, max_length=255, index=True)
     provider_started_at: Optional[NaiveDatetime] = None
     blocked_reason: Optional[str] = Field(default=None, max_length=255)
-    hold_reason: FeedHoldReason | None = Field(
-        default=None, sa_column=Column(EnumText(FeedHoldReason), nullable=True)
+    hold_reason: FeedHoldReason | RestoreHoldReason | None = Field(
+        default=None,
+        sa_column=Column(EnumText((FeedHoldReason, RestoreHoldReason)), nullable=True),
     )
     dispatch_claimed_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     # Durable command boundary survives lease release and worker reconnects.

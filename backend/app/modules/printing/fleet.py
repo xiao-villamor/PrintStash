@@ -48,6 +48,7 @@ from app.db.models import (
     PrintJob,
     PrintJobFeedAssignment,
     PrintJobState,
+    RestoreHoldReason,
     RoutingStrategy,
     User,
 )
@@ -71,6 +72,7 @@ from app.modules.printing import (
     materials,
     print_spools,
     production_attempts,
+    restored_jobs,
     spool_reservations,
 )
 from app.modules.printing.energy import bindings as energy_bindings
@@ -1152,6 +1154,10 @@ def operator_decision(
     job = session.get(PrintJob, job_id)
     if job is None or job.deleted_at is not None:
         raise FleetError("queue_job_not_found")
+    if action == "release" and restored_jobs.release(session, job, current_user):
+        session.commit()
+        session.refresh(job)
+        return job
     if job.operator_gate_state != OperatorGateState.PENDING:
         raise FleetError("operator_decision_not_pending")
     if job.printer_id is None:
@@ -1449,7 +1455,8 @@ def update_queue_job(
         job.target_group,
     ) and (feed_assignments.selections_for_jobs(session, {job_id}).get(job_id)):
         feed_assignments.replace(session, job, [], current_user.id)
-        job.hold_reason = FeedHoldReason.REQUIRED
+        if job.hold_reason is not RestoreHoldReason.RESTORED:
+            job.hold_reason = FeedHoldReason.REQUIRED
     job.updated_by = current_user.id
     job.updated_at = utcnow()
     session.add(job)

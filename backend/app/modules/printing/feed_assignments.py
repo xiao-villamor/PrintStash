@@ -21,6 +21,7 @@ from app.db.models import (
     PrinterProvider,
     PrintJob,
     PrintJobFeedAssignment,
+    RestoreHoldReason,
     RoutingStrategy,
 )
 from app.db.session import get_session_factory
@@ -153,7 +154,8 @@ def replace(
                 assigned_by=actor_id,
             )
         )
-    job.hold_reason = None
+    if job.hold_reason is not RestoreHoldReason.RESTORED:
+        job.hold_reason = None
 
 
 def project_feeds(session: Session, job: PrintJob) -> ProjectFeeds:
