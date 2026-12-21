@@ -61,6 +61,21 @@ class TestHoldAll:
         db_session.refresh(job)
         assert (job.state, job.retryable) == (PrintJobState.FAILED, False)
 
+    def test_remembers_the_hold_it_replaces_when_repeated(
+        self, db_session: Session, artifact: File, operator: User
+    ) -> None:
+        job = build_print_job(db_session, artifact, hold_reason=FeedHoldReason.REQUIRED)
+
+        restored_jobs.hold_all(db_session)
+        restored_jobs.hold_all(db_session)
+
+        db_session.refresh(job)
+        assert job.hold_reason is RestoreHoldReason.RESTORED
+        assert restored_jobs.release(db_session, job, operator)
+        db_session.refresh(job)
+        assert job.hold_reason is FeedHoldReason.REQUIRED
+        assert not _offered(db_session)
+
 
 class TestRelease:
     def test_offers_the_job_to_the_dispatcher(

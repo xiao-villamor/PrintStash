@@ -48,7 +48,6 @@ from app.db.models import (
     PrintJob,
     PrintJobFeedAssignment,
     PrintJobState,
-    RestoreHoldReason,
     RoutingStrategy,
     User,
 )
@@ -1455,8 +1454,7 @@ def update_queue_job(
         job.target_group,
     ) and (feed_assignments.selections_for_jobs(session, {job_id}).get(job_id)):
         feed_assignments.replace(session, job, [], current_user.id)
-        if job.hold_reason is not RestoreHoldReason.RESTORED:
-            job.hold_reason = FeedHoldReason.REQUIRED
+        feed_assignments.set_hold(job, FeedHoldReason.REQUIRED)
     job.updated_by = current_user.id
     job.updated_at = utcnow()
     session.add(job)

@@ -135,6 +135,14 @@ def validate(
             raise _conflict(reason)
 
 
+def set_hold(job: PrintJob, reason: FeedHoldReason | None) -> None:
+    """Record a filament hold without lifting a restore hold that is on top."""
+    if job.hold_reason is RestoreHoldReason.RESTORED:
+        job.hold_reason_before_restore = reason
+    else:
+        job.hold_reason = reason
+
+
 def replace(
     session: Session, job: PrintJob, selections: Sequence[FeedSelection], actor_id: int
 ) -> None:
@@ -154,8 +162,7 @@ def replace(
                 assigned_by=actor_id,
             )
         )
-    if job.hold_reason is not RestoreHoldReason.RESTORED:
-        job.hold_reason = None
+    set_hold(job, None)
 
 
 def project_feeds(session: Session, job: PrintJob) -> ProjectFeeds:

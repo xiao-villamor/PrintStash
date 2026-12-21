@@ -1,7 +1,8 @@
 """Let a restored queue entry wait for an operator.
 
-``print_jobs.hold_reason`` accepts ``restored_from_backup``. Every existing
-value stays valid, so an upgrade changes no row. A downgrade cannot keep the
+``print_jobs.hold_reason`` accepts ``restored_from_backup``, and
+``hold_reason_before_restore`` keeps the filament hold it replaces. Every
+existing value stays valid, so an upgrade changes no row. A downgrade cannot keep the
 new value and must not clear it: a job with no hold is dispatched. It becomes
 ``feed_state_unknown``, which the previous release holds as well.
 
@@ -49,6 +50,13 @@ def upgrade() -> None:
     """Upgrade schema."""
     with _preserve_sqlite_triggers():
         with op.batch_alter_table("print_jobs", schema=None) as batch_op:
+            batch_op.add_column(
+                sa.Column("hold_reason_before_restore", sa.Text(), nullable=True)
+            )
+            batch_op.create_check_constraint(
+                batch_op.f("ck_print_jobs_hold_reason_before_restore_values"),
+                "hold_reason_before_restore IN ('feed_assignment_required', 'feed_slot_empty', 'feed_material_changed', 'feed_color_changed', 'feed_unit_missing', 'feed_state_unknown', 'feed_mapping_unsupported')",
+            )
             batch_op.drop_constraint(
                 batch_op.f("ck_print_jobs_hold_reason_values"), type_="check"
             )
@@ -66,6 +74,11 @@ def downgrade() -> None:
     )
     with _preserve_sqlite_triggers():
         with op.batch_alter_table("print_jobs", schema=None) as batch_op:
+            batch_op.drop_constraint(
+                batch_op.f("ck_print_jobs_hold_reason_before_restore_values"),
+                type_="check",
+            )
+            batch_op.drop_column("hold_reason_before_restore")
             batch_op.drop_constraint(
                 batch_op.f("ck_print_jobs_hold_reason_values"), type_="check"
             )

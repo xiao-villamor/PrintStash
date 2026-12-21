@@ -9,7 +9,12 @@ from sqlalchemy import update
 from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
-from app.db.models import PrintJob, PrintJobState, RestoreHoldReason, User
+from app.db.models import (
+    PrintJob,
+    PrintJobState,
+    RestoreHoldReason,
+    User,
+)
 from app.db.scopes import live
 from app.modules.printing import dispatch_leases
 
@@ -22,7 +27,11 @@ def hold_all(session: Session) -> None:
             col(PrintJob.state) == PrintJobState.QUEUED,
             col(PrintJob.hold_reason).is_distinct_from(RestoreHoldReason.RESTORED),
         )
-        .values(hold_reason=RestoreHoldReason.RESTORED, updated_at=utcnow())
+        .values(
+            hold_reason=RestoreHoldReason.RESTORED,
+            hold_reason_before_restore=col(PrintJob.hold_reason),
+            updated_at=utcnow(),
+        )
     )
     uploading = session.exec(
         select(PrintJob)
@@ -34,7 +43,7 @@ def hold_all(session: Session) -> None:
 
 
 def release(session: Session, job: PrintJob, operator: User) -> bool:
-    """Lift one job's restore hold. Its other holds and checks still apply."""
+    """Lift one job's restore hold, back to the filament hold it had, if any."""
     now = utcnow()
     return (
         session.exec(
@@ -46,7 +55,8 @@ def release(session: Session, job: PrintJob, operator: User) -> bool:
                 live(PrintJob),
             )
             .values(
-                hold_reason=None,
+                hold_reason=col(PrintJob.hold_reason_before_restore),
+                hold_reason_before_restore=None,
                 operator_decided_by=operator.id,
                 operator_decided_at=now,
                 updated_by=operator.id,

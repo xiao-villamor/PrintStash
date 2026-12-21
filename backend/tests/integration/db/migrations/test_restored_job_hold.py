@@ -83,6 +83,13 @@ class TestRestoredJobHoldMigration:
                 connection.execute(
                     text("UPDATE print_jobs SET hold_reason = 'no_such_reason'")
                 )
+        with engine.begin() as connection, pytest.raises(IntegrityError):
+            connection.execute(
+                text(
+                    "UPDATE print_jobs "
+                    "SET hold_reason_before_restore = 'restored_from_backup'"
+                )
+            )
         engine.dispose()
 
     def test_downgrade_leaves_a_restored_job_held(
