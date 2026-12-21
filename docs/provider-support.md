@@ -674,6 +674,12 @@ Support level: beta.
   chunked PUT with `Content-Range`), independent of the SDCP/MQTT control
   channel used for status and print control.
 
+If the start reply is lost, PrintStash keeps the printer reserved. A Carbon
+reply must include the integer `0` in `Ack` to confirm a start.
+An unexpected acknowledgement leaves the outcome uncertain. Check the
+printer before using **Resolve print outcome** in the queue’s **Recent**
+view. An idle printer may already have finished the print.
+
 Both models keep a task history. PrintStash reads it only while the printer is
 not printing (CC1: SDCP commands 320 and 321; CC2: method 1036), and each
 task's ID tells a reprint apart from the previous run.

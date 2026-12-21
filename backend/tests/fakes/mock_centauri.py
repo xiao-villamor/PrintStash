@@ -1,9 +1,13 @@
 """Centauri protocol fakes.
 
 CC1 uses real SDCP v3 frames over loopback WebSocket, exercising pycentauri's
-transport, parsing, command envelopes, and status normalization. CC2 remains a
-connection-seam fake because its local protocol requires MQTT registration plus
-an HTTP serial-number bootstrap.
+transport, parsing, command envelopes, and status normalization. CC2 runs
+pycentauri's request, reply and timeout code over ``SimulatedCC2Broker``, a
+stand-in for the paho client: its connect needs an MQTT registration plus an HTTP
+serial-number bootstrap. ``FakeCentauriConnection`` replaces the whole connection.
+
+``StartFault`` decides what happens to the first start command only, so a test can
+retry it against a printer that answers normally.
 """
 
 from __future__ import annotations
@@ -13,9 +17,12 @@ import json
 import threading
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from enum import Enum, auto
+from types import SimpleNamespace
 from typing import Any, Callable
 
 from pycentauri import sdcp
+from pycentauri.cc2 import CC2Printer
 from pycentauri.client import Printer
 from pycentauri.models import PrintStatus, Status
 from websockets.asyncio.client import connect
@@ -40,6 +47,14 @@ PUSH_INTERVAL_S = 0.2
 MAINBOARD_ID = "MOCK-CENTAURI-MAINBOARD"
 
 
+class StartFault(Enum):
+    """What the printer does with its first start command."""
+
+    CLOSE = auto()
+    SILENCE = auto()
+    REFUSE = auto()
+
+
 def _status_payload(sim: PrintSim) -> dict[str, Any]:
     sim.progress()
     active = sim.is_active()
@@ -62,6 +77,7 @@ def _status_payload(sim: PrintSim) -> dict[str, Any]:
 @dataclass
 class RunningCentauriServer:
     port: int
+    starts: list[str]
     _stop: threading.Event
     _thread: threading.Thread
 
@@ -70,8 +86,11 @@ class RunningCentauriServer:
         self._thread.join(timeout=10)
 
 
-def start_cc1_server(sim: PrintSim) -> RunningCentauriServer:
+def start_cc1_server(
+    sim: PrintSim, *, first_start: StartFault | None = None
+) -> RunningCentauriServer:
     """Run SDCP v3 over a real loopback WebSocket for CC1 tests."""
+    starts: list[str] = []
     ready = threading.Event()
     stop = threading.Event()
     bound_port: list[int] = []
@@ -95,8 +114,20 @@ def start_cc1_server(sim: PrintSim) -> RunningCentauriServer:
             data = message.get("Data", {})
             cmd = int(data.get("Cmd", -1))
             command_data = data.get("Data", {})
+            ack = 0
             if cmd == int(sdcp.Cmd.START_PRINT):
-                sim.start(command_data["Filename"])
+                fault = first_start if not starts else None
+                sim.progress()
+                starts.append(sim.state)
+                if fault is StartFault.REFUSE:
+                    ack = 1
+                else:
+                    sim.start(command_data["Filename"])
+                if fault is StartFault.CLOSE:
+                    await ws.close()
+                    return
+                if fault is StartFault.SILENCE:
+                    continue
             elif cmd == int(sdcp.Cmd.PAUSE_PRINT):
                 sim.pause()
             elif cmd == int(sdcp.Cmd.RESUME_PRINT):
@@ -112,7 +143,7 @@ def start_cc1_server(sim: PrintSim) -> RunningCentauriServer:
                             "Cmd": cmd,
                             "RequestID": data.get("RequestID"),
                             "MainboardID": MAINBOARD_ID,
-                            "Data": {"Ack": 0},
+                            "Data": {"Ack": ack},
                         },
                     }
                 )
@@ -150,7 +181,9 @@ def start_cc1_server(sim: PrintSim) -> RunningCentauriServer:
         raise RuntimeError(
             "mock Centauri WebSocket failed to start"
         ) from startup_error[0]
-    return RunningCentauriServer(port=bound_port[0], _stop=stop, _thread=thread)
+    return RunningCentauriServer(
+        port=bound_port[0], starts=starts, _stop=stop, _thread=thread
+    )
 
 
 def cc1_connector(port: int) -> Callable[[bool], Any]:
@@ -170,6 +203,91 @@ def cc1_connector(port: int) -> Callable[[bool], Any]:
     return connector
 
 
+_CC2_STATUS = {
+    "standby": (1, 0),
+    "printing": (2, 0),
+    "paused": (2, 2502),
+    "complete": (2, 2077),
+    "cancelled": (2, 2504),
+    "error": (6, 0),
+}
+
+
+class SimulatedCC2Broker:
+    """The printer behind the broker: takes each publish and answers its topic."""
+
+    def __init__(self, sim: PrintSim, *, first_start: StartFault | None = None) -> None:
+        self.sim = sim
+        self.first_start = first_start
+        self.starts: list[str] = []
+
+    async def connect(self, host: str, *, enable_control: bool = False) -> CC2Printer:
+        """A registered pycentauri client whose MQTT transport is this broker."""
+        printer = CC2Printer(
+            host,
+            enable_control=enable_control,
+            access_code="mock",
+            serial_number=MAINBOARD_ID,
+            mainboard_id=MAINBOARD_ID,
+        )
+        printer._loop = asyncio.get_running_loop()
+        printer._mqtt = _CC2Session(self, printer)
+        return printer
+
+    def handle(self, method: int, params: dict[str, Any]) -> dict[str, Any] | None:
+        """The result of one request, or None when no reply is sent."""
+        self.sim.progress()
+        if method == 1002:
+            status, sub_status = _CC2_STATUS[self.sim.state]
+            return {
+                "error_code": 0,
+                "machine_status": {
+                    "status": status,
+                    "sub_status": sub_status,
+                    "progress": round(self.sim.progress() * 100),
+                },
+                "print_status": {"filename": self.sim.filename},
+            }
+        if method == 1020:
+            fault = self.first_start if not self.starts else None
+            self.starts.append(self.sim.state)
+            if fault is StartFault.REFUSE:
+                return {"error_code": 1010}
+            self.sim.start(params["filename"])
+            if fault is not None:
+                return None
+        return {"error_code": 0}
+
+
+class _CC2Session:
+    """The part of ``paho.mqtt.client.Client`` a registered CC2Printer uses."""
+
+    def __init__(self, broker: SimulatedCC2Broker, printer: CC2Printer) -> None:
+        self._broker = broker
+        self._printer = printer
+
+    def publish(self, topic: str, body: str, qos: int = 0) -> None:
+        request = json.loads(body)
+        result = self._broker.handle(request["method"], request["params"])
+        if result is None:
+            return
+        reply = {"id": request["id"], "method": request["method"], "result": result}
+        self._printer._on_message(
+            self,
+            None,
+            SimpleNamespace(
+                topic=topic.replace("api_request", "api_response"),
+                payload=json.dumps(reply),
+            ),
+        )
+
+    def disconnect(self) -> None:
+        return None
+
+    def loop_stop(self) -> None:
+        return None
+
+
 class FakeCentauriConnection:
     """Scriptable ``_CentauriConnection`` driven by a ``PrintSim``."""
 
@@ -180,6 +298,9 @@ class FakeCentauriConnection:
 
     def _status(self) -> Status:
         return Status.from_payload(_status_payload(self.sim))
+
+    async def wait_for_mainboard(self) -> str:
+        return MAINBOARD_ID
 
     async def status(self) -> Status:
         return self._status()
@@ -192,7 +313,9 @@ class FakeCentauriConnection:
     async def start_print(self, filename: str, **kwargs: Any) -> Any:
         self.calls.append(("start_print", (filename, kwargs)))
         self.sim.start(filename)
-        return {}
+        return sdcp.parse_message(
+            {"Topic": f"sdcp/response/{MAINBOARD_ID}", "Data": {"Data": {"Ack": 0}}}
+        )
 
     async def pause(self) -> Any:
         self.calls.append(("pause", None))

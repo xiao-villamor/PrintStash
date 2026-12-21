@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from math import isfinite
@@ -32,6 +33,11 @@ class ElegooCentauriError(RuntimeError):
     def __init__(self, detail: str, *, code: str = "provider_transport_error") -> None:
         super().__init__(detail)
         self.code = code
+
+
+class _StartOutcomeUnknown(ElegooCentauriError):
+    def __init__(self) -> None:
+        super().__init__("dispatch_outcome_unknown", code="dispatch_outcome_unknown")
 
 
 # Allow time for pycentauri's fallback status poll before declaring an outage.
@@ -127,7 +133,27 @@ def _sdcp_data(message: object) -> Mapping[str, Any]:
     return data if isinstance(data, Mapping) else {}
 
 
+def _is_cc2_refusal(error: Exception) -> bool:
+    """Whether the Carbon 2 answered the request itself with an error code.
+
+    pycentauri exposes a rejected start through the error text for method 1020.
+    Unrecognized replies leave the outcome uncertain.
+    """
+    return (
+        isinstance(error, PrinterError)
+        and re.fullmatch(r"CC2 method 1020 returned error_code=[1-9][0-9]*", str(error))
+        is not None
+    )
+
+
+def _acknowledges_start(reply: object) -> bool:
+    ack = _sdcp_data(reply).get("Ack")
+    return isinstance(ack, int) and not isinstance(ack, bool) and ack == 0
+
+
 class _CentauriConnection(Protocol):
+    async def wait_for_mainboard(self) -> str: ...
+
     async def status(self) -> object: ...
 
     def watch(self) -> AsyncIterator[object]: ...
@@ -439,15 +465,24 @@ class ElegooCentauriClient:
         self._unsupported()
 
     async def start(self, remote_filename: str) -> dict[str, Any]:
-        async def start_print(connection: _CentauriConnection) -> Any:
+        async def start_print(connection: _CentauriConnection) -> None:
+            if self.model != "elegoo_centauri_carbon_2":
+                await connection.wait_for_mainboard()
             action = cast(AsyncAction, connection.start_print)
-            return await _call_supported_kwargs(
-                action,
-                remote_filename,
-                storage="local",
-                auto_leveling=True,
-                timelapse=False,
-            )
+            try:
+                reply = await _call_supported_kwargs(
+                    action,
+                    remote_filename,
+                    storage="local",
+                    auto_leveling=True,
+                    timelapse=False,
+                )
+            except Exception as exc:
+                if self.model == "elegoo_centauri_carbon_2" and _is_cc2_refusal(exc):
+                    raise
+                raise _StartOutcomeUnknown() from exc
+            if not _acknowledges_start(reply):
+                raise _StartOutcomeUnknown()
 
         await self._with_connection(True, start_print)
         return {"ok": True}
