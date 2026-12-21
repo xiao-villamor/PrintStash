@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from time import time
 
 import pytest
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
@@ -125,6 +125,10 @@ def stock_fleet(e2e_db):
                     actor.auth_version += 1
                     control.add(actor)
                     control.commit()
+        if path == "/printer/print/start" and "truncated_start" in failures:
+            return Response(b'{"result":', headers={"Content-Length": "16"})
+        if path == "/printer/print/start" and "start_server_error" in failures:
+            return Response(status_code=500)
         if path == "/printer/print/start" and "start_ack" in failures:
             return JSONResponse({"unexpected": "fixture lost acknowledgement"})
         return result
@@ -1344,13 +1348,90 @@ class TestFleetStockDispatch:
         assert stock_fleet.starts == []
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("route", ["send", "start"])
+    async def test_truncated_start_holds_the_printer(
+        self, api, superuser_headers, stock_fleet, e2e_db, route
+    ):
+        printer = stock_fleet.printers[1]
+        stock_fleet.failures.append("truncated_start")
+        payload = (
+            {"file_id": stock_fleet.plan["file_id"], "start_print": True}
+            if route == "send"
+            else {"remote_filename": "remote.gcode"}
+        )
+
+        response = await api.post(
+            f"/api/v1/printers/{printer}/{route}",
+            headers=superuser_headers,
+            json=payload,
+        )
+
+        assert response.status_code == 502, response.text
+        assert response.json()["detail"] == "dispatch_outcome_unknown"
+        assert stock_fleet.states[1].sim.is_active()
+        assert stock_fleet.starts == [1]
+        e2e_db.expire_all()
+        lease = e2e_db.get_one(PrinterDispatchLease, printer)
+        job = e2e_db.get_one(PrintJob, lease.job_id)
+        assert job.error == "dispatch_outcome_unknown"
+        assert not job.retryable
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("failure", ["truncated_start", "start_server_error"])
+    async def test_uncertain_start_blocks_queue_replay_until_resolution(
+        self, api, superuser_headers, stock_fleet, e2e_db, failure
+    ):
+        printer = stock_fleet.printers[1]
+        job_id = await _enqueue(
+            api,
+            superuser_headers,
+            printer,
+            {"file_id": stock_fleet.plan["file_id"], "strategy": "manual"},
+        )
+        stock_fleet.failures.append(failure)
+        path = f"/api/v1/fleet/queue/{job_id}"
+
+        assert await _dispatch() == job_id
+        assert stock_fleet.states[1].sim.is_active()
+        retry = await api.post(f"{path}/retry", headers=superuser_headers)
+        next_job = await _dispatch()
+
+        assert stock_fleet.starts == [1]
+        assert next_job is None
+        assert retry.status_code == 400, retry.text
+        assert retry.json()["detail"] == "queue_job_not_retryable"
+        e2e_db.expire_all()
+        job = e2e_db.get_one(PrintJob, job_id)
+        assert job.spool_selection_target is None
+        assert job.state == PrintJobState.FAILED
+        assert job.error == "dispatch_outcome_unknown"
+        assert not job.retryable
+        assert job.start_requested_at is not None
+        assert job.start_confirmed_at is None
+        assert e2e_db.get_one(PrinterDispatchLease, printer).job_id == job_id
+
+        resolved = await api.post(
+            f"{path}/resolve-dispatch",
+            headers=superuser_headers,
+            json={"resolution": "printed"},
+        )
+        assert resolved.status_code == 200, resolved.text
+        e2e_db.refresh(job)
+        assert job.state == PrintJobState.COMPLETED
+        assert job.error is None
+        assert not job.retryable
+        assert e2e_db.get(PrinterDispatchLease, printer) is None
+        assert stock_fleet.starts == [1]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("failure", ["start_ack", "truncated_start"])
     async def test_queued_lost_ack_retains_its_stock_commitment(
-        self, api, superuser_headers, stock_fleet, e2e_db
+        self, api, superuser_headers, stock_fleet, e2e_db, failure
     ):
         plan = await _verified_plan(api, superuser_headers, stock_fleet)
         printer = stock_fleet.printers[1]
         job_id = await _enqueue(api, superuser_headers, printer, plan)
-        stock_fleet.failures.append("start_ack")
+        stock_fleet.failures.append(failure)
 
         assert await _dispatch() == job_id
 
@@ -1363,6 +1444,18 @@ class TestFleetStockDispatch:
         assert (
             attempt is not None and attempt.state is StockAttemptState.COMMAND_PENDING
         )
+        assert stock_fleet.starts == [1]
+
+        resolved = await api.post(
+            f"/api/v1/fleet/queue/{job_id}/resolve-dispatch",
+            headers=superuser_headers,
+            json={"resolution": "did_not_print"},
+        )
+        assert resolved.status_code == 200, resolved.text
+        job, lease, _, attempt = _stored_dispatch(e2e_db, job_id, printer)
+        assert job.error == "operator_confirmed_not_printed"
+        assert job.retryable
+        assert lease is None and attempt is None
         assert stock_fleet.starts == [1]
 
     @pytest.mark.asyncio

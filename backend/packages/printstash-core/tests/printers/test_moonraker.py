@@ -740,6 +740,10 @@ class TestPrintActions:
             pytest.param(
                 httpx.Response(200, text="<html>Proxy reply</html>"), id="html"
             ),
+            pytest.param(httpx.Response(500), id="server-error"),
+            pytest.param(httpx.Response(503), id="unavailable"),
+            pytest.param(httpx.Response(502), id="bad-gateway"),
+            pytest.param(httpx.Response(504), id="gateway-timeout"),
             pytest.param(httpx.Response(204), id="empty"),
             pytest.param(httpx.Response(200, text="ok"), id="plain-ok"),
             pytest.param(httpx.Response(200, json="ok"), id="json-scalar"),
@@ -782,6 +786,66 @@ class TestPrintActions:
             assert await client.start_print("cube.gcode") == receipt
         finally:
             await client.aclose()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "fault",
+        [
+            httpx.ConnectError,
+            httpx.ConnectTimeout,
+            httpx.PoolTimeout,
+            httpx.ProxyError,
+            httpx.UnsupportedProtocol,
+            httpx.LocalProtocolError,
+        ],
+        ids=lambda fault: fault.__name__,
+    )
+    async def test_preserves_failures_before_start_delivery(
+        self, fault: type[httpx.RequestError]
+    ) -> None:
+        def handler(_request: httpx.Request) -> httpx.Response:
+            raise fault("not sent")
+
+        client = _client(handler)
+        try:
+            with pytest.raises(
+                MoonrakerError, match="transport error: not sent"
+            ) as failure:
+                await client.start("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) != "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "fault",
+        [
+            httpx.ReadTimeout,
+            httpx.WriteTimeout,
+            httpx.ReadError,
+            httpx.WriteError,
+            httpx.CloseError,
+            httpx.RemoteProtocolError,
+            httpx.DecodingError,
+        ],
+        ids=lambda fault: fault.__name__,
+    )
+    async def test_lost_start_receipt_is_uncertain(
+        self, fault: type[httpx.RequestError]
+    ) -> None:
+        def handler(_request: httpx.Request) -> httpx.Response:
+            raise fault("private upstream detail")
+
+        client = _client(handler)
+        try:
+            with pytest.raises(MoonrakerError) as failure:
+                await client.start("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) == "dispatch_outcome_unknown"
+        assert str(failure.value) == "dispatch_outcome_unknown"
 
     @pytest.mark.asyncio
     async def test_preserves_an_explicit_start_refusal(self) -> None:

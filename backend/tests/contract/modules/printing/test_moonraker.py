@@ -419,7 +419,7 @@ class TestInspectSpoolman:
 
 class TestStartReceipt:
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("reply", ["error", "html"])
+    @pytest.mark.parametrize("reply", ["error", "html", "truncated"])
     async def test_start_uncertainty_reaches_dispatch_classification(
         self, reply: str
     ) -> None:
@@ -430,6 +430,8 @@ class TestStartReceipt:
         @app.post("/printer/print/start")
         async def pretend_to_accept(filename: str) -> Response:
             starts.append(filename)
+            if reply == "truncated":
+                return Response(detail, headers={"Content-Length": "128"})
             if reply == "error":
                 return JSONResponse({"error": {"message": detail}})
             return Response(f"<html>{detail}</html>", media_type="text/html")
