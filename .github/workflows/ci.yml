@@ -111,6 +111,9 @@ jobs:
         run: uv run deptry app/
       - if: matrix.suite == 'unit'
         run: uv run pyright
+      - name: Check required modules with ty
+        if: matrix.suite == 'unit'
+        run: uv run --locked python scripts/check_ty.py --required
       - name: Prepare PID namespace qualification
         if: matrix.suite == 'integration-platform'
         run: |
