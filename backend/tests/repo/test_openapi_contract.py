@@ -83,18 +83,27 @@ class TestOpenapi:
         assert response["schema"] == {"$ref": "#/components/schemas/PublicModelRead"}
 
     @pytest.mark.parametrize(
-        "path,component",
+        "method,path,component",
         [
-            ("/api/v1/similarity/candidates", "SimilarityCandidatePage"),
+            ("get", "/api/v1/similarity/candidates", "SimilarityCandidatePage"),
             (
+                "get",
                 "/api/v1/similarity/candidates/{candidate_id}",
                 "SimilarityCandidateDetail",
             ),
+            ("get", "/api/v1/models/{model_id}/similar", "SimilarityCandidatePage"),
+            (
+                "post",
+                "/api/v1/models/{model_id}/similar/query",
+                "SimilarityQueryResult",
+            ),
         ],
-        ids=["page", "detail"],
+        ids=["page", "detail", "model-page", "model-query"],
     )
-    def test_publishes_candidate_response(self, path: str, component: str) -> None:
-        operation = app.openapi()["paths"][path]["get"]
+    def test_publishes_candidate_response(
+        self, method: str, path: str, component: str
+    ) -> None:
+        operation = app.openapi()["paths"][path][method]
         response = operation["responses"]["200"]["content"]["application/json"]
 
         assert response["schema"] == {"$ref": f"#/components/schemas/{component}"}

@@ -110,3 +110,62 @@ class SimilarityCandidateDetail(SimilarityCandidateRead):
 class SimilarityCandidatePage(BaseModel):
     items: list[SimilarityCandidateRead]
     next_cursor: str | None
+
+
+@with_config(extra="allow")
+class SimilarityCounters(TypedDict, total=False):
+    """Work counted so far. A phase that has not reported omits its counters."""
+
+    ready: int
+    partial: int
+    unsupported: int
+    failed: int
+    cached: int
+    stale: int
+    artifacts_processed: int
+    shortlisted: int
+    skipped_by_budget: int
+    candidates: int
+    verified: int
+    observations: int
+    verification_cached: int
+    verification_failed: int
+    rejected_by_cloud: int
+    implied_by_whole: int
+    embedded: int
+    embedding_cached: int
+    embedding_stale: int
+    embedding_failed: int
+
+
+@with_config(extra="allow")
+class SimilarityCheckpoint(TypedDict, total=False):
+    """Run progress. Other keys are resume positions, not a stable contract."""
+
+    embedding_failure_code: str
+
+
+class SimilarityRunRead(BaseModel):
+    id: int
+    actor_id: int | None
+    scope: Literal["library", "collections", "models", "sources"]
+    scope_ids: list[int]
+    algorithm_version: str
+    state: Literal[
+        "queued", "running", "cancelling", "cancelled", "completed", "failed"
+    ]
+    phase: Literal["fingerprint", "embeddings", "candidates"]
+    checkpoint: SimilarityCheckpoint
+    counters: SimilarityCounters
+    cutoff: NaiveDatetime
+    cancel_requested: bool
+    failure_code: str | None
+    trigger: Literal["manual", "schedule", "ingest"]
+    peak_rss_bytes: int | None
+    created_at: NaiveDatetime
+    started_at: NaiveDatetime | None
+    finished_at: NaiveDatetime | None
+
+
+class SimilarityQueryResult(SimilarityCandidatePage):
+    run: SimilarityRunRead

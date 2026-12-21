@@ -6,6 +6,7 @@ import type {
   SimilarityDecision,
   SimilarityFilters,
   SimilarityPage,
+  SimilarityQueryResult,
   SimilarityRun,
   SimilaritySettings,
   SimilarityStatus,
@@ -69,11 +70,7 @@ export function decideSimilarity(id: number, decision: SimilarityDecision) {
   }>(`/api/v1/similarity/candidates/${id}/decision`, "POST", decision);
 }
 export function findModelSimilar(id: number) {
-  return writeSimilarity<SimilarityPage & { run: SimilarityRun }>(
-    `/api/v1/models/${id}/similar/query`,
-    "POST",
-    {},
-  );
+  return writeSimilarity<SimilarityQueryResult>(`/api/v1/models/${id}/similar/query`, "POST", {});
 }
 
 export function searchSimilarModels(
