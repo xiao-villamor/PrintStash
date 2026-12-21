@@ -94,3 +94,22 @@ export function resolveLibraryNavigation(
   const href = `/?${params}`;
   return { href, destinationHref: libraryDestinationHref(href), createCollectionRequested };
 }
+
+interface LibraryAddress {
+  location: URLSearchParams;
+  href: string;
+  destinationHref: string;
+  uploadRejected: boolean;
+}
+
+/** The href that must replace the current history entry, or null once it is settled. */
+export function libraryReplacement({
+  location,
+  href,
+  destinationHref,
+  uploadRejected,
+}: LibraryAddress): string | null {
+  const target = uploadRejected ? destinationHref : href;
+  const current = location.size ? `/?${location}` : "/";
+  return current === target ? null : target;
+}
