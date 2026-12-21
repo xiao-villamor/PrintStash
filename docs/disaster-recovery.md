@@ -149,6 +149,30 @@ curl -X POST \
 
 7. Restart the full stack.
 8. Run the smoke checks from [UPGRADE.md](../UPGRADE.md).
+9. Review the print queue before you expect it to print.
+
+### The Restored Print Queue Is Held
+
+A backup lists the jobs that were waiting when it was taken. Some may have
+printed since, and a printer may hold a different plate or filament now. A
+restore therefore never uploads a file or starts a print by itself:
+
+- Every queued job comes back on hold, including batch copies and jobs that were
+  already waiting for a feed. **Printers → Queue** shows why. Restarting
+  PrintStash, reconnecting a printer or adding new jobs does not lift the hold.
+- Check that the job has not printed yet, then choose **Release** on its row.
+  Delete the jobs you no longer need. Releasing requires print access to the
+  assigned printer, or an administrator when no printer is assigned. Editing a
+  held job does not release it.
+- A released job goes through the usual checks. A job with selected Spoolman
+  spools also asks you to review its stock, because a restore voids the
+  selection.
+- A job the backup caught while claimed or uploading appears under **Recent**
+  with **Print outcome unknown**. Look at the printer, then use **Resolve print
+  outcome**. PrintStash sends nothing else to that printer until you do.
+- Jobs that had started, and finished history, come back unchanged.
+
+New jobs added after the restore are not held.
 
 ## If The UI/API Cannot Start
 
