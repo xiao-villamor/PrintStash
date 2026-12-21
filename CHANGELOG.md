@@ -52,6 +52,7 @@
 
 ### Fixed
 
+- **Printer files.** Starting a known upload now checks its linked Revision even when the request omits the Revision ID. A conflicting ID can no longer attribute the print to another Revision.
 - **Moonraker.** When the printer may have received a start command but its reply was lost or the server returned an error, PrintStash keeps the printer reserved until the outcome is known. This also protects jobs without a verified spool selection.
 - **Library.** If the browser saved a collection path with invalid Unicode, the PrintStash logo now opens the Library root and keeps your last tab.
 - **3D viewer.** If you close or replace the preview while a screenshot is being encoded, PrintStash now discards the old image.
