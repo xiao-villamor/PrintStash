@@ -68,12 +68,14 @@ const animate = HTMLElement.prototype.animate;
 
 const grid = () => document.querySelector<HTMLElement>(".library-virtual-row")!;
 
-function mockVirtualRows() {
+function mockVirtualRows(rowHeight = () => 320) {
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(900);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
-      return this.hasAttribute("data-index") ? new DOMRect(0, 0, width, 320) : new DOMRect();
+      return this.hasAttribute("data-index")
+        ? new DOMRect(0, 0, width, rowHeight())
+        : new DOMRect();
     },
   );
 }
@@ -329,6 +331,22 @@ describe("LibraryItems", () => {
     expect(screen.getByText("Card 128")).toBe(last);
     expect(screen.getByText("Card 108")).toBe(preceding);
     expect(screen.queryByText("Card 90")).toBeNull();
+  });
+
+  it("lays out new tracks from measured rows while the grid is still scrolling", () => {
+    mockVirtualRows(() => (width === 500 ? 480 : 320));
+    render(<Grid count={2000} virtualize />);
+    const root = grid().parentElement!;
+    const scroller = root.parentElement!;
+    scroller.scrollTop = 30 * (320 + 16);
+    fireEvent.scroll(scroller);
+
+    // One column of taller cards. An estimated layout would place the restored
+    // card thousands of pixels away from where its measured row ends up.
+    width = 500;
+    act(() => window.dispatchEvent(new Event(PANE_SETTLED_EVENT)));
+
+    expect(root).toHaveStyle({ height: `${2000 * (480 + 16) - 16}px` });
   });
 
   it("keeps Collections tracks fixed while the workspace is moving", () => {

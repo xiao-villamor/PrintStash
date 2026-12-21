@@ -603,8 +603,10 @@ export function LibraryItems<T>({
   useLayoutEffect(() => {
     virtualizer.measure();
     for (const row of root.current?.querySelectorAll<HTMLElement>("[data-index]") ?? [])
-      virtualizer.measureElement(row);
-  }, [columns, track, compact, layout, virtual, virtualizer, rowEstimate]);
+      // measureElement defers while the grid scrolls, which would leave a rotation
+      // restoring its anchor against estimated rows.
+      virtualizer.resizeItem(Number(row.dataset.index), measureRowHeight(row, undefined));
+  }, [columns, track, compact, layout, virtual, virtualizer, rowEstimate, measureRowHeight]);
 
   useLayoutEffect(() => {
     paintedGrid.current = { columns, track, width: geometry.width, keys };
