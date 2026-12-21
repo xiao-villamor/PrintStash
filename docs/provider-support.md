@@ -390,6 +390,14 @@ matched Model name. Select a file to inspect its details and available actions.
 Use **Upload from library** to transfer a saved Revision to this printer. For a
 multi-plate Revision, select the plate to transfer. A successful transfer shows
 the remote filename. Starting that file is a separate action.
+
+When upload history or a verified Vault marker identifies the Revision,
+**Start** requires that Revision and its Model to remain available. You
+need permission to print on the machine and edit the linked collection.
+After a Revision is withdrawn, choose an available Revision and upload it
+before starting. A name or size match alone cannot confirm
+which Revision was uploaded.
+
 In **Jobs**, search runs or filter by outcome, then select a run for timestamps,
 evidence and repeat printing. **Materials & maintenance** puts the loaded feeds,
 nozzle, service history and scheduling controls together. **Diagnostics** shows

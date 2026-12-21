@@ -80,6 +80,7 @@ from app.modules.printing import (
     production_costing,
 )
 from app.modules.printing.printer_files import (
+    confirmed_revision_id,
     list_printer_files,
     sync_printer_files,
 )
@@ -985,32 +986,27 @@ async def start_printer_file(
         select(PrinterFile).where(
             PrinterFile.printer_id == printer_id,
             PrinterFile.remote_filename == payload.remote_filename,
-            PrinterFile.missing_since.is_(None),
+            col(PrinterFile.missing_since).is_(None),
         )
     ).first()
-    file_row: File | None = None
-    source = "external"
-    if payload.file_id is not None:
-        candidate = dispatch.require_live_gcode(session, payload.file_id)
-        _require_file_role(session, current_user, candidate, CollectionRole.EDIT)
-        file_row = candidate
-        source = "vault"
-    else:
-        printer_file = session.exec(
-            select(PrinterFile).where(
-                PrinterFile.printer_id == printer_id,
-                PrinterFile.remote_filename == payload.remote_filename,
-                PrinterFile.missing_since.is_(None),  # type: ignore[union-attr]
-            )
+    confirmed_id = (
+        confirmed_revision_id(session, stored_remote) if stored_remote else None
+    )
+    requested_id = payload.file_id
+    if confirmed_id is not None:
+        if requested_id is not None and requested_id != confirmed_id:
+            raise HTTPException(status_code=404, detail="file_not_found")
+        requested_id = confirmed_id
+
+    file_row = None
+    if requested_id is not None:
+        file_row = dispatch.require_live_gcode(session, requested_id)
+    elif stored_remote is not None and stored_remote.file_id is not None:
+        file_row = session.exec(
+            select(File).where(File.id == stored_remote.file_id, live(File))
         ).first()
-        if printer_file and printer_file.file_id is not None:
-            candidate = session.get(File, printer_file.file_id)
-            if candidate and candidate.deleted_at is None:
-                _require_file_role(
-                    session, current_user, candidate, CollectionRole.EDIT
-                )
-                file_row = candidate
-                source = "vault"
+    if file_row is not None:
+        _require_file_role(session, current_user, file_row, CollectionRole.EDIT)
 
     native_project = (
         p.provider == PrinterProvider.BAMBU_LAN
@@ -1024,12 +1020,12 @@ async def start_printer_file(
             or file_row is None
             or stored_remote.file_id != file_row.id
             or not is_sliced_filename(file_row.original_filename)
-            or stored_remote.matched_by not in {"upload_history", "vault_marker"}
+            or confirmed_id is None
         ):
             raise HTTPException(status_code=409, detail="artifact_format_not_supported")
         if (
             materials.compatibility_for_printer(
-                session, int(file_row.id), printer_id, stored_remote.plate_index
+                session, confirmed_id, printer_id, stored_remote.plate_index
             ).verdict
             == "mismatch"
         ):
@@ -1043,10 +1039,13 @@ async def start_printer_file(
         raise HTTPException(status_code=409, detail="artifact_format_not_supported")
 
     if file_row is not None:
-        file_id = int(file_row.id)
+        assert file_row.id is not None
+        file_id = file_row.id
         model_id = file_row.model_id
+        source = "vault"
     else:
         file_id, model_id = ensure_unattributed_artifact(session)
+        source = "external"
 
     selected_index = (
         stored_remote.plate_index

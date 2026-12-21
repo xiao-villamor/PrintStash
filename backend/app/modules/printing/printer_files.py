@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import Select, func
 from sqlmodel import Session, col, select
 
+from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db.models import File, FileType, Printer, PrinterFile, PrintJob
 from app.db.scopes import live
@@ -99,6 +100,32 @@ def _latest_per_key(session: Session, ranked: Select) -> dict:
     )
 
 
+def _marker_matches_digest(marker: re.Match[str], digest: str) -> bool:
+    return digest.lower().startswith(marker.group("sha").lower())
+
+
+def confirmed_revision_id(session: Session, remote: PrinterFile) -> int | None:
+    if remote.matched_by in {"upload_history", "vault_marker"}:
+        if remote.file_id is None:
+            raise OperationError("file_not_found", kind=ErrorKind.NOT_FOUND)
+        return remote.file_id
+    if remote.matched_by != "vault_marker_mismatch":
+        return None
+
+    marker = _VAULT_MARKER_RE.search(PurePosixPath(remote.remote_filename).name)
+    if marker is None:
+        return None
+    file_id = int(marker.group("file_id"))
+    revision = session.get(File, file_id)
+    if (
+        revision is None
+        or revision.file_type != FileType.GCODE
+        or not _marker_matches_digest(marker, revision.sha256)
+    ):
+        return None
+    return file_id
+
+
 def _inventory_matches(
     session: Session, printer_id: int, reports: list[tuple[str, int | None]]
 ) -> dict[tuple[str, int | None], tuple[int | None, str]]:
@@ -123,7 +150,7 @@ def _inventory_matches(
             digest = digests.get(file_id)
             matches[key] = (
                 (file_id, "vault_marker")
-                if digest and digest.lower().startswith(marker.group("sha").lower())
+                if digest and _marker_matches_digest(marker, digest)
                 else (None, "vault_marker_mismatch")
             )
 

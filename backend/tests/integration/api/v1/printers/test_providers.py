@@ -27,6 +27,7 @@ from app.db.models import (
     PrinterDispatchLease,
     PrinterFile,
     PrinterProvider,
+    PrinterRole,
     PrintJob,
     PrintJobFeedAssignment,
     PrintJobSpool,
@@ -36,6 +37,10 @@ from app.db.models import (
 )
 from app.modules.administration import runtime_config
 from app.modules.printing import spoolman, spoolman_editing
+from app.modules.printing.printer_files import (
+    build_traceable_remote_filename,
+    sync_printer_files,
+)
 from app.modules.printing.printer_jobs import TransferReceipt
 from app.modules.printing.printer_provider import BambuLanProvider, ProviderError
 from app.modules.storage.storage_backend.runtime import get_backend
@@ -222,6 +227,231 @@ class TestBambuPrinter:
         assert resp.status_code == 200
         assert resp.json()["state"] == "completed"
         upload.assert_awaited_once()
+
+    @pytest.mark.parametrize("matched_by", ["upload_history", "vault_marker"])
+    @pytest.mark.parametrize(
+        ("withdrawn", "model_trashed", "other_id"),
+        [
+            pytest.param(True, False, False, id="withdrawn-implicit"),
+            pytest.param(True, False, True, id="withdrawn-substitution"),
+            pytest.param(False, False, True, id="live-substitution"),
+            pytest.param(False, True, False, id="trashed-model"),
+        ],
+    )
+    def test_start_rejects_unavailable_inventory_identity(
+        self,
+        client,
+        db_session,
+        auth_headers,
+        make_model,
+        make_file,
+        make_printer,
+        make_printer_file,
+        bambu_calls,
+        matched_by,
+        withdrawn,
+        model_trashed,
+        other_id,
+    ):
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        revision = make_file(make_model(trashed=model_trashed), trashed=withdrawn)
+        remote = make_printer_file(printer, file=revision, matched_by=matched_by)
+        payload = {"remote_filename": remote.remote_filename}
+        if other_id:
+            payload["file_id"] = make_file(make_model()).id
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/start", headers=auth_headers, json=payload
+        )
+
+        assert response.status_code == 404, response.text
+        assert response.json()["detail"] == "file_not_found"
+        assert bambu_calls == []
+        assert _recorded_work(db_session) == [remote]
+
+    def test_start_rejects_an_incomplete_upload_link(
+        self,
+        client,
+        db_session,
+        auth_headers,
+        make_printer,
+        make_printer_file,
+        bambu_calls,
+    ):
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        remote = make_printer_file(printer, matched_by="upload_history")
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/start",
+            headers=auth_headers,
+            json={"remote_filename": remote.remote_filename},
+        )
+
+        assert response.status_code == 404, response.text
+        assert response.json()["detail"] == "file_not_found"
+        assert bambu_calls == []
+        assert _recorded_work(db_session) == [remote]
+
+    @pytest.mark.parametrize(
+        ("withdrawn", "source"),
+        [
+            pytest.param(False, "vault", id="live"),
+            pytest.param(True, "external", id="stale"),
+        ],
+    )
+    def test_start_uses_only_a_live_size_hint(
+        self,
+        client,
+        auth_headers,
+        make_printer,
+        make_printer_file,
+        make_model,
+        make_file,
+        bambu_calls,
+        withdrawn,
+        source,
+    ):
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        revision = make_file(make_model(), trashed=withdrawn)
+        remote = make_printer_file(printer, file=revision, matched_by="size")
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/start",
+            headers=auth_headers,
+            json={"remote_filename": remote.remote_filename},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == source
+        assert (response.json()["file_id"] == revision.id) is not withdrawn
+        assert bambu_calls == ["query_status", "start"]
+
+    def test_sync_cannot_turn_a_withdrawn_marker_into_an_external_start(
+        self,
+        client,
+        db_session,
+        auth_headers,
+        make_model,
+        make_file,
+        make_printer,
+        bambu_calls,
+    ):
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        revision = make_file(make_model(), trashed=True)
+        name = build_traceable_remote_filename(revision)
+        [remote] = sync_printer_files(
+            db_session, printer_id=printer.id, remote_files=[{"path": name}]
+        )
+        assert remote.file_id is None
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/start",
+            headers=auth_headers,
+            json={"remote_filename": name},
+        )
+
+        assert response.status_code == 404, response.text
+        assert response.json()["detail"] == "file_not_found"
+        assert bambu_calls == []
+        assert _recorded_work(db_session) == [remote]
+
+    def test_start_does_not_bind_an_unverified_marker(
+        self,
+        client,
+        db_session,
+        auth_headers,
+        make_model,
+        make_file,
+        make_printer,
+        bambu_calls,
+    ):
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        revision = make_file(make_model(), sha256="a" * 64, trashed=True)
+        name = f"other__vault-f{revision.id}-bbbbbbbb.gcode"
+        sync_printer_files(
+            db_session, printer_id=printer.id, remote_files=[{"path": name}]
+        )
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/start",
+            headers=auth_headers,
+            json={"remote_filename": name},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == "external"
+        assert bambu_calls == ["query_status", "start"]
+
+    def test_start_requires_edit_on_the_linked_collection(
+        self,
+        client,
+        db_session,
+        make_user,
+        headers_for,
+        grant_printer_role,
+        grant_role,
+        make_collection,
+        make_model,
+        make_file,
+        make_printer,
+        make_printer_file,
+        bambu_calls,
+    ):
+        operator = make_user()
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        grant_printer_role(operator, printer, PrinterRole.PRINT)
+        folder = make_collection()
+        grant_role(operator, folder)
+        revision = make_file(make_model(collection=folder))
+        remote = make_printer_file(printer, file=revision, matched_by="upload_history")
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/start",
+            headers=headers_for(operator),
+            json={"remote_filename": remote.remote_filename},
+        )
+
+        assert response.status_code == 403, response.text
+        assert response.json()["detail"] == "collection_permission_denied"
+        assert bambu_calls == []
+        assert _recorded_work(db_session) == [remote]
+
+    @pytest.mark.parametrize(
+        ("matched_by", "selection"),
+        [
+            pytest.param("vault_marker", "same", id="confirmed-marker"),
+            pytest.param("filename", "other", id="override-name"),
+            pytest.param("size", "other", id="override-size"),
+        ],
+    )
+    def test_start_accepts_a_compatible_explicit_revision(
+        self,
+        client,
+        auth_headers,
+        make_model,
+        make_file,
+        make_printer,
+        make_printer_file,
+        bambu_calls,
+        matched_by,
+        selection,
+    ):
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        revision = make_file(make_model())
+        remote = make_printer_file(printer, file=revision, matched_by=matched_by)
+        selected = revision if selection == "same" else make_file(make_model())
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/start",
+            headers=auth_headers,
+            json={"remote_filename": remote.remote_filename, "file_id": selected.id},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == "vault"
+        assert response.json()["file_id"] == selected.id
+        assert response.json()["model_id"] == selected.model_id
+        assert bambu_calls == ["query_status", "start"]
 
     def test_bambu_starts_a_remote_file_with_a_live_revision(
         self, client, auth_headers, make_model, make_file, make_printer, bambu_calls
