@@ -188,6 +188,19 @@ rehearsed manually with `./scripts/test_minio_migration.sh` when needed.
 The manual **Tooling experiments** GitHub workflow runs the same lanes on a
 hosted runner without adding experimental work to normal pull-request CI.
 
+### Diagnose a browser smoke failure
+
+The PR gate requires both the mesh and real-backend browser checks to pass
+on the first attempt. Playwright still retries failures to capture a trace.
+Its summary distinguishes a test that passed on retry (`flaky`) from one
+that exhausted its attempts (`failed`). Both fail the job.
+
+Download the `playwright-report-pr-smoke` artifact from the Actions run.
+Open the relevant HTML report under `playwright-report/mesh/` or
+`playwright-report/pr-smoke/`. The matching subdirectory in `test-results/`
+contains the first retry's trace when available. Use a disposable backend
+and test credentials for reproductions. Traces can include request data.
+
 ### Compare CI timings
 
 From the repository root, use Python 3.11+ and an authenticated GitHub CLI
