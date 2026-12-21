@@ -32,6 +32,7 @@ from dbos import (
     Queue,
     SetEnqueueOptions,
     SetWorkflowID,
+    StepOptions,
 )
 from dbos import error as dbos_error
 from sqlalchemy import bindparam, create_engine, inspect, text
@@ -194,18 +195,19 @@ def _sqlite_system_connection(url: str) -> Callable[[], sqlite3.Connection]:
 
 
 class _DbosRunner:
-    def run(self, name: str, fn: Callable[[], Any], retry: RetryPolicy) -> Any:
-        options: dict[str, Any] = {"name": name}
+    def run[R](self, name: str, fn: Callable[[], R], retry: RetryPolicy) -> R:
+        options: StepOptions = {"name": name}
         if retry.max_attempts > 1:
-            options.update(
-                retries_allowed=True,
-                max_attempts=retry.max_attempts,
-                interval_seconds=retry.interval_seconds,
-                backoff_rate=retry.backoff_rate,
-                should_retry=retry.should_retry,
-            )
+            options = {
+                "name": name,
+                "retries_allowed": True,
+                "max_attempts": retry.max_attempts,
+                "interval_seconds": retry.interval_seconds,
+                "backoff_rate": retry.backoff_rate,
+                "should_retry": retry.should_retry,
+            }
         try:
-            return DBOS.run_step(options, fn)  # type: ignore[arg-type]
+            return DBOS.run_step(options, fn)
         except dbos_error.DBOSMaxStepRetriesExceeded as exc:
             # Surface the step's own last error, not DBOS's wrapper, so the
             # Job records why the work failed rather than how often.
