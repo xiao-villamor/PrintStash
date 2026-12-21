@@ -642,6 +642,46 @@ class TestBambuPrinter:
             },
         )
 
+    @pytest.mark.parametrize(
+        ("start_print", "commands", "reserved"),
+        [
+            pytest.param(False, ["query_status", "upload"], False, id="upload-only"),
+            pytest.param(True, ["query_status", "upload", "start"], True, id="start"),
+        ],
+    )
+    def test_only_a_start_reserves_verified_stock_for_the_revision(
+        self,
+        client,
+        db_session,
+        auth_headers,
+        verified_send,
+        bambu_calls,
+        monkeypatch,
+        start_print,
+        commands,
+        reserved,
+    ):
+        artifact, url, payload = verified_send
+
+        async def start(_provider, _name, *, before_publish):
+            await asyncio.to_thread(before_publish)
+            bambu_calls.append("start")
+            return {"ok": True}
+
+        monkeypatch.setattr(BambuLanProvider, "start", start)
+        response = client.post(
+            url, headers=auth_headers, json={**payload, "start_print": start_print}
+        )
+
+        assert response.status_code == 200, response.text
+        assert bambu_calls == commands
+        job = db_session.exec(select(PrintJob)).one()
+        assert (job.file_id, job.model_id) == (artifact.id, artifact.model_id)
+        assert job.spool_selection_target == payload["spool_selection_target"]
+        reservations = [job.id] if reserved else []
+        for table in (SpoolReservationPlan, SpoolReservationAttempt):
+            assert db_session.exec(select(table.job_id)).all() == reservations
+
     def test_withdrawal_during_status_releases_verified_stock(
         self, client, db_session, auth_headers, verified_send, bambu_calls, monkeypatch
     ):

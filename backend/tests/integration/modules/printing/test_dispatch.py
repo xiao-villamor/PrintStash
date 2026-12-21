@@ -1,24 +1,28 @@
-"""Dispatch enforces actor authority before touching a provider outside HTTP."""
+"""Sending a revision: who may ask, which revision is recorded, how it settles."""
 
 import asyncio
+from collections.abc import Callable
 
 import httpx
 import pytest
-from sqlmodel import select
+from sqlmodel import Session, delete, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db.models import (
+    ArtifactDerivative,
     File,
     PrinterDispatchLease,
     PrintJob,
+    PrintJobState,
     SpoolReservationAttempt,
     SpoolReservationPlan,
 )
 from app.db.session import get_session_factory
 from app.modules.administration import runtime_config
-from app.modules.printing import spoolman_editing
-from app.modules.printing.dispatch import send_to_printer
+from app.modules.printing import dispatch_leases, spoolman_editing
+from app.modules.printing.dispatch import require_live_gcode, send_to_printer
+from app.modules.printing.moonraker import MoonrakerClient
 from app.schemas.printers import SendToPrinter
 from tests.factories.stock_reservations import build_plain_demand
 
@@ -54,9 +58,124 @@ class TestDispatchAuthority:
         assert db_session.exec(select(PrintJob)).all() == []
 
 
+class TestRequireLiveGcode:
+    def test_returns_the_selected_revision(self, db_session, make_model, make_file):
+        model = make_model()
+        selected, _newer = make_file(model), make_file(model)
+        file_id = selected.id
+        db_session.expunge_all()
+
+        artifact = require_live_gcode(db_session, file_id)
+
+        assert artifact.id == file_id
+        assert artifact.version == 1
+
+    @pytest.mark.parametrize("filename", ["part.gcode", "part.stl"])
+    def test_treats_a_trashed_revision_as_missing(
+        self, db_session, make_model, make_file, filename
+    ):
+        artifact = make_file(make_model(), filename=filename, trashed=True)
+        refusals = []
+
+        for file_id in (artifact.id, 999_999):
+            with pytest.raises(OperationError) as raised:
+                require_live_gcode(db_session, file_id)
+            refusals.append((raised.value.code, raised.value.kind))
+
+        assert refusals == [("file_not_found", ErrorKind.NOT_FOUND)] * 2
+
+    def test_refuses_a_live_revision_that_is_not_gcode(
+        self, db_session, make_model, make_file
+    ):
+        artifact = make_file(make_model(), filename="part.stl")
+
+        with pytest.raises(OperationError) as raised:
+            require_live_gcode(db_session, artifact.id)
+
+        assert raised.value.code == "file_not_gcode"
+        assert raised.value.kind is ErrorKind.INVALID
+
+
+class TestUploadSettlement:
+    @pytest.fixture
+    def artifact(self, stored):
+        return stored("part.gcode", b"G28\n")
+
+    @pytest.fixture
+    def send_upload_only(
+        self, client, auth_headers, db_session, artifact, make_printer, monkeypatch
+    ):
+        """Upload without starting, running a callback while the printer receives it."""
+
+        def send(during_upload: Callable[[Session], None] = lambda _session: None):
+            async def upload(*_args, **_kwargs):
+                with get_session_factory().session() as session:
+                    during_upload(session)
+                    session.commit()
+                return {"result": "ok"}
+
+            monkeypatch.setattr(MoonrakerClient, "upload_gcode", upload)
+            response = client.post(
+                f"/api/v1/printers/{make_printer().id}/send",
+                headers=auth_headers,
+                json={"file_id": artifact.id, "start_print": False},
+            )
+            assert response.status_code == 200, response.text
+            db_session.expire_all()
+            return db_session.get_one(PrintJob, response.json()["id"])
+
+        return send
+
+    def test_completes_only_the_upload_it_sent(
+        self, artifact, make_printer, make_print_job, send_upload_only
+    ):
+        other = make_print_job(
+            artifact, printer=make_printer(), state=PrintJobState.UPLOADING
+        )
+
+        sent = send_upload_only()
+
+        assert (sent.file_id, sent.model_id) == (artifact.id, artifact.model_id)
+        assert sent.state is PrintJobState.COMPLETED
+        assert sent.finished_at is not None
+        assert other.state is PrintJobState.UPLOADING
+        assert other.finished_at is None
+
+    def test_preserves_an_outcome_settled_during_the_upload(self, send_upload_only):
+        def settle(session):
+            job_id = session.exec(select(PrinterDispatchLease.job_id)).one()
+            assert dispatch_leases.fail(
+                session, job_id, dispatch_leases.OUTCOME_UNKNOWN
+            )
+
+        sent = send_upload_only(settle)
+
+        assert sent.state is PrintJobState.FAILED
+        assert sent.error == dispatch_leases.OUTCOME_UNKNOWN
+
+
+def _trash(session: Session, file_id: int) -> None:
+    session.get_one(File, file_id).deleted_at = utcnow()
+
+
+def _purge(session: Session, file_id: int) -> None:
+    session.exec(
+        delete(ArtifactDerivative).where(ArtifactDerivative.file_id == file_id)
+    )
+    session.delete(session.get_one(File, file_id))
+
+
 class TestStockAdmission:
-    def test_reports_a_revision_trashed_during_admission_as_a_conflict(
-        self, client, auth_headers, db_session, stored, make_printer, monkeypatch
+    @pytest.mark.parametrize("withdraw", [_trash, _purge])
+    def test_reports_a_revision_withdrawn_during_admission_as_a_conflict(
+        self,
+        client,
+        auth_headers,
+        db_session,
+        stored,
+        make_printer,
+        monkeypatch,
+        withdraw,
     ):
         """Losing the race is a retryable conflict, not a missing revision."""
         artifact = stored(
@@ -74,10 +193,10 @@ class TestStockAdmission:
         target = spoolman_editing.inventory_target(*spoolman_editing.read(db_session))
         contacted = []
 
-        async def trash_while_observing(_transport, request):
+        async def withdraw_while_observing(_transport, request):
             contacted.append(request.url.host)
             with get_session_factory().session() as session:
-                session.get_one(File, file_id).deleted_at = utcnow()
+                withdraw(session, file_id)
                 session.commit()
             return httpx.Response(
                 200,
@@ -98,7 +217,7 @@ class TestStockAdmission:
             )
 
         monkeypatch.setattr(
-            httpx.AsyncHTTPTransport, "handle_async_request", trash_while_observing
+            httpx.AsyncHTTPTransport, "handle_async_request", withdraw_while_observing
         )
 
         response = client.post(
