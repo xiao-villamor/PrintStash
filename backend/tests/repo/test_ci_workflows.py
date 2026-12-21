@@ -75,6 +75,101 @@ class TestBrowserRunners:
         assert job["runs-on"] == "ubuntu-24.04"
 
 
+class TestOptionalDependencyBoundary:
+    @staticmethod
+    def _step() -> dict:
+        job = _workflow("ci.yml")["jobs"]["backend"]
+        [step] = [
+            item
+            for item in job["steps"]
+            if item.get("name") == "Verify optional dependency boundary"
+        ]
+        return step
+
+    def test_runs_in_unit(self) -> None:
+        job = _workflow("ci.yml")["jobs"]["backend"]
+        step = self._step()
+
+        assert step["if"] == "matrix.suite == 'unit'"
+        assert not step.get("continue-on-error")
+        assert (
+            step.get("working-directory", job["defaults"]["run"]["working-directory"])
+            == "backend"
+        )
+
+    def _run(
+        self, tmp_path: Path, *, export: str = "idna==3.10", status: int = 0
+    ) -> subprocess.CompletedProcess[str]:
+        uv = tmp_path / "uv"
+        uv.write_text(
+            "#!/bin/sh\n"
+            'printf "%s\\n" "$@" > arguments\n'
+            'printf "%s" "$EXPORT"\n'
+            'exit "$STATUS"\n'
+        )
+        uv.chmod(0o755)
+        result = subprocess.run(
+            ["bash", "-e", "-c", self._step()["run"]],
+            cwd=tmp_path,
+            env={
+                **os.environ,
+                "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+                "EXPORT": export,
+                "STATUS": str(status),
+            },
+            capture_output=True,
+            text=True,
+        )
+        assert (tmp_path / "arguments").read_text().splitlines() == [
+            "export",
+            "--no-dev",
+            "--frozen",
+        ]
+        return result
+
+    def test_allows_optional_aiosqlite(self, tmp_path: Path) -> None:
+        (tmp_path / "uv.lock").write_text('[[package]]\nname = "aiosqlite"\n')
+
+        result = self._run(tmp_path)
+
+        assert result.returncode == 0, result.stderr
+
+    @pytest.mark.parametrize("export", ["", "idna==3.10"], ids=["empty", "partial"])
+    def test_propagates_export_failure(self, tmp_path: Path, export: str) -> None:
+        (tmp_path / "uv.lock").write_text('[[package]]\nname = "idna"\n')
+
+        result = self._run(tmp_path, export=export, status=2)
+
+        assert result.returncode == 2
+
+    def test_rejects_core_aiosqlite(self, tmp_path: Path) -> None:
+        (tmp_path / "uv.lock").write_text('[[package]]\nname = "aiosqlite"\n')
+
+        result = self._run(tmp_path, export="aiosqlite==0.22.0")
+
+        assert result.returncode == 1
+        assert "aiosqlite leaked" in result.stdout
+
+    @pytest.mark.parametrize("driver", ["asyncpg", "psycopg2-binary"])
+    def test_rejects_retired_driver(self, tmp_path: Path, driver: str) -> None:
+        (tmp_path / "uv.lock").write_text(f'[[package]]\nname = "{driver}"\n')
+
+        result = self._run(tmp_path)
+
+        assert result.returncode == 1
+        assert "retired PostgreSQL" in result.stdout
+
+    @pytest.mark.parametrize("directory", [False, True], ids=["missing", "directory"])
+    def test_rejects_unreadable_lock(self, tmp_path: Path, directory: bool) -> None:
+        if directory:
+            (tmp_path / "uv.lock").mkdir()
+
+        result = self._run(tmp_path)
+
+        assert result.returncode != 0
+        assert "uv.lock" in result.stderr
+
+
 class TestQuickGate:
     def test_publishes_only_the_zip_that_passed_packaged_capture(self) -> None:
         steps = _workflow("ci.yml")["jobs"]["browser-extension"]["steps"]
