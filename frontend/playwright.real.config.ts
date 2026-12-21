@@ -20,6 +20,7 @@ export default defineConfig({
     // Opt-in read-only review of an existing deployment; never seed its data.
     "review/**/*.spec.ts",
     "farm-lab/**/*.spec.ts",
+    "exploration/**/*.spec.ts",
     "ai-search/**/*.spec.ts",
     "analytics/**/*.spec.ts",
     "storage/**/*.spec.ts",

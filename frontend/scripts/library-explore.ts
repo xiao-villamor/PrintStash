@@ -72,7 +72,7 @@ async function run(seed: number, minimal: boolean): Promise<Outcome> {
       const [code] = await once(child, "close");
       if (!existsSync(file)) throw Error("isolation");
       const report: JSONReport = JSON.parse(readFileSync(file, "utf8"));
-      const result = report.suites[0]?.specs[0]?.tests[0]?.results[0];
+      const result = report.suites[0]?.suites?.[0]?.specs[0]?.tests[0]?.results[0];
       if (report.errors.length || !result) return "other";
       if (code === 0 && report.stats.expected === 1 && result.status === "passed") return "passed";
       if (

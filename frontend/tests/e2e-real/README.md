@@ -151,7 +151,7 @@ pnpm test:e2e:explore 158
 pnpm test:e2e:explore 158 --minimal
 ```
 
-The [journey](../exploration/library.spec.ts) varies history, reloads and
+The [journey](./exploration/library.spec.ts) varies history, reloads and
 browse latency. Use an unsigned 32-bit seed. For a post-delivery check, use
 the first eight hex digits of the delivered SHA as a decimal seed. Replay
 with the same seed. The minimal path opens a filtered New collection link,

@@ -140,7 +140,7 @@ class TestCandidateReview:
         "path",
         [
             ".github/workflows/ci.yml",
-            "frontend/tests/exploration/library.spec.ts",
+            "frontend/tests/e2e-real/exploration/library.spec.ts",
             "backend/app/core/security.py",
             "frontend/src/features/library/url.ts",
         ],
