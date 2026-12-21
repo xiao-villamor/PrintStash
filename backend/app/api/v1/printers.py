@@ -981,6 +981,7 @@ async def start_printer_file(
             status_code=409,
             detail="operation_not_supported_for_provider",
         )
+    authority = dispatch_leases.DispatchAuthority.capture(printer_id, current_user)
 
     stored_remote = session.exec(
         select(PrinterFile).where(
@@ -1091,7 +1092,9 @@ async def start_printer_file(
         raise
 
     try:
-        requested_at = await asyncio.to_thread(dispatch_leases.begin_start, job_id)
+        requested_at = await asyncio.to_thread(
+            dispatch_leases.begin_start, job_id, authority=authority
+        )
         if (
             native_project
             and isinstance(provider, ProjectPrintClient)
@@ -1107,6 +1110,10 @@ async def start_printer_file(
             )
         else:
             await provider.start(payload.remote_filename)
+    except OperationError as exc:
+        dispatch_leases.fail(session, job_id, exc.code)
+        session.commit()
+        raise
     except Exception as exc:
         code = start_failure_code(exc)
         dispatch_leases.fail(session, job_id, code)

@@ -676,6 +676,54 @@ class TestFleetStockDispatch:
         assert len(stock_fleet.calls) == before_replay
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("route", ["send", "queue"])
+    async def test_disabled_requester_cannot_start_after_upload(
+        self, api, stock_fleet, e2e_db, route
+    ):
+        actor = build_user(e2e_db, superuser=True)
+        headers = bearer(actor)
+        user_id = actor.id
+        engine = e2e_db.get_bind()
+        printer = stock_fleet.printers[1]
+        file_id = stock_fleet.plan["file_id"]
+
+        def disable():
+            with Session(engine) as control:
+                control.get_one(User, user_id).is_active = False
+                control.commit()
+
+        stock_fleet.after_upload.append(disable)
+        if route == "queue":
+            job_id = await _enqueue(
+                api, headers, printer, {"file_id": file_id, "strategy": "manual"}
+            )
+            assert await _dispatch() == job_id
+        else:
+            response = await api.post(
+                f"/api/v1/printers/{printer}/send",
+                headers=headers,
+                json={"file_id": file_id, "start_print": True},
+            )
+            assert response.status_code == 403, response.text
+            assert response.json()["detail"] == "printer_permission_denied"
+
+        assert not stock_fleet.after_upload
+        assert stock_fleet.starts == []
+        assert not stock_fleet.states[1].sim.is_active()
+        e2e_db.expire_all()
+        assert not e2e_db.get_one(User, user_id).is_active
+        job = e2e_db.exec(select(PrintJob)).one()
+        assert job.requested_by == (user_id if route == "queue" else None)
+        assert job.state == PrintJobState.FAILED
+        assert job.error == "printer_permission_denied"
+        assert job.start_requested_at is None
+        assert e2e_db.get(PrinterDispatchLease, printer) is None
+        assert e2e_db.exec(select(SpoolReservationAttempt)).all() == []
+        uploaded = e2e_db.exec(select(PrinterFile)).one()
+        assert uploaded.file_id == file_id
+        assert uploaded.remote_filename in stock_fleet.states[1].file_contents
+
+    @pytest.mark.asyncio
     async def test_withdrawal_after_upload_releases_verified_stock(
         self, api, superuser_headers, stock_fleet, e2e_db
     ):

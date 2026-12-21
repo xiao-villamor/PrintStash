@@ -93,6 +93,7 @@ async def send_to_printer(
     backend_provider: Callable[[], StorageBackend],
 ) -> PrintJobRead:
     p = _require_printer_role(session, current_user, printer_id, PrinterRole.PRINT)
+    authority = dispatch_leases.DispatchAuthority.capture(printer_id, current_user)
     provider = provider_builder(p)
     if not provider.capabilities.can_upload:
         raise OperationError(
@@ -325,6 +326,7 @@ async def send_to_printer(
             mark_outcome_unknown=payload.start_print,
             subtask_id=subtask_id,
             job_id=job_id,
+            authority=authority if managed_start is None else None,
             managed_start=managed_start,
             plate_index=plate_index,
             feeds=feeds,

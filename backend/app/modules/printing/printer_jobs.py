@@ -261,6 +261,7 @@ async def transfer_artifact(
     plate_index: int | None = None,
     feeds: ProjectFeeds | None = None,
     job_id: int | None = None,
+    authority: dispatch_leases.DispatchAuthority | None = None,
     managed_start: dispatch_leases.StockStart | None = None,
 ) -> TransferReceipt:
     """Single storage-to-provider transfer seam for immediate and queued sends."""
@@ -304,6 +305,7 @@ async def transfer_artifact(
                         artifact.id,
                         artifact.model_id,
                         managed=managed_start is not None,
+                        authority=authority,
                     )
                 # An upload alone never starts a print, so its failure is definite.
                 await provider.upload(local, remote_filename)
@@ -353,7 +355,7 @@ async def transfer_artifact(
                             await asyncio.to_thread(fence)
                     elif job_id is not None:
                         requested_at = await asyncio.to_thread(
-                            dispatch_leases.begin_start, job_id
+                            dispatch_leases.begin_start, job_id, authority=authority
                         )
                     try:
                         if (
@@ -1005,7 +1007,7 @@ async def dispatch_next(
     except Exception as exc:  # noqa: BLE001 - terminal state must always persist
         code = (
             exc.code
-            if isinstance(exc, (ProviderError, PrinterJobError))
+            if isinstance(exc, (ProviderError, PrinterJobError, OperationError))
             else "provider_error"
         )
         logger.warning("fleet dispatch failed job=%s code=%s", job_id, code)
@@ -1031,6 +1033,7 @@ class DispatchContext:
     subtask_id: str | None
     feeds: ProjectFeeds | None
     leased: bool
+    authority: dispatch_leases.DispatchAuthority | None
     stock_start: dispatch_leases.StockStart | None = None
 
 
@@ -1081,8 +1084,14 @@ def _load_dispatch_context(
             session.refresh(printer)
             session.refresh(artifact)
         lease = session.get(PrinterDispatchLease, job.printer_id)
+        authority = None
+        if claim is None and job.requested_by is not None:
+            authority = dispatch_leases.DispatchAuthority.capture(
+                job.printer_id, session.get(User, job.requested_by)
+            )
         return DispatchContext(
             printer=printer,
+            authority=authority,
             artifact=artifact,
             remote_filename=job.remote_filename,
             plate_index=job.plate_index,
@@ -1218,7 +1227,8 @@ async def _dispatch_claimed(
         plate_index=context.plate_index,
         subtask_id=context.subtask_id,
         feeds=context.feeds,
-        job_id=job_id if context.leased else None,
+        job_id=job_id if context.leased or context.authority is not None else None,
+        authority=context.authority,
         managed_start=context.stock_start,
     )
 

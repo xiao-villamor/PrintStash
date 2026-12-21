@@ -60,6 +60,7 @@
 - **Manage saved views** now opens the menu when you return to the Library from another page. Going back and forward leaves it closed.
 - **Library.** Opening a New collection link now focuses the name field and keeps the selected filters as the collection loads. Closing the dialog and returning through browser history leaves it closed.
 - **HTTPS reverse proxies.** PrintStash now recognises an HTTPS visit when a chain of proxies sends `X-Forwarded-Proto: https, http`, and on image searches. Unknown values fall back to the scheme of the direct connection.
+- Revoking access while PrintStash checks a printer or uploads a file now stops the next command even without a verified spool selection. Files already uploaded remain in the printer inventory.
 - Moving a Revision to the trash during a printer status check now stops the pending upload or start. If the printer has already accepted the file, PrintStash keeps it in the printer inventory and checks the Revision again before starting the print.
 - PrintStash now refuses to start a file on the printer when the selected library Revision is already in the trash.
 - **Prepare print** keeps your chosen Revision, plate and printer when the library refreshes. If the Revision disappears, you must choose another before sending or queueing the job.
