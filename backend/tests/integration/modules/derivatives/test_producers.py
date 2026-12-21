@@ -10,6 +10,7 @@ without a reload.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import logging
@@ -32,6 +33,7 @@ from printstash_core.mesh.measurements import (
     VolumeUnavailable,
     VolumeUnavailableCause,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from app.core.config import _overlay, settings
@@ -40,6 +42,7 @@ from app.core.execution_scope import ExecutionIdentity, execution_scope
 from app.core.time import utcnow
 from app.db.models import (
     ArtifactDerivative,
+    ArtifactMaterialRequirement,
     DerivativeKind,
     DerivativeState,
     File,
@@ -233,6 +236,31 @@ def _rows(session: Session, file_id: int) -> dict[str, ArtifactDerivative]:
             select(ArtifactDerivative).where(ArtifactDerivative.file_id == file_id)
         ).all()
     }
+
+
+def _requirement_rows(session: Session, file_id: int) -> list[dict[str, object]]:
+    session.expire_all()
+    return [
+        row.model_dump()
+        for row in session.exec(
+            select(ArtifactMaterialRequirement)
+            .where(col(ArtifactMaterialRequirement.file_id) == file_id)
+            .order_by(col(ArtifactMaterialRequirement.tool_index))
+        ).all()
+    ]
+
+
+def _materials(
+    session: Session, file_id: int
+) -> list[tuple[int, str | None, str | None]]:
+    return [
+        (row.tool_index, row.material_type, row.color_hex)
+        for row in session.exec(
+            select(ArtifactMaterialRequirement)
+            .where(col(ArtifactMaterialRequirement.file_id) == file_id)
+            .order_by(col(ArtifactMaterialRequirement.tool_index))
+        ).all()
+    ]
 
 
 class TestDeriveMesh:
@@ -1380,6 +1408,177 @@ class TestDeriveMesh:
             "storage",
             True,
         )
+
+
+class TestReplaceMaterialRequirements:
+    """Deriving one revision's G-code replaces that revision's materials only."""
+
+    @pytest.fixture
+    def revisions(self, db_session: Session, stored, make_file) -> tuple[File, File]:
+        older = stored("part-v1.gcode", content.gcode(marker="older"))
+        data = content.gcode(marker="newer")
+        newer = make_file(
+            db_session.get_one(Model, older.model_id),
+            filename="part-v2.gcode",
+            size_bytes=len(data),
+            sha256=hashlib.sha256(data).hexdigest(),
+        )
+        get_backend().write_bytes(data, newer.path)
+        return older, newer
+
+    @pytest.fixture
+    def derive(
+        self, db_session: Session, monkeypatch
+    ) -> Callable[[File, object], None]:
+        """Derive one revision as if its slicer facts were ``requirements``."""
+        from app.modules.media import gcode_parser
+
+        def run(artifact: File, requirements: object) -> None:
+            records.invalidate(db_session, artifact, [DerivativeKind.METADATA])
+            db_session.commit()
+            monkeypatch.setattr(
+                gcode_parser,
+                "parse",
+                lambda _path: {"material_requirements": requirements},
+            )
+            outcome = producers.derive_gcode(artifact.id)
+            assert outcome.kinds[DerivativeKind.METADATA] == DerivativeState.READY
+
+        return run
+
+    @pytest.fixture
+    def described(
+        self, revisions: tuple[File, File], derive: Callable[[File, object], None]
+    ) -> tuple[File, File]:
+        """Both revisions need tools 0 and 1, each with its own materials."""
+        older, newer = revisions
+        derive(
+            older,
+            [
+                {"tool_index": 0, "material_type": "PLA", "color_hex": "#111111"},
+                {"tool_index": 1, "material_type": "PETG", "color_hex": "#222222"},
+            ],
+        )
+        derive(
+            newer,
+            [
+                {"tool_index": 0, "material_type": "ABS", "color_hex": "#333333"},
+                {"tool_index": 1, "material_type": "TPU", "color_hex": "#444444"},
+            ],
+        )
+        return older, newer
+
+    @pytest.mark.parametrize("replaced", [0, 1], ids=["older", "newer"])
+    def test_preserves_the_other_revision(
+        self, db_session, described, derive, replaced
+    ) -> None:
+        target, sibling = described[replaced], described[1 - replaced]
+        untouched = _requirement_rows(db_session, sibling.id)
+        assert len(untouched) == 2
+
+        derive(target, [{"tool_index": 0, "material_type": "ASA"}])
+
+        assert _materials(db_session, target.id) == [(0, "ASA", None)]
+        assert _requirement_rows(db_session, sibling.id) == untouched
+
+    def test_repeating_a_replacement_changes_nothing_else(
+        self, db_session, described, derive
+    ) -> None:
+        target, sibling = described
+        untouched = _requirement_rows(db_session, sibling.id)
+        replacement = [
+            {"tool_index": 0, "material_type": "ASA", "color_hex": "#555555"},
+            {"tool_index": 2, "material_type": "PC", "color_hex": None},
+        ]
+
+        for _ in range(2):
+            derive(target, replacement)
+
+            assert _materials(db_session, target.id) == [
+                (0, "ASA", "#555555"),
+                (2, "PC", None),
+            ]
+            assert _requirement_rows(db_session, sibling.id) == untouched
+
+    @pytest.mark.parametrize(
+        ("requirements", "expected"),
+        [
+            pytest.param([], [], id="empty"),
+            pytest.param(None, [], id="absent"),
+            pytest.param("PLA", [], id="not-a-list"),
+            pytest.param(
+                [
+                    "PLA",
+                    {"tool_index": 0},
+                    {"tool_index": 0, "material_type": None},
+                    {"tool_index": 1, "material_type": "  "},
+                ],
+                [],
+                id="all-discarded",
+            ),
+            pytest.param(
+                [
+                    {"tool_index": 1, "material_type": ""},
+                    {"material_type": " ASA ", "color_hex": "#555555"},
+                ],
+                [(0, "ASA", "#555555")],
+                id="some-discarded",
+            ),
+        ],
+    )
+    def test_clears_requirements_the_new_facts_do_not_name(
+        self, db_session, described, derive, requirements, expected
+    ) -> None:
+        target, sibling = described
+        untouched = _requirement_rows(db_session, sibling.id)
+
+        derive(target, requirements)
+
+        assert _materials(db_session, target.id) == expected
+        assert _requirement_rows(db_session, sibling.id) == untouched
+
+    def test_restores_the_previous_requirements_when_publication_aborts(
+        self, db_session, described, derive, monkeypatch
+    ) -> None:
+        from app.modules.printing.expenses import late_material
+
+        target, sibling = described
+        before = [_requirement_rows(db_session, file.id) for file in described]
+        replaced: list[list[tuple[int, str | None, str | None]]] = []
+
+        def abort(session, file, *_args, **_kwargs):
+            replaced.append(_materials(session, file.id))
+            raise RuntimeError("abort_publication")
+
+        monkeypatch.setattr(late_material, "publish", abort)
+        with pytest.raises(RuntimeError, match="abort_publication"):
+            derive(target, [{"tool_index": 0, "material_type": "ASA"}])
+
+        assert replaced == [[(0, "ASA", None)]]
+        assert [_requirement_rows(db_session, file.id) for file in described] == before
+        assert (
+            _rows(db_session, target.id)[DerivativeKind.METADATA].state
+            is DerivativeState.RUNNING
+        )
+
+    def test_restores_the_previous_requirements_when_a_tool_repeats(
+        self, db_session, described, derive
+    ) -> None:
+        target, _sibling = described
+        before = [_requirement_rows(db_session, file.id) for file in described]
+
+        with pytest.raises(
+            IntegrityError, match="artifact_material_requirements.tool_index"
+        ):
+            derive(
+                target,
+                [
+                    {"tool_index": 0, "material_type": "ASA"},
+                    {"tool_index": 0, "material_type": "PC"},
+                ],
+            )
+
+        assert [_requirement_rows(db_session, file.id) for file in described] == before
 
 
 class TestDeriveGcode:
