@@ -110,8 +110,9 @@ pnpm typecheck     # TypeScript 7 native compiler
 Express behaviour in names, types and tests. Put non-obvious decisions in
 an architecture decision record (ADR) alongside the existing records on
 [browser preferences](docs/adr/0001-browser-preferences.md),
-[display values](docs/adr/0002-display-values.md) and
-[printer commands](docs/adr/0003-print-dispatch.md).
+[display values](docs/adr/0002-display-values.md),
+[printer commands](docs/adr/0003-print-dispatch.md) and
+[printer observations](docs/adr/0004-printer-observations.md).
 
 From the repository root, inspect a tracked path, check your staged edits,
 or check your committed branch against its base.

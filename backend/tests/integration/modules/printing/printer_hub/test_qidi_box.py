@@ -108,7 +108,6 @@ class TestQidiBoxFeeds:
             },
         )
 
-        # Klipper resends the changed `box` field whole and omits `box_count`.
         _frame(hub, printer, {"multi_color_controller": {"box": _box(0, 1, 0, 1)}})
 
         assert _box_rows(db_session) == [
@@ -173,5 +172,4 @@ class TestQidiBoxFeeds:
         db_session.commit()
         _frame(hub, printer, {"multi_color_controller": {"operation": {"step": 1}}})
 
-        # The unchanged Box is recorded once the printer allows it.
         assert len(_box_rows(db_session)) == 4

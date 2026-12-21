@@ -84,12 +84,6 @@ from .unattributed import ensure_unattributed_artifact
 logger = get_logger(__name__)
 
 
-# Map Moonraker `print_stats.state` -> coarse vault PrinterStatus.
-#
-# Note: `complete` and `cancelled` collapse to READY because they describe
-# the *job* outcome, not the *printer* state — the machine is idle and ready
-# for the next job. The finer-grained per-job lifecycle (COMPLETED/CANCELLED)
-# is tracked separately on the PrintJob row in `_sync_active_job`.
 _STATE_MAP: Dict[str, PrinterStatus] = {
     "standby": PrinterStatus.READY,
     "ready": PrinterStatus.READY,
@@ -111,17 +105,12 @@ _WEBHOOK_STATE_MAP: Dict[str, PrinterStatus] = {
     "error": PrinterStatus.ERROR,
 }
 
-# Terminal PrintJob states that emit a notification, mapped to their event.
-# CANCELLED is split from FAILED so self-cancellations can be muted separately.
 _TERMINAL_EVENT: Dict[PrintJobState, NotificationEventType] = {
     PrintJobState.COMPLETED: NotificationEventType.PRINT_COMPLETED,
     PrintJobState.FAILED: NotificationEventType.PRINT_FAILED,
     PrintJobState.CANCELLED: NotificationEventType.PRINT_CANCELLED,
 }
 
-# Provider snapshots that authoritatively say no print is executing.  A job that
-# PrintStash already observed printing or paused has disappeared when one of
-# these arrives, even when the provider cleared its filename during recovery.
 _NO_ACTIVE_JOB_STATES = frozenset({"idle", "ready", "standby"})
 _OBSERVED_ACTIVE_JOB_STATES = (PrintJobState.PRINTING, PrintJobState.PAUSED)
 _TERMINAL_REPORT_STATES = frozenset({"complete", "cancelled", "error", "failed"})
@@ -147,8 +136,6 @@ def _derive_printer_status(snapshot: Dict[str, Any]) -> tuple[str, PrinterStatus
     return "", PrinterStatus.UNKNOWN
 
 
-# Re-write an unchanged printer status at most this often; keeps last_seen_at
-# reasonably fresh without a DB commit per Moonraker status tick.
 _STATUS_WRITE_INTERVAL_S = 30.0
 _JOB_PROGRESS_WRITE_INTERVAL_S = 5.0
 _JOB_SYNC_BREAKER_THRESHOLD = 3
@@ -173,8 +160,6 @@ def _reported_float(value: Any) -> float | None:
         return None
 
 
-# Two reports of one run carry the same printer-clock start; float rounding
-# and a provider that rounds to whole seconds stay well inside this.
 _RUN_START_TOLERANCE = timedelta(seconds=2)
 
 
@@ -309,7 +294,6 @@ def _reset_moonraker_measurements(
         for field in _MOONRAKER_MEASUREMENTS:
             previous.pop(field, None)
     if started or different_file:
-        # A sparse first frame must await this run's history identity.
         previous.pop("run_id", None)
         previous.pop("run_started_at", None)
 
@@ -337,8 +321,6 @@ def _can_match_moonraker_job(
         ):
             return False
         if ms_state in _TERMINAL_REPORT_STATES:
-            # Offline terminal reports can close the acknowledged command
-            # whose physical start fits its window. Only live proof can debit.
             return job.start_confirmed_at is not None
         if ms_state not in (
             "printing",
@@ -441,8 +423,6 @@ _BAMBU_ID_FIELDS = (
 )
 
 
-# Track the identity on the same normalized fields that job reconciliation sees.
-# An ID supplied later invalidates the previous projection until reconfirmed.
 _LIVE_RUN_KEYS = ("filename", "run_id", "run_started_at", *_BAMBU_ID_FIELDS)
 
 
@@ -465,9 +445,6 @@ class _LiveRun:
         ):
             return self
         if self.elapsed_seconds is not None and value < self.elapsed_seconds:
-            # OctoPrint has no run ID. A decreasing duration can be a new
-            # attempt of the same file, and filename-based reconciliation may
-            # still return the old row. Keep that row out of this observation.
             return _LiveRun(
                 elapsed_seconds=value,
                 excluded_job_id=job_id if job_id is not None else self.excluded_job_id,
@@ -563,8 +540,6 @@ def _bambu_project_task_transition(
         or set(incoming) != {"external_task_id"}
     ):
         return False
-    # Equal serialized values across different typed fields are not evidence
-    # of continuity; they must not bypass the typed matcher.
     return candidate_identity["external_project_id"] != incoming["external_task_id"]
 
 
@@ -581,16 +556,11 @@ class PrinterHub:
         self._live_runs: dict[int, _LiveRun] = {}
         self._status_connections: dict[int, object] = {}
         self._spool_usage_windows: dict[int, _SpoolUsageWindow] = {}
-        # printer_id -> (connection, last synced QIDI Box slots). Box objects
-        # can change during every tool change; identical reports skip the DB.
         self._qidi_box_reports: dict[int, tuple[object, list[dict[str, Any]]]] = {}
         self._status_frame = 0
         self._loop: asyncio.AbstractEventLoop | None = None
         self._refresh: Future[None] | None = None
         self._subscriptions: dict[int, tuple[int, str]] = {}
-        # Runtime composition always supplies both adapters.  The defaults
-        # retain direct construction for extensions and focused tests; make
-        # them required once those callers use the composition root too.
         self.bus: RealtimeBus = bus if bus is not None else InProcessBus()
         self._session_factory = (
             session_factory if session_factory is not None else get_session_factory()
@@ -599,31 +569,17 @@ class PrinterHub:
         self.tasks: Dict[int, asyncio.Task] = {}
         self.stop_events: Dict[int, asyncio.Event] = {}
         self._lock = asyncio.Lock()
-        # printer_id -> (status, error, monotonic time of last DB write)
         self._last_status_write: Dict[int, tuple[PrinterStatus, str | None, float]] = {}
-        # printer_id -> (remote_filename, PrintJob.id) of the job currently
-        # tracked for that printer, so each status tick (several/sec) can skip
-        # the PrintJob lookup query and go straight to a PK get(). Falls back
-        # to the query whenever the cache misses or the cached row is stale.
         self._active_job_cache: Dict[int, tuple[str, int]] = {}
-        # printer_id -> (consecutive failures, retry-after monotonic timestamp)
         self._job_sync_breakers: Dict[int, tuple[int, float]] = {}
-        # Status callbacks may arrive concurrently from MQTT/HTTP worker
-        # threads. Serialize the DB reconciliation seam per printer so two
-        # initial callbacks cannot both create external placeholder rows.
         self._job_sync_db_locks: Dict[int, threading.Lock] = {}
-        # printer_id -> (filename, state, progress, monotonic time) for DB write coalescing
         self._last_job_sync_write: Dict[int, tuple[str, str, float, float]] = {}
         self._capture_tasks: Dict[tuple[int, int], asyncio.Task] = {}
-        # Printers whose current connection already requested a history
-        # sync; cleared when the connection is lost.
         self._history_requested: set[int] = set()
 
     @staticmethod
     def _channel(printer_id: int) -> str:
         return f"printer:{printer_id}"
-
-    # -- WS subscriber registry --
 
     async def attach(self, printer_id: int, ws: MessageSink) -> None:
         await self.bus.subscribe(self._channel(printer_id), ws)
@@ -643,8 +599,6 @@ class PrinterHub:
 
     async def _broadcast(self, printer_id: int, payload: Dict[str, Any]) -> None:
         await self.bus.publish(self._channel(printer_id), payload)
-
-    # -- printer lifecycle --
 
     async def add_printer(self, printer_id: int) -> None:
         async with self._lock:
@@ -760,10 +714,7 @@ class PrinterHub:
         for pid in ids:
             await self.remove_printer(pid)
 
-    # -- worker --
-
     async def _run_printer(self, printer_id: int, stop: asyncio.Event) -> None:
-        # Load the printer row (re-load on each reconnect to pick up edits).
         reconnect_delay = 1.0
         while not stop.is_set():
             with self._session_factory.session() as session:
@@ -794,7 +745,6 @@ class PrinterHub:
                     continue
 
             if provider is PrinterProvider.MOONRAKER:
-                # A retired subscription supplies no measurement to its successor.
                 previous_stats = self.snapshots.get(printer_id, {}).get(
                     "print_stats", {}
                 )
@@ -825,15 +775,10 @@ class PrinterHub:
                     printer_epoch=source_epoch,
                 )
 
-            # Bootstrap with a one-shot status query so we can:
-            # 1) seed current state quickly on startup/reconfigure
-            # 2) mark clear offline/error if transport/auth is broken
             try:
                 initial = await client.query_status()
                 initial_status = initial.get("result", {}).get("status", {})
                 if isinstance(initial_status, dict) and initial_status:
-                    # A bootstrap can seed Home and resume an existing print.
-                    # Only the subscription can prove idle time or a fresh start.
                     await self._handle_status(
                         printer_id,
                         initial_status,
@@ -861,15 +806,8 @@ class PrinterHub:
                 try:
                     await client.subscribe_status(on_status, stop_event=stop)
                 finally:
-                    # A clean return also ends the subscription. Late provider
-                    # callbacks must not reopen that session's evidence.
                     idle_session.close()
                 reconnect_delay = 1.0
-                # PrusaLink and OctoPrint's fallback deliver one poll per
-                # subscription. OctoPrint also returns to renew push auth.
-                # Retire the callback, but carry the observation into the next
-                # successful bootstrap. An ended stream or stopped worker
-                # loses continuity.
                 keep_live_run = not stop.is_set() and provider in (
                     PrinterProvider.PRUSALINK,
                     PrinterProvider.OCTOPRINT,
@@ -968,11 +906,7 @@ class PrinterHub:
         frame = self._status_frame
         received_at = utcnow()
         if idle_session is not None:
-            # Inspect each accepted frame before the merge or any await.
-            # The cache and heartbeat throttle can both hide cuts.
             idle_session.observe(status, time.monotonic(), received_at)
-        # Merge into in-memory snapshot. Capture the old identity before the
-        # merge so progress and ETA cannot carry over to another attempt.
         snap = self.snapshots.setdefault(printer_id, {})
         previous_key = _live_run_key(snap.get("print_stats", {}))
         changes = {
@@ -986,7 +920,6 @@ class PrinterHub:
             existing = snap.setdefault(obj_name, {})
             existing.update(fields)
 
-        # Compute coarse PrinterStatus + filename for DB writeback.
         print_stats = snap.get("print_stats", {})
         sync_print_stats = dict(print_stats)
         for key in (
@@ -1026,8 +959,6 @@ class PrinterHub:
                 if observed_run is not live_run:
                     live_run = self._live_runs[printer_id] = observed_run
                     previous = None
-            # Sparse telemetry must merge in receipt order. Slow reconciliation
-            # can only add the job ID later, never replay the frame's values.
             self._record_live_print(
                 printer_id, vault_status, previous, changes, received_at
             )
@@ -1057,8 +988,6 @@ class PrinterHub:
 
         window = None
         new_usage_start = False
-        # Both sources carry the printer revision. An initial query can
-        # resume a run, but only the subscription can prove a fresh start.
         if (
             provider is PrinterProvider.MOONRAKER
             and connection is not None
@@ -1110,7 +1039,6 @@ class PrinterHub:
                     measured = spool_consumption.MeasuredRun(
                         window.start, observed.used_mm
                     )
-                # Apply only a sample measured on this subscription and run.
                 sync_print_stats["filament_used"] = observed.used_mm
         elif (
             provider is PrinterProvider.MOONRAKER
@@ -1162,8 +1090,6 @@ class PrinterHub:
             )
             and frame > live_run.confirmed_frame
         ):
-            # The run generation fences attempts that reuse the same IDs.
-            # The connection token separately fences a retired subscription.
             observation = self.live_print_observations[printer_id]
             self.live_print_observations[printer_id] = replace(
                 observation, job_id=reconciled.active_job_id
@@ -1210,8 +1136,6 @@ class PrinterHub:
             finally:
                 end_mutating_operation()
 
-        # Stream the observations in this frame. The full cache is for new
-        # subscribers, so an unrelated delta cannot replay an old sensor value.
         await self._broadcast(
             printer_id,
             {"type": "update", "printer_id": printer_id, "data": changes},
@@ -1466,8 +1390,6 @@ class PrinterHub:
         if "progress" in progress_fields:
             progress = _live_number(progress_fields["progress"], 1)
         if status is PrinterStatus.PRINTING and "remaining_minutes" in print_fields:
-            # The estimate belongs to this provider frame, not the next HTTP
-            # fetch or a future update to a heater in the same snapshot.
             max_delta = datetime.max.replace(tzinfo=received_at.tzinfo) - received_at
             minutes = _live_number(
                 print_fields["remaining_minutes"], max_delta // timedelta(minutes=1)
@@ -1495,8 +1417,6 @@ class PrinterHub:
     async def _sync_qidi_box(
         self, printer_id: int, snap: dict[str, Any], connection: object | None
     ) -> None:
-        # Klipper sends a changed top-level field whole, so the merged snapshot
-        # holds the Box's current state even when one frame carries a delta.
         slots = qidi_box_material_slots(snap)
         if slots is None:
             return
@@ -1523,8 +1443,6 @@ class PrinterHub:
                 "printer hub: QIDI Box state sync failed for %s", printer_id
             )
         else:
-            # A report the printer's settings refused must be retried once
-            # they allow it, so only an applied report suppresses repeats.
             if applied and connection is not None:
                 self._qidi_box_reports[printer_id] = (connection, slots)
         finally:
@@ -1574,9 +1492,6 @@ class PrinterHub:
                     MaterialSource.MOONRAKER_SPOOLMAN,
                     MaterialSource.QIDI_BOX,
                 ):
-                    # In these sources' namespaces spool_id stores the reported
-                    # number only. Neither supplies an inventory identity. Only
-                    # the QIDI Box occupancy sensor is evidence of a load.
                     number = item.get("external_spool_id")
                     item = {
                         "slot_key": item.get("slot_key"),
@@ -1702,7 +1617,6 @@ class PrinterHub:
                     if tool_key not in seen_tools:
                         facts_changed = True
                         session.delete(tool)
-            # Observation freshness alone should not invalidate a manual edit.
             if facts_changed:
                 printer.updated_at = now
             session.commit()
@@ -1716,9 +1630,6 @@ class PrinterHub:
         error: str | None,
         idle_session: idle.IdleSession | None = None,
     ) -> None:
-        # Moonraker pushes status updates several times a second; only hit the
-        # DB when something changed or the heartbeat interval elapsed, and run
-        # the sync commit in a worker thread to keep the event loop free.
         now = time.monotonic()
         last = self._last_status_write.get(printer_id)
         if (
@@ -1767,10 +1678,6 @@ class PrinterHub:
             p.last_seen_at = now
             p.last_error = error
             session.add(p)
-            # Edge-trigger the offline event: only when transitioning *into*
-            # OFFLINE from a previously-live status. Skipping UNKNOWN avoids
-            # spurious alerts on startup/first-connect, and equality skips the
-            # heartbeat re-write path that re-persists an unchanged status.
             if status == PrinterStatus.OFFLINE and prev_status not in (
                 PrinterStatus.OFFLINE,
                 PrinterStatus.UNKNOWN,
@@ -1781,8 +1688,6 @@ class PrinterHub:
                     printer_id=printer_id,
                 )
             if status == PrinterStatus.READY and prev_status != PrinterStatus.READY:
-                # A printer just became free: queued fleet work may now route
-                # to it, so the dispatcher should look now, not at its next wait.
                 from app.modules.work.submission import nudge_after_commit
 
                 nudge_after_commit(session, JobKind.PRINTING_DISPATCH)
@@ -1873,9 +1778,6 @@ class PrinterHub:
         ms_state: str,
         print_stats: Dict[str, Any],
     ) -> PrintJob | None:
-        # Some transports retire the job endpoint before publishing its
-        # outcome. Only the exact row observed running on this connection
-        # can receive an anonymous terminal report.
         previous = self._last_job_sync_write.get(printer_id)
         cached = self._active_job_cache.get(printer_id)
         if (
@@ -1934,8 +1836,6 @@ class PrinterHub:
     ) -> _ReconciledJob | None:
         with self._session_factory.session() as session:
             begin_write(session, immediate=True)
-            # History import takes this same lock before deciding whose run
-            # was reported. Both producers update the row and its attempt.
             production_attempts.lock_printer(session, printer_id)
             if ms_state in _NO_ACTIVE_JOB_STATES:
                 interrupted = session.exec(
@@ -2005,9 +1905,6 @@ class PrinterHub:
             )
             cached = self._active_job_cache.get(printer_id)
             incoming_identity = _bambu_identity(print_stats)
-            # Typed Bambu identities have their own matcher below; every other
-            # report is reconciled by filename, and its run identity rules
-            # out a candidate that is provably another run.
             reported_run = _ReportedRun.from_print_stats(print_stats)
             run = (
                 _ReportedRun(None, reported_run.started_at)
@@ -2038,11 +1935,6 @@ class PrinterHub:
                     )
             if job is None and cached is not None:
                 cached_job = production_attempts.lock_job(session, cached[1])
-                # Keep identity continuity ahead of the printer's transient
-                # provider_job_id. Bambu commonly emits project-only and
-                # task-only reports for one run; the same filename is the
-                # bounded transition fallback while a terminal tick still
-                # closes the row normally.
                 if (
                     cached_job is not None
                     and cached_job.dedupe_absorbed_at is None
@@ -2091,15 +1983,11 @@ class PrinterHub:
                     )
                     .order_by(PrintJob.created_at.desc())  # type: ignore[attr-defined]
                 ).all()
-                # Identity matching is set-based rather than provider_job_id
-                # matching: any task/subtask/project overlap is one job.
                 for candidate in rows:
                     candidate_identity = _bambu_identity(candidate)
                     if _bambu_identity_matches(incoming_identity, candidate_identity):
                         job = candidate
                         break
-                # A locally started project receives a unique subtask ID before upload.
-                # The first MQTT report can precede the command acknowledgement.
                 subtask = incoming_identity.get("external_subtask_id")
                 if job is None and bambu_printer and subtask:
                     job = next(
@@ -2140,9 +2028,6 @@ class PrinterHub:
                         ),
                         None,
                     )
-                # A project-only -> task-only transition has no overlapping
-                # value. Match only that active external row by the same
-                # reported filename; filename alone is never an identity.
                 if job is None:
                     for candidate in rows:
                         if _bambu_project_task_transition(
@@ -2156,9 +2041,6 @@ class PrinterHub:
                     and incoming_identity
                     and ms_state in ("printing", "paused")
                 ):
-                    # Plain G-code starts have no client subtask ID. Bind the first
-                    # report only to a single recent, acknowledged start of the
-                    # exact cache path. Old unresolved jobs remain operator-owned.
                     remote_path = print_stats.get("external_gcode_file")
                     now = ensure_utc(utcnow())
                     starting = [
@@ -2178,11 +2060,6 @@ class PrinterHub:
                     ]
                     if len(starting) == 1:
                         job = starting[0]
-                # A report naming a run PrintStash already recorded under
-                # that ID belongs to that row, finished or not: a terminal
-                # report repeated after the row closed stays idempotent, and
-                # a newly dispatched row of the same file is not mistaken for
-                # the previous run the printer is still reporting.
                 if job is None and run.run_id is not None:
                     job = next(
                         (
@@ -2207,11 +2084,6 @@ class PrinterHub:
                         ),
                         None,
                     )
-                # Provider-neutral reports (Moonraker, OctoPrint, PrusaLink,
-                # Centauri, manual vault dispatch, and identityless Bambu
-                # external runs) reconcile to an active row by filename,
-                # unless the run identity proves it is another run. Typed
-                # external Bambu identities cannot be overridden by filename.
                 candidates: list[PrintJob] = []
                 if job is None and not incoming_identity:
                     candidates = [
@@ -2238,7 +2110,6 @@ class PrinterHub:
                         )
                     ]
                     if moonraker_printer:
-                        # Filename alone cannot choose between two admitted copies.
                         active_candidates = [
                             candidate
                             for candidate in candidates
@@ -2260,8 +2131,6 @@ class PrinterHub:
                     else:
                         job = next(iter(candidates), None)
                 if job is None and moonraker_printer and pending_report is not None:
-                    # An admitted command can keep its operational state while
-                    # the same live subscription waits for a history identity.
                     job = next(
                         (
                             candidate
@@ -2335,14 +2204,6 @@ class PrinterHub:
                     )
                 ):
                     return _ReconciledJob(None, None, pending_start=pending_start)
-                # A repeated provider-neutral terminal report arrives after
-                # the active row has already been finished. Select the latest
-                # matching history row so the terminal guard below makes the
-                # update idempotent. A run identity that contradicts that row
-                # means the printer finished another run of the file while
-                # PrintStash was not watching: it becomes its own attempt.
-                # Printing/paused reports intentionally do not use this path
-                # and create a fresh reprint row.
                 if (
                     job is None
                     and not incoming_identity
@@ -2384,14 +2245,6 @@ class PrinterHub:
             ):
                 return None
 
-            # A finished job is history, not the live print — its state never
-            # moves again. When the printer starts a *new* run of the same
-            # file (a fresh printing/paused tick), don't revive the finished
-            # row — fall through to create a new one. Any other tick for a
-            # finished job (a terminal state that disagrees with what's
-            # already recorded, or a stale/delayed poll response racing
-            # behind the one that already closed it out) is a no-op: nothing
-            # should ever flip a job's state back off of a terminal one.
             if job is not None:
                 assert job.id is not None
                 job = production_attempts.lock_job(session, job.id)
@@ -2414,10 +2267,6 @@ class PrinterHub:
                 self._active_job_cache.pop(printer_id, None)
 
             if job is None:
-                # Keep creation and the first observed provider state in one
-                # transaction. Previously a terminal cancellation committed a
-                # default QUEUED row first, so concurrent dashboards briefly
-                # counted a phantom active job before the terminal writeback.
                 if ms_state in (
                     "printing",
                     "paused",
@@ -2512,9 +2361,6 @@ class PrinterHub:
                 if field_name in _BAMBU_ID_FIELDS:
                     current_text = _reported_text(current)
                     if current_text not in (None, "0") and current_text != value:
-                        # Identity matching above rejects this case. Keep the
-                        # guard here so a future selection path cannot
-                        # overwrite an established typed identity.
                         continue
                 if current != value:
                     setattr(job, field_name, value)
@@ -2522,8 +2368,6 @@ class PrinterHub:
             if provider_job_id and job.provider_job_id != provider_job_id:
                 job.provider_job_id = provider_job_id
                 changed = True
-            # Selection never pairs a contradicting run, so a run identity
-            # only fills what the row does not know yet.
             if pending_start is None or (
                 run.run_id is not None and run.started_at is not None
             ):
@@ -2652,17 +2496,10 @@ class PrinterHub:
                     ),
                 )
                 if just_finished and printer is not None:
-                    # The printer's history now holds what it measured for
-                    # this run (energy, an authoritative outcome).
                     history_sync.request(session, printer)
-                # Enqueue the terminal-state notification in the *same*
-                # transaction as the job writeback (transactional outbox).
-                # ``just_finished`` guarantees this fires exactly once per job.
                 if just_finished:
                     event_type = _TERMINAL_EVENT.get(new_state)
                     if event_type is not None:
-                        # job.id is already assigned (existing row, or the
-                        # external placeholder committed above).
                         notifications.enqueue_for_event(
                             session,
                             event_type,
@@ -2683,7 +2520,6 @@ class PrinterHub:
             elif restored_pending:
                 session.commit()
 
-            # Auto-mark the printed revision known_good after a successful print.
             if (
                 just_finished
                 and new_state == PrintJobState.COMPLETED
@@ -2734,7 +2570,6 @@ class PrinterHub:
             with CapacityManager(self._session_factory).hold(
                 f"printer-capture:{job_id}", resources
             ):
-                # Staged beside the library so the capture publishes by hard link.
                 with tempfile.TemporaryDirectory(
                     prefix="printstash-bambu-", dir=settings.staging_dir
                 ) as tmp:

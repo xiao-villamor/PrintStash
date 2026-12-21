@@ -1084,8 +1084,6 @@ class TestSpoolConsumption:
             "dispatch_outcome_unknown" if claimed else "interrupted_before_dispatch"
         )
         assert receipt["can_reconcile"] is False
-        # The worker may see a duplicate finish on its next connection, but
-        # reconnect bootstrap cannot establish a fresh start for this attempt.
         _finish(printer_id, job_id, frames=[_frame("complete", 1000.0)])
         assert spoolman_wire.decrements == []
 
@@ -1366,8 +1364,6 @@ class TestSpoolConsumption:
 
         class AlreadyPrinting(_Moonraker):
             async def subscribe_status(self, on_status, *, stop_event=None):
-                # The initial query saw standby, but the live stream missed
-                # the transition. Only an observed start permits a debit.
                 assert stop_event is not None
                 await on_status(_frame("printing"))
                 await on_status(_frame("complete", 1000.0))
@@ -1688,7 +1684,6 @@ class TestSpoolConsumption:
                     SpoolReservationFence,
                     (receipt.spool_selection_target, receipt.spool_id),
                 )
-                # Terminal staging and the separately committed claim both fence.
                 assert fence.invalidated >= 2
 
         spoolman_wire.before_put = during_send

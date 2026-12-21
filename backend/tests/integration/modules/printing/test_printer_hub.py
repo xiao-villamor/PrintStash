@@ -190,11 +190,8 @@ class TestPrinterHubChaosReconnect:
             async def subscribe_status(self, on_status, *, stop_event=None):
                 attempts["n"] += 1
                 if attempts["n"] == 1:
-                    # One good tick, then the socket dies mid-print (Wi-Fi
-                    # flap / reboot both surface here as a dead transport).
                     await on_status(printing_status)
                     raise ConnectionError("socket dropped mid-print")
-                # Reconnect succeeds; printer resumes reporting live state.
                 await on_status(printing_status)
                 stop.set()
 
@@ -318,8 +315,6 @@ class TestPrinterHubMarkStatus:
         assert p.last_error is None
 
     def test_mark_status_handles_missing_printer(self, printer: Printer, hub):
-        # A printer id that deliberately does not exist: this asserts the worker
-        # tolerates its row having been deleted, so a real one tests the opposite.
         asyncio.run(hub._mark_status(99999, PrinterStatus.OFFLINE, error="gone"))
 
 
@@ -423,8 +418,6 @@ class TestPrinterHubHandleStatus:
     def test_attach_tolerates_a_client_that_is_already_gone(
         self, hub: PrinterHub, db_session: Session
     ) -> None:
-        # A browser that closed the tab between subscribing and the first frame.
-        # Raising out of `attach` here would take down the printer's worker.
         websocket = MagicMock()
         websocket.send_json = AsyncMock(side_effect=RuntimeError("disconnected"))
         printer = build_printer(db_session)
@@ -777,7 +770,6 @@ class TestPrinterHubSyncActiveJob:
             )
 
         asyncio.run(_sync())
-        # Verify the external job was created
         from app.db.session import get_session_factory
 
         with get_session_factory().session() as session:
@@ -1023,8 +1015,6 @@ class TestPrinterHubSyncActiveJob:
         ]
 
         def reconcile(report):
-            # ContextVars do not cross raw ThreadPoolExecutor workers; mirror
-            # the app's asyncio.to_thread propagation explicitly in this unit.
             override_session_factory(factory)
             return hub._sync_active_job_db(
                 printer.id, "printing", "concurrent.gcode", 0.1, report
@@ -1040,7 +1030,6 @@ class TestPrinterHubSyncActiveJob:
             assert rows[0].external_project_id == "project-concurrent"
             assert rows[0].external_task_id == "task-concurrent"
 
-    # Snapshot persistence and artifact capture can write on separate threads.
     @pytest.mark.usefixtures("threaded_hub_db")
     def test_external_bambu_gcode_is_archived_when_cache_is_available(
         self, printer: Printer, hub
@@ -1128,10 +1117,8 @@ class TestPrinterHubSyncActiveJob:
         def _tick(state, progress, stats):
             hub._sync_active_job_db(printer.id, state, "repeat.gcode", progress, stats)
 
-        # First external print: start -> complete.
         _tick("printing", 0.5, {"state": "printing"})
         _tick("complete", 1.0, {"state": "complete", "total_duration": 100})
-        # Second external print of the same file begins.
         _tick("printing", 0.1, {"state": "printing"})
 
         with get_session_factory().session() as session:
@@ -1141,9 +1128,9 @@ class TestPrinterHubSyncActiveJob:
                 .order_by(PrintJob.created_at.asc())  # type: ignore[attr-defined]
             ).all()
         assert len(jobs) == 2, "second print should create a new job, not revive"
-        assert jobs[0].state == PrintJobState.COMPLETED  # first run preserved
+        assert jobs[0].state == PrintJobState.COMPLETED
         assert jobs[0].finished_at is not None
-        assert jobs[1].state == PrintJobState.PRINTING  # new run
+        assert jobs[1].state == PrintJobState.PRINTING
 
     @pytest.mark.parametrize("disconnect", [False, True])
     def test_unnamed_completion_requires_continuous_observation(
@@ -1526,7 +1513,6 @@ class TestPrinterHubSyncActiveJob:
                 material_brand="B",
                 color_hex="#FF0000",
             )
-        # A is the printer's inventory. B answers with a different spool at #7.
         lookup = AsyncMock(
             return_value={
                 "name": "B's red spool",
@@ -1694,8 +1680,6 @@ class TestPrinterHubSyncActiveJob:
     def test_external_capture_downloads_beside_the_library(
         self, printer: Printer, hub: PrinterHub
     ) -> None:
-        # On the library's mount the capture is then published by hard link;
-        # the system temp dir sits outside the data volume, so it never can be.
         requested: list[Path] = []
 
         async def download(_remote: str, staged: Path, *, max_bytes: int) -> None:
@@ -1746,8 +1730,6 @@ class TestPrinterHubSyncActiveJob:
     def test_external_capture_lets_cancellation_propagate(
         self, printer: Printer, hub: PrinterHub
     ) -> None:
-        # Shutdown has to reach the download. Swallowing `CancelledError` here would
-        # leave the hub's worker un-cancellable while a large artifact transfers.
         client = MagicMock()
         client.download_artifact = AsyncMock(side_effect=asyncio.CancelledError())
 

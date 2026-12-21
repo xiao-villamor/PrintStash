@@ -65,8 +65,6 @@ class TestRunId:
         _tick(hub, printer, "printing", run_id="41")
         _tick(hub, printer, "complete", run_id="41")
 
-        # PrintStash was stopped while the printer ran the file again; the
-        # first report it sees is the finished reprint.
         _tick(hub, printer, "complete", run_id="42")
 
         jobs = _recorded_attempts(printer)
@@ -102,7 +100,6 @@ class TestRunId:
             remote_filename=FILE,
         )
 
-        # The printer still shows the last run until the new one starts.
         _tick(hub, printer, "complete", run_id="41")
 
         db_session.refresh(dispatched)
@@ -197,7 +194,6 @@ class TestHistoryRequests:
         assert first is not None
         assert _sync_request(printer).requested_at == first.requested_at  # type: ignore[union-attr]
 
-        # Losing the connection means the next one reads again.
         asyncio.run(hub._provider_offline(printer.id, "lost"))
         asyncio.run(hub._request_history_after_connect(printer.id))
         assert _sync_request(printer).requested_at > first.requested_at  # type: ignore[union-attr,operator]
