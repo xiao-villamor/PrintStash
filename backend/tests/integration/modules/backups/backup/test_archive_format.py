@@ -1,8 +1,10 @@
 """Malformed restore manifests are rejected before any destination is written."""
 
+import gzip
 import io
 import json
 import tarfile
+import tracemalloc
 
 import pytest
 
@@ -86,3 +88,25 @@ class TestRestoreManifest:
             assert archive_format._restore_key_map(archive) == {
                 "files/part.stl": "original-key"
             }
+
+
+class TestWholeArchiveMembers:
+    def test_padding_after_the_end_marker_is_read_in_bounded_memory(self, tmp_path):
+        padding = 64 * 1024 * 1024
+        path = tmp_path / "padded.tar.gz"
+        source = _archive(tmp_path, {"version": "1", "files": []})
+        with gzip.open(path, "wb") as archive:
+            archive.write(source.read_bytes())
+            for _ in range(padding // (1024 * 1024)):
+                archive.write(bytes(1024 * 1024))
+
+        with tarfile.open(path, "r:gz") as archive:
+            tracemalloc.start()
+            try:
+                members = archive_format._whole_archive_members(archive)
+                _current, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+
+        assert [member.name for member in members] == ["manifest.json"]
+        assert peak < padding // 8

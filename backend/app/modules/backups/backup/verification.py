@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import os
@@ -11,6 +12,8 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
+from sqlmodel import select
+
 import app.modules.backups.backup.archive_format as _archive_format_module
 import app.modules.backups.backup.caches as _caches_module
 import app.modules.backups.backup.catalogue as _catalogue_module
@@ -19,6 +22,7 @@ import app.modules.backups.backup.downloads as _downloads_module
 import app.modules.backups.backup.snapshot as _snapshot_module
 import app.modules.backups.backup.targets as _targets_module
 import app.modules.backups.backup_destination as _backup_destination_module
+from app.core.errors import ErrorKind, OperationError
 from app.core.logging import get_logger
 from app.db.models import (
     OwnedStorageObject,
@@ -26,8 +30,16 @@ from app.db.models import (
 )
 from app.db.session import get_session_factory
 from app.modules.administration import audit
+from app.modules.storage.storage_backend.local import LocalStorageBackend
+from app.modules.storage.storage_ownership import provider_ref_for_backend
 
 logger = get_logger(__name__)
+
+_DIGEST_MISMATCH = "backup_digest_mismatch"
+_CHANGED_DOWNLOADS = {
+    "backup_download_digest_mismatch",
+    "backup_download_size_mismatch",
+}
 
 
 class _ProgressReader(io.BufferedReader):
@@ -44,16 +56,50 @@ class _ProgressReader(io.BufferedReader):
         return data
 
 
+def _receipt_sha256(archive: Path) -> str | None:
+    """The digest recorded when this installation took ownership of an archive."""
+    with get_session_factory().session() as session:
+        rows = session.exec(
+            select(OwnedStorageObject).where(
+                OwnedStorageObject.backend == "local",
+                OwnedStorageObject.key == str(archive),
+                OwnedStorageObject.object_kind.in_(  # type: ignore[union-attr]
+                    ("backup", "backup-legacy")
+                ),
+                OwnedStorageObject.state == StorageObjectState.COMMITTED,
+            )
+        ).all()
+        backend = LocalStorageBackend()
+        return next(
+            (
+                row.sha256
+                for row in rows
+                if row.provider_ref
+                == provider_ref_for_backend(backend, namespace=row.namespace)
+            ),
+            None,
+        )
+
+
 def verify_backup(
     backup_id: str,
     *,
     source_ref: str | None = None,
     archive_path: Path | None = None,
+    receipt_sha256: str | None = None,
     record_audit: bool = True,
     progress: Callable[[int], None] | None = None,
     allocate: Callable[[int], None] | None = None,
 ) -> _contracts_module.BackupVerification:
-    """Validate archive structure, manifest membership, sizes, and safe paths."""
+    """Decide whether an archive is whole, self-consistent and the one we own.
+
+    ``receipt_sha256`` is the digest of the exact receipt being verified; without
+    it, the receipt this installation holds for the archive's path applies. A
+    source that cannot be read raises ``OSError`` to a caller that named the
+    file, and ``backup_source_unavailable`` to one that named the backup. The
+    gzip layer is opened here because ``tarfile`` reports a failed first read of
+    the disk as "not a gzip file".
+    """
     explicit_archive = archive_path is not None
     # Keep the narrow helper seam compatible with integrations that replace it
     # with a one-argument callable; source selection is only needed on the
@@ -66,14 +112,17 @@ def verify_backup(
     findings: list[dict[str, str | int]] = []
     manifest: dict | None = None
     members: list[tarfile.TarInfo] = []
+    receipt_sha256 = receipt_sha256 or _receipt_sha256(archive)
+    digest: str | None = None
     try:
         with (
             (
                 _ProgressReader(archive, progress) if progress else archive.open("rb")
             ) as archive_stream,
-            tarfile.open(fileobj=archive_stream, mode="r:gz") as tar,
+            gzip.GzipFile(fileobj=archive_stream, mode="rb") as container,
+            tarfile.open(fileobj=container, mode="r:") as tar,
         ):
-            members = tar.getmembers()
+            members = _archive_format_module._whole_archive_members(tar)
             for member in members:
                 if _archive_format_module._unsafe_member(member):
                     findings.append(
@@ -130,8 +179,22 @@ def verify_backup(
                 except RuntimeError:
                     findings.append({"code": "backup_telemetry_invalid"})
                 findings.extend(_member_findings(tar, members, structure))
-    except tarfile.TarError, OSError, EOFError:
+            if receipt_sha256 is not None or not explicit_archive:
+                archive_stream.seek(0)
+                digest = _archive_format_module._sha256_stream(archive_stream)
+            if receipt_sha256 is not None and digest != receipt_sha256:
+                findings.append({"code": _DIGEST_MISMATCH, "member": "archive"})
+    except _archive_format_module._CORRUPTION:
         findings.append({"code": "backup_manifest_invalid", "member": "archive"})
+    except OSError as exc:
+        if explicit_archive:
+            raise
+        _caches_module.cleanup_backup_cache(archive)
+        if isinstance(exc, FileNotFoundError):
+            raise
+        raise OperationError(
+            "backup_source_unavailable", kind=ErrorKind.UNAVAILABLE
+        ) from exc
 
     manifest_version = str(manifest.get("version")) if manifest else None
     app_compatible = manifest_version in _contracts_module._SUPPORTED_MANIFEST_VERSIONS
@@ -145,13 +208,14 @@ def verify_backup(
     )
     if not explicit_archive:
         if result.valid and result.app_compatible:
+            assert digest is not None
             from app.modules.backups.backup_runs import record_verification
 
             record_verification(
                 backup_id=backup_id,
                 source_ref=source_ref,
                 archive_path=archive,
-                digest=_archive_format_module._sha256_path(archive),
+                digest=digest,
             )
         _caches_module.cleanup_backup_cache(archive)
     if record_audit:
@@ -314,6 +378,8 @@ def verify_backup_ownership(
         if location != "local":
             cache_path = archive
         verify_options = {"archive_path": archive, "record_audit": False}
+        if row.sha256 is not None:
+            verify_options["receipt_sha256"] = row.sha256
         if progress is not None:
             verify_options["progress"] = progress
         if allocate is not None:
@@ -341,11 +407,19 @@ def verify_backup_ownership(
             status="inaccessible",
             error=type(exc).__name__,
         )
+    except RuntimeError as exc:
+        if str(exc) not in _CHANGED_DOWNLOADS:
+            raise
+        return _contracts_module.BackupOwnershipVerification(
+            ownership_id=ownership_id, status="digest", error=str(exc)
+        )
     finally:
         if cache_path is not None:
             _caches_module.cleanup_backup_cache(cache_path)
 
     status = "valid" if result.valid else "corrupt"
+    if any(finding["code"] == _DIGEST_MISMATCH for finding in result.findings):
+        status = "digest"
     return _contracts_module.BackupOwnershipVerification(
         ownership_id=ownership_id,
         status=status,
