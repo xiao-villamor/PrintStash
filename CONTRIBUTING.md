@@ -105,6 +105,12 @@ pnpm format:check  # oxfmt
 pnpm typecheck     # TypeScript 7 native compiler
 ```
 
+For a focused advisory check, run `pnpm lint:review src/features/library/url.ts`
+from `frontend/`, replacing the path with the files under review. This uses
+type information to flag discarded promises, async callbacks in synchronous
+slots, unsafe assignments and missing union cases even with a default.
+Review each warning in context. Keep the standard lint and type checks.
+
 ## Code comments
 
 Express behaviour in names, types and tests. Put non-obvious decisions in
@@ -200,6 +206,20 @@ Open the relevant HTML report under `playwright-report/mesh/` or
 `playwright-report/pr-smoke/`. The matching subdirectory in `test-results/`
 contains the first retry's trace when available. Use a disposable backend
 and test credentials for reproductions. Traces can include request data.
+
+### Check a small Library correction
+
+Run `python3 scripts/review_candidate.py PR_NUMBER MAIN_SHA HEAD_SHA` from
+a trusted checkout with a read-only GitHub CLI session. Pass the full
+commit IDs you reviewed. This optional check reads GitHub metadata and the
+patch without checking out PR code. It recognizes only a one-line English
+Library label correction or consumption of the New collection URL flag.
+It checks independent approval on the head, review threads, merge state,
+the CI workflow and its PR gate, then rereads the PR for changes.
+
+Any other scope, stale result or incomplete evidence requires manual review.
+A candidate still needs independent regression and security checks. The
+command cannot publish, merge or prevent a later change to the base.
 
 ### Compare CI timings
 

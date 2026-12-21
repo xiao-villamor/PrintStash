@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import runpy
 import subprocess
 import sys
@@ -290,6 +291,57 @@ class TestQuickGate:
         assert all(
             jobs[name].get("continue-on-error") is not True for name in gate["needs"]
         )
+
+    @pytest.mark.parametrize(
+        "scenario",
+        [
+            "complete",
+            "empty",
+            "missing",
+            "substituted",
+            "skipped",
+            "cancelled",
+            "failure",
+            "null",
+        ],
+    )
+    def test_gate_requires_exact_successful_groups(self, scenario: str) -> None:
+        jobs = _workflow("ci.yml")["jobs"]
+        gate = jobs["gate"]
+        assert gate["env"]["NEEDS_JSON"] == "${{ toJSON(needs) }}"
+        needs = {job: {"result": "success"} for job in jobs if job != "gate"}
+        if scenario == "empty":
+            needs.clear()
+        elif scenario == "missing":
+            del needs["backend"]
+        elif scenario == "substituted":
+            needs["other"] = needs.pop("backend")
+        elif scenario != "complete":
+            needs["backend"]["result"] = None if scenario == "null" else scenario
+
+        result = subprocess.run(
+            ["bash", "-ec", _commands(gate)],
+            env={**os.environ, "NEEDS_JSON": json.dumps(needs)},
+            capture_output=True,
+        )
+        assert (result.returncode == 0) == (scenario == "complete")
+
+    def test_pr_workflow_keeps_checkouts_read_only(self) -> None:
+        workflow = _workflow("ci.yml")
+        assert workflow["permissions"] == {"contents": "read"}
+        for job in workflow["jobs"].values():
+            assert "permissions" not in job
+            for step in job["steps"]:
+                if step.get("uses", "").startswith("actions/checkout@"):
+                    assert step.get("with", {}).get("persist-credentials") is False
+
+    def test_pr_workflow_uses_immutable_actions(self) -> None:
+        for job in _workflow("ci.yml")["jobs"].values():
+            for step in job["steps"]:
+                if "uses" in step:
+                    assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", step["uses"]), step[
+                        "uses"
+                    ]
 
     def test_checks_native_kernels_with_the_image_toolchain(self) -> None:
         job = _workflow("ci.yml")["jobs"]["native-kernels"]
