@@ -5,19 +5,24 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from sqlmodel import Session, select
+from sqlalchemy import event, inspect
+from sqlmodel import Session, col, create_engine, select
 
 from app.core.config import _overlay, settings
+from app.db.migrate import run_migrations
 from app.db.models import (
     FailureCategory,
     MaterialSlotState,
     MaterialSource,
+    NotificationDelivery,
+    NotificationEventType,
     Printer,
     PrinterMaterialSlot,
     PrinterProvider,
@@ -26,17 +31,29 @@ from app.db.models import (
     PrintFailure,
     PrintJob,
     PrintJobState,
+    ProductionAttempt,
+    SpoolReservationAttempt,
+    SpoolReservationFence,
+    StockAttemptState,
 )
-from app.db.session import get_session_factory
+from app.db.session import (
+    SQLiteSessionFactory,
+    _set_sqlite_pragmas,
+    get_session_factory,
+)
+from app.db.url import normalize_database_url
 from app.modules.administration import runtime_config
 from app.modules.printing import printer_hub as printer_hub_module
 from app.modules.printing.printer_hub import PrinterHub
 from app.runtime.realtime import InProcessBus
+from tests._statements import StatementLog
+from tests.containers import fresh_postgres_database
 from tests.factories import (
     a_gcode_artifact,
     build_file,
     build_material_slot,
     build_model,
+    build_notification_channel,
     build_print_job,
     build_printer,
 )
@@ -1791,6 +1808,338 @@ class TestPrinterHubSyncActiveJob:
             )
         ).one()
         assert decision.resolution == DispatchResolution.REBOUND
+
+
+class _RejectsFirstCommit(SQLiteSessionFactory):
+    def __init__(self) -> None:
+        self.rejected = False
+
+    def session(self) -> Session:
+        session = get_session_factory().session()
+
+        def reject(_session: Session) -> None:
+            if not self.rejected:
+                self.rejected = True
+                raise RuntimeError("commit rejected")
+
+        event.listen(session, "before_commit", reject)
+        return session
+
+
+class TestProviderJobDisappearance:
+    _TARGET = "stock-target"
+    _FILENAME = "vanished.gcode"
+
+    def _committed_run(
+        self, session: Session, name: str, state: PrintJobState = PrintJobState.PAUSED
+    ) -> tuple[int, int, int]:
+        printer = build_printer(session, name=name)
+        job = build_print_job(
+            session,
+            a_gcode_artifact(session, name),
+            printer=printer,
+            state=state,
+            progress=0.4,
+            remote_filename=self._FILENAME,
+            spool_selection_target=self._TARGET,
+        )
+        commitment = SpoolReservationAttempt(
+            job_id=job.id,
+            printer_id=printer.id,
+            plate_index=job.plate_index,
+            selection_target=self._TARGET,
+            demands_g={"7": "60"},
+            state=StockAttemptState.COMMAND_PENDING,
+        )
+        session.add(commitment)
+        session.commit()
+        assert printer.id is not None
+        assert job.id is not None
+        assert commitment.id is not None
+        return printer.id, job.id, commitment.id
+
+    def _notify_failures(self, session: Session) -> None:
+        runtime_config.set_notifications_enabled(session, True)
+        build_notification_channel(session, events=[NotificationEventType.PRINT_FAILED])
+
+    def _report_idle(self, hub: PrinterHub, printer_id: int):
+        return hub._sync_active_job_db(
+            printer_id, "idle", None, 0.0, {"state": "idle", "filename": ""}
+        )
+
+    def _record(self, session: Session) -> dict[str, list[dict]]:
+        session.rollback()
+        session.expire_all()
+        return {
+            model.__name__: [
+                row.model_dump()
+                for row in session.exec(
+                    select(model).order_by(*inspect(model).primary_key)
+                )
+            ]
+            for model in (
+                PrintJob,
+                ProductionAttempt,
+                SpoolReservationAttempt,
+                SpoolReservationFence,
+                NotificationDelivery,
+            )
+        }
+
+    def test_interrupted_jobs_share_one_observation_instant(
+        self, hub, db_session, printer, monkeypatch
+    ):
+        artifact = a_gcode_artifact(db_session, "shared-instant")
+        jobs = [
+            build_print_job(db_session, artifact, printer=printer, state=state)
+            for state in (PrintJobState.PRINTING, PrintJobState.PAUSED)
+        ]
+        first = datetime(2026, 1, 2, 3, 4, 5)
+        ticks = (first + timedelta(seconds=n) for n in range(10))
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: next(ticks))
+
+        self._report_idle(hub, printer.id)
+
+        for job in jobs:
+            db_session.refresh(job)
+            assert job.state is PrintJobState.FAILED
+            assert job.error == "provider_job_disappeared"
+            assert job.finished_at == first
+            assert job.updated_at == first
+
+    def test_execution_keeps_an_unconfirmed_end(self, hub, db_session):
+        printer_id, job_id, _ = self._committed_run(db_session, "execution")
+
+        self._report_idle(hub, printer_id)
+
+        execution = db_session.exec(
+            select(ProductionAttempt).where(ProductionAttempt.job_id == job_id)
+        ).one()
+        assert execution.state is PrintJobState.FAILED
+        assert execution.error == "provider_job_disappeared"
+        assert execution.observed_finished_at is None
+
+    @pytest.mark.parametrize(
+        "state", [PrintJobState.PRINTING, PrintJobState.PAUSED], ids=str
+    )
+    def test_settles_the_spool_commitment(self, hub, db_session, state):
+        printer_id, job_id, commitment_id = self._committed_run(
+            db_session, "stock", state
+        )
+
+        self._report_idle(hub, printer_id)
+
+        db_session.expire_all()
+        execution = db_session.exec(
+            select(ProductionAttempt).where(ProductionAttempt.job_id == job_id)
+        ).one()
+        commitment = db_session.get_one(SpoolReservationAttempt, commitment_id)
+        assert commitment.state is StockAttemptState.TERMINAL
+        assert commitment.production_attempt_id == execution.id
+        assert commitment.version == 2
+        fence = db_session.exec(select(SpoolReservationFence)).one()
+        assert (fence.spool_id, fence.invalidated) == (7, 1)
+
+    @pytest.mark.parametrize(
+        "restarted", [False, True], ids=["same-hub", "restarted-hub"]
+    )
+    def test_repeated_idle_report_does_not_settle_again(
+        self, hub, db_session, restarted
+    ):
+        self._notify_failures(db_session)
+        printer_id, _, _ = self._committed_run(db_session, "repeat")
+        self._report_idle(hub, printer_id)
+        settled = self._record(db_session)
+        assert len(settled["NotificationDelivery"]) == 1
+        assert len(settled["ProductionAttempt"]) == 1
+        repeated_hub = PrinterHub(InProcessBus()) if restarted else hub
+
+        with StatementLog().recording() as repeated:
+            assert self._report_idle(repeated_hub, printer_id) is None
+
+        writes = ("INSERT", "UPDATE", "DELETE")
+        assert self._record(db_session) == settled
+        assert [s.sql for s in repeated.statements if s.sql.startswith(writes)] == []
+
+    @pytest.mark.parametrize(
+        "dialect", ["sqlite", pytest.param("postgres", marks=pytest.mark.postgres)]
+    )
+    def test_concurrent_hubs_settle_the_disappearance_once(self, tmp_path, dialect):
+        url = (
+            fresh_postgres_database("hub_disappearance")
+            if dialect == "postgres"
+            else f"sqlite:///{tmp_path / 'hubs.sqlite'}"
+        )
+        run_migrations(url)
+        engine = create_engine(normalize_database_url(url))
+        if dialect == "sqlite":
+            event.listen(engine, "connect", _set_sqlite_pragmas)
+        factory = SQLiteSessionFactory(engine)
+        start = Barrier(2)
+
+        def reconcile(printer_id: int):
+            hub = PrinterHub(InProcessBus(), session_factory=factory)
+            start.wait(timeout=10)
+            return self._report_idle(hub, printer_id)
+
+        try:
+            with factory.session() as session:
+                self._notify_failures(session)
+                printer_id, _, commitment_id = self._committed_run(session, "race")
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                assert list(executor.map(reconcile, [printer_id] * 2)) == [None, None]
+            with factory.session() as session:
+                assert len(session.exec(select(NotificationDelivery)).all()) == 1
+                assert len(session.exec(select(ProductionAttempt)).all()) == 1
+                commitment = session.get_one(SpoolReservationAttempt, commitment_id)
+                assert commitment.version == 2
+        finally:
+            engine.dispose()
+
+    @pytest.mark.parametrize(
+        "frame",
+        [
+            pytest.param(
+                {"print_stats": {"state": "paused", "filename": ""}}, id="no-filename"
+            ),
+            pytest.param({"print_stats": {"state": ""}}, id="blank-state"),
+            pytest.param({"webhooks": {"state": "startup"}}, id="startup"),
+            pytest.param({"webhooks": {"state": "shutdown"}}, id="shutdown"),
+            pytest.param({"virtual_sdcard": {"progress": 0.0}}, id="sparse"),
+        ],
+    )
+    def test_transient_status_preserves_the_active_job(self, hub, db_session, frame):
+        printer_id, _, _ = self._committed_run(db_session, "transient")
+        before = self._record(db_session)
+
+        asyncio.run(hub._handle_status(printer_id, frame))
+
+        assert self._record(db_session) == before
+
+    def test_connection_loss_preserves_the_active_job(self, hub, db_session):
+        printer_id, _, _ = self._committed_run(db_session, "outage")
+        before = self._record(db_session)
+
+        asyncio.run(hub._provider_offline(printer_id, "connection lost"))
+
+        assert self._record(db_session) == before
+
+    def test_other_printer_retains_its_active_job(self, hub, db_session):
+        idle_printer, vanished, _ = self._committed_run(db_session, "idle")
+        _, other_job, other_commitment = self._committed_run(db_session, "busy")
+        before = self._record(db_session)
+
+        self._report_idle(hub, idle_printer)
+
+        after = self._record(db_session)
+        [untouched] = [r for r in after["PrintJob"] if r["id"] == other_job]
+        assert untouched in before["PrintJob"]
+        [reserved] = [
+            r for r in after["SpoolReservationAttempt"] if r["id"] == other_commitment
+        ]
+        assert reserved in before["SpoolReservationAttempt"]
+        assert [r["job_id"] for r in after["ProductionAttempt"]] == [vanished]
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            pytest.param({"state": PrintJobState.QUEUED}, id="queued"),
+            pytest.param({"state": PrintJobState.UPLOADING}, id="uploading"),
+            pytest.param({"state": PrintJobState.STARTED}, id="started"),
+            pytest.param(
+                {
+                    "state": PrintJobState.FAILED,
+                    "error": "operator_marked_failed",
+                    "finished_at": datetime(2026, 1, 1),
+                },
+                id="already-failed",
+            ),
+            pytest.param(
+                {"state": PrintJobState.PAUSED, "deleted_at": datetime(2026, 1, 1)},
+                id="trashed",
+            ),
+        ],
+    )
+    def test_other_job_on_the_same_printer_is_untouched(
+        self, hub, db_session, overrides
+    ):
+        printer_id, vanished, _ = self._committed_run(db_session, "same-printer")
+        other = build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "neighbor"),
+            printer_id=printer_id,
+            **overrides,
+        )
+        before = other.model_dump()
+
+        self._report_idle(hub, printer_id)
+
+        db_session.refresh(other)
+        assert other.model_dump() == before
+        assert db_session.exec(select(ProductionAttempt.job_id)).all() == [vanished]
+
+    def test_rejected_commit_leaves_settlement_retryable(self, db_session):
+        self._notify_failures(db_session)
+        printer_id, job_id, commitment_id = self._committed_run(db_session, "rollback")
+        before = self._record(db_session)
+        factory = _RejectsFirstCommit()
+        hub = PrinterHub(InProcessBus(), session_factory=factory)
+        hub._active_job_cache[printer_id] = (self._FILENAME, job_id)
+        stats = {"state": "idle", "filename": ""}
+
+        asyncio.run(hub._sync_active_job(printer_id, "idle", None, 0.0, stats))
+        assert factory.rejected
+        assert self._record(db_session) == before
+        assert hub._active_job_cache[printer_id] == (self._FILENAME, job_id)
+
+        asyncio.run(hub._sync_active_job(printer_id, "idle", None, 0.0, stats))
+        assert db_session.get_one(PrintJob, job_id).state is PrintJobState.FAILED
+        commitment = db_session.get_one(SpoolReservationAttempt, commitment_id)
+        assert commitment.version == 2
+        assert len(db_session.exec(select(NotificationDelivery)).all()) == 1
+        assert printer_id not in hub._active_job_cache
+
+    def test_locks_follow_the_shared_settlement_order(self, hub, db_session):
+        printer_id, _, _ = self._committed_run(db_session, "locks")
+
+        with StatementLog().recording() as recorded:
+            self._report_idle(hub, printer_id)
+
+        sql = [" ".join(s.sql.split()) for s in recorded.statements]
+        order = [
+            next(i for i, statement in enumerate(sql) if statement.startswith(prefix))
+            for prefix in (
+                "SELECT printers.id FROM printers",
+                "SELECT print_jobs.id",
+                "SELECT printer_dispatch_leases.printer_id",
+                "SELECT system_config.id FROM system_config",
+                "UPDATE print_jobs SET",
+                "UPDATE spool_reservation_attempts SET",
+            )
+        ]
+        assert order == sorted(order)
+
+    def test_next_print_does_not_revive_the_failed_job(self, hub, db_session, printer):
+        vanished = build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "next-print"),
+            printer=printer,
+            state=PrintJobState.PRINTING,
+            remote_filename=self._FILENAME,
+        )
+        stats = {"state": "printing", "filename": self._FILENAME}
+        hub._sync_active_job_db(printer.id, "printing", self._FILENAME, 0.4, stats)
+        self._report_idle(hub, printer.id)
+
+        hub._sync_active_job_db(printer.id, "printing", self._FILENAME, 0.1, stats)
+
+        db_session.expire_all()
+        rows = db_session.exec(select(PrintJob).order_by(col(PrintJob.id))).all()
+        assert [(row.source, row.state) for row in rows] == [
+            ("vault", PrintJobState.FAILED),
+            ("external", PrintJobState.PRINTING),
+        ]
+        assert rows[0].id == vanished.id
 
 
 class TestGetHubDependency:

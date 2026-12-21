@@ -416,6 +416,44 @@ def _restore_disproved_moonraker_start(
     )
 
 
+def _stage_disappeared_jobs(session: Session, printer_id: int) -> bool:
+    interrupted = session.exec(
+        select(PrintJob)
+        .where(
+            PrintJob.printer_id == printer_id,
+            col(PrintJob.state).in_(_OBSERVED_ACTIVE_JOB_STATES),
+            live(PrintJob),
+        )
+        .order_by(col(PrintJob.id))
+        .with_for_update()
+    ).all()
+    if not interrupted:
+        return False
+    dispatch_leases.lock_stock_settlement(session, interrupted)
+    now = utcnow()
+    for job in interrupted:
+        job.state = PrintJobState.FAILED
+        job.error = "provider_job_disappeared"
+        job.finished_at = now
+        job.updated_at = now
+        production_costing.finish_job_cost(job)
+        production_attempts.record(
+            session,
+            job,
+            observed=True,
+            end_observed=False,
+            terminal_usage=True,
+        )
+        session.add(job)
+        notifications.enqueue_for_event(
+            session,
+            NotificationEventType.PRINT_FAILED,
+            printer_id=printer_id,
+            job=job,
+        )
+    return True
+
+
 _BAMBU_ID_FIELDS = (
     "external_task_id",
     "external_subtask_id",
@@ -1838,39 +1876,7 @@ class PrinterHub:
             begin_write(session, immediate=True)
             production_attempts.lock_printer(session, printer_id)
             if ms_state in _NO_ACTIVE_JOB_STATES:
-                interrupted = session.exec(
-                    select(PrintJob)
-                    .where(
-                        PrintJob.printer_id == printer_id,
-                        PrintJob.state.in_(_OBSERVED_ACTIVE_JOB_STATES),  # type: ignore[union-attr]
-                        live(PrintJob),
-                    )
-                    .order_by(col(PrintJob.id))
-                    .with_for_update()
-                ).all()
-                if interrupted:
-                    dispatch_leases.lock_stock_settlement(session, interrupted)
-                    now = utcnow()
-                    for active_job in interrupted:
-                        active_job.state = PrintJobState.FAILED
-                        active_job.error = "provider_job_disappeared"
-                        active_job.finished_at = now
-                        active_job.updated_at = now
-                        production_costing.finish_job_cost(active_job)
-                        production_attempts.record(
-                            session,
-                            active_job,
-                            observed=True,
-                            end_observed=False,
-                            terminal_usage=True,
-                        )
-                        session.add(active_job)
-                        notifications.enqueue_for_event(
-                            session,
-                            NotificationEventType.PRINT_FAILED,
-                            printer_id=printer_id,
-                            job=active_job,
-                        )
+                if _stage_disappeared_jobs(session, printer_id):
                     session.commit()
                 self._active_job_cache.pop(printer_id, None)
                 return None
