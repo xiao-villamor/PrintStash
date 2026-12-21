@@ -89,6 +89,9 @@ def serve(root: Path, *, dispatcher_factory=Dispatcher) -> None:
             return
         address = root / "broker.sock"
         address.unlink(missing_ok=True)
+        staging = root / "startup.sock"
+        if staging.is_socket():
+            staging.unlink()
         (root / "profile").write_text(profile_identity(), encoding="ascii")
         pending: queue.Queue[Ticket] = queue.Queue(maxsize=16)
         stop = threading.Event()
@@ -291,6 +294,7 @@ def serve(root: Path, *, dispatcher_factory=Dispatcher) -> None:
                     except ValueError, ValidationError:
                         return error(Reason.INVALID_INPUT)
 
+                retire_owner = False
                 try:
                     if render_group:
                         try:
@@ -329,12 +333,6 @@ def serve(root: Path, *, dispatcher_factory=Dispatcher) -> None:
                             # a bad member must not fail another Artifact.
                             for member in group:
                                 member.result = execute_one(member)
-                except MemoryError, RuntimeError, OSError:
-                    for member in group:
-                        if member.result is None:
-                            member.result = error(Reason.DEVICE_FAILED)
-                    failed(root)
-                    stop.set()
                 except ValueError, ValidationError:
                     for member in group:
                         if member.result is None:
@@ -346,7 +344,7 @@ def serve(root: Path, *, dispatcher_factory=Dispatcher) -> None:
                         if member.result is None:
                             member.result = error(Reason.DEVICE_FAILED)
                     failed(root)
-                    stop.set()
+                    retire_owner = True
                 finally:
                     last_used = time.monotonic()
                     for member in group:
@@ -360,6 +358,8 @@ def serve(root: Path, *, dispatcher_factory=Dispatcher) -> None:
                                 else Reason.DEADLINE
                             )
                         member.ready.set()
+                    if retire_owner:
+                        stop.set()
                     # An idle scheduler must not retain retired tickets, arrays
                     # or output frames outside their queue/cache reservations.
                     # Handlers keep their own ticket until delivery completes.
@@ -478,12 +478,14 @@ def serve(root: Path, *, dispatcher_factory=Dispatcher) -> None:
                     else:
                         dispatcher.render_background_requests += 1
                 while not ticket.ready.wait(0.05):
-                    if stop.is_set() or time.monotonic() >= request.deadline:
+                    if stop.is_set():
+                        if ticket.ready.is_set():
+                            break
                         ticket.cancelled.set()
-                        if not stop.is_set():
-                            # Report the actual expiry before closing; an EOF
-                            # otherwise looks like peer cancellation to callers.
-                            send(connection, error(Reason.DEADLINE))
+                        return
+                    if time.monotonic() >= request.deadline:
+                        ticket.cancelled.set()
+                        send(connection, error(Reason.DEADLINE))
                         return
                     if peer_disconnected(connection):
                         ticket.cancelled.set()
@@ -534,9 +536,13 @@ def serve(root: Path, *, dispatcher_factory=Dispatcher) -> None:
 
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
-                server.bind(str(address))
-                os.chmod(address, 0o600)
-                server.listen(16)
+                server.bind(str(staging))
+                try:
+                    os.chmod(staging, 0o600)
+                    server.listen(16)
+                    staging.replace(address)
+                finally:
+                    staging.unlink(missing_ok=True)
                 server.settimeout(0.2)
                 while not stop.is_set():
                     if time.monotonic() - last_used > 300:

@@ -261,7 +261,7 @@ class TestRenderLifecycle:
 
 
 class TestNativeOwnerFailures:
-    @pytest.mark.parametrize("scenario", ["memory", "plugin"])
+    @pytest.mark.parametrize("scenario", ["memory", "plugin", "late-poll"])
     def test_retires_owner_after_native_executor_fault(self, tmp_path, scenario):
         result = subprocess.run(
             [
