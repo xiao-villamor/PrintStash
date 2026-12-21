@@ -273,7 +273,9 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: Verify native mesh renderer contracts
         working-directory: frontend
-        run: pnpm test:mesh
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/mesh
+        run: pnpm test:mesh --fail-on-flaky-tests --output=test-results/mesh
       - name: Verify representation pilot safety contracts
         env:
           PLAYWRIGHT_SKIP_BROWSER_GC: "1"
@@ -283,7 +285,9 @@ jobs:
           node --test frontend/scripts/viewer-representation-pilot.test.mjs
       - name: Verify model lifecycle and backup recovery
         working-directory: frontend
-        run: pnpm test:e2e:pr
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/pr-smoke
+        run: pnpm test:e2e:pr --fail-on-flaky-tests --output=test-results/pr-smoke
       - name: Upload failure evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

@@ -405,12 +405,50 @@ class TestQuickGate:
         assert "test_postgres_group_delete_detaches_its_guide" not in result.stdout
         assert "test_upgrade_preserves_a_document_before_linking_it" in result.stdout
 
-    def test_runs_two_real_browser_smokes(self) -> None:
-        commands = _commands(_workflow("ci.yml")["jobs"]["browser-smoke"])
+    @pytest.mark.parametrize(
+        ("script", "folder"), [("test:mesh", "mesh"), ("test:e2e:pr", "pr-smoke")]
+    )
+    def test_rejects_retry_only_browser_passes(self, script: str, folder: str) -> None:
+        job = _workflow("ci.yml")["jobs"]["browser-smoke"]
+        [step] = [
+            item
+            for item in job["steps"]
+            if item.get("run", "").split()[:2] == ["pnpm", script]
+        ]
+        assert step["working-directory"] == "frontend"
+        assert step["run"] == (
+            f"pnpm {script} --fail-on-flaky-tests --output=test-results/{folder}"
+        )
+        assert (
+            step["env"]["PLAYWRIGHT_HTML_OUTPUT_DIR"] == f"playwright-report/{folder}"
+        )
+        assert not step.get("continue-on-error")
+        assert not step.get("if")
+
+    def test_uploads_browser_evidence_after_failure(self) -> None:
+        job = _workflow("ci.yml")["jobs"]["browser-smoke"]
+        upload = job["steps"][-1]
+        assert upload["uses"].startswith("actions/upload-artifact@")
+        assert upload["if"] == "${{ !cancelled() }}"
+        assert set(upload["with"]["path"].splitlines()) == {
+            "frontend/playwright-report/",
+            "frontend/test-results/",
+        }
+
+    def test_selects_pr_browser_smokes(self) -> None:
         package = json.loads((REPO_ROOT / "frontend/package.json").read_text())
-        assert "pnpm test:e2e:pr" in commands
-        assert package["scripts"]["test:e2e:pr"].endswith("--grep @pr-smoke")
-        for spec in ("models.spec.ts", "backup-recovery.spec.ts"):
+        assert package["scripts"]["test:mesh"] == (
+            "playwright test --config=playwright.mesh.config.ts"
+        )
+        assert package["scripts"]["test:e2e:pr"] == (
+            "playwright test --config=playwright.real.config.ts --grep @pr-smoke"
+        )
+        for spec in (
+            "models.spec.ts",
+            "backup-recovery.spec.ts",
+            "printer-cameras.spec.ts",
+            "library-inspector-send.spec.ts",
+        ):
             source = (REPO_ROOT / "frontend/tests/e2e-real" / spec).read_text()
             assert "@pr-smoke" in source
 
