@@ -22,7 +22,11 @@ from app.db.models import FileType, User
 from app.db.session import get_session
 from app.modules.similarity import candidates, configuration, review, runs, service
 from app.modules.similarity.semantic_search import SearchRequest
-from app.schemas.similarity import SimilarityCandidateDetail, SimilarityCandidatePage
+from app.schemas.similarity import (
+    SimilarityCandidateDetail,
+    SimilarityCandidatePage,
+    SimilarityQueryResult,
+)
 
 router = APIRouter(tags=["similarity"])
 PathId = Annotated[int, Path(ge=1, le=2**63 - 1)]
@@ -184,7 +188,7 @@ def decide_candidate(
     }
 
 
-@router.get("/models/{model_id}/similar")
+@router.get("/models/{model_id}/similar", response_model=SimilarityCandidatePage)
 @allow_scoped_api_key(ApiKeyOperation.READ)
 def model_similar(
     model_id: PathId,
@@ -201,7 +205,11 @@ def model_similar(
     )
 
 
-@router.post("/models/{model_id}/similar/query", dependencies=[Depends(require_auth)])
+@router.post(
+    "/models/{model_id}/similar/query",
+    response_model=SimilarityQueryResult,
+    dependencies=[Depends(require_auth)],
+)
 @allow_scoped_api_key(ApiKeyOperation.EDIT)
 def query_model(
     model_id: PathId,

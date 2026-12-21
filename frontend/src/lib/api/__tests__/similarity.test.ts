@@ -14,8 +14,8 @@ import {
   searchSimilarModels,
   previewSimilaritySelection,
 } from "@/lib/api/similarity";
-import { aSimilarityCandidate } from "@/test-support/similarity";
-import type { SimilarityCandidateDetail } from "@/types/similarity";
+import { aSimilarityCandidate, aSimilarityRun } from "@/test-support/similarity";
+import type { SimilarityCandidateDetail, SimilarityQueryResult } from "@/types/similarity";
 import { expectRequest, fetchMock, lastBody, lastCall, respondWith } from "./_wire";
 
 beforeEach(() => {
@@ -130,6 +130,50 @@ describe("getSimilarityCandidate", () => {
   });
 });
 
+describe("findModelSimilar", () => {
+  it("returns the page together with the run to follow", async () => {
+    const candidate = aSimilarityCandidate({ observations: undefined, summary: {} });
+    const answer = {
+      items: [candidate],
+      next_cursor: "[1,7]",
+      run: {
+        ...aSimilarityRun({ id: 9, scope: "models", scope_ids: [3], counters: { ready: 1 } }),
+        checkpoint: {},
+      },
+    } satisfies SimilarityQueryResult;
+    fetchMock.mockResolvedValueOnce(Response.json(answer));
+
+    const result = await findModelSimilar(3);
+
+    expectRequest("/api/v1/models/3/similar/query", "POST");
+    expect(result.next_cursor).toBe("[1,7]");
+    expect(result.items[0].model_a.name).toBe(candidate.model_a.name);
+    expect(result.run).toEqual(answer.run);
+    expect(result.run.counters.verified).toBeUndefined();
+    expect(result.run.checkpoint.embedding_failure_code).toBeUndefined();
+  });
+
+  it("reports an empty page while its run is queued", async () => {
+    const run = { ...aSimilarityRun({ scope: "models", scope_ids: [3] }), checkpoint: {} };
+    fetchMock.mockResolvedValueOnce(Response.json({ items: [], next_cursor: null, run }));
+
+    const result = await findModelSimilar(3);
+
+    expect(result.items).toEqual([]);
+    expect(result.next_cursor).toBeNull();
+    expect(result.run.state).toBe("queued");
+    expect(result.run.finished_at).toBeNull();
+  });
+
+  it("surfaces an unavailable Model", async () => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ detail: "similarity_scope_unavailable" }, { status: 404 }),
+    );
+
+    await expect(findModelSimilar(3)).rejects.toMatchObject({ status: 404 });
+  });
+});
+
 describe("similarity reads", () => {
   it.each([
     { label: "status", load: () => getSimilarityStatus(), path: "/api/v1/similarity/status" },
@@ -164,10 +208,6 @@ describe("similarity commands", () => {
   it("requests cancellation", async () => {
     await cancelSimilarityRun(8);
     expectRequest("/api/v1/similarity/runs/8/cancel", "POST");
-  });
-  it("queries missing Model work", async () => {
-    await findModelSimilar(3);
-    expectRequest("/api/v1/models/3/similar/query", "POST");
   });
   it("patches only changed settings", async () => {
     await saveSimilaritySettings({ enabled: false });

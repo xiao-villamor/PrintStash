@@ -38991,6 +38991,106 @@
         "title": "SimilarityCandidateRead",
         "type": "object"
       },
+      "SimilarityCheckpoint": {
+        "additionalProperties": true,
+        "description": "Run progress. Other keys are resume positions, not a stable contract.",
+        "properties": {
+          "embedding_failure_code": {
+            "title": "Embedding Failure Code",
+            "type": "string"
+          }
+        },
+        "title": "SimilarityCheckpoint",
+        "type": "object"
+      },
+      "SimilarityCounters": {
+        "additionalProperties": true,
+        "description": "Work counted so far. A phase that has not reported omits its counters.",
+        "properties": {
+          "artifacts_processed": {
+            "title": "Artifacts Processed",
+            "type": "integer"
+          },
+          "cached": {
+            "title": "Cached",
+            "type": "integer"
+          },
+          "candidates": {
+            "title": "Candidates",
+            "type": "integer"
+          },
+          "embedded": {
+            "title": "Embedded",
+            "type": "integer"
+          },
+          "embedding_cached": {
+            "title": "Embedding Cached",
+            "type": "integer"
+          },
+          "embedding_failed": {
+            "title": "Embedding Failed",
+            "type": "integer"
+          },
+          "embedding_stale": {
+            "title": "Embedding Stale",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "implied_by_whole": {
+            "title": "Implied By Whole",
+            "type": "integer"
+          },
+          "observations": {
+            "title": "Observations",
+            "type": "integer"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "integer"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "integer"
+          },
+          "rejected_by_cloud": {
+            "title": "Rejected By Cloud",
+            "type": "integer"
+          },
+          "shortlisted": {
+            "title": "Shortlisted",
+            "type": "integer"
+          },
+          "skipped_by_budget": {
+            "title": "Skipped By Budget",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "integer"
+          },
+          "unsupported": {
+            "title": "Unsupported",
+            "type": "integer"
+          },
+          "verification_cached": {
+            "title": "Verification Cached",
+            "type": "integer"
+          },
+          "verification_failed": {
+            "title": "Verification Failed",
+            "type": "integer"
+          },
+          "verified": {
+            "title": "Verified",
+            "type": "integer"
+          }
+        },
+        "title": "SimilarityCounters",
+        "type": "object"
+      },
       "SimilarityEvidence": {
         "additionalProperties": true,
         "properties": {
@@ -39306,6 +39406,195 @@
           "quantity"
         ],
         "title": "SimilarityPart",
+        "type": "object"
+      },
+      "SimilarityQueryResult": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SimilarityCandidateRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "run": {
+            "$ref": "#/components/schemas/SimilarityRunRead"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "run"
+        ],
+        "title": "SimilarityQueryResult",
+        "type": "object"
+      },
+      "SimilarityRunRead": {
+        "properties": {
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          },
+          "algorithm_version": {
+            "title": "Algorithm Version",
+            "type": "string"
+          },
+          "cancel_requested": {
+            "title": "Cancel Requested",
+            "type": "boolean"
+          },
+          "checkpoint": {
+            "$ref": "#/components/schemas/SimilarityCheckpoint"
+          },
+          "counters": {
+            "$ref": "#/components/schemas/SimilarityCounters"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "cutoff": {
+            "format": "date-time",
+            "title": "Cutoff",
+            "type": "string"
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "peak_rss_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak Rss Bytes"
+          },
+          "phase": {
+            "enum": [
+              "fingerprint",
+              "embeddings",
+              "candidates"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "library",
+              "collections",
+              "models",
+              "sources"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "scope_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Scope Ids",
+            "type": "array"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "cancelling",
+              "cancelled",
+              "completed",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "trigger": {
+            "enum": [
+              "manual",
+              "schedule",
+              "ingest"
+            ],
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "actor_id",
+          "scope",
+          "scope_ids",
+          "algorithm_version",
+          "state",
+          "phase",
+          "checkpoint",
+          "counters",
+          "cutoff",
+          "cancel_requested",
+          "failure_code",
+          "trigger",
+          "peak_rss_bytes",
+          "created_at",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "SimilarityRunRead",
         "type": "object"
       },
       "SimilaritySource": {
@@ -66504,7 +66793,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityCandidatePage"
+                }
               }
             },
             "description": "Successful Response"
@@ -66627,7 +66918,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityQueryResult"
+                }
               }
             },
             "description": "Successful Response"

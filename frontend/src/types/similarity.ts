@@ -156,6 +156,12 @@ export interface SimilarityPage {
   items: Omit<SimilarityCandidate, "observations" | "observations_truncated">[];
   next_cursor: string | null;
 }
+export interface SimilarityQueryRun extends SimilarityRun {
+  checkpoint: NonNullable<SimilarityRun["checkpoint"]>;
+}
+export interface SimilarityQueryResult extends SimilarityPage {
+  run: SimilarityQueryRun;
+}
 export interface SimilarityFilters {
   evidence_class?: EvidenceClass;
   review_state?: ReviewState;

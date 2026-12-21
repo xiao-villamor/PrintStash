@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import event
 from sqlmodel import select
 
+from app.core.time import utcnow
 from app.db.models import (
     CollectionRole,
     GeometryFingerprint,
@@ -487,6 +488,306 @@ class TestPersistedResults:
 
         assert response.status_code == 503
         assert response.json()["detail"] == "restore_in_progress"
+
+
+@pytest.fixture
+def enabled_similarity(client, auth_headers):
+    client.patch(
+        "/api/v1/similarity/settings", json={"enabled": True}, headers=auth_headers
+    ).raise_for_status()
+
+
+RUN_FIELDS = {
+    "id",
+    "actor_id",
+    "scope",
+    "scope_ids",
+    "algorithm_version",
+    "state",
+    "phase",
+    "checkpoint",
+    "counters",
+    "cutoff",
+    "cancel_requested",
+    "failure_code",
+    "trigger",
+    "peak_rss_bytes",
+    "created_at",
+    "started_at",
+    "finished_at",
+}
+
+
+@pytest.mark.usefixtures("enabled_similarity")
+class TestModelSimilar:
+    @staticmethod
+    def path(model_id):
+        return f"/api/v1/models/{model_id}/similar"
+
+    def test_query_returns_current_evidence(
+        self, client, auth_headers, current_pair, db_session
+    ):
+        observation = db_session.exec(select(SimilarityCandidateObservation)).one()
+        proof = {
+            "transform": [[1, 0, 0, 2], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+            "voxel_iou": None,
+            "version": "surface-verification-v4",
+            "sampled_surface_chamfer": 0.01,
+        }
+        current_pair.primary_lineage_key = observation.lineage_key
+        current_pair.summary_json = observation.evidence_json = json.dumps(proof)
+        db_session.commit()
+
+        response = client.post(
+            f"{self.path(current_pair.model_a_id)}/query", headers=auth_headers
+        )
+
+        assert response.status_code == 200
+        result = response.json()
+        assert set(result) == {"items", "next_cursor", "run"}
+        assert result["next_cursor"] is None
+        [item] = result["items"]
+        assert item["summary"] == proof
+        assert item["freshness"] == "current"
+        assert item["stale_reason"] is None
+        assert "observations" not in item
+        queue = client.get("/api/v1/similarity/candidates", headers=auth_headers)
+        assert result["items"] == queue.json()["items"]
+
+    def test_query_describes_queued_run(
+        self, client, auth_headers, make_model, db_session
+    ):
+        model = make_model()
+        response = client.post(f"{self.path(model.id)}/query", headers=auth_headers)
+
+        assert response.status_code == 200
+        assert response.json()["items"] == []
+        assert response.json()["next_cursor"] is None
+        run = db_session.exec(select(SimilarityRun)).one()
+        assert response.json()["run"] == {
+            "id": run.id,
+            "actor_id": run.actor_id,
+            "scope": "models",
+            "scope_ids": [model.id],
+            "algorithm_version": run.algorithm_version,
+            "state": "queued",
+            "phase": "fingerprint",
+            "checkpoint": {},
+            "counters": {},
+            "cutoff": run.cutoff.isoformat(),
+            "cancel_requested": False,
+            "failure_code": None,
+            "trigger": "manual",
+            "peak_rss_bytes": None,
+            "created_at": run.created_at.isoformat(),
+            "started_at": None,
+            "finished_at": None,
+        }
+
+    def test_query_reuses_active_run(
+        self, client, make_user, headers_for, make_model, make_similarity_run
+    ):
+        admin, other = make_user(superuser=True), make_user(superuser=True)
+        model = make_model()
+        make_similarity_run(other, model_ids=(model.id,))
+        counters = {"ready": 2, "verified": 1, "implied_by_whole": 3, "retired": 1}
+        checkpoint = {"fingerprint_id": 8, "embedding_failure_code": "unavailable"}
+        active = make_similarity_run(
+            admin,
+            model_ids=(model.id,),
+            state="running",
+            phase="candidates",
+            writer="job:1",
+            started_at=utcnow(),
+            settings_json=json.dumps({"private_setting": "secret"}),
+            counters_json=json.dumps(counters),
+            checkpoint_json=json.dumps(checkpoint | {"pending_pairs": [[1, 2]]}),
+        )
+
+        response = client.post(
+            f"{self.path(model.id)}/query", headers=headers_for(admin)
+        )
+
+        assert response.status_code == 200
+        run = response.json()["run"]
+        assert set(run) == RUN_FIELDS
+        assert run["id"] == active.id
+        assert run["state"] == "running"
+        assert run["phase"] == "candidates"
+        assert run["started_at"] == active.started_at.isoformat()
+        assert run["counters"] == counters
+        assert run["checkpoint"] == checkpoint
+        assert "secret" not in response.text
+
+    def test_query_cursor_continues_model_page(
+        self,
+        client,
+        auth_headers,
+        make_model,
+        make_file,
+        make_geometry_fingerprint,
+        make_similarity_candidate,
+        make_similarity_observation,
+    ):
+        target = make_model()
+        source = make_geometry_fingerprint(make_file(target), state="ready")
+        expected = []
+        for _ in range(101):
+            other = make_model()
+            pair = make_similarity_candidate(target, other)
+            make_similarity_observation(
+                pair,
+                source,
+                make_geometry_fingerprint(make_file(other), state="ready"),
+            )
+            expected.append(pair.id)
+
+        first = client.post(f"{self.path(target.id)}/query", headers=auth_headers)
+        assert first.status_code == 200
+        cursor = first.json()["next_cursor"]
+        assert isinstance(cursor, str)
+        last = client.get(
+            self.path(target.id), params={"cursor": cursor}, headers=auth_headers
+        )
+
+        assert last.status_code == 200
+        assert last.json()["next_cursor"] is None
+        items = first.json()["items"] + last.json()["items"]
+        assert [item["id"] for item in items] == expected
+
+    def test_read_returns_empty_page(
+        self, client, auth_headers, make_model, db_session
+    ):
+        response = client.get(self.path(make_model().id), headers=auth_headers)
+
+        assert response.status_code == 200
+        assert response.json() == {"items": [], "next_cursor": None}
+        assert db_session.exec(select(SimilarityRun)).all() == []
+
+    def test_query_omits_evidence_without_sources(
+        self, client, auth_headers, current_pair, db_session
+    ):
+        observation = db_session.exec(select(SimilarityCandidateObservation)).one()
+        db_session.delete(
+            db_session.get(GeometryFingerprint, observation.fingerprint_a_id)
+        )
+        db_session.commit()
+        path = self.path(current_pair.model_a_id)
+
+        query = client.post(f"{path}/query", headers=auth_headers)
+        cached = client.get(path, headers=auth_headers)
+
+        assert query.status_code == cached.status_code == 200
+        assert query.json()["items"] == []
+        [item] = cached.json()["items"]
+        assert item["id"] == current_pair.id
+        assert item["freshness"] == "stale"
+        assert item["stale_reason"] == "source_changed_or_unavailable"
+        assert item["allowed_actions"] == ["reject", "later", "reopen"]
+        assert item["summary"] == {}
+        assert item["primary_lineage_key"] is None
+
+    @pytest.mark.parametrize("method", ["get", "post"], ids=["read", "query"])
+    @pytest.mark.parametrize(
+        "role,trashed",
+        [
+            (None, False),
+            (CollectionRole.VIEW, False),
+            (CollectionRole.EDIT, True),
+        ],
+        ids=["hidden", "view-only", "trashed"],
+    )
+    def test_refuses_unavailable_model(
+        self,
+        client,
+        db_session,
+        make_user,
+        headers_for,
+        make_collection,
+        make_model,
+        method,
+        role,
+        trashed,
+    ):
+        editor = make_user()
+        shelf = make_collection()
+        if role is not None:
+            grant_collection_role(db_session, editor, shelf, role)
+        model = make_model("Private model", collection=shelf, trashed=trashed)
+        path = self.path(model.id) + ("/query" if method == "post" else "")
+
+        response = client.request(method, path, headers=headers_for(editor))
+
+        assert response.status_code == 404
+        assert response.json() == {"detail": "similarity_scope_unavailable"}
+        assert db_session.exec(select(SimilarityRun)).all() == []
+
+    @pytest.mark.parametrize("method", ["get", "post"], ids=["read", "query"])
+    @pytest.mark.parametrize("trashed", [False, True], ids=["restricted", "trashed"])
+    def test_conceals_unavailable_match(
+        self,
+        client,
+        db_session,
+        make_user,
+        headers_for,
+        make_collection,
+        make_model,
+        make_file,
+        make_geometry_fingerprint,
+        make_similarity_candidate,
+        make_similarity_observation,
+        method,
+        trashed,
+    ):
+        editor = make_user()
+        shelf = make_collection()
+        grant_collection_role(db_session, editor, shelf, CollectionRole.EDIT)
+        model = make_model(collection=shelf)
+        match = make_model(
+            "Private match",
+            collection=shelf if trashed else make_collection("Private"),
+            trashed=trashed,
+        )
+        make_similarity_observation(
+            make_similarity_candidate(model, match),
+            make_geometry_fingerprint(make_file(model), state="ready"),
+            make_geometry_fingerprint(make_file(match), state="ready"),
+        )
+        path = self.path(model.id) + ("/query" if method == "post" else "")
+
+        response = client.request(method, path, headers=headers_for(editor))
+
+        assert response.status_code == 200
+        assert response.json()["items"] == []
+        assert response.json()["next_cursor"] is None
+        assert "Private match" not in response.text
+
+    def test_query_refuses_read_token(
+        self, client, make_user, headers_for, make_model, db_session
+    ):
+        headers = headers_for(make_user(superuser=True), scope="read")
+        path = self.path(make_model().id)
+
+        assert client.get(path, headers=headers).status_code == 200
+        refused = client.post(f"{path}/query", headers=headers)
+        assert refused.status_code == 401
+        assert refused.json() == {"detail": "insufficient_scope"}
+        assert db_session.exec(select(SimilarityRun)).all() == []
+
+    def test_query_refuses_disabled_analysis(
+        self, client, auth_headers, current_pair, db_session
+    ):
+        client.patch(
+            "/api/v1/similarity/settings", json={"enabled": False}, headers=auth_headers
+        ).raise_for_status()
+
+        response = client.post(
+            f"{self.path(current_pair.model_a_id)}/query", headers=auth_headers
+        )
+
+        assert response.status_code == 409
+        assert response.json() == {"detail": "similarity_disabled"}
+        assert db_session.exec(select(SimilarityRun)).all() == []
 
 
 class TestRunScopeInput:
