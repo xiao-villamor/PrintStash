@@ -17,7 +17,7 @@ import stat
 from io import BytesIO
 from pathlib import Path
 from threading import Barrier, Thread
-from typing import Iterator
+from typing import Callable, Iterator
 
 import pytest
 
@@ -65,6 +65,30 @@ def _flicker_root_identity(
         return result
 
     monkeypatch.setattr(storage_local.os, "stat", flickering_stat)
+
+
+def _descriptors_under(root: Path) -> list[str]:
+    """Paths below *root* that this process still holds open, directories too."""
+    held = []
+    for descriptor in os.listdir("/proc/self/fd"):
+        try:
+            target = os.readlink(f"/proc/self/fd/{descriptor}")
+        except FileNotFoundError:
+            continue
+        if Path(target).is_relative_to(root):
+            held.append(target)
+    return held
+
+
+def _before_link(monkeypatch: pytest.MonkeyPatch, change: Callable[[], None]) -> None:
+    """Apply *change* after the destination is pinned, just before link(2)."""
+    real_link = storage_local.os.link
+
+    def link(source, target, **kwargs):
+        change()
+        return real_link(source, target, **kwargs)
+
+    monkeypatch.setattr(storage_local.os, "link", link)
 
 
 @pytest.fixture
@@ -677,6 +701,117 @@ class TestMoveIn:
             configured_backend.move_in(staged, str(tmp_path / "files" / "part.stl"))
 
         assert staged.read_bytes() == STAGED_BYTES
+
+    def test_hard_links_into_an_external_root(
+        self, configured_backend: LocalStorageBackend, tmp_path: Path
+    ) -> None:
+        root = tmp_path / "nas"
+        root.mkdir()
+        backend = LocalStorageBackend(external_roots=(root,))
+        staged = _staged(tmp_path)
+        staged_inode = staged.stat().st_ino
+        destination = root / "collections" / "part.stl"
+
+        backend.move_in(staged, str(destination))
+
+        assert destination.stat().st_ino == staged_inode
+
+    def test_refuses_an_external_root_replaced_while_linking(
+        self,
+        configured_backend: LocalStorageBackend,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        root = tmp_path / "nas"
+        root.mkdir()
+        backend = LocalStorageBackend(external_roots=(root,))
+        staged = _staged(tmp_path)
+
+        def remount() -> None:
+            root.rename(tmp_path / "old-mount")
+            root.mkdir()
+
+        _before_link(monkeypatch, remount)
+
+        with pytest.raises(StorageConfigurationError, match="storage_root_changed"):
+            backend.move_in(staged, str(root / "part.stl"))
+
+        assert staged.read_bytes() == STAGED_BYTES
+        assert _descriptors_under(tmp_path) == []
+
+    def test_refuses_an_external_marker_changed_while_linking(
+        self,
+        configured_backend: LocalStorageBackend,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        root = tmp_path / "nas"
+        root.mkdir()
+        expected = {
+            "format": 1,
+            "installation": "a" * 64,
+            "role": "external-library",
+            "library_id": 7,
+            "root_identity": "b" * 64,
+        }
+        marker = root / ".printstash-external-root.json"
+        marker.write_text(json.dumps(expected), encoding="utf-8")
+        backend = LocalStorageBackend(
+            external_roots=(root,), external_root_bindings={root: expected}
+        )
+        staged = _staged(tmp_path)
+        _before_link(
+            monkeypatch,
+            lambda: marker.write_text(
+                json.dumps({**expected, "library_id": 8}), encoding="utf-8"
+            ),
+        )
+
+        with pytest.raises(
+            StorageConfigurationError, match="external_root_binding_changed"
+        ):
+            backend.move_in(staged, str(root / "part.stl"))
+
+        assert staged.read_bytes() == STAGED_BYTES
+        assert _descriptors_under(tmp_path) == []
+
+    def test_refuses_a_library_marker_changed_while_linking(
+        self,
+        configured_backend: LocalStorageBackend,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        marker = tmp_path / "files" / ".printstash-storage-root.json"
+        staged = _staged(tmp_path)
+        _before_link(monkeypatch, lambda: marker.unlink())
+
+        with pytest.raises(StorageConfigurationError, match="storage_root_changed"):
+            configured_backend.move_in(staged, str(tmp_path / "files" / "part.stl"))
+
+        assert staged.read_bytes() == STAGED_BYTES
+        assert _descriptors_under(tmp_path) == []
+
+    @pytest.mark.parametrize("occupied", [False, True], ids=["published", "collision"])
+    @pytest.mark.parametrize("directory", ["files", "nas", "backups"])
+    def test_releases_every_directory_it_opened(
+        self,
+        configured_backend: LocalStorageBackend,
+        tmp_path: Path,
+        directory: str,
+        occupied: bool,
+    ) -> None:
+        (tmp_path / "nas").mkdir()
+        backend = LocalStorageBackend(external_roots=(tmp_path / "nas",))
+        destination = tmp_path / directory / "part.stl"
+        staged = _staged(tmp_path)
+        if occupied:
+            destination.write_bytes(b"owned")
+            with pytest.raises(StorageCollisionError):
+                backend.move_in(staged, str(destination))
+        else:
+            backend.move_in(staged, str(destination))
+
+        assert _descriptors_under(tmp_path) == []
 
 
 class TestEnsureSetup:

@@ -16,7 +16,7 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, BinaryIO, Iterator
+from typing import IO, TYPE_CHECKING, BinaryIO, Iterator, NoReturn
 
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
@@ -27,6 +27,8 @@ from app.modules.storage.storage_identity import StorageTargetIdentity
 from app.runtime.maintenance import guarded_storage_destruction
 
 if TYPE_CHECKING:
+    from botocore.exceptions import ClientError
+
     from app.modules.storage.storage_providers import TransportSpec
 
 
@@ -131,10 +133,10 @@ class _RangeBody(Iterator[bytes]):
         self.body.close()
 
 
-def _raise_s3_missing_object(exc: Exception, key: str) -> None:
+def _raise_s3_missing_object(exc: ClientError, key: str) -> NoReturn:
     """Translate only object-missing responses; preserve all other failures."""
 
-    code = exc.response.get("Error", {}).get("Code")  # type: ignore[attr-defined]
+    code = exc.response.get("Error", {}).get("Code")
     if code in _S3_MISSING_OBJECT_CODES:
         raise FileNotFoundError(key) from exc
     raise exc
