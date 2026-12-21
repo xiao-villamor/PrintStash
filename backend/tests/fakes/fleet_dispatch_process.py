@@ -9,8 +9,12 @@ shutdown hook runs here.
 from __future__ import annotations
 
 import asyncio
+import os
 from functools import partial
 
+from sqlmodel import Session
+
+from app.core.config import settings
 from app.modules.printing.printer_jobs import dispatch_next
 from app.modules.printing.printer_provider import (
     build_provider_registry,
@@ -18,6 +22,22 @@ from app.modules.printing.printer_provider import (
 )
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_backend.runtime import bind_backend
+from tests.paths import BACKEND_DIR
+
+
+def environment_for(session: Session) -> dict[str, str]:
+    """Point the child process at the parent's vault."""
+    return {
+        **os.environ,
+        "PYTHONPATH": str(BACKEND_DIR),
+        "VAULT_DB_URL": session.get_bind().engine.url.render_as_string(False),
+        "VAULT_SECRETS_KEY": settings.secrets_key,
+        "VAULT_STORAGE_IDENTITY": settings.storage_identity,
+        "VAULT_DATA_DIR": str(settings.data_dir),
+        "VAULT_THUMB_DIR": str(settings.thumb_dir),
+        "VAULT_STAGING_DIR": str(settings.staging_dir),
+    }
+
 
 if __name__ == "__main__":
     bind_backend(LocalStorageBackend())
