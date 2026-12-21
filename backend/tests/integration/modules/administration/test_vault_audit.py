@@ -10,11 +10,13 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from botocore.exceptions import ClientError
 from sqlmodel import Session, select
 
 import app.modules.backups.backup.catalogue as backup_catalogue
 import app.modules.backups.backup.contracts as backup_contracts
 import app.modules.backups.backup.creation as backup_creation
+import app.modules.backups.backup.downloads as backup_downloads
 import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
 from app.core.errors import ErrorKind, OperationError
@@ -42,6 +44,7 @@ from app.db.models import (
     VaultAuditSeverity,
 )
 from app.modules.administration import vault_audit
+from app.modules.backups.backup_destination import BackupDestinationError
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_utils import (
     OwnedBlob,
@@ -1593,6 +1596,64 @@ class TestCheckBackups:
             ]
         assert finished.state == VaultAuditRunState.COMPLETED
         assert sorted(damaged) == sorted([copies[0], copies[2]])
+
+    @pytest.mark.parametrize("trigger", ["manual", "scheduled"])
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            RuntimeError("backup is in S3 but no S3 client is available"),
+            BackupDestinationError("backup_remote_read_failed"),
+            ClientError({"Error": {"Code": "500"}}, "GetObject"),
+        ],
+        ids=["no-client", "opendal-read", "s3-get"],
+    )
+    def test_an_unreachable_backup_does_not_hide_the_ones_after_it(
+        self,
+        backup_env: BackupEnv,
+        monkeypatch: pytest.MonkeyPatch,
+        trigger: str,
+        failure: Exception,
+    ) -> None:
+        with backup_env.new_session() as session:
+            unreachable = build_owned_storage_object(
+                session,
+                backend="backup-s3",
+                key="printstash-backups/printstash-backup-20240101-000000-abc123.tar.gz",
+                object_kind="backup",
+            ).id
+        seed_model_with_blob(backup_env, name="Audited", content=b"solid audited")
+        archive = Path(backup_creation.create_backup().path)
+        own_damaged_copy(backup_env, archive, DAMAGE["bad-crc"](archive.read_bytes()))
+
+        def refuse(_meta, **_options):
+            raise failure
+
+        monkeypatch.setattr(backup_downloads, "_download_backup_to_local", refuse)
+        with backup_env.new_session() as session:
+            run = _make_run(
+                session, _make_user(session, "audit-owner"), VaultAuditMode.FULL
+            )
+            run.trigger = trigger
+            session.add(run)
+            session.commit()
+            run_id = run.id
+
+        vault_audit.execute_run(run_id)
+
+        with backup_env.new_session() as session:
+            finished = session.get(VaultAuditRun, run_id)
+            findings = [
+                (finding.code, json.loads(finding.details_json)["ownership_id"])
+                for finding in session.exec(
+                    select(VaultAuditFinding).where(
+                        VaultAuditFinding.run_id == run_id,
+                        VaultAuditFinding.resource_type == "backup",
+                    )
+                ).all()
+            ]
+        assert finished.state == VaultAuditRunState.COMPLETED
+        assert findings[0] == ("backup_storage_inaccessible", unreachable)
+        assert len(findings) == 2
 
     def test_check_backups_stops_when_cancelled(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch

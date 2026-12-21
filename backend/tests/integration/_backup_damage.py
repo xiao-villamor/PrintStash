@@ -2,6 +2,7 @@
 
 Verification, upload, adoption and restore must refuse the same archives, so the
 service, router and audit tests draw every damaged copy from this one catalogue.
+Unlisted damage leaves no readable manifest, so such a backup is never offered.
 """
 
 from __future__ import annotations
@@ -130,6 +131,23 @@ def _wrong_hash(payload: bytes) -> bytes:
     return pack(members)
 
 
+def _invalid_header(payload: bytes) -> bytes:
+    """A PAX record whose number is not one: ``tarfile`` raises ``ValueError``."""
+    members = unpack(payload)
+    members[_first_blob(members)][0].pax_headers = {"GNU.sparse.realsize": "abc"}
+    return pack(members)
+
+
+def _nested_manifest(payload: bytes) -> bytes:
+    """JSON nested past the parser's limit: a ``RecursionError``."""
+    return pack(
+        [
+            (info, b"[" * 200_000 if info.name == "manifest.json" else content)
+            for info, content in unpack(payload)
+        ]
+    )
+
+
 CONTAINER_DAMAGE: dict[str, Damage] = {
     "bad-crc": _bad_checksum,
     "truncated-half": lambda payload: payload[: len(payload) // 2],
@@ -141,6 +159,7 @@ CONTAINER_DAMAGE: dict[str, Damage] = {
 }
 
 MEMBER_DAMAGE: dict[str, Damage] = {
+    "invalid-header": _invalid_header,
     "unexpected-member": _unexpected_member,
     "duplicate-member": _duplicate_member,
     "missing-member": _missing_member,
@@ -148,7 +167,19 @@ MEMBER_DAMAGE: dict[str, Damage] = {
     "wrong-hash": _wrong_hash,
 }
 
-DAMAGE = CONTAINER_DAMAGE | MEMBER_DAMAGE
+LISTED_DAMAGE = CONTAINER_DAMAGE | MEMBER_DAMAGE
+
+UNLISTED_DAMAGE: dict[str, Damage] = {
+    "empty": lambda _payload: b"",
+    "not-gzip": lambda _payload: b"PK" + bytes(512),
+    "truncated-start": lambda payload: payload[:200],
+    "flipped-start": lambda payload: (
+        payload[:20] + bytes([payload[20] ^ 0xFF]) + payload[21:]
+    ),
+    "nested-manifest": _nested_manifest,
+}
+
+DAMAGE = LISTED_DAMAGE | UNLISTED_DAMAGE
 
 
 def own_damaged_copy(env: BackupEnv, archive: Path, payload: bytes) -> None:

@@ -9,6 +9,7 @@ from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, select
 
@@ -43,6 +44,7 @@ from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.administration import audit
 from app.modules.administration.vault_audit_results import finding_details
+from app.modules.backups.backup.contracts import BackupOwnershipVerification
 from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_utils import OwnedBlob, ownership_snapshot
@@ -823,6 +825,15 @@ def _check_backups(
             )
         except AuditWindowExpired:
             return
+        except OperationError, SQLAlchemyError:
+            raise
+        except Exception as exc:
+            logger.exception("backup %s could not be audited", row.id)
+            result = BackupOwnershipVerification(
+                ownership_id=int(row.id),
+                status="inaccessible",
+                error=type(exc).__name__,
+            )
         if result.status == "valid":
             continue
         if result.status in {"missing", "inaccessible"}:

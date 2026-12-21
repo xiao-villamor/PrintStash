@@ -24,6 +24,7 @@ import app.modules.backups.backup.catalogue as backup_catalogue
 import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
 from app.core.config import settings
+from app.core.errors import OperationError
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import (
@@ -453,9 +454,13 @@ def find_backup_witness() -> BackupWitness | None:
         evidence = _source_identity_evidence(meta)
         if evidence is None:
             continue
-        verification = backup_verification.verify_backup(
-            meta.id, source_ref=meta.source_ref
-        )
+        try:
+            verification = backup_verification.verify_backup(
+                meta.id, source_ref=meta.source_ref
+            )
+        except OperationError as exc:
+            logger.warning("backup witness %s skipped: %s", meta.id, exc.code)
+            continue
         if not verification.valid or not verification.app_compatible:
             continue
         if _source_identity_evidence(meta) != evidence:
@@ -630,9 +635,12 @@ def _reverify_backup(run: GcRun) -> None:
     if source is None:
         raise GcSafetyError("gc_backup_witness_missing")
     _require_unchanged_identity(run, source)
-    verification = backup_verification.verify_backup(
-        run.backup_id, source_ref=run.backup_source_ref
-    )
+    try:
+        verification = backup_verification.verify_backup(
+            run.backup_id, source_ref=run.backup_source_ref
+        )
+    except OperationError as exc:
+        raise GcSafetyError("gc_backup_witness_invalid") from exc
     if not verification.valid or not verification.app_compatible:
         raise GcSafetyError("gc_backup_witness_invalid")
     _require_unchanged_identity(run, source)

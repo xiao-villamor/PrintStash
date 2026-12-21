@@ -20,6 +20,7 @@ from app.modules.backups.backup.verification import (
     verify_backup,
     verify_backup_ownership,
 )
+from tests.factories import build_owned_storage_object
 from tests.integration._backup_damage import DAMAGE, altered, own_damaged_copy
 from tests.integration._backup_harness import BackupEnv, seed_model_with_blob
 
@@ -71,6 +72,27 @@ class TestVerifyBackup:
         result = verify_backup(stored.id, archive_path=archive, record_audit=False)
 
         assert result.valid is False
+
+    def test_a_receipt_from_other_storage_does_not_apply(
+        self, backup_env: BackupEnv, stored
+    ) -> None:
+        """Two storages can hold a receipt for one path; only this one's counts."""
+        with backup_env.new_session() as session:
+            build_owned_storage_object(
+                session,
+                backend="local",
+                key=stored.path,
+                object_kind="backup",
+                provider_ref="0" * 64,
+                sha256="0" * 64,
+                namespace="elsewhere",
+            )
+
+        result = verify_backup(
+            stored.id, archive_path=Path(stored.path), record_audit=False
+        )
+
+        assert result.findings == []
 
     def test_refused_bytes_keep_the_last_good_verification(self, stored) -> None:
         assert verify_backup(stored.id).valid is True

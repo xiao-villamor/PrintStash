@@ -60,6 +60,8 @@ from tests.factories import (
 )
 from tests.integration._backup_damage import (
     DAMAGE,
+    LISTED_DAMAGE,
+    UNLISTED_DAMAGE,
     altered,
     live_receipts,
     manifest_of,
@@ -379,6 +381,7 @@ class TestUploadBackup:
         response = _upload(client, admin_headers, filename, damage(payload))
 
         assert response.status_code == 409, response.text
+        assert response.json()["detail"].startswith("backup_")
         assert live_receipts(backup_env) == receipts
         assert _files_outside_the_database(backup_env) == files
 
@@ -960,7 +963,7 @@ class TestVerifyBackup:
         assert body["app_compatible"] is True
         assert body["findings"] == []
 
-    @pytest.mark.parametrize("damage", DAMAGE.values(), ids=DAMAGE.keys())
+    @pytest.mark.parametrize("damage", LISTED_DAMAGE.values(), ids=LISTED_DAMAGE.keys())
     def test_reports_a_damaged_archive_as_invalid(
         self,
         client: TestClient,
@@ -1273,7 +1276,7 @@ class TestRestoreBackup:
         assert read_model_names(backup_env) == ["Widget"]
         assert blob.read_bytes() == b"solid widget\n"
 
-    @pytest.mark.parametrize("damage", DAMAGE.values(), ids=DAMAGE.keys())
+    @pytest.mark.parametrize("damage", LISTED_DAMAGE.values(), ids=LISTED_DAMAGE.keys())
     def test_a_damaged_archive_changes_nothing(
         self,
         client: TestClient,
@@ -1296,6 +1299,31 @@ class TestRestoreBackup:
         assert read_model_names(backup_env) == ["Changed since"]
         assert not blob.exists()
         assert sorted(backup_env.backup_dir.rglob("*")) == kept
+
+    @pytest.mark.parametrize(
+        "damage", UNLISTED_DAMAGE.values(), ids=UNLISTED_DAMAGE.keys()
+    )
+    def test_an_archive_without_a_readable_manifest_is_never_offered(
+        self,
+        client: TestClient,
+        backup_env: BackupEnv,
+        admin_headers: dict[str, str],
+        a_backup,
+        damage,
+    ) -> None:
+        archive = Path(a_backup.path)
+        own_damaged_copy(backup_env, archive, damage(archive.read_bytes()))
+        _change_the_vault(backup_env)
+
+        response = client.post(
+            f"/api/v1/backups/{a_backup.id}/restore", headers=admin_headers
+        )
+
+        assert (response.status_code, response.json()["detail"]) == (
+            404,
+            "backup_not_found",
+        )
+        assert read_model_names(backup_env) == ["Changed since"]
 
     def test_bytes_the_receipt_does_not_prove_change_nothing(
         self,
@@ -1856,3 +1884,22 @@ class TestAdoptLocalBackup:
             client.get("/api/v1/backups/unowned-local", headers=admin_headers).json()
             == []
         )
+
+    @pytest.mark.parametrize("damage", DAMAGE.values(), ids=DAMAGE.keys())
+    def test_refuses_a_damaged_archive(
+        self, client, admin_headers, backup_env, a_backup, damage
+    ):
+        filename, payload = _take_archive(a_backup)
+        archive = Path(a_backup.path)
+        archive.write_bytes(damage(payload))
+        receipts = live_receipts(backup_env)
+
+        refused = client.post(
+            "/api/v1/backups/adopt-local",
+            params={"filename": filename},
+            headers=admin_headers,
+        )
+
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"].startswith("backup_")
+        assert live_receipts(backup_env) == receipts

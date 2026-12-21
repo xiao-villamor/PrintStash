@@ -24,7 +24,7 @@ _EVIDENCE_VERSIONS = {
     _contracts_module.MANIFEST_VERSION,
 }
 
-_CORRUPTION = (tarfile.TarError, gzip.BadGzipFile, zlib.error, EOFError)
+_CORRUPTION = (tarfile.TarError, gzip.BadGzipFile, zlib.error, EOFError, ValueError)
 
 
 class _RestoreRefusal(StrEnum):
@@ -53,6 +53,14 @@ class _ManifestStructure:
     defects: tuple[_ManifestDefect, ...]
 
 
+def _parse_manifest(content: bytes) -> dict | None:
+    try:
+        manifest = json.loads(content.decode("utf-8"))
+    except ValueError, RecursionError:
+        return None
+    return manifest if isinstance(manifest, dict) else None
+
+
 def _read_manifest(archive_path: Path) -> _contracts_module.BackupMeta | None:
     with gzip.open(archive_path, "rb") as gz:
         with tarfile.open(fileobj=gz, mode="r|") as tar:
@@ -61,8 +69,8 @@ def _read_manifest(archive_path: Path) -> _contracts_module.BackupMeta | None:
                     f = tar.extractfile(member)
                     if f is None:
                         return None
-                    manifest = json.loads(f.read().decode("utf-8"))
-                    if not isinstance(manifest, dict) or "created_at" not in manifest:
+                    manifest = _parse_manifest(f.read())
+                    if manifest is None or "created_at" not in manifest:
                         return None
                     return _contracts_module.BackupMeta(
                         # ``.stem`` only strips ``.gz`` from ``*.tar.gz`` and
@@ -97,11 +105,8 @@ def _read_manifest_from_stream(body: Any) -> _contracts_module.BackupMeta | None
             stream = tar.extractfile(first)
             if stream is None:
                 return None
-            try:
-                parsed = json.loads(stream.read().decode("utf-8"))
-            except ValueError, UnicodeDecodeError:
-                return None
-            if not isinstance(parsed, dict):
+            parsed = _parse_manifest(stream.read())
+            if parsed is None:
                 return None
             return _contracts_module.BackupMeta(
                 id="",
@@ -255,11 +260,7 @@ def _load_manifest(tar: tarfile.TarFile) -> dict | None:
     source = tar.extractfile(manifests[0])
     if source is None:
         return None
-    try:
-        manifest = json.loads(source.read().decode("utf-8"))
-    except ValueError:
-        return None
-    return manifest if isinstance(manifest, dict) else None
+    return _parse_manifest(source.read())
 
 
 def _manifest_structure(manifest: dict) -> _ManifestStructure:

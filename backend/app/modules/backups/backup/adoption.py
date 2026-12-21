@@ -52,7 +52,10 @@ def _validate_archive_for_adoption(archive_path: Path) -> _contracts_module.Back
     already owns may restore members its manifest never declared; one arriving
     from outside has to account for them.
     """
-    meta = _archive_format_module._read_manifest(archive_path)
+    try:
+        meta = _archive_format_module._read_manifest(archive_path)
+    except _archive_format_module._CORRUPTION as exc:
+        raise RuntimeError("backup_archive_invalid") from exc
     if meta is None:
         raise RuntimeError("backup_manifest_invalid")
     verification = _verification_module.verify_backup(
