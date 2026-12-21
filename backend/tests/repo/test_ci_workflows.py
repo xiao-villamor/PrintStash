@@ -1466,6 +1466,18 @@ class TestActionSupplyChain:
 
         assert _mutable_references(repository) == [f"{path}: a/b@v1"]
 
+    def test_only_the_release_guard_keeps_checkout_credentials(self) -> None:
+        keeps_credentials = {
+            (path.name, name)
+            for path in _action_sources(REPO_ROOT)
+            for name, job in yaml.safe_load(path.read_text()).get("jobs", {}).items()
+            for step in job.get("steps", [])
+            if step.get("uses", "").startswith("actions/checkout@")
+            and step.get("with", {}).get("persist-credentials") is not False
+        }
+
+        assert keeps_credentials == {("ghcr.yml", "guard")}
+
 
 class TestPublicationGuards:
     def test_release_requires_both_results_for_the_tag_commit(self) -> None:
