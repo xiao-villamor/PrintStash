@@ -4,10 +4,6 @@ ARG SQLITE_VERSION=3.54.1
 
 FROM rust:1.100-slim-bookworm AS opendal-builder
 
-# OpenDAL core v0.60.0 publishes Python distribution 0.48.0, the version
-# pinned in pyproject.toml. OPENDAL_SERVICES lists exactly the OpenDAL services
-# registered in app/modules/storage/transports; tests/repo/test_storage_image.py
-# keeps all three in step.
 ARG OPENDAL_SOURCE_VERSION=0.60.0
 ARG OPENDAL_SOURCE_SHA256=c03901e1b95c40932f59aed39b7c1bfb4b35bfc2e4b9d454d78c4961d1221b0c
 ARG OPENDAL_SERVICES=services-memory,services-s3,services-webdav,services-gdrive
