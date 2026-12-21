@@ -2221,7 +2221,7 @@ requires-dist = [
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.8,<4" },
     { name = "python-multipart", specifier = ">=0.0.32,<0.1" },
     { name = "rarfile", specifier = ">=4.5,<5" },
-    { name = "rhino3dm", specifier = ">=8.35,<10" },
+    { name = "rhino3dm", specifier = ">=9.2,<10" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.16.10" },
     { name = "scipy", specifier = ">=1.18.1,<2" },
     { name = "sqlalchemy", specifier = ">=2.1,<2.2" },
