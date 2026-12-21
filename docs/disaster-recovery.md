@@ -65,6 +65,13 @@ not a verification timestamp: last verified success advances only after the
 exact archive passes digest and compatibility checks. Operational health reports
 the latest outcome and last verified time.
 
+Verification reads the archive to its last byte. A backup whose bytes no longer
+match the digest recorded when PrintStash took ownership of it fails with
+`backup_digest_mismatch`, even if the changed archive is well formed. Restore
+another copy, or create a new backup. An archive that cannot be read answers 503
+`backup_source_unavailable`: check the disk or mount and verify again. The Vault
+audit reports each damaged copy and goes on to the next one.
+
 For a failed destination, **Retry** reads a live surviving owned copy, verifies
 its exact digest, and sends that same archive to the original saved target. It
 does not build a fresh backup or substitute a cached restore download. Edited,

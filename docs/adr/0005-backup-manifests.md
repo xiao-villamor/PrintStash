@@ -6,4 +6,10 @@ Both paths use the [manifest rules](../../backend/app/modules/backups/backup/arc
 
 Before 0.11.1, a blob that disappeared during backup could leave a version 1 manifest pointing to missing data. Verification reports the loss. Restore keeps the remaining data recoverable. Versions 2 and 3 require every declared blob to be present exactly once.
 
+Read the compressed container to its end before trusting any member. Python's `tarfile` stops at the end-of-archive marker, ahead of the gzip checksum. Every release since 0.5 writes one gzip stream whose tar ends in zero padding, so any other byte after the marker is damage.
+
+An archive can be intact and still be a different one. Verification compares its bytes with the digest on the receipt this installation holds. A mismatch is reported as `backup_digest_mismatch` and leaves the last good verification in place. A source that cannot be read is unavailable, which says nothing about damage.
+
+Upload and adoption run verification and then restore's own reader. They add one rule: every member must be declared, whatever the manifest version. Restore still accepts undeclared members in a version 1 archive that the vault already owns.
+
 The [archive contract tests](../../backend/tests/integration/modules/backups/backup/test_archive_contract.py) exercise the shared rules, historical exception and destination checks against temporary archives.
