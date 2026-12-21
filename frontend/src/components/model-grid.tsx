@@ -158,6 +158,7 @@ import { subscribeUploadRequests } from "@/lib/upload-requests";
 import { LibraryCollectionsPane, LibraryBreadcrumbs } from "@/components/collections-pane";
 import { FilterSidebar } from "@/components/filter-sidebar";
 import {
+  libraryReplacement,
   readLibraryLocation,
   resolveLibraryNavigation,
   type LibraryViewMode,
@@ -607,7 +608,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     destinationHref,
     createCollectionRequested,
   } = resolveLibraryNavigation(libraryFilters.params, selectedCollectionId, destinationCollection);
-  const currentLocationHref = searchParams.size ? `/?${searchParams}` : "/";
   useEffect(() => {
     if (
       initialLibraryPreferences.view === "organized" ||
@@ -995,7 +995,12 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   // Canonical replacement creates a Router key. Publish the visit only once
   // that identity is settled, before the reader can establish its position.
   const projectionReady =
-    currentLocationHref === canonicalLibraryHref &&
+    libraryReplacement({
+      location: searchParams,
+      href: canonicalLibraryHref,
+      destinationHref,
+      uploadRejected: false,
+    }) === null &&
     (selectedCollection === null ||
       (selectedCollectionRow !== null && selectedCollectionId === selectedCollectionRow.id)) &&
     (!selectedCollectionRow?.has_readme || !collectionReadme.isPending) &&
@@ -2578,13 +2583,19 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   }
   const rejectUpload =
     uploadRequested && auth.isAuthenticated && !canUploadToVault && !writableProbe.isPending;
-  const targetHref = rejectUpload ? destinationHref : canonicalLibraryHref;
   useEffect(() => {
     if (rejectUpload && writableProbe.isError) toast.error(writableProbe.error);
-    if (currentLocationHref !== targetHref) router.replace(targetHref);
+    const replacement = libraryReplacement({
+      location: searchParams,
+      href: canonicalLibraryHref,
+      destinationHref,
+      uploadRejected: rejectUpload,
+    });
+    if (replacement !== null) router.replace(replacement);
   }, [
-    currentLocationHref,
-    targetHref,
+    searchParams,
+    canonicalLibraryHref,
+    destinationHref,
     router,
     rejectUpload,
     writableProbe.isError,

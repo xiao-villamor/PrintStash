@@ -26,6 +26,8 @@ import { useLocation, useRouter as useTanStackRouter } from "@tanstack/react-rou
 import { useLayoutEffect } from "react";
 import { lastVaultHref, rememberLastCollection } from "@/lib/last-collection";
 import { useRouter } from "@/lib/navigation";
+import { RouteOutlet } from "@/lib/route-outlet";
+import { LibraryBackLink } from "@/features/library/navigation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LibraryStartupProvider } from "@/lib/library-startup-provider";
@@ -199,6 +201,7 @@ function renderVault(
     tags?: TagRead[];
     historyProbe?: boolean;
     withTopBar?: boolean;
+    withDetailRoute?: boolean;
     onReplace?: (href: string) => void;
     startup?: boolean;
   } = {},
@@ -210,6 +213,7 @@ function renderVault(
     tags = [],
     historyProbe = false,
     withTopBar = false,
+    withDetailRoute = false,
     onReplace,
     startup = false,
     seed = [],
@@ -224,6 +228,8 @@ function renderVault(
             <TopBar />
             <ModelBrowser />
           </NavigationShellProvider>
+        ) : withDetailRoute ? (
+          <RouteOutlet />
         ) : (
           <ModelBrowser />
         )}
@@ -275,6 +281,12 @@ function renderVault(
         "GET /api/v1/tags": json(tags),
         ...routes,
       },
+      routerRoutes: withDetailRoute
+        ? [
+            { path: "/", element: <ModelBrowser /> },
+            { path: "/models/$id", element: <LibraryBackLink href="/">Back</LibraryBackLink> },
+          ]
+        : undefined,
       ...rest,
     },
   );
@@ -293,6 +305,7 @@ function HistoryProbe({ onReplace }: { onReplace?: (href: string) => void }) {
   return (
     <>
       <output data-testid="vault-location">{location.pathname + location.searchStr}</output>
+      <output data-testid="history-length">{history.length}</output>
       <button onClick={() => navigation.push("/?c=missing&cid=9")}>Open missing collection</button>
       <button onClick={() => navigation.back()}>History back</button>
       <button onClick={() => navigation.forward()}>History forward</button>
@@ -2341,6 +2354,24 @@ describe("ModelBrowser", () => {
         ["/?file_type=gcode&type=all&sort=date-desc"],
       ]);
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("reports a failed access check once while withdrawing the upload intent", async () => {
+      const onReplace = vi.fn<(href: string) => void>();
+      renderVault({
+        at: "/?upload=1&type=all&sort=date-desc",
+        auth: memberSession(),
+        historyProbe: true,
+        onReplace,
+        routes: { "GET /api/v1/collections/search": json({ detail: "access_check_down" }, 500) },
+      });
+
+      await waitFor(() =>
+        expect(screen.getByTestId("vault-location")).toHaveTextContent("/?type=all&sort=date-desc"),
+      );
+      expect(onReplace.mock.calls).toEqual([["/?type=all&sort=date-desc"]]);
+      await waitFor(() => expect(document.querySelectorAll("[data-sonner-toast]")).toHaveLength(1));
+      expect(screen.getByTestId("history-length")).toHaveTextContent(/^1$/);
     });
 
     it("opens an upload intent for a member with an editable collection", async () => {
@@ -5427,6 +5458,127 @@ describe("ModelBrowser", () => {
       expect(await screen.findByText("1 skipped")).toBeInTheDocument();
     });
   });
+
+  describe("return address", () => {
+    const nested = "/?c=parts%2Fbrackets&type=all&sort=date-desc&file_type=gcode&cid=2";
+    const collections = [
+      aCollection(),
+      aCollection({ id: 2, name: "Brackets", path: "parts/brackets", parent_id: 1 }),
+    ];
+    const models = [
+      aModelListItem({ name: "Benchy", collection: "parts/brackets", collection_id: 2 }),
+    ];
+
+    it.each([
+      { tab: "Models", at: nested, content: "Benchy" },
+      {
+        tab: "Documents",
+        at: "/?c=parts%2Fbrackets&v=docs&type=all&sort=date-desc&file_type=gcode&cid=2",
+        content: "No documents here yet.",
+      },
+    ])("reloads a nested filtered $tab address unchanged", async ({ at, content }) => {
+      const onReplace = vi.fn<(href: string) => void>();
+      const app = renderVault({ at, collections, models, historyProbe: true, onReplace });
+
+      const main = await screen.findByRole("main");
+      expect(await within(main).findByText(content)).toBeVisible();
+      await waitFor(() => expect(app.client.isFetching()).toBe(0));
+      expect(screen.getByTestId("vault-location")).toHaveTextContent(at);
+      expect(onReplace).not.toHaveBeenCalled();
+      expect(screen.getByTestId("history-length")).toHaveTextContent(/^1$/);
+    });
+
+    it("settles a renamed nested address within its own history entry", async () => {
+      const onReplace = vi.fn<(href: string) => void>();
+      renderVault({
+        at: "/?c=old%2Fbrackets&file_type=gcode&cid=2",
+        collections,
+        models,
+        historyProbe: true,
+        onReplace,
+      });
+
+      const settled = "/?c=parts%2Fbrackets&file_type=gcode&type=all&sort=date-desc&cid=2";
+      await waitFor(() => expect(screen.getByTestId("vault-location")).toHaveTextContent(settled));
+      expect(onReplace.mock.calls).toEqual([[settled.replace("parts", "old")], [settled]]);
+      expect(screen.getByTestId("history-length")).toHaveTextContent(/^1$/);
+    });
+
+    it.each([403, 404])("keeps the address of a destination refused with %s", async (status) => {
+      const onReplace = vi.fn<(href: string) => void>();
+      const app = renderVault({
+        at: nested,
+        historyProbe: true,
+        onReplace,
+        routes: {
+          "GET /api/v1/collections/lookup": json({ detail: "collection_not_found" }, status),
+        },
+      });
+
+      expect(
+        await screen.findByRole("heading", { name: "Collection unavailable", level: 1 }),
+      ).toBeVisible();
+      await waitFor(() => expect(app.client.isFetching()).toBe(0));
+      expect(screen.getByTestId("vault-location")).toHaveTextContent(nested);
+      expect(onReplace).not.toHaveBeenCalled();
+      expect(screen.getByTestId("history-length")).toHaveTextContent(/^1$/);
+    });
+
+    it("reuses its history entry on every return from Model detail", async () => {
+      const user = userEvent.setup();
+      const onReplace = vi.fn<(href: string) => void>();
+      renderVault({
+        at: nested,
+        collections,
+        models,
+        historyProbe: true,
+        withDetailRoute: true,
+        onReplace,
+      });
+
+      for (const visit of [1, 2]) {
+        await user.click(await screen.findByRole("link", { name: "Open full page" }));
+        await user.click(await screen.findByRole("link", { name: "Back" }));
+        expect(await screen.findByRole("link", { name: "Benchy" })).toBeVisible();
+        expect(screen.getByTestId("vault-location")).toHaveTextContent(nested);
+        expect(screen.getByTestId("history-length"), `visit ${visit}`).toHaveTextContent(/^2$/);
+      }
+      expect(onReplace).not.toHaveBeenCalled();
+    });
+
+    it("opens the return address of a reloaded Model detail as one entry", async () => {
+      const user = userEvent.setup();
+      const onReplace = vi.fn<(href: string) => void>();
+      renderVault({
+        at: `/models/1?${new URLSearchParams({ return: nested })}`,
+        collections,
+        models,
+        historyProbe: true,
+        withDetailRoute: true,
+        onReplace,
+      });
+
+      await user.click(await screen.findByRole("link", { name: "Back" }));
+      expect(await screen.findByRole("link", { name: "Benchy" })).toBeVisible();
+      expect(screen.getByTestId("vault-location")).toHaveTextContent(nested);
+      expect(onReplace).not.toHaveBeenCalled();
+      expect(screen.getByTestId("history-length")).toHaveTextContent(/^2$/);
+    });
+
+    it("adds one history entry when the same destination is requested twice", async () => {
+      const user = userEvent.setup();
+      renderVault({ at: nested, collections, models, historyProbe: true });
+      await screen.findByRole("heading", { name: "Brackets", level: 1 });
+
+      for (const _ of [1, 2])
+        await user.click(screen.getByRole("button", { name: "Open multipart location" }));
+
+      expect(screen.getByTestId("history-length")).toHaveTextContent(/^2$/);
+      await user.click(screen.getByRole("button", { name: "History back" }));
+      expect(screen.getByTestId("vault-location")).toHaveTextContent(nested);
+    });
+  });
+
   describe("collection navigation identity", () => {
     it("resolves a renamed collection by its saved identity", async () => {
       const renamed = aCollectionNode({ id: 9, name: "Current", path: "current" });

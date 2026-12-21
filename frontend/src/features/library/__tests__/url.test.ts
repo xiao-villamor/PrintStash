@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   LIBRARY_DIALOG_PARAMS,
   libraryDestinationHref,
+  libraryReplacement,
   readLibraryLocation,
   resolveLibraryNavigation,
 } from "../url";
@@ -132,5 +133,51 @@ describe("resolveLibraryNavigation", () => {
       destinationHref: "/?sort=cost-asc",
       createCollectionRequested: false,
     });
+  });
+});
+
+describe("libraryReplacement", () => {
+  const href = "/?c=parts%2Fbrackets&file_type=gcode&type=all&sort=date-desc&cid=2";
+  const upload = `${href}&upload=1`;
+
+  it.each([
+    { label: "a nested filtered collection", target: href },
+    { label: "the documents tab", target: "/?v=docs&type=all&sort=date-desc" },
+    { label: "an accepted upload request", target: upload },
+  ])("keeps the history entry of $label once settled", ({ target }) => {
+    expect(
+      libraryReplacement({
+        location: new URLSearchParams(target.slice(2)),
+        href: target,
+        destinationHref: libraryDestinationHref(target),
+        uploadRejected: false,
+      }),
+    ).toBeNull();
+  });
+
+  it.each([
+    { label: "an empty address", location: "" },
+    { label: "a stale collection path", location: "c=old%2Fbrackets&file_type=gcode&cid=2" },
+    { label: "a consumed collection request", location: `${href.slice(2)}&newCollection=1` },
+  ])("replaces $label with the canonical address", ({ location }) => {
+    expect(
+      libraryReplacement({
+        location: new URLSearchParams(location),
+        href,
+        destinationHref: href,
+        uploadRejected: false,
+      }),
+    ).toBe(href);
+  });
+
+  it("leaves a rejected upload at the destination without its request", () => {
+    expect(
+      libraryReplacement({
+        location: new URLSearchParams(upload.slice(2)),
+        href: upload,
+        destinationHref: libraryDestinationHref(upload),
+        uploadRejected: true,
+      }),
+    ).toBe(href);
   });
 });
