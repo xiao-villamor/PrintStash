@@ -38,6 +38,19 @@ def _template(code: str | None = None):
     return process, owner
 
 
+def _job(owner: socket.socket) -> tuple[socket.socket, int]:
+    """Request one job; return its connection and the pipe end that releases it."""
+    job, handed = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    read_end, write_end = os.pipe()
+    request = b'{"arguments": [], "environment": {}, "descriptors": []}'
+    job.settimeout(30)
+    job.sendall(worker_template.LENGTH.pack(len(request)) + request)
+    socket.send_fds(owner, [worker_template.JOB], [handed.fileno(), read_end])
+    handed.close()
+    os.close(read_end)
+    return job, write_end
+
+
 class TestServe:
     def test_announces_its_virtual_size_when_ready(self) -> None:
         process, owner = _template()
@@ -102,6 +115,54 @@ class TestServe:
 
         assert process.wait(timeout=30) == 0
         process.stdout.close()
+
+    def test_keeps_nothing_handed_over_with_a_message_that_is_not_a_job(self) -> None:
+        process, owner = _template()
+        process.stdout.readline()
+        read_end, write_end = os.pipe()
+
+        socket.send_fds(owner, [b"hey"], [write_end])
+        os.close(write_end)
+
+        # The pipe ends only once the template has closed its copy.
+        released = os.read(read_end, 16)
+        still_serving = process.poll() is None
+        os.close(read_end)
+        owner.close()
+        process.wait(timeout=30)
+        process.stdout.close()
+        assert (released, still_serving) == (b"", True)
+
+    def test_keeps_serving_when_a_finished_job_has_no_listener(self) -> None:
+        # Each worker here lives until the pipe it was handed ends.
+        process, owner = _template(
+            "import os, sys\n"
+            "from app.modules.media import worker_template as template\n"
+            "def work(request, handed):\n"
+            "    os.read(handed[0], 1)\n"
+            "    os._exit(0)\n"
+            "template._become_worker = work\n"
+            "raise SystemExit(template.serve(int(sys.argv[1])))\n"
+        )
+        process.stdout.readline()
+        abandoned, release = _job(owner)
+        abandoned.recv(worker_template.PID.size)
+
+        abandoned.close()
+        os.close(release)
+
+        job, release = _job(owner)
+        started = job.recv(worker_template.PID.size)
+        os.close(release)
+        status = job.recv(worker_template.STATUS.size)
+        job.close()
+        owner.close()
+        process.wait(timeout=30)
+        process.stdout.close()
+        assert (len(started), status) == (
+            worker_template.PID.size,
+            worker_template.STATUS.pack(0),
+        )
 
     def test_forks_nothing_for_a_malformed_request(self) -> None:
         process, owner = _template()
