@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import pytest
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 
@@ -51,12 +51,16 @@ def _holds(connection: Connection) -> dict[int, str | None]:
     }
 
 
-def _shape(connection: Connection) -> tuple[set[str], set[str | None]]:
-    triggers = connection.execute(
-        text("SELECT name FROM sqlite_master WHERE type = 'trigger'")
-    ).scalars()
-    return set(triggers), {
-        index["name"] for index in inspect(connection).get_indexes("print_jobs")
+def _shape(connection: Connection) -> dict[str, str]:
+    """The exact SQL of every trigger, and of every index on the rebuilt table."""
+    return {
+        name: sql
+        for name, sql in connection.execute(
+            text(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' "
+                "OR (type = 'index' AND tbl_name = 'print_jobs' AND sql IS NOT NULL)"
+            )
+        )
     }
 
 
@@ -99,9 +103,11 @@ class TestRestoredJobHoldMigration:
         engine = create_engine(url)
         with engine.begin() as connection:
             _seed(connection, {1: "restored_from_backup", 2: None})
+            before = _shape(connection)
 
         command.downgrade(_alembic_config(url), PREVIOUS)
 
         with engine.begin() as connection:
             assert _holds(connection) == {1: "feed_state_unknown", 2: None}
+            assert _shape(connection) == before
         engine.dispose()

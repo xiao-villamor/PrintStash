@@ -10,6 +10,7 @@ from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import (
+    PrinterDispatchLease,
     PrintJob,
     PrintJobState,
     RestoreHoldReason,
@@ -18,9 +19,19 @@ from app.db.models import (
 from app.db.scopes import live
 from app.modules.printing import dispatch_leases
 
+_ON_THE_PRINTER = (
+    PrintJobState.STARTED,
+    PrintJobState.PRINTING,
+    PrintJobState.PAUSED,
+)
+
 
 def hold_all(session: Session) -> None:
-    """Hold queued jobs and settle interrupted uploads as unknown. Repeatable."""
+    """Leave nothing a dispatcher could start or send over a print. Repeatable.
+
+    Queued jobs wait for an operator, interrupted uploads become unknown, and an
+    unfinished print reserves its printer until it is observed or resolved.
+    """
     session.exec(
         update(PrintJob)
         .where(
@@ -40,6 +51,18 @@ def hold_all(session: Session) -> None:
     ).all()
     for job in uploading:
         dispatch_leases.settle_as_unknown(session, job)
+    unfinished = session.exec(
+        select(PrintJob.id, PrintJob.printer_id)
+        .where(col(PrintJob.state).in_(_ON_THE_PRINTER), live(PrintJob))
+        .order_by(col(PrintJob.id).desc())
+    ).all()
+    for job_id, printer_id in unfinished:
+        if (
+            job_id is not None
+            and printer_id is not None
+            and session.get(PrinterDispatchLease, printer_id) is None
+        ):
+            dispatch_leases.acquire(session, printer_id, job_id)
 
 
 def release(session: Session, job: PrintJob, operator: User) -> bool:

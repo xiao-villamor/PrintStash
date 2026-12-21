@@ -170,7 +170,10 @@ restore therefore never uploads a file or starts a print by itself:
 - A job the backup caught while claimed or uploading appears under **Recent**
   with **Print outcome unknown**. Look at the printer, then use **Resolve print
   outcome**. PrintStash sends nothing else to that printer until you do.
-- Jobs that had started, and finished history, come back unchanged.
+- A print that was running or paused comes back unchanged, and its printer stays
+  reserved. PrintStash sends nothing to it until the printer reports on that
+  print or you mark the job as failed or cancelled in the queue.
+- Finished history comes back unchanged.
 
 New jobs added after the restore are not held.
 

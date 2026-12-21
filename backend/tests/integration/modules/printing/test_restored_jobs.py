@@ -14,6 +14,7 @@ from app.core.time import utcnow
 from app.db.models import (
     FeedHoldReason,
     File,
+    PrinterDispatchLease,
     PrintJob,
     PrintJobState,
     RestoreHoldReason,
@@ -21,9 +22,9 @@ from app.db.models import (
     StockReason,
     User,
 )
-from app.modules.printing import restored_jobs
+from app.modules.printing import fleet, restored_jobs
 from app.modules.printing.jobs import DispatchSource
-from tests.factories import a_gcode_artifact, build_print_job, build_user
+from tests.factories import a_gcode_artifact, build_print_job, build_printer, build_user
 
 
 @pytest.fixture
@@ -38,6 +39,10 @@ def operator(db_session: Session) -> User:
 
 def _offered(session: Session) -> bool:
     return bool(DispatchSource().pending(session, now=utcnow(), limit=1))
+
+
+def _reserved(session: Session) -> frozenset[int]:
+    return fleet.build_routing_snapshot(session).dispatching_printer_ids
 
 
 class TestHoldAll:
@@ -75,6 +80,65 @@ class TestHoldAll:
         db_session.refresh(job)
         assert job.hold_reason is FeedHoldReason.REQUIRED
         assert not _offered(db_session)
+
+    @pytest.mark.parametrize(
+        "state",
+        [PrintJobState.STARTED, PrintJobState.PRINTING, PrintJobState.PAUSED],
+    )
+    def test_reserves_the_printer_of_an_unfinished_print(
+        self, db_session: Session, artifact: File, operator: User, state: PrintJobState
+    ) -> None:
+        printer = build_printer(db_session)
+        unfinished = build_print_job(db_session, artifact, printer=printer, state=state)
+        assert printer.id is not None and unfinished.id is not None
+        assert printer.id not in _reserved(db_session)
+
+        restored_jobs.hold_all(db_session)
+        restored_jobs.hold_all(db_session)
+
+        assert printer.id in _reserved(db_session)
+        fleet.resolve_active_job(db_session, unfinished.id, "failed", operator)
+        assert printer.id not in _reserved(db_session)
+
+    @pytest.mark.parametrize(
+        ("state", "deleted"),
+        [
+            (PrintJobState.QUEUED, False),
+            (PrintJobState.COMPLETED, False),
+            (PrintJobState.PRINTING, True),
+        ],
+        ids=["queued", "finished", "deleted"],
+    )
+    def test_reserves_nothing_for_other_jobs(
+        self, db_session: Session, artifact: File, state: PrintJobState, deleted: bool
+    ) -> None:
+        build_print_job(
+            db_session,
+            artifact,
+            printer=build_printer(db_session),
+            state=state,
+            deleted_at=utcnow() if deleted else None,
+        )
+
+        restored_jobs.hold_all(db_session)
+
+        assert not _reserved(db_session)
+
+    def test_keeps_the_reservation_an_unfinished_print_already_had(
+        self, db_session: Session, artifact: File
+    ) -> None:
+        printer = build_printer(db_session)
+        uploading = build_print_job(
+            db_session, artifact, printer=printer, state=PrintJobState.UPLOADING
+        )
+        build_print_job(
+            db_session, artifact, printer=printer, state=PrintJobState.PRINTING
+        )
+
+        restored_jobs.hold_all(db_session)
+
+        lease = db_session.get_one(PrinterDispatchLease, printer.id)
+        assert lease.job_id == uploading.id
 
 
 class TestRelease:

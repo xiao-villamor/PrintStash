@@ -16,6 +16,8 @@ A missing acknowledgement cannot tell us whether the printer started. Keep the p
 
 A backup records what was waiting when it was taken. The job may have printed since, so nothing in the restored database authorizes a command. Hold every queued job in the staged database, before it replaces the live one, and let an operator release each job. An interrupted upload has an uncertain result.
 
+An unfinished print also reserves its printer again. A print sent directly has no claim to reserve it by, so another released job could otherwise start on a printer whose bed is still occupied. A report on that print, or the operator resolving it, ends the reservation.
+
 A restore hold covers an earlier filament hold and must not lose it. `hold_reason_before_restore` keeps that hold, follows any edit made meanwhile, and returns to `hold_reason` on release. A single-filament plate would otherwise print without the assignment it was waiting for.
 
 [Dispatch sequences](../../backend/tests/integration/api/v1/printers/test_dispatch_sequences.py) check competing requests, expiry and lost replies. [Provider tests](../../backend/tests/integration/api/v1/printers/test_providers.py) verify release after explicit resolution. [Restored queue tests](../../backend/tests/e2e/test_restored_queue.py) check that only released jobs reach an emulated printer.
