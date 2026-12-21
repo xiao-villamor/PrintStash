@@ -53,9 +53,13 @@ def gif_command(
     return ["ffmpeg", "-v", "error", "-y", *clip, "-filter_complex", graph, str(target)]
 
 
-def check(path: Path) -> None:
+def check_name(path: Path) -> None:
     if not NAME.fullmatch(path.name):
         raise MediaError(f"{path.name}: use a lowercase kebab-case .png or .gif name")
+
+
+def check(path: Path) -> None:
+    check_name(path)
     content = path.read_bytes()
     if not content.startswith(SIGNATURES[path.suffix]):
         raise MediaError(f"{path.name}: the content is not a {path.suffix[1:].upper()}")
@@ -79,8 +83,13 @@ def git(repo: Path, *args: str, stdin: str | None = None) -> str:
 def publish(repo: Path, remote: str, pr: int, files: list[Path]) -> str:
     if pr < 1:
         raise MediaError(f"{pr} is not a pull request number")
+    root = Path(git(repo, "rev-parse", "--show-toplevel"))
     for path in files:
         check(path)
+        source = path.resolve()
+        inside = source.relative_to(root) if source.is_relative_to(root) else source
+        if "reports" in inside.parts:
+            raise MediaError(f"{path}: reports/ is private; capture to .pr-media/")
     if len({path.name for path in files}) != len(files):
         raise MediaError("two files share a name")
 
@@ -89,7 +98,7 @@ def publish(repo: Path, remote: str, pr: int, files: list[Path]) -> str:
     entries: dict[str, str] = {}
     if previous:
         git(repo, "fetch", "--quiet", "--no-write-fetch-head", remote, ref)
-        for line in git(repo, "ls-tree", previous).splitlines():
+        for line in git(repo, "ls-tree", "--full-tree", previous).splitlines():
             entries[line.partition("\t")[2]] = line
     for path in files:
         blob = git(repo, "hash-object", "-w", "--no-filters", str(path.resolve()))
@@ -134,10 +143,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     upload.add_argument("pr", type=int)
     upload.add_argument("files", type=Path, nargs="+")
-    upload.add_argument("--remote", default="origin")
     args = parser.parse_args(argv)
     try:
         if args.command == "gif":
+            check_name(args.target)
+            if args.target.suffix != ".gif":
+                raise MediaError(f"{args.target.name}: the target must be a .gif")
             command = gif_command(
                 args.source,
                 args.target,
@@ -151,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
             check(args.target)
             print(f"{args.target} {args.target.stat().st_size // 1024} KB")
         else:
-            commit = publish(Path.cwd(), args.remote, args.pr, args.files)
+            commit = publish(Path.cwd(), "origin", args.pr, args.files)
             print(markdown(commit, args.files))
     except (MediaError, OSError, subprocess.CalledProcessError) as error:
         print(f"pr_media: {error}", file=sys.stderr)

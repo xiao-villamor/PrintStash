@@ -17,37 +17,42 @@ area only when the full screen makes it unreadable.
 
 Use the desktop viewport from the [Playwright review
 rules](../../create-tests/references/tests/playwright.md#viewport-and-visual-review)
-and collapse the navigation sidebar. Record an existing browser journey with
-simulated data, from `frontend/`:
+with the navigation sidebar collapsed; the capture command sets both. Record an
+existing browser journey with simulated data, from `frontend/`:
 
 ```bash
 pnpm test:e2e:capture tests/e2e/printers.spec.ts -g "resolve a stale active job"
 ```
 
 Each test leaves a PNG of its last state and a `video.webm` under
-`test-results/capture/`. For the "before" image, run the same journey on the
-merge base. If no journey reaches the state, the PR probably lacks a browser
-test for it.
+`test-results/capture/`. The next browser run deletes that folder, so copy what
+you need to the ignored `.pr-media/` at the repository root, for example as
+`before.png`. For the "before" image, run the same journey on the merge base.
+If no journey reaches the state, the PR probably lacks a browser test for it.
+
+The command starts its own servers and stops if ports 3210 or 4210 are busy.
+Choose others with `PLAYWRIGHT_PORT` and `PLAYWRIGHT_API_PORT`.
 
 Convert the useful seconds, from the repository root. This needs `ffmpeg`:
 
 ```bash
-python3 scripts/pr_media.py gif <video.webm> reports/queue-release.gif --start 2 --seconds 6
+python3 scripts/pr_media.py gif <video.webm> .pr-media/queue-release.gif --start 2 --seconds 6
 ```
 
 Add `--crop width:height:x:y` when empty space makes the text hard to read.
 
 Open every file and read it at full size before publishing. Use synthetic data
 only. Discard any capture that shows a real library, user name, address,
-printer, token or private report. Published images are public, and deleting
-the reference does not reliably remove them.
+printer, token or private report. The tool refuses files under
+`reports/`. Published images are public, and deleting the reference does not
+reliably remove them.
 
 ## Publish
 
 Open the PR first, then publish with its number:
 
 ```bash
-python3 scripts/pr_media.py publish <pr> before.png queue-release.gif
+python3 scripts/pr_media.py publish <pr> .pr-media/before.png .pr-media/queue-release.gif
 ```
 
 The files go to `refs/pr-media/<pr>`, outside every branch, so they never enter
