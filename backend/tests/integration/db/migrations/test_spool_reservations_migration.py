@@ -46,11 +46,7 @@ class TestSpoolReservationUpgrade:
             else f"sqlite:///{tmp_path / 'stock.sqlite'}"
         )
         config = _alembic_config(url)
-        if dialect == "postgres":
-            run_migrations(url)
-            command.downgrade(config, PREVIOUS)
-        else:
-            command.upgrade(config, PREVIOUS)
+        run_migrations(url)
         engine = create_engine(normalize_database_url(url))
         try:
             with Session(engine) as session:
@@ -107,6 +103,7 @@ class TestSpoolReservationUpgrade:
                 )
                 receipt_id = receipt.id
                 actor = spool_reservations.StockActor(user.id, user.auth_version)
+            command.downgrade(config, PREVIOUS)
             command.upgrade(config, REVISION)
             # A saved reservation by itself is not evidence that the operator
             # confirmed the printer's physical mismatch.
