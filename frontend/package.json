@@ -25,6 +25,7 @@
     "test:e2e:real": "playwright test --config=playwright.real.config.ts && playwright test --config=playwright.onboarding.config.ts && PLAYWRIGHT_ONBOARDING_LOST_RESPONSE=1 playwright test --config=playwright.onboarding.config.ts && playwright test --config=playwright.environment-admin.config.ts && playwright test --config=playwright.migration.config.ts && playwright test --config=playwright.ai-search.config.ts && playwright test --config=playwright.analytics.config.ts && playwright test --config=playwright.mcp-oauth.config.ts",
     "test:e2e:farm": "playwright test --config=playwright.farm.config.ts",
     "test:e2e:library": "node scripts/library-roundtrip.ts",
+    "test:e2e:installations": "playwright test --config=playwright.installations.config.ts",
     "test:e2e:explore": "node scripts/library-explore.ts",
     "test:e2e:explore:list": "playwright test -c playwright.explore.config.ts --list --reporter=list",
     "test:e2e:pr": "playwright test --config=playwright.real.config.ts --grep @pr-smoke",
