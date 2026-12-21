@@ -1,13 +1,29 @@
 /** A seed must remain replayable and unrelated failures must not produce a proposal. */
-import { describe, expect, it } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   CHECKS,
   classify,
   confirmDefect,
+  INCONCLUSIVE,
   journey,
   parseSeed,
   printJourney,
-  SERVICE_PROBE,
+  SERVICES_DOWN,
   type ExplorationReport,
   type Outcome,
 } from "../../scripts/library-journey";
@@ -50,7 +66,7 @@ describe("Library exploration", () => {
     ).toEqual(["link", "cancel", "reload"]);
     expect(calls).toBe(3);
   });
-  it.each<Outcome>(["unclassified", "environment", "reselected", "passed"])(
+  it.each<Outcome>(["unclassified", "server-unavailable", "reselected", "passed"])(
     "stops on an inconsistent result of %s",
     async (result) => {
       let calls = 0;
@@ -169,48 +185,66 @@ describe("Print preparation exploration", () => {
   });
 });
 
-describe("Exploration outcome", () => {
-  type Step = { title: string; error?: unknown; steps?: Step[] };
-  type Result = { status: string; errors: unknown[]; steps: Step[] };
-  const failure = { message: "expected" };
-  function report(result: Result | null, errors: unknown[] = []): ExplorationReport {
-    const passed = result?.status === "passed";
-    return {
-      errors,
-      stats: { expected: Number(passed), unexpected: Number(!passed) },
-      suites: result
-        ? [{ specs: [], suites: [{ specs: [{ tests: [{ results: [result] }] }] }] }]
-        : [],
-    };
-  }
-  function failedAt(check: string, probe?: { error?: unknown }) {
-    return report({
-      status: "failed",
-      errors: [failure],
-      steps: [
-        { title: "open" },
-        { title: "refresh", error: failure, steps: [{ title: check, error: failure }] },
-        ...(probe ? [{ title: SERVICE_PROBE, ...probe }] : []),
-      ],
-    });
-  }
+type Step = { title: string; error?: unknown; steps?: Step[] };
+type Result = { status: string; errors: { message?: string }[]; steps: Step[] };
+const failure = { message: "expected" };
+function report(result: Result | null, errors: { message?: string }[] = []): ExplorationReport {
+  const passed = result?.status === "passed";
+  return {
+    errors,
+    stats: { expected: Number(passed), unexpected: Number(!passed) },
+    suites: result
+      ? [{ specs: [], suites: [{ specs: [{ tests: [{ results: [result] }] }] }] }]
+      : [],
+  };
+}
+function failedAt(check: string, ...others: { message?: string }[]) {
+  return report({
+    status: "failed",
+    errors: [failure, ...others],
+    steps: [
+      { title: "open" },
+      { title: "refresh", error: failure, steps: [{ title: check, error: failure }] },
+    ],
+  });
+}
+function failedWith(message: string) {
+  return report({ status: "failed", errors: [{ message }], steps: [] });
+}
+const PRIVATE = "/home/someone/private Bearer private-token";
+const MISSING_BROWSER = `Error: browserType.launch: Executable doesn't exist at ${PRIVATE}/chrome`;
 
+describe("Exploration outcome", () => {
   it.each(Object.entries(CHECKS))("names the defect behind %s", (check, defect) => {
-    expect(classify(1, failedAt(check, {}))).toEqual({
+    expect(classify(1, failedAt(check))).toEqual({
       outcome: defect,
       path: ["open", "refresh"],
     });
   });
-  it("blames the environment when a service stops answering", () => {
-    expect(classify(1, failedAt("Check chosen revision", { error: failure })).outcome).toBe(
-      "environment",
-    );
+  it("blames the server when a service stops answering during a product check", () => {
+    const stopped = failedAt("Check chosen revision", { message: `Error: ${SERVICES_DOWN}` });
+    expect(classify(1, stopped).outcome).toBe("server-unavailable");
   });
-  it("blames the environment when no test could run", () => {
-    expect(classify(1, report(null, [failure])).outcome).toBe("environment");
+  it.each([
+    "Error: Process from config.webServer was not able to start. Exit code: 1",
+    "Error: Timed out waiting 240000ms from config.webServer.",
+    "Timed out waiting 180s for the plugin setup to run",
+  ])("blames the server when it never starts: %s", (message) => {
+    expect(classify(1, report(null, [{ message }])).outcome).toBe("server-unavailable");
+  });
+  it("blames the browser when its executable is absent", () => {
+    expect(classify(1, failedWith(MISSING_BROWSER)).outcome).toBe("browser-missing");
+  });
+  it("does not blame the browser when a present executable fails to launch", () => {
+    const crashed = failedWith("Error: browserType.launch: Target page has been closed");
+    expect(classify(1, crashed).outcome).toBe("unclassified");
+  });
+  it("does not guess a cause when no test could run", () => {
+    expect(classify(1, report(null, [failure])).outcome).toBe("unclassified");
+    expect(classify(1, report(null)).outcome).toBe("unclassified");
   });
   it("does not name a defect for a failure outside a product check", () => {
-    expect(classify(1, failedAt("Upload fixture", {})).outcome).toBe("unclassified");
+    expect(classify(1, failedAt("Upload fixture")).outcome).toBe("unclassified");
   });
   it("does not name a defect for an interrupted check", () => {
     const interrupted = report({
@@ -224,5 +258,124 @@ describe("Exploration outcome", () => {
     const passed = report({ status: "passed", errors: [], steps: [{ title: "open" }] });
     expect(classify(0, passed)).toEqual({ outcome: "passed", path: ["open"] });
     expect(classify(1, passed).outcome).toBe("unclassified");
+  });
+});
+
+describe("Exploration command", () => {
+  let checkout: string;
+  let temporary: string;
+
+  beforeEach(() => {
+    checkout = realpathSync(mkdtempSync(join(tmpdir(), "explore-command-")));
+    temporary = join(checkout, "tmp");
+    const frontend = join(checkout, "frontend");
+    mkdirSync(join(frontend, "scripts"), { recursive: true });
+    mkdirSync(temporary);
+    mkdirSync(join(checkout, "bin"));
+    for (const file of ["library-explore.ts", "library-journey.ts"])
+      cpSync(join("scripts", file), join(frontend, "scripts", file));
+    writeFileSync(join(frontend, "package.json"), '{"type":"module"}');
+    symlinkSync(realpathSync("node_modules"), join(frontend, "node_modules"));
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], {
+        cwd: checkout,
+        stdio: "ignore",
+      });
+    git("init");
+    git("add", "frontend/scripts", "frontend/package.json");
+    git("commit", "--no-verify", "-m", "checkout");
+    writeFileSync(join(checkout, ".git/info/exclude"), "node_modules\n");
+  });
+  afterEach(() => rmSync(checkout, { recursive: true, force: true }));
+
+  function explore(sandbox: { isolated: boolean; code: number; report?: ExplorationReport }) {
+    const recorded = join(checkout, "recorded.json");
+    if (sandbox.report) writeFileSync(recorded, JSON.stringify(sandbox.report));
+    const unshare = join(checkout, "bin/unshare");
+    writeFileSync(
+      unshare,
+      `#!/bin/sh
+echo '${PRIVATE}'; echo '${PRIVATE}' >&2
+${sandbox.isolated ? ': > "$HOME/isolated"' : ""}
+${sandbox.report ? `cp '${recorded}' "$PLAYWRIGHT_JSON_OUTPUT_FILE"` : ""}
+exit ${sandbox.code}
+`,
+    );
+    chmodSync(unshare, 0o755);
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      [join(checkout, "frontend/scripts/library-explore.ts"), "print", "5"],
+      {
+        encoding: "utf8",
+        env: {
+          PATH: `${join(checkout, "bin")}:${process.env.PATH}`,
+          HOME: checkout,
+          TMPDIR: temporary,
+        },
+      },
+    );
+    return { status, stdout, stderr };
+  }
+
+  it.each([
+    {
+      cause: "browser-missing",
+      sandbox: { isolated: true, code: 1, report: failedWith(MISSING_BROWSER) },
+    },
+    { cause: "isolation-unavailable", sandbox: { isolated: false, code: 1 } },
+    {
+      cause: "server-unavailable",
+      sandbox: {
+        isolated: true,
+        code: 1,
+        report: report(null, [{ message: `Process from config.webServer ${PRIVATE}` }]),
+      },
+    },
+    {
+      cause: "unclassified",
+      sandbox: { isolated: true, code: 1, report: failedWith(PRIVATE) },
+    },
+    { cause: "unclassified", sandbox: { isolated: true, code: 1 } },
+  ] as const)("explains $cause without a proposal", ({ cause, sandbox }) => {
+    const { status, stdout, stderr } = explore(sandbox);
+    expect(status).toBe(2);
+    expect(stdout).toMatch(/^Print preparation seed 5, 0 ms, open → .*send-double-click\n$/);
+    expect(stderr).toBe(
+      `Print preparation exploration INCONCLUSIVE (${cause}). No proposal.\n${INCONCLUSIVE[cause]}\n`,
+    );
+    expect(existsSync(join(checkout, "reports"))).toBe(false);
+    expect(readdirSync(temporary)).toEqual([]);
+  });
+  it("still drafts a defect that every replay confirms", () => {
+    const defect = report({
+      status: "failed",
+      errors: [failure],
+      steps: [
+        { title: "open" },
+        {
+          title: "choose-b-plate-2",
+          error: failure,
+          steps: [{ title: "Check chosen revision", error: failure }],
+        },
+      ],
+    });
+    const { status, stderr } = explore({ isolated: true, code: 1, report: defect });
+    expect(status).toBe(1);
+    expect(stderr).toMatch(/^Confirmed minimal reproduction\. Local draft: /);
+    expect(readdirSync(join(checkout, "reports/library-exploration"))).toEqual([
+      expect.stringMatching(/^reselected-print-[0-9a-f]{40}\.md$/),
+    ]);
+  });
+  it("reports a completed run", () => {
+    const passed = report({ status: "passed", errors: [], steps: [{ title: "open" }] });
+    expect(explore({ isolated: true, code: 0, report: passed })).toMatchObject({
+      status: 0,
+      stderr: "",
+    });
+    expect(readdirSync(temporary)).toEqual([]);
+  });
+  it.each(Object.entries(INCONCLUSIVE))("keeps the %s message short", (_cause, message) => {
+    expect(message.length).toBeLessThanOrEqual(160);
+    expect(message.match(/Check: /g)).toHaveLength(1);
   });
 });

@@ -3,13 +3,7 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { setTimeout as latency } from "node:timers/promises";
 import type { PrinterRead } from "@/types";
-import {
-  parseSeed,
-  printJourney,
-  SERVICE_PROBE,
-  type Check,
-  type Plate,
-} from "../../../scripts/library-journey";
+import { parseSeed, printJourney, type Check, type Plate } from "../../../scripts/library-journey";
 import { expect, test } from "../helpers";
 import {
   addRevision,
@@ -25,6 +19,7 @@ import {
   withInspectorModel,
 } from "../library-inspector";
 import { gcodeFor } from "../util";
+import { probeServicesOnFailure } from "./services";
 
 type Revision = {
   id: number;
@@ -57,6 +52,8 @@ print(json.dumps([encode(archive), *plates]))`,
 }
 
 test.describe("Print preparation", () => {
+  probeServicesOnFailure();
+
   test("delivers only the confirmed choice to the emulator", async ({ page, request }) => {
     const seed = parseSeed(process.env.LIBRARY_SEED ?? "");
     const plan = printJourney(seed, process.env.LIBRARY_MINIMAL === "1");
@@ -273,15 +270,7 @@ test.describe("Print preparation", () => {
           ),
       } satisfies Record<(typeof plan.actions)[number], () => Promise<void>>;
 
-      try {
-        for (const action of plan.actions) await test.step(action, perform[action]);
-      } catch (error) {
-        await test.step(SERVICE_PROBE, async () => {
-          expect((await page.request.get("/api/v1/health")).ok()).toBe(true);
-          await printerFirmware(request);
-        });
-        throw error;
-      }
+      for (const action of plan.actions) await test.step(action, perform[action]);
       expect(problems).toEqual([]);
     });
     expect(await (await page.request.get("/api/v1/printers")).json()).toEqual([]);

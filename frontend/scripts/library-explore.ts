@@ -8,10 +8,13 @@ import type { JSONReport } from "@playwright/test/reporter";
 import {
   classify,
   confirmDefect,
+  INCONCLUSIVE,
+  isInconclusive,
   journey,
   parseSeed,
   printJourney,
   type Defect,
+  type Exploration,
 } from "./library-journey.ts";
 
 const JOURNEYS = {
@@ -75,9 +78,10 @@ function revision() {
   return git("rev-parse", "HEAD");
 }
 
-async function run(name: JourneyName, seed: number, minimal: boolean) {
+async function run(name: JourneyName, seed: number, minimal: boolean): Promise<Exploration> {
   const work = mkdtempSync(join(tmpdir(), "library-explore-"));
   const file = join(work, "result.json");
+  const isolated = join(work, "isolated");
   try {
     const child = spawn(
       "unshare",
@@ -87,7 +91,7 @@ async function run(name: JourneyName, seed: number, minimal: boolean) {
         "--kill-child",
         "bash",
         "-ec",
-        'ip link set lo up; test "$(ip -o link | wc -l)" = 1; exec "$@"',
+        'ip link set lo up; test "$(ip -o link | wc -l)" = 1; : > "$HOME/isolated"; exec "$@"',
         "playwright",
         process.execPath,
         fileURLToPath(import.meta.resolve("@playwright/test/cli")),
@@ -124,8 +128,9 @@ async function run(name: JourneyName, seed: number, minimal: boolean) {
     process.once("SIGINT", cancel);
     process.once("SIGTERM", cancel);
     try {
-      const [code] = await once(child, "close");
-      if (!existsSync(file)) throw Error("isolation");
+      const [code] = await once(child, "close").catch(() => [null]);
+      if (!existsSync(isolated)) return { outcome: "isolation-unavailable", path: [] };
+      if (!existsSync(file)) return { outcome: "unclassified", path: [] };
       const report: JSONReport = JSON.parse(readFileSync(file, "utf8"));
       return classify(code, report);
     } finally {
@@ -163,9 +168,10 @@ async function main() {
     console.log(`${label} exploration PASS`);
     return;
   }
-  if (outcome === "environment" || outcome === "unclassified") {
+  if (isInconclusive(outcome)) {
     process.exitCode = 2;
     console.error(`${label} exploration INCONCLUSIVE (${outcome}). No proposal.`);
+    console.error(INCONCLUSIVE[outcome]);
     return;
   }
   process.exitCode = 1;
@@ -211,7 +217,7 @@ if (import.meta.main)
         ? "Usage: pnpm test:e2e:explore [print] <uint32> [--minimal]"
         : error.message === "environment"
           ? "Remove local environment files or use a clean checkout."
-          : "Check Linux user namespaces, iproute2, Chromium and the backend environment.";
+          : INCONCLUSIVE.unclassified;
     console.error(message);
     process.exitCode = 2;
   });
