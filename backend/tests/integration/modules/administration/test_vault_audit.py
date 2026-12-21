@@ -10,10 +10,11 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 import app.modules.backups.backup.catalogue as backup_catalogue
 import app.modules.backups.backup.contracts as backup_contracts
+import app.modules.backups.backup.creation as backup_creation
 import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
 from app.core.errors import ErrorKind, OperationError
@@ -31,6 +32,7 @@ from app.db.models import (
     JobState,
     Model,
     MultipartModel,
+    OwnedStorageObject,
     User,
     VaultAuditFinding,
     VaultAuditFindingState,
@@ -56,6 +58,8 @@ from tests.factories import (
     detached_collection,
     detached_file,
 )
+from tests.integration._backup_damage import DAMAGE, own_damaged_copy
+from tests.integration._backup_harness import BackupEnv, seed_model_with_blob
 
 
 def _make_user(session: Session, username: str, *, admin: bool = True) -> User:
@@ -1549,6 +1553,46 @@ class TestCheckBackups:
             "backup_identity_unavailable",
             "backup_corrupt",
         }
+
+    @pytest.mark.parametrize("trigger", ["manual", "scheduled"])
+    def test_a_damaged_backup_does_not_hide_the_ones_after_it(
+        self, backup_env: BackupEnv, trigger: str
+    ) -> None:
+        seed_model_with_blob(backup_env, name="Audited", content=b"solid audited")
+        copies = [Path(backup_creation.create_backup().path) for _ in range(3)]
+        for archive, damage in (
+            (copies[0], DAMAGE["invalid-deflate"]),
+            (copies[2], DAMAGE["bad-crc"]),
+        ):
+            own_damaged_copy(backup_env, archive, damage(archive.read_bytes()))
+        with backup_env.new_session() as session:
+            user = _make_user(session, "audit-owner")
+            run = _make_run(session, user, VaultAuditMode.FULL)
+            run.trigger = trigger
+            session.add(run)
+            session.commit()
+            run_id = run.id
+
+        vault_audit.execute_run(run_id)
+
+        with backup_env.new_session() as session:
+            finished = session.get(VaultAuditRun, run_id)
+            audited = {
+                row.id: Path(row.key)
+                for row in session.exec(select(OwnedStorageObject)).all()
+            }
+            findings = session.exec(
+                select(VaultAuditFinding).where(
+                    VaultAuditFinding.run_id == run_id,
+                    VaultAuditFinding.resource_type == "backup",
+                )
+            ).all()
+            damaged = [
+                audited[json.loads(finding.details_json)["ownership_id"]]
+                for finding in findings
+            ]
+        assert finished.state == VaultAuditRunState.COMPLETED
+        assert sorted(damaged) == sorted([copies[0], copies[2]])
 
     def test_check_backups_stops_when_cancelled(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch

@@ -1,4 +1,4 @@
-"""Verification and restore share structural rules for backup manifests.
+"""Verification, upload and restore share structural rules for backup manifests.
 
 Verification used to compare the version as text only, so an archive declaring
 ``"version": 3`` skipped the identity rules: an operator saw a valid backup that
@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from app.modules.analytics.telemetry_archive import ARTIFACT
+from app.modules.backups.backup.adoption import upload_backup_archive
 from app.modules.backups.backup.archive_format import read_archive_manifest
 from app.modules.backups.backup.contracts import BackupVerification
 from app.modules.backups.backup.restore_staging import _stage_restore_archive
@@ -32,6 +33,7 @@ FOREIGN = "backup_storage_namespace_mismatch"
 OUTSIDE = "backup_restore_key_outside_storage"
 FIRST = "files/00000000-first.stl"
 SECOND = "files/00000001-second.stl"
+UPLOAD_NAME = "printstash-backup-20260101-000000-contract.tar.gz"
 
 
 @dataclass
@@ -433,6 +435,17 @@ class TestArchiveContract:
         _database_path, blobs = _stage_restore_archive(archive, staging)
         assert [blob.key for blob in blobs] == [e["key"] for e in draft.entries]
 
+    @pytest.mark.parametrize("deviate", ACCEPTED)
+    def test_verified_archive_can_be_uploaded(
+        self, draft: ArchiveDraft, tmp_path: Path, deviate: Deviation
+    ) -> None:
+        deviate(draft)
+        archive = draft.write(tmp_path / "accepted.tar.gz")
+
+        uploaded = upload_backup_archive(UPLOAD_NAME, io.BytesIO(archive.read_bytes()))
+
+        assert Path(uploaded.path).read_bytes() == archive.read_bytes()
+
     @pytest.mark.parametrize(("deviate", "finding", "restore_code"), REFUSED)
     def test_archive_restore_would_refuse_fails_verification(
         self,
@@ -510,6 +523,20 @@ class TestStorageCompatibility:
         with pytest.raises(RuntimeError, match=f"^{OUTSIDE}$"):
             read_archive_manifest(archive)
 
+    @pytest.mark.parametrize("deviate", [_unchanged, _v2, _v1], ids=["v3", "v2", "v1"])
+    def test_upload_refuses_an_archive_restore_could_not_place(
+        self,
+        draft: ArchiveDraft,
+        tmp_path: Path,
+        deviate: Deviation,
+    ) -> None:
+        draft.entries[1]["key"] = str(tmp_path / "outside.stl")
+        deviate(draft)
+        archive = draft.write(tmp_path / "outside.tar.gz")
+
+        with pytest.raises(RuntimeError, match=f"^{OUTSIDE}$"):
+            upload_backup_archive(UPLOAD_NAME, io.BytesIO(archive.read_bytes()))
+
 
 class TestHistoricalLoss:
     def test_v1_archive_missing_a_blob_stays_restorable(
@@ -524,3 +551,15 @@ class TestHistoricalLoss:
             (f["code"], f["member"]) for f in _verify(archive).findings
         }
         assert read_archive_manifest(archive) == draft.manifest
+
+    def test_v1_upload_accounts_for_every_member_it_brings(
+        self, draft: ArchiveDraft, tmp_path: Path
+    ) -> None:
+        """Restore still reads such a v1 archive when this vault already owns it."""
+        _v1(draft)
+        draft.add("files/undeclared.stl", b"unlisted")
+        archive = draft.write(tmp_path / "undeclared.tar.gz")
+
+        assert read_archive_manifest(archive) == draft.manifest
+        with pytest.raises(RuntimeError, match=f"^{INVALID}$"):
+            upload_backup_archive(UPLOAD_NAME, io.BytesIO(archive.read_bytes()))

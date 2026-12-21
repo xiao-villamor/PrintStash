@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
@@ -24,6 +25,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import BackgroundTasks, HTTPException
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlmodel import select
 
 import app.modules.backups.backup.adoption as backup_adoption
@@ -36,11 +38,14 @@ import app.modules.backups.backup.restore as backup_restore
 import app.modules.backups.backup.verification as backup_verification
 import app.modules.storage.storage_backend.local as storage_local
 from app.api.v1 import backup as backup_api
+from app.core.telemetry_sampling import TelemetryInterval
 from app.core.time import utcnow
 from app.db.models import (
+    File,
     IngestRequestKind,
     JobKind,
     JobState,
+    Model,
     OwnedStorageObject,
     StagingLease,
 )
@@ -53,9 +58,19 @@ from tests.factories import (
     build_owned_storage_object,
     build_user,
 )
+from tests.integration._backup_damage import (
+    DAMAGE,
+    altered,
+    live_receipts,
+    manifest_of,
+    own_damaged_copy,
+    pack,
+    unpack,
+)
 from tests.integration._backup_harness import (
     BackupEnv,
     backup_admin_headers,
+    read_model_names,
     seed_model_with_blob,
     store_owned_bytes,
     user_headers_in_env,
@@ -108,6 +123,60 @@ def a_backup(backup_env: BackupEnv):
     """One real archive of a vault holding one model."""
     seed_model_with_blob(backup_env, name="Widget", content=b"solid widget\n")
     return backup_creation.create_backup()
+
+
+@pytest.fixture
+def telemetry_ledger(backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One recorded printer sample, so the next backup archives a ledger."""
+    from app.core.config import _overlay
+    from app.modules.analytics.telemetry import append_duckdb, from_snapshot
+
+    monkeypatch.setitem(_overlay, "data_root", backup_env.root)
+    monkeypatch.setitem(
+        _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+    )
+    append_duckdb(
+        backup_env.root / "analytics.duckdb",
+        [from_snapshot(1, utcnow(), None, None)],
+        90,
+        interval=TelemetryInterval.SECONDS_5,
+    )
+
+
+def _take_archive(backup) -> tuple[str, bytes]:
+    """Remove a backup from this installation, keeping its name and bytes."""
+    archive = Path(backup.path)
+    payload = archive.read_bytes()
+    assert backup_deletion.delete_backup(backup.id, source_ref=backup.source_ref)
+    return archive.name, payload
+
+
+def _upload(client: TestClient, headers: dict[str, str], filename: str, payload: bytes):
+    return client.post(
+        "/api/v1/backups/upload",
+        headers=headers,
+        files={"file": (filename, io.BytesIO(payload), "application/gzip")},
+    )
+
+
+def _change_the_vault(env: BackupEnv) -> Path:
+    """Diverge from the backup; returns the blob a restore would bring back."""
+    with env.new_session() as session:
+        model = session.exec(select(Model)).one()
+        model.name = "Changed since"
+        session.add(model)
+        blob = Path(session.exec(select(File)).one().path)
+        session.commit()
+    blob.unlink()
+    return blob
+
+
+def _files_outside_the_database(env: BackupEnv) -> dict[Path, bytes]:
+    return {
+        path: path.read_bytes()
+        for path in env.root.rglob("*")
+        if path.is_file() and path.parent != env.db_file.parent
+    }
 
 
 def _backup_job(client: TestClient, headers: dict[str, str]) -> dict:
@@ -274,6 +343,82 @@ class TestUploadBackup:
 
         assert response.status_code == 201, response.text
         assert response.json()["backup_id"] == original.id
+
+    def test_registers_an_archive_that_carries_telemetry(
+        self,
+        client: TestClient,
+        admin_headers: dict[str, str],
+        telemetry_ledger: None,
+        a_backup,
+    ) -> None:
+        filename, payload = _take_archive(a_backup)
+        assert manifest_of(payload)["analytics_telemetry"]["rows"] == 1
+
+        response = _upload(client, admin_headers, filename, payload)
+
+        assert response.status_code == 201, response.text
+        verified = client.post(
+            f"/api/v1/backups/{response.json()['backup_id']}/verify",
+            headers=admin_headers,
+        )
+        assert verified.json()["findings"] == []
+
+    @pytest.mark.parametrize("damage", DAMAGE.values(), ids=DAMAGE.keys())
+    def test_a_damaged_archive_leaves_no_trace(
+        self,
+        client: TestClient,
+        backup_env: BackupEnv,
+        admin_headers: dict[str, str],
+        a_backup,
+        damage,
+    ) -> None:
+        filename, payload = _take_archive(a_backup)
+        receipts = live_receipts(backup_env)
+        files = _files_outside_the_database(backup_env)
+
+        response = _upload(client, admin_headers, filename, damage(payload))
+
+        assert response.status_code == 409, response.text
+        assert live_receipts(backup_env) == receipts
+        assert _files_outside_the_database(backup_env) == files
+
+    def test_refuses_an_altered_telemetry_ledger(
+        self,
+        client: TestClient,
+        backup_env: BackupEnv,
+        admin_headers: dict[str, str],
+        telemetry_ledger: None,
+        a_backup,
+    ) -> None:
+        filename, payload = _take_archive(a_backup)
+        members = [
+            (info, body.swapcase() if info.name.endswith(".jsonl") else body)
+            for info, body in unpack(payload)
+        ]
+
+        response = _upload(client, admin_headers, filename, pack(members))
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "backup_telemetry_invalid"
+        assert list(backup_env.backup_dir.iterdir()) == []
+
+    def test_refuses_a_manifest_without_a_creation_date(
+        self,
+        client: TestClient,
+        backup_env: BackupEnv,
+        admin_headers: dict[str, str],
+        a_backup,
+    ) -> None:
+        filename, payload = _take_archive(a_backup)
+        members = unpack(payload)
+        manifest = manifest_of(payload)
+        del manifest["created_at"]
+        members[0] = (members[0][0], json.dumps(manifest).encode())
+
+        response = _upload(client, admin_headers, filename, pack(members))
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "backup_manifest_invalid"
 
     @pytest.mark.parametrize(
         "payload",
@@ -815,6 +960,41 @@ class TestVerifyBackup:
         assert body["app_compatible"] is True
         assert body["findings"] == []
 
+    @pytest.mark.parametrize("damage", DAMAGE.values(), ids=DAMAGE.keys())
+    def test_reports_a_damaged_archive_as_invalid(
+        self,
+        client: TestClient,
+        backup_env: BackupEnv,
+        admin_headers: dict[str, str],
+        a_backup,
+        damage,
+    ) -> None:
+        archive = Path(a_backup.path)
+        own_damaged_copy(backup_env, archive, damage(archive.read_bytes()))
+
+        response = client.post(
+            f"/api/v1/backups/{a_backup.id}/verify", headers=admin_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["valid"] is False
+
+    def test_reports_bytes_the_receipt_does_not_prove_as_invalid(
+        self, client: TestClient, admin_headers: dict[str, str], a_backup
+    ) -> None:
+        archive = Path(a_backup.path)
+        archive.write_bytes(altered(archive.read_bytes()))
+
+        response = client.post(
+            f"/api/v1/backups/{a_backup.id}/verify", headers=admin_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["valid"] is False
+        assert response.json()["findings"] == [
+            {"code": "backup_digest_mismatch", "member": "archive"}
+        ]
+
     def test_reports_an_unknown_backup_as_not_found(
         self, client: TestClient, backup_env: BackupEnv, admin_headers: dict[str, str]
     ) -> None:
@@ -1075,6 +1255,69 @@ class TestRestoreBackup:
 
         assert response.status_code == 200, response.text
         assert response.json() == {"restored": True, "files": 1}
+
+    def test_an_intact_archive_replaces_the_vault(
+        self,
+        client: TestClient,
+        backup_env: BackupEnv,
+        admin_headers: dict[str, str],
+        a_backup,
+    ) -> None:
+        blob = _change_the_vault(backup_env)
+
+        response = client.post(
+            f"/api/v1/backups/{a_backup.id}/restore", headers=admin_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert read_model_names(backup_env) == ["Widget"]
+        assert blob.read_bytes() == b"solid widget\n"
+
+    @pytest.mark.parametrize("damage", DAMAGE.values(), ids=DAMAGE.keys())
+    def test_a_damaged_archive_changes_nothing(
+        self,
+        client: TestClient,
+        backup_env: BackupEnv,
+        admin_headers: dict[str, str],
+        a_backup,
+        damage,
+    ) -> None:
+        archive = Path(a_backup.path)
+        own_damaged_copy(backup_env, archive, damage(archive.read_bytes()))
+        blob = _change_the_vault(backup_env)
+        kept = sorted(backup_env.backup_dir.rglob("*"))
+
+        response = client.post(
+            f"/api/v1/backups/{a_backup.id}/restore", headers=admin_headers
+        )
+
+        assert response.status_code == 500, response.text
+        assert response.json()["detail"] == "backup_restore_failed"
+        assert read_model_names(backup_env) == ["Changed since"]
+        assert not blob.exists()
+        assert sorted(backup_env.backup_dir.rglob("*")) == kept
+
+    def test_bytes_the_receipt_does_not_prove_change_nothing(
+        self,
+        client: TestClient,
+        backup_env: BackupEnv,
+        admin_headers: dict[str, str],
+        a_backup,
+    ) -> None:
+        archive = Path(a_backup.path)
+        archive.write_bytes(altered(archive.read_bytes()))
+        blob = _change_the_vault(backup_env)
+        kept = sorted(backup_env.backup_dir.rglob("*"))
+
+        response = client.post(
+            f"/api/v1/backups/{a_backup.id}/restore", headers=admin_headers
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "backup_storage_ownership_unverified"
+        assert read_model_names(backup_env) == ["Changed since"]
+        assert not blob.exists()
+        assert sorted(backup_env.backup_dir.rglob("*")) == kept
 
     def test_refuses_when_storage_ownership_is_unverified(
         self,

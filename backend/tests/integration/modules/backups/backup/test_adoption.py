@@ -6,6 +6,8 @@ import pytest
 
 from app.db.models import OwnedStorageObject, StorageObjectState
 from app.modules.backups.backup import adoption, creation, targets
+from tests.integration._backup_damage import DAMAGE, altered, live_receipts
+from tests.integration._backup_harness import seed_model_with_blob
 
 
 class TestS3Adoption:
@@ -97,3 +99,25 @@ class TestLocalAdoption:
     def test_missing_selected_archive_is_not_adopted(self, backup_env):
         with pytest.raises(FileNotFoundError):
             adoption.adopt_local_backup("printstash-backup-missing.tar.gz")
+
+    def test_bytes_a_receipt_does_not_prove_cannot_replace_that_receipt(
+        self, backup_env
+    ):
+        archive = Path(creation.create_backup().path)
+        receipts = live_receipts(backup_env)
+        archive.write_bytes(altered(archive.read_bytes()))
+
+        with pytest.raises(RuntimeError, match="^backup_digest_mismatch$"):
+            adoption.adopt_local_backup(archive.name)
+
+        assert live_receipts(backup_env) == receipts
+
+    @pytest.mark.parametrize("damage", DAMAGE.values(), ids=DAMAGE.keys())
+    def test_discovery_never_offers_a_damaged_archive(self, backup_env, damage):
+        seed_model_with_blob(backup_env, name="Unowned", content=b"solid unowned")
+        meta = creation.create_backup()
+        payload = Path(meta.path).read_bytes()
+        unowned = backup_env.backup_dir / "printstash-backup-20260101-000000-new.tar.gz"
+        unowned.write_bytes(damage(payload))
+
+        assert adoption.discover_unowned_local_backups() == []
