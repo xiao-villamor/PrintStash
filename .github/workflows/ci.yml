@@ -88,13 +88,19 @@ jobs:
       - name: Verify optional dependency boundary
         if: matrix.suite == 'unit'
         run: |
-          if uv export --no-dev --frozen | grep -q aiosqlite; then
+          core_dependencies=$(uv export --no-dev --frozen) || exit $?
+          if [[ "$core_dependencies" == *aiosqlite* ]]; then
             echo "aiosqlite leaked into the core dependency set"
             exit 1
           fi
-          if grep -Eq '^name = "(asyncpg|psycopg2-binary)"' uv.lock; then
+          if grep -E '^name = "(asyncpg|psycopg2-binary)"' uv.lock; then
             echo "a retired PostgreSQL driver remains in uv.lock"
             exit 1
+          else
+            grep_status=$?
+            if (( grep_status != 1 )); then
+              exit "$grep_status"
+            fi
           fi
       - if: matrix.suite == 'unit'
         run: uv run ruff check app/ tests/
