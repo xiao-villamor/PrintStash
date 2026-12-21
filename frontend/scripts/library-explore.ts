@@ -5,7 +5,61 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { JSONReport } from "@playwright/test/reporter";
-import { confirmReopening, journey, parseSeed, type Outcome } from "./library-journey.ts";
+import {
+  classify,
+  confirmDefect,
+  journey,
+  parseSeed,
+  printJourney,
+  type Defect,
+} from "./library-journey.ts";
+
+const JOURNEYS = {
+  library: { command: "", spec: "library.spec.ts", plan: journey },
+  print: { command: "print ", spec: "print-preparation.spec.ts", plan: printJourney },
+};
+type JourneyName = keyof typeof JOURNEYS;
+
+const DRAFTS = {
+  reopened: {
+    slug: "cancelled-dialog",
+    summary: `# Library reopens a cancelled collection dialog
+
+Open a filtered collection link, dismiss creation with Escape and reload.
+The G-code filter and collection must persist without reopening the dialog.
+Follow APP-MAP → Library and inspect resolveLibraryNavigation.`,
+  },
+  "stale-opening": {
+    slug: "stale-print-opening",
+    summary: `# Send to printer opens on a stale Revision
+
+Opening the dialog must offer the current recommended Revision without a plate.`,
+  },
+  reselected: {
+    slug: "reselected-print",
+    summary: `# Send to printer replaces the Revision or plate the operator chose
+
+A refresh must keep a live Revision, its plate and the destination.`,
+  },
+  substituted: {
+    slug: "substituted-print",
+    summary: `# Send to printer substitutes a withdrawn Revision
+
+A withdrawn choice must stay empty and block sending until the operator chooses.`,
+  },
+  ordered: {
+    slug: "order-after-cancel",
+    summary: `# Cancelling Send to printer leaves an order
+
+Cancelling must create no print job, upload or send request.`,
+  },
+  misdelivered: {
+    slug: "misdelivered-print",
+    summary: `# Send to printer delivers the wrong bytes, destination or count
+
+A repeated activation must upload the chosen Revision and plate exactly once.`,
+  },
+} satisfies Record<Defect, { slug: string; summary: string }>;
 
 const frontend = join(import.meta.dirname, "..");
 const root = join(frontend, "..");
@@ -21,7 +75,7 @@ function revision() {
   return git("rev-parse", "HEAD");
 }
 
-async function run(seed: number, minimal: boolean): Promise<Outcome> {
+async function run(name: JourneyName, seed: number, minimal: boolean) {
   const work = mkdtempSync(join(tmpdir(), "library-explore-"));
   const file = join(work, "result.json");
   try {
@@ -40,6 +94,7 @@ async function run(seed: number, minimal: boolean): Promise<Outcome> {
         "test",
         "-c",
         "playwright.explore.config.ts",
+        `tests/e2e-real/exploration/${JOURNEYS[name].spec}`,
         "--trace=off",
         "--output",
         join(work, "results"),
@@ -72,18 +127,7 @@ async function run(seed: number, minimal: boolean): Promise<Outcome> {
       const [code] = await once(child, "close");
       if (!existsSync(file)) throw Error("isolation");
       const report: JSONReport = JSON.parse(readFileSync(file, "utf8"));
-      const result = report.suites[0]?.suites?.[0]?.specs[0]?.tests[0]?.results[0];
-      if (report.errors.length || !result) return "other";
-      if (code === 0 && report.stats.expected === 1 && result.status === "passed") return "passed";
-      if (
-        code === 1 &&
-        report.stats.unexpected === 1 &&
-        result.status === "failed" &&
-        result.errors.length === 1 &&
-        result.steps?.some((step) => step.title === "Check cancelled dialog" && step.error)
-      )
-        return "reopened";
-      return "other";
+      return classify(code, report);
     } finally {
       process.off("SIGINT", cancel);
       process.off("SIGTERM", cancel);
@@ -94,66 +138,80 @@ async function run(seed: number, minimal: boolean): Promise<Outcome> {
 }
 
 async function main() {
-  const [value, mode, ...extra] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const name: JourneyName = args[0] === "print" ? "print" : "library";
+  if (name === "print") args.shift();
+  const [value, mode, ...extra] = args;
   if (!value || extra.length || (mode !== undefined && mode !== "--minimal")) throw Error("usage");
   const seed = parseSeed(value);
-  for (const name of [
+  for (const file of [
     "backend/.env",
     "frontend/.env",
     "frontend/.env.local",
     "frontend/.env.development",
     "frontend/.env.development.local",
   ]) {
-    if (existsSync(join(root, name))) throw Error("environment");
+    if (existsSync(join(root, file))) throw Error("environment");
   }
   const sha = revision();
   const minimal = mode === "--minimal";
-  const { delay, actions } = journey(seed, minimal);
-  console.log(`Library seed ${seed}, ${delay} ms, ${actions.join(" → ")}`);
-  const result = await run(seed, minimal);
-  if (result === "passed") {
-    console.log("Library exploration PASS");
+  const { delay, actions } = JOURNEYS[name].plan(seed, minimal);
+  const label = name === "print" ? "Print preparation" : "Library";
+  console.log(`${label} seed ${seed}, ${delay} ms, ${actions.join(" → ")}`);
+  const { outcome } = await run(name, seed, minimal);
+  if (outcome === "passed") {
+    console.log(`${label} exploration PASS`);
+    return;
+  }
+  if (outcome === "environment" || outcome === "unclassified") {
+    process.exitCode = 2;
+    console.error(`${label} exploration INCONCLUSIVE (${outcome}). No proposal.`);
     return;
   }
   process.exitCode = 1;
-  if (result !== "reopened" || minimal || !sha) {
-    console.error(`Library exploration FAIL (${result}). No proposal.`);
+  if (minimal || !sha) {
+    console.error(`${label} exploration FAIL (${outcome}). No proposal.`);
     return;
   }
-  if (!(await confirmReopening(() => run(seed, true))) || revision() !== sha) {
+  const minimum = JOURNEYS[name].plan(seed, true).actions;
+  const path = await confirmDefect(outcome, minimum, async () => {
+    const replay = await run(name, seed, true);
+    return name === "print" ? replay : { outcome: replay.outcome, path: [...minimum] };
+  });
+  if (!path || revision() !== sha) {
     console.error("Unconfirmed reproduction or changed checkout. No proposal.");
     return;
   }
   const dir = join(root, "reports", "library-exploration");
   mkdirSync(dir, { recursive: true });
-  const path = join(dir, `cancelled-dialog-${sha}.md`);
-  if (!existsSync(path))
+  const { slug, summary } = DRAFTS[outcome];
+  const draft = join(dir, `${slug}-${sha}.md`);
+  if (!existsSync(draft))
     writeFileSync(
-      path,
-      `# Library reopens a cancelled collection dialog
+      draft,
+      `${summary}
 
-Base \`${sha}\`. From frontend run \`pnpm test:e2e:explore ${seed} --minimal\`.
-Open a filtered collection link, dismiss creation with Escape and reload.
-The G-code filter and collection must persist without reopening the dialog.
+Base \`${sha}\`. From frontend run
+\`pnpm test:e2e:explore ${JOURNEYS[name].command}${seed} --minimal\`.
+Minimal path with ${delay} ms latency: ${path.join(" → ")}.
 Three independent minimal runs failed at the same check.
 
-Check existing issues and PRs before opening a branch. Follow APP-MAP → Library
-and inspect resolveLibraryNavigation. Preserve the failing assertion.
+Check existing issues and PRs before opening a branch. Preserve the failing assertion.
 Record the cause, patch, green replay, adjacent tests and rollback before review.
 `,
       { flag: "wx", mode: 0o600 },
     );
-  console.error(`Confirmed minimal reproduction. Local draft: ${path}`);
+  console.error(`Confirmed minimal reproduction. Local draft: ${draft}`);
 }
 
 if (import.meta.main)
   main().catch((error) => {
     const message =
       error.message === "usage" || error.message.includes("32-bit")
-        ? "Usage: pnpm test:e2e:explore <uint32> [--minimal]"
+        ? "Usage: pnpm test:e2e:explore [print] <uint32> [--minimal]"
         : error.message === "environment"
           ? "Remove local environment files or use a clean checkout."
           : "Check Linux user namespaces, iproute2, Chromium and the backend environment.";
     console.error(message);
-    process.exitCode = 1;
+    process.exitCode = 2;
   });
