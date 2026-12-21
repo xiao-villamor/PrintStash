@@ -14,6 +14,7 @@ import app.modules.backups.backup_destination as _backup_destination_module
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.session import get_session_factory
+from app.modules.backups.backup.receipt_cleanup import reclaim_receipt
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_deletion import (
     PreparedOwnedDeletion,
@@ -56,7 +57,10 @@ def _retire_backup_receipt(session, owned) -> bool:
     assert intent.id is not None
     identifier = intent.id
     session.commit()
-    return process_storage_delete_intents(intent_ids=(identifier,)).completed == 1
+    result = process_storage_delete_intents(
+        intent_ids=(identifier,), reclaim_backup=reclaim_receipt
+    )
+    return result.completed == 1
 
 
 def delete_backup(

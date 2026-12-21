@@ -1,5 +1,6 @@
 """Verified migration isolation and generation contracts."""
 
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -46,25 +47,26 @@ def migration_owner(db_session, tmp_path, monkeypatch):
     bind_backend(LocalStorageBackend())
     from app.db.session import get_session_factory
     from app.modules.storage import vault_migration
-    from app.runtime.maintenance import end_restore_maintenance
-
-    monkeypatch.setattr(
-        vault_migration,
-        "_backup",
-        lambda *_args, **_kwargs: {"archive_sha256": "verified"},
-    )
     from app.modules.storage.storage_backend import generations
+    from app.runtime.maintenance import end_restore_maintenance
     from tests.factories import build_user
 
     monkeypatch.setattr(generations, "_epoch", "0")
     actor = build_user(db_session, superuser=True)
     owner = vault_migration.VaultMigrations(get_session_factory())
-    original_preflight = owner.preflight
+
+    def verified(*_args, **_kwargs):
+        return {"archive_sha256": "verified"}
+
     monkeypatch.setattr(
         owner,
         "preflight",
-        lambda *args, **kwargs: original_preflight(*args, actor_id=actor.id, **kwargs),
+        partial(owner.preflight, actor_id=actor.id, verify_backup=verified),
     )
+    for operation in ("cutover", "cleanup"):
+        monkeypatch.setattr(
+            owner, operation, partial(getattr(owner, operation), verify_backup=verified)
+        )
     yield owner
     end_restore_maintenance()
 

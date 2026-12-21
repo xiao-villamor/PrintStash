@@ -33,6 +33,11 @@ LIBRARY_UPLOADS = (
     "from app.modules.storage.storage_backend.runtime import get_backend\n",
 )
 
+BACKUP_DELETION = (
+    "app/modules/backups/backup/deletion.py",
+    "from app.modules.storage.storage_deletion import process_storage_delete_intents\n",
+)
+
 
 def write_modules(root, *modules):
     for relative, source in modules:
@@ -339,47 +344,71 @@ class TestMutualOwnerDependencies:
 
         assert entry.startswith(f"{expected} reverses ")
 
-    def test_allows_library_to_use_storage(self, tmp_path):
-        write_modules(tmp_path, LIBRARY_UPLOADS)
+    @pytest.mark.parametrize(
+        "dependent",
+        [LIBRARY_UPLOADS, BACKUP_DELETION],
+        ids=["library", "backups"],
+    )
+    def test_allows_an_owner_to_use_storage(self, tmp_path, dependent):
+        write_modules(tmp_path, dependent)
 
         result = inspect(tmp_path)
 
         assert result["mutual_owner_dependencies"] == []
 
     @pytest.mark.parametrize(
-        ("source", "kind"),
+        ("wrapper", "kind"),
         [
-            ("from app.modules.library import collection_covers", "runtime"),
+            ("{}", "runtime"),
+            ("def read():\n    {}", "deferred"),
+            ("if TYPE_CHECKING:\n    {}", "type"),
+        ],
+        ids=["runtime", "deferred", "type-only"],
+    )
+    @pytest.mark.parametrize(
+        ("dependent", "imported", "evidence"),
+        [
             (
-                "def read():\n    from app.modules.library import collection_covers",
-                "deferred",
+                LIBRARY_UPLOADS,
+                "app.modules.library.collection_covers",
+                "app.modules.storage.storage_backend.runtime.get_backend",
             ),
             (
-                "if TYPE_CHECKING:\n    from app.modules.library import collection_covers",
-                "type",
+                BACKUP_DELETION,
+                "app.modules.backups.backup.receipt_cleanup",
+                "app.modules.storage.storage_deletion.process_storage_delete_intents",
             ),
         ],
+        ids=["library", "backups"],
     )
-    def test_rejects_storage_imports_back_into_library(self, tmp_path, source, kind):
+    def test_rejects_storage_imports_back_into_its_dependents(
+        self, tmp_path, dependent, imported, evidence, wrapper, kind
+    ):
+        package, _, module = imported.rpartition(".")
         write_modules(
-            tmp_path, LIBRARY_UPLOADS, ("app/modules/storage/storage_utils.py", source)
+            tmp_path,
+            dependent,
+            (
+                "app/modules/storage/storage_utils.py",
+                wrapper.format(f"from {package} import {module}"),
+            ),
         )
+        consumer = owner(imported)
 
         [entry] = inspect(tmp_path)["mutual_owner_dependencies"]
 
         assert entry == (
-            "app.modules.storage -> app.modules.library reverses "
-            "app.modules.library -> app.modules.storage: "
-            f"app/modules/storage/storage_utils.py imports app.modules.library.collection_covers [{kind}]; "
-            "reverse app/modules/library/document_uploads.py imports "
-            "app.modules.storage.storage_backend.runtime.get_backend [runtime]"
+            f"app.modules.storage -> {consumer} reverses "
+            f"{consumer} -> app.modules.storage: "
+            f"app/modules/storage/storage_utils.py imports {imported} [{kind}]; "
+            f"reverse {dependent[0]} imports {evidence} [runtime]"
         )
 
     def test_leaves_undeclared_owner_pairs_to_review(self, tmp_path):
         write_modules(
             tmp_path,
-            ("app/modules/storage/inventory.py", "from app.modules.backups import x\n"),
-            ("app/modules/backups/uploads.py", "from app.modules.storage import y\n"),
+            ("app/modules/storage/inventory.py", "from app.modules.sources import x\n"),
+            ("app/modules/sources/uploads.py", "from app.modules.storage import y\n"),
         )
 
         result = inspect(tmp_path)

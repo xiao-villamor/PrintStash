@@ -1,8 +1,9 @@
 """Exact backup receipt reclamation after durable storage retirement.
 
-Credentials/connection availability remain with backup owners. The shared
-outbox supplies immutable evidence; this owner never changes a receipt's
-provider binding or falls back to a path-only delete.
+Credentials/connection availability remain with backup owners, who hand
+``reclaim_receipt`` to every drain of the shared outbox they run. The outbox
+supplies immutable evidence; this owner never changes a receipt's provider
+binding or falls back to a path-only delete.
 """
 
 from __future__ import annotations

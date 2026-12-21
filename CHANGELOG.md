@@ -52,6 +52,7 @@
 
 ### Fixed
 
+- Vault cleanup now leaves pending remote backup deletions for the backup service to retry. Previously, cleanup could block a retry by checking the backup against the Vault’s storage provider.
 - **Recreate all images** in Settings stops submitting requests when the account changes. Late notifications stay out of the next session. Background work refreshes even if the server accepts the angle views and then rejects the thumbnail request.
 - Backup verification now flags incomplete storage metadata, duplicate destination keys and undeclared files before recovery. Restore now also rejects version 3 entries missing `provider` and version 2 manifests missing `file_count`. PrintStash still reads numeric and text version numbers.
 - **WebDAV.** Concurrent uploads from the same PrintStash installation now take turns publishing to the same destination. The second upload reports a conflict when the first one succeeds.

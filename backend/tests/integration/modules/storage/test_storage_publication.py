@@ -20,6 +20,7 @@ from app.db.models import (
 )
 from app.db.session import SQLiteSessionFactory, _set_sqlite_pragmas
 from app.db.url import normalize_database_url
+from app.modules.backups.backup.receipt_cleanup import reclaim_receipt
 from app.modules.storage import storage_deletion, storage_ownership
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import (
@@ -482,7 +483,10 @@ class TestVersionedBackupRetirement:
             with pytest.raises(RuntimeError, match="revoked"):
                 record_creation(session, old, object_kind="backup")
             session.rollback()
-        assert process_storage_delete_intents().completed == 1
+        assert (
+            process_storage_delete_intents(reclaim_backup=reclaim_receipt).completed
+            == 1
+        )
         assert store.versions == {"new": b"same"}
         with Session(storage_publication_engine) as session:
             assert (
@@ -524,8 +528,12 @@ class TestVersionedBackupRetirement:
                 session, receipt, object_kind="backup", sha256=None
             )
             session.commit()
-        assert process_storage_delete_intents().blocked == 1
-        assert process_storage_delete_intents().blocked == 0
+        assert (
+            process_storage_delete_intents(reclaim_backup=reclaim_receipt).blocked == 1
+        )
+        assert (
+            process_storage_delete_intents(reclaim_backup=reclaim_receipt).blocked == 0
+        )
         with Session(storage_publication_engine) as session:
             intent = session.exec(select(StorageDeleteIntent)).one()
             assert intent.status == "blocked"

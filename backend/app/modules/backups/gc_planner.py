@@ -45,6 +45,7 @@ from app.db.models import (
 )
 from app.db.scopes import trashed
 from app.db.session import get_session_factory
+from app.modules.backups.backup.receipt_cleanup import reclaim_receipt
 from app.modules.library import collection_covers
 from app.modules.storage.storage_backend.contracts import StorageTier
 from app.modules.storage.storage_backend.runtime import get_backend
@@ -724,7 +725,9 @@ def finalize_plan(session: Session, run_id: int) -> GcRun:
             raise
         raise GcSafetyError("gc_finalization_failed") from exc
 
-    result = process_storage_delete_intents(limit=_MAX_KEYS)
+    result = process_storage_delete_intents(
+        limit=_MAX_KEYS, reclaim_backup=reclaim_receipt
+    )
     session.expire_all()
     run = session.get(GcRun, run_id)
     if run is None:
@@ -767,7 +770,9 @@ def _resume_storage_finalization(session: Session, run: GcRun) -> GcRun:
     """Retry the durable storage outbox after catalog deletion committed."""
     from app.modules.storage.storage_deletion import process_storage_delete_intents
 
-    result = process_storage_delete_intents(limit=_MAX_KEYS)
+    result = process_storage_delete_intents(
+        limit=_MAX_KEYS, reclaim_backup=reclaim_receipt
+    )
     if result.blocked:
         run.state = GcRunState.BLOCKED
         run.active_slot = None
@@ -801,7 +806,7 @@ def run_scheduled_gc(retention_days: int | None = None) -> dict[str, int]:
         sweep_orphaned_publications(recovery_session, get_backend())
     result = _advance_scheduled_plan(retention_days)
     # Manual purges can leave a bounded batch or a retry behind without a GC plan.
-    process_storage_delete_intents()
+    process_storage_delete_intents(reclaim_backup=reclaim_receipt)
     return result
 
 

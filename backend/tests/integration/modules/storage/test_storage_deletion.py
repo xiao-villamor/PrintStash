@@ -28,7 +28,11 @@ from sqlmodel import Session, select
 from app.db.models import OwnedStorageObject, StorageDeleteIntent, StorageObjectState
 from app.modules.administration import audit
 from app.modules.storage import storage_deletion as storage_deletion_service
-from app.modules.storage.storage_backend.contracts import StorageBackend, StorageTier
+from app.modules.storage.storage_backend.contracts import (
+    CreationReceipt,
+    StorageBackend,
+    StorageTier,
+)
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import (
     DeleteIntentResult,
@@ -45,6 +49,7 @@ from app.modules.storage.storage_ownership import (
     provider_ref_for_backend,
     record_creation,
 )
+from app.modules.storage.storage_publication import ReceiptReclaimResult
 
 
 @pytest.fixture
@@ -764,3 +769,72 @@ class TestProcessStorageDeleteIntents:
         result = process_storage_delete_intents(limit=2)
 
         assert result.completed == 2
+
+
+@pytest.fixture(params=["backup-s3", "backup-opendal-s3"])
+def backup_intent(
+    db_session: Session, request: pytest.FixtureRequest
+) -> StorageDeleteIntent:
+    """An authorized archive deletion waiting for the owner of its credentials."""
+    intent = enqueue_prevalidated_receipt(
+        db_session,
+        CreationReceipt(
+            key="printstash-backups/retired.zip",
+            size=4,
+            token="captured",
+            backend=request.param,
+            namespace="bucket/printstash-backups",
+            version_id="captured-version",
+            provider_ref="saved-profile",
+        ),
+        object_kind="backup",
+        sha256=None,
+    )
+    db_session.commit()
+    return intent
+
+
+class TestBackupReceiptAuthority:
+    """Only the owner of a backup's credentials may settle its deletion."""
+
+    @pytest.mark.parametrize("bound", [False, True], ids=["default", "explicit"])
+    def test_a_vault_drain_leaves_a_backup_deletion_to_its_owner(
+        self, db_session: Session, backup_intent, bound: bool
+    ) -> None:
+        backend = get_backend() if bound else None
+
+        result = process_storage_delete_intents(backend=backend)
+
+        assert result == DeleteIntentResult()
+        db_session.refresh(backup_intent)
+        assert (backup_intent.status, backup_intent.attempts) == ("pending", 0)
+        assert backup_intent.quarantine_state == "none"
+
+    def test_a_waiting_backup_never_uses_up_a_vault_batch(
+        self, db_session: Session, backup_intent, owned
+    ) -> None:
+        key, _receipt = owned()
+        enqueue_owned_key(db_session, get_backend(), key)
+        db_session.commit()
+
+        result = process_storage_delete_intents(limit=1)
+
+        assert result == DeleteIntentResult(completed=1)
+        assert not get_backend().exists(key)
+
+    def test_its_owner_receives_the_exact_receipt(
+        self, db_session: Session, backup_intent
+    ) -> None:
+        expected = storage_deletion_service.intent_receipt(backup_intent)
+        received: list[CreationReceipt] = []
+
+        def reclaim(receipt: CreationReceipt) -> ReceiptReclaimResult:
+            received.append(receipt)
+            return ReceiptReclaimResult.REMOVED
+
+        result = process_storage_delete_intents(reclaim_backup=reclaim)
+
+        assert result == DeleteIntentResult(completed=1)
+        assert received == [expected]
+        db_session.refresh(backup_intent)
+        assert backup_intent.status == "completed"
