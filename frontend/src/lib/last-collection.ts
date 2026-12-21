@@ -23,9 +23,7 @@ function writePreference(key: string, value: string | null): void {
   try {
     if (value === null) globalThis.localStorage?.removeItem(key);
     else globalThis.localStorage?.setItem(key, value);
-  } catch {
-    // Navigation still works when the browser refuses persistence.
-  }
+  } catch {}
 }
 
 export function rememberLastCollection(path: string | null, userId?: number): void {

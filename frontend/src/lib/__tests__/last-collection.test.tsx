@@ -106,8 +106,6 @@ describe("readLastCollection", () => {
   });
 
   it("reads an empty stored path as nothing stored", () => {
-    // The root is "no collection"; an empty string would mean "a collection
-    // named nothing" one layer up.
     window.localStorage.setItem(LAST_COLLECTION_STORAGE_KEY, "");
 
     expect(readLastCollection()).toBeNull();
@@ -183,8 +181,6 @@ describe("lastVaultHref", () => {
   });
 
   it("leaves the model grid out of the href", () => {
-    // The default needs no parameter, or every vault link carries a redundant
-    // one and the two spellings of the same page cache separately.
     rememberLastCollection("spoolers");
     rememberLastView("models");
 

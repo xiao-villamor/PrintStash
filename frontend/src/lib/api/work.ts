@@ -54,7 +54,6 @@ export function regenerateDerivatives(
   mode: "missing" | "all",
   options?: { signal?: AbortSignal },
 ): Promise<{ kind: string; mode: "missing" | "all" }> {
-  // Settings still owns an unmigrated caller; remove this compatibility adapter in M10.
   return requestApi(`/api/v1/admin/work/derivatives/${encodeURIComponent(kind)}/regenerate`, {
     method: "POST",
     headers: jsonHeaders(),

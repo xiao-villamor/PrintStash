@@ -105,6 +105,37 @@ pnpm format:check  # oxfmt
 pnpm typecheck     # TypeScript 7 native compiler
 ```
 
+## Code comments
+
+Express behaviour in names, types and tests. Put non-obvious decisions in
+an architecture decision record (ADR) alongside the existing records on
+[browser preferences](docs/adr/0001-browser-preferences.md),
+[display values](docs/adr/0002-display-values.md),
+[printer commands](docs/adr/0003-print-dispatch.md) and
+[printer observations](docs/adr/0004-printer-observations.md).
+
+From the repository root, inspect a tracked path, check your staged edits,
+or check your committed branch against its base.
+
+```bash
+runner=(uv run --no-project --python 3.14 --with-requirements scripts/comment-requirements.txt python)
+"${runner[@]}" scripts/check_comments.py --list frontend/src/lib
+"${runner[@]}" scripts/check_comments.py --base HEAD --head "$(git write-tree)"
+"${runner[@]}" scripts/check_comments.py --base "$(git merge-base origin/main HEAD)"
+```
+
+The repository check compares the proposed merge with its first parent.
+Existing prose can stay, move within a file or disappear. New, rewritten
+and duplicated comments fail the check. Git-detected renames retain the
+original file's allowance. Removing a comment retires that allowance.
+
+Keep licenses, shebangs, tool directives, required test headers, TypeScript
+safety justifications and public API docs. The [checker](scripts/check_comments.py)
+recognizes common forms for its listed languages. It skips generated and
+vendored files and Alembic revisions. Python docstrings are strings.
+Review exceptions and parser limitations when using
+[the cleanup skill](.agents/skills/delete-comment/SKILL.md).
+
 ## Performance experiments
 
 The default development, build, and test commands remain the authoritative

@@ -27,12 +27,10 @@ export class ApiError extends Error {
     this.requestId = requestId;
   }
 
-  /** Is this a 401 / authentication error? */
   get isAuthError(): boolean {
     return this.status === 401;
   }
 
-  /** Is the server saying the vault is not yet configured? */
   get isUnconfigured(): boolean {
     return this.status === 409 && this.code === "already_configured";
   }

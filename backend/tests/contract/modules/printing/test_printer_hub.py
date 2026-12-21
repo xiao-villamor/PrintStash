@@ -144,7 +144,6 @@ def _seed(
     printer = build_printer(db_session, name="Mock", moonraker_url=base_url)
     requester = build_user(db_session, superuser=True) if selected_plan else None
     if selected_plan:
-        # Keep the forecast distinct from the emulator's measured consumption.
         build_plain_demand(db_session, f, ESTIMATE_G)
 
     job = build_print_job(
@@ -157,7 +156,6 @@ def _seed(
         requested_by=requester.id if requester else None,
     )
 
-    # Enable Spoolman + write-back, pointed at the mock's mounted Spoolman.
     runtime_config.set_spoolman_enabled(db_session, True)
     runtime_config.set_spoolman_write_enabled(db_session, True)
     runtime_config.set_spoolman_config(db_session, base_url=f"{base_url}/spoolman")
@@ -322,10 +320,8 @@ class TestPause:
                     await http.post("/printer/print/start", params={"filename": REMOTE})
 
                     async def body() -> None:
-                        # Pause immediately; the hub's WS stream should report PAUSED.
                         await http.post("/printer/print/pause")
                         await _wait_job_state(job_id, PrintJobState.PAUSED)
-                        # Resume and let the simulated print finish.
                         await http.post("/printer/print/resume")
                         await _wait_job_state(job_id, PrintJobState.COMPLETED)
 
@@ -393,7 +389,6 @@ class TestCancel:
 
                     async def body() -> None:
                         await _start_selected_print(http, job_id)
-                        # Let it actually start printing, then cancel mid-run.
                         await _wait_job_state(job_id, PrintJobState.PRINTING)
                         await http.post("/printer/print/cancel")
                         await _wait_job_state(job_id, PrintJobState.CANCELLED)
@@ -407,7 +402,6 @@ class TestCancel:
                 assert job.state == PrintJobState.CANCELLED
                 assert job.finished_at is not None
 
-            # Spoolman write-back only fires on COMPLETED — a cancel must not decrement.
             assert state.spoolman_use_count == 0
             assert state.spools[1]["remaining_weight"] == start_weight
         finally:

@@ -73,6 +73,7 @@ docs/*-internal.md
 !/.agents/skills/coordinate-printstash/
 !/.agents/skills/create-printstash-release/
 !/.agents/skills/create-tests/
+!/.agents/skills/delete-comment/
 !/.agents/skills/deliver-printstash/
 !/.agents/skills/frontend-backend-integration/
 !/.agents/skills/frontend-engineering/
@@ -122,6 +123,11 @@ screenshots/gif-frames/
 # Keep private work in reports/. Never force-add it or expand this list for it.
 /docs/**
 !/docs/README.md
+!/docs/adr/
+!/docs/adr/0001-browser-preferences.md
+!/docs/adr/0002-display-values.md
+!/docs/adr/0003-print-dispatch.md
+!/docs/adr/0004-printer-observations.md
 !/docs/agents/
 !/docs/agents/domain.md
 !/docs/agents/issue-tracker.md

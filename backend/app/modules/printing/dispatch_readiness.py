@@ -16,8 +16,6 @@ class _DispatchableState(StrEnum):
     IDLE = "idle"
     COMPLETE = "complete"
     CANCELLED = "cancelled"
-    # Preserve the existing dispatch policy. The hub's broader terminal set
-    # also includes "failed", which does not authorize a new command.
     ERROR = "error"
 
 

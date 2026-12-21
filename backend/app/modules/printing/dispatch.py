@@ -99,9 +99,6 @@ async def send_to_printer(
         raise OperationError(
             "operation_not_supported_for_provider", kind=ErrorKind.CONFLICT
         )
-    # Resolve and authorize the artifact before any provider I/O. Besides avoiding
-    # unnecessary traffic, this guarantees unsupported/corrupt requests cannot
-    # disclose a printer's live state or wake a device on the local network.
     f = require_live_gcode(session, payload.file_id)
     artifact_format = declared_print_artifact_format(f.original_filename)
     if not provider.capabilities.accepts_format(artifact_format):
@@ -310,7 +307,6 @@ async def send_to_printer(
         if stock
         else None
     )
-    # Materialization and provider I/O must not hold the request transaction.
     session.refresh(f)
     session.expunge(f)
     session.rollback()
@@ -365,8 +361,6 @@ async def send_to_printer(
         )
         raise OperationError(code, kind=error_kind) from exc
     except OperationError as exc:
-        # A domain refusal keeps its own code and status; it still ends this
-        # attempt and frees the printer.
         dispatch_leases.fail(session, job_id, exc.code)
         session.commit()
         raise
@@ -377,8 +371,6 @@ async def send_to_printer(
         dispatch_leases.fail(session, job_id, "provider_error")
         session.commit()
         raise OperationError("provider_error", kind=ErrorKind.UPSTREAM) from exc
-    # Upload-only is not a queued print. It only records transfer history; user
-    # can start the remote file later from printer inventory.
     if receipt.start_requested_at is not None:
         dispatch_leases.confirm_start(session, job_id, receipt.start_requested_at)
     elif not payload.start_print:

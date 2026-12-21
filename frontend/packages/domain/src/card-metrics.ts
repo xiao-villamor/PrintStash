@@ -14,17 +14,11 @@ export type CardMetrics = [CardMetricId, CardMetricId, CardMetricId];
 
 export const DEFAULT_CARD_METRICS: CardMetrics = ["layer_height", "print_time", "filament_weight"];
 
-/**
- * Match one decoded JSON entry against the known metric options. The stored
- * value is user-editable browser storage, so an entry only becomes a
- * `CardMetricId` by equalling one of the ids we ship.
- */
 function toCardMetricId(entries: readonly unknown[], index: number): CardMetricId | null {
   const entry = entries[index];
   return CARD_METRIC_OPTIONS.find((option) => option.id === entry)?.id ?? null;
 }
 
-/** An unreadable selection resets all three slots. Repeated known ids are valid. */
 export function parseCardMetrics(raw: string | null): CardMetrics {
   if (!raw) return [...DEFAULT_CARD_METRICS];
   let decoded: unknown;
@@ -42,7 +36,6 @@ export function parseCardMetrics(raw: string | null): CardMetrics {
   return [first, second, third];
 }
 
-// Keep the default Library card order for preferences saved before direct editing.
 export function cardMetricsInDisplayOrder(metrics: CardMetrics): CardMetrics {
   const [first, second, third] = metrics;
   return first === "layer_height" && second === "print_time" && third === "filament_weight"
