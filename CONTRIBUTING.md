@@ -95,13 +95,32 @@ uv run pytest tests -v
 uv run ruff check app/ tests/
 uv run ruff format app/ tests/
 uv run pyright
+uv run --locked python scripts/check_ty.py --required
 ```
+
+### Required ty check
+
+CI runs Pyright and ty. The ty check covers the modules listed in
+[backend/ty-required.json](backend/ty-required.json), and
+`uv run --locked python scripts/check_ty.py --required` runs the same check
+from `backend/`. Type errors, tool failures, missing paths and an empty list
+fail it. Warnings appear in the output as `warning[rule]` without failing it.
+
+To add a module:
+
+1. Install the dependencies CI uses with
+   `uv sync --locked --extra dev --extra full`.
+2. Run `uv run --locked python scripts/check_ty.py <path>` and fix every error
+   and warning in the module.
+3. Add its path, relative to `backend/`, to `include` in `ty-required.json`.
+   A directory also covers Python files added to it later.
+4. Run the `--required` command and `uv run pyright`.
 
 ### Compare backend type checks
 
-CI requires Pyright. For an optional comparison from `backend/`, use the
-same Python version and dependencies for both tools. Run each check separately
-so a diagnostic exit from one tool does not skip the next check.
+For an optional comparison from `backend/`, use the same Python version and
+dependencies for both tools. Run each check separately so a diagnostic exit
+from one tool does not skip the next check.
 
 ```bash
 export UV_PYTHON=3.14
@@ -123,8 +142,8 @@ once. Imports provide types, while diagnostics cover the selected files.
 Missing paths, directories without Python files and unsupported Pyright
 selection settings (`exclude`, `extends`, `ignore`) stop the command with
 exit code 2. Once analysis starts, the helper returns ty’s exit status.
-The pinned version can exit 1 for warnings alone. Check the output for
-tool failures before interpreting the result.
+Without `--required`, the pinned version can exit 1 for warnings alone. Check
+the output for tool failures before interpreting the result.
 
 ### Frontend checks
 

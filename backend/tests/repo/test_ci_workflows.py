@@ -207,6 +207,51 @@ def _test_file(root: Path, path: str) -> None:
     file.touch()
 
 
+class TestRequiredTypeCheck:
+    @staticmethod
+    def _step() -> dict:
+        [step] = [
+            item
+            for job in _workflow("ci.yml")["jobs"].values()
+            for item in job["steps"]
+            if "check_ty" in item.get("run", "")
+        ]
+        return step
+
+    def test_runs_beside_pyright_in_one_partition(self) -> None:
+        steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
+        [pyright] = [step for step in steps if step.get("run") == "uv run pyright"]
+        step = self._step()
+
+        assert steps.index(step) == steps.index(pyright) + 1
+        assert step["if"] == pyright["if"] == "matrix.suite == 'unit'"
+        assert not step.get("continue-on-error")
+        assert not pyright.get("continue-on-error")
+
+    @pytest.mark.parametrize("status", [0, 1, 2, 101], ids=str)
+    def test_returns_the_status_of_the_registered_check(
+        self, tmp_path: Path, status: int
+    ) -> None:
+        uv = tmp_path / "uv"
+        uv.write_text('#!/bin/sh\nprintf "%s\\n" "$*"\nexit "$STATUS"\n')
+        uv.chmod(0o755)
+
+        result = subprocess.run(
+            ["bash", "-e", "-c", self._step()["run"]],
+            cwd=tmp_path,
+            env={
+                **os.environ,
+                "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+                "STATUS": str(status),
+            },
+            capture_output=True,
+            text=True,
+        )
+
+        assert result.returncode == status, result.stderr
+        assert result.stdout == ("run --locked python scripts/check_ty.py --required\n")
+
+
 class TestQuickGate:
     def test_publishes_only_the_zip_that_passed_packaged_capture(self) -> None:
         steps = _workflow("ci.yml")["jobs"]["browser-extension"]["steps"]
@@ -425,7 +470,9 @@ class TestQuickGate:
         static_steps = [
             step
             for step in jobs["backend"]["steps"]
-            if "ruff" in step.get("run", "") or "pyright" in step.get("run", "")
+            if any(
+                tool in step.get("run", "") for tool in ("ruff", "pyright", "check_ty")
+            )
         ]
         assert all(step["if"] == "matrix.suite == 'unit'" for step in static_steps)
         runner = (REPO_ROOT / "backend/scripts/test.sh").read_text()

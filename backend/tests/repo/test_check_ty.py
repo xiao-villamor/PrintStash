@@ -5,6 +5,9 @@ checks the whole project when a shell expansion leaves it an empty argument.
 Either would turn a renamed module into a green check that covers nothing. When
 this goes red, a clean result may no longer mean the selection was analyzed.
 
+CI blocks on the registered selection. Its warnings stay visible without failing
+the check, while type errors and tool failures still do.
+
 Each case runs the real command and the real ty in a throwaway project.
 """
 
@@ -21,6 +24,14 @@ from tests.paths import BACKEND_DIR
 SCRIPT = BACKEND_DIR / "scripts/check_ty.py"
 VALID = "value: int = 1\n"
 INVALID = 'value: int = "text"\n'
+WARNS = """\
+from typing import cast
+
+
+def same(value: int) -> int:
+    return cast(int, value)
+"""
+WARNING = "warns.py:5:12: warning[redundant-cast]"
 
 
 @pytest.fixture
@@ -35,6 +46,10 @@ def project(tmp_path: Path) -> Path:
     (tmp_path / "empty").mkdir()
     (tmp_path / "notes.txt").write_text("not Python\n")
     return tmp_path
+
+
+def _register(project: Path, *paths: str) -> None:
+    (project / "ty-required.json").write_text(json.dumps({"include": paths}))
 
 
 def _check(
@@ -172,6 +187,123 @@ class TestMain:
         venv.create(project / "bare", with_pip=False, symlinks=True)
 
         result = _check(project, "valid.py", python=str(project / "bare/bin/python"))
+
+        assert result.returncode != 0, result.stdout + result.stderr
+        assert "No module named ty" in result.stderr
+
+
+class TestRequiredSelection:
+    def test_checks_only_the_registered_files(self, project):
+        (project / "pyrightconfig.json").write_text(
+            json.dumps({"include": ["invalid.py"]})
+        )
+        _register(project, "valid.py")
+
+        result = _check(project, "--required")
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "Selected 1 files" in result.stderr
+
+    @pytest.mark.parametrize(
+        ("source", "rule"),
+        [
+            pytest.param(
+                "def lowered(state: str | None) -> str:\n    return state.lower()\n",
+                "missing-union-attribute",
+                id="nullable-access",
+            ),
+            pytest.param(
+                "def started() -> int:\n    return None\n",
+                "invalid-explicit-return",
+                id="wrong-return",
+            ),
+            pytest.param("import absent_package\n", "import-not-found", id="import"),
+            pytest.param("def broken(:\n", "invalid-syntax", id="syntax"),
+        ],
+    )
+    def test_blocks_on_an_error_beside_a_warning(self, project, source, rule):
+        (project / "warns.py").write_text(WARNS)
+        (project / "broken.py").write_text(source)
+        _register(project, "warns.py", "broken.py")
+
+        result = _check(project, "--required")
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"error[{rule}]" in result.stdout
+        assert WARNING in result.stdout
+
+    def test_reports_warnings_without_blocking(self, project):
+        (project / "warns.py").write_text(WARNS)
+        _register(project, "warns.py")
+
+        result = _check(project, "--required")
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert WARNING in result.stdout
+
+    def test_keeps_the_ty_status_for_warnings_outside_the_required_check(self, project):
+        (project / "warns.py").write_text(WARNS)
+
+        result = _check(project, "warns.py")
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert WARNING in result.stdout
+
+    @pytest.mark.parametrize(
+        ("paths", "message"),
+        [
+            pytest.param([], "the selection is empty", id="no-entries"),
+            pytest.param(
+                ["valid.py", "gone.py"], "'gone.py' does not exist", id="missing"
+            ),
+            pytest.param(
+                ["valid.py", "empty"], "'empty' contains no Python files", id="empty"
+            ),
+        ],
+    )
+    def test_refuses_an_incomplete_registry(self, project, paths, message):
+        _register(project, *paths)
+
+        result = _check(project, "--required")
+
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert message in result.stderr
+        assert result.stdout == ""
+
+    def test_never_falls_back_to_the_pyright_selection(self, project):
+        (project / "pyrightconfig.json").write_text(
+            json.dumps({"include": ["valid.py"]})
+        )
+
+        result = _check(project, "--required")
+
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "ty-required.json" in result.stderr
+
+    def test_refuses_paths_that_would_replace_the_registry(self, project):
+        _register(project, "invalid.py")
+
+        result = _check(project, "--required", "valid.py")
+
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "not allowed with argument" in result.stderr
+        assert result.stdout == ""
+
+    def test_blocks_when_ty_rejects_its_configuration(self, project):
+        _register(project, "valid.py")
+        with (project / "pyproject.toml").open("a") as settings:
+            settings.write('[tool.ty.rules]\nredundant-cast = "unsupported"\n')
+
+        result = _check(project, "--required")
+
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "ty failed" in result.stderr
+
+    def test_blocks_when_ty_is_not_installed(self, project):
+        _register(project, "valid.py")
+        venv.create(project / "bare", with_pip=False, symlinks=True)
+
+        result = _check(project, "--required", python=str(project / "bare/bin/python"))
 
         assert result.returncode != 0, result.stdout + result.stderr
         assert "No module named ty" in result.stderr
