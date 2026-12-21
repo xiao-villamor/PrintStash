@@ -20,6 +20,7 @@ from websockets.exceptions import InvalidHandshake, WebSocketException
 
 from .contracts import PrinterClient, SnapshotCallback
 from .history import HistoryPage, ProviderRun, RunOutcome
+from .http_start import start_outcome_uncertain
 from .models import (
     Capability,
     OctoPrintConfig,
@@ -175,15 +176,27 @@ class OctoPrintClient:
             transport=self.transport,
         )
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+    async def _request(
+        self, method: str, path: str, *, starting: bool = False, **kwargs: Any
+    ) -> Any:
         allow_not_found = bool(kwargs.pop("allow_not_found", False))
         try:
             async with self._client() as client:
                 response = await client.request(method, path, **kwargs)
-        except httpx.TimeoutException as exc:
-            raise OctoPrintError("octoprint_timeout", code="provider_timeout") from exc
         except httpx.HTTPError as exc:
+            if starting and start_outcome_uncertain(exc):
+                raise OctoPrintError(
+                    "dispatch_outcome_unknown", code="dispatch_outcome_unknown"
+                ) from exc
+            if isinstance(exc, httpx.TimeoutException):
+                raise OctoPrintError(
+                    "octoprint_timeout", code="provider_timeout"
+                ) from exc
             raise OctoPrintError(str(exc)) from exc
+        if starting and start_outcome_uncertain(response):
+            raise OctoPrintError(
+                "dispatch_outcome_unknown", code="dispatch_outcome_unknown"
+            )
         if response.status_code in {401, 403}:
             raise OctoPrintError(
                 "octoprint_authentication_failed",
@@ -208,6 +221,10 @@ class OctoPrintClient:
         try:
             return response.json()
         except ValueError as exc:
+            if starting:
+                raise OctoPrintError(
+                    "dispatch_outcome_unknown", code="dispatch_outcome_unknown"
+                ) from exc
             raise OctoPrintError(
                 "octoprint_invalid_response", code="provider_invalid_response"
             ) from exc
@@ -371,6 +388,7 @@ class OctoPrintClient:
         return await self._request(
             "POST",
             f"/api/files/local/{self._file_path(remote_filename)}",
+            starting=True,
             json={"command": "select", "print": True},
         )
 

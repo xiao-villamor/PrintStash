@@ -12,6 +12,7 @@ import httpx
 
 from ..gcode.formats import classify_print_artifact, content_type_for_format
 from .contracts import PrinterClient, SnapshotCallback
+from .http_start import start_outcome_uncertain
 from .models import (
     Capability,
     PrintArtifactFormat,
@@ -121,15 +122,27 @@ class PrusaLinkClient:
             transport=self.transport,
         )
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+    async def _request(
+        self, method: str, path: str, *, starting: bool = False, **kwargs: Any
+    ) -> Any:
         allow_not_found = bool(kwargs.pop("allow_not_found", False))
         try:
             async with self._client() as client:
                 response = await client.request(method, path, **kwargs)
-        except httpx.TimeoutException as exc:
-            raise PrusaLinkError("prusalink_timeout", code="provider_timeout") from exc
         except httpx.HTTPError as exc:
+            if starting and start_outcome_uncertain(exc):
+                raise PrusaLinkError(
+                    "dispatch_outcome_unknown", code="dispatch_outcome_unknown"
+                ) from exc
+            if isinstance(exc, httpx.TimeoutException):
+                raise PrusaLinkError(
+                    "prusalink_timeout", code="provider_timeout"
+                ) from exc
             raise PrusaLinkError(str(exc)) from exc
+        if starting and start_outcome_uncertain(response):
+            raise PrusaLinkError(
+                "dispatch_outcome_unknown", code="dispatch_outcome_unknown"
+            )
         if response.status_code in {401, 403}:
             raise PrusaLinkError(
                 "prusalink_authentication_failed",
@@ -152,6 +165,10 @@ class PrusaLinkClient:
         try:
             return response.json()
         except ValueError as exc:
+            if starting:
+                raise PrusaLinkError(
+                    "dispatch_outcome_unknown", code="dispatch_outcome_unknown"
+                ) from exc
             raise PrusaLinkError(
                 "prusalink_invalid_response", code="provider_invalid_response"
             ) from exc
@@ -394,7 +411,9 @@ class PrusaLinkClient:
         storage = await self._storage(prefer_writable=True)
         if before_publish is not None:
             await before_publish()
-        return await self._request("POST", f"/api/v1/files/{storage}/{target}")
+        return await self._request(
+            "POST", f"/api/v1/files/{storage}/{target}", starting=True
+        )
 
     async def _active_job_id(self) -> str:
         body = await self._request("GET", "/api/v1/job")

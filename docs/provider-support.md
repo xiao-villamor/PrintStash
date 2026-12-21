@@ -408,10 +408,10 @@ evidence and repeat printing. **Materials & maintenance** puts the loaded feeds,
 nozzle, service history and scheduling controls together. **Diagnostics** shows
 individual check results and the capabilities reported for the integration.
 
-## Moonraker / Klipper
+## Uncertain print starts
 
-If a start command may have reached the printer, a lost or unreadable
-reply or an HTTP 5xx response leaves the outcome uncertain. This applies to
+For Moonraker, OctoPrint and PrusaLink, a lost or unreadable reply or an
+HTTP 5xx response after a start command leaves the outcome uncertain. This applies to
 direct sends, files already on the printer and queued jobs, including those
 without a verified spool selection. PrintStash keeps the printer reserved
 and blocks retries while the outcome is unknown.
@@ -420,6 +420,12 @@ Check the printer and its history. If the job still needs review, use
 **Resolve print outcome** in the queue’s **Recent** view and report
 **Printed** or **Did not print**. Check older transport failures before
 retrying them, too. Existing records keep their original status.
+
+On OctoPrint and PrusaLink, a redirect after a start also leaves the
+outcome uncertain. A failed connection before sending the command can
+be retried. PrusaLink checks its storage before sending the start.
+
+## Moonraker / Klipper
 
 Printer admins can send a single G-code command from **Status → Console**. The console shows the latest 100 commands and firmware replies, newest first. Select a past command or a loaded macro to edit it in the prompt, then press Enter or **Send**. **Refresh macros** reloads the list after a Klipper configuration change.
 
