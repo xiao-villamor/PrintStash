@@ -1,5 +1,6 @@
 {
   "include": [
+    "app/core/security.py",
     "app/modules/analytics/duckdb_metrics.py",
     "app/modules/analytics/metric_catalog.py",
     "app/modules/printing/dispatch_leases.py",
