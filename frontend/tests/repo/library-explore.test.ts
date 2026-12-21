@@ -1,5 +1,6 @@
 /** A seed must remain replayable and unrelated failures must not produce a proposal. */
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
   cpSync,
@@ -7,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -14,8 +16,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  BROWSER_CLOSED,
   CHECKS,
   classify,
   confirmDefect,
@@ -23,6 +26,7 @@ import {
   journey,
   parseSeed,
   printJourney,
+  requireRunningServices,
   SERVICES_DOWN,
   type ExplorationReport,
   type Outcome,
@@ -214,6 +218,26 @@ function failedWith(message: string) {
 const PRIVATE = "/home/someone/private Bearer private-token";
 const MISSING_BROWSER = `Error: browserType.launch: Executable doesn't exist at ${PRIVATE}/chrome`;
 
+describe("A failed journey", () => {
+  const open = { isConnected: () => true };
+  const answering = async () => true;
+
+  it("stays a product failure while everything answers", async () => {
+    await expect(requireRunningServices(open, [answering, answering])).resolves.toBeUndefined();
+  });
+  it.each([
+    ["refuses the connection", () => Promise.reject(new Error("ECONNREFUSED"))],
+    ["answers with an error", async () => false],
+  ])("blames a service that %s", async (_reason, stopped) => {
+    await expect(requireRunningServices(open, [stopped, answering])).rejects.toThrow(SERVICES_DOWN);
+    await expect(requireRunningServices(open, [answering, stopped])).rejects.toThrow(SERVICES_DOWN);
+  });
+  it("blames a browser that closed", async () => {
+    const closed = { isConnected: () => false };
+    await expect(requireRunningServices(closed, [answering])).rejects.toThrow(BROWSER_CLOSED);
+  });
+});
+
 describe("Exploration outcome", () => {
   it.each(Object.entries(CHECKS))("names the defect behind %s", (check, defect) => {
     expect(classify(1, failedAt(check))).toEqual({
@@ -224,6 +248,10 @@ describe("Exploration outcome", () => {
   it("blames the server when a service stops answering during a product check", () => {
     const stopped = failedAt("Check chosen revision", { message: `Error: ${SERVICES_DOWN}` });
     expect(classify(1, stopped).outcome).toBe("server-unavailable");
+  });
+  it("blames the browser when it closes during a product check", () => {
+    const closed = failedAt("Check chosen revision", { message: `Error: ${BROWSER_CLOSED}` });
+    expect(classify(1, closed).outcome).toBe("browser-closed");
   });
   it.each([
     "Error: Process from config.webServer was not able to start. Exit code: 1",
@@ -288,32 +316,41 @@ describe("Exploration command", () => {
   });
   afterEach(() => rmSync(checkout, { recursive: true, force: true }));
 
-  function explore(sandbox: { isolated: boolean; code: number; report?: ExplorationReport }) {
+  type Sandbox = { isolated: boolean; code: number; report?: ExplorationReport };
+
+  function prepare(sandbox: Sandbox, before = "") {
     const recorded = join(checkout, "recorded.json");
     if (sandbox.report) writeFileSync(recorded, JSON.stringify(sandbox.report));
-    const unshare = join(checkout, "bin/unshare");
-    writeFileSync(
-      unshare,
-      `#!/bin/sh
-echo '${PRIVATE}'; echo '${PRIVATE}' >&2
-${sandbox.isolated ? ': > "$HOME/isolated"' : ""}
-${sandbox.report ? `cp '${recorded}' "$PLAYWRIGHT_JSON_OUTPUT_FILE"` : ""}
-exit ${sandbox.code}
-`,
-    );
-    chmodSync(unshare, 0o755);
-    const { status, stdout, stderr } = spawnSync(
-      process.execPath,
-      [join(checkout, "frontend/scripts/library-explore.ts"), "print", "5"],
-      {
-        encoding: "utf8",
-        env: {
-          PATH: `${join(checkout, "bin")}:${process.env.PATH}`,
-          HOME: checkout,
-          TMPDIR: temporary,
-        },
+    const links = sandbox.isolated ? "echo lo" : "echo lo; echo eth0";
+    const tools = {
+      ip: `[ "$1" = link ] || { ${links}; }`,
+      journey: `${sandbox.report ? `cp '${recorded}' "$PLAYWRIGHT_JSON_OUTPUT_FILE"` : ""}
+exit ${sandbox.code}`,
+      unshare: `echo '${PRIVATE}'; echo '${PRIVATE}' >&2
+${before}
+while [ "$1" != -ec ]; do shift; done
+exec bash -ec "$2" playwright journey`,
+    };
+    for (const [name, script] of Object.entries(tools)) {
+      const file = join(checkout, "bin", name);
+      writeFileSync(file, `#!/bin/sh\n${script}\n`);
+      chmodSync(file, 0o755);
+    }
+    return {
+      args: [join(checkout, "frontend/scripts/library-explore.ts"), "print", "5"],
+      env: {
+        PATH: `${join(checkout, "bin")}:${process.env.PATH}`,
+        HOME: checkout,
+        TMPDIR: temporary,
       },
-    );
+    };
+  }
+  function explore(sandbox: Sandbox) {
+    const { args, env } = prepare(sandbox);
+    const { status, stdout, stderr } = spawnSync(process.execPath, args, {
+      encoding: "utf8",
+      env,
+    });
     return { status, stdout, stderr };
   }
 
@@ -344,6 +381,27 @@ exit ${sandbox.code}
       `Print preparation exploration INCONCLUSIVE (${cause}). No proposal.\n${INCONCLUSIVE[cause]}\n`,
     );
     expect(existsSync(join(checkout, "reports"))).toBe(false);
+    expect(readdirSync(temporary)).toEqual([]);
+  });
+  it.each(["SIGINT", "SIGTERM"] as const)("stops its sandbox on %s", async (signal) => {
+    const started = join(checkout, "started");
+    const { args, env } = prepare(
+      { isolated: true, code: 0 },
+      `echo $$ > '${started}.part'; mv '${started}.part' '${started}'; exec sleep 60`,
+    );
+    const runner = spawn(process.execPath, args, { env, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    runner.stderr.setEncoding("utf8").on("data", (text: string) => (stderr += text));
+    const closed = once(runner, "close");
+    await vi.waitFor(() => expect(existsSync(started)).toBe(true), { timeout: 10_000 });
+    const sandbox = Number(readFileSync(started, "utf8"));
+    runner.kill(signal);
+
+    expect(await closed).toEqual([2, null]);
+    expect(stderr).toBe(
+      `Print preparation exploration INCONCLUSIVE (interrupted). No proposal.\n${INCONCLUSIVE.interrupted}\n`,
+    );
+    expect(() => process.kill(sandbox, 0)).toThrow("ESRCH");
     expect(readdirSync(temporary)).toEqual([]);
   });
   it("still drafts a defect that every replay confirms", () => {

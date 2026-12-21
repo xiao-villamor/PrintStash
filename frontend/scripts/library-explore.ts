@@ -124,11 +124,16 @@ async function run(name: JourneyName, seed: number, minimal: boolean): Promise<E
         },
       },
     );
-    const cancel = () => child.kill("SIGKILL");
+    let interrupted = false;
+    const cancel = () => {
+      interrupted = true;
+      child.kill("SIGKILL");
+    };
     process.once("SIGINT", cancel);
     process.once("SIGTERM", cancel);
     try {
       const [code] = await once(child, "close").catch(() => [null]);
+      if (interrupted) return { outcome: "interrupted", path: [] };
       if (!existsSync(isolated)) return { outcome: "isolation-unavailable", path: [] };
       if (!existsSync(file)) return { outcome: "unclassified", path: [] };
       const report: JSONReport = JSON.parse(readFileSync(file, "utf8"));

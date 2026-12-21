@@ -100,17 +100,32 @@ export type Defect = (typeof CHECKS)[Check];
 export const INCONCLUSIVE = {
   "browser-missing":
     "Playwright Chromium is not installed. Check: pnpm exec playwright install chromium",
+  "browser-closed": "Chromium stopped during the run. Check: free -h, then replay this seed",
   "isolation-unavailable":
-    "The loopback-only sandbox could not start. Check: unshare -Urnpf --mount-proc ip link set lo up",
+    "The sandbox could not start with loopback as its only link. Check: unshare -Urnpf --mount-proc ip -o link",
   "server-unavailable":
-    "The application or its printer emulator did not respond. Check: bash tests/e2e-real/scripts/start-backend.sh",
-  unclassified: "The run ended without a recognised cause. Check: replay this seed with --minimal",
+    "The application or its printer emulator did not respond. Check: pnpm test:e2e:pr",
+  interrupted: "The run was stopped before it finished. Check: replay this seed",
+  unclassified:
+    "The run ended without a recognised cause. Check: pnpm install --frozen-lockfile, then replay this seed",
 } as const;
 export type Inconclusive = keyof typeof INCONCLUSIVE;
 export type Outcome = "passed" | Inconclusive | Defect;
 
 /** Thrown by the journeys when a failed run finds its services gone. */
 export const SERVICES_DOWN = "Services stopped responding";
+/** Thrown by the journeys when a failed run finds its browser gone. */
+export const BROWSER_CLOSED = "Browser closed during the journey";
+
+/** Throws the cause a failed journey must be blamed on when the product is not at fault. */
+export async function requireRunningServices(
+  browser: { isConnected(): boolean },
+  services: readonly (() => Promise<boolean>)[],
+) {
+  if (!browser.isConnected()) throw new Error(BROWSER_CLOSED);
+  const answers = await Promise.all(services.map((service) => service().catch(() => false)));
+  if (answers.includes(false)) throw new Error(SERVICES_DOWN);
+}
 
 type Failure = { message?: string };
 type Step = { title: string; error?: unknown; steps?: Step[] };
@@ -142,6 +157,8 @@ export function classify(code: number | null, report: ExplorationReport): Explor
   const path = steps.map((step) => step.title);
   if (includes(result.errors, /^(?:Error: )?browserType\.launch: Executable doesn't exist/))
     return { outcome: "browser-missing", path };
+  if (includes(result.errors, new RegExp(`^(?:Error: )?${BROWSER_CLOSED}`)))
+    return { outcome: "browser-closed", path };
   if (includes(result.errors, new RegExp(`^(?:Error: )?${SERVICES_DOWN}`)))
     return { outcome: "server-unavailable", path };
   if (code === 0 && report.stats.expected === 1 && result.status === "passed")

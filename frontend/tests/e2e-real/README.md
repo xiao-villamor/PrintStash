@@ -180,7 +180,9 @@ one line and gives a command to try next. It never prints process output.
   nothing else started.
 - `server-unavailable`: the application or the printer emulator did not
   start, or stopped answering during the journey.
-- `unclassified`: anything else, including an interrupted run.
+- `browser-closed`: Chromium stopped during the journey.
+- `interrupted`: the run was stopped with a signal.
+- `unclassified`: anything else.
 
 A failed check still needs confirmation.
 On a clean checkout the runner repeats the minimal journey three times
