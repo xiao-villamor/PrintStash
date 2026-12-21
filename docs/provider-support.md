@@ -385,6 +385,11 @@ and utilization. They follow the
 [telemetry retention](deployment.md#api-settings-reference) setting and are
 included in backups. See [Statistics](statistics.md#printer-telemetry-history).
 
+If you lose permission to print or edit the linked collection while
+PrintStash checks the printer or uploads a file, the next command is
+blocked. An acknowledged upload stays in **Files**. Revoking access
+cannot stop a command already sent to the printer.
+
 In **Files**, browse the printer’s folders or search by filename, path or
 matched Model name. Select a file to inspect its details and available actions.
 Use **Upload from library** to transfer a saved Revision to this printer. For a

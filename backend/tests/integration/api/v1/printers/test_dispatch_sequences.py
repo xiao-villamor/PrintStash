@@ -18,11 +18,13 @@ from sqlmodel import select
 
 from app.core.time import ensure_utc
 from app.db.models import (
+    CollectionRole,
     PrinterDispatchLease,
     PrinterFile,
     PrinterProvider,
     PrinterRole,
     PrintJob,
+    User,
 )
 from app.db.session import get_session_factory
 from app.modules.printing import dispatch_leases, printer_jobs
@@ -42,6 +44,7 @@ class Action(StrEnum):
     BUSY = auto()
     FAIL_UPLOAD = auto()
     WITHDRAW = auto()
+    REVOKE_SESSION = auto()
     DUPLICATE = auto()
     CROSS_ROUTE = auto()
     LAST_TICK = auto()
@@ -75,6 +78,8 @@ def _histories():
             yield route, "upload", (Action.FAIL_UPLOAD,)
         for boundary in path[:-1]:
             yield route, boundary, (Action.WITHDRAW,)
+        for boundary in path:
+            yield route, boundary, (Action.REVOKE_SESSION,)
         for age in (Action.LAST_TICK, Action.EXPIRE):
             yield route, path[-2], (age,)
         for action in (Action.CROSS_ROUTE, Action.WITHDRAW):
@@ -85,7 +90,7 @@ def _histories():
 
 
 def _predict(route: str, boundary: str, actions: tuple[Action, ...]) -> Outcome:
-    """Only withdrawal before issue can prevent the next command.
+    """Withdrawal or revocation before issue can prevent the next command.
 
     A rejection is definitive. Neither silence nor the passage of time is
     evidence that a command didn't reach the printer.
@@ -100,6 +105,8 @@ def _predict(route: str, boundary: str, actions: tuple[Action, ...]) -> Outcome:
                 return Outcome(issued, "printer_offline")
             case Action.WITHDRAW if "start" not in issued:
                 return Outcome(issued, "revision_unavailable")
+            case Action.REVOKE_SESSION if "start" not in issued:
+                return Outcome(issued, "printer_permission_denied")
             case Action.EXPIRE | Action.LOSE_REPLY:
                 return Outcome(issued, UNKNOWN)
             case Action.REJECT:
@@ -161,6 +168,13 @@ def _simulate(
                     client.delete, revision, headers=auth_headers
                 )
                 assert removal.status_code == 200, removal.text
+            elif action == Action.REVOKE_SESSION:
+                with get_session_factory().scoped_session() as session:
+                    actor = session.exec(
+                        select(User).where(User.username == "test-writer")
+                    ).one()
+                    actor.auth_version += 1
+                    session.commit()
             elif action in (Action.DUPLICATE, Action.CROSS_ROUTE):
                 other = "send" if route == "start" else "start"
                 conflict = await asyncio.to_thread(
@@ -259,6 +273,72 @@ class TestDispatchSequences:
         assert db_session.exec(select(PrintJob)).all() == []
         assert db_session.exec(select(PrinterDispatchLease)).all() == []
 
+    @pytest.mark.parametrize("route", ["send", "start"])
+    @pytest.mark.parametrize(
+        ("change", "error"),
+        [
+            ("keep", None),
+            ("printer", "printer_permission_denied"),
+            ("collection", "collection_permission_denied"),
+        ],
+    )
+    def test_operator_grants_after_status(
+        self,
+        client,
+        db_session,
+        make_user,
+        headers_for,
+        make_printer,
+        make_collection,
+        grant_role,
+        grant_printer_role,
+        monkeypatch,
+        route,
+        change,
+        error,
+    ):
+        operator = make_user()
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        folder = make_collection()
+        artifact = a_gcode_artifact(db_session, collection=folder)
+        get_backend().write_bytes(b"G28\n", artifact.path)
+        grants = {
+            "printer": grant_printer_role(operator, printer, PrinterRole.PRINT),
+            "collection": grant_role(operator, folder, CollectionRole.EDIT),
+        }
+        grant = grants.get(change)
+        if grant is not None:
+            grant_key = type(grant), grant.id
+        commands = []
+
+        async def status(_provider):
+            commands.append("status")
+            if grant is not None:
+                with get_session_factory().scoped_session() as control:
+                    control.delete(control.get_one(*grant_key))
+                    control.commit()
+            return {"result": {"status": {"print_stats": {"state": "ready"}}}}
+
+        async def upload(_provider, _local, _name):
+            commands.append("upload")
+            return {}
+
+        async def start(_provider, _name):
+            commands.append("start")
+            return {}
+
+        monkeypatch.setattr(BambuLanProvider, "query_status", status)
+        monkeypatch.setattr(BambuLanProvider, "upload", upload)
+        monkeypatch.setattr(BambuLanProvider, "start", start)
+        response = _post(client, headers_for(operator), printer.id, artifact.id, route)
+
+        assert response.status_code == (403 if error else 200), response.text
+        if error:
+            assert response.json()["detail"] == error
+        expected = Outcome(("status",) if error else _path(route), error)
+        assert tuple(commands) == expected.commands
+        _check_outcome(db_session, printer.id, artifact.id, route, expected)
+
     @pytest.mark.parametrize(
         ("route", "boundary", "actions"),
         [
@@ -319,6 +399,9 @@ class TestDispatchSequences:
                 assert response.status_code == 200, response.text
                 assert response.json()["state"] == "failed"
                 assert response.json()["error"] == UNKNOWN
+            elif expected.error == "printer_permission_denied":
+                assert response.status_code == 403, response.text
+                assert response.json()["detail"] == expected.error
             elif expected.error:
                 conflict = expected.error in {
                     "printer_not_ready",

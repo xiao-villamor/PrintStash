@@ -9,7 +9,7 @@ from sqlalchemy import and_, case, delete, inspect, literal, or_, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlmodel import Session, col, select
 
-from app.core.errors import OperationError
+from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     CollectionRole,
@@ -369,18 +369,58 @@ def _revision_available(session: Session, file_id: int, model_id: int) -> bool:
     )
 
 
-def authorize_upload(file_id: int, model_id: int, *, managed: bool) -> None:
+@dataclass(frozen=True)
+class DispatchAuthority:
+    printer_id: int
+    user_id: int
+    auth_version: int
+
+    @classmethod
+    def capture(cls, printer_id: int, user: User | None) -> "DispatchAuthority":
+        if (
+            user is None
+            or user.id is None
+            or not user.is_active
+            or user.deleted_at is not None
+        ):
+            raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
+        return cls(printer_id, user.id, user.auth_version)
+
+    def require_current(self, session: Session, model_id: int | None) -> None:
+        actor = session.get(User, self.user_id, populate_existing=True)
+        if actor is None or self.capture(self.printer_id, actor) != self:
+            raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
+        printer_rbac.require_printer_role(
+            session, actor, self.printer_id, PrinterRole.PRINT
+        )
+        if model_id is not None:
+            model = session.get_one(Model, model_id)
+            rbac.require_model_collection_role(
+                session, actor, model.collection_id, CollectionRole.EDIT
+            )
+
+
+def authorize_upload(
+    file_id: int,
+    model_id: int,
+    *,
+    managed: bool,
+    authority: DispatchAuthority | None = None,
+) -> None:
     """This read authorizes only the upload. A later start needs its own decision."""
     with get_session_factory().scoped_session() as session:
         if not _revision_available(session, file_id, model_id):
             if managed:
                 raise StockStartRefused("stock_selection_changed")
             raise ProviderError(REVISION_UNAVAILABLE, code=REVISION_UNAVAILABLE)
+        if authority is not None:
+            authority.require_current(session, model_id)
 
 
 def begin_start(
     job_id: int,
     *,
+    authority: DispatchAuthority | None = None,
     stock: StockStart | None = None,
     observation: spool_reservations.StockObservation | None = None,
     command_feed_slots: dict[int, str] | None = None,
@@ -472,6 +512,16 @@ def begin_start(
         ):
             # A transfer receipt proves delivery, not continued permission to print.
             raise ProviderError(REVISION_UNAVAILABLE, code=REVISION_UNAVAILABLE)
+        if authority is not None:
+            if job.printer_id != authority.printer_id or (
+                job.requested_by is not None and job.requested_by != authority.user_id
+            ):
+                raise OperationError(
+                    "printer_permission_denied", kind=ErrorKind.FORBIDDEN
+                )
+            authority.require_current(
+                session, job.model_id if job.source == "vault" else None
+            )
         job.start_requested_at = now
         job.start_confirmed_at = None
         session.add(job)
