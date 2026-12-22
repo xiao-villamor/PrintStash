@@ -729,6 +729,21 @@ class TestCollectionMovesOntoTrashedCollections:
         )
         assert self._rows(db_session) == before
 
+    def test_refuses_to_create_a_collection_inside_a_trashed_one(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        # Collections are looked up by id without checking deleted_at, so a live
+        # folder lands under a trashed parent, which then cannot be purged.
+        parent = build_collection(db_session, "Gone", trashed=True)
+
+        resp = client.post(
+            "/api/v1/collections",
+            json={"name": "Child", "parent_id": parent.id},
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 404, resp.text
+
     @pytest.mark.parametrize("operation", ["rename", "move"])
     def test_refuses_a_descendant_path_another_collection_holds(
         self,

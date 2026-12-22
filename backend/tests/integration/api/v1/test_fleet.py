@@ -74,6 +74,7 @@ from tests.factories import (
     build_model,
     build_print_job,
     build_printer,
+    build_printer_maintenance_log,
     build_printer_maintenance_window,
     build_printer_profile,
     build_printer_tool,
@@ -1944,6 +1945,22 @@ class TestPatchMaintenanceLog:
         )
         assert resp.status_code == 404
         assert resp.json()["detail"] == "maintenance_log_not_found"
+
+    def test_refuses_to_clear_a_required_field(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        # The update schema accepts null for performed_at, category and note,
+        # which the table requires, so the commit raises an IntegrityError.
+        printer = build_printer(db_session)
+        log = build_printer_maintenance_log(db_session, printer)
+
+        resp = client.patch(
+            f"/api/v1/fleet/printers/{printer.id}/maintenance-log/{log.id}",
+            headers=auth_headers,
+            json={"performed_at": None},
+        )
+
+        assert resp.status_code == 422, resp.text
 
 
 class TestPrinter:
