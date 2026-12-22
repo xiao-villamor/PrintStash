@@ -1,0 +1,509 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:net";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { request } from "@playwright/test";
+import { ADMIN, createFirstAdmin } from "../helpers.ts";
+import {
+  BACKEND,
+  FRONTEND,
+  PYTHON,
+  copyPrepared,
+  databaseTemplate,
+  prepare,
+  webBundle,
+} from "./prepared.ts";
+import {
+  HOME_VARIABLE,
+  SERVICE_VARIABLE,
+  holds,
+  killAll,
+  listener,
+  processesOf,
+  signalTo,
+  untilGone,
+} from "./processes.ts";
+
+const SERVICES = ["backend", "emulator", "web"] as const;
+export type Service = (typeof SERVICES)[number];
+export type Admin = { username: string; password: string };
+
+/** How long the services may take to answer, whatever test is waiting for them. */
+export const LAUNCH_TIMEOUT_MS = 120_000;
+const PROBE_TIMEOUT_MS = 5_000;
+const LOG_TAIL = 4_000;
+const PAGE = 200;
+
+type Options = {
+  /** The first administrator, or null to leave the installation unconfigured. */
+  admin: Admin | null;
+  /** Extra backend environment, for a deployment choice a journey depends on. */
+  env: Record<string, string>;
+  /**
+   * The absolute path at which the backend sees its data. It runs in a private mount
+   * namespace, so two installations can share the path and no files.
+   */
+  vault: string | null;
+};
+
+type Stored = Options & {
+  ports: Record<Service, number>;
+  prepared: { database: string; web: string };
+  token: string | null;
+};
+
+export type Installation = {
+  home: string;
+  /** The backend's files on this machine, also when it sees them at `vault`. */
+  dataRoot: string;
+  api: string;
+  origin: string;
+  emulator: string;
+  admin: Admin | null;
+};
+
+const recordFile = (home: string) => join(home, "installation.json");
+const logFile = (home: string, service: Service) => join(home, `${service}.log`);
+const dataRoot = (home: string) => join(home, "data");
+const address = (port: number) => `http://127.0.0.1:${port}`;
+
+function save(home: string, record: Stored) {
+  writeFileSync(recordFile(home), JSON.stringify(record, null, 2), { mode: 0o600 });
+}
+
+function load(home: string): Stored {
+  if (!existsSync(recordFile(home))) throw new Error(`No installation at ${home}`);
+  return JSON.parse(readFileSync(recordFile(home), "utf8"));
+}
+
+function describe(home: string, { ports, admin }: Stored): Installation {
+  return {
+    home,
+    dataRoot: dataRoot(home),
+    api: address(ports.backend),
+    origin: address(ports.web),
+    emulator: address(ports.emulator),
+    admin,
+  };
+}
+
+async function freePorts(): Promise<Record<Service, number>> {
+  const reserve = async () => {
+    const server = createServer().listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const bound = server.address();
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- Node returns a string for named pipes. Only TCP addresses have a port.
+    if (!bound || typeof bound === "string") throw new Error("Missing TCP port");
+    return { server, port: bound.port };
+  };
+  const reserved = await Promise.all(SERVICES.map(reserve));
+  await Promise.all(reserved.map(({ server }) => once(server.close(), "close")));
+  const [backend, emulator, web] = reserved.map(({ port }) => port);
+  return { backend, emulator, web };
+}
+
+function commandOf(home: string, service: Service, record: Stored): [string, ...string[]] {
+  const { ports, prepared, vault } = record;
+  const port = ["--port", String(ports[service])];
+  const forked: [string, ...string[]] = [PYTHON, "-m", "tests.fork_server"];
+  if (service === "web")
+    return [
+      join(FRONTEND, "node_modules/.bin/vite"),
+      "preview",
+      "--outDir",
+      prepared.web,
+      "--host=127.0.0.1",
+      "--strictPort",
+      "--bypass-lock",
+      ...port,
+    ];
+  if (service === "emulator")
+    return [
+      ...forked,
+      "printstash_core_testkit.mock_printer:create_app",
+      "tests.fakes.mock_printer",
+      "--log-requests",
+      "--print-seconds=3",
+      ...port,
+    ];
+  const server: [string, ...string[]] = [
+    ...forked,
+    "app.main:app.openapi",
+    "uvicorn",
+    "app.main:app",
+    "--host=127.0.0.1",
+    "--timeout-keep-alive=120",
+    ...port,
+  ];
+  if (!vault) return server;
+  const mounted = 'mount --bind "$1" "$2"; shift 2; exec "$@"';
+  return ["unshare", "-Urm", "bash", "-ec", mounted, "backend", dataRoot(home), vault, ...server];
+}
+
+function environmentOf(home: string, service: Service, record: Stored) {
+  const shared = {
+    PATH: process.env.PATH ?? "",
+    LANG: "C.UTF-8",
+    TZ: "UTC",
+    HOME: home,
+    TMPDIR: join(home, "tmp"),
+    OPENBLAS_NUM_THREADS: "1",
+    [HOME_VARIABLE]: home,
+    [SERVICE_VARIABLE]: service,
+  };
+  if (service === "emulator") return shared;
+  if (service === "web") return { ...shared, VITE_API_URL: address(record.ports.backend) };
+  return {
+    ...shared,
+    VAULT_DATA_ROOT: record.vault ?? dataRoot(home),
+    VAULT_SETUP_MODE: "trusted_network",
+    VAULT_RESTART_ENABLED: "true",
+    VAULT_BGCODE_EXECUTABLE: process.env.VAULT_BGCODE_EXECUTABLE ?? "bgcode",
+    ...record.env,
+  };
+}
+
+async function launch(home: string, service: Service, record: Stored) {
+  const [command, ...args] = commandOf(home, service, record);
+  const output = openSync(logFile(home, service), "a");
+  try {
+    const child = spawn(command, args, {
+      cwd: service === "web" ? FRONTEND : BACKEND,
+      detached: true,
+      env: environmentOf(home, service, record),
+      stdio: ["ignore", output, output],
+    });
+    await once(child, "spawn");
+    child.unref();
+  } finally {
+    closeSync(output);
+  }
+}
+
+export type ServiceState = "ready" | "gone" | "not listening" | "port taken" | "not answering";
+
+async function answers(service: Service, port: number): Promise<boolean> {
+  const path = { backend: "/api/v1/health", emulator: "/printer/info", web: "/" }[service];
+  try {
+    const response = await fetch(address(port) + path, {
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
+    if (!response.ok) return false;
+    if (service !== "backend") return true;
+    const health = await response.json();
+    return health.status === "ok" && health.storage.provider === "local";
+  } catch {
+    return false;
+  }
+}
+
+/** Only an answer from this installation's own process counts as ready. */
+async function stateOf(home: string, service: Service, port: number): Promise<ServiceState> {
+  const own = processesOf(home).filter((found) => found.service === service);
+  const socket = listener(port);
+  if (socket && !own.some((found) => holds(found, socket))) return "port taken";
+  if (!own.length) return "gone";
+  if (!socket) return "not listening";
+  return (await answers(service, port)) ? "ready" : "not answering";
+}
+
+export type Diagnosis = {
+  home: string;
+  dataRoot: string;
+  failing: Service[];
+  services: {
+    service: Service;
+    state: ServiceState;
+    pids: number[];
+    port: number;
+    log: string;
+    tail: string;
+  }[];
+};
+
+/** Which service fails and why: its state, processes, port and the end of its log. */
+export async function diagnose(place: string): Promise<Diagnosis> {
+  const home = resolve(place);
+  const { ports } = load(home);
+  const processes = processesOf(home);
+  const services = await Promise.all(
+    SERVICES.map(async (service) => {
+      const log = logFile(home, service);
+      return {
+        service,
+        state: await stateOf(home, service, ports[service]),
+        pids: processes.filter((found) => found.service === service).map(({ pid }) => pid),
+        port: ports[service],
+        log,
+        tail: existsSync(log) ? readFileSync(log, "utf8").slice(-LOG_TAIL) : "",
+      };
+    }),
+  );
+  const failing = services.filter(({ state }) => state !== "ready").map(({ service }) => service);
+  return { home, dataRoot: dataRoot(home), failing, services };
+}
+
+export function report({ home, dataRoot: data, services }: Diagnosis): string {
+  const lines = services.map(({ service, state, pids, port, log, tail }) => {
+    const line = `${service}: ${state}, port ${port}, pids ${pids.join(" ") || "none"}, log ${log}`;
+    return state === "ready" ? line : `${line}\n${tail}`;
+  });
+  return [`installation ${home}, data ${data}`, ...lines].join("\n");
+}
+
+/** Wait for every service, or fail with a diagnosis as soon as one cannot become ready. */
+async function untilReady(home: string, { ports }: Stored, signal?: AbortSignal) {
+  const deadline = Date.now() + LAUNCH_TIMEOUT_MS;
+  for (;;) {
+    signal?.throwIfAborted();
+    const states = await Promise.all(
+      SERVICES.map((service) => stateOf(home, service, ports[service])),
+    );
+    if (states.every((state) => state === "ready")) return;
+    const lost = states.some((state) => state === "gone" || state === "port taken");
+    if (lost || Date.now() > deadline)
+      throw new Error(`The installation did not start.\n${report(await diagnose(home))}`);
+    await delay(25);
+  }
+}
+
+async function signIn(api: string, admin: Admin): Promise<string> {
+  const login = await fetch(`${api}/api/v1/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(admin),
+  });
+  if (!login.ok) throw new Error(`Sign-in as ${admin.username} failed: ${login.status}`);
+  return (await login.json()).access_token;
+}
+
+/** Fill an empty data root, start what does not run and bring it to the known state. */
+async function bringUp(home: string, record: Stored, signal?: AbortSignal): Promise<Installation> {
+  copyPrepared(record.prepared.database, dataRoot(home));
+  const roots = processesOf(home).filter(({ root }) => root);
+  await Promise.all(
+    SERVICES.map(async (service) => {
+      const running = roots.find((found) => found.service === service);
+      if (!running) await launch(home, service, record);
+      else if (service !== "web") signalTo(running, "SIGUSR1");
+    }),
+  );
+  await untilReady(home, record, signal);
+  const installation = describe(home, record);
+  const { api, admin } = installation;
+  if (admin) {
+    const context = await request.newContext();
+    try {
+      await createFirstAdmin(context, api, admin);
+    } finally {
+      await context.dispose();
+    }
+  }
+  save(home, { ...record, token: admin && (await signIn(api, admin)) });
+  return installation;
+}
+
+/** Start an installation in `home`, a new or empty directory that it then owns. */
+export async function start(
+  place: string,
+  options: Partial<Options> & { signal?: AbortSignal } = {},
+): Promise<Installation> {
+  const { signal, admin = ADMIN, env = {}, vault = null } = options;
+  const home = resolve(place);
+  if (existsSync(join(BACKEND, ".env")))
+    throw new Error("backend/.env could point an installation at real data. Remove it first.");
+  if (!existsSync(PYTHON)) throw new Error("Run `uv sync --locked --extra dev` in backend/ first.");
+  if (processesOf(home).length || (existsSync(home) && readdirSync(home).length))
+    throw new Error(`${home} is in use. Clean it first.`);
+  const [database, web] = await Promise.all([
+    prepare(databaseTemplate(), { signal }),
+    prepare(webBundle, { signal }),
+  ]);
+  const record = {
+    admin,
+    env,
+    vault,
+    ports: await freePorts(),
+    prepared: { database, web },
+    token: null,
+  };
+  mkdirSync(home, { recursive: true });
+  save(home, record);
+  try {
+    for (const directory of [dataRoot(home), join(home, "tmp")]) mkdirSync(directory);
+    if (vault) mkdirSync(vault, { recursive: true });
+    return await bringUp(home, record, signal);
+  } catch (error) {
+    await clean(home);
+    throw error;
+  }
+}
+
+export type ResetMode = "fork" | "isolated";
+
+/**
+ * Return to the state `start` left, on the same addresses.
+ *
+ * `fork` ends the servers and forks new ones from interpreters that only imported the
+ * code. `isolated` replaces every process, to confirm a failure. Changed sources
+ * always do, because a fork would still run the old code.
+ */
+export async function reset(
+  place: string,
+  { mode = "fork", signal }: { mode?: ResetMode; signal?: AbortSignal } = {},
+): Promise<Installation> {
+  const home = resolve(place);
+  const record = load(home);
+  const [database, web] = await Promise.all([
+    prepare(databaseTemplate(), { signal }),
+    prepare(webBundle, { signal }),
+  ]);
+  const same = database === record.prepared.database && web === record.prepared.web;
+  if (mode === "fork" && same) {
+    const kept = ({ root, service }: { root: boolean; service: string }) =>
+      root || service === "web";
+    for (const found of processesOf(home))
+      if (found.root && found.service !== "web") signalTo(found, "SIGHUP");
+    await untilGone(home, { kept });
+  } else await killAll(home);
+  for (const directory of [dataRoot(home), join(home, "tmp")])
+    for (const name of readdirSync(directory))
+      rmSync(join(directory, name), { recursive: true, force: true });
+  for (const service of SERVICES)
+    if (existsSync(logFile(home, service))) truncateSync(logFile(home, service));
+  return bringUp(home, { ...record, prepared: { database, web }, token: null }, signal);
+}
+
+type Named = { id: number; name: string };
+
+/** What an administrator can read of the vault. */
+export type Library = {
+  users: string[];
+  models: string[];
+  trashed: string[];
+  printers: string[];
+  jobs: { id: string; kind: string; state: string }[];
+  /** Rows of every owner and state, from the administrator's health report. */
+  counts: { models: number; files: number; printers: number; print_jobs: number };
+  storedBytes: number;
+};
+
+export type Observation = {
+  /** Null while nobody has configured the installation. */
+  library: Library | null;
+  emulator: {
+    /** Requests that can change the printer, in arrival order. */
+    commands: string[];
+    files: string[];
+    state: string;
+  };
+};
+
+async function observeLibrary(api: string, token: string): Promise<Library> {
+  const read = async <T>(path: string): Promise<T> => {
+    const response = await fetch(`${api}/api/v1/${path}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) throw new Error(`Reading ${path} failed: ${response.status}`);
+    return response.json();
+  };
+  const all = async (path: string) => {
+    const names: string[] = [];
+    for (;;) {
+      const page = await read<Named[]>(`${path}?limit=${PAGE}&offset=${names.length}`);
+      names.push(...page.map(({ name }) => name));
+      if (page.length < PAGE) return names;
+    }
+  };
+  const [users, models, trashed, printers, jobs, health, storage] = await Promise.all([
+    read<{ username: string }[]>("admin/users"),
+    all("models"),
+    all("models/trash"),
+    read<Named[]>("printers"),
+    read<{ job_id: string; kind: string; state: string }[]>(
+      "jobs?include_system=true&terminal_limit=100",
+    ),
+    read<{ metrics: Library["counts"] }>("health/details"),
+    read<{ inventory: { logical_bytes: number } }>("storage/inventory"),
+  ]);
+  return {
+    users: users.map(({ username }) => username),
+    models,
+    trashed,
+    printers: printers.map(({ name }) => name),
+    jobs: jobs.map(({ job_id: id, kind, state }) => ({ id, kind, state })),
+    counts: health.metrics,
+    storedBytes: storage.inventory.logical_bytes,
+  };
+}
+
+/**
+ * Read the current state through the public API and the emulator.
+ *
+ * It signs in as the installation's first administrator. Pass `admin` when the
+ * journey configured the installation itself or changed that password.
+ */
+export async function observe(
+  place: string,
+  options: { admin?: Admin } = {},
+): Promise<Observation> {
+  const home = resolve(place);
+  const record = load(home);
+  const { api, emulator } = describe(home, record);
+  const status = await (await fetch(`${api}/api/v1/setup/status`)).json();
+  let library: Library | null = null;
+  if (status.configured) {
+    const admin = options.admin ?? record.admin;
+    if (!admin) throw new Error("A journey configured this installation. Pass its administrator.");
+    const token = options.admin || !record.token ? await signIn(api, admin) : record.token;
+    library = await observeLibrary(api, token);
+  }
+  const [files, printer] = await Promise.all(
+    ["/server/files/list", "/printer/objects/query?print_stats"].map(async (path) => {
+      const response = await fetch(emulator + path);
+      if (!response.ok) throw new Error(`Reading the emulator failed: ${response.status}`);
+      return (await response.json()).result;
+    }),
+  );
+  const requests = readFileSync(logFile(home, "emulator"), "utf8").matchAll(
+    /"((?!GET|HEAD|OPTIONS|WebSocket)[A-Z]+ \S+) HTTP/g,
+  );
+  return {
+    library,
+    emulator: {
+      commands: [...requests].map(([, line]) => line),
+      files: files.map(({ path }: { path: string }) => path),
+      state: printer.status.print_stats.state,
+    },
+  };
+}
+
+/**
+ * End every process of the installation and remove its directory.
+ *
+ * It needs no living owner, so it also recovers from a crash or a cancelled start, and
+ * repeating it is harmless. A directory the harness did not create is refused.
+ */
+export async function clean(place: string): Promise<void> {
+  const home = resolve(place);
+  const owned = existsSync(recordFile(home));
+  if (!owned && existsSync(home) && readdirSync(home).length)
+    throw new Error(`${home} is not an installation, so nothing was removed.`);
+  await killAll(home);
+  const held = owned && SERVICES.filter((service) => listener(load(home).ports[service]));
+  rmSync(home, { recursive: true, force: true });
+  if (held && held.length)
+    throw new Error(`Another program listens on the port of: ${held.join(", ")}`);
+}

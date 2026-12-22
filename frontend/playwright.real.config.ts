@@ -31,6 +31,7 @@ export default defineConfig({
     "environment-admin/**/*.spec.ts",
     "delivery/**/*.spec.ts",
     "migration/**/*.spec.ts",
+    "harness/**/*.spec.ts",
     // Needs the API with remote MCP behind the shipped nginx; its own config starts both.
     "mcp-oauth/**/*.spec.ts",
   ],

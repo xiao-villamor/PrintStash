@@ -2,6 +2,7 @@ import {
   test as base,
   expect,
   request as pwRequest,
+  type APIRequestContext,
   type Browser,
   type Page,
 } from "@playwright/test";
@@ -15,6 +16,23 @@ const API = `http://127.0.0.1:${apiPort}`;
 
 export const ADMIN = { username: "admin", password: "admin1234" };
 
+/** Configure an empty installation through its own first-run API. */
+export async function createFirstAdmin(
+  ctx: APIRequestContext,
+  api: string,
+  admin: { username: string; password: string },
+): Promise<void> {
+  const preparation = await ctx.post(`${api}/api/v1/setup/session`, { headers: { Origin: api } });
+  if (!preparation.ok()) throw new Error(`Preparation failed: ${preparation.status()}`);
+  const { csrf } = await preparation.json();
+  const res = await ctx.post(`${api}/api/v1/setup`, {
+    headers: { Origin: api, "X-PrintStash-Setup-CSRF": csrf },
+    data: { ...admin, storage_backend: "local" },
+  });
+  if (!res.ok() && res.status() !== 409)
+    throw new Error(`setup failed: ${res.status()} ${await res.text()}`);
+}
+
 let cachedToken: string | null = null;
 let cachedUser: string | null = null;
 
@@ -24,20 +42,7 @@ async function ensureAuth(): Promise<{ token: string; user: string }> {
   const ctx = await pwRequest.newContext();
   try {
     const status = await (await ctx.get(`${API}/api/v1/setup/status`)).json();
-    if (!status.configured) {
-      const preparation = await ctx.post(`${API}/api/v1/setup/session`, {
-        headers: { Origin: API },
-      });
-      if (!preparation.ok()) throw new Error(`Preparation failed: ${preparation.status()}`);
-      const { csrf } = await preparation.json();
-      const res = await ctx.post(`${API}/api/v1/setup`, {
-        headers: { Origin: API, "X-PrintStash-Setup-CSRF": csrf },
-        data: { ...ADMIN, storage_backend: "local" },
-      });
-      if (!res.ok() && res.status() !== 409) {
-        throw new Error(`setup failed: ${res.status()} ${await res.text()}`);
-      }
-    }
+    if (!status.configured) await createFirstAdmin(ctx, API, ADMIN);
     const login = await ctx.post(`${API}/api/v1/auth/login`, { data: ADMIN });
     if (!login.ok()) throw new Error(`login failed: ${login.status()} ${await login.text()}`);
     cachedToken = (await login.json()).access_token;
