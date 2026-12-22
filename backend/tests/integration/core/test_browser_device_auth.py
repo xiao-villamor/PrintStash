@@ -76,6 +76,16 @@ class TestRequireBrowserImportUser:
 
         assert db_session.exec(select(BrowserDevice)).one().last_used_at is not None
 
+    def test_leaves_no_write_open_for_the_caller(
+        self, db_session: Session, paired
+    ) -> None:
+        credential = paired("device-committed-use")
+
+        require_browser_import_user(credential, db_session)
+        db_session.rollback()
+
+        assert db_session.exec(select(BrowserDevice)).one().last_used_at is not None
+
     def test_rejects_a_value_that_matches_no_device(self, db_session: Session) -> None:
         with pytest.raises(HTTPException) as exc_info:
             require_browser_import_user("not-a-browser-credential", db_session)

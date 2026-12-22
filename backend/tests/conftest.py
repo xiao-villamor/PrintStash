@@ -59,6 +59,7 @@ from tests._bounds import (  # noqa: E402
     pytest_runtest_teardown as pytest_runtest_teardown,
 )
 from tests._statements import StatementLog  # noqa: E402
+from tests._writer_collisions import COLLISIONS  # noqa: E402
 from tests.fixtures.native_extension import (  # noqa: E402
     native_extension_dir as native_extension_dir,
 )
@@ -175,6 +176,7 @@ TEST_DATA_DIR.mkdir(exist_ok=True)
 # SQLite ignores VARCHAR lengths and PostgreSQL enforces them (#633). Every
 # SQLite engine in the run refuses a write PostgreSQL would reject.
 _column_lengths.install()
+COLLISIONS.install()
 
 TEST_DB_URL = "sqlite:///:memory:"
 _test_engine = create_engine(
@@ -498,6 +500,17 @@ def work_engine(work_catalog, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
         catalog_module.bind(None, None)
         jobs.clear_listeners()
         events.bind(None)
+
+
+@pytest.fixture(autouse=True)
+def _refuse_writer_collisions() -> Iterator[None]:
+    """Fail a test whose application code would lock itself out of SQLite.
+
+    See ``tests/_writer_collisions.py`` for what counts and for the calls still
+    known to collide.
+    """
+    with COLLISIONS.refused():
+        yield
 
 
 @pytest.fixture(autouse=True)

@@ -7,11 +7,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+import pytest_asyncio
 from printstash_core.imports import CaptureManifestV2, ResolvedAsset
 from sqlmodel import select
 
 from app.db.models import (
     ArtifactProvenanceLink,
+    BrowserDevice,
     File,
     GeometryFingerprint,
     InboxItem,
@@ -960,3 +962,130 @@ class TestCaptureOnStorageWithoutFileIdentity:
             select(StorageDeleteIntent).where(StorageDeleteIntent.key == storage_key)
         ).all()
         assert (intent.authorization_mode, intent.status) == ("guarded", "completed")
+
+
+class TestPairedBrowserUpload:
+    """The extension's own credential, which has a use time to record.
+
+    A signed-in session writes nothing while it authenticates. A paired browser
+    does, and SQLite lets one connection write at a time: a use time left
+    uncommitted locks out the staging reservation the same request makes next.
+    """
+
+    @pytest_asyncio.fixture
+    async def paired_headers(self, api, superuser_headers) -> dict[str, str]:
+        started = await api.post("/api/v1/browser-pairings", headers=superuser_headers)
+        claimed = await api.post(
+            "/api/v1/browser-pairings/claim",
+            json={"code": started.json()["code"], "name": "Workshop browser"},
+        )
+        assert claimed.status_code == 200, claimed.text
+        return {"Authorization": f"Bearer {claimed.json()['credential']}"}
+
+    async def _upload(self, api, headers: dict[str, str]):
+        return await api.post(
+            "/api/v1/inbox/browser-upload",
+            headers=headers,
+            data={"source_url": "https://makerworld.com/en/models/1234-widget"},
+            files={"file": ("widget.3mf", b"paired-package", "model/3mf")},
+        )
+
+    @pytest.mark.asyncio
+    async def test_paired_browser_sends_a_file_for_review(
+        self, api, paired_headers, e2e_db
+    ) -> None:
+        sent = await self._upload(api, paired_headers)
+
+        assert sent.status_code == 201, sent.text
+        assert sent.json()["state"] == "review"
+        row = e2e_db.exec(select(InboxItem)).one()
+        assert row.staging_key is not None
+        assert Path(row.staging_key).read_bytes() == b"paired-package"
+
+    @pytest.mark.asyncio
+    async def test_upload_records_when_the_paired_browser_was_used(
+        self, api, paired_headers, e2e_db
+    ) -> None:
+        assert e2e_db.exec(select(BrowserDevice)).one().last_used_at is None
+
+        await self._upload(api, paired_headers)
+
+        e2e_db.expire_all()
+        assert e2e_db.exec(select(BrowserDevice)).one().last_used_at is not None
+
+    @pytest.mark.asyncio
+    async def test_refuses_a_file_from_a_revoked_browser(
+        self, api, paired_headers, superuser_headers, e2e_db
+    ) -> None:
+        device_id = e2e_db.exec(select(BrowserDevice)).one().id
+        revoked = await api.delete(
+            f"/api/v1/browser-pairings/{device_id}", headers=superuser_headers
+        )
+        assert revoked.status_code == 204, revoked.text
+
+        sent = await self._upload(api, paired_headers)
+
+        assert (sent.status_code, sent.json()["detail"]) == (
+            401,
+            "invalid_browser_credential",
+        )
+        assert e2e_db.exec(select(InboxItem)).all() == []
+
+    @pytest.fixture
+    def declared_file(self) -> bytes:
+        return b"solid paired\nendsolid paired\n"
+
+    @pytest_asyncio.fixture
+    async def paired_slot(self, api, paired_headers, declared_file: bytes) -> str:
+        """The route of an upload slot the paired browser reserved."""
+        from tests.factories.capture import capture_source
+
+        url = "https://www.printables.com/model/1234-paired"
+        captured = await api.post(
+            "/api/v1/inbox/capture-upload-slots",
+            headers=paired_headers,
+            json={
+                "source_url": url,
+                "capture_source": capture_source(
+                    provider="printables", canonical_url=url, source_item_id="1234"
+                ),
+                "files": [
+                    {
+                        "id": "file-0",
+                        "filename": "paired.stl",
+                        "media_type": "model/stl",
+                        "size_bytes": len(declared_file),
+                        "sha256": hashlib.sha256(declared_file).hexdigest(),
+                    }
+                ],
+            },
+        )
+        assert captured.status_code == 201, captured.text
+        slot_id = captured.json()["slots"][0]["id"]
+        return f"/api/v1/inbox/capture-upload-slots/{slot_id}"
+
+    @pytest.mark.asyncio
+    async def test_paired_browser_fills_a_slot_in_one_request(
+        self, api, paired_headers, paired_slot: str, declared_file: bytes
+    ) -> None:
+        sent = await api.put(
+            paired_slot,
+            headers={**paired_headers, "content-type": "model/stl"},
+            content=declared_file,
+        )
+
+        assert (sent.status_code, sent.json()["state"]) == (200, "uploaded")
+
+    @pytest.mark.asyncio
+    async def test_paired_browser_fills_a_slot_in_parts(
+        self, api, paired_headers, paired_slot: str, declared_file: bytes
+    ) -> None:
+        for offset, part in ((0, declared_file[:10]), (10, declared_file[10:])):
+            stored = await api.put(
+                f"{paired_slot}/parts/{offset}", headers=paired_headers, content=part
+            )
+            assert stored.status_code == 200, stored.text
+
+        sent = await api.post(f"{paired_slot}/complete", headers=paired_headers)
+
+        assert (sent.status_code, sent.json()["state"]) == (200, "uploaded")
