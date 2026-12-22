@@ -36,6 +36,7 @@ from app.modules.storage.remote_io import (
     RemoteIO,
 )
 from app.modules.storage.storage_backend.contracts import (
+    ByteSource,
     CreationReceipt,
     StorageCollisionError,
     StorageConfigurationError,
@@ -238,7 +239,7 @@ class _RemoteAdapter:
             raise_storage_access_error(exc)
             raise
 
-    def publish_replica(self, source: BinaryIO, key: str) -> CreationReceipt:
+    def publish_replica(self, source: ByteSource, key: str) -> CreationReceipt:
         if self._read_only:
             raise StorageConfigurationError("remote_storage_read_only")
         destination = self._relative(key)
@@ -628,7 +629,7 @@ class _ManagedCreation:
     def atomic_visibility(self) -> bool:
         return self.remote.operations.atomic_visibility
 
-    def create_stream(self, source: BinaryIO, key: str) -> CreationReceipt:
+    def create_stream(self, source: ByteSource, key: str) -> CreationReceipt:
         return self.remote.publish_replica(source, key)
 
 
@@ -936,7 +937,7 @@ class _AsyncSSHSFTPOperator:
 
         return bool(self._run(operation))
 
-    def write_stream(self, relative: str, source: BinaryIO) -> None:
+    def write_stream(self, relative: str, source: ByteSource) -> None:
         async def operation(client) -> None:
             # Never recreate an enrolled root after a mount disappears.  Only
             # the explicit first-run ``provision_root`` seam may create it.
@@ -951,7 +952,7 @@ class _AsyncSSHSFTPOperator:
 
         self._run(operation)
 
-    def write_exclusive(self, relative: str, source: BinaryIO) -> None:
+    def write_exclusive(self, relative: str, source: ByteSource) -> None:
         """Write using SFTP's server-side O_EXCL (AsyncSSH ``x`` mode)."""
         import asyncssh
 

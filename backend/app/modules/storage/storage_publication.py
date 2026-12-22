@@ -139,9 +139,9 @@ _LOCK_POSTGRES_ANCHOR = (
     .values(id=StoragePublicationLocator.id)
 )
 _READ_ANCHOR = select(
-    StoragePublicationLocator.backend,
-    StoragePublicationLocator.namespace,
-    StoragePublicationLocator.key,
+    col(StoragePublicationLocator.backend),
+    col(StoragePublicationLocator.namespace),
+    col(StoragePublicationLocator.key),
 ).where(_ANCHOR_ID)
 
 

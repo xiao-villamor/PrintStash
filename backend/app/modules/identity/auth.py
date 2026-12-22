@@ -173,12 +173,12 @@ def rotate_refresh_token(
     record = session.exec(
         update(RefreshToken)
         .where(
-            RefreshToken.token_hash == _token_hash(raw_token),
-            RefreshToken.revoked == False,  # noqa: E712
-            RefreshToken.expires_at > now,
+            col(RefreshToken.token_hash) == _token_hash(raw_token),
+            col(RefreshToken.revoked) == False,  # noqa: E712
+            col(RefreshToken.expires_at) > now,
         )
         .values(revoked=True, revoked_at=now)
-        .returning(RefreshToken.user_id)
+        .returning(col(RefreshToken.user_id))
     ).first()
     if record is None:
         return None
@@ -239,8 +239,8 @@ def invalidate_user_sessions(session: Session, user: User) -> None:
     session.exec(
         update(RefreshToken)
         .where(
-            RefreshToken.user_id == user.id,
-            RefreshToken.revoked == False,  # noqa: E712
+            col(RefreshToken.user_id) == user.id,
+            col(RefreshToken.revoked) == False,  # noqa: E712
         )
         .values(revoked=True, revoked_at=now)
     )
@@ -255,7 +255,7 @@ def prune_expired_refresh_tokens(*, batch_size: int = 1000) -> int:
             session.exec(
                 select(RefreshToken.id)
                 .where(RefreshToken.expires_at <= utcnow())
-                .order_by(RefreshToken.expires_at)
+                .order_by(col(RefreshToken.expires_at))
                 .limit(batch_size)
             )
         )
@@ -364,8 +364,8 @@ def list_active_api_keys(session: Session, user_id: int) -> list[ApiKey]:
         session.exec(
             select(ApiKey)
             .where(ApiKey.user_id == user_id)
-            .where(ApiKey.revoked_at.is_(None))
-            .order_by(ApiKey.created_at.desc())
+            .where(col(ApiKey.revoked_at).is_(None))
+            .order_by(col(ApiKey.created_at).desc())
         )
     )
 
@@ -434,8 +434,8 @@ def note_scoped_api_key_use(session: Session, record: ApiKey) -> None:
         return
     session.exec(
         update(ApiKey)
-        .where(ApiKey.id == record.id)
-        .where(ApiKey.revoked_at.is_(None))
+        .where(col(ApiKey.id) == record.id)
+        .where(col(ApiKey.revoked_at).is_(None))
         .values(last_used_at=now)
     )
     session.commit()

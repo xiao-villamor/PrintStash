@@ -8,10 +8,15 @@ handle and provider solely for owner-scoped abort/expiry cleanup.
 
 import json
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
-from app.db.models import ArtifactUploadSession, VaultMigrationObject, VaultMigrationRun
+from app.db.models import (
+    ArtifactUploadSession,
+    ArtifactUploadState,
+    VaultMigrationObject,
+    VaultMigrationRun,
+)
 from app.modules.ingestion.artifact_uploads.native_parts import (
     NativeMultipartUploadAdapter,
 )
@@ -48,7 +53,7 @@ def activate_uploads(
             upload.destination_ref = namespace_ref(destination)
         elif upload.state not in {"completed", "aborted", "expired", "failed"}:
             upload.destination_ref = namespace_ref(source)
-            upload.state = "failed"
+            upload.state = ArtifactUploadState.FAILED
             upload.error_code = "artifact_upload_vault_generation_changed"
             upload.retryable = False
         else:
@@ -63,9 +68,9 @@ def retained_upload_backend(session: Session, destination_ref: str) -> StorageBa
     runs = session.exec(
         select(VaultMigrationRun)
         .where(
-            VaultMigrationRun.activated_at.is_not(None),
+            col(VaultMigrationRun.activated_at).is_not(None),
         )
-        .order_by(VaultMigrationRun.activated_at.desc())
+        .order_by(col(VaultMigrationRun.activated_at).desc())
     ).all()
     for run in runs:
         if run.source_config == "{}":
