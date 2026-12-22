@@ -106,9 +106,10 @@ CI runs Pyright and ty. The ty check covers the modules listed in
 from `backend/`. Type errors, tool failures, missing paths and an empty list
 fail it, and so do a coroutine nobody awaits and an argument Pydantic would
 drop. Other warnings appear in the output as `warning[rule]` without failing it.
-The check refuses to run under a `ty.toml` or a `rules`, `overrides` or `analysis`
-table in `[tool.ty]`, in `backend/` or any folder above it. Each of them can
-silence an error without a trace.
+The check refuses to run under a `ty.toml`, or any `[tool.ty]` setting other than
+`environment`, in `backend/` or any folder above it. Several of them, such as
+`rules` and `baseline`, can silence an error without a trace. To make a ty warning
+fail the check, add it to `BLOCKING_WARNINGS` in the script.
 
 `scripts/check_pyright.py` runs Pyright and also fails when Pyright reports a
 problem with its configuration or analyzes fewer files than the configuration
@@ -123,7 +124,8 @@ its new path, and remove a deleted one. To compare locally after committing, run
 
 The same comparison fails when Pyright becomes less strict: a lower
 `typeCheckingMode`, a `report*` rule below its earlier level, or
-`analyzeUnannotatedFunctions` turned off. Raising the mode while exempting rules
+`analyzeUnannotatedFunctions`, `disableBytesTypePromotions` or
+`strictParameterNoneValue` turned off. Raising the mode while exempting rules
 that the earlier mode did not report passes.
 
 To add a module:

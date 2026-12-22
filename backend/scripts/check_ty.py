@@ -27,7 +27,7 @@ from type_selection import SelectionError, configured_entries, select
 PYRIGHT_CONFIG = Path("pyrightconfig.json")
 REQUIRED_CONFIG = Path("ty-required.json")
 BLOCKING_WARNINGS = ("unused-coroutine", "pydantic-discarded-extra-argument")
-SILENCING_TABLES = ("rules", "overrides", "analysis")
+SUPPORTED_SETTINGS = {"environment"}
 
 
 def require_rules(rules: tuple[str, ...]) -> None:
@@ -56,9 +56,11 @@ def refuse_silencing(project: Path) -> None:
             tool = tomllib.loads(settings.read_text(encoding="utf-8")).get("tool", {})
         except ValueError as error:
             raise SelectionError(f"{settings}: {error}") from error
-        for table in SILENCING_TABLES:
-            if table in tool.get("ty", {}):
-                raise SelectionError(f"{settings} uses tool.ty.{table}")
+        if unsupported := sorted(tool.get("ty", {}).keys() - SUPPORTED_SETTINGS):
+            raise SelectionError(
+                f"{settings} uses tool.ty.{unsupported[0]}, which can silence an "
+                "error: remove it"
+            )
 
 
 def main() -> None:

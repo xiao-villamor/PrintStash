@@ -7,8 +7,8 @@ less. This compares each registry with the one at the base commit. A deleted
 module leaves with its entry, and a renamed one must be registered under its
 new name. Nothing here lists files by hand.
 
-The settings answer to the same comparison: a mode, a rule or the analysis of
-unannotated functions may become stricter, and never laxer.
+The settings answer to the same comparison: a mode, a rule or a boolean that
+reveals errors may become stricter, and never laxer.
 """
 
 import argparse
@@ -103,7 +103,7 @@ def main() -> None:
     for registry, file in lost:
         print(f"{registry} no longer covers {file}")
     for registry, change in laxer:
-        print(f"{registry} lowers {change}")
+        print(f"{registry} lowers {change}: restore the earlier level")
     sys.exit(bool(lost or laxer))
 
 

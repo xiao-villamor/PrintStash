@@ -6,6 +6,7 @@ no second list of files needs maintenance. The same comparison covers how strict
 Pyright checks them: switching a rule off is as quiet as dropping a file.
 """
 
+import importlib
 import json
 import subprocess
 import sys
@@ -205,11 +206,15 @@ class TestStrictness:
                 "reportAssignmentType from error to none",
                 id="rule-off-behind-a-stricter-mode",
             ),
-            pytest.param(
-                BASIC,
-                BASIC | {"analyzeUnannotatedFunctions": False},
-                "analyzeUnannotatedFunctions from true to false",
-                id="unannotated-functions",
+            *(
+                pytest.param(
+                    BASIC, BASIC | {name: False}, f"{name} from true to false", id=name
+                )
+                for name in (
+                    "analyzeUnannotatedFunctions",
+                    "disableBytesTypePromotions",
+                    "strictParameterNoneValue",
+                )
             ),
         ],
     )
@@ -224,7 +229,10 @@ class TestStrictness:
         result = _check(repository)
 
         assert result.returncode == 1, result.stdout + result.stderr
-        assert result.stdout == f"backend/pyrightconfig.json lowers {lowered}\n"
+        assert (
+            result.stdout
+            == f"backend/pyrightconfig.json lowers {lowered}: restore the earlier level\n"
+        )
 
     @pytest.mark.parametrize(
         ("before", "after"),
@@ -263,7 +271,8 @@ class TestStrictness:
 
         assert result.returncode == 1, result.stdout + result.stderr
         assert result.stdout == (
-            f"{CORE}/pyproject.toml lowers typeCheckingMode from standard to off\n"
+            f"{CORE}/pyproject.toml lowers typeCheckingMode from standard to off: "
+            "restore the earlier level\n"
         )
 
     @pytest.mark.parametrize(
@@ -278,3 +287,17 @@ class TestStrictness:
 
         assert result.returncode == 2, result.stdout + result.stderr
         assert "Traceback" not in result.stderr
+
+    @pytest.mark.parametrize("bundle", [None, "renamed"], ids=["moved", "reformatted"])
+    def test_says_what_to_adapt_when_pyright_changes_shape(
+        self, tmp_path, monkeypatch, bundle
+    ):
+        monkeypatch.syspath_prepend(str(BACKEND_DIR / "scripts"))
+        strictness = importlib.import_module("type_strictness")
+        monkeypatch.setattr(strictness, "files", lambda _: tmp_path)
+        if bundle is not None:
+            (tmp_path / "dist/dist").mkdir(parents=True)
+            (tmp_path / "dist/dist/pyright-internal.js").write_text(bundle)
+
+        with pytest.raises(strictness.SelectionError, match="adapt mode_levels"):
+            strictness.lowered("settings", {}, BASIC)

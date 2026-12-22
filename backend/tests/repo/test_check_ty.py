@@ -408,6 +408,12 @@ async def send() -> Job:
                 id="analysis",
             ),
             pytest.param(
+                "pyproject.toml",
+                '[tool.ty]\nbaseline = "ty-baseline.json"\n',
+                "pyproject.toml uses tool.ty.baseline",
+                id="baseline",
+            ),
+            pytest.param(
                 "ty.toml",
                 '[rules]\ninvalid-assignment = "ignore"\n',
                 "ty.toml is not supported",
@@ -424,7 +430,7 @@ async def send() -> Job:
     def test_refuses_a_configuration_that_silences_errors(
         self, project, file, settings, message
     ):
-        """Each of these alone turns the type error in the selection green."""
+        """Each of these can turn the type error in the selection green."""
         _register(project, "invalid.py")
         with (project / file).open("a") as configuration:
             configuration.write(settings)
