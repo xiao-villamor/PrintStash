@@ -69,6 +69,10 @@ function readDenied(error: Error | null): boolean {
   return error instanceof ApiError && [401, 403, 404].includes(error.status);
 }
 
+function sourceEdit(id: number, from: EditingBase) {
+  return (base: EditingBase): LibraryChange => ({ kind: "source", id, from, base });
+}
+
 /** One Source snapshot; command text/files remain local until an acknowledged write. */
 export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
   const client = useQueryClient();
@@ -147,16 +151,10 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
       refetchType: "none",
     });
     const { command, base } = pending;
-    const sourceEdit = (saved: EditingBase): LibraryChange => ({
-      kind: "source",
-      id,
-      from: base,
-      base: saved,
-    });
     try {
       if (command.kind === "override") {
         await publish(
-          await libraryWrite(client, sourceEdit, () =>
+          await libraryWrite(client, sourceEdit(id, base), () =>
             api.patchProvenance(id, command.sourceId, command.payload, base),
           ),
         );
@@ -173,14 +171,11 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
         await publishModel(next);
         await publish({ ...base, edit_version: next.edit_version });
       } else {
-        const receipt =
+        const receipt = await libraryWrite(client, sourceEdit(id, base), () =>
           command.kind === "upload"
-            ? await libraryWrite(client, sourceEdit, () =>
-                api.putCover(id, command.sourceId, command.file, base),
-              )
-            : await libraryWrite(client, sourceEdit, () =>
-                api.deleteCover(id, command.sourceId, base),
-              );
+            ? api.putCover(id, command.sourceId, command.file, base)
+            : api.deleteCover(id, command.sourceId, base),
+        );
         await publish({
           ...base,
           edit_version: receipt.edit_version,
