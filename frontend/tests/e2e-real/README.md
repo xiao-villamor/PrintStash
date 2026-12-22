@@ -35,6 +35,11 @@ caption conflict handling remains covered by the caption API and component suite
 
 `model-hashes.spec.ts` verifies the uploaded file SHA-256, runs real geometry analysis, and checks the compact hash controls in desktop and mobile Overview layouts, including complete file and geometric SHA-256 values copied to the clipboard.
 
+`interrupted-work.spec.ts` starts its own installation for each test and kills its
+backend with SIGKILL while an upload, a thumbnail or a G-code reading is under way. The
+page stays open, and must show the finished result without a reload. It also repeats an
+upload whose answer was lost, and checks that one Model with the original bytes remains.
+
 `account.spec.ts` verifies password confirmation, password visibility, optional email,
 account deletion across reloads, and the API key receipt.
 
