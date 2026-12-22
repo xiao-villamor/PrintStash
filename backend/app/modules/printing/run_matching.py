@@ -34,7 +34,7 @@ from app.modules.printing.printer_reports import (
     bambu_identity,
     reported_float,
 )
-from app.modules.printing.start_evidence import RunAge, reported_run_age
+from app.modules.printing.start_evidence import RunAge, proves_own_run, reported_run_age
 
 OBSERVED_ACTIVE_JOB_STATES = (PrintJobState.PRINTING, PrintJobState.PAUSED)
 _ACTIVE_REPORT_STATES = ("printing", "paused")
@@ -143,19 +143,24 @@ class StartUnproven:
     pending_start: PendingStart
 
 
-class NoMatch(Enum):
-    """Why no recorded job was chosen.
+@dataclass(frozen=True)
+class Unanswered:
+    """The run may belong to ``job``, whose start got no answer.
 
-    None fits, more than one could, or the run may belong to a start whose
-    answer is missing, so recording it elsewhere would count it twice.
+    Recording it elsewhere would count it twice.
     """
+
+    job: PrintJob
+
+
+class NoMatch(Enum):
+    """Why no recorded job was chosen: none fits, or more than one could."""
 
     UNRECORDED = "unrecorded"
     AMBIGUOUS = "ambiguous"
-    UNANSWERED = "unanswered"
 
 
-MatchDecision = Matched | StartUnproven | NoMatch
+MatchDecision = Matched | StartUnproven | Unanswered | NoMatch
 
 
 def _requires_moonraker_admission(job: PrintJob) -> bool:
@@ -172,9 +177,7 @@ def _can_match_moonraker_job(
         if (
             reported.run_id is None
             or reported.started_at is None
-            or not dispatch_leases.start_matches_request(
-                job, reported.started_at, before=now
-            )
+            or not proves_own_run(job, reported, before=now)
         ):
             return False
         if report.state in TERMINAL_REPORT_STATES:
@@ -210,7 +213,7 @@ def _belongs_to_older_run(job: PrintJob, report: RunReport) -> bool:
     age = report.age_for(job)
     if age is RunAge.UNKNOWN and job.state is PrintJobState.UPLOADING:
         return not report.active and job.last_run_before_start is not None
-    return age is RunAge.PREVIOUS or (
+    return age is RunAge.ANOTHER or (
         age is RunAge.LOOKS_PREVIOUS
         and (job.state is PrintJobState.UPLOADING or not report.active)
     )
@@ -220,8 +223,9 @@ def _may_belong_to_unanswered_start(job: PrintJob, report: RunReport) -> bool:
     """Whether the run could be the one ``job`` started without hearing back.
 
     While the answer is pending nothing is recorded elsewhere, because the
-    answer settles it. Once it is lost, only a run that is over and older than
-    the start is certainly another print. A start with a verified spool keeps
+    answer settles it. Once it is lost, the first run the printer names is the
+    start's own, and every other one is another print. Before that, only a run
+    that is over and older than the start certainly is. A start with a verified spool keeps
     its stricter rule: without the printer's own evidence the run stays separate,
     so that no unproven print can draw filament from that spool.
     """
@@ -235,8 +239,10 @@ def _may_belong_to_unanswered_start(job: PrintJob, report: RunReport) -> bool:
         return False
     if job.state is PrintJobState.UPLOADING:
         return True
+    if job.provider_job_id is not None or job.provider_started_at is not None:
+        return not report.run.contradicts(job)
     age = report.age_for(job)
-    return age is not RunAge.PREVIOUS and (
+    return age is not RunAge.ANOTHER and (
         report.active or age is not RunAge.LOOKS_PREVIOUS
     )
 
@@ -251,12 +257,7 @@ def _awaiting_moonraker_identity(
         and (job.provider_job_id is None or job.provider_started_at is None)
         and (reported.run_id is None or reported.started_at is None)
         and dispatch_leases.fresh_start_request(job, now)
-        and (
-            reported.started_at is None
-            or dispatch_leases.start_matches_request(
-                job, reported.started_at, before=now
-            )
-        )
+        and (reported.started_at is None or proves_own_run(job, reported, before=now))
         and (
             (
                 job.state in (PrintJobState.STARTED, *OBSERVED_ACTIVE_JOB_STATES)
@@ -280,12 +281,7 @@ def _can_resume_moonraker_job(job: PrintJob, report: RunReport) -> bool:
         and requested is not None
         and confirmed is not None
         and ensure_utc(requested) <= ensure_utc(confirmed) <= ensure_utc(now)
-        and (
-            reported.started_at is None
-            or dispatch_leases.start_matches_request(
-                job, reported.started_at, before=now
-            )
-        )
+        and (reported.started_at is None or proves_own_run(job, reported, before=now))
     )
 
 
@@ -520,9 +516,7 @@ def _match_pending_start(
             and not run.contradicts(candidate)
             and (
                 run.started_at is None
-                or dispatch_leases.start_matches_request(
-                    candidate, run.started_at, before=report.observed_at
-                )
+                or proves_own_run(candidate, run, before=report.observed_at)
             )
         ),
         None,
@@ -625,7 +619,7 @@ def _follows_finished_job(report: RunReport, job: PrintJob) -> bool:
         and job.started_at is None
         and job.error != dispatch_leases.OUTCOME_UNKNOWN
     )
-    if age is RunAge.PREVIOUS or (age is RunAge.NEW and never_ran):
+    if age is RunAge.ANOTHER or (age is RunAge.NEW and never_ran):
         return True
     return (
         age is not RunAge.NEW
@@ -656,7 +650,9 @@ def match_run(
     if job is None:
         job = _recent_plain_start(report, rows, now)
     if job is None:
-        job = _named_run(report, rows, has_start_intent)
+        job = _named_run(
+            report, [row for row in rows if row is not unanswered], has_start_intent
+        )
     if job is not None:
         return Matched(job)
     candidates = [
@@ -673,8 +669,9 @@ def match_run(
         if (row.state is PrintJobState.UPLOADING or row is unanswered)
         and _may_belong_to_unanswered_start(row, report)
     ]
-    if any(not _requires_moonraker_admission(row) for row in waiting):
-        return NoMatch.UNANSWERED
+    plain = [row for row in waiting if not _requires_moonraker_admission(row)]
+    if plain:
+        return Unanswered(plain[0])
     provisional = _match_provisionally(
         report,
         rows,
@@ -684,7 +681,7 @@ def match_run(
     if provisional is not NoMatch.UNRECORDED:
         return provisional
     if waiting:
-        return NoMatch.UNANSWERED
+        return Unanswered(waiting[0])
     latest = _latest_finished(report, rows)
     return NoMatch.UNRECORDED if latest is None else Matched(latest)
 

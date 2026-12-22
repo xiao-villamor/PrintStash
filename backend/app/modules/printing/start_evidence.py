@@ -3,8 +3,10 @@
 Two runs of one file look alike, and a clock comparison cannot separate them:
 a printer whose clock is slow reports its genuine run as older than the
 command. So PrintStash asks the printer for its newest run just before the
-command and keeps the answer on the job. Whatever the printer reports later is
-that same run or another one, and both readings come from the printer itself.
+command and keeps the answer on the job. The start's own run is the first one
+after that. Live reports, the printer's history and spool accounting all use
+this rule, with or without a verified spool, and both readings come from the
+printer itself.
 
 Without that answer only times are left. They compare the printer's clock with
 this server's, so they are weaker, and :class:`RunAge` says so.
@@ -12,6 +14,7 @@ this server's, so they are weaker, and :class:`RunAge` says so.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta
 from enum import Enum
 
@@ -19,6 +22,7 @@ from printstash_core.printers import LastRun, PrinterSnapshot, ProviderError
 
 from app.core.time import ensure_utc
 from app.db.models import PrintJob
+from app.modules.printing.dispatch_leases import START_OBSERVATION_MAX_AGE
 from app.modules.printing.printer_provider import (
     LastRunClient,
     StatusClient,
@@ -32,14 +36,28 @@ from app.modules.printing.printer_reports import (
 )
 
 _SAME_START = timedelta(seconds=2)
+CLOCK_ERROR_LIMIT = timedelta(days=1)
+"""How far ahead a printer's clock can be and still name its own run.
+
+A start produces its run at once, so a run that began later than this is
+another print, however wrong the clock. A clock set to the wrong time zone, the
+usual error, is ahead by 14 hours at most.
+"""
+_LAST_RUN_DEADLINE_S = 5.0
+"""All the time a printer has to name its last run.
+
+A working Moonraker or PrusaLink answers its two requests well within a second,
+and a loaded one within a few. Queued starts are sent one after another, so the
+other printers wait for this answer.
+"""
 _IDLE_STATES = frozenset({"standby", "ready", "idle"})
 
 
 class RunAge(Enum):
     """How a reported run relates to the start a job sent."""
 
-    PREVIOUS = "previous"
-    """The run the printer already had: proven by the printer."""
+    ANOTHER = "another"
+    """Not this start's run: the one the printer already had, or a far later one."""
     LOOKS_PREVIOUS = "looks_previous"
     """Older by the clocks, which a slow printer clock also produces."""
     UNKNOWN = "unknown"
@@ -64,15 +82,16 @@ async def observe_last_run(provider: object) -> LastRun | None:
     """Ask for the newest run, or None when the printer does not say.
 
     The answer is evidence and never permission: a printer that cannot give it
-    still receives the start.
+    still receives the start, and one that is slow does not delay it for long.
     """
     try:
-        if isinstance(provider, LastRunClient):
-            return await provider.last_run()
-        if not isinstance(provider, StatusClient):
-            return None
-        snapshot = await query_dispatch_snapshot(provider)
-    except ProviderError:
+        async with asyncio.timeout(_LAST_RUN_DEADLINE_S):
+            if isinstance(provider, LastRunClient):
+                return await provider.last_run()
+            if not isinstance(provider, StatusClient):
+                return None
+            snapshot = await query_dispatch_snapshot(provider)
+    except ProviderError, TimeoutError:
         return None
     return None if snapshot is None else run_shown_by(snapshot)
 
@@ -82,6 +101,18 @@ def last_run_before(job: PrintJob) -> LastRun | None:
     if job.start_requested_at is None or job.last_run_before_start is None:
         return None
     return LastRun(**job.last_run_before_start)
+
+
+def _began_too_late(job: PrintJob, run: ReportedRun) -> bool:
+    return (
+        job.start_requested_at is not None
+        and run.started_at is not None
+        and run.started_at - _naive(job.start_requested_at) > CLOCK_ERROR_LIMIT
+    )
+
+
+def _naive(moment: datetime) -> datetime:
+    return ensure_utc(moment).replace(tzinfo=None)
 
 
 def _compare_identity(before: LastRun, run: ReportedRun) -> bool | None:
@@ -111,17 +142,21 @@ def reported_run_age(
 
     A live report describes the printer's newest run, so any run other than the
     one it had is new. A printer that was not printing and now is has begun
-    another run, whatever identity the report still carries.
+    another run, even while the report still carries part of the old identity.
+    A report with the whole old identity is a late one about the old run.
     """
+    if _began_too_late(job, run):
+        return RunAge.ANOTHER
     before = last_run_before(job)
     if before is not None:
         rested = before.state in _IDLE_STATES
         finished = before.state in TERMINAL_REPORT_STATES
-        if active and (rested or finished):
-            return RunAge.NEW
         same = _compare_identity(before, run)
+        whole = None not in (before.run_id, before.started_at, run.run_id)
+        if active and (rested or finished) and not (same and whole):
+            return RunAge.NEW
         if same is not None:
-            return RunAge.PREVIOUS if same else RunAge.NEW
+            return RunAge.ANOTHER if same else RunAge.NEW
         if state in TERMINAL_REPORT_STATES and (
             rested or (finished and before.filename not in (None, filename))
         ):
@@ -176,14 +211,50 @@ def recorded_run_age(job: PrintJob, run: ReportedRun) -> RunAge:
     proves nothing here. Both starts come from the printer's clock, and their
     order survives any error in it.
     """
+    if _began_too_late(job, run):
+        return RunAge.ANOTHER
     before = last_run_before(job)
     if before is None:
         return RunAge.UNKNOWN
     if before.history_empty:
         return RunAge.NEW
     if _compare_identity(before, run):
-        return RunAge.PREVIOUS
+        return RunAge.ANOTHER
     before_start = epoch_instant(before.started_at)
     if before_start is None or run.started_at is None:
         return RunAge.UNKNOWN
-    return RunAge.NEW if run.started_at > before_start else RunAge.PREVIOUS
+    return RunAge.NEW if run.started_at > before_start else RunAge.ANOTHER
+
+
+def proves_own_run(job: PrintJob, run: ReportedRun, *, before: datetime) -> bool:
+    """Whether ``run`` is certain enough to draw on the spool ``job`` reserved.
+
+    The printer's own evidence decides. Without it both clocks must agree that
+    the run began within a minute after the command.
+    """
+    if job.start_requested_at is None or run.started_at is None:
+        return False
+    age = recorded_run_age(job, run)
+    if age is not RunAge.UNKNOWN:
+        return age is RunAge.NEW
+    reported = ensure_utc(run.started_at)
+    waited = reported - ensure_utc(job.start_requested_at)
+    return timedelta(0) <= waited <= START_OBSERVATION_MAX_AGE and (
+        reported <= ensure_utc(before)
+    )
+
+
+def confirmed_start_owns_run(job: PrintJob, run: ReportedRun) -> bool:
+    """Whether a finished job's acknowledged start is proven to have made ``run``."""
+    requested_at = job.start_requested_at
+    confirmed_at = job.start_confirmed_at
+    finished_at = job.finished_at
+    return (
+        requested_at is not None
+        and confirmed_at is not None
+        and finished_at is not None
+        and ensure_utc(requested_at)
+        <= ensure_utc(confirmed_at)
+        <= ensure_utc(finished_at)
+        and proves_own_run(job, run, before=finished_at)
+    )

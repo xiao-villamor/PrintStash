@@ -633,33 +633,6 @@ def confirm_start(session: Session, job_id: int, requested_at: datetime) -> bool
     return True
 
 
-def start_matches_request(
-    job: PrintJob, provider_started_at: datetime, *, before: datetime
-) -> bool:
-    requested_at = job.start_requested_at
-    if requested_at is None:
-        return False
-    reported = ensure_utc(provider_started_at)
-    return timedelta(0) <= reported - ensure_utc(
-        requested_at
-    ) <= START_OBSERVATION_MAX_AGE and reported <= ensure_utc(before)
-
-
-def confirmed_start_matches_run(job: PrintJob, provider_started_at: datetime) -> bool:
-    requested_at = job.start_requested_at
-    confirmed_at = job.start_confirmed_at
-    finished_at = job.finished_at
-    return (
-        requested_at is not None
-        and confirmed_at is not None
-        and finished_at is not None
-        and ensure_utc(requested_at)
-        <= ensure_utc(confirmed_at)
-        <= ensure_utc(finished_at)
-        and start_matches_request(job, provider_started_at, before=finished_at)
-    )
-
-
 def fresh_start_request(job: PrintJob, now: datetime) -> bool:
     return (
         job.start_requested_at is not None
@@ -896,7 +869,12 @@ def settle_unknown(
     elif resolution is DispatchResolution.PRINTED:
         values.update(state=PrintJobState.COMPLETED, finished_at=now, progress=1.0)
     else:
-        values.update(error="operator_confirmed_not_printed", production_cost=None)
+        values.update(
+            error="operator_confirmed_not_printed",
+            production_cost=None,
+            provider_job_id=None,
+            provider_started_at=None,
+        )
     result = session.exec(
         update(PrintJob)
         .where(

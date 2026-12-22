@@ -62,9 +62,10 @@ from app.modules.printing.run_matching import (
     PendingStart,
     RunReport,
     StartUnproven,
+    Unanswered,
 )
 from app.modules.printing.spool_usage_windows import UsageEvidence
-from app.modules.printing.start_evidence import RunAge
+from app.modules.printing.start_evidence import RunAge, proves_own_run
 
 from .unattributed import ensure_unattributed_artifact
 
@@ -198,7 +199,8 @@ def _reconcile_report(
         if watched is not None
         else _match_report(session, memory, report)
     )
-    if decision is NoMatch.UNANSWERED:
+    if isinstance(decision, Unanswered):
+        _name_unanswered_run(session, decision.job, report)
         _ask_history_for_outcome(session, memory, printer, report)
         return None
     if decision is NoMatch.AMBIGUOUS:
@@ -341,6 +343,24 @@ def _ask_history_for_outcome(
         session.commit()
 
 
+def _name_unanswered_run(session: Session, job: PrintJob, report: RunReport) -> None:
+    """Remember the first run after a start whose answer was lost.
+
+    That run is the start's own. Knowing its name, the next one is another
+    print, and the printer's history can settle the job without any clock.
+    """
+    if (
+        job.error != dispatch_leases.OUTCOME_UNKNOWN
+        or job.provider_job_id is not None
+        or job.provider_started_at is not None
+        or report.age_for(job) is not RunAge.NEW
+        or not _fill_run_identity(job, report, None)
+    ):
+        return
+    session.add(job)
+    session.commit()
+
+
 def _name_finished_run(session: Session, job: PrintJob, report: RunReport) -> None:
     """Remember which run an operator closed, so the next one is told apart."""
     if (
@@ -397,9 +417,7 @@ def _restore_disproved_start(session: Session, report: RunReport) -> bool:
         or pending.printer_id != report.printer_id
         or pending.remote_filename != report.filename
         or pending.start_requested_at != requested_at
-        or dispatch_leases.start_matches_request(
-            pending, report.run.started_at, before=report.observed_at
-        )
+        or proves_own_run(pending, report.run, before=report.observed_at)
     ):
         return False
     return _withdraw_provisional_start(session, pending, requested_at)
