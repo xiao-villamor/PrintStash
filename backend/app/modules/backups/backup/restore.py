@@ -201,7 +201,8 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
                 restore_cache_path = archive_path
             settings.backup_dir.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(
-                prefix=".printstash-restore-", dir=settings.backup_dir
+                prefix=_contracts_module.RESTORE_STAGING_PREFIX,
+                dir=settings.backup_dir,
             ) as raw_staging_dir:
                 staging_dir = Path(raw_staging_dir)
                 database_path, staged_blobs = (

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import app.modules.backups.backup.restore_journal as _restore_journal_module
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.modules.backups.backup.contracts import RESTORE_STAGING_PREFIX
 from app.runtime.maintenance import hold_restore_maintenance
 
 logger = get_logger(__name__)
@@ -29,8 +31,24 @@ def _discard_unstarted_journals() -> None:
             _restore_journal_module._remove_restore_journal(path)
 
 
+def _discard_dead_staging() -> None:
+    """Remove the private copies of the library that a dead restore left.
+
+    A retry stages the archive again, so recovery never reads them. Only the first
+    process of an installation calls this, when no restore can be running.
+    """
+    try:
+        for path in settings.backup_dir.glob(f"{RESTORE_STAGING_PREFIX}*"):
+            if path.is_dir(follow_symlinks=False):
+                shutil.rmtree(path)
+    except OSError:
+        logger.warning("could not remove interrupted restore staging", exc_info=True)
+
+
 def inspect_restore_recovery() -> bool:
     """Put the process in restore maintenance when a restore was interrupted.
+
+    Whatever recovery will never read is removed first.
 
     A sidecar journal is deliberately treated as evidence of an unfinished
     operation across process restarts.  In particular, a database-swap intent
@@ -38,6 +56,7 @@ def inspect_restore_recovery() -> bool:
     marker in the active database.  Keeping the gate set makes reads and
     operator recovery available while preventing background mutation work.
     """
+    _discard_dead_staging()
     try:
         _discard_unstarted_journals()
         journals = _started_journals()
