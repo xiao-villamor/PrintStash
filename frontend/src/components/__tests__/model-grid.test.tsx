@@ -2763,7 +2763,7 @@ describe("ModelBrowser", () => {
         return { user, app, versions, drafted };
       }
 
-      it("keeps the typed name and saves it over the reviewed one", async () => {
+      it("saves the typed name over the reviewed one", async () => {
         const { user, versions, drafted } = await draftOver({ name: "Theirs", path: "parts" });
         await user.keyboard("{Enter}");
         await user.click(await screen.findByRole("button", { name: "Review latest version" }));
