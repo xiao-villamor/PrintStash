@@ -980,9 +980,9 @@ function MultipartDetail({ id }: { id: number }) {
     setGuideBusy(true);
     setSaveError(null);
     try {
-      const guide = await uploadDocument(file, model.collection_id, undefined, {
-        multipartModelId: model.id,
-      });
+      const guide = await libraryWrite(queryClient, { kind: "documents" }, () =>
+        uploadDocument(file, model.collection_id, undefined, { multipartModelId: model.id }),
+      );
       if (!isCurrent()) return;
       const add = (base: MultipartModelRead) => ({
         ...base,
@@ -1002,7 +1002,7 @@ function MultipartDetail({ id }: { id: number }) {
     if (!model || !canEdit || guideBusy || !isCurrent()) return;
     setGuideBusy(true);
     try {
-      await deleteDocument(guideId);
+      await libraryWrite(queryClient, { kind: "documents" }, () => deleteDocument(guideId));
       if (!isCurrent()) return;
       const remove = (base: MultipartModelRead) => ({
         ...base,

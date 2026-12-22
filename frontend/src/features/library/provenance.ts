@@ -11,11 +11,17 @@ import {
 } from "@/lib/api/provenance";
 import { onAuthChange } from "@/lib/auth-store";
 import { ApiError, isUnknownOutcome } from "@/lib/errors";
-import { libraryChanged, libraryWrite, savedEntry } from "@/lib/library-changes";
+import {
+  libraryChanged,
+  libraryWrite,
+  savedEntry,
+  type LibraryChange,
+} from "@/lib/library-changes";
 import { queryKeys } from "@/lib/query-client";
 import { getSessionVersion } from "@/lib/session-transport";
 import { uiText } from "@/lib/locale";
 import { toast } from "@/lib/toast";
+import type { EditingBase } from "@/types/editing";
 import type { ModelProvenancePatch, ModelProvenanceRead, ModelRead } from "@/types";
 
 export const sourceApi = {
@@ -141,9 +147,19 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
       refetchType: "none",
     });
     const { command, base } = pending;
+    const sourceEdit = (saved: EditingBase): LibraryChange => ({
+      kind: "source",
+      id,
+      from: base,
+      base: saved,
+    });
     try {
       if (command.kind === "override") {
-        await publish(await api.patchProvenance(id, command.sourceId, command.payload, base));
+        await publish(
+          await libraryWrite(client, sourceEdit, () =>
+            api.patchProvenance(id, command.sourceId, command.payload, base),
+          ),
+        );
       } else if (command.kind === "apply") {
         const next = await libraryWrite(client, savedEntry(client, "model"), () =>
           api.updateModel(id, command.payload, base),
@@ -159,8 +175,12 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
       } else {
         const receipt =
           command.kind === "upload"
-            ? await api.putCover(id, command.sourceId, command.file, base)
-            : await api.deleteCover(id, command.sourceId, base);
+            ? await libraryWrite(client, sourceEdit, () =>
+                api.putCover(id, command.sourceId, command.file, base),
+              )
+            : await libraryWrite(client, sourceEdit, () =>
+                api.deleteCover(id, command.sourceId, base),
+              );
         await publish({
           ...base,
           edit_version: receipt.edit_version,

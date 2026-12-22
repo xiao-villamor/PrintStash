@@ -1,6 +1,6 @@
 /** Batch undo belongs to the original selection and its confirmed server versions. */
 import { act, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { clearLogin } from "@/lib/auth-store";
 import { queryClient, queryKeys } from "@/lib/query-client";
 import { anEditingBase, aModelListItem } from "@/test-support/factories";
@@ -435,6 +435,77 @@ describe("Library batch edits and the tree", () => {
     await trashLibraryModels(queryClient, [1]);
 
     expect(isTreeStale()).toBe(false);
+  });
+
+  describe("undone", () => {
+    const bases = new Map<number, number>();
+    const batch = (init?: RequestInit) => {
+      const { model_ids: ids }: { model_ids: number[] } = JSON.parse(String(init?.body));
+      return json({
+        succeeded_ids: ids,
+        succeeded_versions: Object.fromEntries(
+          ids.map((id) => {
+            const next = (bases.get(id) ?? 1) + 1;
+            bases.set(id, next);
+            return [id, anEditingBase({ edit_version: next })];
+          }),
+        ),
+        succeeded_count: ids.length,
+        failed: [],
+        failed_count: 0,
+      });
+    };
+    const fault = () => json({ detail: "unavailable" }, 503);
+    const kindsOf = (posted: MockInstance<BroadcastChannel["postMessage"]>) =>
+      posted.mock.calls.map(([notice]) => notice.kind);
+    const fromFolders = (count: number) =>
+      Array.from({ length: 80 }, (_, index) =>
+        aModelListItem({
+          id: index + 1,
+          collection: `folder-${index % count}`,
+          ...anEditingBase({ edit_version: 1 }),
+        }),
+      );
+    beforeEach(() => bases.clear());
+    afterEach(() => vi.restoreAllMocks());
+
+    it("declares one change for a move out of 40 folders", async () => {
+      const app = renderWithTree({ "POST /api/v1/models/batch/move": (_url, init) => batch(init) });
+      const receipt = await moveLibraryModels(queryClient, fromFolders(40), "destination");
+      const posted = vi.spyOn(BroadcastChannel.prototype, "postMessage");
+
+      const { completion } = await receipt.undo();
+
+      expect(completion).toEqual({ status: "complete" });
+      expect(app.requestsWithMethod("POST")).toHaveLength(41);
+      expect(kindsOf(posted)).toEqual(["selection"]);
+    });
+
+    it("declares one change for a move that stops at a server fault", async () => {
+      let sent = 0;
+      renderWithTree({
+        "POST /api/v1/models/batch/move": (_url, init) => (++sent > 3 ? fault() : batch(init)),
+      });
+      const receipt = await moveLibraryModels(queryClient, fromFolders(40), "destination");
+      const posted = vi.spyOn(BroadcastChannel.prototype, "postMessage");
+
+      const { completion } = await receipt.undo();
+
+      expect(completion.status).toBe("interrupted");
+      expect(kindsOf(posted)).toEqual(["unconfirmed"]);
+    });
+
+    it("declares one change for a deletion of 50 while the server is failing", async () => {
+      const ids = Array.from({ length: 50 }, (_, index) => index + 1);
+      renderWithTree(
+        Object.fromEntries(ids.map((id) => [`POST /api/v1/models/${id}/restore`, fault])),
+      );
+      const posted = vi.spyOn(BroadcastChannel.prototype, "postMessage");
+
+      await expect(restoreLibraryModels(queryClient, ids)).rejects.toThrow("unavailable");
+
+      expect(kindsOf(posted)).toEqual(["unconfirmed"]);
+    });
   });
 
   it("deletes a selection past one request's limit", async () => {

@@ -9,8 +9,11 @@ import { clearLogin, retirePrivateSessionScope } from "@/lib/auth-store";
 import { ApiError } from "@/lib/errors";
 import {
   followLibraryChanges,
+  IMPORT_REFRESH_MS,
   libraryChanged,
   libraryWrite,
+  libraryWrites,
+  refreshAfterBackgroundImport,
   refreshVaultAfterIngest,
   savedEntry,
   type LibraryChange,
@@ -24,6 +27,7 @@ import type { OutlinerEntryPage, OutlinerParams } from "@/types/outliner";
 const cleanups: (() => void)[] = [];
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   queryClient.clear();
 });
@@ -97,13 +101,47 @@ async function aTree(client = new QueryClient()) {
   return { client, reads };
 }
 
+function levelData(over: Partial<Saved> = {}) {
+  const row = { ...aRow(7), name: "Benchy", ...over };
+  return { pages: [{ items: [row], next_cursor: null }], pageParams: [null] };
+}
+function versionsIn(client: QueryClient, level: keyof typeof LEVELS) {
+  const data = client.getQueryData<{ pages: OutlinerEntryPage[] }>(LEVELS[level]);
+  return data?.pages.flatMap((page) => page.items.map((row) => row.edit_version));
+}
+function isStale(client: QueryClient, queryKey: readonly unknown[]) {
+  return client.getQueryState(queryKey)?.isInvalidated;
+}
+function aLongLevel(client: QueryClient, queryKey: readonly unknown[], pageCount: number) {
+  const pages = Array.from({ length: pageCount }, (_, page) => page);
+  const reads: number[] = [];
+  client.setQueryData(queryKey, { pages, pageParams: pages });
+  const observer = new InfiniteQueryObserver(client, {
+    queryKey,
+    queryFn: ({ pageParam }) => {
+      reads.push(pageParam);
+      return Promise.resolve(pageParam);
+    },
+    initialPageParam: 0,
+    getNextPageParam: (page: number) => page + 1,
+    staleTime: Infinity,
+  });
+  cleanups.push(observer.subscribe(() => {}));
+  return { reads, shown: () => observer.getCurrentResult().data?.pages };
+}
+function announcements() {
+  return vi.spyOn(BroadcastChannel.prototype, "postMessage");
+}
+
 function anotherTab(client: QueryClient) {
   cleanups.push(followLibraryChanges(client));
 }
 function tell(notice: {
   kind: string;
+  entry?: string;
+  id?: number;
   gone?: number;
-  reach?: { extent: string; folder?: number };
+  reach?: { extent: string; folder?: number; from?: EditingBase; base?: EditingBase };
 }) {
   const other = new BroadcastChannel("printstash:library-changes");
   other.postMessage(notice);
@@ -152,6 +190,63 @@ describe("libraryChanged", () => {
     const level = client.getQueryData<{ pages: OutlinerEntryPage[] }>(LEVELS.folderA);
     expect(level?.pages[0]?.items.map((row) => row.edit_version)).toEqual([5, 1]);
   });
+
+  it.each<{ name: string; first: LibraryChange; level: keyof typeof LEVELS }>([
+    {
+      name: "after the row was renamed",
+      first: entry(aSaved(), aSaved({ name: "Boat", edit_version: 2 })),
+      level: "folderA",
+    },
+    { name: "after another Model left", first: { kind: "membership", gone: 9 }, level: "folderB" },
+  ])("keeps a closed folder stale through a later save, $name", async ({ first, level }) => {
+    const client = new QueryClient();
+    client.setQueryData(LEVELS[level], levelData());
+    await libraryChanged(client, first);
+
+    await libraryChanged(
+      client,
+      entry(aSaved({ name: "Boat", edit_version: 2 }), aSaved({ name: "Boat", edit_version: 3 })),
+    );
+
+    expect(isStale(client, LEVELS[level])).toBe(true);
+  });
+
+  it("rereads a row someone else moved instead of renewing its drag base", async () => {
+    const client = new QueryClient();
+    client.setQueryData(LEVELS.folderA, levelData());
+    const theirs = aSaved({ collection_id: 2, edit_version: 2 });
+
+    await libraryChanged(client, entry(theirs, { ...theirs, edit_version: 3 }));
+
+    expect(versionsIn(client, "folderA")).toEqual([1]);
+    expect(isStale(client, LEVELS.folderA)).toBe(true);
+  });
+
+  it("moves the drag base after a source edit without a request", async () => {
+    const { client, reads } = await aTree();
+
+    await libraryChanged(client, {
+      kind: "source",
+      id: 7,
+      from: anEditingBase({ edit_version: 1 }),
+      base: anEditingBase({ edit_version: 2 }),
+    });
+
+    expect(versionsIn(client, "folderA")).toEqual([2, 1]);
+    expect(reads).toEqual(["favoritesB"]);
+  });
+
+  it.each(["trash", "collections", "collectionMove"] as const)(
+    "rereads tag counts after a change of %s",
+    async (kind) => {
+      const client = new QueryClient();
+      client.setQueryData(queryKeys.tags, []);
+
+      await libraryChanged(client, { kind });
+
+      expect(isStale(client, queryKeys.tags)).toBe(true);
+    },
+  );
 
   it("replaces a level read that started before the write", async () => {
     const client = new QueryClient();
@@ -278,6 +373,55 @@ describe("followLibraryChanges", () => {
     expect(client.getQueryState(queryKeys.model(8))?.isInvalidated).toBe(false);
   });
 
+  it.each(["tags", "collections", "ingest"])(
+    "keeps the pages a reader loaded when another tab changes %s",
+    async (kind) => {
+      const client = new QueryClient();
+      const level = aLongLevel(client, LEVELS.folderA, 5);
+      anotherTab(client);
+
+      tell({ kind, reach: { extent: "all" } });
+
+      await vi.waitFor(() => expect(level.reads).toEqual([0, 1, 2, 3, 4]));
+      await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+      expect(level.shown()).toEqual([0, 1, 2, 3, 4]);
+    },
+  );
+
+  it.each([
+    { name: "the Trash after a restore", kind: "trash", queryKey: queryKeys.trash },
+    { name: "document lists after a document", kind: "documents", queryKey: queryKeys.documents },
+  ])("rereads $name", async ({ kind, queryKey }) => {
+    const client = new QueryClient();
+    client.setQueryData(queryKey, []);
+    anotherTab(client);
+
+    tell({ kind, reach: { extent: "all" } });
+
+    await vi.waitFor(() => expect(isStale(client, queryKey)).toBe(true));
+  });
+
+  it("rereads only the edited Model's page after a source edit", async () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.model(7), aSaved());
+    client.setQueryData(queryKeys.model(8), aSaved({ id: 8 }));
+    anotherTab(client);
+
+    tell({
+      kind: "source",
+      entry: "model",
+      id: 7,
+      reach: {
+        extent: "row",
+        from: anEditingBase({ edit_version: 1 }),
+        base: anEditingBase({ edit_version: 2 }),
+      },
+    });
+
+    await vi.waitFor(() => expect(isStale(client, queryKeys.model(7))).toBe(true));
+    expect(isStale(client, queryKeys.model(8))).toBe(false);
+  });
+
   it("only marks the tree stale in a hidden tab", async () => {
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     const { client, reads } = await aTree();
@@ -364,6 +508,188 @@ describe("libraryWrite", () => {
   });
 });
 
+describe("libraryWrites", () => {
+  const fault = new ApiError(503, "unavailable", "unavailable");
+  const refusal = new ApiError(404, "model_not_found", "not found");
+
+  it("declares one change after the last write ended", async () => {
+    const posted = announcements();
+    const last = Promise.withResolvers<null>();
+    const writes = libraryWrites(new QueryClient(), (attempt) =>
+      Promise.all([attempt(() => Promise.resolve(null)), attempt(() => last.promise)]),
+    );
+    await Promise.resolve();
+    expect(posted).not.toHaveBeenCalled();
+
+    last.resolve(null);
+    await writes;
+
+    expect(posted.mock.calls).toEqual([[{ kind: "selection", reach: { extent: "all" } }]]);
+  });
+
+  it("waits for the writes that outlive a failure", async () => {
+    const posted = announcements();
+    const last = Promise.withResolvers<null>();
+    const writes = libraryWrites(new QueryClient(), (attempt) =>
+      Promise.all([attempt(() => Promise.reject(refusal)), attempt(() => last.promise)]),
+    );
+    const settled = writes.catch((error) => error);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(posted).not.toHaveBeenCalled();
+
+    last.resolve(null);
+
+    await expect(settled).resolves.toBe(refusal);
+
+    expect(posted.mock.calls).toEqual([[{ kind: "selection", reach: { extent: "all" } }]]);
+  });
+
+  it("declares one unconfirmed change however many results are unknown", async () => {
+    const posted = announcements();
+
+    await expect(
+      libraryWrites(new QueryClient(), (attempt) =>
+        Promise.all(Array.from({ length: 500 }, () => attempt(() => Promise.reject(fault)))),
+      ),
+    ).rejects.toBe(fault);
+
+    expect(posted.mock.calls).toEqual([[{ kind: "unconfirmed", reach: { extent: "all" } }]]);
+  });
+
+  it.each([
+    { name: "every write was refused", write: () => Promise.reject(refusal) },
+    { name: "a receipt changed nothing", write: () => Promise.resolve(0) },
+  ])("declares nothing when $name", async ({ write }) => {
+    const posted = announcements();
+
+    await libraryWrites(new QueryClient(), (attempt) =>
+      attempt<number>(write, (count) => count > 0),
+    ).catch(() => {});
+
+    expect(posted).not.toHaveBeenCalled();
+  });
+});
+
+describe("refreshAfterBackgroundImport", () => {
+  async function finishImports(count: number, everyMs: number) {
+    for (let index = 0; index < count; index += 1) {
+      void refreshAfterBackgroundImport();
+      await vi.advanceTimersByTimeAsync(everyMs);
+    }
+  }
+  function aLibraryTab() {
+    vi.useFakeTimers();
+    retirePrivateSessionScope();
+    const revision = vi.fn<() => Promise<number>>(() => Promise.resolve(1));
+    queryClient.setQueryData(queryKeys.libraryAuthority, 1);
+    const observer = new QueryObserver(queryClient, {
+      queryKey: queryKeys.libraryAuthority,
+      queryFn: revision,
+      staleTime: Infinity,
+    });
+    cleanups.push(observer.subscribe(() => {}));
+    return {
+      tree: aLongLevel(queryClient, LEVELS.folderA, 2),
+      grid: aLongLevel(queryClient, [...queryKeys.libraryBrowse, {}], 84),
+      revision,
+    };
+  }
+
+  it("shows one import at once", async () => {
+    const { tree, revision } = aLibraryTab();
+
+    await finishImports(1, 0);
+
+    expect(tree.reads).toEqual([0, 1]);
+    expect(revision).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(IMPORT_REFRESH_MS * 3);
+    expect(tree.reads).toHaveLength(2);
+  });
+
+  it("shares one more refresh among imports that finish together", async () => {
+    const { tree } = aLibraryTab();
+
+    await finishImports(500, 0);
+    await vi.advanceTimersByTimeAsync(IMPORT_REFRESH_MS * 3);
+
+    expect(tree.reads).toEqual([0, 1, 0, 1]);
+  });
+
+  it("rereads after the last import of a long batch", async () => {
+    const { tree } = aLibraryTab();
+    await finishImports(40, 250);
+    const during = tree.reads.length;
+
+    await vi.advanceTimersByTimeAsync(IMPORT_REFRESH_MS);
+
+    expect(during).toBe(6);
+    expect(tree.reads).toHaveLength(8);
+  });
+
+  it("leaves the Library's own pages to the catalog revision", async () => {
+    const { grid } = aLibraryTab();
+
+    await finishImports(40, 250);
+
+    expect(grid.reads).toEqual([]);
+    expect(isStale(queryClient, [...queryKeys.libraryBrowse, {}])).toBe(false);
+  });
+
+  it("makes Library pages off screen stale for their next visit", async () => {
+    aLibraryTab();
+    const closed = [...queryKeys.libraryBrowse, { collection: "a" }];
+    queryClient.setQueryData(closed, { pages: [0], pageParams: [0] });
+
+    await finishImports(1, 0);
+
+    expect(isStale(queryClient, closed)).toBe(true);
+  });
+
+  it("lets a slow refresh end before it starts the next", async () => {
+    aLibraryTab();
+    const signals: AbortSignal[] = [];
+    const answers: (() => void)[] = [];
+    queryClient.setQueryData(queryKeys.vaultStats, 0);
+    const observer = new QueryObserver(queryClient, {
+      queryKey: queryKeys.vaultStats,
+      queryFn: ({ signal }) => {
+        signals.push(signal);
+        return new Promise<number>((resolve) => answers.push(() => resolve(1)));
+      },
+      staleTime: Infinity,
+    });
+    cleanups.push(observer.subscribe(() => {}));
+
+    await finishImports(3, IMPORT_REFRESH_MS);
+    expect(signals.map((signal) => signal.aborted)).toEqual([false]);
+    answers[0]?.();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(signals).toHaveLength(2);
+    answers[1]?.();
+    await vi.advanceTimersByTimeAsync(IMPORT_REFRESH_MS);
+  });
+
+  it("stops for a session that ended", async () => {
+    const { tree } = aLibraryTab();
+    await finishImports(2, 0);
+
+    retirePrivateSessionScope();
+    await vi.advanceTimersByTimeAsync(IMPORT_REFRESH_MS * 2);
+
+    expect(tree.reads).toHaveLength(2);
+  });
+
+  it("tells no other tab, because each hears of the Job itself", async () => {
+    const posted = announcements();
+    aLibraryTab();
+
+    await finishImports(2, IMPORT_REFRESH_MS);
+
+    expect(posted).not.toHaveBeenCalled();
+  });
+});
+
 describe("refreshVaultAfterIngest", () => {
   function holdCancellation() {
     const cancellation = Promise.withResolvers<void>();
@@ -403,7 +729,11 @@ describe("refreshVaultAfterIngest", () => {
     const refresh = refreshVaultAfterIngest();
     cancellation.resolve();
     await refresh;
-    expect(queryClient.getQueryData(outlinerKey)).toBeUndefined();
+    expect(queryClient.getQueryState(outlinerKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryData(outlinerKey)).toEqual({
+      pages: [{ items: [] }],
+      pageParams: [null],
+    });
     expect(queryClient.getQueryState(queryKeys.models)?.isInvalidated).toBe(true);
   });
 });

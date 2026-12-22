@@ -49,6 +49,8 @@ export const queryKeys = {
   models: ["models"] as const,
   model: (id: number) => ["models", id] as const,
   libraryBrowse: ["models", "browse"] as const,
+  libraryAuthority: ["library-authority"] as const,
+  documents: ["documents"] as const,
   multipartModels: ["multipart-models"] as const,
   multipartModel: (id: number) => ["multipart-models", id] as const,
   multipartCandidates: (id: number, q: string) =>

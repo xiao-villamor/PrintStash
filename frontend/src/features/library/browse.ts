@@ -18,7 +18,7 @@ import type {
 export const libraryBrowseKeys = {
   all: queryKeys.libraryBrowse,
   pages: (params: LibraryBrowseParams) => [...queryKeys.libraryBrowse, params] as const,
-  authority: ["library-authority"] as const,
+  authority: queryKeys.libraryAuthority,
 };
 
 /** The server's sequence is authoritative; focus must not reorder a displayed list. */

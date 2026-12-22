@@ -30,7 +30,7 @@ import { subscribeArchiveReviewRequests } from "@/lib/archive-review-events";
 import { subscribeImportJobCompletions } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
 import { uiText } from "@/lib/locale";
-import { followLibraryChanges, refreshVaultAfterIngest } from "@/lib/library-changes";
+import { followLibraryChanges, refreshAfterBackgroundImport } from "@/lib/library-changes";
 import { useSystemTheme } from "@/lib/theme";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
 import {
@@ -114,7 +114,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     () =>
       subscribeImportJobCompletions((job) => {
         if (IMPORTS_WITHOUT_A_WAITER.has(job.kind) && job.state === "completed") {
-          void refreshVaultAfterIngest();
+          void refreshAfterBackgroundImport();
         }
         if (job.kind === "ingestion.archive_inspect" && job.state === "failed") {
           toast.error(job.error ?? uiText("ZIP preparation failed."));

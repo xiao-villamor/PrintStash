@@ -5,6 +5,7 @@ import {
   type QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
+import { isSameEditingBase } from "@/lib/api/editing";
 import { isUnknownOutcome } from "@/lib/errors";
 import { queryClient, queryKeys } from "@/lib/query-client";
 import { getSessionVersion } from "@/lib/session-transport";
@@ -18,6 +19,7 @@ const READS = {
   tags: queryKeys.tags,
   vaultStats: queryKeys.vaultStats,
   trash: queryKeys.trash,
+  documents: queryKeys.documents,
   outliner: queryKeys.outliner,
 } as const satisfies Record<string, QueryKey>;
 type LibraryRead = keyof typeof READS;
@@ -36,11 +38,12 @@ const EVERYTHING = {
   tags: "refresh",
   vaultStats: "refresh",
   trash: "refresh",
+  documents: "refresh",
   outliner: "refresh",
 } as const satisfies Rereads;
 
 const REREADS = {
-  entry: { ...EVERYTHING, trash: "keep", outliner: "entry" },
+  entry: { ...EVERYTHING, trash: "keep", documents: "keep", outliner: "entry" },
   favorite: {
     models: "corrected",
     multipartModels: "corrected",
@@ -48,10 +51,21 @@ const REREADS = {
     tags: "keep",
     vaultStats: "keep",
     trash: "keep",
+    documents: "keep",
+    outliner: "entry",
+  },
+  source: {
+    models: "corrected",
+    multipartModels: "keep",
+    collections: "keep",
+    tags: "keep",
+    vaultStats: "keep",
+    trash: "keep",
+    documents: "keep",
     outliner: "entry",
   },
   membership: EVERYTHING,
-  trash: { ...EVERYTHING, tags: "keep", trash: "keep" },
+  trash: { ...EVERYTHING, trash: "corrected" },
   selection: {
     ...EVERYTHING,
     models: "mark",
@@ -60,10 +74,10 @@ const REREADS = {
     tags: "mark",
   },
   unconfirmed: { ...EVERYTHING, trash: "mark" },
-  ingest: { ...EVERYTHING, trash: "keep", outliner: "restart" },
-  tags: { ...EVERYTHING, trash: "keep", outliner: "restart" },
-  collections: { ...EVERYTHING, tags: "keep", outliner: "restart" },
-  collectionMove: { ...EVERYTHING, tags: "keep", trash: "keep" },
+  ingest: { ...EVERYTHING, trash: "keep" },
+  tags: { ...EVERYTHING, trash: "keep", documents: "keep", outliner: "restart" },
+  collections: { ...EVERYTHING, outliner: "restart" },
+  collectionMove: { ...EVERYTHING, trash: "keep" },
   collectionReadme: {
     models: "keep",
     multipartModels: "keep",
@@ -71,7 +85,18 @@ const REREADS = {
     tags: "keep",
     vaultStats: "keep",
     trash: "keep",
+    documents: "keep",
     outliner: "keep",
+  },
+  documents: {
+    models: "keep",
+    multipartModels: "mark",
+    collections: "refresh",
+    tags: "keep",
+    vaultStats: "keep",
+    trash: "keep",
+    documents: "corrected",
+    outliner: "refresh",
   },
 } as const satisfies Record<string, Rereads>;
 
@@ -94,10 +119,13 @@ interface EntryFacts extends EditingBase {
  * - `refresh`: read again what is on screen; the rest is stale until shown.
  * - `mark`: stale, but in this tab the view that issued the write reads it itself.
  * - `corrected`: the writer already changed this tab's copy; other tabs read again.
- * - `restart`: discard the loaded pages and start from the first one.
+ * - `restart`: discard the loaded pages and start from the first one. Other tabs
+ *   read their loaded pages again instead, and keep their place.
  * - `entry`: only the tree levels this one entry's change can reach.
  *
  * `gone` names a deleted Model, whose own page must not be asked for again.
+ * `source` is an edit of a Model's origin: it moves the Model's version from
+ * `from` to `base` and nothing else the library lists.
  */
 export type LibraryChange =
   | {
@@ -107,19 +135,29 @@ export type LibraryChange =
       before: EntryFacts | undefined;
       after: EntryFacts;
     }
+  | { kind: "source"; id: number; from: EditingBase; base: EditingBase }
   | { kind: "membership"; gone?: number }
-  | { kind: Exclude<keyof typeof REREADS, "entry" | "membership"> };
+  | { kind: Exclude<keyof typeof REREADS, "entry" | "source" | "membership"> };
 
 type TreeReach =
   | { extent: "all" }
   | { extent: "filtered" }
   | { extent: "folder"; folder: number | null }
-  | { extent: "row"; base: EditingBase };
+  | { extent: "row"; from: EditingBase; base: EditingBase };
 
+type EntryNotice = { kind: "entry" | "source"; entry: EntryKind; id: number; reach: TreeReach };
 type LibraryNotice =
-  | { kind: "entry"; entry: EntryKind; id: number; reach: TreeReach }
+  | EntryNotice
   | { kind: "membership"; gone?: number; reach: TreeReach }
-  | { kind: Exclude<LibraryChange["kind"], "entry" | "membership">; reach: TreeReach };
+  | { kind: Exclude<LibraryChange["kind"], EntryNotice["kind"] | "membership">; reach: TreeReach };
+
+function versionOf({ edit_epoch, edit_version }: EditingBase): EditingBase {
+  return { edit_epoch, edit_version };
+}
+
+function isEntryNotice(notice: LibraryNotice): notice is EntryNotice {
+  return notice.kind === "entry" || notice.kind === "source";
+}
 
 function treeReach(before: EntryFacts | undefined, after: EntryFacts): TreeReach {
   if (
@@ -129,10 +167,7 @@ function treeReach(before: EntryFacts | undefined, after: EntryFacts): TreeReach
   )
     return { extent: "all" };
   if (before.name !== after.name) return { extent: "folder", folder: after.collection_id };
-  return {
-    extent: "row",
-    base: { edit_epoch: after.edit_epoch, edit_version: after.edit_version },
-  };
+  return { extent: "row", from: versionOf(before), base: versionOf(after) };
 }
 
 function describe(change: LibraryChange): LibraryNotice {
@@ -143,6 +178,13 @@ function describe(change: LibraryChange): LibraryNotice {
         entry: change.entry,
         id: change.id,
         reach: treeReach(change.before, change.after),
+      };
+    case "source":
+      return {
+        kind: "source",
+        entry: "model",
+        id: change.id,
+        reach: { extent: "row", from: versionOf(change.from), base: versionOf(change.base) },
       };
     case "membership":
       return { ...change, reach: { extent: "all" } };
@@ -155,7 +197,7 @@ function describe(change: LibraryChange): LibraryNotice {
 
 function isAnotherEntry(query: Query, read: LibraryRead, notice: LibraryNotice): boolean {
   const [, page] = query.queryKey;
-  if (notice.kind === "entry")
+  if (isEntryNotice(notice))
     return (
       read === (notice.entry === "model" ? "models" : "multipartModels") &&
       Number.isInteger(page) &&
@@ -195,33 +237,56 @@ function isRestoration(query: Query): boolean {
   return query.queryKey[1] === queryKeys.outlinerRestore[1];
 }
 
-function reaches(query: Query, reach: TreeReach): boolean {
+function treeLevel(query: Query): InfiniteData<OutlinerEntryPage> | undefined {
+  if (!["entries", "search"].includes(String(query.queryKey[1]))) return undefined;
+  // SAFETY: both kinds of tree level hold pages of entries under these keys.
+  return query.state.data as InfiniteData<OutlinerEntryPage> | undefined;
+}
+
+type TreeRow = OutlinerEntryPage["items"][number];
+function isRowOf({ entry, id }: EntryNotice) {
+  return (row: TreeRow) => row.kind === entry && row.id === id;
+}
+
+function reaches(query: Query, notice: LibraryNotice): boolean {
+  const { reach } = notice;
   if (reach.extent === "all") return true;
   const scope = treeScope(query);
   if (!scope || isNarrowed(scope) || query.state.fetchStatus !== "idle") return true;
-  if (reach.extent !== "folder") return false;
-  return query.queryKey[1] === "entries"
-    ? (scope.collection_id ?? null) === reach.folder
-    : query.queryKey[1] === "search";
+  if (reach.extent === "folder")
+    return query.queryKey[1] === "entries"
+      ? (scope.collection_id ?? null) === reach.folder
+      : query.queryKey[1] === "search";
+  return (
+    reach.extent === "row" &&
+    isEntryNotice(notice) &&
+    Boolean(
+      treeLevel(query)?.pages.some((page) =>
+        page.items.some((row) => isRowOf(notice)(row) && !isSameEditingBase(row, reach.from)),
+      ),
+    )
+  );
 }
 
-function rebaseRow(client: QueryClient, kind: EntryKind, id: number, base: EditingBase): void {
-  for (const level of ["entries", "search"])
-    client.setQueriesData<InfiniteData<OutlinerEntryPage>>(
-      { queryKey: [...queryKeys.outliner, level] },
-      (data) =>
-        data?.pages.some((page) => page.items.some((row) => row.kind === kind && row.id === id))
-          ? {
-              ...data,
-              pages: data.pages.map((page) => ({
-                ...page,
-                items: page.items.map((row) =>
-                  row.kind === kind && row.id === id ? { ...row, ...base } : row,
-                ),
-              })),
-            }
-          : data,
-    );
+function rebaseRow(
+  client: QueryClient,
+  notice: EntryNotice,
+  { from, base }: { from: EditingBase; base: EditingBase },
+): void {
+  const moves = (row: TreeRow) => isRowOf(notice)(row) && isSameEditingBase(row, from);
+  for (const query of client.getQueryCache().findAll({ queryKey: queryKeys.outliner })) {
+    const level = treeLevel(query);
+    if (!level?.pages.some((page) => page.items.some(moves))) continue;
+    query.setState({
+      data: {
+        ...level,
+        pages: level.pages.map((page) => ({
+          ...page,
+          items: page.items.map((row) => (moves(row) ? { ...row, ...base } : row)),
+        })),
+      },
+    });
+  }
 }
 
 type Origin =
@@ -229,7 +294,7 @@ type Origin =
   | { tab: "another"; visible: boolean };
 
 function concerns(query: Query, read: LibraryRead, notice: LibraryNotice, origin: Origin): boolean {
-  if (read === "outliner") return !isRestoration(query) && reaches(query, notice.reach);
+  if (read === "outliner") return !isRestoration(query) && reaches(query, notice);
   if (origin.tab === "another")
     return query.queryKey[1] !== queryKeys.libraryBrowse[1] && !isAnotherEntry(query, read, notice);
   return [origin.settled, origin.gone].every(
@@ -239,7 +304,7 @@ function concerns(query: Query, read: LibraryRead, notice: LibraryNotice, origin
 
 function rereadIn(origin: Origin, reread: Reread | "entry"): Exclude<Reread, "corrected"> {
   if (reread === "entry") return "refresh";
-  if (origin.tab === "another" && (reread === "mark" || reread === "corrected")) return "refresh";
+  if (origin.tab === "another" && reread !== "keep") return "refresh";
   return reread === "corrected" ? "keep" : reread;
 }
 
@@ -265,8 +330,7 @@ async function apply(client: QueryClient, notice: LibraryNotice, origin: Origin)
     };
     return [{ reread, filter }];
   });
-  if (notice.kind === "entry" && reach.extent === "row")
-    rebaseRow(client, notice.entry, notice.id, reach.base);
+  if (isEntryNotice(notice) && reach.extent === "row") rebaseRow(client, notice, reach);
   await Promise.all(
     affected.flatMap(({ reread, filter }) =>
       reread === "mark" ? [] : [client.cancelQueries(filter)],
@@ -306,6 +370,8 @@ function announce(notice: LibraryNotice): void {
  * Hear the library writes of this browser's other tabs. Notices carry identities,
  * never content. A hidden tab only marks its reads stale. The Library's own pages
  * are left to the catalog revision, which swaps them in when their reader is idle.
+ * A favorite belongs to one user and does not move that revision, so its star on
+ * those pages, in another tab, changes when they are next read.
  * A tab left open across an upgrade can send a kind this one lacks: that reads
  * everything again.
  */
@@ -335,7 +401,9 @@ const declared = new WeakSet<EntryFacts>();
  *
  * Reads that started before the write are cancelled, because they could finish
  * after it and win. A row the tree already shows is not read again when only its
- * version moved: it takes the saved version, which is what a drag starts from.
+ * version moved: it takes the saved version, which is what a drag starts from. A
+ * row at any version but the one the save started from was changed by someone else:
+ * its level is read again, and until then a drag from it is refused.
  * A receipt declared twice is read for once.
  */
 export async function libraryChanged(
@@ -405,7 +473,85 @@ export async function libraryWrite<T>(
   return receipt;
 }
 
+/** One write of several, and whether its receipt changed anything. */
+export type LibraryAttempt = <T>(
+  write: () => Promise<T>,
+  changed?: (receipt: T) => boolean,
+) => Promise<T>;
+
+/**
+ * Run the several writes of one intent, each through `attempt`, as one change. It
+ * is declared after the last of them ended, however many failed: `selection` for
+ * what was accepted, or `unconfirmed` when one result is unknown. Nothing is
+ * declared when no write changed anything.
+ */
+export async function libraryWrites<T>(
+  client: QueryClient,
+  run: (attempt: LibraryAttempt) => Promise<T>,
+): Promise<T> {
+  const session = getSessionVersion();
+  const outcomes: Promise<"selection" | "unconfirmed" | null>[] = [];
+  const attempt: LibraryAttempt = (write, changed = () => true) => {
+    const result = write();
+    outcomes.push(
+      result.then(
+        (receipt) => (changed(receipt) ? "selection" : null),
+        (error) => (isUnknownOutcome(error) ? "unconfirmed" : null),
+      ),
+    );
+    return result;
+  };
+  try {
+    return await run(attempt);
+  } finally {
+    const ended = new Set(await Promise.all(outcomes));
+    const kind = (["unconfirmed", "selection"] as const).find((outcome) => ended.has(outcome));
+    if (kind) void libraryChanged(client, { kind }, session);
+  }
+}
+
 /** Upload requests answer while ingestion is queued; this follows its completion. */
 export function refreshVaultAfterIngest(): Promise<void> {
   return libraryChanged(queryClient, { kind: "ingest" });
+}
+
+/** The least time between two refreshes for background imports. */
+export const IMPORT_REFRESH_MS = 4_000;
+let importRefresh: { session: number; again: boolean } | null = null;
+
+/**
+ * Follow one import that finished in the background. The first is shown at once.
+ * Those that finish while it is read, or within `IMPORT_REFRESH_MS` of it, share one
+ * more refresh after that, so a batch of any size costs one per interval and its
+ * last import always shows.
+ *
+ * Every tab hears of the Job itself, so nothing is announced. The Library pages on
+ * screen are not read here: the catalog revision is asked for now instead of at its
+ * next poll, and paces them for their reader. Those off screen are stale when opened.
+ */
+export async function refreshAfterBackgroundImport(): Promise<void> {
+  const session = getSessionVersion();
+  if (importRefresh?.session === session) {
+    importRefresh.again = true;
+    return;
+  }
+  const current = { session, again: true };
+  importRefresh = current;
+  while (current.again && session === getSessionVersion()) {
+    current.again = false;
+    await Promise.all([
+      apply(queryClient, describe({ kind: "ingest" }), {
+        tab: "another",
+        visible: document.visibilityState === "visible",
+      }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.libraryAuthority }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.libraryBrowse,
+        type: "inactive",
+        refetchType: "none",
+      }),
+      new Promise((resolve) => setTimeout(resolve, IMPORT_REFRESH_MS)),
+    ]);
+  }
+  if (importRefresh === current) importRefresh = null;
 }

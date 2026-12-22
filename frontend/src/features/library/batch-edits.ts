@@ -9,7 +9,7 @@ import {
   updateModel,
 } from "@/lib/api/models";
 import { ApiError } from "@/lib/errors";
-import { libraryChanged, libraryWrite } from "@/lib/library-changes";
+import { libraryWrites, type LibraryAttempt } from "@/lib/library-changes";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import type { ModelBatchResult, ModelEditBatchResult, ModelListItem } from "@/types";
 
@@ -78,24 +78,14 @@ function validateReceipt(part: ModelEditBatchResult, selected: SelectedModel[]):
   if (remaining.size) throw new Error("Incomplete batch acknowledgement");
 }
 
+const hasSucceeded = (receipt: ModelBatchResult) => receipt.succeeded_count > 0;
+
 async function chunks(
-  client: QueryClient,
+  attempt: LibraryAttempt,
   models: SelectedModel[],
   session: number,
   operation: (models: SelectedModel[]) => Promise<ModelEditBatchResult>,
   size = BATCH_LIMIT,
-): Promise<LibraryBatchOutcome> {
-  const outcome = await runChunks(client, models, session, operation, size);
-  if (outcome.result.succeeded_count) void libraryChanged(client, { kind: "selection" }, session);
-  return outcome;
-}
-
-async function runChunks(
-  client: QueryClient,
-  models: SelectedModel[],
-  session: number,
-  operation: (models: SelectedModel[]) => Promise<ModelEditBatchResult>,
-  size: number,
 ): Promise<LibraryBatchOutcome> {
   const result = emptyResult();
   requireSessionVersion(session);
@@ -103,9 +93,12 @@ async function runChunks(
     requireSessionVersion(session);
     const selected = models.slice(offset, offset + size);
     try {
-      const part = await libraryWrite(client, "published", () => operation(selected));
+      const part = await attempt(async () => {
+        const receipt = await operation(selected);
+        validateReceipt(receipt, selected);
+        return receipt;
+      }, hasSucceeded);
       requireSessionVersion(session);
-      validateReceipt(part, selected);
       append(result, part);
     } catch (error) {
       requireSessionVersion(session);
@@ -130,11 +123,13 @@ export async function moveLibraryModels(
 ): Promise<LibraryEditReceipt> {
   const session = getSessionVersion();
   const selected = snapshot(models);
-  const outcome = await chunks(client, selected, session, (part) =>
-    batchMoveModels(
-      part.map((model) => model.id),
-      collection,
-      versions(part),
+  const outcome = await libraryWrites(client, (attempt) =>
+    chunks(attempt, selected, session, (part) =>
+      batchMoveModels(
+        part.map((model) => model.id),
+        collection,
+        versions(part),
+      ),
     ),
   );
   return {
@@ -152,26 +147,28 @@ export async function moveLibraryModels(
       }
       const undone = emptyResult();
       const pending = new Set([...groups.values()].flat().map((model) => model.id));
-      for (const [collection, models] of groups) {
-        models.forEach((model) => pending.delete(model.id));
-        const part = await chunks(client, models, session, (part) =>
-          batchMoveModels(
-            part.map((model) => model.id),
-            collection,
-            versions(part),
-          ),
-        );
-        append(undone, part.result);
-        if (part.completion.status === "interrupted")
-          return {
-            result: undone,
-            completion: {
-              ...part.completion,
-              unattemptedIds: [...part.completion.unattemptedIds, ...pending],
-            },
-          };
-      }
-      return { result: undone, completion: { status: "complete" } };
+      return libraryWrites(client, async (attempt) => {
+        for (const [collection, models] of groups) {
+          models.forEach((model) => pending.delete(model.id));
+          const part = await chunks(attempt, models, session, (part) =>
+            batchMoveModels(
+              part.map((model) => model.id),
+              collection,
+              versions(part),
+            ),
+          );
+          append(undone, part.result);
+          if (part.completion.status === "interrupted")
+            return {
+              result: undone,
+              completion: {
+                ...part.completion,
+                unattemptedIds: [...part.completion.unattemptedIds, ...pending],
+              },
+            };
+        }
+        return { result: undone, completion: { status: "complete" } };
+      });
     },
   };
 }
@@ -184,12 +181,14 @@ export async function tagLibraryModels(
 ): Promise<LibraryEditReceipt> {
   const session = getSessionVersion();
   const selected = snapshot(models);
-  const outcome = await chunks(client, selected, session, (part) =>
-    batchTagModels(
-      part.map((model) => model.id),
-      add,
-      remove,
-      versions(part),
+  const outcome = await libraryWrites(client, (attempt) =>
+    chunks(attempt, selected, session, (part) =>
+      batchTagModels(
+        part.map((model) => model.id),
+        add,
+        remove,
+        versions(part),
+      ),
     ),
   );
   return {
@@ -203,31 +202,33 @@ export async function tagLibraryModels(
           ...model,
           ...acknowledge(outcome.result, model.id),
         }));
-      return chunks(
-        client,
-        acknowledged,
-        session,
-        async ([model]) => {
-          try {
-            const restored = await updateModel(model.id, { tags: model.tags }, model);
-            return {
-              succeeded_ids: [model.id],
-              succeeded_count: 1,
-              succeeded_versions: { [model.id]: captureEditingBase(restored) },
-              failed: [],
-              failed_count: 0,
-            };
-          } catch (error) {
-            requireSessionVersion(session);
-            if (!(error instanceof ApiError) || error.status !== 412) throw error;
-            return {
-              ...emptyResult(),
-              failed: [{ model_id: model.id, reason: "edit_conflict" }],
-              failed_count: 1,
-            };
-          }
-        },
-        1,
+      return libraryWrites(client, (attempt) =>
+        chunks(
+          attempt,
+          acknowledged,
+          session,
+          async ([model]) => {
+            try {
+              const restored = await updateModel(model.id, { tags: model.tags }, model);
+              return {
+                succeeded_ids: [model.id],
+                succeeded_count: 1,
+                succeeded_versions: { [model.id]: captureEditingBase(restored) },
+                failed: [],
+                failed_count: 0,
+              };
+            } catch (error) {
+              requireSessionVersion(session);
+              if (!(error instanceof ApiError) || error.status !== 412) throw error;
+              return {
+                ...emptyResult(),
+                failed: [{ model_id: model.id, reason: "edit_conflict" }],
+                failed_count: 1,
+              };
+            }
+          },
+          1,
+        ),
       );
     },
   };
@@ -237,25 +238,22 @@ export async function trashLibraryModels(
   client: QueryClient,
   ids: readonly number[],
 ): Promise<ModelBatchResult> {
-  const session = getSessionVersion();
   const result: ModelBatchResult = {
     succeeded_ids: [],
     failed: [],
     succeeded_count: 0,
     failed_count: 0,
   };
-  try {
+  await libraryWrites(client, async (attempt) => {
     for (let index = 0; index < ids.length; index += BATCH_LIMIT) {
       const selected = ids.slice(index, index + BATCH_LIMIT);
-      const part = await libraryWrite(client, "published", () => batchDeleteModels(selected));
+      const part = await attempt(() => batchDeleteModels(selected), hasSucceeded);
       result.succeeded_ids.push(...part.succeeded_ids);
       result.failed.push(...part.failed);
       result.succeeded_count += part.succeeded_count;
       result.failed_count += part.failed_count;
     }
-  } finally {
-    if (result.succeeded_count) void libraryChanged(client, { kind: "selection" }, session);
-  }
+  });
   return result;
 }
 
@@ -264,10 +262,7 @@ export async function restoreLibraryModels(
   client: QueryClient,
   ids: readonly number[],
 ): Promise<void> {
-  const session = getSessionVersion();
-  try {
-    await Promise.all(ids.map((id) => libraryWrite(client, "published", () => restoreModel(id))));
-  } finally {
-    void libraryChanged(client, { kind: "selection" }, session);
-  }
+  await libraryWrites(client, (attempt) =>
+    Promise.all(ids.map((id) => attempt(() => restoreModel(id)))),
+  );
 }
