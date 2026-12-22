@@ -17,22 +17,8 @@ import type { EditingBase } from "@/types/editing";
 
 export type BackupDestinations = ReturnType<typeof useBackupDestinations>;
 
-/**
- * Where manual and automatic backups go. The schedule lives in the vault
- * configuration and each remote destination in its storage connection, so one save
- * writes both. They are separate transactions: a later failure cannot undo a part the
- * server acknowledged, so each part is published before the next one is sent, and the
- * drafts of whatever was not acknowledged are kept.
- */
-export function useBackupDestinations(
-  shown: boolean,
-  { config, unavailable, policy: backupPolicy }: VaultPreferences,
-  sourcesLoading: boolean,
-) {
+function useConnectionDrafts(shown: boolean) {
   const { user } = useAuth();
-  const { t } = useI18n();
-  const accountCurrent = useAccountGuard();
-  const backupConnectionCommand = useStorageConnectionCommand();
   const backupConnectionRead = useQuery({
     ...storageConnectionsOptions(),
     enabled: !!user?.is_superuser && shown,
@@ -53,16 +39,61 @@ export function useBackupDestinations(
         .filter((connection) => connection.purpose === "backup" || connection.purpose === "both")
         .map((connection) => ({ ...connection, ...backupConnectionDrafts[connection.id]?.changes }))
     : [];
-  const [backupPolicyBusy, setBackupPolicyBusy] = useState(false);
   useEffect(() => onAuthChange(() => setBackupConnectionDrafts({})), []);
 
-  function dropDraft(id: number) {
+  function dropDraft(id: number, sent?: (typeof backupConnectionDrafts)[number]) {
     setBackupConnectionDrafts((current) => {
+      if (sent && current[id] !== sent) return current;
       const next = { ...current };
       delete next[id];
       return next;
     });
   }
+  return {
+    backupConnectionRead,
+    backupConnections,
+    backupConnectionDrafts,
+    editDrafts: setBackupConnectionDrafts,
+    dropDraft,
+  };
+}
+
+function missingDestination(
+  policy: ReturnType<VaultPreferences["policy"]["candidate"]>,
+  connections: StorageConnection[],
+) {
+  const receives = (field: "manual_backup_enabled" | "automatic_backup_enabled") =>
+    connections.some((connection) => connection.enabled && connection[field]);
+  if (!policy.manual_local_backup_enabled && !receives("manual_backup_enabled"))
+    return "settings.backupManualDestinationRequired";
+  if (
+    policy.automatic_backups_enabled &&
+    !policy.automatic_local_backup_enabled &&
+    !receives("automatic_backup_enabled")
+  )
+    return "settings.backupAutomaticDestinationRequired";
+  return null;
+}
+
+/**
+ * Where manual and automatic backups go. The schedule lives in the vault
+ * configuration and each remote destination in its storage connection, so one save
+ * writes both. They are separate transactions: a later failure cannot undo a part the
+ * server acknowledged, so each part is published before the next one is sent, and the
+ * drafts of whatever was not acknowledged are kept.
+ */
+export function useBackupDestinations(
+  shown: boolean,
+  { config, unavailable, policy: backupPolicy }: VaultPreferences,
+  sourcesLoading: boolean,
+) {
+  const { user } = useAuth();
+  const { t } = useI18n();
+  const accountCurrent = useAccountGuard();
+  const backupConnectionCommand = useStorageConnectionCommand();
+  const { backupConnectionRead, backupConnections, backupConnectionDrafts, editDrafts, dropDraft } =
+    useConnectionDrafts(shown);
+  const [backupPolicyBusy, setBackupPolicyBusy] = useState(false);
 
   function setBackupConnectionSelection(
     connectionId: number,
@@ -73,7 +104,7 @@ export function useBackupDestinations(
     const connection = backupConnectionRead.data?.find((row) => row.id === connectionId);
     if (!connection) return;
     backupPolicy.begin();
-    setBackupConnectionDrafts((current) => ({
+    editDrafts((current) => ({
       ...current,
       [connectionId]: {
         base: current[connectionId]?.base ?? captureEditingBase(connection),
@@ -96,22 +127,9 @@ export function useBackupDestinations(
     )
       return;
     const policy = backupPolicy.candidate(revised);
-    const manualDestinationSelected =
-      policy.manual_local_backup_enabled ||
-      backupConnections.some(
-        (connection) => connection.enabled && connection.manual_backup_enabled,
-      );
-    if (!manualDestinationSelected) {
-      toast.error(t("settings.backupManualDestinationRequired"));
-      return;
-    }
-    const automaticDestinationSelected =
-      policy.automatic_local_backup_enabled ||
-      backupConnections.some(
-        (connection) => connection.enabled && connection.automatic_backup_enabled,
-      );
-    if (policy.automatic_backups_enabled && !automaticDestinationSelected) {
-      toast.error(t("settings.backupAutomaticDestinationRequired"));
+    const missing = missingDestination(policy, backupConnections);
+    if (missing) {
+      toast.error(t(missing));
       return;
     }
     const session = getSessionVersion();
@@ -131,12 +149,7 @@ export function useBackupDestinations(
           payload: changes.changes,
         });
         if (!accountCurrent(session)) return;
-        setBackupConnectionDrafts((current) => {
-          if (current[connection.id] !== sent[connection.id]) return current;
-          const next = { ...current };
-          delete next[connection.id];
-          return next;
-        });
+        dropDraft(connection.id, changes);
       }
       toast.success(t("settings.backupPolicySaved"));
     } catch (error) {

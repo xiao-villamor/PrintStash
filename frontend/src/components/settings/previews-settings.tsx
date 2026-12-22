@@ -16,7 +16,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { useWorkMutation, workApi } from "@/features/work/queries";
 import { useAuth } from "@/lib/auth-context";
 import { useI18n, useUiLocale } from "@/lib/i18n";
-import { translateUiText, uiText } from "@/lib/locale";
+import { translateUiText, uiText, type Locale } from "@/lib/locale";
 import type { PreviewQuality } from "@/lib/preview-preferences";
 import { previewMode, type PreferenceIntent } from "@/lib/queries/settings-preferences";
 import { getSessionVersion, withSessionRequest } from "@/lib/session-transport";
@@ -159,6 +159,12 @@ function useImageRecreation(mode: PreviewMode) {
   return { previewBusy, recreateModelImages };
 }
 
+function customWidthOption(width: number, locale: Locale) {
+  if (width === 320 || width === 640 || width === 1280) return [];
+  const label = `${translateUiText(locale, "Custom")} · ${width} × ${Math.round((width * 3) / 4)}`;
+  return [{ value: String(width), label }];
+}
+
 function PreviewImagesCard({
   preferences,
   recreation: { previewBusy, recreateModelImages },
@@ -229,16 +235,7 @@ function PreviewImagesCard({
             }
             disabled={disabled}
             options={[
-              ...(modelThumbnailWidth !== 320 &&
-              modelThumbnailWidth !== 640 &&
-              modelThumbnailWidth !== 1280
-                ? [
-                    {
-                      value: String(modelThumbnailWidth),
-                      label: `${translateUiText(locale, "Custom")} · ${modelThumbnailWidth} × ${Math.round((modelThumbnailWidth * 3) / 4)}`,
-                    },
-                  ]
-                : []),
+              ...customWidthOption(modelThumbnailWidth, locale),
               { value: "320", label: uiText("Compact · 320 × 240") },
               { value: "640", label: uiText("Standard · 640 × 480") },
               { value: "1280", label: uiText("High · 1280 × 960") },

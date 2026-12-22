@@ -15,10 +15,8 @@ export type UserAdministration = ReturnType<typeof useUserAdministration>;
 
 const EMPTY_CREATE_USER = { username: "", email: "", password: "", confirmation: "" };
 
-/** The accounts of this Vault, with the changes to them that are still being written. */
-export function useUserAdministration(shown: boolean) {
+function useUserList(shown: boolean) {
   const { user } = useAuth();
-  const accountCurrent = useAccountGuard();
   const usersQuery = useQuery({
     ...adminUsersOptions(user?.is_superuser ? user.id : null),
     enabled: !!user?.is_superuser && shown,
@@ -32,6 +30,15 @@ export function useUserAdministration(shown: boolean) {
       ? "create"
       : userCommand.variables.id
     : null;
+  const blocked = usersBusy !== null || usersQuery.isError || usersQuery.isPending;
+  return { usersQuery, userCommand, users, usersBusy, blocked };
+}
+
+/** The accounts of this Vault, with the changes to them that are still being written. */
+export function useUserAdministration(shown: boolean) {
+  const { user } = useAuth();
+  const accountCurrent = useAccountGuard();
+  const { usersQuery, userCommand, users, usersBusy, blocked } = useUserList(shown);
   const [createUserDraft, setCreateUserDraft] = useState(EMPTY_CREATE_USER);
   const [showNewUserPasswords, setShowNewUserPasswords] = useState(false);
   const createUserValidation = useFormValidation();
@@ -55,8 +62,7 @@ export function useUserAdministration(shown: boolean) {
   );
 
   async function createUser() {
-    if (!user?.is_superuser || usersBusy !== null || usersQuery.isError || usersQuery.isPending)
-      return;
+    if (!user?.is_superuser || blocked) return;
     const captured = createUserDraft;
     const username = captured.username.trim();
     const password = captured.password;
@@ -79,8 +85,7 @@ export function useUserAdministration(shown: boolean) {
     }
   }
   async function patchUser(id: number, payload: UserUpdate) {
-    if (!user?.is_superuser || usersBusy !== null || usersQuery.isError || usersQuery.isPending)
-      return;
+    if (!user?.is_superuser || blocked) return;
     const session = getSessionVersion();
     try {
       await userCommand.mutateAsync({ kind: "update", id, payload, userId: user.id, session });
@@ -90,8 +95,7 @@ export function useUserAdministration(shown: boolean) {
     }
   }
   async function resetUserPassword(id: number) {
-    if (!user?.is_superuser || usersBusy !== null || usersQuery.isError || usersQuery.isPending)
-      return;
+    if (!user?.is_superuser || blocked) return;
     const captured = passwordDrafts[id];
     const password = captured?.trim();
     if (!password || password.length < 8) return;
@@ -109,8 +113,7 @@ export function useUserAdministration(shown: boolean) {
     }
   }
   async function deactivateUser(id: number) {
-    if (!user?.is_superuser || usersBusy !== null || usersQuery.isError || usersQuery.isPending)
-      return;
+    if (!user?.is_superuser || blocked) return;
     const session = getSessionVersion();
     try {
       await userCommand.mutateAsync({ kind: "deactivate", id, userId: user.id, session });

@@ -19,6 +19,12 @@ import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
 import type { TrashPurgeRead, VaultConfigRead } from "@/types";
 
+const RESTORED_MESSAGE = {
+  model: "Model restored.",
+  multipart: "multipart.restored",
+  collection: "trash.collectionRestored",
+} as const satisfies Record<TrashRow["kind"], string>;
+
 export type TrashItems = ReturnType<typeof useTrashItems>;
 
 /**
@@ -64,16 +70,7 @@ export function useTrashItems(
     setBusy(id);
     try {
       await command.run({ kind: "restore", target, session });
-      if (accountCurrent(session))
-        toast.success(
-          uiText(
-            target.kind === "multipart"
-              ? "multipart.restored"
-              : target.kind === "collection"
-                ? "trash.collectionRestored"
-                : "Model restored.",
-          ),
-        );
+      if (accountCurrent(session)) toast.success(uiText(RESTORED_MESSAGE[target.kind]));
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
     } finally {
