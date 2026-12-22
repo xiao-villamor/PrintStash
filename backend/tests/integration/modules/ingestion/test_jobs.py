@@ -585,6 +585,30 @@ class TestJobInput:
         assert path.read_bytes() == b"staged"
         assert len(_leases(db_session, request.job_id)) == 1
 
+    def test_input_brings_back_bytes_a_dead_attempt_moved_into_storage(
+        self, db_session, owner, make_ingest_request, tmp_path
+    ) -> None:
+        from app.modules.storage.storage_backend.runtime import get_backend
+        from app.modules.storage.storage_ownership import prepare_file
+        from tests.factories.ops import build_job_context
+
+        request = make_ingest_request(owner, kind=IngestRequestKind.UPLOAD)
+        path = _stage(db_session, request, tmp_path)
+        backend = get_backend()
+        prepare_file(
+            db_session,
+            backend,
+            backend.blob_key("interrupted", 1, "interrupted.stl"),
+            path,
+            object_kind="artifact",
+            sha256=hashlib.sha256(b"staged").hexdigest(),
+            move=True,
+        )
+        db_session.commit()
+
+        with ingest_jobs._job_input(build_job_context(request.job_id)) as staged:
+            assert staged.read_bytes() == b"staged"
+
 
 class TestArchiveSelectionRetention:
     def test_retains_original_bytes_after_partial_import(

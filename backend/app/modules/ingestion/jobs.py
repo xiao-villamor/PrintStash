@@ -41,6 +41,7 @@ from . import background, requests, samples, staging_leases
 from .archive_plan import ArchiveIntake
 from .import_resolvers import CollectionMember, ModelFile
 from .ingestion import StagedArtifact, ingest_staged_file, release_job_staging
+from .moved_bytes import restore_moved_bytes
 
 
 def _request(ctx: JobContext) -> IngestRequest:
@@ -60,6 +61,7 @@ def _job_input(ctx: JobContext) -> Iterator[Path]:
             raise OperationCancelled()
         checkpoint(force=True)
 
+    restore_moved_bytes(get_session_factory(), ctx.job_id)
     try:
         with get_session_factory().scoped_session() as session:
             custody = staging_leases.open_job_input(
