@@ -56,6 +56,10 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+type ShaderConstants = tuple[
+    tuple[tuple[float, ...], ...], tuple[float, ...], tuple[float, ...]
+]
+
 # The kernel contract this adapter implements; see ``backend/rust/src/python.rs``.
 ABI = 2
 _REQUIRED = (
@@ -133,7 +137,7 @@ def template_checks(module: ModuleType) -> StudioCheck | None:
 _stats = NativeStats()
 _module: ModuleType | None = None
 # Shader parameters -> (verdict, pid that computed it).
-_verified: dict[tuple[Any, ...], tuple[bool, int]] = {}
+_verified: dict[ShaderConstants, tuple[bool, int]] = {}
 
 
 def stats() -> dict[str, Any]:
@@ -244,7 +248,7 @@ def _settle(
     )
 
 
-def _default_shader() -> tuple[Any, Any]:
+def _default_shader() -> tuple[core.PreviewShade, NDArray[np.float32]]:
     import numpy as np
     from printstash_core.mesh.preview_profile import STUDIO_LOOKS, preview_appearance
 
@@ -457,10 +461,10 @@ def crease_normals(
 
 def paint_floor_grid(
     rgba: NDArray[np.uint8],
-    rotation: Any,
-    bounds_min: Any,
-    bounds_max: Any,
-    view_center: Any,
+    rotation: core.FloatArray,
+    bounds_min: core.FloatArray,
+    bounds_max: core.FloatArray,
+    view_center: tuple[float, float] | core.FloatArray,
     scale: float,
     *,
     scale_y: float | None = None,
@@ -568,7 +572,9 @@ def paint_floor_grid(
 # ---------------------------------------------------------------------------
 
 
-def _shader_key(shade: Any, base_color: Any) -> tuple[Any, ...] | None:
+def _shader_key(
+    shade: core.Shade, base_color: core.FloatArray
+) -> ShaderConstants | None:
     """The preview shader's constants, or ``None`` for any other shader."""
     import numpy as np
 
@@ -608,7 +614,9 @@ def _shader_key(shade: Any, base_color: Any) -> tuple[Any, ...] | None:
     return (tuple(vectors), scalars, tuple(float(c) for c in base_color))
 
 
-def _shader_params(shade: Any, base_color: Any) -> tuple[Any, ...] | None:
+def _shader_params(
+    shade: core.Shade, base_color: core.FloatArray
+) -> ShaderConstants | None:
     """The preview shader's constants when native shading is verified for them."""
     module = _module
     params = None if module is None else _shader_key(shade, base_color)
@@ -637,7 +645,10 @@ def _shader_params(shade: Any, base_color: Any) -> tuple[Any, ...] | None:
 
 
 def _self_check(
-    module: ModuleType, shade: Any, base_color: Any, params: tuple[Any, ...]
+    module: ModuleType,
+    shade: core.Shade,
+    base_color: core.FloatArray,
+    params: ShaderConstants,
 ) -> bool:
     """The extension's shader must give NumPy's exact bytes on this CPU.
 
@@ -690,12 +701,12 @@ def record_studio(chunks: int, batches: int) -> None:
 
 
 def rasterise(
-    img: Any,
-    zbuf: Any,
-    tri: Any,
-    normals: Any,
-    shade: Any,
-    base_color: Any,
+    img: core.UInt8Array,
+    zbuf: core.FloatArray,
+    tri: core.FloatArray,
+    normals: core.FloatArray,
+    shade: core.Shade,
+    base_color: core.FloatArray,
     width: int,
     height: int,
     *,

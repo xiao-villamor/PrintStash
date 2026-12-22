@@ -12,6 +12,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from printstash_core.imports import (
@@ -21,7 +23,9 @@ from printstash_core.imports import (
     parse_capture_manifest,
 )
 
+from app.db.models import FileType
 from app.modules.ingestion.library_transfer import archive_rules
+from app.modules.ingestion.library_transfer.manifest import PortableManifest
 from app.modules.ingestion.library_transfer.provenance_sidecar import PROVENANCE_FORMAT
 from app.modules.library import provenance
 from app.modules.storage import storage
@@ -50,8 +54,34 @@ _LINK_KEYS = {
 }
 
 
+@dataclass(frozen=True)
+class ProvenArtifact:
+    """What an archive declares of the bytes that a provenance link must name."""
+
+    sha256: str
+    file_type: FileType
+    size_bytes: int
+
+
+type ProvenArtifacts = Mapping[ArtifactKey, ProvenArtifact]
+
+
+def proven_artifacts(manifest: PortableManifest) -> ProvenArtifacts:
+    """Return the Artifacts a link can name. One without a source id has no name."""
+    return {
+        (model.source_id, artifact.source_id): ProvenArtifact(
+            sha256=artifact.sha256,
+            file_type=artifact.file_type,
+            size_bytes=artifact.size_bytes,
+        )
+        for model in manifest.models
+        for artifact in model.artifacts
+        if artifact.source_id is not None
+    }
+
+
 def provenance_contexts(
-    sidecar: dict[str, Any] | None, manifest: dict[str, Any]
+    sidecar: dict[str, Any] | None, artifacts: ProvenArtifacts
 ) -> ProvenanceContexts:
     """Return the contexts and user overrides of each Artifact, by source ids.
 
@@ -60,12 +90,6 @@ def provenance_contexts(
     """
     if sidecar is None:
         return {}
-    artifacts = {
-        (model["source_id"], artifact["source_id"]): artifact
-        for model in manifest["models"]
-        for artifact in model["artifacts"]
-        if artifact.get("source_id") is not None
-    }
     if sidecar.get("format") == PROVENANCE_FORMAT:
         return _current_contexts(sidecar, artifacts)
     return _legacy_contexts(sidecar, artifacts)
@@ -127,7 +151,7 @@ def _captured_fields(
 
 
 def _current_contexts(
-    sidecar: dict[str, Any], artifacts: dict[ArtifactKey, dict[str, Any]]
+    sidecar: dict[str, Any], artifacts: ProvenArtifacts
 ) -> ProvenanceContexts:
     """Build contexts that carry the full capture snapshot of each source.
 
@@ -165,7 +189,7 @@ def _current_contexts(
 def _current_source_contexts(
     source: dict[str, Any],
     model_source_id: int,
-    artifacts: dict[ArtifactKey, dict[str, Any]],
+    artifacts: ProvenArtifacts,
     seen_links: set[tuple[int, int, str, str]],
 ) -> list[tuple[int, ArtifactContext]]:
     """Check one source against its snapshot, and return a context per link.
@@ -211,7 +235,7 @@ def _current_source_contexts(
             and not isinstance(link["source_revision"], str)
             or link["source_revision"] != source["source_revision"]
             or not isinstance(link["blob_sha256"], str)
-            or link["blob_sha256"].lower() != artifact["sha256"].lower()
+            or link["blob_sha256"].lower() != artifact.sha256.lower()
         ):
             raise ValueError("portable_provenance_invalid")
         link_key = (
@@ -228,7 +252,7 @@ def _current_source_contexts(
             source_file_id=link["source_file_id"],
             source_filename=link["source_filename"],
             container_entry_path=link["container_entry_path"],
-            blob_sha256=artifact["sha256"],
+            blob_sha256=artifact.sha256,
             source_selection_id=artifact_file_ids[artifact_source_id],
             actor_id=None,
         )
@@ -293,7 +317,7 @@ def _snapshot_files(
     snapshot: dict[str, Any],
     links: list[dict[str, Any]],
     model_source_id: int,
-    artifacts: dict[ArtifactKey, dict[str, Any]],
+    artifacts: ProvenArtifacts,
 ) -> tuple[list[dict[str, object]], dict[int, str]]:
     """Match each file of a snapshot to exactly one link and one Artifact.
 
@@ -341,8 +365,8 @@ def _snapshot_files(
             {
                 "id": snapshot_file["source_file_id"],
                 "name": snapshot_file["source_filename"],
-                "file_type": artifact["file_type"],
-                "size": artifact["size_bytes"],
+                "file_type": artifact.file_type.value,
+                "size": artifact.size_bytes,
             }
         )
     if matched_artifacts != {link["artifact_source_id"] for link in links}:
@@ -376,7 +400,7 @@ def _snapshot_manifest(
 
 
 def _legacy_contexts(
-    sidecar: dict[str, Any], artifacts: dict[ArtifactKey, dict[str, Any]]
+    sidecar: dict[str, Any], artifacts: ProvenArtifacts
 ) -> ProvenanceContexts:
     """Build contexts from a v1 sidecar, which describes each link on its own."""
     contexts: ProvenanceContexts = {}
@@ -414,7 +438,7 @@ def _legacy_link_context(
     source: dict[str, Any],
     fields: dict[str, dict[str, object]],
     model_source_id: int,
-    artifacts: dict[ArtifactKey, dict[str, Any]],
+    artifacts: ProvenArtifacts,
     seen_links: set[tuple[int, int, str | None, str]],
 ) -> tuple[int, provenance.ProvenanceContext]:
     """Check one v1 link, and return its Artifact's source id with its context.
@@ -439,7 +463,7 @@ def _legacy_link_context(
         or link["source_revision"] is not None
         and not isinstance(link["source_revision"], str)
         or not isinstance(link["blob_sha256"], str)
-        or link["blob_sha256"].lower() != artifact["sha256"].lower()
+        or link["blob_sha256"].lower() != artifact.sha256.lower()
     ):
         raise ValueError("portable_provenance_invalid")
     try:
@@ -471,8 +495,8 @@ def _legacy_link_context(
             {
                 "id": source_file_id,
                 "name": link["source_filename"],
-                "file_type": artifact["file_type"],
-                "size": artifact["size_bytes"],
+                "file_type": artifact.file_type.value,
+                "size": artifact.size_bytes,
             }
         ],
         "selected_ids": [source_file_id],
@@ -486,7 +510,7 @@ def _legacy_link_context(
         source_file_id=source_file_id,
         source_filename=link["source_filename"],
         container_entry_path=link["container_entry_path"],
-        blob_sha256=artifact["sha256"],
+        blob_sha256=artifact.sha256,
         source_selection_id=source_file_id,
         actor_id=None,
     )

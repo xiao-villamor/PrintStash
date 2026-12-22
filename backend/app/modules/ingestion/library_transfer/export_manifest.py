@@ -47,6 +47,7 @@ from app.db.scopes import live
 from app.modules.identity import rbac
 from app.modules.ingestion.library_transfer import saved_views
 from app.modules.ingestion.library_transfer.manifest import FORMAT, LEGACY_FORMAT
+from app.modules.ingestion.library_transfer.provenance_contexts import ProvenArtifact
 from app.modules.library.volume_metadata import read_volume
 
 
@@ -54,12 +55,12 @@ from app.modules.library.volume_metadata import read_volume
 class ExportedManifest:
     """A manifest ready to encode, with the rows whose bytes go beside it.
 
-    ``artifacts`` holds the described Artifacts again, by Model id and Artifact id.
+    ``artifacts`` holds what provenance needs of them, by Model id and Artifact id.
     """
 
     content: dict[str, object]
     models: Sequence[Model]
-    artifacts: dict[int, dict[int, dict[str, object]]]
+    artifacts: dict[int, dict[int, ProvenArtifact]]
     file_entries: list[tuple[File, str]]
 
 
@@ -164,14 +165,19 @@ def build_manifest(
     )
     file_entries: list[tuple[File, str]] = []
     portable_models: list[dict[str, object]] = []
-    artifacts: dict[int, dict[int, dict[str, object]]] = {}
+    artifacts: dict[int, dict[int, ProvenArtifact]] = {}
     for model in models:
         if model.id is None:
             continue
-        artifacts[model.id], model_entries = _portable_artifacts(model, relations)
-        portable_models.append(
-            _portable_model(model, relations, list(artifacts[model.id].values()))
-        )
+        portable_artifacts, model_entries = _portable_artifacts(model, relations)
+        portable_models.append(_portable_model(model, relations, portable_artifacts))
+        artifacts[model.id] = {
+            file.id: ProvenArtifact(
+                sha256=file.sha256, file_type=file.file_type, size_bytes=file.size_bytes
+            )
+            for file, _entry in model_entries
+            if file.id is not None
+        }
         file_entries.extend(model_entries)
     compositions = _portable_compositions(
         session, user, visible_model_ids, visible_file_ids
@@ -307,11 +313,11 @@ def _file_tags(
 
 def _portable_artifacts(
     model: Model, relations: _ModelRelations
-) -> tuple[dict[int, dict[str, object]], list[tuple[File, str]]]:
+) -> tuple[list[dict[str, object]], list[tuple[File, str]]]:
     """Describe the Artifacts of one Model, and name the archive entry of each."""
     assert model.id is not None
     entries: list[tuple[File, str]] = []
-    artifacts: dict[int, dict[str, object]] = {}
+    artifacts: list[dict[str, object]] = []
     for artifact in relations.files.get(model.id, []):
         if artifact.id is None:
             continue
@@ -320,11 +326,13 @@ def _portable_artifacts(
             f"{Path(artifact.original_filename).name}"
         )
         entries.append((artifact, entry))
-        artifacts[artifact.id] = _portable_artifact(
-            artifact,
-            entry,
-            relations.metadata.get(artifact.id),
-            relations.file_tags.get(artifact.id, []),
+        artifacts.append(
+            _portable_artifact(
+                artifact,
+                entry,
+                relations.metadata.get(artifact.id),
+                relations.file_tags.get(artifact.id, []),
+            )
         )
     return artifacts, entries
 

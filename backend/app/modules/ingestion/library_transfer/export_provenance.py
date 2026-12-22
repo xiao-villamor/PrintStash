@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Any
+from typing import TypedDict
 
 from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
@@ -33,11 +33,18 @@ from app.modules.storage.storage_backend.runtime import get_backend
 logger = get_logger(__name__)
 
 
+class ModelProvenance(TypedDict):
+    """The sources of one Model, as the sidecar holds them."""
+
+    model_source_id: int
+    sources: list[portable_sources.JsonObject]
+
+
 @dataclass(frozen=True)
 class ExportedProvenance:
     """The Models of a sidecar ready to encode, with the images that go beside it."""
 
-    models: list[dict[str, Any]]
+    models: list[ModelProvenance]
     cover_entries: list[tuple[ModelSourceCover, str]]
 
 
@@ -75,7 +82,7 @@ def build_provenance(
         session, source_scope, any_exported=bool(sources_by_model)
     )
     allowance = portable_sources.RepeatAllowance()
-    provenance_models: list[dict[str, Any]] = []
+    provenance_models: list[ModelProvenance] = []
     cover_entries: list[tuple[ModelSourceCover, str]] = []
     changed = left_out = dropped_links = 0
     for model in library.models:

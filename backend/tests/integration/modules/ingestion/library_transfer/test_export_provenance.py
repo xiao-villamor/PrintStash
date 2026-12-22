@@ -256,7 +256,7 @@ class TestBuildProvenance:
         with zipfile.ZipFile(archive_path) as archive:
             validated = import_preflight.validate_archive(archive)
         assert validated.contexts == {}
-        assert [row["name"] for row in validated.manifest["models"]] == [model.name]
+        assert [row.name for row in validated.manifest.models] == [model.name]
         assert "1 sources left out, 1 file links left out" in caplog.text
 
     @pytest.mark.parametrize("long_text", [False, True], ids=["repeated", "bare"])

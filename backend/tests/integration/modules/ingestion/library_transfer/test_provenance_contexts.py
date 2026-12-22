@@ -11,6 +11,7 @@ import json
 
 import pytest
 
+from app.db.models import FileType
 from app.modules.ingestion.library_transfer import (
     provenance_contexts,
     provenance_sidecar,
@@ -32,16 +33,9 @@ class TestLegacyProvenanceContexts:
     so a refusal partway through leaves no half-restored provenance behind.
     """
 
-    ARTIFACT = {
-        "source_id": 11,
-        "sha256": "a" * 64,
-        "file_type": "stl",
-        "size_bytes": 1,
-    }
-
-    @classmethod
-    def _manifest(cls) -> dict:
-        return {"models": [{"source_id": 7, "artifacts": [dict(cls.ARTIFACT)]}]}
+    ARTIFACT = provenance_contexts.ProvenArtifact(
+        sha256="a" * 64, file_type=FileType.STL, size_bytes=1
+    )
 
     @classmethod
     def _link(cls, **overrides) -> dict:
@@ -51,7 +45,7 @@ class TestLegacyProvenanceContexts:
             "source_filename": "cube.stl",
             "container_entry_path": None,
             "source_revision": None,
-            "blob_sha256": cls.ARTIFACT["sha256"],
+            "blob_sha256": cls.ARTIFACT.sha256,
             **overrides,
         }
 
@@ -86,7 +80,9 @@ class TestLegacyProvenanceContexts:
         }
 
     def _contexts(self, sidecar: dict):
-        return provenance_contexts.provenance_contexts(sidecar, self._manifest())
+        return provenance_contexts.provenance_contexts(
+            sidecar, {(7, 11): self.ARTIFACT}
+        )
 
     def test_returns_nothing_for_an_archive_with_no_sidecar(self) -> None:
         assert provenance_contexts.provenance_contexts(None, {}) == {}
@@ -145,7 +141,10 @@ class TestLegacyProvenanceContexts:
         """One entry point, two formats: the caller never chooses a reader."""
         sidecar = {"format": provenance_sidecar.PROVENANCE_FORMAT, "models": []}
 
-        assert provenance_contexts.provenance_contexts(sidecar, self._manifest()) == {}
+        assert (
+            provenance_contexts.provenance_contexts(sidecar, {(7, 11): self.ARTIFACT})
+            == {}
+        )
 
     @pytest.mark.parametrize(
         "model_row",
@@ -327,17 +326,10 @@ class TestCurrentProvenanceContexts:
     silently collapse the history to a one-file source.
     """
 
-    ARTIFACT = {
-        "source_id": 11,
-        "sha256": "a" * 64,
-        "file_type": "stl",
-        "size_bytes": 1,
-    }
+    ARTIFACT = provenance_contexts.ProvenArtifact(
+        sha256="a" * 64, file_type=FileType.STL, size_bytes=1
+    )
     SNAPSHOT_FIELDS = {"title": {"origin": "confirmed", "value": "Captured"}}
-
-    @classmethod
-    def _manifest(cls) -> dict:
-        return {"models": [{"source_id": 7, "artifacts": [dict(cls.ARTIFACT)]}]}
 
     @staticmethod
     def _hash(snapshot: dict) -> str:
@@ -375,7 +367,7 @@ class TestCurrentProvenanceContexts:
             "source_filename": "cube.stl",
             "container_entry_path": None,
             "source_revision": None,
-            "blob_sha256": cls.ARTIFACT["sha256"],
+            "blob_sha256": cls.ARTIFACT.sha256,
             **overrides,
         }
 
@@ -416,7 +408,9 @@ class TestCurrentProvenanceContexts:
         }
 
     def _contexts(self, sidecar: dict):
-        return provenance_contexts.provenance_contexts(sidecar, self._manifest())
+        return provenance_contexts.provenance_contexts(
+            sidecar, {(7, 11): self.ARTIFACT}
+        )
 
     def test_builds_a_context_for_each_artifact_link(self) -> None:
         assert list(self._contexts(self._sidecar())) == [(7, 11)]

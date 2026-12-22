@@ -13,9 +13,11 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import (
+    File,
+    Metadata,
     Model,
     SavedView,
 )
@@ -65,6 +67,31 @@ class TestValidateArchive:
                 == "Imported copy"
             )
             assert db_session.exec(select(SavedView.name)).all() == ["Ordinary"]
+        finally:
+            archive_path.unlink(missing_ok=True)
+
+    def test_reads_a_number_that_json_cannot_hold_as_missing(
+        self, db_session: Session, tmp_path: Path, auth_headers: dict[str, str]
+    ) -> None:
+        user, _, _ = seed_library(db_session, tmp_path)
+        archive_path = library_export.create_archive(db_session, user)
+        try:
+
+            def _measure_nothing(manifest: dict) -> None:
+                manifest["models"][0]["hash"] = "c" * 64
+                [artifact] = manifest["models"][0]["artifacts"]
+                artifact["metadata"]["bbox_x_mm"] = float("nan")
+                artifact["metadata"]["bbox_y_mm"] = float("inf")
+
+            rewrite_manifest(archive_path, _measure_nothing)
+            library_import.import_archive(db_session, archive_path, user)
+
+            assert db_session.exec(
+                select(Metadata.bbox_x_mm, Metadata.bbox_y_mm, Metadata.bbox_z_mm)
+                .join(File, col(File.id) == Metadata.file_id)
+                .join(Model, col(Model.id) == File.model_id)
+                .where(Model.hash == "c" * 64)
+            ).all() == [(None, None, 20)]
         finally:
             archive_path.unlink(missing_ok=True)
 

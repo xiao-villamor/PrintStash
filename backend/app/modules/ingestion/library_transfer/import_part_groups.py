@@ -8,8 +8,6 @@ at the top level are authoritative, and none is made from part groups.
 
 from __future__ import annotations
 
-from typing import Any
-
 from printstash_core.files import bounded_slug, slugify
 from sqlmodel import Session, select
 
@@ -22,6 +20,10 @@ from app.db.models import (
     User,
 )
 from app.db.text_bounds import column_length
+from app.modules.ingestion.library_transfer.manifest import (
+    PortableModel,
+    PortablePartGroup,
+)
 from app.modules.library import part_options
 from app.modules.storage import storage
 from app.schemas.models import PartGroupWrite, PartOptionWrite
@@ -29,19 +31,19 @@ from app.schemas.models import PartGroupWrite, PartOptionWrite
 
 def restore_legacy_compositions(
     session: Session,
-    models: list[dict[str, Any]],
+    models: list[PortableModel],
     user: User,
     source_models: dict[int, Model],
-    source_files: dict[int, File],
+    source_files: dict[int | None, File],
 ) -> None:
     """Make a composition from each Model's part groups, and commit them together."""
     for model_data in models:
-        if model_data.get("part_groups") is None:
+        if model_data.part_groups is None:
             continue
         _restore_legacy_multipart_model(
             session,
             user,
-            source_models[model_data["source_id"]],
+            source_models[model_data.source_id],
             model_data,
             source_models,
             source_files,
@@ -51,9 +53,9 @@ def restore_legacy_compositions(
 
 def restore_part_groups(
     session: Session,
-    models: list[dict[str, Any]],
+    models: list[PortableModel],
     source_models: dict[int, Model],
-    source_files: dict[int, File],
+    source_files: dict[int | None, File],
 ) -> None:
     """Replace each Model's part options with the groups of the archive.
 
@@ -61,34 +63,34 @@ def restore_part_groups(
     whose manifest predates part groups keeps the options it has.
     """
     for model_data in models:
-        if model_data.get("part_groups") is None:
+        if model_data.part_groups is None:
             continue
-        model = source_models[model_data["source_id"]]
+        model = source_models[model_data.source_id]
         part_options.replace_for_model(
             session,
             model.id,
             [
                 PartGroupWrite(
-                    name=group["name"],
+                    name=group.name,
                     options=[
                         PartOptionWrite(
                             file_id=(
-                                source_files[option["artifact_source_id"]].id
-                                if option["artifact_source_id"] is not None
+                                source_files[option.artifact_source_id].id
+                                if option.artifact_source_id is not None
                                 else None
                             ),
                             model_id=(
-                                source_models[option["model_source_id"]].id
-                                if option["model_source_id"] is not None
+                                source_models[option.model_source_id].id
+                                if option.model_source_id is not None
                                 else None
                             ),
-                            name=option["name"],
-                            is_default=option["is_default"],
+                            name=option.name,
+                            is_default=option.is_default,
                         )
-                        for option in group["options"]
+                        for option in group.options
                     ],
                 )
-                for group in model_data["part_groups"]
+                for group in model_data.part_groups
             ],
         )
 
@@ -117,9 +119,9 @@ def _restore_legacy_multipart_model(
     session: Session,
     user: User,
     model: Model,
-    model_data: dict[str, Any],
+    model_data: PortableModel,
     source_models: dict[int, Model],
-    source_files: dict[int, File],
+    source_files: dict[int | None, File],
 ) -> None:
     """Expose old nested part groups as a standalone composition.
 
@@ -135,7 +137,7 @@ def _restore_legacy_multipart_model(
     and collection, and stays deleted if it was deleted. A composition that a user made
     under that slug is left alone, and a second slug with the Model id is used.
     """
-    groups = model_data.get("part_groups")
+    groups = model_data.part_groups
     if not groups:
         return
     reserved_slug = _legacy_multipart_slug(model)
@@ -190,12 +192,12 @@ def _restore_legacy_multipart_model(
 def _materialize_legacy_parts(
     session: Session,
     aggregate: MultipartModel,
-    groups: list[dict[str, Any]],
+    groups: list[PortablePartGroup],
     source_models: dict[int, Model],
-    source_files: dict[int, File],
+    source_files: dict[int | None, File],
 ) -> None:
     for part_order, group in enumerate(groups):
-        part_name = " ".join(str(group["name"]).split())
+        part_name = " ".join(group.name.split())
         part = MultipartPart(
             multipart_model_id=aggregate.id,
             name=part_name,
@@ -205,15 +207,15 @@ def _materialize_legacy_parts(
         session.add(part)
         session.flush()
         assert part.id is not None
-        for choice_order, option in enumerate(group.get("options", [])):
+        for choice_order, option in enumerate(group.options):
             source_file = (
-                source_files.get(int(option["artifact_source_id"]))
-                if option.get("artifact_source_id") is not None
+                source_files.get(option.artifact_source_id)
+                if option.artifact_source_id is not None
                 else None
             )
             member = (
-                source_models.get(int(option["model_source_id"]))
-                if option.get("model_source_id") is not None
+                source_models.get(option.model_source_id)
+                if option.model_source_id is not None
                 else source_file and session.get(Model, source_file.model_id)
             )
             if member is None or member.id is None:
@@ -227,6 +229,6 @@ def _materialize_legacy_parts(
             if hasattr(MultipartModelChoice, "source_file_id"):
                 kwargs["source_file_id"] = source_file.id if source_file else None
             if hasattr(MultipartModelChoice, "label"):
-                kwargs["label"] = option["name"]
+                kwargs["label"] = option.name
             session.add(MultipartModelChoice(**kwargs))
     session.flush()

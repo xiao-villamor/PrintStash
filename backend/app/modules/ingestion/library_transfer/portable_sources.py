@@ -185,7 +185,7 @@ def _merge(target: SourceRecord, obsolete: SourceRecord) -> SourceRecord:
 
 def describe(
     record: SourceRecord,
-    artifacts: dict[int, JsonObject],
+    artifacts: dict[int, provenance_contexts.ProvenArtifact],
     taken: set[LinkKey],
     allowance: RepeatAllowance,
 ) -> PortableSource:
@@ -261,7 +261,7 @@ def _one_link_per_file(
 def _entry(
     record: SourceRecord,
     links: list[ArtifactProvenanceLink],
-    artifacts: dict[int, JsonObject],
+    artifacts: dict[int, provenance_contexts.ProvenArtifact],
     source_id: int | None,
 ) -> JsonObject | None:
     """Describe the source with these links, or ``None`` when no import can read it.
@@ -278,12 +278,16 @@ def _entry(
         entry = _portable_source(
             record, links, source_id, record.capture.adapter_version, snapshot, digest
         )
-        if _reads_back(entry, [artifacts[link.file_id] for link in links]):
+        if _reads_back(
+            entry, {link.file_id: artifacts[link.file_id] for link in links}
+        ):
             return entry
     return None
 
 
-def _reads_back(entry: JsonObject, artifacts: list[JsonObject]) -> bool:
+def _reads_back(
+    entry: JsonObject, artifacts: dict[int, provenance_contexts.ProvenArtifact]
+) -> bool:
     """Whether an import accepts this entry for a Model with these Artifacts."""
     try:
         provenance_contexts.provenance_contexts(
@@ -291,7 +295,7 @@ def _reads_back(entry: JsonObject, artifacts: list[JsonObject]) -> bool:
                 "format": provenance_sidecar.PROVENANCE_FORMAT,
                 "models": [{"model_source_id": 1, "sources": [entry]}],
             },
-            {"models": [{"source_id": 1, "artifacts": artifacts}]},
+            {(1, file_id): artifact for file_id, artifact in artifacts.items()},
         )
     except ValueError:
         return False

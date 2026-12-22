@@ -11,8 +11,6 @@ malformed part never leaves an empty composition behind.
 
 from __future__ import annotations
 
-from typing import Any
-
 from sqlmodel import Session, delete, select
 
 from app.db.models import (
@@ -27,27 +25,29 @@ from app.db.models import (
     User,
 )
 from app.db.text_bounds import column_length
+from app.modules.ingestion.library_transfer.manifest import (
+    PortableMultipartModel,
+    PortableMultipartPart,
+)
 from app.modules.library import taxonomy
 from app.modules.storage import storage
 
 
 def import_compositions(
     session: Session,
-    compositions: list[dict[str, Any]],
+    compositions: list[PortableMultipartModel],
     user: User,
     source_models: dict[int, Model],
-    source_files: dict[int, File],
+    source_files: dict[int | None, File],
 ) -> None:
     """Restore each composition over the Models and files the archive brought."""
     for aggregate_data in compositions:
         collection = (
-            taxonomy.resolve_or_create_collection(
-                session, aggregate_data.get("collection") or ""
-            )
-            if aggregate_data.get("collection")
+            taxonomy.resolve_or_create_collection(session, aggregate_data.collection)
+            if aggregate_data.collection
             else None
         )
-        imported_slug = storage.slugify(str(aggregate_data["slug"]))
+        imported_slug = storage.slugify(aggregate_data.slug)
         if not imported_slug:
             imported_slug = "multipart-model"
         existing = session.exec(
@@ -60,7 +60,7 @@ def import_compositions(
                 session, existing, aggregate_data, source_models, source_files
             )
         ):
-            if aggregate_data.get("starred") and _star(session, user, existing.id):
+            if aggregate_data.starred and _star(session, user, existing.id):
                 session.commit()
             continue
         aggregate = _create_composition(
@@ -70,7 +70,7 @@ def import_compositions(
         used_models = _replace_parts(
             session, aggregate_id, aggregate_data, source_models, source_files
         )
-        cover_source_id = aggregate_data.get("cover_model_source_id")
+        cover_source_id = aggregate_data.cover_model_source_id
         cover_model = (
             source_models.get(cover_source_id) if cover_source_id is not None else None
         )
@@ -81,8 +81,8 @@ def import_compositions(
             and cover_model.id in used_models
             else None
         )
-        aggregate.cover_image_url = aggregate_data.get("cover_image_url")
-        if aggregate_data.get("starred"):
+        aggregate.cover_image_url = aggregate_data.cover_image_url
+        if aggregate_data.starred:
             _star(session, user, aggregate_id)
         session.commit()
 
@@ -108,7 +108,7 @@ def _star(session: Session, user: User, aggregate_id: int | None) -> bool:
 
 def _create_composition(
     session: Session,
-    aggregate_data: dict[str, Any],
+    aggregate_data: PortableMultipartModel,
     imported_slug: str,
     collection: Collection | None,
     user: User,
@@ -126,10 +126,10 @@ def _create_composition(
         max_length=column_length(MultipartModel.slug),
     )
     aggregate = MultipartModel(
-        name=aggregate_data["name"],
+        name=aggregate_data.name,
         slug=aggregate_slug,
-        description=aggregate_data.get("description"),
-        cover_image_url=aggregate_data.get("cover_image_url"),
+        description=aggregate_data.description,
+        cover_image_url=aggregate_data.cover_image_url,
         collection_id=collection.id if collection else None,
         created_by=user.id,
         updated_by=user.id,
@@ -137,7 +137,7 @@ def _create_composition(
     session.add(aggregate)
     session.flush()
     aggregate_tags = taxonomy.resolve_or_create_tags_in_transaction(
-        session, aggregate_data.get("tags", [])
+        session, aggregate_data.tags
     )
     for tag in aggregate_tags:
         session.add(
@@ -169,9 +169,9 @@ def _forget_orphaned_parts(session: Session) -> None:
 def _replace_parts(
     session: Session,
     aggregate_id: int,
-    aggregate_data: dict[str, Any],
+    aggregate_data: PortableMultipartModel,
     source_models: dict[int, Model],
-    source_files: dict[int, File],
+    source_files: dict[int | None, File],
 ) -> set[int]:
     """Stage the parts and choices, and return the ids of the Models they use.
 
@@ -187,14 +187,14 @@ def _replace_parts(
     )
     session.flush()
     used_models: set[int] = set()
-    for part_order, part_data in enumerate(aggregate_data.get("parts", [])):
+    for part_order, part_data in enumerate(aggregate_data.parts):
         choice_rows = _choice_rows(part_data, source_models, source_files, used_models)
         if not choice_rows:
             continue
         part_row = MultipartPart(
             multipart_model_id=aggregate_id,
-            name=part_data["name"],
-            name_key=part_data["name"].casefold(),
+            name=part_data.name,
+            name_key=part_data.name.casefold(),
             sort_order=part_order,
         )
         session.add(part_row)
@@ -217,9 +217,9 @@ def _replace_parts(
 
 
 def _choice_rows(
-    part_data: dict[str, Any],
+    part_data: PortableMultipartPart,
     source_models: dict[int, Model],
-    source_files: dict[int, File],
+    source_files: dict[int | None, File],
     used_models: set[int],
 ) -> list[tuple[int, int | None, str | None]]:
     """Resolve the choices of one part to Model ids, file ids and labels.
@@ -228,18 +228,18 @@ def _choice_rows(
     in the whole composition. ``used_models`` holds those that earlier parts took.
     """
     choice_rows: list[tuple[int, int | None, str | None]] = []
-    explicit_choices = part_data.get("choices")
+    explicit_choices = part_data.choices
     if explicit_choices is not None:
         for choice in explicit_choices:
-            source_model = source_models.get(choice["model_source_id"])
+            source_model = source_models.get(choice.model_source_id)
             source_file = (
-                source_files.get(choice["artifact_source_id"])
-                if choice.get("artifact_source_id") is not None
+                source_files.get(choice.artifact_source_id)
+                if choice.artifact_source_id is not None
                 else None
             )
             if source_model is None or source_model.id is None:
                 continue
-            if choice.get("artifact_source_id") is not None and source_file is None:
+            if choice.artifact_source_id is not None and source_file is None:
                 continue
             choice_rows.append(
                 (
@@ -247,11 +247,11 @@ def _choice_rows(
                     int(source_file.id)
                     if source_file and source_file.id is not None
                     else None,
-                    choice.get("label"),
+                    choice.label,
                 )
             )
-    else:
-        for source_id in part_data.get("model_source_ids", []):
+    elif part_data.model_source_ids is not None:
+        for source_id in part_data.model_source_ids:
             source_model = source_models.get(source_id)
             if (
                 source_model is not None
@@ -265,9 +265,9 @@ def _choice_rows(
 def _portable_aggregate_matches(
     session: Session,
     aggregate: MultipartModel,
-    aggregate_data: dict[str, Any],
+    aggregate_data: PortableMultipartModel,
     source_models: dict[int, Model],
-    source_files: dict[int, File],
+    source_files: dict[int | None, File],
 ) -> bool:
     """Check an existing slug before allowing an archive replacement.
 
@@ -275,13 +275,14 @@ def _portable_aggregate_matches(
     from this archive.  Compare the complete imported composition first; a
     mismatch is handled as an additive import with a unique slug.
     """
-    if aggregate.name != aggregate_data.get(
-        "name"
-    ) or aggregate.description != aggregate_data.get("description"):
+    if (
+        aggregate.name != aggregate_data.name
+        or aggregate.description != aggregate_data.description
+    ):
         return False
-    if aggregate.cover_image_url != aggregate_data.get("cover_image_url"):
+    if aggregate.cover_image_url != aggregate_data.cover_image_url:
         return False
-    cover_source_id = aggregate_data.get("cover_model_source_id")
+    cover_source_id = aggregate_data.cover_model_source_id
     expected_cover = (
         source_models.get(cover_source_id) if cover_source_id is not None else None
     )
@@ -294,11 +295,11 @@ def _portable_aggregate_matches(
         .where(MultipartPart.multipart_model_id == aggregate.id)
         .order_by(MultipartPart.sort_order.asc())  # type: ignore[attr-defined]
     ).all()
-    portable_parts = aggregate_data.get("parts", [])
+    portable_parts = aggregate_data.parts
     if len(parts) != len(portable_parts):
         return False
     for part, part_data in zip(parts, portable_parts, strict=True):
-        if part.name != part_data.get("name"):
+        if part.name != part_data.name:
             return False
         choices = session.exec(
             select(MultipartModelChoice)
@@ -306,12 +307,12 @@ def _portable_aggregate_matches(
             .order_by(MultipartModelChoice.sort_order.asc())  # type: ignore[attr-defined]
         ).all()
         expected: list[tuple[int, int | None, str | None]] = []
-        if part_data.get("choices") is not None:
-            for choice in part_data["choices"]:
-                model = source_models.get(choice["model_source_id"])
+        if part_data.choices is not None:
+            for choice in part_data.choices:
+                model = source_models.get(choice.model_source_id)
                 source_file = (
-                    source_files.get(choice["artifact_source_id"])
-                    if choice.get("artifact_source_id") is not None
+                    source_files.get(choice.artifact_source_id)
+                    if choice.artifact_source_id is not None
                     else None
                 )
                 if model is None or model.id is None:
@@ -322,11 +323,11 @@ def _portable_aggregate_matches(
                         int(source_file.id)
                         if source_file is not None and source_file.id is not None
                         else None,
-                        choice.get("label"),
+                        choice.label,
                     )
                 )
-        else:
-            for source_id in part_data.get("model_source_ids", []):
+        elif part_data.model_source_ids is not None:
+            for source_id in part_data.model_source_ids:
                 model = source_models.get(source_id)
                 if model is None or model.id is None:
                     return False

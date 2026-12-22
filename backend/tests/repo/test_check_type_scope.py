@@ -1,9 +1,10 @@
-"""A change cannot stop type checking a file that it keeps, nor check it less.
+"""A change cannot leave the application less type checked than it found it.
 
 Deleting an entry from a registry leaves every checker green, because it has
 less to check. The comparison is with the registry the change started from, so
 no second list of files needs maintenance. The same comparison covers how strictly
-Pyright checks them: switching a rule off is as quiet as dropping a file.
+Pyright checks them, switching a rule off being as quiet as dropping a file, and how
+often the code escapes the checker with ``Any`` or an ignore comment.
 """
 
 import importlib
@@ -301,3 +302,229 @@ class TestStrictness:
 
         with pytest.raises(strictness.SelectionError, match="adapt mode_levels"):
             strictness.lowered("settings", {}, BASIC)
+
+
+def _write(repository: Path, file: str, source: str) -> None:
+    (repository / "backend/app" / file).write_text(source)
+
+
+def _start_from(repository: Path, file: str, source: str) -> None:
+    _write(repository, file, source)
+    _check(repository)
+    _git(repository, "tag", "-f", "base")
+
+
+ONE_ANY = "from typing import Any\n\nfirst: Any = 1\n"
+
+
+class TestEscapes:
+    @pytest.mark.parametrize(
+        ("source", "what"),
+        [
+            pytest.param(ONE_ANY, "Any", id="name"),
+            pytest.param(
+                "from typing import Any as Whatever\nfirst: Whatever = 1\n",
+                "Any",
+                id="another-name",
+            ),
+            pytest.param(
+                "import typing\nfirst: typing.Any = 1\n", "Any", id="attribute"
+            ),
+            pytest.param(
+                "import typing as t\ndef one() -> list[t.Any]: ...\n",
+                "Any",
+                id="attribute-of-another-name",
+            ),
+            pytest.param(
+                "from typing_extensions import Any\nfirst: Any = 1\n",
+                "Any",
+                id="backport",
+            ),
+            pytest.param(
+                "def one():\n    from typing import Any\n    first: Any = 1\n",
+                "Any",
+                id="local-import",
+            ),
+            pytest.param(
+                "from typing import Any\ndef one(first: 'dict[str, Any]'): ...\n",
+                "Any",
+                id="quoted-parameter",
+            ),
+            pytest.param(
+                "from typing import Any\nasync def one() -> list['Any']: ...\n",
+                "Any",
+                id="quoted-argument-of-a-type",
+            ),
+            pytest.param(
+                "from typing import Any, cast\nfirst = cast('Any', 1)\n",
+                "Any",
+                id="quoted-cast",
+            ),
+            pytest.param(
+                "from typing import Any, TypeAlias\nOne: TypeAlias = 'Any'\n",
+                "Any",
+                id="quoted-alias",
+            ),
+            pytest.param(
+                "from typing import Any\ntype One = 'Any'\n",
+                "Any",
+                id="quoted-type-statement",
+            ),
+            pytest.param(
+                "from typing import Any\ndef one[T: 'Any'](first: T): ...\n",
+                "Any",
+                id="quoted-bound",
+            ),
+            pytest.param(
+                "from typing import Any\nclass One(list['Any']): ...\n",
+                "Any",
+                id="quoted-base",
+            ),
+            pytest.param(
+                "from app.db.models import Any\nfirst: Any = 1\n",
+                "Any",
+                id="through-our-module",
+            ),
+            pytest.param(
+                "# pyright: reportAttributeAccessIssue=false\nfirst = 1\n",
+                "ignore comments",
+                id="rule-off-for-the-file",
+            ),
+            pytest.param(
+                "# pyright: basic\nfirst = 1\n",
+                "ignore comments",
+                id="mode-lowered-for-the-file",
+            ),
+            pytest.param(
+                "import typing\n@typing.no_type_check\ndef one(): ...\n",
+                "ignore comments",
+                id="no-type-check",
+            ),
+            pytest.param(
+                "first: int = ''  # type: ignore[assignment]\n",
+                "ignore comments",
+                id="type-ignore",
+            ),
+            pytest.param(
+                "first: int = ''  # noqa: E1  # pyright: ignore\n",
+                "ignore comments",
+                id="pyright-ignore",
+            ),
+            pytest.param(
+                "first: int = ''  # ty:ignore[invalid-assignment]\n",
+                "ignore comments",
+                id="ty-ignore",
+            ),
+        ],
+    )
+    def test_refuses_one_more_escape(self, repository, source, what):
+        _write(repository, "jobs.py", source)
+
+        result = _check(repository)
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        growth, total, advice = result.stdout.splitlines()
+        assert growth == f"backend/app/jobs.py: 0 -> 1 {what}"
+        assert total == f"backend/app gains 1 {what}"
+        assert advice.startswith("Give each new value the type it has")
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("from typing import Any\n", id="import"),
+            pytest.param(
+                "from rhino3dm import Any, MeshType\nfirst = Any, MeshType.Any\n",
+                id="another-library",
+            ),
+            pytest.param(
+                "from typing import Any, Literal\nfirst: Literal['Any'] = 'Any'\n",
+                id="literal",
+            ),
+            pytest.param(
+                "from typing import Annotated, Any\n"
+                "first: Annotated[str, 'Any'] = 'Any'\n",
+                id="metadata",
+            ),
+            pytest.param(
+                "from typing import Any\nfirst: Literal = {'a b': 'Any'}\n",
+                id="plain-string",
+            ),
+            pytest.param("first = '# type: ignore'\n", id="comment-in-a-string"),
+            pytest.param("# pyright: strict, reportAny=error\n", id="stricter-file"),
+            pytest.param("# This type ignores its Any argument.\n", id="prose"),
+        ],
+    )
+    def test_accepts_what_no_checker_reads_as_an_escape(self, repository, source):
+        _write(repository, "jobs.py", source)
+
+        result = _check(repository)
+
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_names_only_the_files_that_grew(self, repository):
+        _start_from(repository, "jobs.py", ONE_ANY + "second: Any = 2\n")
+        _write(repository, "jobs.py", ONE_ANY)
+        _write(repository, "work/one.py", ONE_ANY)
+        _write(repository, "work/three.py", ONE_ANY)
+
+        result = _check(repository)
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert result.stdout.splitlines()[:-1] == [
+            "backend/app/work/one.py: 0 -> 1 Any",
+            "backend/app/work/three.py: 0 -> 1 Any",
+            "backend/app gains 1 Any",
+        ]
+
+    def test_accepts_an_escape_that_replaces_another(self, repository):
+        _start_from(repository, "jobs.py", ONE_ANY)
+        _write(repository, "jobs.py", SOURCE)
+        _write(repository, "work/three.py", ONE_ANY)
+
+        result = _check(repository)
+
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_an_ignore_comment_does_not_pay_for_an_any(self, repository):
+        _start_from(repository, "jobs.py", "first: int = ''  # type: ignore\n")
+        _write(repository, "jobs.py", ONE_ANY)
+
+        result = _check(repository)
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "backend/app gains 1 Any" in result.stdout
+
+    def test_compares_a_renamed_module_with_itself(self, repository):
+        _start_from(repository, "work/one.py", ONE_ANY + SOURCE)
+        (repository / "backend/app/work/one.py").unlink()
+        _write(repository, "work/first.py", ONE_ANY + SOURCE + "second: Any = 2\n")
+
+        result = _check(repository)
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "backend/app/work/first.py: 1 -> 2 Any" in result.stdout
+
+    def test_leaves_code_outside_the_application_alone(self, repository):
+        (repository / "backend/tests").mkdir()
+        (repository / "backend/tests/one.py").write_text(ONE_ANY)
+
+        result = _check(repository)
+
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_says_which_module_it_cannot_read(self, repository):
+        _write(repository, "jobs.py", "def one(:\n")
+
+        result = _check(repository)
+
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "cannot read backend/app/jobs.py at HEAD" in result.stderr
+        assert "Traceback" not in result.stderr
+
+    def test_says_which_module_is_not_utf_8(self, repository):
+        (repository / "backend/app/jobs.py").write_bytes(b"first = '\xe9'\n")
+
+        result = _check(repository)
+
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "cannot read backend/app/jobs.py at HEAD" in result.stderr

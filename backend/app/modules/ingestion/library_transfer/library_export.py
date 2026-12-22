@@ -15,7 +15,7 @@ import tempfile
 import uuid
 import zipfile
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from sqlmodel import Session
 
@@ -156,7 +156,7 @@ def _write_cover(
     archive: zipfile.ZipFile,
     cover: ModelSourceCover,
     entry: str,
-    provenance_models: list[dict[str, Any]],
+    provenance_models: list[export_provenance.ModelProvenance],
 ) -> int:
     """Copy one source image in, and return its size.
 

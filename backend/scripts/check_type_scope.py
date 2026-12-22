@@ -1,6 +1,6 @@
-"""Fail when a change type checks a file that still exists less than before.
+"""Fail when a change leaves the application less type checked than before.
 
-    uv run --locked python scripts/check_type_scope.py --base origin/main
+    uv run --locked python scripts/check_type_scope.py --base $(git merge-base origin/main HEAD)
 
 A registry entry can be deleted and every checker stays green, having checked
 less. This compares each registry with the one at the base commit. A deleted
@@ -9,6 +9,9 @@ new name. Nothing here lists files by hand.
 
 The settings answer to the same comparison: a mode, a rule or a boolean that
 reveals errors may become stricter, and never laxer.
+
+So do the escapes from a checker: the total of ``Any`` in ``backend/app``, and that
+of ignore comments, may shrink or move between files, and never grow.
 """
 
 import argparse
@@ -16,9 +19,11 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 
+from type_escapes import Escapes, escapes
 from type_selection import PYTHON_SUFFIXES, SelectionError, read_entries, read_settings
 from type_strictness import lowered
 
+APPLICATION = "backend/app"
 REGISTRIES = (
     "backend/pyrightconfig.json",
     "backend/ty-required.json",
@@ -74,8 +79,64 @@ def renames(root: Path, base: str) -> dict[str, str]:
     return dict(zip(fields[1::3], fields[2::3], strict=True))
 
 
+def escapes_at(root: Path, commit: str, files: set[str]) -> dict[str, Escapes]:
+    found = {}
+    for file in sorted(files):
+        try:
+            found[file] = escapes(git(root, "show", f"{commit}:{file}"))
+        except (SyntaxError, UnicodeDecodeError) as error:
+            raise SelectionError(f"cannot read {file} at {commit}: {error}") from error
+    return found
+
+
+def grown(what: str, before: dict[str, int], after: dict[str, int]) -> list[str]:
+    """Each file that holds more than it did, once the total is larger."""
+    added = sum(after.values()) - sum(before.values())
+    if added <= 0:
+        return []
+    return [
+        f"{file}: {before.get(file, 0)} -> {count} {what}"
+        for file, count in after.items()
+        if count > before.get(file, 0)
+    ] + [f"{APPLICATION} gains {added} {what}"]
+
+
+def new_escapes(
+    root: Path, base: str, before: set[str], after: set[str], moved: dict[str, str]
+) -> list[str]:
+    changed = {
+        file
+        for file in git(
+            root,
+            "diff",
+            "-z",
+            "--no-renames",
+            "--name-only",
+            base,
+            "HEAD",
+            "--",
+            APPLICATION,
+        ).split("\0")
+        if file.endswith(PYTHON_SUFFIXES)
+    }
+    old = {
+        moved.get(file, file): found
+        for file, found in escapes_at(root, base, changed & before).items()
+    }
+    new = escapes_at(root, "HEAD", changed & after)
+    return grown(
+        "Any",
+        {file: found.any for file, found in old.items()},
+        {file: found.any for file, found in new.items()},
+    ) + grown(
+        "ignore comments",
+        {file: found.ignores for file, found in old.items()},
+        {file: found.ignores for file, found in new.items()},
+    )
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Keep type-checked files checked.")
+    parser = argparse.ArgumentParser(description="Keep the application type checked.")
     parser.add_argument("--base", required=True, help="commit to compare HEAD with")
     base = parser.parse_args().base
     try:
@@ -96,6 +157,7 @@ def main() -> None:
             if registry in before & after
             for change in loosened(root, base, registry)
         ]
+        escaped = new_escapes(root, base, before, after, moved)
     except subprocess.CalledProcessError as error:
         parser.error(error.stderr.strip())
     except SelectionError as error:
@@ -104,7 +166,15 @@ def main() -> None:
         print(f"{registry} no longer covers {file}")
     for registry, change in laxer:
         print(f"{registry} lowers {change}: restore the earlier level")
-    sys.exit(bool(lost or laxer))
+    for line in escaped:
+        print(line)
+    if escaped:
+        print(
+            "Give each new value the type it has: an existing model, a TypedDict, a "
+            "Protocol, a TypeVar or an array type. Fix what an ignore comment hides. "
+            f"Removing as many elsewhere in {APPLICATION} passes too."
+        )
+    sys.exit(bool(lost or laxer or escaped))
 
 
 if __name__ == "__main__":
