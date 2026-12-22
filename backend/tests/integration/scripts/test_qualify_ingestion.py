@@ -12,6 +12,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from app.core.time import utcnow
+from app.db.models import JobKind, JobState
+from tests.factories import build_job
 from tests.paths import BACKEND_DIR
 
 if TYPE_CHECKING:
@@ -687,6 +690,67 @@ class TestDrainResources:
         finally:
             active.release()
             durable.release()
+
+
+@pytest.fixture
+def stored_job(resource_vault: tuple[Path, Path]):
+    """Observe the vault after one more background Job exists in it."""
+    from sqlalchemy import create_engine
+    from sqlmodel import Session
+
+    from scripts.qualify_ingestion import resource_snapshot
+
+    root, db = resource_vault
+    engine = create_engine(f"sqlite:///{db}")
+
+    def observe(**values):
+        with Session(engine) as session:
+            build_job(session, **values)
+            session.commit()
+        return resource_snapshot(root, db)
+
+    yield observe
+    engine.dispose()
+
+
+class TestUndrainedWork:
+    def test_accepts_a_scheduled_job_that_never_started(self, stored_job):
+        from scripts.qualify_ingestion import undrained_work
+
+        observed = stored_job(
+            kind=JobKind.WORK_HOUSEKEEPING, state=JobState.QUEUED, attempts=1
+        )
+
+        assert observed["active_jobs"] == [
+            {"kind": "work.housekeeping", "state": "queued", "started": False}
+        ]
+        assert undrained_work(observed) == []
+
+    @pytest.mark.parametrize(
+        "values",
+        [
+            {"state": JobState.RUNNING},
+            {"state": JobState.INTERRUPTED},
+            {"state": JobState.QUEUED, "started_at": utcnow()},
+        ],
+        ids=["running", "interrupted", "requeued"],
+    )
+    def test_reports_a_job_that_started(self, stored_job, values):
+        from scripts.qualify_ingestion import undrained_work
+
+        assert undrained_work(stored_job(**values)) == ["started_jobs"]
+
+    @pytest.mark.parametrize(
+        "resource",
+        ["capacity_reservations", "staging_leases", "mesh_fingerprint_continuations"],
+    )
+    def test_reports_a_retained_resource(self, resource_vault, resource):
+        from scripts.qualify_ingestion import resource_snapshot, undrained_work
+
+        observed = resource_snapshot(*resource_vault)
+        observed["database_counts"][resource] = 1
+
+        assert undrained_work(observed) == [resource]
 
 
 class TestResourceSnapshot:
