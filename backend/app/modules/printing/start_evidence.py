@@ -110,11 +110,11 @@ def last_run_before(job: PrintJob) -> LastRun | None:
     return LastRun(**job.last_run_before_start)
 
 
-def _began_too_late(job: PrintJob, run: ReportedRun) -> bool:
+def _began_too_late(job: PrintJob, began: datetime | None) -> bool:
     return (
         job.start_requested_at is not None
-        and run.started_at is not None
-        and run.started_at - _naive(job.start_requested_at) > CLOCK_ERROR_LIMIT
+        and began is not None
+        and began - _naive(job.start_requested_at) > CLOCK_ERROR_LIMIT
     )
 
 
@@ -151,8 +151,12 @@ def reported_run_age(
     one it had is new. A printer that was not printing and now is has begun
     another run, even while the report still carries part of the old identity.
     A report with the whole old identity is a late one about the old run.
+    A run in progress began its elapsed time ago, whatever the printer's clock says.
     """
-    if _began_too_late(job, run):
+    began = run.started_at
+    if active and total_duration is not None:
+        began = _naive(observed_at) - timedelta(seconds=total_duration)
+    if _began_too_late(job, began):
         return RunAge.LATER
     before = last_run_before(job)
     if before is not None:
@@ -218,7 +222,7 @@ def recorded_run_age(job: PrintJob, run: ReportedRun) -> RunAge:
     proves nothing here. Both starts come from the printer's clock, and their
     order survives any error in it.
     """
-    if _began_too_late(job, run):
+    if _began_too_late(job, run.started_at):
         return RunAge.LATER
     before = last_run_before(job)
     if before is None:

@@ -355,6 +355,22 @@ class TestEveryPrintIsCountedOnce:
             TODAY,
         ]
 
+    def test_a_clock_more_than_a_day_ahead_follows_the_print_it_reports(
+        self, db_session: Session, artifact: File
+    ) -> None:
+        machine = _machine(db_session, timedelta(hours=25))
+        job, requested = _dispatch(db_session, machine, artifact)
+        assert job.id is not None
+        dispatch_leases.confirm_start(db_session, job.id, requested)
+        db_session.commit()
+
+        machine.report("printing", TODAY, timedelta(seconds=5))
+        machine.report("complete", TODAY, LENGTH)
+
+        db_session.refresh(job)
+        assert (job.state, job.provider_job_id) == (PrintJobState.COMPLETED, TODAY)
+        assert [row.job_id for row in _completed(db_session)] == [job.id]
+
 
 class TestThePrinterDidNotSay:
     """The printer gave no last run, so the end of the print decides."""
@@ -413,6 +429,39 @@ class TestThePrinterDidNotSay:
         lease = db_session.get_one(PrinterDispatchLease, machine.printer_id)
         assert lease.job_id == job.id
         assert [row.provider_job_id for row in _completed(db_session)] == [YESTERDAY]
+
+    @pytest.mark.parametrize("seconds", [10, 25, 60, 74])
+    def test_a_print_that_ended_just_before_the_start_is_not_its_result(
+        self, db_session: Session, artifact: File, seconds: int
+    ) -> None:
+        """Someone cancels a first layer at the printer and sends the file again."""
+        machine = _machine(db_session)
+        began = _now() - timedelta(seconds=seconds)
+        job, _requested = _dispatch(db_session, machine, artifact, evidence=False)
+        _lose_the_answer(db_session, job)
+
+        with get_session_factory().scoped_session() as session:
+            job_import.import_runs(
+                session,
+                printer_id=machine.printer_id,
+                runs=[
+                    ProviderRun(
+                        filename=FILE,
+                        outcome=RunOutcome.CANCELLED,
+                        status="cancelled",
+                        run_id="first-layer",
+                        started_at=began.replace(tzinfo=UTC),
+                        finished_at=(began + timedelta(seconds=seconds / 2)).replace(
+                            tzinfo=UTC
+                        ),
+                    )
+                ],
+            )
+
+        db_session.refresh(job)
+        assert (job.state, job.provider_job_id) == (PrintJobState.FAILED, None)
+        lease = db_session.get_one(PrinterDispatchLease, machine.printer_id)
+        assert lease.job_id == job.id
 
     def test_an_older_run_imported_later_does_not_hide_the_closed_job(
         self, db_session: Session, artifact: File

@@ -469,11 +469,16 @@ provider, PrintStash takes that print for the job's own.
 If the printer did not say what its last print was, only times are left. While the
 start has no answer, the printer's history does not decide. If the answer was
 lost, a print in the history is the job's own when it began within 75 seconds of
-the command by both clocks. After an accepted start, a finished print is new when
+the command by both clocks and did not end before it. After an accepted start, a finished print is new when
 at least half of it falls after the command. If the clocks differ by more, the
 job stays open and the print is recorded separately. Resolve the job as not
 printed, or as failed or cancelled if its start was accepted, so the print counts
 once.
+
+If the printer's clock is moved back between two prints, or runs more than a day
+ahead, and PrintStash did not see the second print in progress, that print is
+recorded separately and its job stays open. Resolve the job before you send the
+same file again. Until then, later jobs for that file can also stay open.
 
 When the reply to a start was lost and the printer then reports that print,
 PrintStash does not record it as a print started elsewhere. On Moonraker,

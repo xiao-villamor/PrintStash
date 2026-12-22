@@ -216,12 +216,17 @@ def _distance_from_command(run: _Run, job: PrintJob) -> float | None:
     return abs((requested - run.started_at).total_seconds())
 
 
+def _ended_before(run: _Run, start: datetime) -> bool:
+    return run.finished_at is not None and run.finished_at < start
+
+
 def _distance_from_start(run: _Run, job: PrintJob) -> float | None:
     """Match a run to the start that produced it, by the printer's own evidence.
 
     An answer that is still pending is not guessed: without that evidence only
     clocks are left, and closing the job by them would free a printer that may
-    be printing. Once the answer is lost, they must agree within a minute.
+    be printing. Once the answer is lost, they must agree within a minute, and a
+    run that ended before the command is never its result.
     """
     age = recorded_run_age(job, ReportedRun(run.run.run_id, run.started_at))
     if age.another or not _can_own_unseen_run(job):
@@ -232,6 +237,8 @@ def _distance_from_start(run: _Run, job: PrintJob) -> float | None:
     if requested is None or job.state is PrintJobState.UPLOADING:
         return None
     if job.error == dispatch_leases.OUTCOME_UNKNOWN:
+        if _ended_before(run, requested):
+            return None
         distance = abs(requested - run.started_at)
         return distance.total_seconds() if distance <= _LOST_START_WINDOW else None
     return _distance_from_command(run, job)
@@ -264,9 +271,10 @@ def _measured_match(run: _Run, job: PrintJob | ProductionAttempt) -> float | Non
     if isinstance(job, PrintJob) and job.error == dispatch_leases.OUTCOME_UNKNOWN:
         # A dispatch timestamp can correlate a run in history, but is never
         # itself recorded as the physical start. The provider supplies that.
-        distance = abs(
-            _naive(job.dispatch_claimed_at or job.created_at) - run.started_at
-        )
+        dispatched = _naive(job.dispatch_claimed_at or job.created_at)
+        if _ended_before(run, _naive(job.start_requested_at or dispatched)):
+            return None
+        distance = abs(dispatched - run.started_at)
         return distance.total_seconds() if distance <= CLOCK_TOLERANCE else None
     if (
         isinstance(job, PrintJob)
