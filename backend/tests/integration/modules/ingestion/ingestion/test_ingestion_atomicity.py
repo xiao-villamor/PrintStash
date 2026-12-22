@@ -33,6 +33,7 @@ from sqlalchemy import Engine, event
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, SQLModel, create_engine, select
 
+from app.core.cancellation import OperationCancelled
 from app.core.config import _overlay
 from app.core.errors import OperationError
 from app.core.time import utcnow
@@ -43,6 +44,7 @@ from app.db.models import (
     Metadata,
     Model,
     ModelProvenanceField,
+    ModelStar,
     ProvenanceCapture,
     ReconcileCursor,
 )
@@ -106,6 +108,11 @@ def _persist(db_session: Session, model: Model, staged: Path, **kwargs):
     )
     defaults.update(kwargs)
     return ingestion.persist_artifact(db_session, ingestion.ArtifactCommand(**defaults))
+
+
+def _visible_models(session: Session) -> list[Model]:
+    """The Models a person can see, without the holder of external Artifacts."""
+    return list(session.exec(select(Model).where(Model.name != "__external__")).all())
 
 
 class TestPersistArtifact:
@@ -1151,6 +1158,129 @@ class TestCommitStagedArtifact:
             "c" * 64,
             False,
         )
+
+    @staticmethod
+    def _fail_after(monkeypatch: pytest.MonkeyPatch, before=lambda: None) -> None:
+        """Refuse the bytes once the Model exists, as a full or lost disk does."""
+
+        def refuse(*_args, **_kwargs):
+            before()
+            raise OSError("no space left on device")
+
+        monkeypatch.setattr(ingestion, "prepare_file", refuse)
+
+    def test_a_failed_commit_leaves_no_model_without_files(
+        self,
+        db_session: Session,
+        storage,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self._fail_after(monkeypatch)
+
+        with pytest.raises(OSError, match="no space left"):
+            self._commit(_staged(tmp_path), tags="kept, small")
+
+        assert _visible_models(db_session) == []
+
+    def test_a_cancelled_commit_leaves_no_model_without_files(
+        self,
+        db_session: Session,
+        storage,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        def cancel(*_args, **_kwargs):
+            raise OperationCancelled()
+
+        monkeypatch.setattr(ingestion, "prepare_file", cancel)
+
+        with pytest.raises(OperationCancelled):
+            self._commit(_staged(tmp_path))
+
+        assert _visible_models(db_session) == []
+
+    def test_a_retry_after_a_failed_commit_adds_one_model(
+        self, db_session: Session, storage, tmp_path: Path
+    ) -> None:
+        staged = _staged(tmp_path)
+        with pytest.MonkeyPatch.context() as broken:
+            self._fail_after(broken)
+            with pytest.raises(OSError, match="no space left"):
+                self._commit(staged)
+
+        outcome, _ = self._commit(staged)
+
+        assert [model.id for model in _visible_models(db_session)] == [outcome.model_id]
+
+    def test_a_failed_commit_keeps_the_model_it_was_added_to(
+        self,
+        db_session: Session,
+        storage,
+        make_model,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        staged = _staged(tmp_path)
+        existing = make_model(hash=hashlib.sha256(staged.read_bytes()).hexdigest())
+        self._fail_after(monkeypatch)
+
+        with pytest.raises(OSError, match="no space left"):
+            self._commit(staged)
+
+        db_session.expire_all()
+        assert db_session.get(Model, existing.id) is not None
+
+    def test_a_failed_commit_keeps_a_model_another_upload_joined(
+        self,
+        db_session: Session,
+        storage,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        staged = _staged(tmp_path)
+        joined: list[tuple[int | None, bool]] = []
+
+        def join() -> None:
+            with get_session_factory().session() as other:
+                model, created = ingestion.resolve_or_create_model(
+                    other,
+                    dedup_hash=hashlib.sha256(staged.read_bytes()).hexdigest(),
+                    model_name="Bracket",
+                )
+                joined.append((model.id, created))
+
+        self._fail_after(monkeypatch, join)
+
+        with pytest.raises(OSError, match="no space left"):
+            self._commit(staged)
+
+        assert [(model.id, False) for model in _visible_models(db_session)] == joined
+
+    def test_a_failed_commit_keeps_a_model_someone_starred(
+        self,
+        db_session: Session,
+        storage,
+        make_user,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        reader = make_user()
+
+        def star() -> None:
+            with get_session_factory().session() as other:
+                model = _visible_models(other)[0]
+                assert model.id is not None
+                assert reader.id is not None
+                other.add(ModelStar(model_id=model.id, user_id=reader.id))
+                other.commit()
+
+        self._fail_after(monkeypatch, star)
+
+        with pytest.raises(OSError, match="no space left"):
+            self._commit(_staged(tmp_path))
+
+        assert len(_visible_models(db_session)) == 1
 
 
 class TestDerivativeHandoff:

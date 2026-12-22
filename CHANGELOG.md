@@ -117,6 +117,7 @@
 - **Library import.** Importing an archive again no longer stops halfway when one of its captured files is in Trash or already belongs to another Model. The file is imported, and the source record you already have stays where it is.
 - **Library import.** Importing an archive whose Model is in Trash restores that Model, as uploading the same file does. It keeps your name, description and collection, and takes the source images and part options from the archive. Previously, the import stopped halfway.
 - **Library import.** An archive in which one Model has the same page captured twice, with and without its item number, no longer stops at the source images. The two sources become one and keep their images.
+- **Uploads.** An upload that fails, for example because the disk is full, no longer leaves a Model without files in the library.
 - **Library import.** An archive from an old release no longer replaces the parts of a multipart model you made yourself under the name PrintStash reserves for imported parts. The imported parts get their own multipart model.
 - A collection tree that cannot load says so in one quiet line inside the tree, followed by a **Retry** link that shows a spinner while it runs.
 - Materials opens immediately after first-run account creation without requiring an account verification retry.
