@@ -1,7 +1,6 @@
 "use client";
 
 import { StartupSetting } from "@/features/workshop-home/startup-setting";
-import { CameraGrantField } from "@/features/printers/cameras";
 import { useWorkMutation, workApi } from "@/features/work/queries";
 import {
   SETTINGS_SECTION_LABELS,
@@ -34,7 +33,6 @@ import { formatNumber, parseApiInstant, parseDecimalInput } from "@/lib/format";
 import { currentLocale } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { setThemeMode, useThemeMode } from "@/lib/theme";
-import { copyText } from "@/lib/clipboard";
 import { parseApiError, userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -50,13 +48,6 @@ import {
   storageConnectionsOptions,
   useStorageConnectionCommand,
 } from "@/lib/queries/settings-storage";
-import {
-  apiKeysOptions,
-  adminUsersOptions,
-  useApiKeyCommand,
-  useAdminUserCommand,
-  type ApiKeyReceipt,
-} from "@/lib/queries/settings-account";
 import {
   previewMode,
   savedPreference,
@@ -81,18 +72,11 @@ import {
 import { useBackupPolicyDraft } from "@/lib/queries/settings-backup-policy";
 import { auditHistoryOptions } from "@/lib/queries/settings-maintenance";
 import { getSessionVersion, withSessionRequest } from "@/lib/session-transport";
-import {
-  collectionAccessOptions,
-  useCollectionAccessCommand,
-  usePrinterAccessCommand,
-  usePrinterAccess,
-  accessDenied,
-} from "@/lib/queries/settings-access";
+import { accessDenied } from "@/lib/queries/settings-access";
 import { holdSessionExpiry, onAuthChange } from "@/lib/auth-store";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BackupRunHistory } from "@/components/backup-run-history";
-import { CollectionPicker } from "@/components/collection-picker";
 import {
   Bell,
   Box,
@@ -112,7 +96,6 @@ import {
   PlugZap,
   Info,
   Images,
-  Copy,
   Loader2,
   Palette,
   ShieldCheck,
@@ -133,15 +116,9 @@ import { MultipartSet } from "@/components/ui/multipart-set";
 import { Printer3D } from "@/components/ui/printer-3d";
 import { FilamentSpool } from "@/components/ui/filament-spool";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
-import { Modal } from "@/components/ui/modal";
-import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { PageHeader } from "@/components/ui/page-header";
-import { Badge } from "@/components/ui/badge";
 import { ErrorState } from "@/components/ui/error-state";
-import { FieldErrors } from "@/components/ui/field-errors";
-import { useFormValidation } from "@/lib/form-validation";
-import { PasswordToggle } from "@/components/ui/password-toggle";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { TabBar } from "@/components/ui/tabs";
 import { FormField } from "@/components/ui/form-field";
 import { Input, inputClasses } from "@/components/ui/input";
@@ -160,12 +137,9 @@ import { StorageConfigCard } from "@/components/storage-config-card";
 import { ImportCopyWarning } from "@/components/import-copy-warning";
 import { VaultMigrationPanel } from "@/components/vault-migration-panel";
 import { RemoteStorageConnections } from "@/components/remote-storage-connections";
-import { MakerWorldConnectCard } from "@/components/makerworld-connect-card";
-import { ProviderConnectionsPanel } from "@/components/provider-connections-panel";
 import { NotificationsPanel } from "@/components/notifications-panel";
 import { SpoolmanConnectCard } from "@/components/spoolman-connect-card";
 import { SpoolmanConsumptionReview } from "@/components/spoolman-consumption-review";
-import { McpConnectionCard } from "@/components/mcp-connection-card";
 import { OidcSettingsCard } from "@/components/oidc-settings-card";
 import { AiSearchSettings } from "@/components/ai-search-settings";
 import { PricingTemplatePicker } from "@/components/pricing-templates";
@@ -186,10 +160,10 @@ import type {
   UnownedRemoteBackupCandidate,
   UnownedS3BackupCandidate,
 } from "@/lib/api";
-import type { ApiKeyAccess, ApiKeyOptions, StorageConnection } from "@/types";
+import type { StorageConnection } from "@/types";
 import { EnergyConnectionsPanel } from "@/features/printers/energy";
 import { useAuth } from "@/lib/auth-context";
-import { usePrinters, useVaultStats, useVaultConfig } from "@/lib/queries";
+import { useVaultStats, useVaultConfig } from "@/lib/queries";
 import {
   DEFAULT_METADATA_PREFERENCES,
   METADATA_FIELDS,
@@ -208,6 +182,9 @@ import { toast } from "@/lib/toast";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { LocaleToggle } from "@/components/locale-toggle";
 import "./settings-panel.css";
+import { AccessSettings } from "@/components/settings/access-settings";
+import { ImportsSettings } from "@/components/settings/imports-settings";
+import { useApiKeyIssuing } from "@/components/settings/use-api-key-issuing";
 import {
   SettingsCard,
   SettingsGroupHead,
@@ -215,7 +192,6 @@ import {
   SettingsNotice,
   SettingsChoiceCards,
   SettingsStatus,
-  SettingsRowMenu,
   SettingsScope,
   SettingsSegmented,
   SettingsSwitch,
@@ -239,21 +215,12 @@ import {
   type PreviewQuality,
   type MeshRendererPreference,
 } from "@/lib/preview-preferences";
-import {
-  prepareBrowserExtensionSetup,
-  discardBrowserExtensionSetup,
-  type BrowserExtensionSetup,
-} from "@/lib/browser-extension-setup";
 import type {
-  CollectionNodeRead,
-  CollectionRole,
-  PrinterRole,
   StorageCleanupStatus,
   StorageHealthRead,
   HealthResponse,
   TrashPurgeRead,
   VaultConfigRead,
-  UserUpdate,
 } from "@/types";
 
 const SETTINGS_SECTIONS: {
@@ -329,36 +296,6 @@ function selectedOption<T extends number | string>(
   return options.find((option) => option === value) ?? options[0];
 }
 
-const API_KEY_ACCESS = [
-  "account",
-  "library_read",
-  "library_upload",
-  "library_edit",
-  "library_write",
-] as const satisfies readonly ApiKeyAccess[];
-
-function apiKeyAccessLabel(access: ApiKeyAccess): string {
-  switch (access) {
-    case "account":
-      return uiText("Full account");
-    case "library_read":
-      return uiText("Read library");
-    case "library_upload":
-      return uiText("Read and upload");
-    case "library_edit":
-      return uiText("Read and edit");
-    case "library_write":
-      return uiText("Read, upload and edit");
-  }
-}
-
-const COLLECTION_ROLES = ["view", "edit", "admin"] as const satisfies readonly CollectionRole[];
-const PRINTER_ROLES = [
-  "view",
-  "print",
-  "control",
-  "admin",
-] as const satisfies readonly PrinterRole[];
 const PREVIEW_QUALITIES = [
   "performance",
   "balanced",
@@ -394,7 +331,6 @@ function isModelPurge(operation: TrashOperation | null): operation is TrashRowKe
 // Shared button styles — keep settings actions visually uniform and theme-aware.
 const BTN_PRIMARY = SETTINGS_BUTTON_PRIMARY;
 const BTN_SECONDARY = SETTINGS_BUTTON;
-const BTN_ICON = buttonVariants({ variant: "outline", size: "icon-sm" });
 // Destructive actions keep the neutral outline; only the label carries the
 // destructive token, like Remove and Revoke elsewhere in Settings.
 const BTN_DANGER = SETTINGS_BUTTON_DANGER;
@@ -503,10 +439,6 @@ function restoreSourceDescription(backup: BackupMeta, t: ReturnType<typeof useI1
 
 function shortOpaque(value: string | null | undefined): string {
   return value ? `${value.slice(0, 16)}…` : uiText("unavailable");
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 function storageHealthFrom(health: HealthResponse | null): StorageHealthRead | null {
@@ -644,8 +576,6 @@ function TrashExpiry({ expiresAt }: { expiresAt: string | null | undefined }) {
   );
 }
 
-const EMPTY_CREATE_USER = { username: "", email: "", password: "", confirmation: "" };
-
 export function SettingsPanel() {
   useUiLocale();
   const { user } = useAuth();
@@ -695,132 +625,7 @@ export function SettingsPanel() {
   const stats = useVaultStats(activeSection === "overview").data ?? null;
   const [exporting, setExporting] = useState<"json" | "csv" | null>(null);
   const [archiveBusy, setArchiveBusy] = useState<"export" | "import" | null>(null);
-  const apiKeysQuery = useQuery({
-    ...apiKeysOptions(user?.id ?? null),
-    enabled: user !== null && (activeSection === "access" || activeSection === "imports"),
-  });
-  const usersQuery = useQuery({
-    ...adminUsersOptions(user?.is_superuser ? user.id : null),
-    enabled: !!user?.is_superuser && activeSection === "access",
-  });
-  const keyCommand = useApiKeyCommand();
-  const userCommand = useAdminUserCommand();
-  const keysDenied =
-    apiKeysQuery.isError && [401, 403, 404].includes(parseApiError(apiKeysQuery.error).status);
-  const usersDenied =
-    usersQuery.isError && [401, 403, 404].includes(parseApiError(usersQuery.error).status);
-  const apiKeys = user && !keysDenied ? (apiKeysQuery.data ?? []) : [];
-  const users = user?.is_superuser && !usersDenied ? (usersQuery.data ?? []) : [];
-  const usersBusy = userCommand.isPending
-    ? userCommand.variables.kind === "create"
-      ? "create"
-      : userCommand.variables.id
-    : null;
-  const [createUserDraft, setCreateUserDraft] = useState(EMPTY_CREATE_USER);
-  const [showNewUserPasswords, setShowNewUserPasswords] = useState(false);
-  const createUserValidation = useFormValidation();
-  const [deleteUserTarget, setDeleteUserTarget] = useState<number | null>(null);
-  const [deleteUserError, setDeleteUserError] = useState<string | null>(null);
-  const [createUserOpen, setCreateUserOpen] = useState(false);
-  const [passwordTarget, setPasswordTarget] = useState<number | null>(null);
-  const {
-    username: newUsername,
-    email: newUserEmail,
-    password: newUserPassword,
-    confirmation,
-  } = createUserDraft;
-  const passwordsMatch = newUserPassword === confirmation;
-  const [passwordDrafts, setPasswordDrafts] = useState<Record<number, string>>({});
-  const [grantAllCollections, setGrantAllCollections] = useState(false);
-  const [allCollectionsConfirmOpen, setAllCollectionsConfirmOpen] = useState(false);
-  const [includeDescendantsDraft, setIncludeDescendantsDraft] = useState<boolean | null>(null);
-  const [accessCollection, setAccessCollection] = useState<CollectionNodeRead | null>(null);
-  const [accessPickerOpen, setAccessPickerOpen] = useState(false);
-  const [chosenAccessUserId, setAccessUserId] = useState<number | "">("");
-  const accessUserId = users.some((row) => row.id === chosenAccessUserId && !row.is_superuser)
-    ? chosenAccessUserId
-    : "";
-  const [accessRole, setAccessRole] = useState<CollectionRole>("view");
-  const collectionCommand = useCollectionAccessCommand();
-  const printerCommand = usePrinterAccessCommand();
-  const accessBusy = collectionCommand.isPending
-    ? collectionCommand.variables.kind !== "revoke"
-      ? "save"
-      : `${collectionCommand.variables.collectionId}:${collectionCommand.variables.targetUserId}`
-    : null;
-  const accessCollectionId = grantAllCollections ? null : (accessCollection?.id ?? null);
-  const accessActorId = user?.is_superuser ? user.id : null;
-  const collectionPermissionsQuery = useQuery({
-    ...collectionAccessOptions(accessActorId, accessCollectionId),
-    enabled: accessActorId !== null && accessCollectionId !== null && activeSection === "access",
-  });
-  const collectionPermissions =
-    collectionPermissionsQuery.isError && accessDenied(collectionPermissionsQuery.error)
-      ? []
-      : (collectionPermissionsQuery.data ?? []);
-  const selectedUserPermission = collectionPermissions.find((row) => row.user_id === accessUserId);
-  const includeDescendants =
-    includeDescendantsDraft ?? selectedUserPermission?.include_descendants ?? true;
-  const canGrantCollectionAccess =
-    !usersQuery.isError &&
-    !usersQuery.isPending &&
-    accessUserId !== "" &&
-    accessBusy === null &&
-    (grantAllCollections ||
-      (accessCollection !== null &&
-        !collectionPermissionsQuery.isPending &&
-        !collectionPermissionsQuery.isError));
-  const accessPrintersQuery = usePrinters({
-    enabled: accessActorId !== null && activeSection === "access",
-  });
-  const accessPrinters =
-    accessPrintersQuery.isError && accessDenied(accessPrintersQuery.error)
-      ? []
-      : (accessPrintersQuery.data ?? []);
-  const [chosenPrinterAccessUserId, setPrinterAccessUserId] = useState<number | "">("");
-  const printerAccessUserId = users.some(
-    (row) => row.id === chosenPrinterAccessUserId && !row.is_superuser,
-  )
-    ? chosenPrinterAccessUserId
-    : "";
-  const [accessPrinterId, setAccessPrinterId] = useState<number | "">("");
-  const [printerAccessRole, setPrinterAccessRole] = useState<PrinterRole>("view");
-  const printerAccess = usePrinterAccess(
-    accessActorId,
-    accessPrinters,
-    activeSection === "access" &&
-      !!printerAccessUserId &&
-      !usersQuery.isError &&
-      !usersQuery.isPending &&
-      !accessPrintersQuery.isError,
-  );
-  const printerPermissions = printerAccess.flatMap(({ query }) =>
-    query.isError && accessDenied(query.error) ? [] : (query.data ?? []),
-  );
-  const selectedPrinterRead = printerAccess.find(
-    ({ printer }) => printer.id === accessPrinterId,
-  )?.query;
-  const printerAccessBusy = printerCommand.isPending
-    ? printerCommand.variables.kind === "grant"
-      ? "save"
-      : `${printerCommand.variables.printerId}:${printerCommand.variables.targetUserId}`
-    : null;
-  const [ownedReceipt, setOwnedReceipt] = useState<
-    (ApiKeyReceipt & { handoff: BrowserExtensionSetup | null; extension: boolean }) | null
-  >(null);
-  const receipt =
-    user &&
-    !keysDenied &&
-    ownedReceipt?.userId === user.id &&
-    ownedReceipt.session === getSessionVersion()
-      ? ownedReceipt
-      : null;
-  const newApiKey = receipt?.secret ?? null;
-  const [keyName, setKeyName] = useState("Programmatic access");
-  const [keyAccess, setKeyAccess] = useState<ApiKeyAccess>("account");
-  const [keyExpiry, setKeyExpiry] = useState("");
-  const keyBusy = keyCommand.isPending;
-  const extensionSetupReady = receipt?.handoff !== null && receipt?.handoff !== undefined;
+  const apiKeys = useApiKeyIssuing(activeSection === "access" || activeSection === "imports");
   const accountLive = useRef(true);
   const accountIdentity = useRef(user?.id ?? null);
   useEffect(() => {
@@ -830,10 +635,6 @@ export function SettingsPanel() {
     return (
       accountLive.current && session === getSessionVersion() && accountIdentity.current === user?.id
     );
-  }
-  function dismissReceipt() {
-    if (receipt?.handoff) discardBrowserExtensionSetup(receipt.handoff);
-    setOwnedReceipt(null);
   }
   const trashRead = useQuery({
     ...settingsTrashOptions(),
@@ -1020,26 +821,8 @@ export function SettingsPanel() {
   useEffect(() => {
     accountLive.current = true;
     const release = onAuthChange(() => {
-      setCreateUserDraft(EMPTY_CREATE_USER);
-      setShowNewUserPasswords(false);
-      setDeleteUserTarget(null);
-      setDeleteUserError(null);
-      setCreateUserOpen(false);
-      setPasswordDrafts({});
-      setPasswordTarget(null);
       setStorageTab("location");
       setMigrationOpen(false);
-      setOwnedReceipt(null);
-      setAccessCollection(null);
-      setGrantAllCollections(false);
-      setAllCollectionsConfirmOpen(false);
-      setIncludeDescendantsDraft(null);
-      setAccessPickerOpen(false);
-      setAccessUserId("");
-      setAccessRole("view");
-      setPrinterAccessUserId("");
-      setAccessPrinterId("");
-      setPrinterAccessRole("view");
       setRestoreTarget(null);
       setDeleteBackupTarget(null);
       setAdoptTarget(null);
@@ -1618,293 +1401,6 @@ export function SettingsPanel() {
     }
   }
 
-  async function issueApiKey(extension: boolean) {
-    if (!user || keyBusy || receipt || apiKeysQuery.isError || apiKeysQuery.isPending) return;
-    const session = getSessionVersion();
-    const username = user.username;
-    let handoffPrepared = false;
-    try {
-      const options: ApiKeyOptions = {};
-      if (!extension && keyAccess !== "account") options.access = keyAccess;
-      if (!extension && keyExpiry) options.expires_at = new Date(keyExpiry).toISOString();
-      await keyCommand.mutateAsync({
-        kind: "create",
-        userId: user.id,
-        session,
-        name: extension ? "Browser extension" : keyName.trim() || "Programmatic access",
-        options,
-        receiveReceipt: (result) => {
-          if (!accountCurrent(session)) return;
-          setOwnedReceipt({ ...result, handoff: null, extension });
-          if (extension) {
-            try {
-              const handoff = prepareBrowserExtensionSetup(
-                window.location.origin,
-                username,
-                result.secret,
-              );
-              handoffPrepared = true;
-              setOwnedReceipt({ ...result, handoff, extension });
-            } catch {
-              toast.error(t("settings.accountHandoffFailed"));
-            }
-          }
-        },
-      });
-      if (!accountCurrent(session)) return;
-      toast.success(
-        handoffPrepared
-          ? uiText("Extension setup prepared. Open the browser extension on this tab.")
-          : uiText("API key created. Copy it now; it will not be shown again."),
-      );
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-  function generateApiKey() {
-    return issueApiKey(false);
-  }
-  function setupBrowserExtension() {
-    return issueApiKey(true);
-  }
-  const [revokeKeyId, setRevokeKeyId] = useState<number | null>(null);
-  async function deleteApiKey(id: number) {
-    if (!user || keyBusy || apiKeysQuery.isError || apiKeysQuery.isPending) return;
-    const session = getSessionVersion();
-    try {
-      await keyCommand.mutateAsync({ kind: "revoke", id, userId: user.id, session });
-      if (!accountCurrent(session)) return;
-      if (receipt?.keyId === id) dismissReceipt();
-      toast.success(uiText("API key revoked."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-
-  async function copyApiKey() {
-    if (!newApiKey) return;
-    const session = getSessionVersion();
-    try {
-      await copyText(newApiKey);
-      if (accountCurrent(session)) toast.success(uiText("API key copied."));
-    } catch {
-      if (accountCurrent(session))
-        toast.error(uiText("Copy failed. Select the text and copy it manually."));
-    }
-  }
-
-  async function copyOrcaCommand() {
-    if (!newApiKey || !user) return;
-    const baseUrl = window.location.origin;
-    const command = [
-      "/usr/bin/python3",
-      "/path/to/printstash_orca_push.py",
-      "--url",
-      shellQuote(baseUrl),
-      "--username",
-      shellQuote(user.username),
-      "--api-key",
-      shellQuote(newApiKey),
-    ].join(" ");
-    const session = getSessionVersion();
-    try {
-      await copyText(command);
-      if (accountCurrent(session)) toast.success(uiText("OrcaSlicer command copied."));
-    } catch {
-      if (accountCurrent(session))
-        toast.error(uiText("Copy failed. Select the text and copy it manually."));
-    }
-  }
-
-  async function saveCollectionAccess() {
-    if (!user?.is_superuser || !canGrantCollectionAccess) return;
-    const session = getSessionVersion();
-    const grant = { actorId: user.id, session, targetUserId: accessUserId, role: accessRole };
-    try {
-      if (grantAllCollections) {
-        await collectionCommand.mutateAsync({ ...grant, kind: "grant-all" });
-        if (accountCurrent(session)) {
-          setAllCollectionsConfirmOpen(false);
-          toast.success(uiText("Access granted to all collections."));
-        }
-      } else if (accessCollection !== null) {
-        await collectionCommand.mutateAsync({
-          ...grant,
-          kind: "grant",
-          collectionId: accessCollection.id,
-          includeDescendants,
-        });
-        if (accountCurrent(session)) toast.success(uiText("Collection access saved."));
-      }
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-  async function removeCollectionAccess(collectionId: number, targetUserId: number) {
-    if (
-      !user?.is_superuser ||
-      usersQuery.isError ||
-      usersQuery.isPending ||
-      collectionPermissionsQuery.isError ||
-      collectionPermissionsQuery.isPending ||
-      accessBusy !== null
-    )
-      return;
-    const session = getSessionVersion();
-    try {
-      await collectionCommand.mutateAsync({
-        kind: "revoke",
-        actorId: user.id,
-        session,
-        collectionId,
-        targetUserId,
-      });
-      if (accountCurrent(session)) toast.success(uiText("Collection access removed."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-  async function savePrinterAccess() {
-    if (
-      !user?.is_superuser ||
-      usersQuery.isError ||
-      usersQuery.isPending ||
-      accessPrintersQuery.isError ||
-      selectedPrinterRead?.isError ||
-      !selectedPrinterRead?.isSuccess ||
-      printerAccessBusy !== null ||
-      !printerAccessUserId ||
-      !accessPrinterId
-    )
-      return;
-    const session = getSessionVersion();
-    try {
-      await printerCommand.mutateAsync({
-        kind: "grant",
-        actorId: user.id,
-        session,
-        printerId: accessPrinterId,
-        targetUserId: printerAccessUserId,
-        role: printerAccessRole,
-      });
-      if (accountCurrent(session)) toast.success(uiText("Printer access saved."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-  async function removePrinterAccess(printerId: number, targetUserId: number) {
-    const read = printerAccess.find(({ printer }) => printer.id === printerId)?.query;
-    if (
-      !user?.is_superuser ||
-      usersQuery.isError ||
-      usersQuery.isPending ||
-      accessPrintersQuery.isError ||
-      read?.isError ||
-      !read?.isSuccess ||
-      printerAccessBusy !== null
-    )
-      return;
-    const session = getSessionVersion();
-    try {
-      await printerCommand.mutateAsync({
-        kind: "revoke",
-        actorId: user.id,
-        session,
-        printerId,
-        targetUserId,
-      });
-      if (accountCurrent(session)) toast.success(uiText("Printer access removed."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-  async function createUser() {
-    if (!user?.is_superuser || usersBusy !== null || usersQuery.isError || usersQuery.isPending)
-      return;
-    const captured = createUserDraft;
-    const username = captured.username.trim();
-    const password = captured.password;
-    if (username.length < 3 || password.length < 8 || password !== captured.confirmation) return;
-    const session = getSessionVersion();
-    try {
-      await userCommand.mutateAsync({
-        kind: "create",
-        userId: user.id,
-        session,
-        payload: { username, password, email: captured.email.trim() || null },
-      });
-      if (!accountCurrent(session)) return;
-      setCreateUserDraft((current) => (current === captured ? EMPTY_CREATE_USER : current));
-      setCreateUserOpen(false);
-      setShowNewUserPasswords(false);
-      toast.success(uiText("User created."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-  async function patchUser(id: number, payload: UserUpdate) {
-    if (!user?.is_superuser || usersBusy !== null || usersQuery.isError || usersQuery.isPending)
-      return;
-    const session = getSessionVersion();
-    try {
-      await userCommand.mutateAsync({ kind: "update", id, payload, userId: user.id, session });
-      if (accountCurrent(session)) toast.success(uiText("User updated."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-  async function resetUserPassword(id: number) {
-    if (!user?.is_superuser || usersBusy !== null || usersQuery.isError || usersQuery.isPending)
-      return;
-    const captured = passwordDrafts[id];
-    const password = captured?.trim();
-    if (!password || password.length < 8) return;
-    const session = getSessionVersion();
-    try {
-      await userCommand.mutateAsync({ kind: "password", id, password, userId: user.id, session });
-      if (!accountCurrent(session)) return;
-      setPasswordDrafts((current) =>
-        current[id] === captured ? { ...current, [id]: "" } : current,
-      );
-      setPasswordTarget(null);
-      toast.success(uiText("Password reset."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-  async function deactivateUser(id: number) {
-    if (!user?.is_superuser || usersBusy !== null || usersQuery.isError || usersQuery.isPending)
-      return;
-    const session = getSessionVersion();
-    try {
-      await userCommand.mutateAsync({ kind: "deactivate", id, userId: user.id, session });
-      if (accountCurrent(session)) toast.success(uiText("User deactivated."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-
-  async function deleteUser(id: number) {
-    if (!user?.is_superuser || id === user.id || usersBusy !== null || !usersQuery.isSuccess)
-      return;
-    setDeleteUserError(null);
-    const session = getSessionVersion();
-    try {
-      await userCommand.mutateAsync({ kind: "remove", id, userId: user.id, session });
-      if (!accountCurrent(session)) return;
-      setDeleteUserTarget(null);
-      toast.success(uiText("User deleted."));
-    } catch (error) {
-      if (accountCurrent(session)) setDeleteUserError(userMessage(error));
-    }
-  }
-
-  function closeCreateUser() {
-    if (usersBusy === "create") return;
-    setCreateUserOpen(false);
-    setShowNewUserPasswords(false);
-  }
-
   async function confirmRestart() {
     setRestartBusy(true);
     try {
@@ -2299,21 +1795,6 @@ export function SettingsPanel() {
       value: stats ? `${stats.tag_count}` : "...",
     },
   ];
-
-  const nonSuperUsers = users.filter((row) => !row.is_superuser);
-  const activeAccessUser = accessUserId
-    ? users.find((row) => row.id === Number(accessUserId))
-    : null;
-  const selectedUserPermissions = accessUserId
-    ? collectionPermissions.filter((row) => row.user_id === Number(accessUserId))
-    : [];
-  const selectedPrinterPermissions = printerAccessUserId
-    ? printerPermissions.filter((row) => row.user_id === Number(printerAccessUserId))
-    : [];
-  const printerById = new Map(accessPrinters.map((row) => [row.id, row]));
-  const activePrinterAccessUser = printerAccessUserId
-    ? users.find((row) => row.id === Number(printerAccessUserId))
-    : null;
 
   const reviewExpiredButton = (
     <Button
@@ -2757,20 +2238,6 @@ export function SettingsPanel() {
   return (
     <Localized>
       <div ref={frame} className="settings-frame">
-        <ConfirmModal
-          open={revokeKeyId !== null}
-          onClose={() => setRevokeKeyId(null)}
-          onConfirm={() => {
-            const id = revokeKeyId;
-            setRevokeKeyId(null);
-            if (id !== null) void deleteApiKey(id);
-          }}
-          title={uiText("Revoke this API key?")}
-          description={uiText(
-            "Anything using this key stops working immediately. This cannot be undone.",
-          )}
-          confirmLabel={uiText("Revoke API key")}
-        />
         <ConfirmModal
           open={restartConfirmOpen}
           variant="default"
@@ -3459,1078 +2926,7 @@ export function SettingsPanel() {
               </div>
             )}
 
-            {activeSection === "access" && (
-              <div className="settings-grouped">
-                {user?.is_superuser && (
-                  <SettingsCard
-                    title={uiText("Users")}
-                    description={uiText("Manage accounts, administrator access, and passwords.")}
-                    action={
-                      <Button
-                        size="sm"
-                        onClick={() => setCreateUserOpen(true)}
-                        disabled={usersQuery.isError}
-                      >
-                        {t("Create user")}
-                      </Button>
-                    }
-                  >
-                    <div className="space-y-4 py-4">
-                      <Modal
-                        open={createUserOpen}
-                        onClose={closeCreateUser}
-                        title={t("Create user")}
-                        description={uiText(
-                          "Choose the credentials this person will use to sign in.",
-                        )}
-                        className="settings-dialog sm:max-w-md"
-                        footer={
-                          <>
-                            <Button
-                              variant="outline"
-                              onClick={closeCreateUser}
-                              disabled={usersBusy === "create"}
-                            >
-                              {t("Cancel")}
-                            </Button>
-                            <Button
-                              type="submit"
-                              form="create-user-form"
-                              loading={usersBusy === "create"}
-                              disabled={usersBusy !== null || !usersQuery.isSuccess}
-                            >
-                              {uiText("Create")}
-                            </Button>
-                          </>
-                        }
-                      >
-                        <form
-                          id="create-user-form"
-                          className="grid gap-4"
-                          {...createUserValidation.formProps}
-                          onSubmit={(event) =>
-                            createUserValidation.handle(event, () => {
-                              event.preventDefault();
-                              void createUser();
-                            })
-                          }
-                        >
-                          <FieldErrors errors={createUserValidation.errors}>
-                            <FormField htmlFor="new-user-username" label={uiText("Username")}>
-                              <Input
-                                id="new-user-username"
-                                value={newUsername}
-                                onChange={(event) =>
-                                  setCreateUserDraft((current) => ({
-                                    ...current,
-                                    username: event.target.value,
-                                  }))
-                                }
-                                minLength={3}
-                                maxLength={128}
-                                autoComplete="off"
-                                required
-                              />
-                            </FormField>
-                            <FormField htmlFor="new-user-email" label={uiText("Email")} optional>
-                              <Input
-                                id="new-user-email"
-                                value={newUserEmail}
-                                onChange={(event) =>
-                                  setCreateUserDraft((current) => ({
-                                    ...current,
-                                    email: event.target.value,
-                                  }))
-                                }
-                                type="email"
-                                maxLength={255}
-                                autoComplete="off"
-                              />
-                            </FormField>
-                            <FormField
-                              htmlFor="new-user-password"
-                              label={uiText("Initial password")}
-                              hint={uiText("Initial password: at least 8 characters.")}
-                              hintId="new-user-password-help"
-                            >
-                              <div className="relative">
-                                <Input
-                                  id="new-user-password"
-                                  value={newUserPassword}
-                                  onChange={(event) =>
-                                    setCreateUserDraft((current) => ({
-                                      ...current,
-                                      password: event.target.value,
-                                    }))
-                                  }
-                                  className="pe-10"
-                                  type={showNewUserPasswords ? "text" : "password"}
-                                  minLength={8}
-                                  maxLength={256}
-                                  autoComplete="new-password"
-                                  aria-describedby="new-user-password-help"
-                                  required
-                                />
-                                <PasswordToggle
-                                  visible={showNewUserPasswords}
-                                  onToggle={() => setShowNewUserPasswords((visible) => !visible)}
-                                  controls="new-user-password new-user-confirmation"
-                                  label={uiText(
-                                    showNewUserPasswords ? "Hide passwords" : "Show passwords",
-                                  )}
-                                />
-                              </div>
-                            </FormField>
-                            <FormField
-                              htmlFor="new-user-confirmation"
-                              label={uiText("Confirm password")}
-                              errorId="new-user-password-mismatch"
-                              error={
-                                confirmation !== "" && !passwordsMatch
-                                  ? uiText("Passwords do not match.")
-                                  : undefined
-                              }
-                            >
-                              <Input
-                                id="new-user-confirmation"
-                                value={confirmation}
-                                onChange={(event) =>
-                                  setCreateUserDraft((current) => ({
-                                    ...current,
-                                    confirmation: event.target.value,
-                                  }))
-                                }
-                                type={showNewUserPasswords ? "text" : "password"}
-                                maxLength={256}
-                                autoComplete="new-password"
-                                aria-invalid={confirmation !== "" && !passwordsMatch}
-                                aria-describedby={
-                                  confirmation !== "" && !passwordsMatch
-                                    ? "new-user-password-mismatch"
-                                    : undefined
-                                }
-                                required
-                              />
-                            </FormField>
-                          </FieldErrors>
-                        </form>
-                      </Modal>
-
-                      <div className="space-y-2">
-                        {usersQuery.isError && (
-                          <div role="alert" className="flex items-center gap-2 text-sm">
-                            <p>{t("settings.accountUsersFailed")}</p>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => void usersQuery.refetch()}
-                            >
-                              {t("Retry")}
-                            </Button>
-                          </div>
-                        )}
-                        {usersQuery.isPending ? (
-                          <p role="status">{t("Loading…")}</p>
-                        ) : usersQuery.isError && users.length === 0 ? null : users.length === 0 ? (
-                          <p className="text-sm text-muted-foreground">{uiText("No users.")}</p>
-                        ) : (
-                          <div className="settings-users-table">
-                            <div
-                              aria-hidden
-                              data-user-columns
-                              className="items-center pb-3 text-sm text-muted-foreground"
-                            >
-                              <span>{uiText("User")}</span>
-                              <span>{uiText("Role")}</span>
-                              <span>{uiText("Created")}</span>
-                              <span />
-                            </div>
-                            {users.map((row) => (
-                              <div
-                                key={row.id}
-                                role="group"
-                                aria-label={`${uiText("User")}: ${row.username}`}
-                                data-user-columns
-                                className="border-t border-border py-3"
-                              >
-                                <div data-user-columns className="items-center">
-                                  <div className="flex min-w-0 items-center gap-3">
-                                    <span
-                                      aria-hidden
-                                      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground/10 text-sm font-semibold uppercase"
-                                    >
-                                      {row.username.slice(0, 1)}
-                                    </span>
-                                    <div className="min-w-0">
-                                      <div className="flex flex-wrap items-center gap-2">
-                                        <p className="settings-list-title wrap-anywhere">
-                                          {row.username}
-                                        </p>
-                                        {row.id === user?.id && (
-                                          <Badge variant="secondary">{uiText("You")}</Badge>
-                                        )}
-                                      </div>
-                                      <p className="settings-list-meta wrap-anywhere">
-                                        {row.email || uiText("No email")}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <div className="flex items-center gap-2 text-sm">
-                                    <span
-                                      aria-hidden
-                                      className={cn(
-                                        "size-1.5 shrink-0 rounded-full",
-                                        !row.is_active
-                                          ? "bg-destructive"
-                                          : row.is_superuser
-                                            ? "bg-primary"
-                                            : "bg-muted-foreground/50",
-                                      )}
-                                    />
-                                    {!row.is_active
-                                      ? uiText("Disabled")
-                                      : row.is_superuser
-                                        ? uiText("Admin")
-                                        : uiText("Member")}
-                                  </div>
-                                  <p className="text-sm text-muted-foreground">
-                                    {formatDate(row.created_at)}
-                                  </p>
-                                  <div className="flex flex-wrap items-center justify-end gap-1.5">
-                                    <button
-                                      type="button"
-                                      disabled={
-                                        usersBusy !== null ||
-                                        usersQuery.isError ||
-                                        usersQuery.isPending
-                                      }
-                                      onClick={() => setPasswordTarget(row.id)}
-                                      className={BTN_SECONDARY}
-                                    >
-                                      {uiText("Reset password")}
-                                    </button>
-                                    <SettingsRowMenu
-                                      label={uiText("More actions for {value1}", {
-                                        value1: row.username,
-                                      })}
-                                      disabled={
-                                        usersBusy !== null ||
-                                        usersQuery.isError ||
-                                        usersQuery.isPending
-                                      }
-                                      items={[
-                                        {
-                                          label: row.is_superuser
-                                            ? uiText("Remove admin")
-                                            : uiText("Make admin"),
-                                          onSelect: () =>
-                                            patchUser(row.id, { is_superuser: !row.is_superuser }),
-                                        },
-                                        {
-                                          label: row.is_active
-                                            ? uiText("Disable")
-                                            : uiText("Enable"),
-                                          danger: row.is_active,
-                                          onSelect: () =>
-                                            row.is_active
-                                              ? deactivateUser(row.id)
-                                              : patchUser(row.id, { is_active: true }),
-                                        },
-                                        ...(row.id === user.id
-                                          ? []
-                                          : [
-                                              {
-                                                label: uiText("Delete user…"),
-                                                danger: true,
-                                                onSelect: () => {
-                                                  setDeleteUserError(null);
-                                                  setDeleteUserTarget(row.id);
-                                                },
-                                              },
-                                            ]),
-                                      ]}
-                                    />
-                                  </div>
-                                </div>
-                                <ConfirmModal
-                                  open={deleteUserTarget === row.id}
-                                  onClose={() => {
-                                    if (usersBusy !== row.id) setDeleteUserTarget(null);
-                                  }}
-                                  onConfirm={() => void deleteUser(row.id)}
-                                  busy={usersBusy === row.id}
-                                  confirmDisabled={!usersQuery.isSuccess || usersBusy !== null}
-                                  title={uiText("Delete user")}
-                                  description={uiText(
-                                    "{value1} will lose access and disappear from the user list. Their activity history will be kept.",
-                                    { value1: row.username },
-                                  )}
-                                  confirmLabel={uiText("Delete user")}
-                                >
-                                  {deleteUserTarget === row.id && deleteUserError && (
-                                    <p role="alert" className="text-sm text-destructive">
-                                      {deleteUserError}
-                                    </p>
-                                  )}
-                                </ConfirmModal>
-                                <ConfirmModal
-                                  open={passwordTarget === row.id}
-                                  onClose={() => setPasswordTarget(null)}
-                                  onConfirm={() => void resetUserPassword(row.id)}
-                                  variant="default"
-                                  busy={usersBusy === row.id}
-                                  title={uiText("Reset password")}
-                                  description={uiText("Set a new password for {value1}.", {
-                                    value1: row.username,
-                                  })}
-                                  confirmLabel={uiText("Reset password")}
-                                  confirmDisabled={
-                                    usersBusy !== null ||
-                                    usersQuery.isError ||
-                                    usersQuery.isPending ||
-                                    (passwordDrafts[row.id]?.trim().length ?? 0) < 8
-                                  }
-                                >
-                                  <label className="grid gap-2 text-sm font-medium">
-                                    {uiText("New password")}
-                                    <Input
-                                      value={passwordDrafts[row.id] ?? ""}
-                                      onChange={(event) =>
-                                        setPasswordDrafts((current) => ({
-                                          ...current,
-                                          [row.id]: event.target.value,
-                                        }))
-                                      }
-                                      type="password"
-                                      autoComplete="new-password"
-                                    />
-                                  </label>
-                                </ConfirmModal>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </SettingsCard>
-                )}
-
-                {user?.is_superuser && (
-                  <SettingsCard
-                    title={uiText("Collection access")}
-                    description={uiText(
-                      "Assign view, edit, or admin access to collections for a user.",
-                    )}
-                  >
-                    <div className="space-y-4 py-4">
-                      <div className="settings-access-fields">
-                        <label className="settings-preference-row">
-                          <span className="text-field font-medium text-foreground">
-                            {uiText("User")}
-                          </span>
-                          <select
-                            value={accessUserId}
-                            disabled={usersQuery.isError || usersQuery.isPending}
-                            onChange={(event) => {
-                              setAccessUserId(event.target.value ? Number(event.target.value) : "");
-                              setIncludeDescendantsDraft(null);
-                            }}
-                            className={INPUT}
-                          >
-                            <option value="">{uiText("Select user")}</option>
-                            {nonSuperUsers.map((row) => (
-                              <option key={row.id} value={row.id}>
-                                {row.username}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <div className="settings-preference-row">
-                          <span className="text-field font-medium text-foreground">
-                            {uiText("Collection")}
-                          </span>
-                          <DropdownMenu
-                            open={accessPickerOpen}
-                            onOpenChange={setAccessPickerOpen}
-                            role="dialog"
-                            aria-label={uiText("Collection access")}
-                            align="start"
-                            portal
-                            contentClassName="w-80 max-w-[90vw] border border-border bg-popover p-2 text-popover-foreground shadow-lg"
-                            trigger={
-                              <button
-                                type="button"
-                                data-menu-trigger
-                                disabled={grantAllCollections}
-                                onClick={() => setAccessPickerOpen((open) => !open)}
-                                aria-haspopup="dialog"
-                                aria-expanded={accessPickerOpen}
-                                className={cn(INPUT, "dropdown-field w-full truncate text-left")}
-                              >
-                                {grantAllCollections
-                                  ? uiText("All collections")
-                                  : (accessCollection?.display_path ?? uiText("Select collection"))}
-                              </button>
-                            }
-                          >
-                            <CollectionPicker
-                              minRole="view"
-                              selectedPath={accessCollection?.path ?? null}
-                              emptyLabel={uiText("No collections found.")}
-                              onSelect={(collection) => {
-                                setAccessCollection(collection);
-                                setIncludeDescendantsDraft(null);
-                                setAccessPickerOpen(false);
-                              }}
-                            />
-                          </DropdownMenu>
-                        </div>
-                        <label className="settings-preference-row">
-                          <span className="text-field font-medium text-foreground">
-                            {uiText("Role")}
-                          </span>
-                          <select
-                            value={accessRole}
-                            onChange={(event) =>
-                              setAccessRole(selectedOption(COLLECTION_ROLES, event.target.value))
-                            }
-                            className={INPUT}
-                            disabled={
-                              usersQuery.isError ||
-                              usersQuery.isPending ||
-                              !accessUserId ||
-                              (!grantAllCollections && !accessCollection)
-                            }
-                          >
-                            <option value="view">{uiText("View")}</option>
-                            <option value="edit">{uiText("Edit")}</option>
-                            <option value="admin">{uiText("Admin")}</option>
-                          </select>
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            grantAllCollections
-                              ? setAllCollectionsConfirmOpen(true)
-                              : void saveCollectionAccess()
-                          }
-                          disabled={!canGrantCollectionAccess}
-                          className={`${BTN_PRIMARY} settings-access-submit`}
-                        >
-                          {accessBusy === "save" ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <ShieldCheck className="h-3.5 w-3.5" />
-                          )}
-                          {uiText("Grant")}
-                        </button>
-                      </div>
-                      <div className="flex flex-wrap gap-x-6 gap-y-3">
-                        <label className="flex items-center gap-2 text-sm">
-                          <Checkbox
-                            ariaLabel={uiText("Select all collections")}
-                            checked={grantAllCollections}
-                            onChange={setGrantAllCollections}
-                            disabled={accessBusy !== null}
-                          />
-                          {uiText("Select all collections")}
-                        </label>
-                        {!grantAllCollections && (
-                          <label className="flex items-center gap-2 text-sm">
-                            <Checkbox
-                              ariaLabel={uiText("Include sub-collections")}
-                              checked={includeDescendants}
-                              onChange={setIncludeDescendantsDraft}
-                              disabled={
-                                accessBusy !== null ||
-                                !accessCollection ||
-                                collectionPermissionsQuery.isPending ||
-                                collectionPermissionsQuery.isError
-                              }
-                            />
-                            {uiText("Include sub-collections")}
-                          </label>
-                        )}
-                      </div>
-                      <ConfirmModal
-                        open={allCollectionsConfirmOpen}
-                        onClose={() => setAllCollectionsConfirmOpen(false)}
-                        onConfirm={() => void saveCollectionAccess()}
-                        title={uiText("Grant access to all collections?")}
-                        description={uiText(
-                          "This applies the selected role to every current top-level collection and its sub-collections. Existing grants on those top-level collections will be updated.",
-                        )}
-                        variant="default"
-                        confirmLabel={uiText("Grant access")}
-                        confirmDisabled={!canGrantCollectionAccess}
-                        busy={accessBusy === "save"}
-                      />
-                      {(!accessUserId || (!grantAllCollections && !accessCollection)) && (
-                        <p className="settings-row-hint">
-                          {uiText("Choose a user and a collection to grant access.")}
-                        </p>
-                      )}
-
-                      <div
-                        role="list"
-                        aria-label={uiText("Collection access")}
-                        className="border-t border-border"
-                      >
-                        {grantAllCollections ? (
-                          <p className="py-4 text-sm text-muted-foreground">
-                            {uiText(
-                              "All collections includes sub-collections. Select an individual collection to review its grants.",
-                            )}
-                          </p>
-                        ) : !accessCollection ? (
-                          <p className="py-4 text-sm text-muted-foreground">
-                            {uiText("Select a collection to review grants.")}
-                          </p>
-                        ) : collectionPermissionsQuery.isError ? (
-                          <div role="alert" className="flex items-center gap-2 py-4 text-sm">
-                            <span>{uiText("Collection access could not be loaded.")}</span>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => void collectionPermissionsQuery.refetch()}
-                            >
-                              <RefreshCw className="h-4 w-4" aria-hidden />
-                              {uiText("Retry")}
-                            </Button>
-                          </div>
-                        ) : collectionPermissionsQuery.isPending ? (
-                          <p role="status" className="py-4 text-sm text-muted-foreground">
-                            {uiText("Loading…")}
-                          </p>
-                        ) : !accessUserId ? (
-                          <p className="py-4 text-sm text-muted-foreground">
-                            {uiText("Select a user to review collection grants.")}
-                          </p>
-                        ) : selectedUserPermissions.length === 0 ? (
-                          <p className="py-4 text-sm text-muted-foreground">
-                            {activeAccessUser?.username ?? uiText("User")}
-                            {uiText(" has no direct collection access.")}
-                          </p>
-                        ) : (
-                          selectedUserPermissions.map((row) => {
-                            const busyKey = `${row.collection_id}:${row.user_id}`;
-                            return (
-                              <div
-                                key={`${row.collection_id}:${row.user_id}`}
-                                role="listitem"
-                                className="settings-list-row"
-                              >
-                                <div className="min-w-0">
-                                  <p className="settings-list-title truncate">
-                                    {accessCollection?.display_path ??
-                                      uiText("Collection #{value1}", {
-                                        value1: String(row.collection_id),
-                                      })}
-                                  </p>
-                                  <p className="settings-list-meta">
-                                    {accessCollection?.model_count ?? 0}
-                                    {uiText(" models")}
-                                    {" · "}
-                                    {row.include_descendants
-                                      ? uiText("Includes sub-collections")
-                                      : uiText("This collection only")}
-                                  </p>
-                                </div>
-                                <div>
-                                  <span className="settings-status">{row.role}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      removeCollectionAccess(row.collection_id, row.user_id)
-                                    }
-                                    disabled={
-                                      usersQuery.isError ||
-                                      usersQuery.isPending ||
-                                      accessBusy !== null ||
-                                      collectionPermissionsQuery.isError ||
-                                      collectionPermissionsQuery.isPending
-                                    }
-                                    className={cn(BTN_SECONDARY, "text-destructive")}
-                                    aria-label={uiText("Remove collection access")}
-                                  >
-                                    {accessBusy === busyKey && (
-                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                    )}
-                                    {uiText("Remove")}
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
-                    </div>
-                  </SettingsCard>
-                )}
-
-                {user?.is_superuser && (
-                  <SettingsCard
-                    title={uiText("Printer access")}
-                    description={uiText(
-                      "Grant access per printer. Roles build from view to print, machine control, and administration.",
-                    )}
-                  >
-                    <div className="space-y-4 py-4">
-                      <div className="settings-access-fields">
-                        <label className="settings-preference-row">
-                          <span className="text-field font-medium text-foreground">
-                            {uiText("User")}
-                          </span>
-                          <select
-                            value={printerAccessUserId}
-                            onChange={(event) => {
-                              setPrinterAccessUserId(
-                                event.target.value ? Number(event.target.value) : "",
-                              );
-                              setAccessPrinterId("");
-                            }}
-                            className={INPUT}
-                            disabled={usersQuery.isError || usersQuery.isPending}
-                          >
-                            <option value="">{uiText("Choose printer user")}</option>
-                            {nonSuperUsers.map((row) => (
-                              <option key={row.id} value={row.id}>
-                                {row.username}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label className="settings-preference-row">
-                          <span className="text-field font-medium text-foreground">
-                            {uiText("Printer")}
-                          </span>
-                          <select
-                            value={accessPrinterId}
-                            onChange={(event) => {
-                              const printerId = event.target.value
-                                ? Number(event.target.value)
-                                : "";
-                              setAccessPrinterId(printerId);
-                              const existing = printerPermissions.find(
-                                (row) =>
-                                  row.printer_id === printerId &&
-                                  row.user_id === Number(printerAccessUserId),
-                              );
-                              setPrinterAccessRole(existing?.role ?? "view");
-                            }}
-                            className={INPUT}
-                            disabled={
-                              usersQuery.isError ||
-                              usersQuery.isPending ||
-                              !printerAccessUserId ||
-                              accessPrintersQuery.isPending ||
-                              accessPrintersQuery.isError
-                            }
-                          >
-                            <option value="">{uiText("Select printer")}</option>
-                            {accessPrinters.map((row) => (
-                              <option key={row.id} value={row.id}>
-                                {row.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <div className="settings-preference-row">
-                          <span>
-                            <label htmlFor="printer-access-role">{uiText("Role")}</label>
-                            <span
-                              id="printer-access-role-hint"
-                              className="settings-row-hint sr-only"
-                            >
-                              {uiText(
-                                "View: status and history · Print: send and start jobs · Control: pause, cancel, temperatures, homing, emergency stop · Admin: settings, files, routing, and maintenance",
-                              )}
-                            </span>
-                          </span>
-                          <select
-                            id="printer-access-role"
-                            aria-describedby="printer-access-role-hint"
-                            value={printerAccessRole}
-                            onChange={(event) =>
-                              setPrinterAccessRole(
-                                selectedOption(PRINTER_ROLES, event.target.value),
-                              )
-                            }
-                            className={INPUT}
-                            disabled={
-                              usersQuery.isError ||
-                              usersQuery.isPending ||
-                              !printerAccessUserId ||
-                              !accessPrinterId ||
-                              !selectedPrinterRead?.isSuccess ||
-                              selectedPrinterRead.isError ||
-                              accessPrintersQuery.isPending ||
-                              accessPrintersQuery.isError
-                            }
-                          >
-                            <option value="view">{uiText("View")}</option>
-                            <option value="print">{uiText("Print")}</option>
-                            <option value="control">{uiText("Control")}</option>
-                            <option value="admin">{uiText("Admin")}</option>
-                          </select>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={savePrinterAccess}
-                          disabled={
-                            usersQuery.isError ||
-                            usersQuery.isPending ||
-                            !printerAccessUserId ||
-                            !accessPrinterId ||
-                            printerAccessBusy !== null ||
-                            accessPrintersQuery.isError ||
-                            !selectedPrinterRead?.isSuccess ||
-                            selectedPrinterRead.isError
-                          }
-                          className={`${BTN_PRIMARY} settings-access-submit`}
-                        >
-                          {printerAccessBusy === "save" ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <ShieldCheck className="h-3.5 w-3.5" />
-                          )}
-                          {uiText("Save")}
-                        </button>
-                      </div>
-                      {printerAccessUserId && accessPrinterId && (
-                        <CameraGrantField
-                          key={`${accessPrinterId}:${printerAccessUserId}`}
-                          printer={Number(accessPrinterId)}
-                          user={Number(printerAccessUserId)}
-                        />
-                      )}
-                      <dl className="grid gap-2 @min-[32rem]:grid-cols-2 @min-[60rem]:grid-cols-4">
-                        {[
-                          {
-                            key: "view",
-                            role: uiText("View"),
-                            detail: uiText("Status and history"),
-                          },
-                          {
-                            key: "print",
-                            role: uiText("Print"),
-                            detail: uiText("Send and start jobs"),
-                          },
-                          {
-                            key: "control",
-                            role: uiText("Control"),
-                            detail: uiText("Pause, cancel, temperatures, homing, emergency stop"),
-                          },
-                          {
-                            key: "admin",
-                            role: uiText("Admin"),
-                            detail: uiText("Settings, files, routing, and maintenance"),
-                          },
-                        ].map(({ key, role, detail }) => (
-                          <div
-                            key={key}
-                            className="rounded-md border border-border bg-muted/30 px-3 py-2"
-                          >
-                            <dt className="text-sm font-semibold">{role}</dt>
-                            <dd className="mt-0.5 text-sm text-muted-foreground">{detail}</dd>
-                          </div>
-                        ))}
-                      </dl>
-
-                      {accessPrintersQuery.isError && (
-                        <div role="alert" className="flex items-center gap-2 text-sm">
-                          <p>{t("settings.accessPrintersFailed")}</p>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => void accessPrintersQuery.refetch()}
-                          >
-                            {t("Retry")}
-                          </Button>
-                        </div>
-                      )}
-                      {accessPrintersQuery.isPending && <p role="status">{t("Loading…")}</p>}
-                      {printerAccessUserId &&
-                        printerAccess.map(({ printer, query }) =>
-                          query.isError ? (
-                            <div
-                              key={printer.id}
-                              role="alert"
-                              className="flex items-center gap-2 text-sm"
-                            >
-                              <p>{t("settings.accessPrinterFailed", { name: printer.name })}</p>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => void query.refetch()}
-                              >
-                                {t("Retry")}
-                              </Button>
-                            </div>
-                          ) : query.isPending ? (
-                            <p key={printer.id} role="status">
-                              {t("settings.accessPrinterLoading", { name: printer.name })}
-                            </p>
-                          ) : null,
-                        )}
-
-                      <div
-                        role="list"
-                        aria-label={uiText("Printer access")}
-                        className="border-t border-border"
-                      >
-                        {!printerAccessUserId ? (
-                          <p className="py-4 text-sm text-muted-foreground">
-                            {uiText("Select a user to review printer grants.")}
-                          </p>
-                        ) : accessPrintersQuery.isError ||
-                          accessPrintersQuery.isPending ||
-                          (printerAccess.some(({ query }) => query.isError || query.isPending) &&
-                            selectedPrinterPermissions.length ===
-                              0) ? null : selectedPrinterPermissions.length === 0 ? (
-                          <p className="py-4 text-sm text-muted-foreground">
-                            {activePrinterAccessUser?.username ?? uiText("User")}
-                            {uiText(" has no direct printer access.")}
-                          </p>
-                        ) : (
-                          selectedPrinterPermissions.map((row) => {
-                            const printer = printerById.get(row.printer_id);
-                            const busyKey = `${row.printer_id}:${row.user_id}`;
-                            return (
-                              <div key={busyKey} role="listitem" className="settings-list-row">
-                                <div className="min-w-0">
-                                  <p className="settings-list-title truncate">
-                                    {printer?.name ??
-                                      uiText("Printer #{value1}", {
-                                        value1: String(row.printer_id),
-                                      })}
-                                  </p>
-                                  <p className="settings-list-meta">
-                                    {printer?.group || uiText("Ungrouped")}
-                                  </p>
-                                </div>
-                                <div>
-                                  <span className="settings-status">{row.role}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => removePrinterAccess(row.printer_id, row.user_id)}
-                                    disabled={
-                                      usersQuery.isError ||
-                                      usersQuery.isPending ||
-                                      printerAccessBusy !== null ||
-                                      accessPrintersQuery.isError ||
-                                      printerAccess.find(
-                                        ({ printer }) => printer.id === row.printer_id,
-                                      )?.query.isError
-                                    }
-                                    className={cn(BTN_SECONDARY, "text-destructive")}
-                                    aria-label={uiText("Remove printer access")}
-                                  >
-                                    {printerAccessBusy === busyKey && (
-                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                    )}
-                                    {uiText("Remove")}
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
-                    </div>
-                  </SettingsCard>
-                )}
-
-                <SettingsCard
-                  title={uiText("API keys")}
-                  description={uiText(
-                    "Create and revoke credentials for scripts and integrations.",
-                  )}
-                >
-                  <div className="space-y-4 py-4">
-                    {!user ? (
-                      <p className="text-sm text-muted-foreground">
-                        {uiText("Sign in to create API keys.")}
-                      </p>
-                    ) : (
-                      <>
-                        <div className="grid gap-2 @min-[40rem]:grid-cols-[repeat(3,minmax(0,1fr))_auto] @min-[40rem]:items-end">
-                          <FormField htmlFor="api-key-name" label={uiText("Key name")}>
-                            <Input
-                              id="api-key-name"
-                              value={keyName}
-                              onChange={(event) => setKeyName(event.target.value)}
-                              className="max-w-none"
-                              maxLength={128}
-                            />
-                          </FormField>
-                          <FormField htmlFor="api-key-access" label={uiText("Permissions")}>
-                            <select
-                              id="api-key-access"
-                              className={cn(INPUT, "max-w-none")}
-                              value={keyAccess}
-                              onChange={(event) =>
-                                setKeyAccess(selectedOption(API_KEY_ACCESS, event.target.value))
-                              }
-                            >
-                              {API_KEY_ACCESS.map((access) => (
-                                <option key={access} value={access}>
-                                  {apiKeyAccessLabel(access)}
-                                </option>
-                              ))}
-                            </select>
-                          </FormField>
-                          <FormField
-                            htmlFor="api-key-expiry"
-                            label={uiText("Expires at (optional)")}
-                          >
-                            <Input
-                              id="api-key-expiry"
-                              type="datetime-local"
-                              value={keyExpiry}
-                              onChange={(event) => setKeyExpiry(event.target.value)}
-                              className="max-w-none"
-                            />
-                          </FormField>
-                          <Button
-                            type="button"
-                            onClick={generateApiKey}
-                            disabled={
-                              keyBusy ||
-                              receipt !== null ||
-                              apiKeysQuery.isError ||
-                              apiKeysQuery.isPending
-                            }
-                          >
-                            {uiText("Generate")}
-                          </Button>
-                        </div>
-
-                        {newApiKey && !receipt?.extension && (
-                          <div className="border border-primary/40 bg-primary/10 rounded p-3 space-y-2">
-                            <p className="text-xs text-muted-foreground">
-                              {uiText("Copy this key now. It will only be shown once.")}
-                            </p>
-                            <Button size="sm" variant="ghost" onClick={dismissReceipt}>
-                              {t("settings.accountDismissSecret")}
-                            </Button>
-                            <div className="flex items-center gap-2">
-                              <code className="flex-1 min-w-0 overflow-x-auto whitespace-nowrap rounded bg-muted px-3 py-2 text-xs text-foreground">
-                                {newApiKey}
-                              </code>
-                              <button
-                                type="button"
-                                onClick={copyApiKey}
-                                className={BTN_ICON}
-                                title={uiText("Copy API key")}
-                              >
-                                <Copy className="h-4 w-4" />
-                              </button>
-                              {apiKeys.find((key) => key.id === receipt?.keyId)?.access ===
-                                "account" && (
-                                <button
-                                  type="button"
-                                  onClick={copyOrcaCommand}
-                                  className={BTN_SECONDARY}
-                                  title={uiText("Copy OrcaSlicer post-processing command")}
-                                >
-                                  <Copy className="h-3.5 w-3.5" />
-                                  {uiText("Orca command")}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        )}
-
-                        <div>
-                          {apiKeysQuery.isError && (
-                            <div role="alert" className="flex items-center gap-2 text-sm">
-                              <p>{t("settings.accountKeysFailed")}</p>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => void apiKeysQuery.refetch()}
-                              >
-                                {t("Retry")}
-                              </Button>
-                            </div>
-                          )}
-                          {apiKeys.length > 0 && (
-                            <div
-                              aria-hidden
-                              className="grid grid-cols-[minmax(0,1fr)_11rem_7rem_6rem] gap-3 pb-2 text-sm text-muted-foreground"
-                            >
-                              <span>{uiText("Name")}</span>
-                              <span>{uiText("Token")}</span>
-                              <span>{uiText("Last used")}</span>
-                              <span />
-                            </div>
-                          )}
-                          {apiKeysQuery.isPending ? (
-                            <p role="status">{t("Loading…")}</p>
-                          ) : apiKeysQuery.isError &&
-                            apiKeys.length === 0 ? null : apiKeys.length === 0 ? (
-                            <p className="text-sm text-muted-foreground">
-                              {uiText("No active API keys.")}
-                            </p>
-                          ) : (
-                            apiKeys.map((key) => (
-                              <div
-                                key={key.id}
-                                role="group"
-                                aria-label={`${uiText("API key")}: ${key.name}`}
-                                className="grid grid-cols-[minmax(0,1fr)_11rem_7rem_6rem] items-center gap-3 border-t border-border py-2.5"
-                              >
-                                <div className="min-w-0">
-                                  <p className="truncate text-sm font-medium text-foreground">
-                                    {key.name}
-                                  </p>
-                                  <p className="text-sm text-muted-foreground">
-                                    {apiKeyAccessLabel(key.access)}
-                                    {key.expires_at &&
-                                      ` · ${uiText("Expires {value1}", { value1: formatDateTime(key.expires_at) })}`}
-                                  </p>
-                                </div>
-                                <p className="font-mono text-sm text-muted-foreground">
-                                  {key.prefix}…
-                                </p>
-                                <p className="text-sm text-muted-foreground">
-                                  {key.last_used_at ? uiText("Used") : uiText("Never used")}
-                                </p>
-                                <button
-                                  type="button"
-                                  onClick={() => setRevokeKeyId(key.id)}
-                                  disabled={
-                                    keyBusy || apiKeysQuery.isError || apiKeysQuery.isPending
-                                  }
-                                  className={cn(BTN_DANGER, "justify-self-end")}
-                                  aria-label={uiText("Revoke API key")}
-                                >
-                                  {uiText("settings.pairedBrowsers.revokeAction")}
-                                </button>
-                              </div>
-                            ))
-                          )}
-                        </div>
-
-                        <div className="border-t border-border pt-3">
-                          <p className="text-sm text-muted-foreground leading-relaxed">
-                            {uiText("Use your username with this API key on")}{" "}
-                            <code className="font-mono">/api/v1/auth/login</code>
-                            {uiText(
-                              ". The hook exchanges it for a JWT Bearer token, then uploads with the normal",
-                            )}{" "}
-                            <code className="font-mono">{uiText("Authorization")}</code>
-                            {uiText(" header.")}
-                          </p>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </SettingsCard>
-                {user && <McpConnectionCard key={user.id} userId={user.id} />}
-              </div>
-            )}
+            <AccessSettings active={activeSection === "access"} apiKeys={apiKeys} />
 
             {activeSection === "storage" && (
               <div className="settings-storage space-y-5">
@@ -5419,87 +3815,7 @@ export function SettingsPanel() {
               </div>
             )}
 
-            {activeSection === "imports" && (
-              <div className="settings-imports">
-                <MakerWorldConnectCard />
-                <ProviderConnectionsPanel />
-                {user && (
-                  <SettingsCard
-                    title={uiText("Browser extension")}
-                    description={uiText(
-                      "Install the extension, prepare a connection here, then open the extension in this tab to finish.",
-                    )}
-                    action={
-                      !extensionSetupReady && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={setupBrowserExtension}
-                          loading={keyBusy}
-                          disabled={
-                            receipt !== null || apiKeysQuery.isError || apiKeysQuery.isPending
-                          }
-                        >
-                          {uiText("Set up extension")}
-                        </Button>
-                      )
-                    }
-                  >
-                    <div
-                      className="space-y-3 py-3"
-                      hidden={!apiKeysQuery.isError && !receipt?.extension}
-                    >
-                      {apiKeysQuery.isError && (
-                        <div role="alert" className="flex items-center gap-2 text-sm">
-                          <p>{t("settings.accountKeysFailed")}</p>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => void apiKeysQuery.refetch()}
-                          >
-                            {t("Retry")}
-                          </Button>
-                        </div>
-                      )}
-                      {extensionSetupReady ? (
-                        <div role="status" className="space-y-1">
-                          <span className="settings-status">{uiText("Setup prepared")}</span>
-                          <p className="text-sm text-muted-foreground">
-                            {uiText(
-                              "Open the PrintStash extension on this tab to finish the verified connection.",
-                            )}
-                          </p>
-                        </div>
-                      ) : receipt?.extension && newApiKey ? (
-                        <div className="space-y-2">
-                          <p className="text-xs text-muted-foreground">
-                            {uiText("Copy this key now. It will only be shown once.")}
-                          </p>
-                          <div className="flex items-center gap-2">
-                            <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded bg-muted p-2 text-xs">
-                              {newApiKey}
-                            </code>
-                            <button
-                              type="button"
-                              onClick={copyApiKey}
-                              className={BTN_ICON}
-                              title={uiText("Copy API key")}
-                            >
-                              <Copy className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </div>
-                      ) : null}
-                      {receipt?.extension && (
-                        <Button size="sm" variant="ghost" onClick={dismissReceipt}>
-                          {t("settings.accountDismissSecret")}
-                        </Button>
-                      )}
-                    </div>
-                  </SettingsCard>
-                )}
-              </div>
-            )}
+            {activeSection === "imports" && <ImportsSettings apiKeys={apiKeys} />}
 
             {activeSection === "ai-search" && user?.is_superuser && <AiSearchSettings />}
 
