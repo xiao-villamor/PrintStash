@@ -20,8 +20,8 @@ from app.api import live_access
 from app.api.live_access import (
     ACCESS_UNVERIFIABLE,
     MAX_AGE_SECONDS,
-    LiveAccess,
-    LiveAccessEndedError,
+    SocketAccess,
+    SocketAccessEndedError,
 )
 from tests._bounds import happens
 
@@ -68,8 +68,12 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     return clock
 
 
-def _access(socket: RecordingSocket, still_allowed, confirmed_at: float) -> LiveAccess:
-    return LiveAccess(cast(WebSocket, socket), still_allowed, confirmed_at=confirmed_at)
+def _access(
+    socket: RecordingSocket, still_allowed, confirmed_at: float
+) -> SocketAccess:
+    return SocketAccess(
+        cast(WebSocket, socket), still_allowed, confirmed_at=confirmed_at
+    )
 
 
 class TestSend:
@@ -105,7 +109,7 @@ class TestSend:
         socket = RecordingSocket()
         access = _access(socket, too_slowly, clock.now - MAX_AGE_SECONDS)
 
-        with pytest.raises(LiveAccessEndedError):
+        with pytest.raises(SocketAccessEndedError):
             await access.send(FRAME)
 
         assert socket.sent == []
