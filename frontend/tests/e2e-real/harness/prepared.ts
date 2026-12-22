@@ -114,7 +114,10 @@ export function databaseTemplate(backend = BACKEND): Recipe {
   };
 }
 
-/** The production bundle. It holds no API address, so every installation can serve it. */
+/**
+ * The production bundle. It holds no API address, so every installation can serve it.
+ * Vite refuses a second build of a project, but each of these has its own directory.
+ */
 export const webBundle: Recipe = {
   name: "web",
   root: FRONTEND,
@@ -135,7 +138,7 @@ export const webBundle: Recipe = {
   ],
   build: async (directory, signal) => {
     const { VITE_API_URL: _address, ...env } = process.env;
-    const target = ["--outDir", directory, "--emptyOutDir", "--logLevel", "error"];
+    const target = ["--outDir", directory, "--emptyOutDir", "--logLevel", "error", "--bypass-lock"];
     await run("node_modules/.bin/vite", ["build", ...target], { cwd: FRONTEND, env, signal });
   },
 };

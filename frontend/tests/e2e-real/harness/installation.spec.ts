@@ -32,7 +32,7 @@ import {
   type Observation,
 } from "./installation.ts";
 import { leaveTraces, session } from "./journey.ts";
-import { BACKEND, FRONTEND, PYTHON, databaseTemplate, prepare } from "./prepared.ts";
+import { BACKEND, FRONTEND, PYTHON, databaseTemplate, prepare, webBundle } from "./prepared.ts";
 
 const ADMIN = { username: "harness-owner", password: "harness-password" };
 const CLI = join(FRONTEND, "tests/e2e-real/harness/cli.ts");
@@ -153,10 +153,16 @@ test.describe("start", () => {
     mkdirSync(home, { recursive: true });
     try {
       const first = await start(one, { admin: ADMIN, vault });
-      await start(two, { admin: ADMIN, vault });
+      const second = await start(two, { admin: ADMIN, vault });
       const owner = await session(first, ADMIN);
       await owner.finished(await owner.upload("only-in-one", "orca"));
 
+      for (const { api } of [first, second]) {
+        const { storage } = await (await fetch(`${api}/api/v1/health`)).json();
+        expect(storage.diagnostics.roots).toContainEqual(
+          expect.objectContaining({ role: "data", path: join(vault, "files") }),
+        );
+      }
       expect((await observe(one)).library?.models).toEqual(["only-in-one"]);
       expect((await observe(two)).library?.models).toEqual([]);
       expect(readdirSync(vault)).toEqual([]);
@@ -404,6 +410,24 @@ test.describe("database template", () => {
     expect(digest(database)).not.toBe(content);
     expect(digest(template)).toBe(content);
     expect(statSync(template).mode & 0o222).toBe(0);
+  });
+});
+
+test.describe("web bundle", () => {
+  test("is built by two starts at once", async ({ home }) => {
+    const cache = join(home, "cache");
+    try {
+      const [one, two] = await Promise.all([
+        prepare(webBundle, { cache }),
+        prepare(webBundle, { cache }),
+      ]);
+
+      expect(one).toBe(two);
+      expect(readdirSync(cache)).toHaveLength(1);
+      expect(existsSync(join(one, "index.html"))).toBe(true);
+    } finally {
+      execFileSync("rm", ["-rf", home]);
+    }
   });
 });
 
