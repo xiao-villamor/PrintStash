@@ -222,10 +222,13 @@ for published builds. Anything marked beta here remains beta.
   Multi-plate revision-wide estimates and material requirements are left unknown
   because the plates can use different settings; single-plate metadata is parsed.
 
-- Libraries of up to 25,000 collections and 100,000 Models are supported and
-  tested nightly at that size. Larger libraries work, but the collection
-  sidebar still loads the whole tree at once; beyond this size it slows
-  roughly in proportion.
+- Libraries of up to 25,000 collections and 100,000 Models are supported.
+  The Deep CI scale suite times the library reads at that size on a generated
+  SQLite library; it is started by hand, not on every change, and does not
+  measure imports, source scans, thumbnails or browser rendering. Larger
+  libraries are not tested. The collection sidebar loads one level at a time,
+  in pages. `GET /api/v1/collections` is deprecated and still returns the
+  whole tree; API clients should use `GET /api/v1/collections/children`.
 - Metadata extraction is best for common G-code emitted by OrcaSlicer,
   PrusaSlicer, Bambu Studio, Cura, and Klipper/Orca-style profiles.
 - Slicer metadata comments vary by slicer and profile; missing fields are
