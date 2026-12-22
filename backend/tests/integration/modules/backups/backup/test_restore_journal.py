@@ -13,6 +13,9 @@ restore maintenance contract rather than from the code:
    once a retry has finished. A restore that died without a journal, before it
    began or after it ended, may leave one: it expires like that of any dead process.
 6. It is reported. Finishing an interrupted restore records its completion.
+7. Nothing gets back in. From the first moment the restored database is in place,
+   also while the vault waits for a retry, it accepts no session or key that had
+   ended and offers no print to a printer.
 
 A disk image stands for every interruption that leaves it. The walk starts at the
 images one restore passes through, recovers from each of them, and adds every new
@@ -80,9 +83,11 @@ class _Restores:
     def __init__(self, vault: RestorableVault) -> None:
         self.vault = vault
         self.old = vault.contents()
+        assert vault.ways_in() == {"session", "refresh token"}
         self.names, self.images = self.traced(vault.restore)
         self.new = vault.contents()
         assert self.old != self.new
+        assert vault.ways_in() == frozenset()
         assert vault.outcome() == "restore.complete"
 
     def traced(
@@ -124,6 +129,13 @@ class _Restores:
         """Start on the disk as it is, and say what does not hold."""
         broken = self._lost()
         served = self.vault.contents()
+        if served.database != self.old.database:
+            broken += [
+                f"lets in: {way_in}, before the retry"
+                for way_in in sorted(self.vault.ways_in())
+            ]
+            if served.database != self.new.database:
+                broken.append("serves a database of neither side")
         try:
             held = (start or self.start_again)()
         except maintenance.RestoreConflictError as refusal:

@@ -42,13 +42,16 @@ from sqlmodel import Session, col, delete, select
 from alembic import command
 from app.core.config import _overlay, settings
 from app.core.telemetry_sampling import TelemetryInterval
+from app.core.time import utcnow
 from app.db.migrate import _alembic_config
 from app.db.models import (
+    ApiKey,
     File,
     Model,
     OwnedStorageObject,
     PrintJob,
     PrintJobState,
+    RefreshToken,
     StorageObjectState,
 )
 from app.db.models.energy import EnergyConnection, EnergyHealth, EnergyWork
@@ -61,7 +64,12 @@ from app.modules.storage import capacity
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import _receipt
 from app.runtime import maintenance
-from tests.factories import a_stored_gcode_artifact, build_print_job, build_printer
+from tests.factories import (
+    a_stored_gcode_artifact,
+    build_print_job,
+    build_printer,
+    build_user,
+)
 from tests.factories.energy_meters import Meter
 from tests.integration._backup_harness import BackupEnv
 
@@ -77,7 +85,15 @@ _OPERATION_RECORDS = {
 }
 ANALYTICS = "analytics.duckdb"
 _SQLITE_LOGS = ("-wal", "-shm")
-_STAMPS = {"updated_at", "ended_at", "finished_at"}
+_STAMPS = {"updated_at", "ended_at", "finished_at", "revoked_at"}
+_WAYS_IN = {
+    "session": "SELECT 1 FROM users WHERE auth_version = 0",
+    "refresh token": "SELECT 1 FROM refresh_tokens WHERE NOT revoked",
+    "API key": "SELECT 1 FROM api_keys WHERE revoked_at IS NULL",
+    "queued print": (
+        "SELECT 1 FROM print_jobs WHERE state = 'QUEUED' AND hold_reason IS NULL"
+    ),
+}
 _SAMPLED = datetime(2026, 1, 15, 12, tzinfo=UTC)
 
 
@@ -343,6 +359,7 @@ class _Database:
     claims: tuple[str, ...]
     marker: str | None
     outcome: str | None
+    ways_in: frozenset[str]
 
 
 class RestorableVault:
@@ -415,6 +432,10 @@ class RestorableVault:
     def outcome(self) -> str | None:
         """How the audit trail says the last restore ended."""
         return self._database().outcome
+
+    def ways_in(self) -> frozenset[str]:
+        """What the database accepts that a restore has to end or hold."""
+        return self._database().ways_in
 
     def image(self) -> DiskImage:
         """What a process starting at this instant would find."""
@@ -582,16 +603,25 @@ def _read_database(db: sqlite3.Connection) -> _Database:
         ),
         marker=marker["operation_nonce"] if marker else None,
         outcome=outcome["action"] if outcome else None,
+        ways_in=_ways_in(db),
+    )
+
+
+def _ways_in(db: sqlite3.Connection) -> frozenset[str]:
+    return frozenset(
+        name for name, query in _WAYS_IN.items() if db.execute(query).fetchone()
     )
 
 
 def _comparable(row: sqlite3.Row) -> str:
-    return repr(
-        {
-            column: row[column] is not None if column in _STAMPS else row[column]
-            for column in row.keys()
-        }
-    )
+    return repr({column: _settled(column, row[column]) for column in row.keys()})
+
+
+def _settled(column: str, value: object) -> object:
+    """A restore draws the session generation at random; only leaving zero counts."""
+    if column == "auth_version":
+        return value != 0
+    return value is not None if column in _STAMPS else value
 
 
 class Past(StrEnum):
@@ -615,6 +645,9 @@ def a_vault_with_a_past(
     adopts, and its archive has no telemetry although the vault does. ``EMPTY``
     restores an archive from before the first model, with telemetry off.
 
+    In all of them somebody was signed in when the backup was made, and their API
+    key was revoked afterwards.
+
     ``first_start`` runs on the empty vault, for a test whose next start is a whole
     application: its first one creates configuration that is not the restore's.
     """
@@ -632,6 +665,7 @@ def a_vault_with_a_past(
         printer = build_printer(session)
         assert printer.id is not None
         printer_id = printer.id
+        key = _sign_in(session)
         lost = None
         if past is not Past.EMPTY:
             archived = a_stored_gcode_artifact(session, "Archived", content=b"G28\n")
@@ -641,7 +675,13 @@ def a_vault_with_a_past(
             lost = archived
         if past is Past.BLOBS_LOST:
             _sample(analytics, printer_id, _SAMPLED)
+        with closing(sqlite3.connect(env.db_file)) as db:
+            queued = set() if past is Past.EMPTY else {"queued print"}
+            assert _ways_in(db) == {"session", "refresh token", "API key"} | queued
         backup_id = creation.create_backup().id
+        key.revoked_at = utcnow()
+        session.add(key)
+        session.commit()
         if lost is not None:
             _forget(session, lost, erase=past is Past.BLOBS_LOST)
         live = a_stored_gcode_artifact(session, "Live", content=b"G92 E0\n")
@@ -649,6 +689,23 @@ def a_vault_with_a_past(
     if past is not Past.EMPTY:
         _sample(analytics, printer_id, _SAMPLED + timedelta(hours=1))
     return RestorableVault(env, analytics, backup_id)
+
+
+def _sign_in(session: Session) -> ApiKey:
+    """Give an account a session and an API key. Returns the key."""
+    user = build_user(session, password_hash="unused")
+    assert user.id is not None
+    key = ApiKey(user_id=user.id, key_hash="a" * 64, prefix="ps_archived")
+    session.add(key)
+    session.add(
+        RefreshToken(
+            user_id=user.id,
+            token_hash="b" * 64,
+            expires_at=utcnow() + timedelta(days=30),
+        )
+    )
+    session.commit()
+    return key
 
 
 def _connect_a_meter(session: Session, printer_id: int) -> None:
