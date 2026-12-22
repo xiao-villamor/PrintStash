@@ -158,7 +158,7 @@ jobs:
     timeout-minutes: 20
     env:
       # The toolchain of the image's native-builder stage (backend/Dockerfile).
-      RUSTUP_TOOLCHAIN: "1.91"
+      RUSTUP_TOOLCHAIN: "1.100"
     defaults:
       run:
         working-directory: backend/rust
