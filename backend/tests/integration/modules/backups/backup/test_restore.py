@@ -3,6 +3,7 @@
 import errno
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,14 @@ from sqlmodel import Session, col, delete, select
 
 from app.db.models import AuditLog, LibraryRevision, Model, RestoreMarker
 from app.modules.analytics.telemetry_archive import ARTIFACT
-from app.modules.backups.backup import creation, restore, restore_journal, snapshot
+from app.modules.backups.backup import (
+    catalogue,
+    creation,
+    downloads,
+    restore,
+    restore_journal,
+    snapshot,
+)
 from app.modules.library.model_views.browse import revision
 from app.modules.storage.storage_backend.contracts import UnavailableStorageBackend
 from app.modules.storage.storage_backend.local import LocalStorageBackend
@@ -254,6 +262,125 @@ class TestFullDisk:
         assert not restore_in_progress()
         assert read_model_names(backup_env) == ["Bracket"]
         assert list(backup_env.backup_dir.glob(".restore-*")) == []
+
+    @pytest.mark.parametrize(
+        "record",
+        [
+            "started",
+            pytest.param("cache_pinned", id="cache-pinned"),
+        ],
+    )
+    def test_another_backup_works_after_a_record_that_was_not_synced(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch, record: str
+    ) -> None:
+        """The whole record is in the file, but nothing had changed yet."""
+        seed_model_with_blob(backup_env, name="Bracket", content=b"solid")
+        first, other = (creation.create_backup() for _ in range(2))
+        monkeypatch.setattr(
+            catalogue,
+            "get_backup",
+            lambda backup_id, **_: replace(
+                {first.id: first, other.id: other}[backup_id], location="s3"
+            ),
+        )
+        monkeypatch.setattr(
+            downloads, "_download_backup_to_local", lambda meta: Path(meta.path)
+        )
+        owned = downloads._require_backup_archive_owned
+        monkeypatch.setattr(
+            downloads,
+            "_require_backup_archive_owned",
+            lambda meta: owned(replace(meta, location="local")),
+        )
+        append = restore_journal._append_restore_journal
+
+        def not_synced(path: Path, entry: dict[str, object]) -> None:
+            append(path, entry)
+            if entry["event"] == record:
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+        with monkeypatch.context() as full:
+            full.setattr(restore_journal, "_append_restore_journal", not_synced)
+            with pytest.raises(OSError, match="No space left"):
+                restore.restore_backup(first.id)
+        assert not restore_in_progress()
+
+        restore.restore_backup(other.id)
+
+        assert not restore_in_progress()
+        assert read_model_names(backup_env) == ["Bracket"]
+
+    def test_a_file_created_before_the_swap_is_taken_back(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _, key = seed_model_with_blob(backup_env, name="Bracket", content=b"solid")
+        backup_id = creation.create_backup().id
+        blob = Path(key)
+        blob.unlink()
+
+        def no_room(*_arguments: object, **_options: object) -> None:
+            assert blob.exists()
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        with monkeypatch.context() as full:
+            full.setattr(restore_journal, "_stage_restore_marker", no_room)
+            with pytest.raises(OSError, match="No space left"):
+                restore.restore_backup(backup_id)
+        assert not blob.exists()
+
+        restore.restore_backup(backup_id)
+
+        assert not restore_in_progress()
+        assert blob.read_bytes() == b"solid"
+
+
+class TestFileLostWhileWaiting:
+    def test_a_retry_that_replaces_it_can_be_interrupted_too(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _, key = seed_model_with_blob(backup_env, name="Bracket", content=b"solid")
+        backup_id = creation.create_backup().id
+        blob = Path(key)
+
+        def die(_database: Path) -> None:
+            raise KeyboardInterrupt
+
+        with monkeypatch.context() as dying:
+            dying.setattr(snapshot, "_restore_database_from_path", die)
+            for _attempt in range(2):
+                blob.unlink()
+                with pytest.raises(KeyboardInterrupt):
+                    restore.restore_backup(backup_id)
+                assert blob.read_bytes() == b"solid"
+
+        restore.restore_backup(backup_id)
+
+        assert not restore_in_progress()
+        assert read_model_names(backup_env) == ["Bracket"]
+        assert blob.read_bytes() == b"solid"
+
+
+class TestFileDamagedByAPowerCut:
+    @pytest.mark.parametrize("damaged", [b"", bytes(5)], ids=["empty", "zeroes"])
+    def test_works_once_the_named_file_is_moved_aside(
+        self,
+        backup_env: BackupEnv,
+        caplog: pytest.LogCaptureFixture,
+        damaged: bytes,
+    ) -> None:
+        _, key = seed_model_with_blob(backup_env, name="Bracket", content=b"solid")
+        backup_id = creation.create_backup().id
+        blob = Path(key)
+        blob.write_bytes(damaged)
+
+        with pytest.raises(RestoreConflictError, match="restore_destination_exists"):
+            restore.restore_backup(backup_id)
+        assert not restore_in_progress()
+        assert key in caplog.text
+
+        blob.rename(backup_env.root / "aside.stl")
+        restore.restore_backup(backup_id)
+        assert blob.read_bytes() == b"solid"
 
 
 class TestRestoredTelemetry:

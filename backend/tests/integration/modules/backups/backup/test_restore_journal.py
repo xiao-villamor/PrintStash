@@ -13,7 +13,9 @@ restore maintenance contract rather than from the code:
    once a retry has finished. A restore that died without a journal, before it
    began or after it ended, may leave one: it expires like that of any dead process.
 6. It is reported. Finishing an interrupted restore records its completion.
-7. Nothing gets back in. From the first moment the restored database is in place,
+7. A full disk is no different. The process lives on and cleans up, or fails to,
+   and the same backup can be restored once there is room, restarted or not.
+8. Nothing gets back in. From the first moment the restored database is in place,
    also while the vault waits for a retry, it accepts no session or key that had
    ended and offers no print to a printer.
 
@@ -28,6 +30,7 @@ import errno
 import os
 from collections import deque
 from collections.abc import Callable, Collection
+from contextlib import suppress
 from functools import cache, partial
 from pathlib import Path
 
@@ -54,6 +57,7 @@ from tests.integration._backup_harness import (
 from tests.integration._restore_interruption import (
     DiskImage,
     DurableSteps,
+    FullDisk,
     Installation,
     Past,
     ProcessDied,
@@ -120,6 +124,25 @@ class _Restores:
             with pytest.raises(ProcessDied):
                 run(steps)
 
+    def run_out_of_room(self, step: int, *, stays_full: bool) -> None:
+        """From the original disk, restore once with no room at this step."""
+        self.vault.rewind()
+        disk = FullDisk(self.vault.env.root, full_at=step, stays_full=stays_full)
+        with suppress(Exception):
+            self.vault.restore(disk)
+        disk.make_room()
+        assert _actions(disk.names[: step + 1]) == _actions(self.names[: step + 1])
+
+    def retry(self) -> bool:
+        """The administrator repeats the restore in the same process."""
+        self.vault.restore()
+        assert not maintenance.restore_in_progress()
+        return True
+
+    def restart_before_the_retry(self) -> bool:
+        """The start may finish the restore itself; otherwise it is asked for."""
+        return self.vault.recover() or self.retry()
+
     def start_again(self, images: list[DiskImage] | None = None) -> bool:
         """What the next process does. Says whether it had to finish the restore."""
         if images is None:
@@ -140,8 +163,8 @@ class _Restores:
                 broken.append("serves a database of neither side")
         try:
             held = (start or self.start_again)()
-        except maintenance.RestoreConflictError as refusal:
-            return [*broken, f"cannot finish: {refusal}"]
+        except Exception as refusal:
+            return [*broken, f"cannot finish: {refusal!r}"]
         settled = self.vault.contents()
         if held:
             expected = self.new
@@ -343,6 +366,78 @@ class TestInterruptedRestore:
         }
         assert len(exposed) >= len(recorded)
         assert {name: paths for name, paths in exposed.items() if paths} == {}
+
+
+class TestFullDiskDuringRestore:
+    def test_a_retry_finishes_after_no_room_for_a_record(
+        self, backup_env: BackupEnv
+    ) -> None:
+        """Every record of the journal, half written or not synced, and each store."""
+        restores = _Restores(a_vault_with_a_past(backup_env, Past.BLOBS_LOST))
+        stores = {
+            restores.step(place)
+            for place in ("link files/", "sqlite backup of", "commit analytics.duckdb")
+        }
+        records = {
+            step
+            for step, name in enumerate(restores.names)
+            if name.startswith(
+                ("finish write backups/.restore-", "fsync backups/.restore-")
+            )
+        }
+        finished = restores.images[restores.step("unlink backups/.restore-")]
+        assert len(records) == 2 * len(finished.journal)
+
+        assert (
+            _broken_by_a_full_disk(
+                restores, stores | records, stays_full=False, retry=restores.retry
+            )
+            == {}
+        )
+
+    @pytest.mark.slow
+    @pytest.mark.parametrize("past", list(Past))
+    @pytest.mark.parametrize("stays_full", [False, True], ids=["once", "until-retry"])
+    @pytest.mark.parametrize("restarted", [False, True], ids=["running", "restarted"])
+    def test_a_retry_finishes_after_no_room_anywhere(
+        self, backup_env: BackupEnv, past: Past, stays_full: bool, restarted: bool
+    ) -> None:
+        restores = _Restores(a_vault_with_a_past(backup_env, past))
+        steps = {
+            step
+            for step, name in enumerate(restores.names)
+            if FullDisk.needs_room(name)
+        }
+
+        broken = _broken_by_a_full_disk(
+            restores,
+            steps,
+            stays_full=stays_full,
+            retry=restores.restart_before_the_retry if restarted else restores.retry,
+        )
+
+        print(f"{len(steps)} of {len(restores.names)} steps need room")
+        assert broken == {}
+
+
+def _actions(names: list[str]) -> list[str]:
+    """The steps without their paths, some of which are random."""
+    return [name.rpartition(" ")[0] for name in names]
+
+
+def _broken_by_a_full_disk(
+    restores: _Restores,
+    steps: Collection[int],
+    *,
+    stays_full: bool,
+    retry: Callable[[], bool],
+) -> dict[str, list[str]]:
+    broken = {}
+    for step in sorted(steps):
+        restores.run_out_of_room(step, stays_full=stays_full)
+        if problems := restores.broken_promises(retry):
+            broken[f"{step} {restores.names[step]}"] = problems
+    return broken
 
 
 class TestAppendRestoreJournal:

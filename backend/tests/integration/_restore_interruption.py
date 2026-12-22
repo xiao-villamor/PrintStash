@@ -10,6 +10,9 @@ Stopping raises ``ProcessDied``. It is a ``BaseException`` that no handler can
 answer by touching the vault: from then on every durable call raises it again, so
 the cleanup in ``finally`` blocks leaves the disk alone, as a dead process would.
 
+``FullDisk`` uses the same numbers for a process that lives on: the step has no
+room, its caller gets the error and may clean up, record and try again.
+
 A dead process keeps what the kernel already has, so fsync is numbered but not
 paid for: what it protects from a power cut is checked by order, not by timing.
 """
@@ -17,6 +20,7 @@ paid for: what it protects from a power cut is checked by order, not by timing.
 from __future__ import annotations
 
 import builtins
+import errno
 import fcntl
 import hashlib
 import io
@@ -85,6 +89,18 @@ _OPERATION_RECORDS = {
 }
 ANALYTICS = "analytics.duckdb"
 _SQLITE_LOGS = ("-wal", "-shm")
+_NEEDS_ROOM = {
+    "create",
+    "write",
+    "finish write",
+    "flush",
+    "fsync",
+    "link",
+    "rename",
+    "mkdir",
+    "commit",
+    "sqlite backup of",
+}
 _STAMPS = {"updated_at", "ended_at", "finished_at", "revoked_at"}
 _WAYS_IN = {
     "session": "SELECT 1 FROM users WHERE auth_version = 0",
@@ -282,6 +298,45 @@ class DurableSteps:
         return connect
 
 
+class FullDisk(DurableSteps):
+    """The disk has no room at one numbered step, or from it on.
+
+    A write has two steps, so failing the first leaves nothing of it and failing
+    the second leaves half.
+    """
+
+    def __init__(self, root: Path, *, full_at: int, stays_full: bool) -> None:
+        super().__init__(root)
+        self._full_at = full_at
+        self._stays_full = stays_full
+        self._freed = False
+
+    def make_room(self) -> None:
+        """For the pooled connections that outlive the attempt, as in a process."""
+        self._freed = True
+
+    @staticmethod
+    def needs_room(name: str) -> bool:
+        return name.rpartition(" ")[0] in _NEEDS_ROOM
+
+    def reach(self, action: str, path: Path) -> None:
+        number = len(self.names)
+        super().reach(action, path)
+        if self._freed or len(self.names) == number or action not in _NEEDS_ROOM:
+            return
+        if number == self._full_at or (self._stays_full and number > self._full_at):
+            raise _no_room(action, path)
+
+
+def _no_room(action: str, path: Path) -> Exception:
+    """The error the owner of this file would raise."""
+    if path.name == ANALYTICS and action == "commit":
+        return duckdb.IOException("No space left on device")
+    if action in {"commit", "sqlite backup of"}:
+        return sqlite3.OperationalError("database or disk is full")
+    return OSError(errno.ENOSPC, "No space left on device", str(path))
+
+
 class _WatchedFile(io.BufferedWriter):
     """A file whose buffered bytes die with the process instead of being flushed."""
 
@@ -295,7 +350,7 @@ class _WatchedFile(io.BufferedWriter):
             return
         try:
             self._steps.reach("flush", self._path)
-        except ProcessDied:
+        except ProcessDied, OSError:
             self.raw.close()
             raise
         super().close()

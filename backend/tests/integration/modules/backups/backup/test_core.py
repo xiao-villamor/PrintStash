@@ -4213,24 +4213,52 @@ class TestRestoreDatabase:
 
         assert not Path(key).exists()
 
-    def test_restore_rolls_back_blob_when_database_restore_fails(
-        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("failure", ["swap", "announcement-not-synced"])
+    def test_restore_waits_for_a_retry_when_database_restore_fails(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch, failure: str
     ) -> None:
+        """Once the journal announces the swap, only a retry may settle it."""
+        content = b"database-failure"
         _, key = seed_model_with_blob(
-            backup_env, name="Database Failure", content=b"database-failure"
+            backup_env, name="Database Failure", content=content
         )
         meta = backup_creation.create_backup()
         Path(key).unlink()
-        monkeypatch.setattr(
-            backup_snapshot,
-            "_restore_database_from_path",
-            lambda _path: (_ for _ in ()).throw(OSError("database failed")),
-        )
+        seed_model_with_blob(backup_env, name="Added since", content=b"live")
+        journal = backup_env.backup_dir / f".restore-{meta.id}.journal"
+        append = backup_restore_journal._append_restore_journal
 
-        with pytest.raises(OSError, match="database failed"):
-            backup_restore.restore_backup(meta.id)
+        def no_room(_database: Path) -> None:
+            raise OSError("database or disk is full")
 
-        assert not Path(key).exists()
+        def not_synced(path: Path, entry: dict[str, object]) -> None:
+            append(path, entry)
+            if entry["event"] == "database_swap_intent":
+                raise OSError("database or disk is full")
+
+        with monkeypatch.context() as full:
+            if failure == "swap":
+                full.setattr(backup_snapshot, "_restore_database_from_path", no_room)
+            else:
+                full.setattr(
+                    backup_restore_journal, "_append_restore_journal", not_synced
+                )
+            with pytest.raises(OSError, match="disk is full"):
+                backup_restore.restore_backup(meta.id)
+
+        assert backup_maintenance.restore_in_progress()
+        assert Path(key).read_bytes() == content
+        assert sorted(_read_model_names(backup_env)) == [
+            "Added since",
+            "Database Failure",
+        ]
+
+        backup_restore.restore_backup(meta.id)
+
+        assert not backup_maintenance.restore_in_progress()
+        assert _read_model_names(backup_env) == ["Database Failure"]
+        assert Path(key).read_bytes() == content
+        assert not journal.exists()
 
     def test_restore_finishes_forward_when_database_swap_reports_after_commit(
         self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
