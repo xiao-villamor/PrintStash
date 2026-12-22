@@ -553,7 +553,7 @@ class TestGalleryPurge:
         source = make_provenance_source(model)
         gallery = []
         for position in range(3):
-            write = publish_source_cover(
+            cover = publish_source_cover(
                 db_session,
                 get_backend(),
                 provenance_source_id=source.id,
@@ -563,7 +563,7 @@ class TestGalleryPurge:
                 position=position,
             )
             db_session.commit()
-            path = get_backend().direct_path(write.cover.storage_key)
+            path = get_backend().direct_path(cover.storage_key)
             assert path is not None
             assert path.stat().st_size > 0
             gallery.append(path)

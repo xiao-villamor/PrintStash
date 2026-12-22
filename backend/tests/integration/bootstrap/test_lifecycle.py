@@ -46,7 +46,12 @@ from app.modules.storage.storage_backend.contracts import (
     StorageConfigurationError,
 )
 from app.runtime.realtime import InProcessBus
-from tests.factories import build_model, build_printer, build_user, publish_source_cover
+from tests.factories import (
+    build_model,
+    build_printer,
+    build_user,
+    leave_unadopted_cover,
+)
 
 
 @pytest.fixture
@@ -265,6 +270,7 @@ class TestStorageComposition:
     def test_storage_composition_recovers_cover_published_before_restart_binding(
         self, _local_storage: None, db_session
     ) -> None:
+        """An earlier release that crashed before its receipt commit left this cover."""
         from app.modules.storage.storage_backend.local import LocalStorageBackend
         from app.modules.storage.storage_backend.runtime import get_backend
 
@@ -283,20 +289,12 @@ class TestStorageComposition:
         db_session.add(source)
         db_session.commit()
 
-        # The fixture has a local backend bound for service setup. Simulate a
-        # process crash after publication and before the caller's receipt commit.
         storage_runtime.bind_backend(LocalStorageBackend())
         image = BytesIO()
         Image.new("RGB", (1, 1), "navy").save(image, format="PNG")
-        result = publish_source_cover(
-            db_session,
-            get_backend(),
-            provenance_source_id=source.id,
-            actor_id=None,
-            data=image.getvalue(),
-            content_type="image/png",
+        publication = leave_unadopted_cover(
+            db_session, get_backend(), source, data=image.getvalue()
         )
-        db_session.rollback()
         assert db_session.exec(select(StagingLease)).all()
 
         storage_runtime._backend = None
@@ -304,7 +302,7 @@ class TestStorageComposition:
         assert db_session.exec(select(StagingLease)).all() == []
         assert (
             db_session.exec(select(OwnedStorageObject)).one().key
-            == result.cover.storage_key
+            == publication.receipt.key
         )
 
     def test_startup_reconciles_completed_capture_slot_after_storage_binding(

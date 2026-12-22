@@ -50,6 +50,7 @@ from tests.factories import (
     build_file,
     build_print_job,
     build_user,
+    leave_unadopted_cover,
     publish_source_cover,
 )
 from tests.factories.capture import capture_source
@@ -107,7 +108,7 @@ def _add_covers(
     """Give the source an image per color, and return their stored bytes."""
     stored = []
     for position, color in enumerate(colors):
-        write = publish_source_cover(
+        cover = publish_source_cover(
             session,
             get_backend(),
             provenance_source_id=source.id,
@@ -117,7 +118,7 @@ def _add_covers(
             position=position,
         )
         session.commit()
-        stored.append(get_backend().read_bytes(write.cover.storage_key))
+        stored.append(get_backend().read_bytes(cover.storage_key))
     return stored
 
 
@@ -210,7 +211,7 @@ def _images_of_size(tmp_path: Path, size: int) -> list[Path]:
     return [path for path in _stored_images(tmp_path) if path.stat().st_size == size]
 
 
-def _without_covers(session: Session) -> int:
+def _without_covers(session: Session) -> ModelProvenanceSource:
     """Drop the cover rows of the imported Model, and return its source."""
     source = session.exec(
         select(ModelProvenanceSource)
@@ -223,7 +224,7 @@ def _without_covers(session: Session) -> int:
         )
     )
     session.commit()
-    return source.id
+    return source
 
 
 def _stored_images(tmp_path: Path) -> list[Path]:
@@ -435,16 +436,8 @@ class TestCommittedWithCovers:
         user, _, _, _ = _seed_covered_library(disk_session, tmp_path, ("red", "green"))
         archive = _export_for_new_model(disk_session, user)
         library_import.import_archive(disk_session, archive, user)
-        source_id = _without_covers(disk_session)
-        source_covers.prepare_put(
-            disk_session,
-            get_backend(),
-            provenance_source_id=source_id,
-            actor_id=user.id,
-            data=_png("red"),
-            content_type="image/png",
-        )
-        disk_session.rollback()
+        source = _without_covers(disk_session)
+        leave_unadopted_cover(disk_session, get_backend(), source, data=_png("red"))
         assert len(disk_session.exec(select(StagingLease)).all()) == 1
         source_covers.reconcile_pending(disk_session, get_backend())
         disk_session.commit()
@@ -485,17 +478,15 @@ class TestCommittedWithCovers:
         user, _, _, _ = _seed_covered_library(disk_session, tmp_path, ("red", "green"))
         archive = _export_for_new_model(disk_session, user)
         library_import.import_archive(disk_session, archive, user)
-        source_id = _without_covers(disk_session)
+        source = _without_covers(disk_session)
         with monkeypatch.context() as failing:
             _fail_image_write(failing, number=1, written=20)
             with pytest.raises(OSError, match="disk failed"):
-                source_covers.prepare_put(
+                leave_unadopted_cover(
                     disk_session,
                     get_backend(),
-                    provenance_source_id=source_id,
-                    actor_id=user.id,
+                    source,
                     data=_png("red"),
-                    content_type="image/png",
                     position=position,
                 )
         disk_session.rollback()

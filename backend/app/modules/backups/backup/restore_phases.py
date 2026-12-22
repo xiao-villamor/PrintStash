@@ -181,7 +181,6 @@ def stage_restore(fetched: FetchedRestore, staging_dir: Path) -> StagedRestore:
         fetched.archive_path, staging_dir
     )
     require_ledger_destination(ledger_path)
-    downloads.require_backup_archive_owned(backup)
     archive_ownership = downloads.require_backup_archive_owned(backup)
     cache_ownership = (
         caches.cache_ownership_for_path(fetched.cache_path)

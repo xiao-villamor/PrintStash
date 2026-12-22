@@ -557,7 +557,7 @@ class TestRestoreJournalStateMachine:
 
         assert discovered is False
 
-    def test_rejects_complete_before_database_active(self, tmp_path: Path) -> None:
+    def test_rejects_complete_before_the_swap_intent(self, tmp_path: Path) -> None:
         binding = {
             "backup_id": "complete-too-early",
             "archive_sha256": "a" * 64,

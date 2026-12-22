@@ -13,16 +13,20 @@ The cover is the one piece of this that owns bytes, and they are **private to th
 instance** — reachable only through the API, never by storage key. `build_cover`
 records the row; a test that needs the bytes to actually exist on the backend
 should publish them with `publish_source_cover`, which takes an ownership receipt.
+A cover whose publication never finished exists only where an earlier release left
+it: `build_cover_lease` marks one, and `leave_unadopted_cover` leaves its bytes too.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlmodel import Session
 
+from app.core.time import utcnow
 from app.db.models import (
     ArtifactProvenanceLink,
     File,
@@ -30,9 +34,13 @@ from app.db.models import (
     ModelProvenanceSource,
     ModelSourceCover,
     ProvenanceCapture,
+    StagingLease,
 )
 from app.modules.library import source_covers
+from app.modules.media.source_cover_processing import process_source_cover_upload
 from app.modules.storage.storage_backend.contracts import StorageBackend
+from app.modules.storage.storage_ownership import prepare_bytes
+from app.modules.storage.storage_publication import PendingPublication
 from tests.factories._support import nth, save, unique_hash
 
 
@@ -132,6 +140,25 @@ def build_cover(
     )
 
 
+def build_cover_lease(
+    session: Session,
+    cover: ModelSourceCover,
+    **overrides: Any,
+) -> StagingLease:
+    """The lease that marks a cover whose publication never finished.
+
+    Current code writes no such lease. Earlier releases committed one before the
+    bytes, and an installation can still hold it after an upgrade.
+    """
+    overrides.setdefault("id", unique_hash("cover_lease"))
+    overrides.setdefault("path", f"cover:{cover.id}:{overrides['id']}")
+    overrides.setdefault("destination_key", cover.storage_key)
+    overrides.setdefault("size_bytes", cover.size_bytes)
+    overrides.setdefault("sha256", "a" * 64)
+    overrides.setdefault("expires_at", utcnow() + timedelta(hours=1))
+    return save(session, StagingLease(model_source_cover_id=cover.id, **overrides))
+
+
 def publish_source_cover(
     session: Session,
     backend: StorageBackend,
@@ -141,12 +168,12 @@ def publish_source_cover(
     data: bytes,
     content_type: str | None,
     position: int = 0,
-) -> source_covers.SourceCoverWrite:
-    """Publish one cover as an import does: prepare it, then adopt its evidence.
+) -> ModelSourceCover:
+    """Publish one cover as an upload does: prepare it, attach it, adopt its evidence.
 
     The caller commits, so a test can stop between the publication and the commit.
     """
-    write = source_covers.prepare_put(
+    candidate = source_covers.prepare_candidate(
         session,
         backend,
         provenance_source_id=provenance_source_id,
@@ -155,6 +182,45 @@ def publish_source_cover(
         content_type=content_type,
         position=position,
     )
-    session.flush()
-    source_covers.adopt_write(session, write)
-    return write
+    cover = source_covers.attach_candidate(session, candidate)
+    source_covers.adopt_candidate(session, candidate)
+    return cover
+
+
+def leave_unadopted_cover(
+    session: Session,
+    backend: StorageBackend,
+    source: ModelProvenanceSource,
+    *,
+    data: bytes,
+    position: int = 0,
+) -> PendingPublication:
+    """Leave a cover as an earlier release did when it stopped before its commit.
+
+    That release committed the row and its lease, then wrote the bytes under the key
+    of the source, and only its last commit adopted them. When the write fails, the
+    row and the lease stay behind it.
+    """
+    processed = process_source_cover_upload(data, "image/png")
+    assert source.id is not None
+    stem, _, extension = backend.source_cover_key(source.id).rpartition(".")
+    key = f"{stem}.{position}.{extension}" if position else f"{stem}.{extension}"
+    sha256 = hashlib.sha256(processed.data).hexdigest()
+    cover = build_cover(
+        session,
+        source,
+        position=position,
+        storage_key=key,
+        size_bytes=len(processed.data),
+        content_type=processed.content_type,
+    )
+    build_cover_lease(session, cover, sha256=sha256)
+    session.rollback()
+    return prepare_bytes(
+        session,
+        backend,
+        key,
+        processed.data,
+        object_kind="model_source_cover",
+        sha256=sha256,
+    )

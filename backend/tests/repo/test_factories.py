@@ -659,6 +659,28 @@ class TestBuildCaptureSlot:
         assert slot.storage_key is not None
 
 
+class TestBuildCoverLease:
+    def test_marks_a_cover_the_startup_recovery_picks_up(
+        self, db_session: Session
+    ) -> None:
+        from app.db.models import ModelSourceCover
+        from app.modules.library import source_covers
+        from app.modules.storage.storage_backend.runtime import get_backend
+
+        model = factories.build_model(db_session)
+        source = factories.build_provenance_source(db_session, model)
+        backend = get_backend()
+        assert source.id is not None
+        cover = factories.build_cover(
+            db_session, source, storage_key=backend.source_cover_key(source.id)
+        )
+
+        factories.build_cover_lease(db_session, cover)
+
+        assert source_covers.reconcile_pending(db_session, backend) == 1
+        assert db_session.exec(select(ModelSourceCover)).all() == []
+
+
 class TestBuildAuditFinding:
     def test_an_open_namespace_escape_blocks_every_purge(
         self, db_session: Session

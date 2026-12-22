@@ -37,6 +37,7 @@ from tests.factories.protocols import (
     MakeCaptureSlot,
     MakeCollection,
     MakeCover,
+    MakeCoverLease,
     MakeDerivative,
     MakeDerivativeGroupRegeneration,
     MakeDerivativeRegeneration,
@@ -299,6 +300,12 @@ def make_cover(db_session: Session) -> MakeCover:
     return _bound(factories.build_cover, db_session)
 
 
+@pytest.fixture
+def make_cover_lease(db_session: Session) -> MakeCoverLease:
+    """The lease of a cover an earlier release never finished publishing."""
+    return _bound(factories.build_cover_lease, db_session)
+
+
 # --------------------------------------------------------------------------- #
 # Capture pipeline
 # --------------------------------------------------------------------------- #
@@ -535,6 +542,7 @@ __all__ = [
     "MakeCaptureSlot",
     "MakeCollection",
     "MakeCover",
+    "MakeCoverLease",
     "MakeDocument",
     "MakeExternalLibrary",
     "MakeFile",
@@ -582,6 +590,7 @@ __all__ = [
     "make_capture_slot",
     "make_collection",
     "make_cover",
+    "make_cover_lease",
     "make_document",
     "make_external_library",
     "make_file",
