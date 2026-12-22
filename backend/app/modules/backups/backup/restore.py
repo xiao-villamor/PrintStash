@@ -7,7 +7,6 @@ import tarfile
 import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import replace
 from functools import wraps
 from pathlib import Path
 from typing import ParamSpec
@@ -406,9 +405,6 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
                                 # exception. Continue forward and acknowledge
                                 # the durable marker; never retract blobs.
                                 db_swapped = True
-                                journal_state = replace(
-                                    journal_state, database_active=True
-                                )
                             elif marker_state is None:
                                 db_swapped = True
                                 maintenance_required = True

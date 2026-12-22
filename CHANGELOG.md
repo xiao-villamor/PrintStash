@@ -90,6 +90,7 @@
 - PrintStash now removes the temporary copy of the library that an interrupted restore left in the backup folder when it starts again.
 - Retrying an interrupted restore now removes the partial file the first attempt left in the library folder.
 - The audit log now records a restore as complete when only its recovery record was left to remove.
+- A restore can be finished when SQLite reported an error although the restored database was already in place, and PrintStash stopped before removing the restore record. Restores left that way by 0.17.1 or earlier can be finished too.
 - **Manage saved views** now opens the menu when you return to the Library from another page. Going back and forward leaves it closed.
 - **Library.** Opening a New collection link now focuses the name field and keeps the selected filters as the collection loads. Closing the dialog and returning through browser history leaves it closed.
 - Restoring a backup no longer brings back access that was taken away after it was made. Everyone signs in again, and API keys, paired browsers, MCP assistants and share links survive only if they still worked just before the restore. On a new installation they all have to be created again. [Everyone signs in again](docs/disaster-recovery.md#everyone-signs-in-again) lists what to review.

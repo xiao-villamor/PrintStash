@@ -285,6 +285,13 @@ def marker_is_active(state: RestoreJournalState) -> bool | None:
 
 
 def load_restore_journal(path: Path) -> RestoreJournalState:
+    """Read what a journal proves, or refuse one that no restore could write.
+
+    Up to 0.17.1 a restore whose swap SQLite reported as failed wrote ``complete``
+    without ``database_active``. It had asked the marker first, so ``complete``
+    after a swap intent stands for both. A retry asks the marker again before it
+    believes either.
+    """
     try:
         raw_lines = _finished_records(path.read_bytes()).splitlines()
         events = [json.loads(line.decode("utf-8")) for line in raw_lines]
@@ -479,8 +486,9 @@ def load_restore_journal(path: Path) -> RestoreJournalState:
         ):
             raise RestoreConflictError("restore_journal_invalid")
         if event_name == "complete":
-            if raw_started.get("version") != 1 and not database_active:
+            if raw_started.get("version") != 1 and not database_swap_intent:
                 raise RestoreConflictError("restore_journal_invalid")
+            database_active = database_swap_intent
             complete = True
             continue
         if lifecycle_closed:

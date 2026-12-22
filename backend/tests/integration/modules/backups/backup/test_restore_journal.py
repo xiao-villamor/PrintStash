@@ -27,7 +27,9 @@ image those recoveries pass through, until there are none.
 from __future__ import annotations
 
 import errno
+import json
 import os
+import sqlite3
 from collections import deque
 from collections.abc import Callable, Collection
 from contextlib import suppress
@@ -466,6 +468,103 @@ class TestFullDiskDuringRestore:
 
         print(f"{sum(map(FullDisk.needs_room, names))} steps of the retry need room")
         assert broken == {}
+
+
+class TestSwapReportedAsFailed:
+    """SQLite replaces the database and then reports an error."""
+
+    @pytest.fixture
+    def restores(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> _Restores:
+        replace_database = snapshot.restore_database_from_path
+
+        def fail_after_replacing(source: Path) -> None:
+            replace_database(source)
+            raise sqlite3.OperationalError("disk I/O error")
+
+        monkeypatch.setattr(
+            snapshot, "restore_database_from_path", fail_after_replacing
+        )
+        return _Restores(a_vault_with_a_past(backup_env, Past.BLOBS_LOST))
+
+    def test_every_disk_a_death_leaves_recovers(self, restores: _Restores) -> None:
+        broken = {}
+
+        for step in restores.distinct().values():
+            restores.interrupt((step,))
+            if problems := restores.broken_promises():
+                broken[f"{step} {restores.names[step]}"] = problems
+
+        assert broken == {}
+
+    def test_the_journal_acknowledges_the_swap(self, restores: _Restores) -> None:
+        finished = restores.images[restores.step("unlink backups/.restore-")]
+
+        assert [record.split()[0] for record in finished.journal[-3:]] == [
+            "database_swap_intent",
+            "database_active",
+            "complete",
+        ]
+
+
+class TestJournalWithoutItsAcknowledgement:
+    """Up to 0.17.1 a swap reported as failed was never acknowledged."""
+
+    @staticmethod
+    def _forget_the_acknowledgement(vault: RestorableVault) -> None:
+        journal = vault.env.backup_dir / f".restore-{vault.backup_id}.journal"
+        journal.write_bytes(
+            b"".join(
+                record
+                for record in journal.read_bytes().splitlines(keepends=True)
+                if b'"event": "database_active"' not in record
+            )
+        )
+
+    def test_a_retry_finishes_it_from_every_cut(self, backup_env: BackupEnv) -> None:
+        restores = _Restores(a_vault_with_a_past(backup_env, Past.BLOBS_LOST))
+        vault = restores.vault
+        finished = restores.step("unlink backups/.restore-")
+
+        def leave_the_old_journal() -> None:
+            restores.interrupt((finished,))
+            self._forget_the_acknowledgement(vault)
+
+        leave_the_old_journal()
+        names, _ = restores.traced(vault.recover)
+        broken = {}
+        for step, name in enumerate(names):
+            leave_the_old_journal()
+            with pytest.raises(ProcessDied):
+                vault.recover(DurableSteps(vault.env.root, die_before=step))
+            if problems := restores.broken_promises():
+                broken[f"{step} {name}"] = problems
+
+        assert broken == {}
+
+    def test_it_is_refused_while_the_old_database_is_in_place(
+        self, backup_env: BackupEnv
+    ) -> None:
+        """Only the marker in the live database proves that the restore ended."""
+        restores = _Restores(a_vault_with_a_past(backup_env, Past.BLOBS_LOST))
+        vault = restores.vault
+        restores.interrupt((restores.step("sqlite backup of"),))
+        journal = vault.env.backup_dir / f".restore-{vault.backup_id}.journal"
+        intent = json.loads(journal.read_bytes().splitlines()[-1])
+        with journal.open("a") as records:
+            records.write(json.dumps({**intent, "event": "complete"}) + "\n")
+        left = vault.contents()
+
+        with pytest.raises(
+            maintenance.RestoreConflictError, match="restore_database_state_unknown"
+        ):
+            vault.recover()
+
+        assert maintenance.restore_in_progress()
+        assert vault.contents() == left
+        assert left.database == restores.old.database
+        assert journal.exists()
 
 
 def _actions(names: list[str]) -> list[str]:
