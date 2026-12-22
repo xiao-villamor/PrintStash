@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import warnings
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -50,7 +51,7 @@ MODULE_FLOOR = 90.0
 PINNED_BELOW_FLOOR = {
     "app/modules/library/source_covers.py": 76.5,
     "app/modules/ingestion/staging_leases.py": 79.0,
-    "app/modules/ingestion/inbox.py": 84.0,
+    "app/modules/ingestion/inbox": 84.0,
     "app/modules/library/provenance.py": 81.5,
     "app/modules/ingestion/library_transfer.py": 84.0,
     "app/modules/ingestion/ingestion.py": 85.5,
@@ -82,12 +83,24 @@ def _report() -> dict:
 
 
 def _measured() -> dict[str, float]:
-    """Combined statement+branch coverage per module, keyed by repo-relative path."""
-    files = _report()["files"]
+    """Combined statement+branch coverage per module, keyed by repo-relative path.
+
+    A pin that names a package measures all its files as one module, so splitting
+    a pinned module keeps the same code under the same floor.
+    """
+    covered: Counter[str] = Counter()
+    measurable: Counter[str] = Counter()
+    for path, data in _report()["files"].items():
+        summary = data["summary"]
+        module = next(
+            (pin for pin in PINNED_BELOW_FLOOR if path.startswith(f"{pin}/")), path
+        )
+        covered[module] += summary["covered_lines"] + summary["covered_branches"]
+        measurable[module] += summary["num_statements"] + summary["num_branches"]
     return {
-        path: data["summary"]["percent_covered"]
-        for path, data in files.items()
-        if data["summary"]["num_statements"] + data["summary"]["num_branches"] > 0
+        module: 100 * covered[module] / total
+        for module, total in measurable.items()
+        if total > 0
     }
 
 
