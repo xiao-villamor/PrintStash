@@ -178,6 +178,8 @@ class TestCommandLine:
             "--late-start-seconds=2",
             "--report-fault=late",
             "--report-fault=repeated",
+            "--spool-grams=100",
+            "--spool-grams=250",
         ]
         monkeypatch.setattr("sys.argv", ["mock_printer", *arguments])
 
@@ -186,3 +188,17 @@ class TestCommandLine:
         assert served["start_replies"] == [StartReply.LOST_AFTER_START, StartReply.OK]
         assert served["late_start_s"] == 2
         assert served["report_faults"] == [ReportFault.LATE, ReportFault.REPEATED]
+        assert served["spool_grams"] == [100, 250]
+
+
+class TestInventory:
+    def test_charges_only_the_spool_that_was_used(self) -> None:
+        app, state = create_app(spool_grams=(100, 250))
+
+        with TestClient(app) as client:
+            client.put("/spoolman/api/v1/spool/2/use", json={"use_weight": 40})
+
+        assert {
+            number: (spool["remaining_weight"], spool["used_weight"])
+            for number, spool in state.spools.items()
+        } == {1: (100, 0), 2: (210, 40)}

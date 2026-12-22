@@ -65,6 +65,7 @@ class MockState:
         start_replies: Sequence[StartReply] = (),
         late_start_s: float = 0.0,
         report_faults: Collection[ReportFault] = (),
+        spool_grams: Sequence[float] = (1000.0,),
     ) -> None:
         self.sim = PrintSim(
             total_mm=total_mm, total_seconds=total_seconds, print_seconds=print_seconds
@@ -126,15 +127,16 @@ class MockState:
             "vendor": {"id": 1, "name": "MockVendor"},
         }
         self.spools: dict[int, dict] = {
-            1: {
-                "id": 1,
+            number: {
+                "id": number,
                 "registered": "2024-01-01T00:00:00Z",
-                "remaining_weight": 1000.0,
+                "remaining_weight": grams,
                 "used_weight": 0.0,
                 "remaining_length": 330000.0,
                 "archived": False,
                 "filament": filament,
             }
+            for number, grams in enumerate(spool_grams, start=1)
         }
 
     # -- simulation ---------------------------------------------------------
@@ -376,6 +378,7 @@ def create_app(
     start_replies: Sequence[StartReply] = (),
     late_start_s: float = 0.0,
     report_faults: Collection[ReportFault] = (),
+    spool_grams: Sequence[float] = (1000.0,),
 ) -> tuple[FastAPI, MockState]:
     """Build the mock app and return it with its mutable state (for assertions)."""
     state = MockState(
@@ -390,6 +393,7 @@ def create_app(
         start_replies=start_replies,
         late_start_s=late_start_s,
         report_faults=report_faults,
+        spool_grams=spool_grams,
     )
     app = FastAPI()
 
@@ -839,6 +843,13 @@ def main() -> None:
         help="How status reports reach a subscriber. Repeat to combine.",
     )
     parser.add_argument(
+        "--spool-grams",
+        action="append",
+        default=[],
+        type=float,
+        help="Filament left on the next spool. Repeat for more; one full spool if absent.",
+    )
+    parser.add_argument(
         "--log-requests",
         action="store_true",
         help="Print every request received, so a caller can prove what never arrived.",
@@ -859,6 +870,7 @@ def main() -> None:
         start_replies=args.start_reply,
         late_start_s=args.late_start_seconds,
         report_faults=args.report_fault,
+        spool_grams=args.spool_grams or (1000.0,),
     )
     uvicorn.run(
         app,

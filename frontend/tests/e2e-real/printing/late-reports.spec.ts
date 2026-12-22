@@ -1,0 +1,90 @@
+/** A printer that reports badly, or loses power, never gets a print the operator did not clear. */
+import type { ReportFault } from "./workshop";
+import { resume, stop } from "../harness/installation";
+import { expect, test } from "../installations/fixtures";
+import {
+  commands,
+  enqueue,
+  enqueueUntilConsidered,
+  importPlate,
+  job,
+  jobs,
+  openWorkshop,
+  printerStatus,
+  printing,
+  recentRow,
+  sent,
+} from "./workshop";
+
+const BAD_REPORTS: { name: string; faults: ReportFault[]; exact: boolean }[] = [
+  { name: "late repeated", faults: ["late", "repeated"], exact: true },
+  { name: "swapped", faults: ["out-of-order"], exact: false },
+];
+
+test.describe("Late reports", () => {
+  for (const { name, faults, exact } of BAD_REPORTS)
+    test(`${name} reports start the next print only on a released bed`, async ({ site }) => {
+      const shop = await openWorkshop(
+        site,
+        ["--print-seconds=4", ...faults.map((fault) => `--report-fault=${fault}`)],
+        { operator_release_required: true },
+      );
+      const first = await enqueue(shop, await importPlate(shop.page, "first-plate"));
+      const second = await enqueue(shop, await importPlate(shop.page, "second-plate"));
+      const spare = await importPlate(shop.page, "spare-plate");
+
+      await expect
+        .poll(() => job(shop, first.id), { timeout: 60_000 })
+        .toMatchObject({ state: "completed", operator_gate_state: "pending", error: null });
+      await expect.poll(() => printerStatus(shop)).toBe("ready");
+      await enqueueUntilConsidered(shop, spare);
+      expect(commands(shop)).toEqual(sent(first.remote_filename));
+
+      const row = await recentRow(shop, first);
+      await row.getByRole("button", { name: "Release", exact: true }).click();
+      await expect
+        .poll(() => job(shop, second.id), { timeout: 75_000 })
+        .toMatchObject({ state: "completed", operator_gate_state: "pending", error: null });
+      expect(commands(shop)).toEqual(sent(first.remote_filename, second.remote_filename));
+
+      await expect(await recentRow(shop, second)).toContainText(/completed/i);
+      if (exact)
+        expect((await jobs(shop)).filter((entry) => entry.state !== "queued")).toHaveLength(2);
+    });
+
+  test("a print cut short by a power loss keeps the next one off the bed", async ({ site }) => {
+    const shop = await openWorkshop(site, ["--print-seconds=20"], {
+      operator_release_required: true,
+    });
+    const first = await enqueue(shop, await importPlate(shop.page, "first-plate"));
+    const second = await enqueue(shop, await importPlate(shop.page, "second-plate"));
+    const spare = await importPlate(shop.page, "spare-plate");
+    await expect
+      .poll(async () => (await job(shop, first.id)).state, { timeout: 30_000 })
+      .toBe("printing");
+
+    await stop(shop.installation.home, ["emulator"]);
+    await expect.poll(() => printerStatus(shop), { timeout: 60_000 }).toBe("offline");
+    await resume(shop.installation.home, ["emulator"]);
+    await expect.poll(() => printerStatus(shop), { timeout: 60_000 }).toBe("ready");
+    expect((await printing(shop)).state).toBe("standby");
+
+    await expect
+      .poll(() => job(shop, first.id), { timeout: 30_000 })
+      .toMatchObject({
+        state: "failed",
+        error: "provider_job_disappeared",
+        operator_gate_state: "pending",
+      });
+    await enqueueUntilConsidered(shop, spare);
+    expect(commands(shop)).toEqual(sent(first.remote_filename));
+
+    const row = await recentRow(shop, first);
+    await expect(row).toContainText(/failed/i);
+    await row.getByRole("button", { name: "Release", exact: true }).click();
+    await expect
+      .poll(() => commands(shop), { timeout: 45_000 })
+      .toEqual(sent(first.remote_filename, second.remote_filename));
+    expect((await jobs(shop)).filter((entry) => entry.state !== "queued")).toHaveLength(2);
+  });
+});

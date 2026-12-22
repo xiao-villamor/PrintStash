@@ -59,6 +59,16 @@ and uses a loopback inventory with 100 g on the selected spool. It verifies
 the shortage, replacement, persisted hold and explicit release with the
 emulated printer in drain mode. The inventory records any unexpected write.
 
+`printing/` holds the journeys where the printer or a second page misleads
+PrintStash. Each one starts its own installation and emulator:
+`pnpm test:e2e:printing`. `uncertain-start.spec.ts` loses the reply to a start,
+before or after the printer began, and settles it as an operator.
+`withdrawn-revision.spec.ts` withdraws or replaces a Revision that another page
+has selected. `queue-material.spec.ts` runs three plates with material short for
+one. `late-reports.spec.ts` delays, repeats and swaps status reports, and cuts the
+printer's power. They compare the page and the API with the exact commands and
+bytes that the emulator received.
+
 `spoolman-consumption.spec.ts` starts a dedicated loopback emulator on an
 OS-assigned port. It applies the deduction once and drops the success
 acknowledgement. The test checks the balance before and after the operator

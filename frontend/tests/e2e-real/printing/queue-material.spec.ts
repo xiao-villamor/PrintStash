@@ -1,0 +1,100 @@
+/** A queue with material short for one plate prints in order and charges each spool once per print. */
+import type { PrintJobRead } from "@/types";
+import { expect, test } from "../installations/fixtures";
+import {
+  PRINT_GRAMS,
+  addToQueue,
+  chooseSpool,
+  commands,
+  drain,
+  importPlate,
+  job,
+  jobs,
+  openWorkshop,
+  preparePrint,
+  read,
+  recentRow,
+  sent,
+  spool,
+  trackSpools,
+  type Workshop,
+} from "./workshop";
+
+const spools = async (shop: Workshop) => ({ 1: await spool(shop, 1), 2: await spool(shop, 2) });
+
+test("a queue short of material for one plate prints the rest first", async ({ site }) => {
+  const shop = await openWorkshop(site, [
+    "--print-seconds=3",
+    "--spool-grams=100",
+    "--spool-grams=200",
+  ]);
+  const { page } = shop;
+  await trackSpools(shop);
+  await drain(shop, true);
+  const queued = [];
+  for (const [name, grams, short] of [
+    ["opening-plate", 40, false],
+    ["hungry-plate", 90, true],
+    ["closing-plate", 20, false],
+  ] as const) {
+    const plate = await importPlate(page, name, grams);
+    const dialog = await preparePrint(shop, plate);
+    await chooseSpool(page, dialog, 1);
+    if (short) await expect(dialog).toContainText(/30\s*g short/);
+    const added = await addToQueue(page, dialog);
+    expect(added.status(), await added.text()).toBe(201);
+    queued.push(await added.json());
+    expect(queued.at(-1).state).toBe("queued");
+    expect(Boolean(queued.at(-1).stock_held)).toBe(short);
+  }
+  const [opening, hungry, closing] = queued;
+
+  await drain(shop, false);
+  await expect
+    .poll(async () => (await job(shop, closing.id)).state, { timeout: 90_000 })
+    .toBe("completed");
+  expect(commands(shop)).toEqual(sent(opening.remote_filename, closing.remote_filename));
+  const fleet = await read<PrintJobRead[]>(page, "fleet/queue");
+  expect(fleet.filter((entry) => entry.state === "queued")).toMatchObject([
+    { id: hungry.id, state: "queued", stock_held: true },
+  ]);
+  await expect.poll(() => spools(shop)).toMatchObject({ 1: { uses: 2 }, 2: { uses: 0 } });
+
+  await page.goto("/printers?tab=queue");
+  await page.getByRole("button", { name: "Review stock", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "Review stock", exact: true });
+  await review
+    .getByRole("button", { name: `Review job #${hungry.id}` })
+    .first()
+    .click();
+  await review.getByRole("button", { name: "Reselect spools" }).click();
+  await review.getByRole("button", { name: "Spool for the whole print" }).click();
+  await page.getByRole("option", { name: /^#2 · Mock PLA Black/ }).click();
+  await review.getByRole("button", { name: "Save replacement" }).click();
+  await expect(review.getByRole("button", { name: "Save replacement" })).toHaveCount(0);
+  expect(commands(shop)).toHaveLength(4);
+  await page.reload();
+  await page.getByRole("button", { name: "Review stock", exact: true }).click();
+  await review
+    .getByRole("button", { name: `Review job #${hungry.id}` })
+    .first()
+    .click();
+  await review.getByRole("button", { name: "Release hold" }).click();
+  await page
+    .getByRole("dialog", { name: "Release hold?", exact: true })
+    .getByRole("button", { name: "Release hold" })
+    .click();
+
+  await expect
+    .poll(async () => (await job(shop, hungry.id)).state, { timeout: 60_000 })
+    .toBe("completed");
+  expect(commands(shop)).toEqual(
+    sent(opening.remote_filename, closing.remote_filename, hungry.remote_filename),
+  );
+  await expect.poll(() => spools(shop)).toMatchObject({ 1: { uses: 2 }, 2: { uses: 1 } });
+  const { 1: shared, 2: replacement } = await spools(shop);
+  expect(shared.used_weight).toBeCloseTo(2 * PRINT_GRAMS, 1);
+  expect(replacement.used_weight).toBeCloseTo(PRINT_GRAMS, 2);
+  await expect(await recentRow(shop, hungry)).toContainText(/completed/i);
+  expect(await jobs(shop)).toHaveLength(3);
+});
