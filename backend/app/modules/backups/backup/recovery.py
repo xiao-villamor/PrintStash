@@ -20,7 +20,7 @@ def _started_journals() -> list[Path]:
     return [
         path
         for path in sorted(settings.backup_dir.glob(".restore-*.journal"))
-        if not _restore_journal_module._journal_never_started(path)
+        if not _restore_journal_module.journal_never_started(path)
     ]
 
 
@@ -51,7 +51,7 @@ def inspect_restore_recovery() -> bool:
     """
     _discard_dead_staging()
     try:
-        _restore_journal_module._discard_unstarted_journals(settings.backup_dir)
+        _restore_journal_module.discard_unstarted_journals(settings.backup_dir)
         journals = _started_journals()
     except OSError:
         # An unreadable backup directory cannot prove that no restore journal

@@ -248,6 +248,29 @@ def _sync_restored_storage_identity(database_path: Path) -> None:
         connection.commit()
 
 
+def _intent_record(
+    blob: _contracts_module._StagedBlob,
+    generation: int,
+    journal_state: _contracts_module._RestoreJournalState | None,
+) -> dict[str, object]:
+    """Describe a file before the restore creates it or adopts the one there."""
+    record: dict[str, object] = {
+        "event": "intent",
+        "key": blob.key,
+        "size": blob.size,
+        "sha256": blob.sha256,
+        "namespace": blob.namespace,
+        "generation": generation,
+    }
+    if (
+        journal_state is not None
+        and journal_state.started.get("version")
+        == _contracts_module._RESTORE_JOURNAL_VERSION
+    ):
+        record.update(_restore_journal_module._journal_binding(journal_state.started))
+    return record
+
+
 def _apply_staged_blobs(
     blobs: list[_contracts_module._StagedBlob],
     rollback_dir: Path,
@@ -306,21 +329,7 @@ def _apply_staged_blobs(
         if journal_path is None or journal_state is None:
             raise RestoreConflictError("restore_destination_exists")
         generation = journal_state.generations.get(blob.key, 0) + 1
-        adoption_intent: dict[str, object] = {
-            "event": "intent",
-            "key": blob.key,
-            "size": blob.size,
-            "sha256": blob.sha256,
-            "namespace": blob.namespace,
-            "generation": generation,
-        }
-        if (
-            journal_state.started.get("version")
-            == _contracts_module._RESTORE_JOURNAL_VERSION
-        ):
-            adoption_intent.update(
-                _restore_journal_module._journal_binding(journal_state.started)
-            )
+        adoption_intent = _intent_record(blob, generation, journal_state)
         _restore_journal_module._append_restore_journal(journal_path, adoption_intent)
         journal_state.intents[blob.key] = adoption_intent
         journal_state.generations[blob.key] = generation
@@ -386,22 +395,7 @@ def _apply_staged_blobs(
                     if journal_state is not None
                     else 1
                 )
-                intent = {
-                    "event": "intent",
-                    "key": blob.key,
-                    "size": blob.size,
-                    "sha256": blob.sha256,
-                    "namespace": blob.namespace,
-                    "generation": generation,
-                }
-                if (
-                    journal_state is not None
-                    and journal_state.started.get("version")
-                    == _contracts_module._RESTORE_JOURNAL_VERSION
-                ):
-                    intent.update(
-                        _restore_journal_module._journal_binding(journal_state.started)
-                    )
+                intent = _intent_record(blob, generation, journal_state)
             else:
                 generation = _restore_journal_module._journal_generation(intent)
             if journal_path is not None and (

@@ -6,8 +6,11 @@ import secrets
 import tarfile
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import replace
+from functools import wraps
 from pathlib import Path
+from typing import ParamSpec
 
 from sqlalchemy.engine import URL
 from sqlmodel import select
@@ -53,9 +56,49 @@ logger = get_logger(__name__)
 
 _RESTORE_GRACE_PERIOD_S = 2.0
 
+_P = ParamSpec("_P")
+
+
+def _records_completion(restore: Callable[_P, dict]) -> Callable[_P, dict]:
+    """Audit a finished restore, whether it ran now or had finished before a cut."""
+
+    @wraps(restore)
+    def recorded(*args: _P.args, **kwargs: _P.kwargs) -> dict:
+        # Captured before any DB swap: the actor/IP behind this restore, for the
+        # post-swap "complete" row (the ambient ContextVar survives the swap, but
+        # writing it from a session bound to the restored DB is easiest to read).
+        restoring_actor_id, restoring_ip = audit.current_audit_context()
+        outcome = restore(*args, **kwargs)
+
+        logger.info(
+            "backup %s restored: %d files",
+            outcome["backup_id"],
+            outcome["restored_files"],
+        )
+
+        # Written against the now-restored database. The pre-restore actor may not
+        # exist there (an older/different backup's users table), so validate
+        # before trusting the id — a foreign-key violation here must not turn a
+        # successful restore into a failure.
+        with get_session_factory().session() as session:
+            audit.record(
+                session,
+                action="restore.complete",
+                resource_type="backup",
+                actor_id=_restore_access_module.known_actor(
+                    session, restoring_actor_id
+                ),
+                ip=restoring_ip,
+                diff=outcome,
+            )
+        return outcome
+
+    return recorded
+
 
 @exclusive_backup_operation
 @guarded_destructive_operation
+@_records_completion
 def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
     """Restore a backup with staged blobs and SQLite's online backup API.
 
@@ -69,36 +112,6 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
     ``RestoreConflictError`` if ingestion work is still running after a short
     grace period, rather than restoring underneath it.
     """
-    # Captured before any DB swap: the actor/IP behind this restore, for the
-    # post-swap "complete" row (the ambient ContextVar survives the swap, but
-    # writing it from a session bound to the restored DB is easiest to read).
-    restoring_actor_id, restoring_ip = audit.current_audit_context()
-    restored_files = _restore(backup_id, source_ref=source_ref)
-
-    logger.info("backup %s restored: %d files", backup_id, restored_files)
-
-    # Written against the now-restored database. The pre-restore actor may not
-    # exist there (an older/different backup's users table), so validate
-    # before trusting the id — a foreign-key violation here must not turn a
-    # successful restore into a failure.
-    with get_session_factory().session() as session:
-        audit.record(
-            session,
-            action="restore.complete",
-            resource_type="backup",
-            actor_id=_restore_access_module.known_actor(session, restoring_actor_id),
-            ip=restoring_ip,
-            diff={"backup_id": backup_id, "restored_files": restored_files},
-        )
-
-    return {
-        "backup_id": backup_id,
-        "restored_files": restored_files,
-    }
-
-
-def _restore(backup_id: str, *, source_ref: str | None) -> int:
-    """Run the restore, or finish an interrupted one. Returns the files restored."""
     _snapshot_module._require_database_backup_support(restore=True)
     pending_journal: _contracts_module._RestoreJournalState | None = None
     pending_journal_path = settings.backup_dir / f".restore-{backup_id}.journal"
@@ -285,7 +298,7 @@ def _restore(backup_id: str, *, source_ref: str | None) -> int:
                                 },
                             )
                         except Exception:
-                            _restore_journal_module._abandon_restore_journal(
+                            _restore_journal_module.abandon_restore_journal(
                                 journal_path, journal_state
                             )
                             raise
@@ -361,7 +374,7 @@ def _restore(backup_id: str, *, source_ref: str | None) -> int:
                         maintenance_required = True
                         raise RestoreConflictError("restore_database_state_unknown")
                     _restore_journal_module._remove_restore_journal(journal_path)
-                    return len(staged_blobs)
+                    return {"backup_id": backup_id, "restored_files": len(staged_blobs)}
                 if journal_state.database_active and any(
                     not _restore_blobs_module._stored_blob_matches(blob)
                     for blob in staged_blobs
@@ -380,7 +393,7 @@ def _restore(backup_id: str, *, source_ref: str | None) -> int:
                         journal_state=journal_state,
                     )
                 except Exception:
-                    _restore_journal_module._abandon_restore_journal(
+                    _restore_journal_module.abandon_restore_journal(
                         journal_path, journal_state
                     )
                     raise
@@ -523,7 +536,7 @@ def _restore(backup_id: str, *, source_ref: str | None) -> int:
                     raise RestoreConflictError(
                         "restore_post_swap_recovery_required"
                     ) from None
-                return len(staged_blobs)
+                return {"backup_id": backup_id, "restored_files": len(staged_blobs)}
         except Exception:
             try:
                 with get_session_factory().session() as session:

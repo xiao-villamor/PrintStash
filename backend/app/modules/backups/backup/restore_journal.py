@@ -79,19 +79,19 @@ def _finished_records(raw: bytes) -> bytes:
     return raw
 
 
-def _journal_never_started(path: Path) -> bool:
+def journal_never_started(path: Path) -> bool:
     """Whether the process died before its first record, so before any change."""
     return not _finished_records(path.read_bytes())
 
 
-def _discard_unstarted_journals(directory: Path) -> None:
+def discard_unstarted_journals(directory: Path) -> None:
     """Remove journals whose restore stopped before announcing anything.
 
     Only for a caller that knows no other restore is running: the first process of
     an installation as it starts, or the restore that holds the fence.
     """
     for path in directory.glob(".restore-*.journal"):
-        if _journal_never_started(path):
+        if journal_never_started(path):
             _remove_restore_journal(path)
 
 
@@ -151,7 +151,7 @@ def _remove_restore_journal(path: Path) -> None:
         logger.warning("restore journal removal is not synced", exc_info=True)
 
 
-def _abandon_restore_journal(
+def abandon_restore_journal(
     path: Path, state: _contracts_module._RestoreJournalState
 ) -> None:
     """Remove the journal of a restore that failed before it changed anything."""
@@ -478,7 +478,7 @@ def _prepare_restore_journal(
     operation_nonce: str | None = None,
 ) -> _contracts_module._RestoreJournalState:
     operation_nonce = operation_nonce or secrets.token_hex(32)
-    _discard_unstarted_journals(path.parent)
+    discard_unstarted_journals(path.parent)
     for other in path.parent.glob(".restore-*.journal"):
         if other != path:
             raise RestoreConflictError("restore_incomplete_other_backup")
@@ -499,7 +499,7 @@ def _prepare_restore_journal(
         try:
             _append_restore_journal(path, expected_start)
         except Exception:
-            _abandon_restore_journal(path, state)
+            abandon_restore_journal(path, state)
             raise
         return state
     state = _load_restore_journal(path)
