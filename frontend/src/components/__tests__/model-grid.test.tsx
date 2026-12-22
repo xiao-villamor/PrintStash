@@ -72,6 +72,8 @@ function aCollection(override: Partial<CollectionRead> = {}): CollectionRead {
     effective_role: "admin",
     tags: [],
     has_readme: false,
+    edit_epoch: "a".repeat(32),
+    edit_version: 1,
     ...override,
   };
 }
@@ -2732,6 +2734,83 @@ describe("ModelBrowser", () => {
       expect(screen.getByRole("heading", { name: "Parts", level: 1 })).toBeVisible();
     });
 
+    describe("when someone else renamed the folder first", () => {
+      async function draftOver(saved: { name: string; path: string }) {
+        const user = userEvent.setup();
+        const collection = aCollectionNode();
+        const versions: (string | null)[] = [];
+        const app = renderVault({
+          at: "/?c=parts&cid=1",
+          collections: [collection],
+          historyProbe: true,
+          routes: {
+            "PATCH /api/v1/collections/1": (_url, init) => {
+              versions.push(new Headers(init?.headers).get("If-Match"));
+              if (versions.length === 1) return json({ detail: "edit_conflict" }, 412);
+              Object.assign(collection, { name: "Mine", path: "mine", edit_version: 6 });
+              return json(collection);
+            },
+          },
+        });
+        await user.dblClick(
+          await screen.findByRole("heading", { name: "Parts", level: 1 }, { timeout: 3000 }),
+        );
+        const name = await screen.findByRole("textbox", { name: "Collection name" });
+        await user.clear(name);
+        await user.type(name, "Mine");
+        const drafted = collection.edit_version;
+        Object.assign(collection, { ...saved, slug: saved.path, edit_version: 5 });
+        return { user, app, versions, drafted };
+      }
+
+      it("keeps the typed name and saves it over the reviewed one", async () => {
+        const { user, versions, drafted } = await draftOver({ name: "Theirs", path: "parts" });
+        await user.keyboard("{Enter}");
+        await user.click(await screen.findByRole("button", { name: "Review latest version" }));
+        const latest = await screen.findByRole("region", { name: "Latest saved version" });
+        expect(within(latest).getByText("Theirs")).toBeVisible();
+        expect(screen.getByRole("textbox", { name: "Collection name" })).toHaveValue("Mine");
+
+        await user.click(within(latest).getByRole("button", { name: /Save my draft/ }));
+
+        expect(await screen.findByRole("heading", { name: "Mine", level: 1 })).toBeVisible();
+        expect(versions).toEqual([
+          expect.stringMatching(new RegExp(`-v${drafted}"$`)),
+          expect.stringMatching(/-v5"$/),
+        ]);
+      });
+
+      it("gives up the typed name for the latest one", async () => {
+        const { user, versions } = await draftOver({ name: "Theirs", path: "parts" });
+        await user.keyboard("{Enter}");
+        await user.click(await screen.findByRole("button", { name: "Review latest version" }));
+
+        await user.click(await screen.findByRole("button", { name: "Use latest version" }));
+
+        expect(await screen.findByRole("heading", { name: "Theirs", level: 1 })).toBeVisible();
+        expect(screen.queryByRole("textbox", { name: "Collection name" })).toBeNull();
+        expect(versions).toHaveLength(1);
+      });
+
+      it("keeps the typed name while the page follows the folder to its new path", async () => {
+        const { user, app, versions, drafted } = await draftOver({
+          name: "Theirs",
+          path: "theirs",
+        });
+
+        await act(() => app.client.invalidateQueries({ queryKey: queryKeys.collections }));
+        await waitFor(() =>
+          expect(screen.getByTestId("vault-location")).toHaveTextContent("c=theirs"),
+        );
+        const name = screen.getByRole("textbox", { name: "Collection name" });
+        expect(name).toHaveValue("Mine");
+        await user.type(name, "{Enter}");
+
+        expect(await screen.findByRole("button", { name: "Review latest version" })).toBeVisible();
+        expect(versions).toEqual([expect.stringMatching(new RegExp(`-v${drafted}"$`))]);
+      });
+    });
+
     it("follows the acknowledged renamed collection path", async () => {
       const user = userEvent.setup();
       const collection = aCollectionNode();
@@ -2745,6 +2824,7 @@ describe("ModelBrowser", () => {
               name: "Spare parts",
               path: "spare-parts",
               slug: "spare-parts",
+              edit_version: collection.edit_version + 1,
             });
             return json(collection);
           },
@@ -2810,7 +2890,12 @@ describe("ModelBrowser", () => {
         collections: [parent, child],
         routes: {
           "PATCH /api/v1/collections/1": () => {
-            Object.assign(parent, { name: "Spares", path: "spares", slug: "spares" });
+            Object.assign(parent, {
+              name: "Spares",
+              path: "spares",
+              slug: "spares",
+              edit_version: 2,
+            });
             child.path = "spares/brackets";
             return json(parent);
           },
@@ -2882,7 +2967,11 @@ describe("ModelBrowser", () => {
       await user.click(screen.getByRole("button", { name: "Open multipart location" }));
 
       await act(async () => {
-        pending.resolve(json(aCollectionNode({ name: "Spares", slug: "spares", path: "spares" })));
+        pending.resolve(
+          json(
+            aCollectionNode({ name: "Spares", slug: "spares", path: "spares", edit_version: 2 }),
+          ),
+        );
         await pending.promise;
       });
 
@@ -2976,7 +3065,11 @@ describe("ModelBrowser", () => {
       await user.type(name, "New draft");
 
       await act(async () => {
-        pending.resolve(json(aCollectionNode({ name: "Spares", slug: "spares", path: "spares" })));
+        pending.resolve(
+          json(
+            aCollectionNode({ name: "Spares", slug: "spares", path: "spares", edit_version: 2 }),
+          ),
+        );
         await pending.promise;
       });
 
@@ -3020,7 +3113,12 @@ describe("ModelBrowser", () => {
         collections: [collection],
         routes: {
           "PATCH /api/v1/collections/1": () => {
-            Object.assign(collection, { name: "Spares", path: "spares", slug: "spares" });
+            Object.assign(collection, {
+              name: "Spares",
+              path: "spares",
+              slug: "spares",
+              edit_version: 2,
+            });
             return json(collection);
           },
         },
@@ -3139,7 +3237,9 @@ describe("ModelBrowser", () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderVault({
         collections: [aCollection()],
-        routes: { "PATCH /api/v1/collections/1": json(aCollection({ name: "Spares" })) },
+        routes: {
+          "PATCH /api/v1/collections/1": json(aCollection({ name: "Spares", edit_version: 2 })),
+        },
       });
       await selectFolder(user);
       await user.click(await screen.findByRole("button", { name: /Rename/ }));

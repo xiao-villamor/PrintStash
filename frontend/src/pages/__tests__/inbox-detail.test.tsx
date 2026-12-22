@@ -139,6 +139,8 @@ describe("InboxDetailPage", () => {
       model_count: 0,
       tags: [],
       has_readme: false,
+      edit_epoch: "a".repeat(32),
+      edit_version: 1,
       effective_role: "admin",
     });
     vi.mocked(api.dismissPendingImport).mockResolvedValue();
@@ -247,6 +249,8 @@ describe("InboxDetailPage", () => {
       effective_role: "edit",
       tags: [],
       has_readme: false,
+      edit_epoch: "a".repeat(32),
+      edit_version: 1,
     };
     vi.mocked(api.getPendingImport).mockResolvedValue(reviewItem);
     vi.mocked(api.searchCollections).mockResolvedValue({
@@ -282,6 +286,8 @@ describe("InboxDetailPage", () => {
       effective_role: "edit" as const,
       tags: [],
       has_readme: false,
+      edit_epoch: "a".repeat(32),
+      edit_version: 1,
       child_count: 0,
       descendant_count: 0,
       display_path: "Calibration cube",
@@ -340,6 +346,8 @@ describe("InboxDetailPage", () => {
       effective_role: "edit",
       tags: [],
       has_readme: false,
+      edit_epoch: "a".repeat(32),
+      edit_version: 1,
     };
     vi.mocked(api.getPendingImport).mockResolvedValue(reviewItem);
     vi.mocked(api.importPendingImport).mockResolvedValue({ ...reviewItem, state: "completed" });
@@ -372,6 +380,8 @@ describe("InboxDetailPage", () => {
       effective_role: "edit",
       tags: [],
       has_readme: false,
+      edit_epoch: "a".repeat(32),
+      edit_version: 1,
     };
     vi.mocked(api.getPendingImport).mockResolvedValue({ ...reviewItem, target_collection_id: 12 });
     renderPage([parts]);

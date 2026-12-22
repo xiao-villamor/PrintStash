@@ -266,6 +266,8 @@ export function aCollection(override?: Partial<CollectionRead>): CollectionRead 
     effective_role: "admin",
     tags: [],
     has_readme: false,
+    edit_epoch: "a".repeat(32),
+    edit_version: 1,
     ...override,
   };
 }

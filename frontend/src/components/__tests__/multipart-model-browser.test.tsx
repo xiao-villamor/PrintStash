@@ -94,6 +94,8 @@ const collection: CollectionRead = {
   effective_role: "admin",
   tags: [],
   has_readme: false,
+  edit_epoch: "a".repeat(32),
+  edit_version: 1,
 };
 
 /** Empty sets enter the editor through the prototype's first-part picker. */

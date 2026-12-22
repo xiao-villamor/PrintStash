@@ -23,7 +23,7 @@ import userEvent from "@testing-library/user-event";
 
 import { BatchToolbar } from "@/components/batch-toolbar";
 import { collectionTreeRoutes } from "@/test-support/collection-tree";
-import { renderApp } from "@/test-support/render";
+import { json, renderApp, type RouteTable } from "@/test-support/render";
 import type { CollectionNodeRead, CollectionRead, TagRead } from "@/types";
 
 function collection(over: Partial<CollectionRead> = {}): CollectionRead {
@@ -37,6 +37,8 @@ function collection(over: Partial<CollectionRead> = {}): CollectionRead {
     effective_role: "edit",
     tags: [],
     has_readme: false,
+    edit_epoch: "a".repeat(32),
+    edit_version: 1,
     ...over,
   };
 }
@@ -55,20 +57,23 @@ type BatchToolbarProps = React.ComponentProps<typeof BatchToolbar>;
 /** Render the toolbar over a library; destinations are searched from it. */
 function setup({
   library = [collection()],
+  routes = {},
   ...overrides
-}: Partial<BatchToolbarProps> & { library?: CollectionRead[] } = {}) {
+}: Partial<BatchToolbarProps> & { library?: CollectionRead[]; routes?: RouteTable } = {}) {
   const props = {
     modelCount: 2,
     selectedCollections: [],
     tags: [tag()],
     busy: false,
     onMoveSelection: vi.fn<BatchToolbarProps["onMoveSelection"]>(),
-    onRenameCollections: vi.fn<BatchToolbarProps["onRenameCollections"]>(),
+    onRenameCollections: vi.fn<BatchToolbarProps["onRenameCollections"]>().mockResolvedValue([]),
     onApplyTags: vi.fn<BatchToolbarProps["onApplyTags"]>(),
     onDeleteSelection: vi.fn<BatchToolbarProps["onDeleteSelection"]>(),
     ...overrides,
   };
-  renderApp(<BatchToolbar {...props} />, { routes: collectionTreeRoutes(library) });
+  renderApp(<BatchToolbar {...props} />, {
+    routes: { ...collectionTreeRoutes(library), ...routes },
+  });
   return props;
 }
 
@@ -220,7 +225,41 @@ describe("BatchToolbar", () => {
     await user.type(input, "Fixtures");
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /rename/i }));
 
-    expect(props.onRenameCollections).toHaveBeenCalledWith({ 1: "Fixtures" });
+    expect(props.onRenameCollections).toHaveBeenCalledWith([
+      { collection: folder, name: "Fixtures" },
+    ]);
+  });
+
+  it("keeps a refused folder rename open with the typed name", async () => {
+    const user = userEvent.setup();
+    const folder = node(collection());
+    const latest = { ...folder, name: "Theirs", edit_version: 6 };
+    const props = setup({
+      modelCount: 0,
+      selectedCollections: [folder],
+      onRenameCollections: vi
+        .fn<BatchToolbarProps["onRenameCollections"]>()
+        .mockResolvedValueOnce([folder.id])
+        .mockResolvedValue([]),
+      routes: {
+        "GET /api/v1/collections/lookup": json({ collection: latest, ancestors: [] }),
+      },
+    });
+    await user.click(screen.getByRole("button", { name: /rename/i }));
+    await user.clear(screen.getByDisplayValue("Functional"));
+    await user.type(within(screen.getByRole("dialog")).getByRole("textbox"), "Mine");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /rename/i }));
+
+    await user.click(await screen.findByRole("button", { name: "Review latest version" }));
+    expect(await screen.findByRole("region", { name: "Latest saved version" })).toHaveTextContent(
+      "Theirs",
+    );
+    expect(screen.getByRole("textbox")).toHaveValue("Mine");
+    await user.click(screen.getByRole("button", { name: "Save my draft against this version" }));
+
+    expect(props.onRenameCollections).toHaveBeenLastCalledWith([
+      { collection: latest, name: "Mine" },
+    ]);
   });
 
   it("searches destinations and excludes selected folder descendants", async () => {

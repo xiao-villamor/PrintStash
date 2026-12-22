@@ -30,7 +30,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CollectionReadme } from "@/components/collection-readme";
-import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
+import { anEditingBase } from "@/test-support/factories";
+import { json, renderApp, type RenderAppOptions, type RouteAnswer } from "@/test-support/render";
+
+const BASE = anEditingBase({ edit_version: 4 });
+const SAVED = anEditingBase({ edit_version: 5 });
 
 function renderReadme(
   options: RenderAppOptions & {
@@ -51,14 +55,15 @@ function renderReadme(
   return renderApp(
     <CollectionReadme
       collectionId={5}
+      base={BASE}
       canEdit={canEdit}
       disabled={disabled}
       hasReadme={hasReadme}
     />,
     {
       routes: {
-        "GET /api/v1/collections/5/readme": json({ readme }),
-        "PUT /api/v1/collections/5/readme": json({ readme: "saved" }),
+        "GET /api/v1/collections/5/readme": json({ readme, ...BASE }),
+        "PUT /api/v1/collections/5/readme": json({ readme: "saved", ...SAVED }),
         ...routes,
       },
       ...rest,
@@ -165,13 +170,13 @@ describe("CollectionReadme", () => {
     it("shows its description without reading it again", async () => {
       const { requestsWithMethod, rerender } = renderReadme({
         readme: "Brackets.",
-        routes: { "GET /api/v1/collections/6/readme": json({ readme: "Bolts." }) },
+        routes: { "GET /api/v1/collections/6/readme": json({ readme: "Bolts.", ...BASE }) },
       });
       await screen.findByText("Brackets.");
-      rerender(<CollectionReadme collectionId={6} canEdit hasReadme />);
+      rerender(<CollectionReadme collectionId={6} base={BASE} canEdit hasReadme />);
       await screen.findByText("Bolts.");
 
-      rerender(<CollectionReadme collectionId={5} canEdit hasReadme />);
+      rerender(<CollectionReadme collectionId={5} base={BASE} canEdit hasReadme />);
 
       expect(await screen.findByText("Brackets.")).toBeInTheDocument();
       expect(readmeReads(requestsWithMethod, 5)).toHaveLength(1);
@@ -182,12 +187,14 @@ describe("CollectionReadme", () => {
       const user = userEvent.setup();
       const { rerender } = renderReadme({
         readme: "Tall description.",
-        routes: { "GET /api/v1/collections/6/readme": json({ readme: "Tall description." }) },
+        routes: {
+          "GET /api/v1/collections/6/readme": json({ readme: "Tall description.", ...BASE }),
+        },
       });
       await user.click(await screen.findByRole("button", { name: "Show more" }));
       expect(screen.getByRole("button", { name: "Show less" })).toBeVisible();
 
-      rerender(<CollectionReadme collectionId={6} canEdit hasReadme />);
+      rerender(<CollectionReadme collectionId={6} base={BASE} canEdit hasReadme />);
 
       expect(await screen.findByRole("button", { name: "Show more" })).toBeVisible();
     });
@@ -196,7 +203,7 @@ describe("CollectionReadme", () => {
       const { rerender } = renderReadme({ readme: "Brackets." });
       await screen.findByText("Brackets.");
 
-      rerender(<CollectionReadme collectionId={6} canEdit hasReadme={false} />);
+      rerender(<CollectionReadme collectionId={6} base={BASE} canEdit hasReadme={false} />);
 
       expect(screen.queryByText("Brackets.")).toBeNull();
     });
@@ -206,9 +213,11 @@ describe("CollectionReadme", () => {
     it("saves a compact description with Control+Enter", async () => {
       const user = userEvent.setup();
       const app = renderApp(
-        <CollectionReadme collectionId={5} canEdit hasReadme={false} compact />,
+        <CollectionReadme collectionId={5} base={BASE} canEdit hasReadme={false} compact />,
         {
-          routes: { "PUT /api/v1/collections/5/readme": json({ readme: "Print upright." }) },
+          routes: {
+            "PUT /api/v1/collections/5/readme": json({ readme: "Print upright.", ...SAVED }),
+          },
         },
       );
       await user.click(await screen.findByRole("button", { name: /Add a description/ }));
@@ -252,7 +261,7 @@ describe("CollectionReadme", () => {
     it("shows the saved description without reading it back", async () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderReadme({
-        routes: { "PUT /api/v1/collections/5/readme": json({ readme: "Shelf rig." }) },
+        routes: { "PUT /api/v1/collections/5/readme": json({ readme: "Shelf rig.", ...SAVED }) },
       });
       await user.click(await screen.findByRole("button", { name: /Add a description/ }));
       await user.type(screen.getByRole("textbox"), "Shelf rig.");
@@ -269,7 +278,7 @@ describe("CollectionReadme", () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderReadme({
         readme: "Brackets.",
-        routes: { "PUT /api/v1/collections/5/readme": json({ readme: null }) },
+        routes: { "PUT /api/v1/collections/5/readme": json({ readme: null, ...SAVED }) },
       });
       await user.click(await screen.findByRole("button", { name: /Edit/ }));
       await user.clear(screen.getByRole("textbox"));
@@ -303,6 +312,25 @@ describe("CollectionReadme", () => {
       expect(requestsWithMethod("PUT")).toHaveLength(0);
     });
 
+    it("starts the first description from the folder's own version", async () => {
+      const user = userEvent.setup();
+      const versions: (string | null)[] = [];
+      renderReadme({
+        routes: {
+          "PUT /api/v1/collections/5/readme": (_url, init) => {
+            versions.push(new Headers(init?.headers).get("If-Match"));
+            return json({ readme: "Brackets.", ...SAVED });
+          },
+        },
+      });
+      await user.click(await screen.findByRole("button", { name: /Add a description/ }));
+      await user.type(screen.getByRole("textbox"), "Brackets.");
+
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(versions).toEqual([`"collection-5-e${BASE.edit_epoch}-v4"`]));
+    });
+
     it("keeps the editor open when the save is refused", async () => {
       // Closing on failure throws away what the user just wrote.
       const user = userEvent.setup();
@@ -318,7 +346,94 @@ describe("CollectionReadme", () => {
     });
   });
 
+  describe("when someone else saved first", () => {
+    async function refused(compact = false) {
+      const user = userEvent.setup();
+      const versions: (string | null)[] = [];
+      const save: RouteAnswer = (_url, init) => {
+        versions.push(new Headers(init?.headers).get("If-Match"));
+        return versions.length === 1
+          ? json({ detail: "edit_conflict" }, 412)
+          : json({ readme: "My draft.", ...anEditingBase({ edit_version: 10 }) });
+      };
+      const read = vi
+        .fn<() => Response>()
+        .mockImplementationOnce(() => json({ readme: "Original.", ...BASE }))
+        .mockImplementation(() =>
+          versions.length < 2
+            ? json({ readme: "Their description.", ...anEditingBase({ edit_version: 9 }) })
+            : json({ readme: "My draft.", ...anEditingBase({ edit_version: 10 }) }),
+        );
+      const app = renderApp(
+        <CollectionReadme collectionId={5} base={BASE} canEdit hasReadme compact={compact} />,
+        {
+          routes: {
+            "GET /api/v1/collections/5/readme": read,
+            "PUT /api/v1/collections/5/readme": save,
+          },
+        },
+      );
+      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.clear(screen.getByRole("textbox"));
+      await user.type(screen.getByRole("textbox"), "My draft.");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await user.click(await screen.findByRole("button", { name: "Review latest version" }));
+      const latest = await screen.findByRole("region", { name: "Latest saved version" });
+      expect(latest).toHaveTextContent("Their description.");
+      return { user, app, versions };
+    }
+
+    it("keeps the draft beside the saved description", async () => {
+      const { app } = await refused();
+
+      expect(screen.getByRole("textbox")).toHaveValue("My draft.");
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(app.requestsWithMethod("PUT")).toHaveLength(1);
+    });
+
+    it("keeps the draft when the pointer lands outside the compact editor", async () => {
+      const { user } = await refused(true);
+
+      await user.click(document.body);
+
+      expect(screen.getByRole("textbox")).toHaveValue("My draft.");
+    });
+
+    it("saves the draft over the reviewed version on request", async () => {
+      const { user, versions } = await refused();
+
+      await user.click(screen.getByRole("button", { name: "Save my draft against this version" }));
+
+      expect(await screen.findByText("My draft.")).toBeVisible();
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(versions[1]).toBe(`"collection-5-e${BASE.edit_epoch}-v9"`);
+    });
+
+    it("continues from the saved description on request", async () => {
+      const { user, app } = await refused();
+
+      await user.click(screen.getByRole("button", { name: "Use latest version" }));
+
+      expect(screen.getByRole("textbox")).toHaveValue("Their description.");
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+      expect(app.requestsWithMethod("PUT")).toHaveLength(1);
+    });
+  });
+
   describe("a description that cannot be read", () => {
+    it("is not opened for editing as if it were empty", async () => {
+      const user = userEvent.setup();
+      renderReadme({
+        hasReadme: true,
+        routes: { "GET /api/v1/collections/5/readme": json({ detail: "boom" }, 500) },
+      });
+
+      await user.click(await screen.findByRole("button", { name: /Add a description/ }));
+
+      expect(await screen.findByText(/The server had a problem/)).toBeVisible();
+      expect(screen.queryByRole("textbox")).toBeNull();
+    });
+
     it("treats it as absent rather than as an error", async () => {
       // A folder whose description 500s is still a folder full of models; an
       // error banner above the grid helps nobody.

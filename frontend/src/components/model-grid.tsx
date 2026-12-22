@@ -201,7 +201,11 @@ import {
   searchCollections,
   batchDeleteModels,
   restoreModel,
+  lookupCollectionById,
 } from "@/lib/api";
+import type { CollectionRename } from "@/components/batch-toolbar";
+import { CollectionEditReview } from "@/components/collection-edit-review";
+import type { EditingBase } from "@/types/editing";
 import {
   isSourceFile,
   isGcodeFile,
@@ -1326,18 +1330,24 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   } | null>(null);
   const [collectionRenameName, setCollectionRenameName] = useState("");
   const [collectionRenameBusy, setCollectionRenameBusy] = useState(false);
+  const [collectionRenameConflict, setCollectionRenameConflict] = useState(false);
   const renameLifetime = useRef(0);
   useLayoutEffect(
     () => () => {
       renameLifetime.current += 1;
     },
-    [entry, canRenameCollection],
+    [collectionRename],
   );
+  const renamedFolderMoved =
+    collectionRename !== null &&
+    displayedCollection?.id === collectionRename.collection.id &&
+    selectedCollectionId === collectionRename.collection.id &&
+    (destinationCollection?.path ?? selectedCollection) !== collectionRename.collection.path &&
+    (!!user?.is_superuser || displayedCollection.effective_role === "admin");
   if (
     collectionRename !== null &&
-    (collectionRename.entry !== entry ||
-      !canRenameCollection ||
-      entry.session !== getSessionVersion())
+    (entry.session !== getSessionVersion() ||
+      (!renamedFolderMoved && (collectionRename.entry !== entry || !canRenameCollection)))
   ) {
     setCollectionRename(null);
     setCollectionRenameName("");
@@ -1349,6 +1359,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       return;
     }
     setCollectionRename({ entry, collection: displayedCollection });
+    setCollectionRenameConflict(false);
     setCollectionRenameName(displayedCollection.name);
     setCollectionRenameBusy(false);
   }, [
@@ -1386,16 +1397,16 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     openCollectionRename,
   ]);
 
-  async function saveCollectionRename() {
+  async function saveCollectionRename(base?: EditingBase) {
     const target = collectionRename;
     const name = collectionRenameName.trim();
-    if (!target || !name || collectionRenameBusy || !canRenameCollection) return;
+    if (!target || !name || collectionRenameBusy) return;
     const session = getSessionVersion();
     const lifetime = renameLifetime.current;
     const isCurrent = () => session === getSessionVersion() && renameLifetime.current === lifetime;
     setCollectionRenameBusy(true);
     try {
-      const updated = await renameCollection(target.collection.id, name);
+      const updated = await renameCollection(target.collection.id, name, base ?? target.collection);
       requireSessionVersion(session);
       if (!isCurrent()) return;
       setCollectionRename(null);
@@ -1408,7 +1419,9 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
         router.replace(`/?${params}`);
       }
     } catch (error) {
-      if (isCurrent()) toast.error(error);
+      if (!isCurrent()) return;
+      if (parseApiError(error).status === 412) setCollectionRenameConflict(true);
+      else toast.error(error);
     } finally {
       if (isCurrent()) setCollectionRenameBusy(false);
     }
@@ -1915,32 +1928,35 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const [batchToolsActivated, setBatchToolsActivated] = useState(false);
   if (selectionCount > 0 && !batchToolsActivated) setBatchToolsActivated(true);
 
-  async function runCollectionBatch(
-    success: MessageKey,
-    operation: (collection: CollectionNodeRead) => Promise<CollectionRead>,
-  ) {
+  async function renameSelectedCollections(renames: CollectionRename[]): Promise<number[]> {
     setBatchBusy(true);
     let succeeded = 0;
-    let failed = 0;
+    const refused: number[] = [];
     const failedFolders: string[] = [];
-    for (const collection of selectedCollections) {
+    for (const { collection, name } of renames) {
       try {
-        await operation(collection);
+        await renameCollection(collection.id, name, collection);
         succeeded += 1;
       } catch (error) {
-        failed += 1;
-        failedFolders.push(folderFailure(collection, userMessage(error)));
+        if (parseApiError(error).status === 412) refused.push(collection.id);
+        else failedFolders.push(folderFailure(collection, userMessage(error)));
       }
     }
-    if (succeeded) toast.success(uiText(success, { count: succeeded }));
-    if (failed)
+    if (succeeded) toast.success(uiText("collection.renameSuccess", { count: succeeded }));
+    if (failedFolders.length)
       toast.warning(
-        uiText("{value1} skipped", { value1: String(failed) }),
+        uiText("{value1} skipped", { value1: String(failedFolders.length) }),
         failedFolders.join(" · "),
       );
     refresh();
-    clearSelection();
+    const settled = new Set(renames.map(({ collection }) => collection.id));
+    const remaining = new Map(
+      [...selectedCollectionRows].filter(([id]) => !settled.has(id) || refused.includes(id)),
+    );
+    if (remaining.size) setSelectedCollectionRows(remaining);
+    else clearSelection();
     setBatchBusy(false);
+    return refused;
   }
 
   async function moveSelection(target: string, parentId: number | null) {
@@ -2702,15 +2718,20 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     }
   }
 
-  async function saveCollectionTags(collection: CollectionRead, nextTags: string[]) {
+  async function saveCollectionTags(
+    collection: CollectionRead,
+    nextTags: string[],
+    base: EditingBase,
+  ) {
     const session = getSessionVersion();
     try {
       // The write invalidates every loaded collection query (request.ts).
-      const confirmed = await replaceCollectionTags(collection.id, nextTags);
+      const confirmed = await replaceCollectionTags(collection.id, nextTags, base);
       toast.success(uiText("Tags updated for {value1}", { value1: String(collection.name) }));
-      return confirmed.tags;
+      return confirmed;
     } catch (error) {
-      if (session === getSessionVersion()) toast.error(error);
+      if (session === getSessionVersion() && parseApiError(error).status !== 412)
+        toast.error(error);
       throw error;
     }
   }
@@ -3533,7 +3554,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                       ? uiText("library.collectionUnavailable")
                       : (selectedName ?? uiText("Library"))
                   }
-                  canEdit={canRenameCollection}
+                  canEdit={canRenameCollection || collectionRename !== null}
                   open={collectionRename !== null}
                   onOpen={openCollectionRename}
                   onCancel={() => {
@@ -3541,9 +3562,27 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                   }}
                   value={collectionRenameName}
                   onValueChange={setCollectionRenameName}
-                  onSave={saveCollectionRename}
+                  onSave={() => saveCollectionRename()}
+                  saveBlocked={collectionRename !== null && collectionRenameConflict}
                   busy={collectionRenameBusy}
                 />
+                {collectionRename && collectionRenameConflict && (
+                  <div className="my-2 max-w-xl">
+                    <CollectionEditReview
+                      busy={collectionRenameBusy}
+                      read={async (signal) =>
+                        (await lookupCollectionById(collectionRename.collection.id, { signal }))
+                          .collection
+                      }
+                      show={(latest) => <p className="wrap-anywhere">{latest.name}</p>}
+                      onUseLatest={() => {
+                        setCollectionRename(null);
+                        void refresh();
+                      }}
+                      onSaveDraft={saveCollectionRename}
+                    />
+                  </div>
+                )}
                 <div className="library-collection-meta flex flex-wrap items-center">
                   <div className="library-collection-counts contents">
                     {collectionOverview && !displayedCollection && (
@@ -3579,13 +3618,16 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                     <>
                       <CollectionHeaderTags
                         key={`tags:${displayedCollection.id}`}
-                        tags={displayedCollection.tags}
+                        collection={displayedCollection}
                         canEdit={!!user?.is_superuser || canWriteCollection(displayedCollection)}
-                        onSave={(nextTags) => saveCollectionTags(displayedCollection, nextTags)}
+                        onSave={(nextTags, base) =>
+                          saveCollectionTags(displayedCollection, nextTags, base)
+                        }
                       />
                       <CollectionReadme
                         key={displayedCollection.id}
                         collectionId={displayedCollection.id}
+                        base={displayedCollection}
                         compact
                         hasReadme={displayedCollection.has_readme}
                         canEdit={!!user?.is_superuser || canWriteCollection(displayedCollection)}
@@ -4269,11 +4311,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
               busy={batchBusy || currentBatchRecovery !== null}
               canMoveToRoot={!!user?.is_superuser}
               onMoveSelection={moveSelection}
-              onRenameCollections={(names) =>
-                runCollectionBatch("collection.renameSuccess", (collection) =>
-                  renameCollection(collection.id, names[collection.id]),
-                )
-              }
+              onRenameCollections={renameSelectedCollections}
               onApplyTags={tagSelection}
               onDeleteSelection={deleteSelection}
               onGroupAsMultipart={

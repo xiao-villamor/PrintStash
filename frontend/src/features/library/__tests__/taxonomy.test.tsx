@@ -8,7 +8,7 @@ import { useTags } from "@/lib/queries";
 import { queryKeys } from "@/lib/query-client";
 import { clearLogin } from "@/lib/auth-store";
 import { json, renderApp } from "@/test-support/render";
-import { aTag, aCollection } from "@/test-support/factories";
+import { aTag, aCollection, anEditingBase } from "@/test-support/factories";
 
 function Choices() {
   const tags = useTags();
@@ -110,10 +110,10 @@ describe("taxonomy commands", () => {
                   : kind === "move"
                     ? commands.moveCollection(7, null)
                     : kind === "rename"
-                      ? commands.renameCollection(7, "New")
+                      ? commands.renameCollection(7, "New", anEditingBase())
                       : kind === "delete"
                         ? commands.deleteCollection(7)
-                        : commands.replaceCollectionTags(7, ["New"]);
+                        : commands.replaceCollectionTags(7, ["New"], anEditingBase());
               void work.then(() => setDone(true));
             }}
           >
@@ -130,11 +130,14 @@ describe("taxonomy commands", () => {
       const app = renderApp(<CollectionEditor />, {
         seed: keys.map((key) => [key, []]),
         routes: {
-          "POST /api/v1/collections": json(aCollection({ id: 7 })),
-          "PATCH /api/v1/collections/7": json(aCollection({ id: 7 })),
+          "POST /api/v1/collections": json(aCollection({ id: 7, edit_version: 2 })),
+          "PATCH /api/v1/collections/7": json(aCollection({ id: 7, edit_version: 2 })),
           "DELETE /api/v1/collections/7": json(null, 204),
-          "PUT /api/v1/collections/7/tags": json(aCollection({ id: 7 })),
-          "PUT /api/v1/collections/7/readme": json({ readme: "New" }),
+          "PUT /api/v1/collections/7/tags": json(aCollection({ id: 7, edit_version: 2 })),
+          "PUT /api/v1/collections/7/readme": json({
+            readme: "New",
+            ...anEditingBase({ edit_version: 2 }),
+          }),
         },
       });
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -148,7 +151,9 @@ describe("taxonomy commands", () => {
       const [done, setDone] = useState(false);
       return (
         <button
-          onClick={() => void commands.setCollectionReadme(7, "New").then(() => setDone(true))}
+          onClick={() =>
+            void commands.setCollectionReadme(7, "New", anEditingBase()).then(() => setDone(true))
+          }
         >
           {done ? "saved" : "Save"}
         </button>
@@ -162,7 +167,12 @@ describe("taxonomy commands", () => {
         [queryKeys.outliner, rows],
         ...others.map((key): [readonly unknown[], unknown] => [key, []]),
       ],
-      routes: { "PUT /api/v1/collections/7/readme": json({ readme: "New" }) },
+      routes: {
+        "PUT /api/v1/collections/7/readme": json({
+          readme: "New",
+          ...anEditingBase({ edit_version: 2 }),
+        }),
+      },
     });
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("saved");

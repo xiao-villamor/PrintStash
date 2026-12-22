@@ -16,6 +16,7 @@ export function editHeaders(
     | "model"
     | "multipart"
     | "document"
+    | "collection"
     | "printer"
     | "filament-profile"
     | "printer-profile"

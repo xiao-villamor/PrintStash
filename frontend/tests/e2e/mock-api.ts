@@ -17,7 +17,10 @@ import type {
 import type { ManualPrintJobCreate, MetadataRead, ModelPrintJobRead } from "../../src/types/models";
 
 const now = "2026-06-04T00:24:22.000000";
-const collectionEdits = new Map<number, { tags: string[]; readme: string | null }>();
+const collectionEdits = new Map<
+  number,
+  { tags: string[]; readme: string | null; edit_version: number }
+>();
 
 function mockCollection(id: number, name: string, path: string, modelCount: number) {
   return {
@@ -30,6 +33,8 @@ function mockCollection(id: number, name: string, path: string, modelCount: numb
     effective_role: "admin",
     tags: collectionEdits.get(id)?.tags ?? [],
     has_readme: Boolean(collectionEdits.get(id)?.readme),
+    edit_epoch: "a".repeat(32),
+    edit_version: collectionEdits.get(id)?.edit_version ?? 1,
   };
 }
 
@@ -1236,9 +1241,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       sendJson(res, { detail: "collection_not_found" }, 404);
       return;
     }
-    const current = collectionEdits.get(id) ?? { tags: [], readme: null };
+    const current = collectionEdits.get(id) ?? { tags: [], readme: null, edit_version: 1 };
+    const saved = { edit_epoch: row.edit_epoch, edit_version: current.edit_version + 1 };
     if (req.method === "GET" && collectionEdit[2] === "readme") {
-      sendJson(res, { readme: current.readme });
+      sendJson(res, {
+        readme: current.readme,
+        edit_epoch: row.edit_epoch,
+        edit_version: current.edit_version,
+      });
       return;
     }
     if (req.method !== "PUT") {
@@ -1252,12 +1262,12 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     req.on("end", () => {
       if (collectionEdit[2] === "tags") {
         const update: { tags: string[] } = JSON.parse(body);
-        collectionEdits.set(id, { ...current, tags: update.tags });
-        sendJson(res, { ...row, tags: update.tags });
+        collectionEdits.set(id, { ...current, ...saved, tags: update.tags });
+        sendJson(res, { ...row, ...saved, tags: update.tags });
       } else {
         const update: { readme: string | null } = JSON.parse(body);
-        collectionEdits.set(id, { ...current, readme: update.readme });
-        sendJson(res, { readme: update.readme });
+        collectionEdits.set(id, { ...current, ...saved, readme: update.readme });
+        sendJson(res, { readme: update.readme, ...saved });
       }
     });
     return;
