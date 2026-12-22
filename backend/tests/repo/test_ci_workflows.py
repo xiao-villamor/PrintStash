@@ -856,7 +856,13 @@ class TestDeepSuite:
         ]
         assert [row for row in rows if row["suite"] != "main"] == [
             dict(suite=suite, shard=1, shards=1)
-            for suite in ("onboarding", "environment", "storage")
+            for suite in (
+                "onboarding",
+                "environment",
+                "storage",
+                "sessions",
+                "printing",
+            )
         ]
         step = next(
             step

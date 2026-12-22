@@ -609,6 +609,12 @@ jobs:
           - suite: storage
             shard: 1
             shards: 1
+          - suite: sessions
+            shard: 1
+            shards: 1
+          - suite: printing
+            shard: 1
+            shards: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -669,6 +675,12 @@ jobs:
               pnpm exec playwright test --config=playwright.storage-presets.config.ts --fail-on-flaky-tests
               pnpm exec playwright test --config=playwright.delivery.config.ts --fail-on-flaky-tests
               pnpm exec playwright test --config=playwright.critical-backup.config.ts --fail-on-flaky-tests
+              ;;
+            sessions)
+              pnpm exec playwright test --config=playwright.sessions.config.ts --fail-on-flaky-tests
+              ;;
+            printing)
+              pnpm exec playwright test --config=playwright.printing.config.ts --fail-on-flaky-tests
               ;;
             *) exit 2 ;;
           esac
