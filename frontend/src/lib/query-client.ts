@@ -1,6 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
 import { onAuthChange } from "@/lib/auth-store";
-import { getSessionVersion } from "@/lib/session-transport";
 
 import type { OutlinerParams } from "@/types/outliner";
 import type { CollectionRole } from "@/types";
@@ -18,6 +17,7 @@ import type { CollectionRole } from "@/types";
  *  - one retry — transient blips recover; hard failures surface quickly.
  *
  * Feature command owners declare invalidation; transport never imports this module.
+ * A library write declares its change through `library-changes.ts`.
  */
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -48,6 +48,7 @@ export const queryKeys = {
   outlinerEntries: (params: OutlinerParams) => ["outliner", "entries", params] as const,
   models: ["models"] as const,
   model: (id: number) => ["models", id] as const,
+  libraryBrowse: ["models", "browse"] as const,
   multipartModels: ["multipart-models"] as const,
   multipartModel: (id: number) => ["multipart-models", id] as const,
   multipartCandidates: (id: number, q: string) =>
@@ -64,6 +65,7 @@ export const queryKeys = {
   collectionSearch: (query: string, minRole: CollectionRole) =>
     ["collections", "search", query, minRole] as const,
   tags: ["tags"] as const,
+  trash: ["settings-trash", "models"] as const,
   printers: ["printers"] as const,
   printerDashboard: ["printers", "dashboard"] as const,
   fleetQueue: ["fleet", "queue"] as const,
@@ -81,28 +83,3 @@ export const queryKeys = {
   spoolmanStatus: ["spoolman", "status"] as const,
   spools: ["spoolman", "spools"] as const,
 } as const;
-
-/**
- * Refresh every vault read model after an asynchronous ingest job finishes.
- *
- * Upload POSTs return while ingestion is still queued, so request-level
- * invalidation happens too early. Cancelling any stale refetch started by that
- * POST before invalidating again prevents the pre-ingest result winning the
- * race with this completion refresh.
- */
-export async function refreshVaultAfterIngest(): Promise<void> {
-  const session = getSessionVersion();
-  const keys = [
-    queryKeys.models,
-    queryKeys.collections,
-    queryKeys.vaultStats,
-    queryKeys.multipartModels,
-  ];
-  await Promise.all(keys.map((queryKey) => queryClient.cancelQueries({ queryKey })));
-  // Cancellation can yield across logout or an access-scope replacement.
-  if (session !== getSessionVersion()) return;
-  await Promise.all([
-    queryClient.resetQueries({ queryKey: queryKeys.outliner }),
-    ...keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-  ]);
-}

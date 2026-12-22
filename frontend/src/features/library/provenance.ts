@@ -10,7 +10,8 @@ import {
   putModelSourceCover,
 } from "@/lib/api/provenance";
 import { onAuthChange } from "@/lib/auth-store";
-import { ApiError } from "@/lib/errors";
+import { ApiError, isUnknownOutcome } from "@/lib/errors";
+import { libraryChanged, libraryWrite, savedEntry } from "@/lib/library-changes";
 import { queryKeys } from "@/lib/query-client";
 import { getSessionVersion } from "@/lib/session-transport";
 import { uiText } from "@/lib/locale";
@@ -119,8 +120,12 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
       !acceptsEditingSnapshot(current, next, observedModelEpoch)
     )
       throw new Error("Editing history changed during publication");
-    client.setQueryData<ModelRead>(queryKeys.model(id), (current) =>
-      acceptsEditingSnapshot(current, next, observedModelEpoch) ? next : current,
+    if (!acceptsEditingSnapshot(current, next, observedModelEpoch)) return;
+    client.setQueryData<ModelRead>(queryKeys.model(id), next);
+    void libraryChanged(
+      client,
+      { kind: "entry", entry: "model", id, before: current, after: next },
+      session,
     );
   }
 
@@ -140,7 +145,9 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
       if (command.kind === "override") {
         await publish(await api.patchProvenance(id, command.sourceId, command.payload, base));
       } else if (command.kind === "apply") {
-        const next = await api.updateModel(id, command.payload, base);
+        const next = await libraryWrite(client, savedEntry(client, "model"), () =>
+          api.updateModel(id, command.payload, base),
+        );
         if (
           next.id !== id ||
           !Number.isSafeInteger(next.edit_version) ||
@@ -173,11 +180,7 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
     } catch (error) {
       if (!isCurrent()) return;
       const conflict = error instanceof ApiError && error.status === 412;
-      const unknownOutcome =
-        !(error instanceof ApiError) ||
-        error.status === 0 ||
-        error.status === 408 ||
-        error.status >= 500;
+      const unknownOutcome = isUnknownOutcome(error);
       if (conflict || unknownOutcome)
         setState({
           phase: "blocked",

@@ -28,11 +28,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ModelDetail } from "@/components/model-detail";
 import { LibraryItemLink } from "@/features/library/navigation";
 import { knownOrigin, useLibraryEntry } from "@/features/library/navigation-state";
+import { useOutlinerEntries } from "@/lib/queries";
 import { queryKeys } from "@/lib/query-client";
 import { aCollection, aFilePlate, aMetadata } from "@/test-support/factories";
 import { similarityStatus } from "@/test-support/similarity";
 import { collectionTreeRoutes } from "@/test-support/collection-tree";
-import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
+import {
+  json,
+  memberSession,
+  renderApp,
+  type RenderAppOptions,
+  type RouteTable,
+} from "@/test-support/render";
 import type { FileRead, ModelRead } from "@/types";
 
 const FROZEN_NOW = "2026-01-01T00:00:00Z";
@@ -111,15 +118,38 @@ function LibraryOriginProbe() {
   );
 }
 
+function TreeFolder() {
+  const entries = useOutlinerEntries({ view: "all", collection_id: 1 });
+  return (
+    <ul aria-label="Library tree">
+      {entries.data?.pages.flatMap((page) =>
+        page.items.map((row) => <li key={row.id}>{row.name}</li>),
+      )}
+    </ul>
+  );
+}
+
 function renderDetail(
-  options: RenderAppOptions & { model?: ModelRead; libraryOrigin?: boolean } = {},
+  options: RenderAppOptions & {
+    model?: ModelRead;
+    libraryOrigin?: boolean;
+    treeFolder?: boolean;
+  } = {},
 ) {
-  const { model = aModel(), seed = [], routes = {}, libraryOrigin = false, ...rest } = options;
+  const {
+    model = aModel(),
+    seed = [],
+    routes = {},
+    libraryOrigin = false,
+    treeFolder = false,
+    ...rest
+  } = options;
   return renderApp(
     <>
       <ModelDetail model={model} />
       <DetailLocation />
       {libraryOrigin && <LibraryOriginProbe />}
+      {treeFolder && <TreeFolder />}
     </>,
     {
       seed: [[queryKeys.tags, []], [queryKeys.printers, []], ...seed],
@@ -143,9 +173,50 @@ function renderDetail(
   );
 }
 
+function renderOverServer({ answers }: { answers: "confirmed" | "lost" }) {
+  let stored: ModelRead | null = aModel({ description: "Old words" });
+  const settle = (receipt: Response): Response => {
+    if (answers === "lost") throw new TypeError("Failed to fetch");
+    return receipt;
+  };
+  const save = (change: Partial<ModelRead>): Response => {
+    if (!stored) return json({ detail: "model_not_found" }, 404);
+    stored = { ...stored, ...change, edit_version: stored.edit_version + 1 };
+    return settle(json(stored));
+  };
+  const routes = {
+    "GET /api/v1/outliner/entries": () =>
+      json({ items: stored ? [{ ...stored, kind: "model" }] : [], next_cursor: null }),
+    "GET /api/v1/models/1": () =>
+      stored ? json(stored) : json({ detail: "model_not_found" }, 404),
+    "PATCH /api/v1/models/1": (_url, init) => {
+      const { collection, ...change } = JSON.parse(String(init?.body));
+      return save(
+        collection === ""
+          ? { ...change, collection: null, collection_id: null, collection_label: null }
+          : change,
+      );
+    },
+    "PUT /api/v1/models/1/star": () => {
+      if (stored) stored = { ...stored, starred: true };
+      return settle(json({ model_id: 1, starred: true }));
+    },
+    "POST /api/v1/models/batch/tags": (_url, init) =>
+      save({ tags: JSON.parse(String(init?.body)).add }),
+    "DELETE /api/v1/models/1": () => {
+      stored = null;
+      return settle(json(null, 204));
+    },
+  } satisfies RouteTable;
+  return renderDetail({ model: stored, treeFolder: true, routes });
+}
+
 /** Open the header's actions menu. */
 async function openActions(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByText("Benchy");
+  await openActionsFromHeading(user);
+}
+async function openActionsFromHeading(user: ReturnType<typeof userEvent.setup>) {
   await user.pointer({ target: screen.getByRole("heading", { level: 1 }), keys: "[MouseRight]" });
 }
 
@@ -1682,6 +1753,132 @@ describe("ModelDetail", () => {
         ),
       ).toBeInTheDocument();
       expect(screen.getByLabelText("Current detail location").textContent).toBe("/models/1");
+    });
+  });
+
+  describe("beside the Library tree", () => {
+    it("renames the Model's row with the page", async () => {
+      const user = userEvent.setup();
+      renderOverServer({ answers: "confirmed" });
+      const tree = screen.getByRole("list", { name: "Library tree" });
+      await within(tree).findByText("Benchy");
+
+      await user.click(await screen.findByRole("button", { name: "Rename Benchy" }));
+      await user.clear(screen.getByRole("textbox", { name: "Model name" }));
+      await user.type(screen.getByRole("textbox", { name: "Model name" }), "Boat{Enter}");
+
+      expect(await within(tree).findByText("Boat")).toBeVisible();
+      expect(within(tree).queryByText("Benchy")).toBeNull();
+    });
+
+    it("drops the row of a deleted Model", async () => {
+      const user = userEvent.setup();
+      renderOverServer({ answers: "confirmed" });
+      const tree = screen.getByRole("list", { name: "Library tree" });
+      await within(tree).findByText("Benchy");
+
+      await openActionsFromHeading(user);
+      await user.click(screen.getByRole("menuitem", { name: /Delete model/ }));
+      await user.click(
+        within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }),
+      );
+
+      await waitFor(() => expect(within(tree).queryByText("Benchy")).toBeNull());
+    });
+  });
+
+  describe("a save whose answer is lost", () => {
+    const onPage = (text: string) =>
+      screen.queryAllByText(text, { ignore: "textarea, [role='dialog'] *" });
+    type User = ReturnType<typeof userEvent.setup>;
+
+    it.each([
+      {
+        field: "name",
+        edit: async (user: User) => {
+          await user.clear(screen.getByRole("textbox", { name: "Name" }));
+          await user.type(screen.getByRole("textbox", { name: "Name" }), "Boat");
+        },
+        before: "Benchy",
+        after: "Boat",
+      },
+      {
+        field: "description",
+        edit: async (user: User) => {
+          await user.clear(screen.getByRole("textbox", { name: "Description" }));
+          await user.type(screen.getByRole("textbox", { name: "Description" }), "New words");
+        },
+        before: "Old words",
+        after: "New words",
+      },
+    ])("shows the stored $field beside its draft", async ({ edit, before, after }) => {
+      const user = userEvent.setup();
+      const app = renderOverServer({ answers: "lost" });
+      await openEdit(user);
+      await edit(user);
+
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(await screen.findByText(/The save was not confirmed/)).toBeVisible();
+      await waitFor(() => expect(onPage(after)).not.toHaveLength(0));
+      expect(onPage(before)).toHaveLength(0);
+      expect(app.requestsWithMethod("PATCH")).toHaveLength(1);
+    });
+
+    it("shows the stored collection beside its draft", async () => {
+      const user = userEvent.setup();
+      renderOverServer({ answers: "lost" });
+      await openEdit(user);
+      await user.click(screen.getByRole("button", { name: "Parts" }));
+      await user.click(screen.getByRole("option", { name: "None" }));
+
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(await screen.findByText(/The save was not confirmed/)).toBeVisible();
+      await waitFor(() =>
+        expect(screen.queryByRole("link", { name: "Parts", hidden: true })).toBeNull(),
+      );
+    });
+
+    it("reads the stored tags for the page", async () => {
+      const user = userEvent.setup();
+      const app = renderOverServer({ answers: "lost" });
+      await user.click(await screen.findByRole("button", { name: "Add tags to Benchy" }));
+
+      await user.type(await screen.findByPlaceholderText("Type a tag name…"), "boats{Enter}");
+
+      expect(await screen.findByText(/The save was not confirmed/)).toBeVisible();
+      await waitFor(() =>
+        expect(app.client.getQueryData<ModelRead>(queryKeys.model(1))?.tags).toEqual(["boats"]),
+      );
+    });
+
+    it("shows the stored favorite as unconfirmed", async () => {
+      const user = userEvent.setup();
+      renderOverServer({ answers: "lost" });
+
+      await user.click(await screen.findByRole("button", { name: "Add Benchy to favorites" }));
+
+      expect((await screen.findAllByText(/The save was not confirmed/))[0]).toBeVisible();
+      expect(
+        await screen.findByRole("button", { name: "Remove Benchy from favorites" }),
+      ).toBeVisible();
+    });
+
+    it("says a deletion was not confirmed", async () => {
+      const user = userEvent.setup();
+      renderOverServer({ answers: "lost" });
+      const tree = screen.getByRole("list", { name: "Library tree" });
+      await within(tree).findByText("Benchy");
+      await openActionsFromHeading(user);
+      await user.click(screen.getByRole("menuitem", { name: /Delete model/ }));
+
+      await user.click(
+        within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }),
+      );
+
+      expect((await screen.findAllByText(/The save was not confirmed/))[0]).toBeVisible();
+      await waitFor(() => expect(within(tree).queryByText("Benchy")).toBeNull());
     });
   });
 

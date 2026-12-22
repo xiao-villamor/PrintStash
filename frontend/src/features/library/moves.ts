@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { getModel, updateModel } from "@/lib/api/models";
 import { onAuthChange } from "@/lib/auth-store";
 import { ApiError } from "@/lib/errors";
+import { libraryChanged, libraryWrite } from "@/lib/library-changes";
 import { queryKeys } from "@/lib/query-client";
 import { getSessionVersion } from "@/lib/session-transport";
 import { uiText } from "@/lib/locale";
@@ -83,7 +84,10 @@ export function useModelMoves(entry: LibraryEntry, onConfirmed: () => Promise<vo
     const previous = client.getQueryData<ModelRead>(queryKey);
     if (!acceptsEditingSnapshot(previous, model, observedEpoch)) return false;
     client.setQueryData<ModelRead>(queryKey, model);
-    await onConfirmed();
+    await Promise.all([
+      onConfirmed(),
+      libraryChanged(client, { kind: "selection" }, entry.session),
+    ]);
     return true;
   }
   async function execute(record: MoveRecord, base: EditingBase) {
@@ -99,7 +103,9 @@ export function useModelMoves(entry: LibraryEntry, onConfirmed: () => Promise<vo
       client.getQueryData<ModelRead>(queryKeys.model(record.source.id))?.edit_epoch ?? null;
     let model: ModelRead;
     try {
-      model = await updateModel(record.source.id, { collection: record.destination ?? "" }, base);
+      model = await libraryWrite(client, "published", () =>
+        updateModel(record.source.id, { collection: record.destination ?? "" }, base),
+      );
       if (
         model.id !== record.source.id ||
         !Number.isSafeInteger(model.edit_version) ||
@@ -126,6 +132,10 @@ export function useModelMoves(entry: LibraryEntry, onConfirmed: () => Promise<vo
         };
         present();
       }
+      return;
+    }
+    if (!owns(record)) {
+      void libraryChanged(client, { kind: "selection" }, entry.session);
       return;
     }
     if (!(await publish(record, model, observedEpoch))) {

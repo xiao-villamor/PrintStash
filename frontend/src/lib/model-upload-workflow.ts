@@ -5,6 +5,7 @@ import { uploadArtifact, type ArtifactUploadProgress } from "@/lib/artifact-uplo
 import { bulkTargetCollection, type BulkItem } from "@/lib/bulk-upload";
 import { ApiError } from "@/lib/errors";
 import { uiMessage, type MessageDescriptor } from "@/lib/locale";
+import { refreshVaultAfterIngest } from "@/lib/library-changes";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { createTask, linkTaskToJob, updateTask, waitForImportJob } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
@@ -38,6 +39,17 @@ async function waitForJob(
     detail: completedDetail,
   });
   return status;
+}
+
+type Uploaded = (result?: UploadedModelResult) => Promise<void>;
+
+async function publishUpload(
+  session: number,
+  onUploaded: Uploaded,
+  result?: UploadedModelResult,
+): Promise<void> {
+  await refreshVaultAfterIngest();
+  if (session === getSessionVersion()) await onUploaded(result);
 }
 
 export async function runModelUpload(
@@ -127,7 +139,7 @@ export async function runModelUpload(
 
       if (!gcode) {
         requireSessionVersion(session);
-        if (refreshAfter) await onUploaded(meshResult);
+        if (refreshAfter) await publishUpload(session, onUploaded, meshResult);
         return;
       }
 
@@ -155,7 +167,7 @@ export async function runModelUpload(
       requireSessionVersion(session);
       const result = uploadedModelForJobs([meshStatus, gcodeStatus]);
       updateTask(taskId, { uploadedModel: result });
-      if (refreshAfter) await onUploaded(result);
+      if (refreshAfter) await publishUpload(session, onUploaded, result);
       return;
     }
 
@@ -177,7 +189,7 @@ export async function runModelUpload(
       requireSessionVersion(session);
       const result = uploadedModelForJobs([status]);
       updateTask(taskId, { uploadedModel: result });
-      if (refreshAfter) await onUploaded(result);
+      if (refreshAfter) await publishUpload(session, onUploaded, result);
     }
   } catch (err: unknown) {
     if (session !== getSessionVersion()) return;
@@ -260,7 +272,7 @@ export async function runBulkModelUpload(
     // One invalidation after the entire queue, including partial failures.
     if (session === getSessionVersion()) {
       try {
-        await onUploaded();
+        await publishUpload(session, onUploaded);
       } catch (error) {
         if (session === getSessionVersion()) toast.error(error);
       }

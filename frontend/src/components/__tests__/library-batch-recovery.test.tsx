@@ -9,6 +9,7 @@ import { moveLibraryModels, type LibraryEditReceipt } from "@/features/library/b
 import { aModelListItem, anEditingBase } from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
 import { clearLogin } from "@/lib/auth-store";
+import { queryClient } from "@/lib/query-client";
 
 const models = Array.from({ length: 501 }, (_, index) =>
   aModelListItem({ id: index + 1, name: `Model ${index + 1}`, collection: "original" }),
@@ -33,7 +34,9 @@ function Review({ show = true }: { show?: boolean }) {
   const [changed, setChanged] = useState(false);
   return (
     <>
-      <button onClick={() => void moveLibraryModels(models, "destination").then(setReceipt)}>
+      <button
+        onClick={() => void moveLibraryModels(queryClient, models, "destination").then(setReceipt)}
+      >
         Start
       </button>
       <output aria-label="Displayed result">{changed ? "refreshed" : "original"}</output>

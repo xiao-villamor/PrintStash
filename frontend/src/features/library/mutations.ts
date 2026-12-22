@@ -2,6 +2,7 @@ import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-
 import { starModel, unstarModel } from "@/lib/api/models";
 import { starMultipartModel, unstarMultipartModel } from "@/lib/api/multipart-models";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
+import { libraryWrite } from "@/lib/library-changes";
 import { queryKeys } from "@/lib/query-client";
 import { libraryBrowseKeys } from "./browse";
 import { acknowledgeFavoriteRemoval } from "./navigation-state";
@@ -35,12 +36,15 @@ export function useLibraryStar() {
     retry: false,
     mutationFn: async (command: StarCommand & { version: number }) => {
       requireSessionVersion(command.version);
-      const result =
+      const result = await libraryWrite<{ starred: boolean }>(client, { kind: "favorite" }, () =>
         command.kind === "model"
-          ? await (command.starred ? starModel(command.id) : unstarModel(command.id))
-          : await (command.starred
-              ? starMultipartModel(command.id)
-              : unstarMultipartModel(command.id));
+          ? command.starred
+            ? starModel(command.id)
+            : unstarModel(command.id)
+          : command.starred
+            ? starMultipartModel(command.id)
+            : unstarMultipartModel(command.id),
+      );
       requireSessionVersion(command.version);
       return result.starred;
     },

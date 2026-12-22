@@ -15,6 +15,7 @@ import {
   taskDetail,
   type TaskItem,
 } from "@/lib/task-center";
+import { queryClient, queryKeys } from "@/lib/query-client";
 import { aJob, aModel } from "@/test-support/factories";
 import { json, renderApp, type RouteAnswer } from "@/test-support/render";
 
@@ -198,5 +199,15 @@ describe("model upload task details", () => {
 
     expect(taskDetail(listTasks()[0])).toBe(translate("zh-CN", "Paused"));
     expect(listTasks()[0].uploadPaused).toBe(true);
+  });
+});
+
+describe("model upload and the library", () => {
+  it("refreshes the Library tree by itself when ingestion finishes", async () => {
+    queryClient.setQueryData(queryKeys.outliner, []);
+
+    await startUpload(json(plan));
+
+    expect(queryClient.getQueryData(queryKeys.outliner)).toBeUndefined();
   });
 });

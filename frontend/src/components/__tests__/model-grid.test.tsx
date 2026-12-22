@@ -35,7 +35,8 @@ import { NavigationShellProvider } from "@/lib/navigation-shell-provider";
 import { TopBar } from "@/components/top-bar";
 import { ModelBrowser } from "@/components/model-grid";
 import { MODEL_DND_MIME, captureModelDrag } from "@/lib/model-dnd";
-import { queryKeys, refreshVaultAfterIngest } from "@/lib/query-client";
+import { queryKeys } from "@/lib/query-client";
+import { refreshVaultAfterIngest } from "@/lib/library-changes";
 import { clearLogin } from "@/lib/auth-store";
 import type {
   CollectionRead,

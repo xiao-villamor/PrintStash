@@ -73,6 +73,8 @@
 - A backup that changed after PrintStash took ownership of it now fails verification, and its last verified time stays at the last good check.
 - Backup archives that contain printer telemetry can now be uploaded.
 - **Fleet queue.** If the reply to **Add to queue** is lost, choosing it again no longer adds the job or the batch twice. `POST /api/v1/fleet/batches` accepts an `Idempotency-Key`, like the single job.
+- **Library tree.** Renaming, moving, deleting, restoring or importing a Model from any page now updates the tree at once, also in other open tabs. Before, it could keep the old name or a deleted Model until you reloaded the page.
+- If the reply to a change of a Model's name, description, tags, collection or favorite is lost, the page now shows what PrintStash stored and says that the save was not confirmed. Before, it kept the old values until you reloaded it.
 - **Local HTTP installations.** Confirming a physical build result and comparing similar Models relied on a browser feature that is missing when PrintStash is opened over plain HTTP by its network address. They no longer need it.
 - Backup verification now flags incomplete storage metadata, duplicate destination keys and undeclared files before recovery. Restore now also rejects version 3 entries missing `provider` and version 2 manifests missing `file_count`. PrintStash still reads numeric and text version numbers.
 - **WebDAV.** Concurrent uploads from the same PrintStash installation now take turns publishing to the same destination. The second upload reports a conflict when the first one succeeds.

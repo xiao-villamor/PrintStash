@@ -1,10 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { refreshLibraryMetadata } from "@/features/library/metadata";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { ChevronDown, Folder } from "lucide-react";
 import { useState } from "react";
 import { uiText } from "@/lib/locale";
 import { useI18n, useUiLocale } from "@/lib/i18n";
+import { libraryWrite } from "@/lib/library-changes";
 import { useRouter } from "@/lib/navigation";
 import { createMultipartModel } from "@/lib/api";
 import { Modal } from "@/components/ui/modal";
@@ -98,9 +98,10 @@ export function NewMultipartModelModal({
         collection_id: target?.id ?? null,
       };
       if (selected.size) payload.parts = initialParts([...selected.values()]);
-      const created = await createMultipartModel(payload);
+      const created = await libraryWrite(client, { kind: "membership" }, () =>
+        createMultipartModel(payload),
+      );
       requireSessionVersion(session);
-      refreshLibraryMetadata(client, session);
       closeModal();
       router.push(detailHref(created.id, returnTo));
     } catch (cause) {

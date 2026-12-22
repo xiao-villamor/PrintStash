@@ -1,10 +1,10 @@
-import { refreshLibraryMetadata } from "./metadata";
 import { acceptsEditingSnapshot } from "./editing";
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getModel, getModelPrinterFiles, getModelPrintJobs } from "@/lib/api/models";
 import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
+import { libraryChanged, type LibraryChange } from "@/lib/library-changes";
 import { queryKeys } from "@/lib/query-client";
 import { useIntentPrefetch } from "@/lib/use-intent-prefetch";
 import type { ModelRead, ModelPrintJobRead } from "@/types";
@@ -79,7 +79,7 @@ export function useModelDetail(id: number, initialModel?: ModelRead) {
       if (session !== getSessionVersion()) return false;
       await client.cancelQueries({ queryKey: queryKeys.model(id), exact: true });
       if (session !== getSessionVersion()) return false;
-      let accepted = false;
+      const accepted: LibraryChange[] = [];
       let derivativesChanged = false;
       client.setQueryData<ModelRead>(queryKeys.model(id), (current) => {
         const candidate = next instanceof Function ? (current ? next(current) : undefined) : next;
@@ -88,18 +88,18 @@ export function useModelDetail(id: number, initialModel?: ModelRead) {
         derivativesChanged =
           current?.edit_epoch === candidate.edit_epoch &&
           current.derivatives_revision !== candidate.derivatives_revision;
-        accepted = true;
+        accepted.push({ kind: "entry", entry: "model", id, before: current, after: candidate });
         return candidate;
       });
-      if (accepted) {
-        refreshLibraryMetadata(client, session, { kind: "model", id });
+      for (const change of accepted) {
+        void libraryChanged(client, change, session);
         // Edit counters order edits, while derivative revisions only name a
         // snapshot. A late receipt can replace a completed background read;
         // revalidate differing revisions rather than ordering the opaque token.
         if (derivativesChanged)
           void client.invalidateQueries({ queryKey: queryKeys.model(id), exact: true });
       }
-      return accepted;
+      return accepted.length > 0;
     },
     [client, id, session, observedEpoch],
   );

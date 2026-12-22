@@ -1,9 +1,17 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { captureEditingBase, requireEditingBase, requireEditingReceipt } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
-import { batchMoveModels, batchTagModels, updateModel } from "@/lib/api/models";
+import {
+  batchDeleteModels,
+  batchMoveModels,
+  batchTagModels,
+  restoreModel,
+  updateModel,
+} from "@/lib/api/models";
 import { ApiError } from "@/lib/errors";
+import { libraryChanged, libraryWrite } from "@/lib/library-changes";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
-import type { ModelEditBatchResult, ModelListItem } from "@/types";
+import type { ModelBatchResult, ModelEditBatchResult, ModelListItem } from "@/types";
 
 type SelectedModel = Pick<
   ModelListItem,
@@ -71,10 +79,23 @@ function validateReceipt(part: ModelEditBatchResult, selected: SelectedModel[]):
 }
 
 async function chunks(
+  client: QueryClient,
   models: SelectedModel[],
   session: number,
   operation: (models: SelectedModel[]) => Promise<ModelEditBatchResult>,
   size = BATCH_LIMIT,
+): Promise<LibraryBatchOutcome> {
+  const outcome = await runChunks(client, models, session, operation, size);
+  if (outcome.result.succeeded_count) void libraryChanged(client, { kind: "selection" }, session);
+  return outcome;
+}
+
+async function runChunks(
+  client: QueryClient,
+  models: SelectedModel[],
+  session: number,
+  operation: (models: SelectedModel[]) => Promise<ModelEditBatchResult>,
+  size: number,
 ): Promise<LibraryBatchOutcome> {
   const result = emptyResult();
   requireSessionVersion(session);
@@ -82,7 +103,7 @@ async function chunks(
     requireSessionVersion(session);
     const selected = models.slice(offset, offset + size);
     try {
-      const part = await operation(selected);
+      const part = await libraryWrite(client, "published", () => operation(selected));
       requireSessionVersion(session);
       validateReceipt(part, selected);
       append(result, part);
@@ -103,12 +124,13 @@ async function chunks(
 }
 
 export async function moveLibraryModels(
+  client: QueryClient,
   models: SelectedModel[],
   collection: string,
 ): Promise<LibraryEditReceipt> {
   const session = getSessionVersion();
   const selected = snapshot(models);
-  const outcome = await chunks(selected, session, (part) =>
+  const outcome = await chunks(client, selected, session, (part) =>
     batchMoveModels(
       part.map((model) => model.id),
       collection,
@@ -132,7 +154,7 @@ export async function moveLibraryModels(
       const pending = new Set([...groups.values()].flat().map((model) => model.id));
       for (const [collection, models] of groups) {
         models.forEach((model) => pending.delete(model.id));
-        const part = await chunks(models, session, (part) =>
+        const part = await chunks(client, models, session, (part) =>
           batchMoveModels(
             part.map((model) => model.id),
             collection,
@@ -155,13 +177,14 @@ export async function moveLibraryModels(
 }
 
 export async function tagLibraryModels(
+  client: QueryClient,
   models: SelectedModel[],
   add: string[],
   remove: string[],
 ): Promise<LibraryEditReceipt> {
   const session = getSessionVersion();
   const selected = snapshot(models);
-  const outcome = await chunks(selected, session, (part) =>
+  const outcome = await chunks(client, selected, session, (part) =>
     batchTagModels(
       part.map((model) => model.id),
       add,
@@ -181,6 +204,7 @@ export async function tagLibraryModels(
           ...acknowledge(outcome.result, model.id),
         }));
       return chunks(
+        client,
         acknowledged,
         session,
         async ([model]) => {
@@ -207,4 +231,43 @@ export async function tagLibraryModels(
       );
     },
   };
+}
+
+export async function trashLibraryModels(
+  client: QueryClient,
+  ids: readonly number[],
+): Promise<ModelBatchResult> {
+  const session = getSessionVersion();
+  const result: ModelBatchResult = {
+    succeeded_ids: [],
+    failed: [],
+    succeeded_count: 0,
+    failed_count: 0,
+  };
+  try {
+    for (let index = 0; index < ids.length; index += BATCH_LIMIT) {
+      const selected = ids.slice(index, index + BATCH_LIMIT);
+      const part = await libraryWrite(client, "published", () => batchDeleteModels(selected));
+      result.succeeded_ids.push(...part.succeeded_ids);
+      result.failed.push(...part.failed);
+      result.succeeded_count += part.succeeded_count;
+      result.failed_count += part.failed_count;
+    }
+  } finally {
+    if (result.succeeded_count) void libraryChanged(client, { kind: "selection" }, session);
+  }
+  return result;
+}
+
+/** Undo of a batch deletion. A refusal of one leaves the others restored. */
+export async function restoreLibraryModels(
+  client: QueryClient,
+  ids: readonly number[],
+): Promise<void> {
+  const session = getSessionVersion();
+  try {
+    await Promise.all(ids.map((id) => libraryWrite(client, "published", () => restoreModel(id))));
+  } finally {
+    void libraryChanged(client, { kind: "selection" }, session);
+  }
 }

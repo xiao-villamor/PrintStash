@@ -1,10 +1,16 @@
 /** Batch undo belongs to the original selection and its confirmed server versions. */
-import { act } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { clearLogin } from "@/lib/auth-store";
+import { queryClient, queryKeys } from "@/lib/query-client";
 import { anEditingBase, aModelListItem } from "@/test-support/factories";
-import { json, renderApp } from "@/test-support/render";
-import { moveLibraryModels, tagLibraryModels } from "../batch-edits";
+import { json, renderApp, type RouteTable } from "@/test-support/render";
+import {
+  moveLibraryModels,
+  restoreLibraryModels,
+  tagLibraryModels,
+  trashLibraryModels,
+} from "../batch-edits";
 
 const accepted = {
   succeeded_ids: [1],
@@ -20,6 +26,7 @@ describe("conditional Library batch edits", () => {
       routes: { "POST /api/v1/models/batch/move": json(accepted) },
     });
     const receipt = await moveLibraryModels(
+      queryClient,
       [aModelListItem({ id: 1, collection: "original", edit_version: 3 })],
       "destination",
     );
@@ -57,6 +64,7 @@ describe("conditional Library batch edits", () => {
       },
     });
     const receipt = await tagLibraryModels(
+      queryClient,
       [aModelListItem({ id: 1, tags: ["original"] })],
       ["new"],
       [],
@@ -73,7 +81,7 @@ describe("conditional Library batch edits", () => {
         "PATCH /api/v1/models/1": json({ detail: "edit_conflict" }, 412),
       },
     });
-    const receipt = await tagLibraryModels([aModelListItem({ id: 1 })], ["new"], []);
+    const receipt = await tagLibraryModels(queryClient, [aModelListItem({ id: 1 })], ["new"], []);
     const result = await receipt.undo();
     expect(result.result.failed).toEqual([{ model_id: 1, reason: "edit_conflict" }]);
     expect(result.result.succeeded_count).toBe(0);
@@ -91,6 +99,7 @@ describe("conditional Library batch edits", () => {
       },
     });
     const receipt = await moveLibraryModels(
+      queryClient,
       [aModelListItem({ id: 1 }), aModelListItem({ id: 2 })],
       "destination",
     );
@@ -111,7 +120,7 @@ describe("conditional Library batch edits", () => {
     });
     const app = renderApp(<div />, { routes: { "POST /api/v1/models/batch/move": () => pending } });
     const models = Array.from({ length: 501 }, (_, index) => aModelListItem({ id: index + 1 }));
-    const move = moveLibraryModels(models, "destination");
+    const move = moveLibraryModels(queryClient, models, "destination");
     const rejected = move.catch((error: Error) => error);
     act(() => clearLogin());
     answer(json(accepted));
@@ -126,7 +135,11 @@ describe("conditional Library batch edits", () => {
     const app = renderApp(<div />, {
       routes: { "POST /api/v1/models/batch/move": json(accepted) },
     });
-    const receipt = await moveLibraryModels([aModelListItem({ id: 1 })], "destination");
+    const receipt = await moveLibraryModels(
+      queryClient,
+      [aModelListItem({ id: 1 })],
+      "destination",
+    );
     act(() => clearLogin());
     await expect(receipt.undo()).rejects.toThrow("request_session_changed");
     expect(app.requestsWithMethod("POST")).toHaveLength(1);
@@ -151,7 +164,7 @@ describe("conditional Library batch edits", () => {
         });
       },
     });
-    const receipt = await moveLibraryModels(models, "destination");
+    const receipt = await moveLibraryModels(queryClient, models, "destination");
     expect(
       app.requestsWithMethod("POST").map((request) => JSON.parse(request.body).model_ids.length),
     ).toEqual([500, 1]);
@@ -163,12 +176,13 @@ describe("conditional Library batch edits", () => {
       label: "move",
       path: "move",
       run: (models: ReturnType<typeof aModelListItem>[]) =>
-        moveLibraryModels(models, "destination"),
+        moveLibraryModels(queryClient, models, "destination"),
     },
     {
       label: "tags",
       path: "tags",
-      run: (models: ReturnType<typeof aModelListItem>[]) => tagLibraryModels(models, ["new"], []),
+      run: (models: ReturnType<typeof aModelListItem>[]) =>
+        tagLibraryModels(queryClient, models, ["new"], []),
     },
   ])(
     "preserves confirmed receipts when a later $label request is unconfirmed",
@@ -225,7 +239,7 @@ describe("conditional Library batch edits", () => {
             : json({ detail: "unavailable" }, 503),
       },
     });
-    const receipt = await moveLibraryModels(models, "destination");
+    const receipt = await moveLibraryModels(queryClient, models, "destination");
     app.route({
       "POST /api/v1/models/batch/move": json({
         ...accepted,
@@ -261,6 +275,7 @@ describe("conditional Library batch edits", () => {
       },
     });
     const receipt = await tagLibraryModels(
+      queryClient,
       [aModelListItem({ id: 1 }), aModelListItem({ id: 2 }), aModelListItem({ id: 3 })],
       ["new"],
       [],
@@ -304,7 +319,11 @@ describe("conditional Library batch edits", () => {
       routes: { "POST /api/v1/models/batch/move": json(response) },
     });
 
-    const receipt = await moveLibraryModels([aModelListItem({ id: 1 })], "destination");
+    const receipt = await moveLibraryModels(
+      queryClient,
+      [aModelListItem({ id: 1 })],
+      "destination",
+    );
 
     expect(receipt.result.succeeded_ids).toEqual([]);
     expect(receipt.completion).toMatchObject({
@@ -320,7 +339,7 @@ describe("conditional Library batch edits", () => {
     const app = renderApp(<div />, {
       routes: { "POST /api/v1/models/batch/move": () => response.promise },
     });
-    const pending = moveLibraryModels([aModelListItem({ id: 1 })], "destination");
+    const pending = moveLibraryModels(queryClient, [aModelListItem({ id: 1 })], "destination");
     const rejected = pending.catch((error: Error) => error);
 
     act(() => clearLogin());
@@ -348,6 +367,7 @@ describe("conditional Library batch edits", () => {
       },
     });
     const receipt = await moveLibraryModels(
+      queryClient,
       [
         aModelListItem({ id: 1, collection: "first" }),
         aModelListItem({ id: 2, collection: "second" }),
@@ -374,5 +394,72 @@ describe("conditional Library batch edits", () => {
     expect(
       app.requestsWithMethod("POST").map((request) => JSON.parse(request.body).collection),
     ).toEqual(["destination", "first", "second"]);
+  });
+});
+
+describe("Library batch edits and the tree", () => {
+  const deleted = (ids: number[]) =>
+    json({ succeeded_ids: ids, succeeded_count: ids.length, failed: [], failed_count: 0 });
+  const isTreeStale = () => queryClient.getQueryState(queryKeys.outliner)?.isInvalidated;
+  function renderWithTree(routes: RouteTable) {
+    return renderApp(<div />, { seed: [[queryKeys.outliner, []]], routes });
+  }
+
+  it.each([
+    {
+      name: "move",
+      run: () => moveLibraryModels(queryClient, [aModelListItem({ id: 1 })], "destination"),
+    },
+    {
+      name: "tag change",
+      run: () => tagLibraryModels(queryClient, [aModelListItem({ id: 1 })], ["pla"], []),
+    },
+    { name: "deletion", run: () => trashLibraryModels(queryClient, [1]) },
+    { name: "undone deletion", run: () => restoreLibraryModels(queryClient, [1]) },
+  ])("makes the tree stale after a $name", async ({ run }) => {
+    renderWithTree({
+      "POST /api/v1/models/batch/move": json(accepted),
+      "POST /api/v1/models/batch/tags": json(accepted),
+      "POST /api/v1/models/batch/delete": deleted([1]),
+      "POST /api/v1/models/1/restore": json({ id: 1 }),
+    });
+
+    await run();
+
+    await waitFor(() => expect(isTreeStale()).toBe(true));
+  });
+
+  it("keeps the tree when no Model was deleted", async () => {
+    renderWithTree({ "POST /api/v1/models/batch/delete": deleted([]) });
+
+    await trashLibraryModels(queryClient, [1]);
+
+    expect(isTreeStale()).toBe(false);
+  });
+
+  it("deletes a selection past one request's limit", async () => {
+    const app = renderWithTree({
+      "POST /api/v1/models/batch/delete": (_url, init) =>
+        deleted(JSON.parse(String(init?.body)).model_ids),
+    });
+
+    const result = await trashLibraryModels(
+      queryClient,
+      Array.from({ length: 501 }, (_, index) => index + 1),
+    );
+
+    expect(result.succeeded_count).toBe(501);
+    expect(app.requestsWithMethod("POST")).toHaveLength(2);
+  });
+
+  it("makes the tree stale when only part of an undo is accepted", async () => {
+    renderWithTree({
+      "POST /api/v1/models/1/restore": json({ id: 1 }),
+      "POST /api/v1/models/2/restore": json({ detail: "model_not_found" }, 404),
+    });
+
+    await expect(restoreLibraryModels(queryClient, [1, 2])).rejects.toThrow("model_not_found");
+
+    await waitFor(() => expect(isTreeStale()).toBe(true));
   });
 });

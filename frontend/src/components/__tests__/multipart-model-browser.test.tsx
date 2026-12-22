@@ -464,6 +464,7 @@ describe("MultipartModelDetailPage", () => {
       routePath: "/multipart-models/:id",
       seed: [[queryKeys.multipartModel(7), aMultipart()]],
       routes: {
+        "GET /api/v1/multipart-models/7": json(aMultipart()),
         "PUT /api/v1/multipart-models/7": () => {
           throw new TypeError("Connection lost after commit");
         },
@@ -486,7 +487,10 @@ describe("MultipartModelDetailPage", () => {
       at: "/multipart-models/7",
       routePath: "/multipart-models/:id",
       seed: [[queryKeys.multipartModel(7), aMultipart()]],
-      routes: { "PUT /api/v1/multipart-models/7": json({ id: 7, name: "Incomplete receipt" }) },
+      routes: {
+        "GET /api/v1/multipart-models/7": json(aMultipart()),
+        "PUT /api/v1/multipart-models/7": json({ id: 7, name: "Incomplete receipt" }),
+      },
     });
     await openMultipartEditor(user);
     await user.click(screen.getByRole("button", { name: "Save changes" }));

@@ -207,20 +207,40 @@ describe("AppShell", () => {
     }
   });
 
-  it("refreshes the vault when selected ZIP files finish importing", async () => {
+  it.each([
+    "ingestion.archive_selection",
+    "ingestion.collection",
+    "ingestion.inbox_import",
+    "ingestion.library_import",
+    "ingestion.samples",
+  ] as const)("refreshes the library when an import finishes: %s", async (kind) => {
     renderShell();
     await screen.findByText("at /");
     queryClient.setQueryData(queryKeys.models, []);
 
     window.dispatchEvent(
       new CustomEvent("printstash:import-job-terminal", {
-        detail: aJob({ kind: "ingestion.archive_selection", state: "completed" }),
+        detail: aJob({ kind, state: "completed" }),
       }),
     );
 
     await waitFor(() =>
       expect(queryClient.getQueryState(queryKeys.models)?.isInvalidated).toBe(true),
     );
+  });
+
+  it("follows library writes made in another tab", async () => {
+    renderShell();
+    await screen.findByText("at /");
+    queryClient.setQueryData(queryKeys.outliner, []);
+    const other = new BroadcastChannel("printstash:library-changes");
+
+    other.postMessage({ kind: "membership", reach: { extent: "all" } });
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(queryKeys.outliner)?.isInvalidated).toBe(true),
+    );
+    other.close();
   });
 
   it("dismisses the ready notice when its archive review opens", async () => {

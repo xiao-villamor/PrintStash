@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-query";
 import { listLibraryPage } from "@/lib/api/library-browse";
 import { ApiError } from "@/lib/errors";
+import { queryKeys } from "@/lib/query-client";
 import { markStartup } from "@/lib/startup-timing";
 import { preloadThumbnail } from "@/lib/thumbnail-delivery";
 import type {
@@ -15,8 +16,8 @@ import type {
 } from "@/types/library-browse";
 
 export const libraryBrowseKeys = {
-  all: ["models", "browse"] as const,
-  pages: (params: LibraryBrowseParams) => ["models", "browse", params] as const,
+  all: queryKeys.libraryBrowse,
+  pages: (params: LibraryBrowseParams) => [...queryKeys.libraryBrowse, params] as const,
   authority: ["library-authority"] as const,
 };
 

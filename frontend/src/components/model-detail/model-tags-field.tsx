@@ -6,9 +6,11 @@ import { Check, Pencil, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { useQueryClient } from "@tanstack/react-query";
+import { libraryWrite } from "@/lib/library-changes";
 import { captureEditingBase, requireEditingReceipt } from "@/lib/api/editing";
 import { batchTagModels, getModel } from "@/lib/api/models";
-import { ApiError } from "@/lib/errors";
+import { ApiError, isUnknownOutcome } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { getSessionVersion } from "@/lib/session-transport";
@@ -45,6 +47,7 @@ export function ModelTagsField({
   onSaved: (tags: string[], base: EditingBase) => void;
 }) {
   useUiLocale();
+  const client = useQueryClient();
   const inputId = useId();
   const statusId = useId();
   const [open, setOpen] = useState(false);
@@ -106,9 +109,9 @@ export function ModelTagsField({
         const add = target.filter((name) => !have.has(normalized(name)));
         const remove = current.tags.filter((name) => !want.has(normalized(name)));
         if (add.length === 0 && remove.length === 0) return;
-        const result = await batchTagModels([model.id], add, remove, {
-          [model.id]: current.base,
-        });
+        const result = await libraryWrite(client, "published", () =>
+          batchTagModels([model.id], add, remove, { [model.id]: current.base }),
+        );
         if (session !== getSessionVersion()) return;
         if (
           result.failed.some(
@@ -129,13 +132,7 @@ export function ModelTagsField({
     } catch (error) {
       if (!mounted.current || session !== getSessionVersion()) return;
       if (error instanceof ApiError && error.status === 412) setProblem("conflict");
-      else if (
-        !(error instanceof ApiError) ||
-        error.status === 0 ||
-        error.status === 408 ||
-        error.status >= 500
-      )
-        setProblem("unconfirmed");
+      else if (isUnknownOutcome(error)) setProblem("unconfirmed");
       else setProblem("rejected");
     } finally {
       inFlight.current = false;
