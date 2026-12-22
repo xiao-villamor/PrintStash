@@ -40,6 +40,14 @@ class TestDispatchingPrinters:
             pytest.param(
                 {
                     "state": PrintJobState.STARTED,
+                    "start_confirmed_at": NOW - timedelta(seconds=45),
+                },
+                True,
+                id="awaiting-its-first-report",
+            ),
+            pytest.param(
+                {
+                    "state": PrintJobState.STARTED,
                     "start_confirmed_at": NOW - START_OBSERVATION_MAX_AGE,
                 },
                 True,

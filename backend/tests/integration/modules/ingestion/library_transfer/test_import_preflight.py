@@ -31,6 +31,7 @@ from app.modules.library import provenance
 from app.schemas.provenance import CaptureManifestV2
 from tests.integration.modules.ingestion.library_transfer._archives import (
     rewrite_manifest,
+    rewrite_members,
     rewrite_sidecar,
     seed_library,
 )
@@ -209,7 +210,7 @@ class TestValidateArchive:
     ) -> None:
         user, _, _ = seed_library(db_session, tmp_path)
         archive_path = tmp_path / "large-manifest.zip"
-        manifest = json.dumps({"format": FORMAT, "models": [], "padding": "x" * 4096})
+        manifest = json.dumps({"format": FORMAT, "models": []}) + " " * 4096
         with zipfile.ZipFile(
             archive_path, "w", compression=zipfile.ZIP_DEFLATED
         ) as archive:
@@ -246,6 +247,71 @@ class TestValidateArchive:
         finally:
             archive_path.unlink(missing_ok=True)
 
+    def test_refuses_an_archive_that_unpacks_over_the_cap(
+        self,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        user, _, file_row = seed_library(db_session, tmp_path)
+        archive_path = library_export.create_archive(db_session, user)
+        monkeypatch.setattr(archive_rules, "MAX_UNCOMPRESSED", file_row.size_bytes)
+
+        with pytest.raises(ValueError, match="archive_too_large"):
+            library_import.import_archive(db_session, archive_path, user)
+
+    def test_refuses_a_file_altered_at_the_same_size(
+        self,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        tmp_path: Path,
+    ) -> None:
+        user, _, _ = seed_library(db_session, tmp_path)
+        archive_path = library_export.create_archive(db_session, user)
+        rewrite_members(
+            archive_path,
+            lambda name, data: data[::-1] if name.startswith("blobs/") else data,
+        )
+
+        with pytest.raises(ValueError, match="archive_blob_hash_mismatch"):
+            library_import.import_archive(db_session, archive_path, user)
+
+    @pytest.mark.filterwarnings("ignore:Duplicate name:UserWarning")
+    def test_refuses_an_archive_with_two_manifests(
+        self,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        tmp_path: Path,
+    ) -> None:
+        user, _, _ = seed_library(db_session, tmp_path)
+        archive_path = library_export.create_archive(db_session, user)
+        with zipfile.ZipFile(archive_path, "a") as archive:
+            archive.writestr("manifest.json", archive.read("manifest.json"))
+
+        with pytest.raises(ValueError, match="portable_manifest_invalid"):
+            library_import.import_archive(db_session, archive_path, user)
+
+    def test_refuses_a_provenance_sidecar_over_the_cap(
+        self,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        user, _, _ = seed_library(db_session, tmp_path)
+        archive_path = library_export.create_archive(db_session, user)
+        monkeypatch.setattr(archive_rules, "MAX_MANIFEST_BYTES", 64 * 1024)
+        rewrite_members(
+            archive_path,
+            lambda name, data: (
+                data + b" " * 64 * 1024 if name == "provenance.json" else data
+            ),
+        )
+
+        with pytest.raises(ValueError, match="portable_provenance_invalid"):
+            library_import.import_archive(db_session, archive_path, user)
+
     def test_library_import_rejects_unsafe_archive_path(
         self, db_session: Session, auth_headers: dict[str, str], tmp_path: Path
     ) -> None:
@@ -264,6 +330,7 @@ class TestValidateArchive:
     @pytest.mark.parametrize(
         "mutate",
         [
+            lambda sidecar: sidecar["models"][0].update({"model_source_id": 999}),
             lambda sidecar: sidecar["models"][0]["sources"][0]["artifact_links"][
                 0
             ].update({"artifact_source_id": 999}),

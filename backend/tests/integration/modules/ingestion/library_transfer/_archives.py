@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 from sqlmodel import Session, select
@@ -87,19 +88,24 @@ def rewrite_manifest(
     return archive_path
 
 
-def rewrite_sidecar(archive_path: Path, mutate) -> Path:
+def rewrite_members(archive_path: Path, change: Callable[[str, bytes], bytes]) -> None:
     rewritten = archive_path.with_suffix(".rewritten.zip")
     with (
         zipfile.ZipFile(archive_path) as src,
         zipfile.ZipFile(rewritten, "w", compression=zipfile.ZIP_DEFLATED) as dst,
     ):
         for info in src.infolist():
-            data = src.read(info.filename)
-            if info.filename == "provenance.json":
-                sidecar = json.loads(data)
-                mutate(sidecar)
-                data = json.dumps(sidecar).encode("utf-8")
-            dst.writestr(info, data)
-    archive_path.unlink()
-    rewritten.rename(archive_path)
+            dst.writestr(info, change(info.filename, src.read(info)))
+    rewritten.replace(archive_path)
+
+
+def rewrite_sidecar(archive_path: Path, mutate) -> Path:
+    def change(name: str, data: bytes) -> bytes:
+        if name != "provenance.json":
+            return data
+        sidecar = json.loads(data)
+        mutate(sidecar)
+        return json.dumps(sidecar).encode("utf-8")
+
+    rewrite_members(archive_path, change)
     return archive_path

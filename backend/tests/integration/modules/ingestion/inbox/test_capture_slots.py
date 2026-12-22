@@ -1311,6 +1311,27 @@ class TestDismiss:
         assert backend.read_bytes(slot.storage_key) == b"foreign-bytes"
         assert db_session.get(CaptureUploadSlot, slot.id) is not None
 
+    def test_dismiss_keeps_the_uploaded_files_of_another_capture(
+        self, db_session: Session
+    ) -> None:
+        dismissed, _ = capture_sessions.create_capture_upload_slots(
+            db_session,
+            build_user(db_session, "slot-dismiss-one", superuser=True),
+            _slot_payload(),
+        )
+        _, kept = capture_sessions.create_capture_upload_slots(
+            db_session,
+            build_user(db_session, "slot-dismiss-other", superuser=True),
+            _slot_payload(),
+        )
+        kept_id = _upload(db_session, kept[0]).id
+
+        disposal.dismiss(db_session, dismissed)
+
+        db_session.expire_all()
+        assert db_session.get(CaptureUploadSlot, kept_id) is not None
+        assert db_session.exec(select(StorageDeleteIntent)).all() == []
+
 
 class TestPruneExpiredBrowserLeases:
     def test_expired_uploaded_capture_slot_fails_inbox_after_durable_cleanup(

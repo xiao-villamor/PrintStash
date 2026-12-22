@@ -38,6 +38,7 @@ from app.db.models import (
     PartGroup,
     PartOption,
     PrinterDispatchLease,
+    PrintJob,
     PrintJobSpool,
     PrintJobState,
 )
@@ -336,6 +337,23 @@ class TestHardDeleteFile:
             select(PartOption).where(PartOption.part_group_id == group.id)
         ).one()
         assert (choice.name, choice.is_default) == ("Long", True)
+
+    def test_keeps_the_print_history_of_other_files(
+        self, db_session: Session, storage
+    ) -> None:
+        purged = build_stored_file(
+            db_session, storage, build_model(db_session, "purged"), filename="a.gcode"
+        )
+        keeper = build_stored_file(
+            db_session, storage, build_model(db_session, "keeper"), filename="b.gcode"
+        )
+        build_print_job(db_session, purged, state=PrintJobState.COMPLETED)
+        kept_id = build_print_job(db_session, keeper, state=PrintJobState.COMPLETED).id
+
+        trash.hard_delete_file(db_session, purged)
+        db_session.commit()
+
+        assert db_session.exec(select(PrintJob.id)).all() == [kept_id]
 
 
 class TestHardDeleteDocument:

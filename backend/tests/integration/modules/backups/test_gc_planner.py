@@ -329,6 +329,15 @@ class TestCreateGcPlan:
             for item in gc_planner._items(db_session, run.id)
         ] == [("collection", child.id)]
 
+    def test_leaves_out_a_model_one_day_inside_its_retention(
+        self, db_session: Session
+    ) -> None:
+        build_model(db_session, "gc-inside", deleted_at=utcnow() - timedelta(days=29))
+
+        run = gc_planner.create_plan(db_session, retention_days=30, requested_by=None)
+
+        assert run.resource_count == 0
+
 
 class TestApproveGcPlan:
     def test_rechecks_a_candidate_restored_during_backup_verification(
@@ -782,6 +791,17 @@ class TestApproveGcPlan:
 
         with pytest.raises(gc_planner.GcSafetyError, match="gc_provider_changed"):
             gc_planner.approve_plan(db_session, run.id, run.digest, admin.id)
+
+    def test_approval_quarantines_for_the_configured_days(
+        self, db_session: Session, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(_overlay, "gc_quarantine_days", 7)
+
+        _, run = _approved_run(db_session, monkeypatch, slug="gc-quarantine-length")
+
+        assert run.approved_at is not None
+        assert run.quarantine_until is not None
+        assert run.quarantine_until - run.approved_at == timedelta(days=7)
 
 
 class TestFinalizeGcPlan:

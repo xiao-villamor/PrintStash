@@ -1100,6 +1100,25 @@ class TestDeleteCollection:
         assert resp.status_code == 409
         assert resp.json()["detail"] == "collection_has_models"
 
+    def test_a_recursive_delete_spares_a_sibling_that_shares_its_prefix(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        doomed = taxonomy.resolve_or_create_collection(db_session, "Parts")
+        sibling = taxonomy.resolve_or_create_collection(db_session, "Parts old")
+        assert doomed is not None and sibling is not None
+        model = build_model(db_session, "kept", collection_id=sibling.id)
+
+        resp = client.delete(
+            f"/api/v1/collections/{doomed.id}?recursive=true", headers=auth_headers
+        )
+
+        assert resp.status_code == 204
+        db_session.refresh(sibling)
+        db_session.refresh(model)
+        assert sibling.deleted_at is None
+        assert model.deleted_at is None
+        assert model.collection_id == sibling.id
+
     def test_a_recursive_delete_trashes_every_descendant(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
     ) -> None:
