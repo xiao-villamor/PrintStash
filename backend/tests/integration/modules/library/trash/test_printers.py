@@ -149,7 +149,7 @@ class TestReservedPrinter:
         assert db_session.get(Printer, printer_id) is None
         assert db_session.exec(select(PrinterDispatchLease)).all() == []
 
-    def test_purge_skips_a_printer_in_use_and_continues(
+    def test_purge_continues_past_a_printer_in_use(
         self, db_session, make_model, make_file, make_printer
     ):
         busy_id = self.reserve(
