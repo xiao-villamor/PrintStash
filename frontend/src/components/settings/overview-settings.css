@@ -1,0 +1,95 @@
+.settings-safety-rows {
+  font-size: 14px;
+}
+
+.settings-safety-rows > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-safety-rows > div:last-child {
+  border-bottom: 0;
+}
+
+.settings-safety-rows dt {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 11rem;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.settings-safety-rows dd {
+  max-width: 100%;
+  text-align: right;
+  overflow-wrap: break-word;
+}
+
+.settings-safety-rows dd.is-text {
+  font-family: var(--font-sans);
+  color: var(--foreground);
+}
+
+.settings-overview-pair {
+  display: grid;
+  gap: 24px;
+}
+
+.settings-overview-pair .settings-card-box {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-overview-pair .settings-card-head {
+  align-items: flex-start;
+}
+
+.settings-overview-pair .settings-card-foot {
+  justify-content: flex-start;
+  margin-top: auto;
+}
+
+.settings-overview-facts > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.settings-overview-facts > div:first-child {
+  border-top: 0;
+}
+
+.settings-overview-facts dd {
+  line-height: 20px;
+  text-align: end;
+}
+
+@container (min-width: 42rem) {
+  .settings-overview-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 0;
+  }
+
+  .settings-overview-pair > .settings-card {
+    display: grid;
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+  }
+
+  .settings-overview-pair > .settings-card:only-child {
+    grid-column: 1 / -1;
+  }
+
+  .settings-overview-summary > .settings-card > .settings-card-box {
+    align-self: start;
+  }
+}

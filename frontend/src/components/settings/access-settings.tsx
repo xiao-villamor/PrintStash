@@ -12,6 +12,7 @@ import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { useAuth } from "@/lib/auth-context";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
+import "./access-settings.css";
 
 const NEW_KEY: KeyDraft = { name: "Programmatic access", access: "account", expiry: "" };
 

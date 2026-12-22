@@ -30,6 +30,7 @@ import { auditHistoryOptions } from "@/lib/queries/settings-maintenance";
 import type { SettingsSection } from "@/lib/settings-sections";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
+import "./overview-settings.css";
 import type { VaultStatsRead } from "@/types";
 
 function newestBackup(backups: BackupMeta[]): BackupMeta | null {
