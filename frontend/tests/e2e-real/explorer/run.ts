@@ -107,7 +107,7 @@ export async function explore<Scene>(
   plan: Plan,
   machine: Machine<Scene>,
 ): Promise<Run & { browser: string }> {
-  const { generator, seed, budget, most, length, homes, tools, signal, say } = plan;
+  const { generator, seed, budget, most, length, tools, signal, say } = plan;
   const known = knownFindings();
   const tally = newTally();
   const guide = createGuide();
