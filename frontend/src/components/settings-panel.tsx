@@ -1,7 +1,5 @@
 "use client";
 
-import { StartupSetting } from "@/features/workshop-home/startup-setting";
-import { useWorkMutation, workApi } from "@/features/work/queries";
 import {
   SETTINGS_SECTION_LABELS,
   settingsSection,
@@ -14,24 +12,18 @@ import {
 } from "@/components/settings-nav";
 import { SettingsToc } from "@/components/settings-toc";
 import { useSettingsFrame } from "@/components/use-settings-frame";
-import { CardMetricsEditor, ThemeTiles } from "@/components/settings-appearance-parts";
 
 import { useContentReveal } from "@/lib/use-content-reveal";
 import { StorageConnectionReview } from "@/components/storage-connection-review";
 
 import { captureEditingBase } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
-import type { PricingRates } from "@/types/production-costing";
-import type { PreferenceIntent } from "@/lib/queries/settings-preferences";
-import type { PreviewMode, ThumbnailSupersample } from "@/types/config";
 
-import { PreviewAppearanceSettings } from "@/components/preview-appearance-settings";
 import { GettingStartedReminder } from "@/components/getting-started-reminder";
 
-import { formatNumber, parseApiInstant, parseDecimalInput } from "@/lib/format";
+import { formatNumber, parseApiInstant } from "@/lib/format";
 import { currentLocale } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
-import { setThemeMode, useThemeMode } from "@/lib/theme";
 import { parseApiError, userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { useQuery } from "@tanstack/react-query";
@@ -48,11 +40,6 @@ import {
   useStorageConnectionCommand,
 } from "@/lib/queries/settings-storage";
 import {
-  previewMode,
-  savedPreference,
-  useSettingsPreferenceCommand,
-} from "@/lib/queries/settings-preferences";
-import {
   settingsTrashOptions,
   trashRowKey,
   type TrashRow,
@@ -61,9 +48,8 @@ import {
   useSettingsTrashCommand,
   type TrashReceipt,
 } from "@/lib/queries/settings-trash";
-import { useBackupPolicyDraft } from "@/lib/queries/settings-backup-policy";
 import { auditHistoryOptions } from "@/lib/queries/settings-maintenance";
-import { getSessionVersion, withSessionRequest } from "@/lib/session-transport";
+import { getSessionVersion } from "@/lib/session-transport";
 import { accessDenied } from "@/lib/queries/settings-access";
 import { holdSessionExpiry, onAuthChange } from "@/lib/auth-store";
 
@@ -92,7 +78,6 @@ import {
   Palette,
   ShieldCheck,
   RotateCcw,
-  Save,
   Trash2,
   Search,
   Server,
@@ -111,16 +96,12 @@ import { PageHeader } from "@/components/ui/page-header";
 import { ErrorState } from "@/components/ui/error-state";
 import { Button } from "@/components/ui/button";
 import { TabBar } from "@/components/ui/tabs";
-import { FormField } from "@/components/ui/form-field";
-import { Input, inputClasses } from "@/components/ui/input";
+import { inputClasses } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { BackupDestinationRow } from "@/components/settings-backup-destination";
 import { Localized } from "@/components/ui/localized";
-import { translateUiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import { useRouter, useSearchParams } from "@/lib/navigation";
-import { Link } from "@/lib/link";
-import { CURRENCY_OPTIONS } from "@/lib/currency";
 import { ExternalLibrariesPanel } from "@/components/external-libraries-panel";
 import { ImportCopyWarning } from "@/components/import-copy-warning";
 import { NotificationsPanel } from "@/components/notifications-panel";
@@ -128,7 +109,6 @@ import { SpoolmanConnectCard } from "@/components/spoolman-connect-card";
 import { SpoolmanConsumptionReview } from "@/components/spoolman-consumption-review";
 import { OidcSettingsCard } from "@/components/oidc-settings-card";
 import { AiSearchSettings } from "@/components/ai-search-settings";
-import { PricingTemplatePicker } from "@/components/pricing-templates";
 import { MaintenancePanel } from "@/components/maintenance-panel";
 import { TelemetrySamplingSettingsCard } from "@/components/telemetry-sampling";
 import { TelemetryRetentionSettingsCard } from "@/components/telemetry-retention-settings";
@@ -149,43 +129,32 @@ import type {
 import type { StorageConnection } from "@/types";
 import { EnergyConnectionsPanel } from "@/features/printers/energy";
 import { useAuth } from "@/lib/auth-context";
-import { useVaultStats, useVaultConfig } from "@/lib/queries";
-import {
-  DEFAULT_METADATA_PREFERENCES,
-  METADATA_FIELDS,
-  MetadataPreferences,
-  readMetadataPreferences,
-  writeMetadataPreferences,
-} from "@/lib/metadata-preferences";
-import {
-  CardMetricId,
-  DEFAULT_CARD_METRICS,
-  cardMetricsInDisplayOrder,
-  readCardMetrics,
-  writeCardMetrics,
-} from "@/lib/card-metrics";
+import { useVaultStats } from "@/lib/queries";
 import { toast } from "@/lib/toast";
 import { useI18n, type MessageKey } from "@/lib/i18n";
-import { LocaleToggle } from "@/components/locale-toggle";
 import "./settings-panel.css";
 import { AboutSettings } from "@/components/settings/about-settings";
 import { AccessSettings } from "@/components/settings/access-settings";
+import { AppearanceSettings } from "@/components/settings/appearance-settings";
+import { BackupRetentionCard } from "@/components/settings/backup-retention-card";
 import { GpuSettings } from "@/components/settings/gpu-settings";
 import { ImportsSettings } from "@/components/settings/imports-settings";
+import { PreviewsSettings } from "@/components/settings/previews-settings";
+import { PricingSettings } from "@/components/settings/pricing-settings";
 import { RemoteStorageSettings } from "@/components/settings/remote-storage-settings";
 import { StorageSettings } from "@/components/settings/storage-settings";
 import { SystemReadErrors } from "@/components/settings/system-read-errors";
+import { TrashRetentionForm } from "@/components/settings/trash-retention-form";
 import { useApiKeyIssuing } from "@/components/settings/use-api-key-issuing";
 import { useSystemStatus } from "@/components/settings/use-system-status";
+import { useVaultPreferences } from "@/components/settings/use-vault-preferences";
 import { useViewerPreferences } from "@/components/settings/use-viewer-preferences";
+import { VaultPreferenceReview } from "@/components/settings/vault-preference-review";
 import {
   SettingsCard,
-  SettingsGroupHead,
   SettingsEmptyRow,
   SettingsNotice,
   SettingsStatus,
-  SettingsScope,
-  SettingsSegmented,
   SettingsSwitch,
 } from "@/components/settings-card";
 import {
@@ -195,13 +164,8 @@ import {
   SETTINGS_FIELD,
 } from "@/components/settings-controls";
 import { storageOperationMessage } from "@/lib/storage-operations";
-import {
-  usePrinterCardImagePreference,
-  writePrinterCardImagePreference,
-} from "@/lib/printer-card-display";
 import { GITHUB_REPO } from "@/lib/changelog";
-import { type PreviewQuality } from "@/lib/preview-preferences";
-import type { StorageCleanupStatus, TrashPurgeRead, VaultConfigRead } from "@/types";
+import type { StorageCleanupStatus, TrashPurgeRead } from "@/types";
 
 const SETTINGS_SECTIONS: {
   id: SettingsSection;
@@ -264,33 +228,6 @@ const SETTINGS_SUBTITLES = {
 } satisfies Record<SettingsSection, MessageKey>;
 
 /**
- * Resolve a `<select>` value back to the literal union it came from. The DOM hands
- * back the option's value as a plain string, so matching it against the option list
- * recovers the domain type without asserting. The fallback is only reachable if the
- * rendered `<option>`s ever drift from the list passed here.
- */
-function selectedOption<T extends number | string>(
-  options: readonly [T, ...T[]],
-  value: number | string,
-): T {
-  return options.find((option) => option === value) ?? options[0];
-}
-
-const PREVIEW_QUALITIES = [
-  "performance",
-  "balanced",
-  "detail",
-] as const satisfies readonly PreviewQuality[];
-/** Widths the vault offers; a legacy config value outside this list shows as "Custom". */
-const MODEL_THUMBNAIL_WIDTHS = [320, 640, 1280] as const;
-type ModelThumbnailWidth = (typeof MODEL_THUMBNAIL_WIDTHS)[number];
-const THUMBNAIL_SUPERSAMPLES = [
-  "1x",
-  "1.5x",
-  "2x",
-] as const satisfies readonly ThumbnailSupersample[];
-
-/**
  * What the trash panel is busy with: the typed identity of the single entry being purged, or a
  * label for one of the bulk retention actions.
  */
@@ -336,65 +273,8 @@ function formatDateTime(value: string): string {
   }).format(parseApiInstant(value) ?? new Date(value));
 }
 
-interface RetentionDraft {
-  text: string;
-  base: EditingBase;
-}
-
-interface PricingDraft {
-  rates: { [Rate in keyof PricingRates]: string };
-  base: EditingBase;
-}
-
-function parsePricingRate(value: string, maximum: number): number | null {
-  const rate = parseDecimalInput(value);
-  return rate !== null && rate <= maximum ? rate : null;
-}
-
 function backupFileCount(count: number | null | undefined): string {
   return count == null ? "—" : uiText("counts.files", { count });
-}
-
-function parseTrashRetentionDays(value: string): number | null {
-  if (!/^(?:-1|\d+)$/.test(value)) return null;
-  const days = Number(value);
-  return Number.isSafeInteger(days) ? days : null;
-}
-function previewModeLabel(mode: PreviewMode): string {
-  return uiText(
-    mode === "single"
-      ? "One thumbnail"
-      : mode === "oblique"
-        ? "Angle views"
-        : "Angle views + top and bottom",
-  );
-}
-function preferenceLabel(intent: PreferenceIntent): string {
-  switch (intent.kind) {
-    case "multi-angle":
-      return uiText("Multi-angle previews");
-    case "recreate-embedded-covers":
-      return uiText("Recreate embedded covers");
-    case "auto-mark":
-      return uiText("Auto-mark known good on successful print");
-    case "currency":
-      return uiText("Display currency");
-    case "pricing":
-      return uiText("Default pricing");
-    case "thumbnail-width":
-      return uiText("Model image quality");
-    case "thumbnail-supersample":
-      return uiText("Supersampling");
-    case "backup-retention":
-      return uiText("settings.backupRetentionTitle");
-    case "trash-retention":
-      return uiText("Trash retention");
-  }
-}
-function parseBackupRetentionDays(value: string): number | null {
-  if (!/^\d+$/.test(value)) return null;
-  const days = Number(value);
-  return days <= 365 ? days : null;
 }
 
 function backupSourceDescription(backup: BackupMeta, t: ReturnType<typeof useI18n>["t"]): string {
@@ -551,8 +431,7 @@ export function SettingsPanel() {
   useUiLocale();
   const { user } = useAuth();
   const [addingSamples, setAddingSamples] = useState(false);
-  const { locale, t } = useI18n();
-  const themeMode = useThemeMode();
+  const { t } = useI18n();
   const [spoolmanActionHost, setSpoolmanActionHost] = useState<HTMLDivElement | null>(null);
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -607,72 +486,20 @@ export function SettingsPanel() {
   );
   const [gcDigestConfirmation, setGcDigestConfirmation] = useState("");
   const [trashBusy, setTrashBusy] = useState<TrashOperation | null>(null);
-  const [trashRetentionDraft, setTrashRetentionDraft] = useState<RetentionDraft | null>(null);
-  const [pricingDraft, setPricingDraft] = useState<PricingDraft | null>(null);
-  const remoteConfig = useVaultConfig({
-    enabled:
-      !!user?.is_superuser &&
-      ["overview", "design", "previews", "backup", "trash", "pricing"].includes(activeSection),
-    retry: false,
-  });
-  const configDenied =
-    remoteConfig.isError && [401, 403, 404].includes(parseApiError(remoteConfig.error).status);
-  const remoteConfigData = configDenied ? undefined : remoteConfig.data;
-  const preferenceCommand = useSettingsPreferenceCommand();
-  const preferenceIntent = preferenceCommand.intent;
-  const preferenceReview = preferenceCommand.state;
-  const pricingRates = pricingDraft?.rates ?? {
-    margin_percent: String(remoteConfigData?.pricing_defaults?.margin_percent ?? 0),
-    tax_percent: String(remoteConfigData?.pricing_defaults?.tax_percent ?? 0),
-  };
-  const margin = parsePricingRate(pricingRates.margin_percent, 99.99);
-  const tax = parsePricingRate(pricingRates.tax_percent, 100);
-  const parsedPricing =
-    margin === null || tax === null ? null : { margin_percent: margin, tax_percent: tax };
-  const marginInvalid = pricingRates.margin_percent !== "" && margin === null;
-  const taxInvalid = pricingRates.tax_percent !== "" && tax === null;
-  const pricingDisabled = !remoteConfigData || remoteConfig.isError || preferenceCommand.blocked;
-  const selectedPreviewMode =
-    preferenceIntent?.kind === "multi-angle"
-      ? preferenceIntent.value
-      : previewMode(remoteConfigData);
-  const recreateEmbeddedCovers =
-    preferenceIntent?.kind === "recreate-embedded-covers"
-      ? preferenceIntent.value
-      : (remoteConfigData?.prefer_rendered_3mf_preview ?? false);
-  const autoMarkKnownGood =
-    preferenceIntent?.kind === "auto-mark"
-      ? preferenceIntent.value
-      : (remoteConfigData?.auto_mark_known_good ?? false);
-  const currency =
-    preferenceIntent?.kind === "currency"
-      ? preferenceIntent.value
-      : (remoteConfigData?.currency ?? "");
+  const preferences = useVaultPreferences(activeSection);
+  const {
+    read: remoteConfig,
+    config: remoteConfigData,
+    policy: backupPolicy,
+    trashRetention,
+  } = preferences;
   const viewer = useViewerPreferences();
-  const { values: previewPreferences, save: savePreviewPreference } = viewer;
-  const modelThumbnailWidth =
-    preferenceIntent?.kind === "thumbnail-width"
-      ? preferenceIntent.value
-      : (remoteConfigData?.model_thumbnail_width ?? 640);
-  const thumbnailSupersample =
-    preferenceIntent?.kind === "thumbnail-supersample"
-      ? preferenceIntent.value
-      : remoteConfigData?.model_thumbnail_supersample;
-  const workCommand = useWorkMutation(workApi, "always");
-  const [previewBusy, setPreviewBusy] = useState<"rebuild" | null>(null);
   const [purgeTarget, setPurgeTarget] = useState<TrashRow | null>(null);
   const [trashSelection, setTrashSelection] = useState<ReadonlySet<TrashRowKey>>(() => new Set());
   const [purgeSelectionOpen, setPurgeSelectionOpen] = useState(false);
   const [purgeExpiredOpen, setPurgeExpiredOpen] = useState(false);
-  const trashRetentionText =
-    trashRetentionDraft?.text ?? String(remoteConfigData?.trash_retention_days ?? 30);
-  const parsedTrashRetentionDays = parseTrashRetentionDays(trashRetentionText);
-  const trashRetentionDays =
-    parsedTrashRetentionDays ?? remoteConfigData?.trash_retention_days ?? 30;
   const trashStorageTier = remoteConfigData?.storage_tier ?? "unguarded";
   const trashOperations = remoteConfigData?.storage_operations;
-  const trashRetentionBusy =
-    preferenceReview.phase === "saving" && preferenceReview.intent.kind === "trash-retention";
   const backupCommand = useBackupCommand();
   const backupConnectionCommand = useStorageConnectionCommand();
   const [backingUp, setBackingUp] = useState(false);
@@ -709,12 +536,6 @@ export function SettingsPanel() {
     localBackupRead.isError || s3BackupRead.isError || remoteBackupRead.isError;
   const backupConfigUnavailable = !remoteConfigData || remoteConfig.isError;
   // Only deliberate edits live in these drafts; refreshed DTOs stay in Query.
-  const [backupRetentionDraft, setBackupRetentionDays] = useState<RetentionDraft | null>(null);
-  const backupRetentionDays =
-    backupRetentionDraft?.text ?? String(remoteConfigData?.backup_retention_days ?? 30);
-  const parsedBackupRetentionDays = parseBackupRetentionDays(backupRetentionDays);
-  const backupRetentionBusy =
-    preferenceReview.phase === "saving" && preferenceReview.intent.kind === "backup-retention";
   const [backupConnectionDrafts, setBackupConnectionDrafts] = useState<
     Record<
       number,
@@ -731,7 +552,6 @@ export function SettingsPanel() {
         .filter((connection) => connection.purpose === "backup" || connection.purpose === "both")
         .map((connection) => ({ ...connection, ...backupConnectionDrafts[connection.id]?.changes }))
     : [];
-  const backupPolicy = useBackupPolicyDraft(remoteConfigData);
   const automaticBackupsEnabled = backupPolicy.values?.automatic_backups_enabled ?? false;
   const automaticBackupTimeUtc = backupPolicy.values?.automatic_backup_time_utc ?? "02:00";
   const manualLocalBackupEnabled = backupPolicy.values?.manual_local_backup_enabled ?? true;
@@ -760,10 +580,6 @@ export function SettingsPanel() {
   const [deletingBackup, setDeletingBackup] = useState<string | null>(null);
 
   const [downloadingBackup, setDownloadingBackup] = useState<string | null>(null);
-  const [metadataPrefs, setMetadataPrefs] = useState(readMetadataPreferences);
-  const [cardMetrics, setCardMetrics] = useState(readCardMetrics);
-  const showPrinterCardImage = usePrinterCardImagePreference();
-  const [printerImageWarningOpen, setPrinterImageWarningOpen] = useState(false);
   const [restartConfirmOpen, setRestartConfirmOpen] = useState(false);
   const [restartBusy, setRestartBusy] = useState(false);
   useEffect(() => {
@@ -774,8 +590,6 @@ export function SettingsPanel() {
       setAdoptTarget(null);
       setAdoptS3Target(null);
       setAdoptRemoteTarget(null);
-      setBackupRetentionDays(null);
-      setTrashRetentionDraft(null);
       setBackupConnectionDrafts({});
       setTrashPurgeResult(null);
       setGcDigestConfirmation("");
@@ -882,206 +696,6 @@ export function SettingsPanel() {
     }
   }
 
-  function settlePreferenceDraft(intent: PreferenceIntent, receipt: VaultConfigRead) {
-    if (intent.kind === "pricing") setPricingDraft(null);
-    if (intent.kind !== "backup-retention" && intent.kind !== "trash-retention") return;
-    const setter =
-      intent.kind === "backup-retention" ? setBackupRetentionDays : setTrashRetentionDraft;
-    setter((current) =>
-      !current || current.text === intent.draft
-        ? null
-        : { ...current, base: captureEditingBase(receipt) },
-    );
-  }
-  function adoptPreference() {
-    const intent = preferenceCommand.intent;
-    if (intent?.kind === "backup-retention") setBackupRetentionDays(null);
-    if (intent?.kind === "trash-retention") setTrashRetentionDraft(null);
-    if (intent?.kind === "pricing") setPricingDraft(null);
-    preferenceCommand.adopt();
-  }
-  async function recoverPreference(action: "review" | "retry") {
-    const session = getSessionVersion();
-    try {
-      if (action === "review") await preferenceCommand.review();
-      else {
-        let intent = preferenceCommand.intent;
-        if (!intent) return;
-        if (intent.kind === "backup-retention") {
-          if (parsedBackupRetentionDays === null) return;
-          intent = {
-            kind: "backup-retention",
-            value: parsedBackupRetentionDays,
-            draft: backupRetentionDays,
-          };
-        } else if (intent.kind === "trash-retention") {
-          if (parsedTrashRetentionDays === null) return;
-          intent = {
-            kind: "trash-retention",
-            value: parsedTrashRetentionDays,
-            draft: trashRetentionText,
-          };
-        }
-        const receipt = await preferenceCommand.retry(intent);
-        if (accountCurrent(session)) settlePreferenceDraft(intent, receipt);
-      }
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-  async function saveAutoMarkKnownGood(next: boolean) {
-    if (
-      !user?.is_superuser ||
-      !remoteConfigData ||
-      remoteConfig.isError ||
-      backupPolicy.isPending ||
-      preferenceCommand.blocked
-    )
-      return;
-    const session = getSessionVersion();
-    try {
-      await preferenceCommand.run({ kind: "auto-mark", value: next }, remoteConfigData);
-      if (accountCurrent(session))
-        toast.success(
-          next ? uiText("Auto-mark known good enabled.") : uiText("Auto-mark known good disabled."),
-        );
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-  async function saveCurrency(next: string) {
-    if (
-      !user?.is_superuser ||
-      !remoteConfigData ||
-      remoteConfig.isError ||
-      backupPolicy.isPending ||
-      preferenceCommand.blocked
-    )
-      return;
-    const session = getSessionVersion();
-    try {
-      await preferenceCommand.run({ kind: "currency", value: next }, remoteConfigData);
-      if (accountCurrent(session))
-        toast.success(uiText("Currency set to {value1}.", { value1: next }));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-
-  function updatePricingDraft(rate: keyof PricingRates, value: string) {
-    if (!remoteConfigData) return;
-    setPricingDraft((previous) => ({
-      rates: { ...(previous?.rates ?? pricingRates), [rate]: value },
-      base: previous?.base ?? captureEditingBase(remoteConfigData),
-    }));
-  }
-
-  async function savePricingDefaults() {
-    if (!pricingDraft || !parsedPricing || pricingDisabled) return;
-    const session = getSessionVersion();
-    try {
-      const intent = { kind: "pricing", value: parsedPricing } as const;
-      const receipt = await preferenceCommand.run(intent, pricingDraft.base);
-      if (accountCurrent(session)) {
-        settlePreferenceDraft(intent, receipt);
-        toast.success(uiText("Default pricing saved."));
-      }
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-  async function saveModelThumbnailWidth(next: ModelThumbnailWidth) {
-    if (
-      !user?.is_superuser ||
-      !remoteConfigData ||
-      remoteConfig.isError ||
-      backupPolicy.isPending ||
-      preferenceCommand.blocked
-    )
-      return;
-    const session = getSessionVersion();
-    try {
-      await preferenceCommand.run({ kind: "thumbnail-width", value: next }, remoteConfigData);
-      if (accountCurrent(session))
-        toast.success(uiText("Model image quality updated for new previews."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-  async function saveThumbnailSupersample(next: ThumbnailSupersample) {
-    if (
-      !user?.is_superuser ||
-      !remoteConfigData ||
-      remoteConfig.isError ||
-      backupPolicy.isPending ||
-      preferenceCommand.blocked
-    )
-      return;
-    const session = getSessionVersion();
-    try {
-      await preferenceCommand.run({ kind: "thumbnail-supersample", value: next }, remoteConfigData);
-      if (accountCurrent(session)) toast.success(uiText("Supersampling updated for new previews."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-  async function saveMultiAnglePreviews(next: PreviewMode) {
-    if (
-      !user?.is_superuser ||
-      !remoteConfigData ||
-      remoteConfig.isError ||
-      backupPolicy.isPending ||
-      preferenceCommand.blocked
-    )
-      return;
-    const session = getSessionVersion();
-    try {
-      await preferenceCommand.run({ kind: "multi-angle", value: next }, remoteConfigData);
-      if (accountCurrent(session)) toast.success(uiText("Multi-angle preview setting saved."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-  async function saveEmbeddedCoverPreference(value: boolean) {
-    if (
-      !user?.is_superuser ||
-      !remoteConfigData ||
-      remoteConfig.isError ||
-      previewBusy !== null ||
-      backupPolicy.isPending ||
-      preferenceCommand.blocked
-    )
-      return;
-    const session = getSessionVersion();
-    try {
-      await preferenceCommand.run({ kind: "recreate-embedded-covers", value }, remoteConfigData);
-      if (accountCurrent(session)) toast.success(uiText("Embedded cover setting saved."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
-  }
-  async function recreateModelImages() {
-    const session = getSessionVersion();
-    setPreviewBusy("rebuild");
-    try {
-      await withSessionRequest(async (request) => {
-        await workCommand.mutateAsync({
-          kind: "regenerate-in-order",
-          // Every current preview stays visible until its replacement is ready.
-          // Mark views first so each cover pass can render them from the same mesh load.
-          derivatives: selectedPreviewMode === "single" ? ["thumbnail"] : ["previews", "thumbnail"],
-          signal: request.signal,
-        });
-        request.assertCurrent();
-        toast.success(uiText("Model preview recreation queued. Follow it in Background work."));
-      });
-    } catch (error) {
-      if (session === getSessionVersion()) toast.error(error);
-    } finally {
-      if (session === getSessionVersion()) setPreviewBusy(null);
-    }
-  }
-
   async function handleBackupNow() {
     const session = getSessionVersion();
     setBackingUp(true);
@@ -1116,34 +730,6 @@ export function SettingsPanel() {
       if (accountCurrent(session)) toast.error(error);
     } finally {
       if (accountCurrent(session)) setUploadingBackup(false);
-    }
-  }
-
-  async function saveBackupRetention() {
-    if (
-      parsedBackupRetentionDays === null ||
-      !remoteConfigData ||
-      backupConfigUnavailable ||
-      backupPolicy.isPending ||
-      preferenceCommand.blocked
-    )
-      return;
-    const session = getSessionVersion();
-    const intent: PreferenceIntent = {
-      kind: "backup-retention",
-      value: parsedBackupRetentionDays,
-      draft: backupRetentionDays,
-    };
-    try {
-      const receipt = await preferenceCommand.run(
-        intent,
-        backupRetentionDraft?.base ?? captureEditingBase(remoteConfigData),
-      );
-      if (!accountCurrent(session)) return;
-      settlePreferenceDraft(intent, receipt);
-      toast.success(t("settings.backupRetentionSaved"));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
     }
   }
 
@@ -1336,89 +922,6 @@ export function SettingsPanel() {
       toast.error(e);
     } finally {
       setRestartBusy(false);
-    }
-  }
-
-  function updateMetadataPreference(field: keyof MetadataPreferences, visible: boolean) {
-    const next = { ...metadataPrefs, [field]: visible };
-    setMetadataPrefs(next);
-    writeMetadataPreferences(next);
-  }
-
-  function resetMetadataPreferences() {
-    setMetadataPrefs(DEFAULT_METADATA_PREFERENCES);
-    writeMetadataPreferences(DEFAULT_METADATA_PREFERENCES);
-    toast.success(uiText("Metadata display reset."));
-  }
-
-  function setAllMetadataPreferences(visible: boolean) {
-    const next: MetadataPreferences = { ...metadataPrefs };
-    for (const field of METADATA_FIELDS) next[field.id] = visible;
-    setMetadataPrefs(next);
-    writeMetadataPreferences(next);
-  }
-
-  function updateCardMetric(slot: 0 | 1 | 2, id: CardMetricId) {
-    const next = cardMetricsInDisplayOrder(cardMetrics);
-    next[slot] = id;
-    setCardMetrics(next);
-    writeCardMetrics(next);
-    // Notify other components in this tab. Carry newValue: a storage-sync
-    // listener (e.g. dev tools) treats a null newValue as a deletion and would
-    // wipe the key we just wrote.
-    window.dispatchEvent(
-      new StorageEvent("storage", {
-        key: "printstash.card.metrics",
-        newValue: JSON.stringify(next),
-      }),
-    );
-  }
-
-  function resetCardMetrics() {
-    setCardMetrics(DEFAULT_CARD_METRICS);
-    writeCardMetrics(DEFAULT_CARD_METRICS);
-    window.dispatchEvent(
-      new StorageEvent("storage", {
-        key: "printstash.card.metrics",
-        newValue: JSON.stringify(DEFAULT_CARD_METRICS),
-      }),
-    );
-    toast.success(uiText("Card metrics reset."));
-  }
-
-  function updatePrinterCardImagePreference(next: boolean) {
-    writePrinterCardImagePreference(next);
-    toast.success(
-      next ? uiText("Printer card images enabled.") : uiText("Printer card images hidden."),
-    );
-  }
-
-  async function saveTrashRetention() {
-    if (
-      !user?.is_superuser ||
-      !remoteConfigData ||
-      remoteConfig.isError ||
-      parsedTrashRetentionDays === null ||
-      preferenceCommand.blocked ||
-      backupPolicy.isPending
-    )
-      return;
-    const session = getSessionVersion();
-    const intent: PreferenceIntent = {
-      kind: "trash-retention",
-      value: parsedTrashRetentionDays,
-      draft: trashRetentionText,
-    };
-    try {
-      const receipt = await preferenceCommand.run(
-        intent,
-        trashRetentionDraft?.base ?? captureEditingBase(remoteConfigData),
-      );
-      if (!accountCurrent(session)) return;
-      settlePreferenceDraft(intent, receipt);
-      toast.success(uiText("Trash retention updated."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
     }
   }
 
@@ -1730,9 +1233,9 @@ export function SettingsPanel() {
       disabled={
         !user?.is_superuser ||
         trashBusy === "gc" ||
-        trashRetentionBusy ||
-        parsedTrashRetentionDays === null ||
-        trashRetentionDays < 0 ||
+        preferences.saving("trash-retention") ||
+        trashRetention.days === null ||
+        trashRetention.days < 0 ||
         gcRead.isError ||
         gcRead.isPending ||
         (gcPlan !== null && ["preview", "quarantined", "finalizing"].includes(gcPlan.state))
@@ -1916,97 +1419,6 @@ export function SettingsPanel() {
       )}
     </>
   ) : null;
-
-  const saveTrashRetentionDisabled =
-    !user?.is_superuser ||
-    !remoteConfigData ||
-    remoteConfig.isError ||
-    preferenceCommand.blocked ||
-    backupPolicy.isPending ||
-    parsedTrashRetentionDays === null;
-
-  // On the Trash page the retention is one line above the list: with a long
-  // list, a policy card below it is out of sight exactly when it matters.
-  const trashRetentionBar =
-    activeSection === "trash" ? (
-      <form
-        aria-label={uiText("Trash retention")}
-        className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-4 py-3.5 text-sm sm:px-5"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!saveTrashRetentionDisabled) saveTrashRetention();
-        }}
-      >
-        <span className="grid size-8 shrink-0 place-items-center rounded-md bg-foreground/10 text-muted-foreground">
-          <Trash2 className="size-4" aria-hidden />
-        </span>
-        <label htmlFor="trash-retention-days" className="font-medium text-foreground">
-          {uiText("Keep deleted items for")}
-        </label>
-        <input
-          id="trash-retention-days"
-          type="number"
-          min={-1}
-          inputMode="numeric"
-          aria-describedby={
-            parsedTrashRetentionDays === null
-              ? "trash-retention-hint trash-retention-error"
-              : "trash-retention-hint"
-          }
-          aria-invalid={parsedTrashRetentionDays === null}
-          value={trashRetentionText}
-          onChange={(event) => {
-            const text = event.target.value;
-            if (remoteConfigData)
-              setTrashRetentionDraft((previous) => ({
-                text,
-                base: previous?.base ?? captureEditingBase(remoteConfigData),
-              }));
-          }}
-          disabled={
-            !user?.is_superuser || !remoteConfigData || remoteConfig.isError || trashRetentionBusy
-          }
-          className={cn(INPUT, "w-20 rounded-md font-mono")}
-        />
-        <span className="text-foreground">{uiText("days")}</span>
-        <span id="trash-retention-hint" className="text-xs text-muted-foreground">
-          {uiText(
-            "Items become eligible for cleanup after this many days. Use -1 to keep them indefinitely.",
-          )}
-        </span>
-        {parsedTrashRetentionDays === null && (
-          <span id="trash-retention-error" role="alert" className="w-full text-xs text-destructive">
-            {uiText("Enter a whole number of days, or -1 to keep items indefinitely.")}
-          </span>
-        )}
-        <span className="ml-auto flex gap-2">
-          {trashRetentionDraft !== null && (
-            <button
-              type="button"
-              className={BTN_SECONDARY}
-              disabled={trashRetentionBusy}
-              onClick={() => setTrashRetentionDraft(null)}
-            >
-              {uiText("Cancel")}
-            </button>
-          )}
-          <button
-            type="submit"
-            disabled={saveTrashRetentionDisabled || trashRetentionDraft === null}
-            className={BTN_PRIMARY}
-          >
-            {trashRetentionBusy ? (
-              uiText("Saving")
-            ) : (
-              <>
-                <Save className="size-3.5" aria-hidden="true" />
-                {uiText("Save retention")}
-              </>
-            )}
-          </button>
-        </span>
-      </form>
-    ) : null;
 
   const trashItemsCard =
     activeSection === "trash" ? (
@@ -2334,20 +1746,6 @@ export function SettingsPanel() {
           }
           confirmLabel={t("settings.backupLegacyAdoptAction")}
         />
-        <ConfirmModal
-          open={printerImageWarningOpen}
-          variant="default"
-          onClose={() => setPrinterImageWarningOpen(false)}
-          onConfirm={() => {
-            updatePrinterCardImagePreference(true);
-            setPrinterImageWarningOpen(false);
-          }}
-          title={uiText("Download third-party printer images?")}
-          description={uiText(
-            "Printer artwork will load from OrcaSlicer's GitHub repository. Images may be copyrighted or trademarked by their creators or printer manufacturers and remain subject to their original licenses. PrintStash does not own or redistribute them. Continue only if this use is permitted where you live.",
-          )}
-          confirmLabel={uiText("Download & enable")}
-        />
 
         <PageHeader
           title={t(
@@ -2436,67 +1834,7 @@ export function SettingsPanel() {
           )}
 
           <main ref={sectionMotion} className="settings-main min-w-0">
-            {user?.is_superuser &&
-              !configDenied &&
-              preferenceReview.phase !== "idle" &&
-              preferenceReview.phase !== "saving" && (
-                <div
-                  role="alert"
-                  className="mb-6 space-y-3 rounded-lg border border-border p-4 text-sm"
-                >
-                  <p>
-                    {uiText(
-                      preferenceReview.problem === "conflict"
-                        ? "library.editConflict"
-                        : "library.saveUnconfirmed",
-                    )}
-                  </p>
-                  <p>{preferenceLabel(preferenceReview.intent)}</p>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={preferenceReview.phase === "loading"}
-                    onClick={() => void recoverPreference("review")}
-                  >
-                    {uiText("library.reviewLatest")}
-                  </Button>
-                  {preferenceReview.phase === "ready" && (
-                    <section aria-label={uiText("library.latestVersion")} className="space-y-3">
-                      <h3 className="font-semibold">{uiText("library.latestVersion")}</h3>
-                      <p>
-                        {preferenceReview.intent.kind === "multi-angle"
-                          ? previewModeLabel(previewMode(preferenceReview.snapshot))
-                          : String(
-                              savedPreference(preferenceReview.snapshot, preferenceReview.intent),
-                            )}
-                      </p>
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={remoteConfig.isError}
-                          onClick={adoptPreference}
-                        >
-                          {uiText("library.useLatest")}
-                        </Button>
-                        <Button
-                          size="sm"
-                          disabled={
-                            remoteConfig.isError ||
-                            (preferenceReview.intent.kind === "backup-retention" &&
-                              parsedBackupRetentionDays === null) ||
-                            (preferenceReview.intent.kind === "trash-retention" &&
-                              parsedTrashRetentionDays === null)
-                          }
-                          onClick={() => void recoverPreference("retry")}
-                        >
-                          {uiText("library.retryDraft")}
-                        </Button>
-                      </div>
-                    </section>
-                  )}
-                </div>
-              )}
+            <VaultPreferenceReview preferences={preferences} />
 
             <SystemReadErrors system={system} />
             {activeSection === "overview" &&
@@ -3168,80 +2506,7 @@ export function SettingsPanel() {
                     </div>
                   </div>
                 </SettingsCard>
-                <SettingsCard
-                  title={t("settings.backupRetentionTitle")}
-                  description={t("settings.backupRetentionDescription")}
-                  stackActionOnMobile
-                  footer={
-                    <button
-                      type="button"
-                      onClick={saveBackupRetention}
-                      disabled={
-                        !user?.is_superuser ||
-                        backupRetentionBusy ||
-                        backupConfigUnavailable ||
-                        parsedBackupRetentionDays === null ||
-                        preferenceCommand.blocked ||
-                        backupPolicy.isPending
-                      }
-                      className={BTN_SECONDARY}
-                    >
-                      {backupRetentionBusy ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Check className="h-3.5 w-3.5" />
-                      )}
-                      {t("settings.backupRetentionSave")}
-                    </button>
-                  }
-                >
-                  <div>
-                    <div className="settings-preference-row">
-                      <span>
-                        <label htmlFor="backup-retention-days">
-                          {t("settings.backupRetentionLabel")}
-                        </label>
-                        <span id="backup-retention-hint" className="settings-row-hint">
-                          {uiText("Between 0 and 365 days.")}
-                        </span>
-                      </span>
-                      <input
-                        id="backup-retention-days"
-                        type="number"
-                        min={0}
-                        max={365}
-                        value={backupRetentionDays}
-                        disabled={
-                          !user?.is_superuser || backupRetentionBusy || backupConfigUnavailable
-                        }
-                        onChange={(event) => {
-                          const text = event.target.value;
-                          if (remoteConfigData)
-                            setBackupRetentionDays((previous) => ({
-                              text,
-                              base: previous?.base ?? captureEditingBase(remoteConfigData),
-                            }));
-                        }}
-                        aria-invalid={parsedBackupRetentionDays === null}
-                        aria-describedby={
-                          parsedBackupRetentionDays === null
-                            ? "backup-retention-hint backup-retention-error"
-                            : "backup-retention-hint"
-                        }
-                        className={cn(inputClasses, "w-full font-mono")}
-                      />
-                    </div>
-                    {parsedBackupRetentionDays === null && (
-                      <p
-                        id="backup-retention-error"
-                        role="alert"
-                        className="mt-2 text-xs text-destructive"
-                      >
-                        {t("settings.backupRetentionError")}
-                      </p>
-                    )}
-                  </div>
-                </SettingsCard>
+                <BackupRetentionCard preferences={preferences} />
 
                 {user?.is_superuser && (
                   <BackupRunHistory onPublished={() => void ownedBackupRead.refetch()} />
@@ -3632,93 +2897,7 @@ export function SettingsPanel() {
             {activeSection === "ai-search" && user?.is_superuser && <AiSearchSettings />}
 
             {activeSection === "pricing" && user?.is_superuser && (
-              <SettingsCard
-                title={uiText("Default pricing")}
-                action={
-                  <Button asChild variant="outline" size="sm">
-                    <Link href="/profiles?tab=pricing">{uiText("Pricing templates")}</Link>
-                  </Button>
-                }
-              >
-                <form
-                  aria-label={uiText("Default pricing")}
-                  className="space-y-4 p-4"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void savePricingDefaults();
-                  }}
-                >
-                  <fieldset
-                    disabled={pricingDisabled}
-                    className="grid gap-4 @min-[32rem]:grid-cols-2"
-                  >
-                    <FormField
-                      label={uiText("Default profit margin (%)")}
-                      hint={uiText("Profit as a share of the price before tax.")}
-                      error={marginInvalid ? uiText("Enter a margin from 0 to 99.99.") : undefined}
-                    >
-                      <Input
-                        inputMode="decimal"
-                        value={pricingRates.margin_percent}
-                        aria-invalid={marginInvalid || undefined}
-                        onChange={(event) =>
-                          updatePricingDraft("margin_percent", event.target.value)
-                        }
-                        required
-                      />
-                    </FormField>
-                    <FormField
-                      label={uiText("Default sales tax (%)")}
-                      hint={uiText("Applied to the price before tax.")}
-                      error={taxInvalid ? uiText("Enter a tax rate from 0 to 100.") : undefined}
-                    >
-                      <Input
-                        inputMode="decimal"
-                        value={pricingRates.tax_percent}
-                        aria-invalid={taxInvalid || undefined}
-                        onChange={(event) => updatePricingDraft("tax_percent", event.target.value)}
-                        required
-                      />
-                    </FormField>
-                    <PricingTemplatePicker
-                      rates={parsedPricing}
-                      onApply={(rates) => {
-                        if (!remoteConfigData) return;
-                        setPricingDraft((previous) => ({
-                          rates: {
-                            margin_percent: String(rates.margin_percent),
-                            tax_percent: String(rates.tax_percent),
-                          },
-                          base: previous?.base ?? captureEditingBase(remoteConfigData),
-                        }));
-                      }}
-                    />
-                  </fieldset>
-                  <div className="flex justify-end gap-2">
-                    {pricingDraft && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        disabled={pricingDisabled}
-                        onClick={() => setPricingDraft(null)}
-                      >
-                        {uiText("Cancel")}
-                      </Button>
-                    )}
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={pricingDisabled || pricingDraft === null || parsedPricing === null}
-                      loading={
-                        preferenceReview.phase === "saving" && preferenceIntent?.kind === "pricing"
-                      }
-                    >
-                      {uiText("Save default pricing")}
-                    </Button>
-                  </div>
-                </form>
-              </SettingsCard>
+              <PricingSettings preferences={preferences} />
             )}
 
             {activeSection === "maintenance" && user?.is_superuser && (
@@ -3757,445 +2936,19 @@ export function SettingsPanel() {
               </div>
             )}
 
-            {activeSection === "design" && (
-              <div className="settings-grouped">
-                {user?.is_superuser && remoteConfig.isError && (
-                  <ErrorState
-                    message={t("settings.configLoadFailed")}
-                    retryLabel={t("Retry")}
-                    onRetry={() => void remoteConfig.refetch()}
-                  />
-                )}
-                {user?.is_superuser && remoteConfig.isPending && (
-                  <p role="status">{t("Loading…")}</p>
-                )}
-
-                <SettingsCard
-                  title={t("Theme and language")}
-                  description={t("Theme and language apply to this browser.")}
-                  action={<SettingsScope scope="browser" />}
-                >
-                  <div className="pt-4">
-                    <div className="pb-4">
-                      <ThemeTiles value={themeMode} onChange={setThemeMode} />
-                    </div>
-                    <div className="settings-preference-row border-t border-border">
-                      <span>{t("locale.label")}</span>
-                      <LocaleToggle variant="field" />
-                    </div>
-                  </div>
-                </SettingsCard>
-
-                <StartupSetting />
-                <SettingsCard
-                  title={uiText("Printers and prints")}
-                  description={uiText(
-                    "Choose whether printer cards include a visual. Plain cards remain more compact and information-dense.",
-                  )}
-                >
-                  <div className="settings-preference-fields">
-                    <div className="settings-preference-row">
-                      <div>
-                        <p className="text-sm font-medium text-foreground">
-                          {uiText("Show printer image on printer cards")}
-                        </p>
-                        <p className="mt-0.5 text-sm text-muted-foreground">
-                          {uiText("Shows a printer portrait in Fleet and printer details.")}
-                        </p>
-                      </div>
-                      <SettingsSwitch
-                        checked={showPrinterCardImage}
-                        onChange={(next) => {
-                          if (!next) updatePrinterCardImagePreference(false);
-                          else setPrinterImageWarningOpen(true);
-                        }}
-                        label={uiText("Show printer image on printer cards")}
-                      />
-                    </div>
-                    <div className="settings-preference-row">
-                      <div>
-                        <p className="text-sm font-medium text-foreground">
-                          {uiText("Auto-mark known good on successful print")}
-                        </p>
-                        <p className="mt-0.5 text-sm text-muted-foreground">
-                          {uiText(
-                            "Automatically promote a revision to known-good after its first successful print. A manual failed/archived verdict is never overridden.",
-                          )}
-                        </p>
-                      </div>
-                      <SettingsSwitch
-                        checked={autoMarkKnownGood}
-                        disabled={
-                          !user?.is_superuser ||
-                          !remoteConfigData ||
-                          remoteConfig.isError ||
-                          preferenceCommand.blocked ||
-                          backupPolicy.isPending
-                        }
-                        onChange={(next) => saveAutoMarkKnownGood(next)}
-                        label={uiText("Auto-mark known good on successful print")}
-                      />
-                    </div>
-                  </div>
-                </SettingsCard>
-
-                {/* Currency for cost tracking */}
-                <SettingsCard
-                  title={uiText("Currency")}
-                  description={uiText(
-                    "Currency used to display cost figures in statistics and filament pricing.",
-                  )}
-                >
-                  <div className="settings-preference-fields">
-                    <div className="settings-preference-row">
-                      <label htmlFor="display-currency" className="text-field text-foreground">
-                        {uiText("Display currency")}
-                      </label>
-                      <select
-                        id="display-currency"
-                        value={currency}
-                        onChange={(event) => saveCurrency(event.target.value)}
-                        disabled={
-                          !user?.is_superuser ||
-                          !remoteConfigData ||
-                          remoteConfig.isError ||
-                          preferenceCommand.blocked ||
-                          backupPolicy.isPending
-                        }
-                        className={INPUT}
-                      >
-                        {CURRENCY_OPTIONS.map((opt) => (
-                          <option key={opt.code} value={opt.code}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                </SettingsCard>
-
-                {/* Card metrics picker */}
-                <section
-                  className="settings-card scroll-mt-4"
-                  role="group"
-                  aria-label={uiText("Model card metrics")}
-                >
-                  <SettingsGroupHead
-                    placement="outside"
-                    title={uiText("Model card metrics")}
-                    description={uiText(
-                      "Select a sample value to change the metric shown on your model cards.",
-                    )}
-                    action={
-                      <button type="button" onClick={resetCardMetrics} className={BTN_SECONDARY}>
-                        {uiText("Reset metrics")}
-                      </button>
-                    }
-                  />
-                  <CardMetricsEditor
-                    metrics={cardMetricsInDisplayOrder(cardMetrics)}
-                    onChange={updateCardMetric}
-                    showPreviewLabel={previewPreferences.showCardPreviewLabel}
-                    onShowPreviewLabelChange={(showCardPreviewLabel) =>
-                      savePreviewPreference({ showCardPreviewLabel })
-                    }
-                  />
-                </section>
-
-                <SettingsCard
-                  title={uiText("Model metadata")}
-                  description={uiText("Choose which metadata fields appear on model detail pages.")}
-                  action={
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setAllMetadataPreferences(true)}
-                        className={BTN_SECONDARY}
-                      >
-                        {uiText("Show all")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setAllMetadataPreferences(false)}
-                        className={BTN_SECONDARY}
-                      >
-                        {uiText("Hide all")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={resetMetadataPreferences}
-                        className={BTN_SECONDARY}
-                      >
-                        {uiText("Reset")}
-                      </button>
-                    </>
-                  }
-                >
-                  <div className="space-y-3 py-4">
-                    <p className="text-sm text-muted-foreground">
-                      {uiText("{value1} of {value2} shown", {
-                        value1: String(METADATA_FIELDS.filter((f) => metadataPrefs[f.id]).length),
-                        value2: String(METADATA_FIELDS.length),
-                      })}
-                    </p>
-                    <div className="grid gap-2 @min-[32rem]:grid-cols-2 @min-[48rem]:grid-cols-3">
-                      {METADATA_FIELDS.map((field) => (
-                        <label
-                          key={field.id}
-                          className="flex min-h-9 items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-1.5 text-sm text-foreground"
-                        >
-                          <Checkbox
-                            checked={metadataPrefs[field.id]}
-                            onChange={(visible) => updateMetadataPreference(field.id, visible)}
-                            ariaLabel={field.label}
-                          />
-                          {field.label}
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                </SettingsCard>
-              </div>
-            )}
+            <AppearanceSettings
+              active={activeSection === "design"}
+              preferences={preferences}
+              viewer={viewer}
+            />
 
             <GpuSettings active={activeSection === "gpu"} viewer={viewer} />
 
-            {activeSection === "previews" && (
-              <div className="settings-grouped">
-                {user?.is_superuser && remoteConfig.isError && (
-                  <ErrorState
-                    message={t("settings.configLoadFailed")}
-                    retryLabel={t("Retry")}
-                    onRetry={() => void remoteConfig.refetch()}
-                  />
-                )}
-                {user?.is_superuser && remoteConfig.isPending && (
-                  <p role="status">{t("Loading…")}</p>
-                )}
-
-                <SettingsCard
-                  title={uiText("Interactive previews")}
-                  description={uiText(
-                    "Balance sharpness against GPU use in the 3D Model and G-code viewers. This preference is saved in this browser.",
-                  )}
-                  action={<SettingsScope scope="browser" />}
-                >
-                  <div className="settings-preference-fields">
-                    <div className="settings-preference-row">
-                      <span>
-                        {uiText("Preview quality")}
-                        <span className="settings-row-hint">
-                          {uiText("Performance 1× · Balanced 1.5× · High detail 2×")}
-                        </span>
-                      </span>
-                      <SettingsSegmented
-                        label={uiText("Preview quality")}
-                        value={previewPreferences.previewQuality}
-                        onChange={(value) =>
-                          savePreviewPreference({
-                            previewQuality: selectedOption(PREVIEW_QUALITIES, value),
-                          })
-                        }
-                        options={[
-                          { value: "performance", label: uiText("Performance · 1×") },
-                          { value: "balanced", label: uiText("Balanced · 1.5×") },
-                          { value: "detail", label: uiText("High detail · 2×") },
-                        ]}
-                      />
-                    </div>
-                  </div>
-                </SettingsCard>
-
-                <SettingsCard
-                  title={uiText("Model preview images")}
-                  description={uiText(
-                    "Choose the resolution of generated Model card images. Higher settings take longer to render and use more memory and storage.",
-                  )}
-                  action={
-                    <>
-                      <SettingsScope scope="vault" />
-                      <button
-                        type="button"
-                        onClick={recreateModelImages}
-                        disabled={!user?.is_superuser || previewBusy !== null}
-                        className={BTN_SECONDARY}
-                      >
-                        {previewBusy === "rebuild" && (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        )}
-                        {uiText("Recreate all images")}
-                      </button>
-                    </>
-                  }
-                >
-                  <div className="settings-preference-fields">
-                    <div className="settings-preference-row">
-                      <span>
-                        {uiText("Model image quality")}
-                        <span className="settings-row-hint">
-                          {uiText("Compact 320 × 240 · Standard 640 × 480 · High 1280 × 960")}
-                        </span>
-                      </span>
-                      <SettingsSegmented
-                        label={uiText("Model image quality")}
-                        value={String(modelThumbnailWidth)}
-                        onChange={(value) =>
-                          saveModelThumbnailWidth(
-                            selectedOption(MODEL_THUMBNAIL_WIDTHS, Number(value)),
-                          )
-                        }
-                        disabled={
-                          !user?.is_superuser ||
-                          !remoteConfigData ||
-                          remoteConfig.isError ||
-                          previewBusy !== null ||
-                          preferenceCommand.blocked ||
-                          backupPolicy.isPending
-                        }
-                        options={[
-                          ...(modelThumbnailWidth !== 320 &&
-                          modelThumbnailWidth !== 640 &&
-                          modelThumbnailWidth !== 1280
-                            ? [
-                                {
-                                  value: String(modelThumbnailWidth),
-                                  label: `${translateUiText(locale, "Custom")} · ${modelThumbnailWidth} × ${Math.round((modelThumbnailWidth * 3) / 4)}`,
-                                },
-                              ]
-                            : []),
-                          { value: "320", label: uiText("Compact · 320 × 240") },
-                          { value: "640", label: uiText("Standard · 640 × 480") },
-                          { value: "1280", label: uiText("High · 1280 × 960") },
-                        ]}
-                      />
-                    </div>
-                    <div className="settings-preference-row">
-                      <span>
-                        {uiText("Supersampling")}
-                        <span className="settings-row-hint">
-                          {uiText(
-                            "Smoother edges take longer to render. Applies to Compact and Standard; High always renders at 1×.",
-                          )}
-                        </span>
-                      </span>
-                      <SettingsSegmented
-                        label={uiText("Supersampling")}
-                        value={thumbnailSupersample}
-                        onChange={(value) =>
-                          saveThumbnailSupersample(selectedOption(THUMBNAIL_SUPERSAMPLES, value))
-                        }
-                        disabled={
-                          !user?.is_superuser ||
-                          !remoteConfigData ||
-                          remoteConfig.isError ||
-                          previewBusy !== null ||
-                          preferenceCommand.blocked ||
-                          backupPolicy.isPending
-                        }
-                        options={[
-                          { value: "1x", label: uiText("1×") },
-                          { value: "1.5x", label: uiText("1.5×") },
-                          { value: "2x", label: uiText("2×") },
-                        ]}
-                      />
-                    </div>
-                    <div className="settings-preference-row settings-preference-row--stack">
-                      <span>
-                        {uiText("Multi-angle previews")}
-                        <span className="settings-row-hint">
-                          {uiText(
-                            "Start with one thumbnail for faster imports. Enable four angle views, optionally adding top and bottom. Existing Models update in the background.",
-                          )}
-                        </span>
-                      </span>
-                      <div
-                        role="radiogroup"
-                        aria-label={uiText("Multi-angle previews")}
-                        className="grid w-full gap-2 @min-[36rem]:grid-cols-3"
-                      >
-                        {(["single", "oblique", "oblique-poles"] as const).map((mode) => {
-                          const selected = selectedPreviewMode === mode;
-                          return (
-                            <button
-                              key={mode}
-                              type="button"
-                              role="radio"
-                              aria-checked={selected}
-                              disabled={
-                                !user?.is_superuser ||
-                                !remoteConfigData ||
-                                remoteConfig.isError ||
-                                previewBusy !== null ||
-                                preferenceCommand.blocked ||
-                                backupPolicy.isPending
-                              }
-                              onClick={() => void saveMultiAnglePreviews(mode)}
-                              className={cn(
-                                "flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
-                                selected
-                                  ? "border-primary bg-primary/10"
-                                  : "border-border bg-muted/30 hover:bg-popover-hover",
-                              )}
-                            >
-                              <span
-                                aria-hidden
-                                className={cn(
-                                  "flex size-4 shrink-0 items-center justify-center rounded-full border",
-                                  selected ? "border-primary" : "border-border",
-                                )}
-                              >
-                                {selected && <span className="size-2 rounded-full bg-primary" />}
-                              </span>
-                              {previewModeLabel(mode)}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                    <div className="settings-preference-row">
-                      <span>
-                        {uiText("Recreate embedded covers")}
-                        <span className="settings-row-hint">
-                          {uiText(
-                            "Turn on to render new covers for 3MF files with a built-in picture. Turning off restores the built-in pictures. Covers update in the background.",
-                          )}
-                        </span>
-                      </span>
-                      <SettingsSwitch
-                        label={uiText("Recreate embedded covers")}
-                        checked={recreateEmbeddedCovers}
-                        onChange={(value) => void saveEmbeddedCoverPreference(value)}
-                        disabled={
-                          !user?.is_superuser ||
-                          !remoteConfigData ||
-                          remoteConfig.isError ||
-                          previewBusy !== null ||
-                          preferenceCommand.blocked ||
-                          backupPolicy.isPending
-                        }
-                      />
-                    </div>
-                    <p className="settings-footnote">
-                      {uiText(
-                        "Quality changes apply to new images. Recreate all images to update existing Models in the background.",
-                      )}
-                    </p>
-                  </div>
-                </SettingsCard>
-
-                {user?.is_superuser && remoteConfigData?.preview_look && (
-                  <PreviewAppearanceSettings
-                    config={remoteConfigData}
-                    disabled={
-                      remoteConfig.isError ||
-                      previewBusy !== null ||
-                      preferenceCommand.blocked ||
-                      backupPolicy.isPending
-                    }
-                  />
-                )}
-              </div>
-            )}
+            <PreviewsSettings
+              active={activeSection === "previews"}
+              preferences={preferences}
+              viewer={viewer}
+            />
 
             {activeSection === "trash" && (
               <div className="space-y-6">
@@ -4214,7 +2967,7 @@ export function SettingsPanel() {
                     onRetry={() => void remoteConfig.refetch()}
                   />
                 )}
-                {trashRetentionBar}
+                <TrashRetentionForm preferences={preferences} />
                 {trashCleanupDetails}
                 {trashItemsCard}
               </div>
