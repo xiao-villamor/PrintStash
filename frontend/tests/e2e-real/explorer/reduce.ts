@@ -3,16 +3,11 @@ import { direct } from "./direct.ts";
 import type { Finding } from "./journey.ts";
 import type { Step } from "./offers.ts";
 import { failuresOf } from "./same.ts";
+import type { Attempt } from "./scenes.ts";
 import { simplified, without } from "./shorter.ts";
 
 /** A journey and what it ended in. */
 export type Failure = { sequence: Step[]; discrepancies: Finding[] };
-
-/** What came of one attempt. `taken` leaves out the steps that were no longer possible. */
-export type Attempt =
-  | { end: "agrees"; taken: Step[] }
-  | { end: "found"; taken: Step[]; discrepancies: Finding[] }
-  | { end: "inconclusive"; reason: string };
 
 /** Do a journey in an installation that was just reset, or in one that never existed before. */
 export type Play = (sequence: Step[], where: "reset" | "new") => Promise<Attempt>;

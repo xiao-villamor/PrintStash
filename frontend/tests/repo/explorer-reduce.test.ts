@@ -5,9 +5,17 @@
  */
 import { describe, expect, it } from "vitest";
 import type { Finding } from "../e2e-real/explorer/journey";
-import { artifact, intentOf, offersFor, type Place, type Step } from "../e2e-real/explorer/offers";
-import { reduce, TIMES, type Attempt, type Failure } from "../e2e-real/explorer/reduce";
-import { follow } from "../e2e-real/explorer/shorter";
+import {
+  artifact,
+  intentOf,
+  offersFor,
+  type Bare,
+  type Place,
+  type Step,
+} from "../e2e-real/explorer/offers";
+import { reduce, TIMES, type Failure } from "../e2e-real/explorer/reduce";
+import type { Attempt } from "../e2e-real/explorer/scenes";
+import { walk } from "../e2e-real/explorer/shorter";
 import { results, type Details, type World } from "../e2e-real/observer/world";
 
 const look: Step = { act: "reload" };
@@ -49,7 +57,8 @@ function fake(product: Product, { budget = 1_000 } = {}) {
     play: async (sequence: Step[], where: Where): Promise<Attempt> => {
       played.push({ sequence, where });
       const discrepancies = product(sequence, where, played.length);
-      if (discrepancies === "no answer") return { end: "inconclusive", reason: "unreachable" };
+      if (discrepancies === "no answer")
+        return { end: "inconclusive", taken: [], reason: "unreachable" };
       if (!discrepancies.length) return { end: "agrees", taken: sequence };
       return { end: "found", taken: sequence, discrepancies };
     },
@@ -122,6 +131,36 @@ describe("reduce", () => {
       sequence.some(({ trouble }) => trouble === "double") ? [lost] : [];
     const reduction = await reduce(from([look, twice], lost), fake(product));
     expect(reduction).toMatchObject({ minimal: { sequence: [twice] } });
+  });
+
+  describe("with steps of a colleague", () => {
+    const theirs = (step: Bare): Step => ({ act: "colleague", step });
+    const theirTag = theirs({ act: "tag", model: "anvil", tags: [], tag: "urgent" });
+    const theirNote = theirs({ act: "describe", model: "clamp", text: "By a colleague" });
+    const tagged = (sequence: Step[]) => sequence.some((step) => step === theirTag);
+
+    it("keeps the one that the failure needs", async () => {
+      const product: Product = (sequence) =>
+        tagged(sequence) && has(sequence, "describe") ? [lost] : [];
+      const journey = [look, theirNote, opened, theirTag, look, describeStep];
+      const reduction = await reduce(from(journey, lost), fake(product));
+      expect(reduction).toMatchObject({ end: "reduced", shown: TIMES, finished: true });
+      expect(reduction).toHaveProperty("minimal.sequence", [theirTag, describeStep]);
+    });
+
+    it("removes them all when the user is enough", async () => {
+      const journey = [theirTag, tag, theirNote, describeStep];
+      const reduction = await reduce(from(journey, lost), fake(needsTag));
+      expect(reduction).toHaveProperty("minimal.sequence", [tag, describeStep]);
+    });
+
+    it("keeps a colleague who has to change the Model at the same time", async () => {
+      const overtaken: Step = { ...describeStep, trouble: "overtaken" };
+      const product: Product = (sequence) =>
+        sequence.some(({ trouble }) => trouble === "overtaken") ? [lost] : [];
+      const reduction = await reduce(from([theirTag, look, overtaken], lost), fake(product));
+      expect(reduction).toHaveProperty("minimal.sequence", [overtaken]);
+    });
   });
 
   it("does not accept a shorter journey that fails for another reason", async () => {
@@ -321,7 +360,7 @@ describe("reduce with the steps that are really possible", () => {
           [world] = results(world, intentOf(step));
         },
       };
-      await follow(journey, sequence).catch(() => undefined);
+      await walk(journey, sequence).catch(() => undefined);
       if (!found) return { end: "agrees", taken: steps };
       return { end: "found", taken: steps, discrepancies: [found] };
     };

@@ -1,4 +1,5 @@
 import type { Browser } from "@playwright/test";
+import { isDeepStrictEqual } from "node:util";
 import type { Installation } from "../harness/installation.ts";
 import { observeTabs } from "../observer/installation-views.ts";
 import type { Discrepancy, Stored } from "../observer/judge.ts";
@@ -7,7 +8,6 @@ import { deletedIn, overtakingOf, type Colleague, type StartState } from "./coll
 import { covering, type Known } from "./known.ts";
 import {
   intentOf,
-  isOffered,
   LOOKS,
   offersFor,
   outcomeOf,
@@ -19,6 +19,7 @@ import {
   type Situation,
   type Step,
 } from "./offers.ts";
+import { fitted } from "./shorter.ts";
 import { signInUser, type User } from "./user.ts";
 
 /** What the observer reports, or a step that the page did not let its user do. */
@@ -65,8 +66,19 @@ export const newTally = (): Tally => ({
 });
 
 const PATIENCE_BEHIND_MS = 15_000;
-/** The steps after which nothing on the page is older than the step. */
-export const LOADS = new Set<Step["act"]>(["reload", "sign-in-again", "open-tab"]);
+const LOADS = new Set<Step["act"]>(["reload", "sign-in-again", "open-tab"]);
+
+/** The steps since the page was last loaded, which is also done after what a colleague did. */
+export const recentOf = (steps: Step[]): Step[] =>
+  steps.slice(
+    Math.max(
+      steps.findLastIndex(
+        ({ act }, at) =>
+          LOADS.has(act) || act === "colleague" || steps[at - 1]?.trouble === "overtaken",
+      ),
+      0,
+    ),
+  );
 
 function placeAt(address: string, { models, collections }: Stored): Place {
   const { pathname, searchParams } = new URL(address);
@@ -242,7 +254,7 @@ export async function follow(
     situation: () => situation,
     offers: (): Offer[] => offersFor(situation),
     take: async (step: Step): Promise<void> => {
-      if (!isOffered(offersFor(situation), step))
+      if (!isDeepStrictEqual(fitted(offersFor(situation), step), step))
         throw new NotOffered(`the user could not ${trialOf(step)} here`);
       steps.push(step);
       if (LOADS.has(step.act)) recent = [];

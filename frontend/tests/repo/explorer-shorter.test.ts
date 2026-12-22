@@ -4,7 +4,7 @@
  * wrong thing and report a defect that is not there.
  */
 import { describe, expect, it } from "vitest";
-import type { Offer, Step } from "../e2e-real/explorer/offers";
+import type { Bare, Offer, Step } from "../e2e-real/explorer/offers";
 import { fitted, simplified, without } from "../e2e-real/explorer/shorter";
 
 const offering = (...steps: Step[]): Offer[] => steps.map((step) => ({ step, weight: 1 }));
@@ -21,6 +21,8 @@ const create = (collection: string, taken = false): Step => ({
   collection,
   taken,
 });
+
+const byColleague = (step: Bare): Step => ({ act: "colleague", step });
 
 describe("fitted", () => {
   it.each<{ name: string; offer: Step; wanted: Step; step: Step }>([
@@ -66,6 +68,12 @@ describe("fitted", () => {
       wanted: { act: "repeat", step: { act: "describe", model: "anvil", text: "before" } },
       step: { act: "repeat", step: { act: "describe", model: "anvil", text: "now" } },
     },
+    {
+      name: "the tags that the Model of a colleague has now",
+      offer: byColleague({ act: "tag", model: "anvil", tags: [], tag: "petg" }),
+      wanted: byColleague({ act: "tag", model: "anvil", tags: ["petg"], tag: "spare" }),
+      step: byColleague({ act: "tag", model: "anvil", tags: [], tag: "spare" }),
+    },
   ])("does a step with $name", ({ offer, wanted, step }) => {
     expect(fitted(offering(reload, offer), wanted)).toEqual(step);
   });
@@ -92,6 +100,16 @@ describe("fitted", () => {
       name: "a repetition of another act",
       offers: offering({ act: "repeat", step: { act: "describe", model: "anvil", text: "x" } }),
       wanted: { act: "repeat", step: { act: "move", model: "anvil", from: null, to: "tools" } },
+    },
+    {
+      name: "a Model that the colleague does not find",
+      offers: offering(byColleague({ act: "delete", model: "anvil" })),
+      wanted: byColleague({ act: "delete", model: "clamp" }),
+    },
+    {
+      name: "the user to do what only the colleague can",
+      offers: offering(byColleague({ act: "delete", model: "anvil" })),
+      wanted: { act: "delete", model: "anvil" },
     },
   ])("leaves out a step that needs $name", ({ offers, wanted }) => {
     expect(fitted(offers, wanted)).toBeNull();
@@ -140,6 +158,19 @@ describe("without", () => {
     });
     const rename: Step = { act: "rename", model: "anvil", to: "lid 2" };
     expect(without([rename, again("lid 2")], 0)).toEqual([again("anvil")]);
+  });
+});
+
+describe("without, when a colleague works too", () => {
+  const theirRename = byColleague({ act: "rename", model: "anvil", to: "lid 2" });
+
+  it("calls a Model by its old name once the colleague does not rename it", () => {
+    expect(without([theirRename, reload, open("lid 2")], 0)).toEqual([reload, open("anvil")]);
+  });
+  it("corrects the name in what the colleague does", () => {
+    const rename: Step = { act: "rename", model: "anvil", to: "lid 2" };
+    const theirs = (model: string) => byColleague({ act: "delete", model });
+    expect(without([rename, theirs("lid 2")], 0)).toEqual([theirs("anvil")]);
   });
 });
 

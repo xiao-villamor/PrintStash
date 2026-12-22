@@ -4,18 +4,33 @@
  */
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
-import { connect, Unreachable } from "../e2e-real/observer/api";
+import { connect, ReadFailed, Unreachable } from "../e2e-real/observer/api";
 
 const admin = { username: "admin", password: "synthetic-password" };
 const servers: Server[] = [];
 afterEach(() => {
-  for (const server of servers.splice(0)) server.close();
+  for (const server of servers.splice(0)) {
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 type Entry = { kind: string; state: string };
-type Rules = { accepts?: (token: string) => boolean; jobs?: Entry[]; outputs?: Entry[] };
+type Rules = {
+  accepts?: (token: string) => boolean;
+  jobs?: Entry[];
+  outputs?: Entry[];
+  hangs?: (path: string, times: number) => boolean;
+  fails?: string;
+};
 
-async function service({ accepts = () => true, jobs = [], outputs = [] }: Rules) {
+async function service({
+  accepts = () => true,
+  jobs = [],
+  outputs = [],
+  hangs = () => false,
+  fails = "",
+}: Rules) {
   const asked: string[] = [];
   let logins = 0;
   const server = createServer((request, response) => {
@@ -31,6 +46,11 @@ async function service({ accepts = () => true, jobs = [], outputs = [] }: Rules)
     const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
     const { pathname } = new URL(request.url ?? "", "http://service");
     asked.push(pathname);
+    if (hangs(pathname, asked.filter((one) => one === pathname).length)) return;
+    if (pathname === fails) {
+      answer(500, "{}");
+      return;
+    }
     const entries = pathname.endsWith("/jobs")
       ? jobs
       : pathname.endsWith("/derivatives")
@@ -58,6 +78,39 @@ describe("connect", () => {
     const { url } = await service({ accepts: () => false });
     const api = await connect(url, admin);
     await expect(api.stored()).rejects.toBeInstanceOf(Unreachable);
+  });
+  describe("when a read is slow", () => {
+    const slow = "/api/v1/models/trash";
+    const once = (path: string, times: number) => path === slow && times === 1;
+    it("asks for that one again", async () => {
+      const { url, asked } = await service({ hangs: once });
+      const api = await connect(url, admin, 200);
+      expect(await api.stored()).toMatchObject({ models: [], trash: [] });
+      expect(asked.toSorted()).toEqual([
+        "/api/v1/collections",
+        "/api/v1/collections/trash",
+        "/api/v1/models",
+        slow,
+        slow,
+      ]);
+    });
+    it("is unreachable if it is slow twice", async () => {
+      const { url, asked } = await service({ hangs: (path) => path === slow });
+      const api = await connect(url, admin, 200);
+      await expect(api.stored()).rejects.toBeInstanceOf(Unreachable);
+      expect(asked.filter((path) => path === slow).length).toBe(2);
+    });
+    it("still blames the product for a failure that follows", async () => {
+      const { url } = await service({ hangs: once, fails: slow });
+      const api = await connect(url, admin, 200);
+      await expect(api.stored()).rejects.toThrow(new ReadFailed(`${slow} answered 500`));
+    });
+    it("does not repeat a failure", async () => {
+      const { url, asked } = await service({ fails: slow });
+      const api = await connect(url, admin, 200);
+      await expect(api.stored()).rejects.toBeInstanceOf(ReadFailed);
+      expect(asked.filter((path) => path === slow).length).toBe(1);
+    });
   });
   it("waits for the work of its user, never for maintenance", async () => {
     const jobs = [

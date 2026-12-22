@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { Finding } from "../e2e-real/explorer/journey";
-import type { Step } from "../e2e-real/explorer/offers";
+import type { Bare, Step } from "../e2e-real/explorer/offers";
 import { failureOf, failuresOf } from "../e2e-real/explorer/same";
 
 type Seen = { finding: Finding; steps: Step[] };
@@ -18,14 +18,17 @@ const seen = (
 const failure = ({ finding, steps }: Seen) => failureOf(finding, steps);
 
 const reload: Step = { act: "reload" };
-const note = (model: string, text: string): Step => ({ act: "describe", model, text });
-const rename = (model: string, to: string): Step => ({ act: "rename", model, to });
+const byColleague = (step: Bare): Step => ({ act: "colleague", step });
+const note = (model: string, text: string): Bare => ({ act: "describe", model, text });
+const rename = (model: string, to: string): Bare => ({ act: "rename", model, to });
 const add = (model: string): Step => ({ act: "upload", model, collection: null, files: [] });
-const create = (collection: string): Step => ({
+const create = (collection: string): Bare => ({
   act: "create-collection",
   collection,
   taken: false,
 });
+const moved = (from: string, to: string): Step => ({ act: "move", model: "a", from, to });
+const overtaken = (step: Bare): Step => ({ ...step, trouble: "overtaken" });
 const remove = (model: string): Step => ({ act: "delete", model });
 const withFile: Step = {
   act: "upload",
@@ -154,6 +157,26 @@ describe("failureOf", () => {
         "missing Model a: in the Library → nowhere",
         "missing Model a: in the Library → nowhere",
       ),
+    },
+    {
+      name: "a folder with another count that is too high in the same way",
+      one: page("folder counts at /", "t 1, u 2", "t 2, u 2", create("t")),
+      other: page("folder counts at /", "small box 3", "small box 7", create("small box")),
+    },
+    {
+      name: "a nested collection as the page writes its path",
+      one: page("collection at /models/1", "t/u", "t / v", moved("t/v", "t/u")),
+      other: page("collection at /models/1", "t", "v", moved("v", "t")),
+    },
+    {
+      name: "a Model that a colleague changed instead of the user",
+      one: page("cards at /", "a, b", "b", byColleague(note("a", "x")), reload),
+      other: page("cards at /", "a, b", "b", note("a", "x"), reload),
+    },
+    {
+      name: "what the user wrote over the change of a colleague",
+      one: field("description of a", '"By a colleague"', '""', overtaken(rename("a", "b"))),
+      other: field("description of a", '"mine"', '""', note("a", "mine"), rename("a", "b")),
     },
   ])("is the same for $name", ({ one, other }) => {
     expect(failure(one)).toBe(failure(other));
@@ -317,6 +340,31 @@ describe("failureOf", () => {
       name: "another React error",
       one: seen("page-error", "browser", "no error", "Minified React error #185; visit"),
       other: seen("page-error", "browser", "no error", "Minified React error #418; visit"),
+    },
+    {
+      name: "a folder whose count is too low instead of too high",
+      one: page("folder counts at /", "t 2", "t 3", create("t")),
+      other: page("folder counts at /", "t 2", "t 1", create("t")),
+    },
+    {
+      name: "a folder that is not there instead of a wrong count",
+      one: page("folder counts at /", "t 2, u 1", "u 1", create("t")),
+      other: page("folder counts at /", "t 2, u 1", "t 1, u 1", create("t")),
+    },
+    {
+      name: "a count of another folder than the new one",
+      one: page("folder counts at /", "t 2, u 1", "t 3, u 1", create("t")),
+      other: page("folder counts at /", "t 2, u 1", "t 2, u 2", create("t")),
+    },
+    {
+      name: "a nested collection with the same last name",
+      one: page("collection at /models/1", "t/u", "v / u", moved("v/u", "t/u")),
+      other: page("collection at /models/1", "t/u", "w / u", moved("v/u", "t/u")),
+    },
+    {
+      name: "a lost change of the colleague instead of an old value",
+      one: page("tags at /models/1", "urgent", "nothing", overtaken(note("a", "x"))),
+      other: page("tags at /models/1", "petg", "nothing", overtaken(note("a", "x"))),
     },
   ])("is different for $name", ({ one, other }) => {
     expect(failure(one)).not.toBe(failure(other));

@@ -15,7 +15,6 @@ import {
   offersFor,
   outcomeOf,
   pick,
-  isOffered,
   sharesTarget,
   stateOf,
   TRIALS,
@@ -29,7 +28,7 @@ import {
 } from "../e2e-real/explorer/offers";
 import { EXIT, summarize, type Run } from "../e2e-real/explorer/report";
 import { generator } from "../e2e-real/explorer/seeded";
-import { sameEnd, shorten } from "../e2e-real/explorer/shorten";
+import { fitted } from "../e2e-real/explorer/shorter";
 import type { Discrepancy } from "../e2e-real/observer/judge";
 import { results, type Model, type World } from "../e2e-real/observer/world";
 
@@ -184,7 +183,7 @@ describe("steps", () => {
       offered: false,
     },
   ])("are played only while they are possible, $step gives $offered", ({ step, offered }) => {
-    expect(isOffered(offersFor(at(root)), step)).toBe(offered);
+    expect(fitted(offersFor(at(root)), step)).toEqual(offered ? step : null);
   });
   it.each<{ one: Step; other: Step; shared: boolean }>([
     {
@@ -368,80 +367,6 @@ describe("report", () => {
       firstLength: 2,
       expected: ["Model a: there"],
       observed: ["missing: no"],
-    });
-  });
-});
-
-describe("shortening", () => {
-  const walk = ["a", "b", "c", "d", "e", "f", "g"].map((collection): Step => ({
-    act: "open-collection",
-    collection,
-  }));
-  const names = (steps: Step[]) =>
-    steps.map((step) => (step.act === "open-collection" ? step.collection : step.act)).join("");
-  const always = () => true;
-
-  it.each(["g", "bg", "bdg", "abcdefg"])("keeps only the steps that matter, %s", async (needed) => {
-    const fails = async (steps: Step[]) => [...needed].every((name) => names(steps).includes(name));
-    expect(names(await shorten(walk, { fails, open: always }))).toBe(needed);
-  });
-  it("gives the shortest so far when time is up", async () => {
-    let tries = 0;
-    const fails = async (steps: Step[]) => names(steps).includes("g") && (tries += 1) > 0;
-    const left = await shorten(walk, { fails, open: () => tries < 1 });
-    expect(left.length).toBeLessThan(walk.length);
-    expect(names(left)).toContain("g");
-  });
-  describe("the same failure", () => {
-    const end = (
-      kind: Finding["kind"],
-      subject: string,
-      expected = "anvil, tools",
-      found = "tools",
-    ): Finding => ({ kind, subject, expected, found });
-    const stale = end("page-disagrees", "tree at /models/1");
-    const missing = end("missing", "Model anvil", "in the Library", "nowhere");
-    const total = end("page-disagrees", "total at /", "3", "2");
-    it.each<{ but: string; one: Finding[]; other: Finding[] }>([
-      { but: "another id", one: [stale], other: [end("page-disagrees", "tree at /models/3")] },
-      {
-        but: "less beside it in the list",
-        one: [stale],
-        other: [end("page-disagrees", "tree at /models/1", "anvil", "nothing")],
-      },
-      {
-        but: "fewer Models to count",
-        one: [total],
-        other: [{ ...total, expected: "1", found: "0" }],
-      },
-      { but: "none of its consequences", one: [missing, stale], other: [missing] },
-    ])("may have $but", ({ one, other }) => {
-      expect(sameEnd(one, other)).toBe(true);
-    });
-    it.each<{ but: string; one: Finding[]; other: Finding[] }>([
-      { but: "nothing", one: [stale], other: [] },
-      { but: "another fact", one: [stale], other: [end("page-disagrees", "name at /models/1")] },
-      { but: "another kind", one: [stale], other: [end("console-error", "tree at /models/1")] },
-      {
-        but: "another entry missing from the same list",
-        one: [stale],
-        other: [end("page-disagrees", "tree at /models/1", "anvil, tools", "anvil")],
-      },
-      {
-        but: "the same entry too many instead of missing",
-        one: [stale],
-        other: [end("page-disagrees", "tree at /models/1", "tools", "anvil, tools")],
-      },
-      { but: "a count wrong the other way", one: [total], other: [{ ...total, found: "4" }] },
-      { but: "only a consequence", one: [missing, stale], other: [stale] },
-      { but: "one more finding", one: [stale], other: [stale, missing] },
-      {
-        but: "another control that could not be used",
-        one: [end("step-impossible", "tag at /models/1", "", "Timeout - waiting for Save - 1")],
-        other: [end("step-impossible", "tag at /models/1", "", "Timeout - waiting for Tag - 1")],
-      },
-    ])("is not $but", ({ one, other }) => {
-      expect(sameEnd(one, other)).toBe(false);
     });
   });
 });

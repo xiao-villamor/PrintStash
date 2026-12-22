@@ -6,12 +6,16 @@ installation, while the [observer](../observer/README.md) judges every step.
 ```bash
 node scripts/explore.ts --generator seeded --seed 7 --budget 10m --out DIR
 node scripts/explore.ts --replay DIR/result.json --out OTHER_DIR
+node scripts/explore.ts --reduce DIR/result.json --budget 10m --out OTHER_DIR
+node scripts/explore.ts --corpus --out OTHER_DIR
 ```
 
-`--replay` says whether the stored discrepancy was found again, was not found, or another one
-was. With `--shorten` it plays the sequence again and again with fewer steps and reports the
-shortest that ends in the same discrepancy, until `--budget` is spent. A line for each journey
-goes to the error output.
+The first explores. `--replay` does the steps of a result once and says whether the stored
+discrepancy was found again, was not found, or another one was. It is found again only if
+exactly the same steps end in the same failure. If a step is not possible any more, there is no
+verdict. [`--reduce`](#reduce-a-failure) gives back the shortest journey, and may also be
+written as `--replay DIR/result.json --shorten`. [`--corpus`](#corpus) repeats every case that
+was kept.
 
 The journey offers the steps that are possible now, with a weight for each, and the generator
 only picks one. All generators therefore share the actions, the observer and a reset of the
@@ -50,9 +54,9 @@ what is left to try there, and for whether a step has changed that page since th
 
 | Name         | Chooses by                                                         | Shortens a failure | Honours `--seed` |
 | ------------ | ------------------------------------------------------------------ | ------------------ | ---------------- |
-| `seeded`     | A weighted draw among the offers.                                  | With `--shorten`   | Yes              |
+| `seeded`     | A weighted draw among the offers.                                  | With `--reduce`    | Yes              |
 | `fast-check` | Model-based commands, one for each act.                            | Yes                | Yes              |
-| `bombadil`   | The weighted tree of offers, through Bombadil's `external` driver. | No                 | No               |
+| `bombadil`   | The weighted tree of offers, through Bombadil's `external` driver. | With `--reduce`    | No               |
 
 The last two are candidates and not dependencies of the repository. Their adapters and
 binaries are read from `EXPLORER_TOOLS`, which defaults to the ignored
@@ -80,6 +84,69 @@ its refusal is accepted, and every other change must be saved.
 [colleague.ts](colleague.ts) is a second user, an administrator who works through the public API.
 An open page need not know what they did. The page loaded again must, and the user goes on from
 there.
+
+## Reduce a failure
+
+`--reduce` gives back the shortest journey that still ends in the same failure, confirms it and
+keeps it in the [corpus](corpus). It needs nothing else from a person. The budget begins once
+the installation is up. [reduce.ts](reduce.ts) decides what to try:
+
+1. It repeats the original three times. If one of them does not fail, it says `unstable k/3` and
+   does not reduce.
+2. It tries to do only what was done to one thing, by the shortest way ([direct.ts](direct.ts)).
+   Then it leaves out groups of steps, single steps, troubles, files, the second tab and pairs
+   of steps, until a whole round finds nothing. Each attempt begins after a reset.
+3. It repeats the result three times, each in an installation that never existed before. Each
+   time the same steps must end in the same failure. If they do not, it goes back to the last
+   longer journey and reduces that one again.
+
+A step that lost what it needs is left out, not forced. Steps of the colleague are kept or left
+out like those of the user. A thing whose rename was removed keeps
+its old name in the steps that follow ([shorter.ts](shorter.ts)). Each removal is tried once, so
+the result is the shortest that was found and not a proof that no other is shorter.
+
+Two discrepancies are the same failure if the rule of the observer, what it is about and what
+the user would notice are the same ([same.ts](same.ts)). Identities and amounts do not count,
+but the status of an answer and the number of a React error do. A name is compared by its part
+in the journey: named by the last step, an old name, changed before, or none of these. A step
+that could not be done (`step-impossible`) must also be about a thing that came from the same
+place, with its control missing in both or there in both. The observer writes lists as text, so
+a name with a comma is only read as one if a step has it. Keep such names out of the start state.
+
+A journey that fails in another way is not accepted. It is saved as `other-N.json`, which can be
+replayed or reduced too. A journey ends at the first failure, so one of those may also be why the
+original is called unstable.
+
+| Exit code | Meaning                                                                                                |
+| --------- | ------------------------------------------------------------------------------------------------------ |
+| 0         | Reduced, shown 3 of 3 times in new installations and kept.                                             |
+| 1         | Unstable, and nothing was kept. Or a case that is marked as fixed is back.                             |
+| 2         | No verdict: the original could not be judged or repeated in time, or a new installation did not start. |
+
+`reduction.json` holds the attempts, the time and the result. When the time runs out before
+everything was tried, the result is confirmed and kept all the same, and the message says so.
+Confirming is never cut short, so a journey that could not be shortened may exceed the budget.
+
+## Corpus
+
+Each file of [corpus](corpus) is one confirmed case: where it was found, the journey that found
+it, the shortest one, what it ended in, and its class and priority. Both are
+guessed from the rule that was broken, so correct them by hand if they are wrong. Run
+`pnpm format` before you commit a new case.
+
+- An `open` case must go on failing in the same way, and in no other. It is only said to be gone
+  when it did not fail in three attempts.
+- A `fixed` case must not fail at all, and is tried once. Change the status in the pull request that fixes the
+  defect, and leave the file as a regression.
+
+Paths, addresses, credentials and emails are replaced before the journey is repeated, so what was
+confirmed is what is kept.
+
+`--corpus` repeats all of them without the generator or its seed. It exits with 0 if every case
+is as its status says, 1 if one is not, and 2 if one could not be judged, for example because a
+step is no longer possible. If a known finding would hide an open case, it is not applied to it.
+CI checks the rules of the reducer and the shape of the files. Repeating the cases needs a
+browser and is done by hand.
 
 ## Known findings
 

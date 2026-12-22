@@ -142,6 +142,12 @@ describe("a journey", () => {
       await expect(journey.take(missing)).rejects.toBeInstanceOf(Inconclusive);
       expect(journey.steps).toEqual([]);
     });
+    it("gives no verdict on one that would do something else now", async () => {
+      const journey = await begin();
+      const tag = { act: "tag" as const, model: "anvil", tags: ["petg"], tag: "spare" };
+      await expect(journey.take(tag)).rejects.toBeInstanceOf(NotOffered);
+      await expect(journey.take({ ...tag, tags: [] })).resolves.toBeUndefined();
+    });
   });
 
   describe("after a lost answer", () => {

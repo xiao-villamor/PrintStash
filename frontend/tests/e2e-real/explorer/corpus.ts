@@ -2,14 +2,16 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { sha256 } from "../observer/api.ts";
 import { redact } from "../observer/redact.ts";
-import { LOADS, type Finding, type StartState } from "./journey.ts";
+import type { StartState } from "./colleague.ts";
+import { recentOf, type Finding } from "./journey.ts";
 import { covering, type Known } from "./known.ts";
-import { artifact, type Step } from "./offers.ts";
-import { TIMES, type Attempt, type Failure } from "./reduce.ts";
+import { artifact, trialOf, type Step } from "./offers.ts";
+import { TIMES, type Failure } from "./reduce.ts";
 import { failuresOf } from "./same.ts";
+import type { Attempt } from "./scenes.ts";
 
 /** Where the confirmed cases are kept. */
-export const CORPUS = join(import.meta.dirname, "corpus");
+const CORPUS = join(import.meta.dirname, "corpus");
 
 export const STATUSES = ["open", "fixed"] as const;
 export const CLASSES = ["product", "infrastructure"] as const;
@@ -110,10 +112,9 @@ export function caseOf(
     failuresOf([one], minimal.sequence).includes(failure),
   );
   if (!shown) throw new Error(`The minimal journey does not show ${failure}`);
-  const acts = minimal.sequence.map(({ act, trouble }) => [act, trouble ?? null]);
   const { commit, changed, seed, generator, startState } = origin;
   return {
-    id: `${shown.kind}-${sha256(Buffer.from(JSON.stringify([failure, acts]))).slice(0, 10)}`,
+    id: `${shown.kind}-${sha256(Buffer.from(JSON.stringify([failure, minimal.sequence.map(trialOf)]))).slice(0, 10)}`,
     status: "open",
     class: TRANSPORT.test(shown.found) ? "infrastructure" : "product",
     priority: PRIORITY[shown.kind],
@@ -159,8 +160,7 @@ export function knownBesides(
   known: Known[],
   { sequence, discrepancies }: Pick<Failure, "sequence" | "discrepancies">,
 ): Known[] {
-  const loaded = sequence.findLastIndex(({ act }) => LOADS.has(act));
-  const recent = sequence.slice(Math.max(loaded, 0));
+  const recent = recentOf(sequence);
   return known.filter(
     (one) =>
       !discrepancies.some(

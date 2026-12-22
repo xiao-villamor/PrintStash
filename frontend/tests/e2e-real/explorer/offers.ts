@@ -345,24 +345,8 @@ export const TRIALS: string[] = Object.keys(WEIGHTS).flatMap((act) => {
   return [act, ...troublesOf(act).map(([trouble]) => `${act}, ${trouble}`)];
 });
 
-const CREATES = new Set<Act>(["create-collection", "upload"]);
-const targetOf = (step: Step): string | null => {
-  if ("step" in step) return targetOf(step.step);
-  if (CREATES.has(step.act)) return null;
-  return "model" in step ? step.model : "collection" in step ? step.collection : null;
-};
-
-/**
- * Whether the user could do a step now. The product is not to blame for a step on something
- * that is not there, as in a sequence with some of its steps left out.
- */
-export const isOffered = (offers: Offer[], step: Step): boolean =>
-  offers.some(
-    ({ step: one }) =>
-      one.act === step.act &&
-      ("step" in one ? one.step.act : null) === ("step" in step ? step.step.act : null) &&
-      targetOf(one) === targetOf(step),
-  );
+/** What is done in a step, whoever does it and however often. */
+export const doneBy = (step: Step): Bare => ("step" in step ? step.step : step);
 
 const namesIn = (step: Step): string[] => {
   if ("step" in step) return namesIn(step.step);

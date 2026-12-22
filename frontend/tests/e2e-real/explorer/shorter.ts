@@ -1,11 +1,24 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Journey } from "./journey.ts";
-import type { Offer, Step } from "./offers.ts";
+import { doneBy, type Bare, type Offer, type Step } from "./offers.ts";
 
 const TABS = new Set<Step["act"]>(["open-tab", "switch-tab"]);
 const parentOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
 
 function adapted(offer: Step, wanted: Step): Step | null {
+  if (offer.act === "colleague" && wanted.act === "colleague") {
+    const step = adaptedBare(offer.step, wanted.step);
+    return step && { ...wanted, step };
+  }
+  if (offer.act === "repeat" && wanted.act === "repeat")
+    return offer.step.act === wanted.step.act ? offer : null;
+  if ("step" in offer || "step" in wanted) return null;
+  const { trouble, ...bare } = wanted;
+  const step = adaptedBare(offer, bare);
+  return step && (trouble ? { ...step, trouble } : step);
+}
+
+function adaptedBare(offer: Bare, wanted: Bare): Bare | null {
   if (offer.act === "upload" && wanted.act === "upload")
     return { ...wanted, collection: offer.collection };
   if (offer.act === "create-collection" && wanted.act === "create-collection") {
@@ -28,11 +41,9 @@ function adapted(offer: Step, wanted: Step): Step | null {
     return offer.model === wanted.model ? wanted : null;
   if (offer.act === "rename-collection" && wanted.act === "rename-collection")
     return offer.collection === wanted.collection ? wanted : null;
-  if (offer.act === "repeat" && wanted.act === "repeat")
-    return offer.step.act === wanted.step.act ? offer : null;
-  if (wanted.act === "search" || wanted.act === "find") return wanted;
-  const { trouble: _trouble, ...bare } = wanted;
-  return isDeepStrictEqual(offer, bare) ? wanted : null;
+  if (wanted.act === "search" || wanted.act === "find")
+    return wanted.act === offer.act ? wanted : null;
+  return isDeepStrictEqual(offer, wanted) ? wanted : null;
 }
 
 /**
@@ -54,7 +65,7 @@ export function fitted(offers: Offer[], wanted: Step): Step | null {
  * Do the steps that are possible, in order, and leave out the others. Trying one that is not
  * offered would fail in a healthy product too, and say nothing about the failure.
  */
-export async function follow(
+export async function walk(
   { offers, take }: Pick<Journey, "offers" | "take">,
   sequence: Step[],
 ): Promise<void> {
@@ -77,7 +88,7 @@ function called(steps: Step[], keys: Set<string>, name: (text: string) => string
  */
 export function without(steps: Step[], from: number, to = from + 1): Step[] {
   let after = steps.slice(to);
-  for (const removed of steps.slice(from, to).toReversed()) {
+  for (const removed of steps.slice(from, to).toReversed().map(doneBy)) {
     if (removed.act === "rename")
       after = called(after, new Set(["model"]), (text) =>
         text === removed.to ? removed.model : text,

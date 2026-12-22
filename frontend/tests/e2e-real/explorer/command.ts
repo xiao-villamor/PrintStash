@@ -4,7 +4,10 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { parseSeed } from "../../../scripts/library-journey.ts";
 import { STARTS, type StartState } from "./colleague.ts";
+import { failureIn } from "./confirm.ts";
+import type { Origin } from "./corpus.ts";
 import type { Generator } from "./generator.ts";
+import type { Failure } from "./reduce.ts";
 import { replayOf } from "./replay.ts";
 import type { Replay } from "./report.ts";
 import type { Plan } from "./run.ts";
@@ -12,14 +15,16 @@ import { generator as seeded } from "./seeded.ts";
 
 const USAGE = `Usage: node scripts/explore.ts --generator seeded|fast-check|bombadil --seed N --budget 10m --out DIR
   [--journeys N] [--length N] [--start lived-in|stocked|empty|all]
-       node scripts/explore.ts --replay result.json --out DIR [--shorten] [--budget 10m]`;
+       node scripts/explore.ts --replay result.json --out DIR
+       node scripts/explore.ts --reduce result.json --budget 10m --out DIR
+       node scripts/explore.ts --corpus --out DIR`;
 const ROUND: StartState[] = ["lived-in", "stocked", "lived-in", "empty"];
 const OPTIONAL = new Set(["fast-check", "bombadil"]);
 
 /** The command was not understood. The message says how to use it. */
 export class Usage extends Error {
-  constructor() {
-    super(USAGE);
+  constructor(reason = USAGE) {
+    super(reason);
   }
 }
 
@@ -41,13 +46,23 @@ async function generatorOf(name: string, tools: string): Promise<Generator> {
   return (await import(pathToFileURL(join(tools, `${name}.ts`)).href)).generator;
 }
 
+/** What to do, with everything that was read from files. `file` is where the result goes. */
+export type Command =
+  | {
+      do: "explore";
+      plan: Omit<Plan, "signal" | "say">;
+      name: string;
+      file: string;
+      replayed: Replay | null;
+    }
+  | { do: "reduce"; found: Origin & Failure; budget: number; out: string }
+  | { do: "corpus"; out: string };
+
 /**
- * Read a command, make its directory and take away the result of an earlier run there.
- *
- * `file` is where the new result goes. `ended` compares a replay with what was stored, and is
- * null for a run that is not one.
+ * Read a command, make its directory and take away the results of an earlier run there.
+ * `--replay` with `--shorten` is another way to say `--reduce`.
  */
-export async function readCommand(args: string[], tools: string) {
+export async function readCommand(args: string[], tools: string): Promise<Command> {
   const { values } = parseArgs({
     args,
     options: {
@@ -56,36 +71,44 @@ export async function readCommand(args: string[], tools: string) {
       budget: { type: "string", default: "10m" },
       out: { type: "string" },
       replay: { type: "string" },
+      reduce: { type: "string" },
       shorten: { type: "boolean", default: false },
+      corpus: { type: "boolean", default: false },
       journeys: { type: "string", default: "" },
       length: { type: "string", default: "" },
       start: { type: "string", default: "all" },
     },
   });
-  if (!values.out) throw new Usage();
-  const replayed: Replay | null = values.replay
-    ? JSON.parse(readFileSync(values.replay, "utf8"))
-    : null;
+  if (!values.out || (values.shorten && !values.replay)) throw new Usage();
+  const out = resolve(values.out);
+  const reduced = values.shorten ? values.replay : values.reduce;
+  const found = reduced ? failureIn(readFileSync(reduced, "utf8")) : null;
+  if (reduced && !found) throw new Usage(`${reduced} holds no discrepancy to reduce`);
+  const replayed: Replay | null =
+    values.replay && !found ? JSON.parse(readFileSync(values.replay, "utf8")) : null;
+  const budget = budgetOf(values.budget);
+  mkdirSync(out, { recursive: true });
+  const kind = values.corpus ? "corpus" : found ? "reduction" : "result";
+  const file = join(out, `${kind}.json`);
+  rmSync(file, { force: true });
+  if (values.corpus) return { do: "corpus", out };
+  if (found) return { do: "reduce", found, budget, out };
+
   const wanted = replayed?.startState ?? values.start;
   const starts = wanted === "all" ? ROUND : STARTS.filter((one) => one === wanted);
   if (!starts.length) throw new Usage();
-  const seed = replayed?.seed ?? parseSeed(values.seed);
-  const budget = budgetOf(values.budget);
-  const most = count(values.journeys, replayed && !values.shorten ? 1 : Infinity);
-  const length = count(values.length, 8);
-
-  const out = resolve(values.out);
-  const file = join(out, "result.json");
-  mkdirSync(out, { recursive: true });
-  rmSync(file, { force: true });
-  const replay = replayed && replayOf(replayed, values.shorten);
-  const generator = replay?.generator ?? (await generatorOf(values.generator, tools));
+  const most = count(values.journeys, replayed ? 1 : Infinity);
   const place = mkdtempSync(join(out, "installation-"));
-  const homes = (most === 1 ? ["one"] : ["one", "two"]).map((name) => join(place, name));
-  const plan = { generator, seed, budget, most, length, starts, homes, tools } satisfies Omit<
-    Plan,
-    "signal" | "say"
-  >;
+  const plan = {
+    generator: replayed ? replayOf(replayed) : await generatorOf(values.generator, tools),
+    seed: replayed?.seed ?? parseSeed(values.seed),
+    budget,
+    most,
+    length: count(values.length, 8),
+    starts,
+    homes: (most === 1 ? ["one"] : ["one", "two"]).map((name) => join(place, name)),
+    tools,
+  };
   const name = replayed ? "replay" : values.generator;
-  return { plan, name, file, ended: replay?.ended ?? null };
+  return { do: "explore", plan, name, file, replayed };
 }

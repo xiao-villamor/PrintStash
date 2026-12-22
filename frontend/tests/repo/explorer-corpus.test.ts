@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { failureIn, outcomeOf } from "../e2e-real/explorer/commands";
+import { failureIn, outcomeOf } from "../e2e-real/explorer/confirm";
 import {
   caseOf,
   CLASSES,
@@ -23,10 +23,11 @@ import {
   type Origin,
 } from "../e2e-real/explorer/corpus";
 import type { Finding } from "../e2e-real/explorer/journey";
-import { knownFindings } from "../e2e-real/explorer/known";
+import type { Known } from "../e2e-real/explorer/known";
 import { artifact, WEIGHTS, type Step } from "../e2e-real/explorer/offers";
-import type { Attempt, Failure, Reduction } from "../e2e-real/explorer/reduce";
+import type { Failure, Reduction } from "../e2e-real/explorer/reduce";
 import { failuresOf } from "../e2e-real/explorer/same";
+import type { Attempt } from "../e2e-real/explorer/scenes";
 
 const origin: Origin = {
   commit: "0".repeat(40),
@@ -186,7 +187,7 @@ describe("judgeCase", () => {
   const other: Attempt = { end: "found", taken: [note], discrepancies: [stale] };
   const both: Attempt = { end: "found", taken: [note], discrepancies: [lost, stale] };
   const skipped: Attempt = { end: "agrees", taken: [] };
-  const silent: Attempt = { end: "inconclusive", reason: "unreachable" };
+  const silent: Attempt = { end: "inconclusive", taken: [], reason: "unreachable" };
   const judged = async (status: Case["status"], attempts: Attempt[]) => {
     let done = 0;
     const play = async () => attempts[done++];
@@ -222,14 +223,33 @@ describe("judgeCase", () => {
 });
 
 describe("knownBesides", () => {
-  const lostAnswer: Step = { ...note, trouble: "answer-lost" };
-  const ids = (sequence: Step[]) =>
-    knownBesides(knownFindings(), { sequence, discrepancies: [stale] }).map(({ id }) => id);
+  const known: Known = {
+    id: "stale",
+    reason: "The page keeps the old description.",
+    kind: "page-disagrees",
+    subject: "^description at ",
+    after: [{ act: "describe" }],
+  };
+  const besides = (sequence: Step[]) => knownBesides([known], { sequence, discrepancies: [stale] });
   it("leaves out the known finding that would hide the failure", () => {
-    expect(ids([reload, lostAnswer])).not.toContain("stale-after-lost-answer");
+    expect(besides([reload, note])).toEqual([]);
   });
-  it("keeps a known finding whose step came before the page was loaded", () => {
-    expect(ids([lostAnswer, reload])).toContain("stale-after-lost-answer");
+  it.each<{ load: string; sequence: Step[] }>([
+    { load: "the user loaded the page", sequence: [note, reload] },
+    {
+      load: "a colleague changed something",
+      sequence: [note, { act: "colleague", step: { act: "delete", model: "clamp" } }],
+    },
+    {
+      load: "a colleague overtook a change",
+      sequence: [
+        note,
+        { act: "tag", model: "anvil", tags: [], tag: "petg", trouble: "overtaken" },
+        { act: "back" },
+      ],
+    },
+  ])("keeps a known finding whose step came before $load", ({ sequence }) => {
+    expect(besides(sequence)).toEqual([known]);
   });
 });
 

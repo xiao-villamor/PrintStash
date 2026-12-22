@@ -2,7 +2,7 @@ import { chromium } from "@playwright/test";
 import { clean, reset, start } from "../harness/installation.ts";
 import { hireColleague } from "./colleague.ts";
 import { beginJourney, type Scene } from "./journey.ts";
-import type { Machine } from "./run.ts";
+import type { Machine } from "./scenes.ts";
 
 const LAUNCH = { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false };
 

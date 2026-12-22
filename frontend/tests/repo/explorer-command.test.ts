@@ -15,6 +15,11 @@ describe("the explorer's command", () => {
   });
   afterEach(() => rmSync(out, { recursive: true, force: true }));
   const read = (...args: string[]) => readCommand(["--out", out, ...args], out);
+  const explored = async (...args: string[]) => {
+    const command = await read(...args);
+    if (command.do !== "explore") throw new Error(`The command is to ${command.do}`);
+    return command;
+  };
   const stored = (name: string, content: Partial<Replay>) => {
     const file = join(out, name);
     writeFileSync(file, JSON.stringify(content));
@@ -22,27 +27,67 @@ describe("the explorer's command", () => {
   };
 
   it("explores from every start until its budget is spent", async () => {
-    const { plan, name, ended } = await read("--budget", "90s");
+    const { plan, name, replayed } = await explored("--budget", "90s");
     expect(plan).toMatchObject({ seed: 1, budget: 90_000, most: Infinity, length: 8 });
     expect(new Set(plan.starts)).toEqual(new Set(STARTS));
     expect(plan.homes.length).toBe(2);
-    expect({ name, ended }).toEqual({ name: "seeded", ended: null });
+    expect({ name, replayed }).toEqual({ name: "seeded", replayed: null });
   });
   it("plays a stored sequence once from its own start", async () => {
     const sequence: Step[] = [{ act: "reload" }];
     const file = stored("stored.json", { seed: 7, startState: "empty", sequence });
-    const { plan, name } = await read("--replay", file);
+    const { plan, name, replayed } = await explored("--replay", file);
     expect(plan).toMatchObject({ seed: 7, most: 1, starts: ["empty"] });
     expect(plan.homes.length).toBe(1);
     expect(name).toBe("replay");
-    const shorter = await read("--replay", file, "--shorten");
-    expect(shorter.plan.most).toBe(Infinity);
+    expect(replayed).toMatchObject({ sequence });
+  });
+  describe("with a result that found something", () => {
+    const found = {
+      commit: "0".repeat(40),
+      changed: false,
+      seed: 7,
+      generator: { name: "seeded", version: "1" },
+      startState: "stocked" as const,
+      sequence: [{ act: "reload" } as const],
+      discrepancies: [
+        { kind: "missing" as const, subject: "Model a", expected: "there", found: "no" },
+      ],
+    };
+    it("reduces it", async () => {
+      const file = stored("found.json", found);
+      expect(await read("--reduce", file, "--budget", "5m")).toEqual({
+        do: "reduce",
+        found,
+        budget: 300_000,
+        out,
+      });
+    });
+    it("reduces it too when a replay has to be shortened", async () => {
+      const file = stored("found.json", found);
+      expect(await read("--replay", file, "--shorten")).toEqual(await read("--reduce", file));
+    });
+    it("explains that there is nothing to reduce in another one", async () => {
+      const file = stored("clean.json", { ...found, discrepancies: [] });
+      await expect(read("--reduce", file)).rejects.toThrow("no discrepancy to reduce");
+    });
+    it("reduces the result that is in the directory it writes to", async () => {
+      const file = stored("result.json", found);
+      expect(await read("--reduce", file)).toMatchObject({ do: "reduce" });
+      expect(existsSync(file)).toBe(true);
+    });
+  });
+  it("repeats the corpus, without the answer of an earlier time", async () => {
+    const earlier = stored("corpus.json", {});
+    expect(await read("--corpus")).toEqual({ do: "corpus", out });
+    expect(existsSync(earlier)).toBe(false);
   });
   it.each([
     { wrong: "an unknown generator", args: ["--generator", "dice"] },
     { wrong: "an unknown start", args: ["--start", "crowded"] },
     { wrong: "a budget without a unit", args: ["--budget", "10"] },
     { wrong: "no journeys", args: ["--journeys", "0"] },
+    { wrong: "something shorter without saying what", args: ["--shorten"] },
   ])("is explained when it asks for $wrong", async ({ args }) => {
     await expect(read(...args)).rejects.toBeInstanceOf(Usage);
   });

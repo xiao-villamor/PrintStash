@@ -1,5 +1,6 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { STARTS } from "./colleague.ts";
 import {
   caseOf,
   corpus,
@@ -14,6 +15,7 @@ import {
 import { knownFindings } from "./known.ts";
 import { openPlayer } from "./player.ts";
 import { reduce, TIMES, type Failure, type Reduction } from "./reduce.ts";
+import type { Machine } from "./scenes.ts";
 
 type Context = { out: string; signal: AbortSignal };
 
@@ -26,7 +28,8 @@ const write = <Content>(file: string, content: Content) =>
  */
 export function failureIn(text: string): (Origin & Failure) | null {
   const read: Partial<Origin & Failure> | null = JSON.parse(text);
-  const { commit, changed = false, seed = 0, generator, startState } = read ?? {};
+  const { commit, changed = false, seed = 0, generator } = read ?? {};
+  const startState = STARTS.find((start) => start === read?.startState);
   const { sequence, discrepancies } = read ?? {};
   if (!commit || !generator || !startState || !sequence?.length || !discrepancies?.length)
     return null;
@@ -71,7 +74,8 @@ export function outcomeOf(reduction: Reduction, stored: Kept | null): Outcome {
  * `out` receives `reduction.json`, and `other-N.json` for each failure of another kind that was
  * met on the way. Those are results too, and can be replayed or reduced in the same way.
  */
-export async function reduceResult(
+export async function reduceResult<Scene>(
+  machine: Machine<Scene>,
   found: Origin & Failure,
   {
     out,
@@ -82,7 +86,7 @@ export async function reduceResult(
 ): Promise<number> {
   const { startState } = found;
   const known = knownBesides(knownFindings(), found);
-  const player = await openPlayer(out, signal);
+  const player = await openPlayer(machine, { out, always: startState, signal });
   const begun = performance.now();
   let attempts = 0;
   let reduction: Reduction;
@@ -138,11 +142,13 @@ export async function reduceResult(
 }
 
 /** Repeat every kept case and require each one to behave as its status says. */
-export async function replayCorpus({ out, signal }: Context): Promise<number> {
+export async function replayCorpus<Scene>(
+  machine: Machine<Scene>,
+  { out, signal }: Context,
+): Promise<number> {
   const cases = corpus();
   if (!cases.length) throw new Error("The corpus is empty");
-  mkdirSync(out, { recursive: true });
-  const player = await openPlayer(out, signal);
+  const player = await openPlayer(machine, { out, always: null, signal });
   const begun = performance.now();
   const results: { id: string; verdict: string; detail: string }[] = [];
   try {

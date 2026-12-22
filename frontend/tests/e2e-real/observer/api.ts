@@ -26,12 +26,24 @@ const NOT_ALLOWED = new Set([403, 429]);
 
 export const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-/** Fetch from a service. A service that does not answer in time is unreachable. */
-export async function reach(url: string, init: RequestInit = {}): Promise<Response> {
+/**
+ * Fetch from a service. A read that is not answered in time is asked for once more, because a
+ * busy machine explains one. A service that does not answer then either is unreachable.
+ */
+export async function reach(
+  url: string,
+  init: RequestInit = {},
+  patienceMs = READ_TIMEOUT_MS,
+): Promise<Response> {
   const { pathname } = new URL(url);
+  const ask = () => fetch(url, { ...init, signal: AbortSignal.timeout(patienceMs) });
+  const askAgain = (error: Error) => {
+    if (error.name !== "TimeoutError" || init.method) throw error;
+    return ask();
+  };
   let response: Response;
   try {
-    response = await fetch(url, { ...init, signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+    response = await ask().catch(askAgain);
   } catch (error) {
     throw new Unreachable(`${pathname} did not answer`, { cause: error });
   }
@@ -57,7 +69,11 @@ type ApiJob = { job_id: string; kind: string; state: string; error: string | nul
 export type Work = { open: string[]; failed: { id: string; kind: string; error: string }[] };
 
 /** The public API, read as an administrator with a session of its own. */
-export async function connect(api: string, admin: { username: string; password: string }) {
+export async function connect(
+  api: string,
+  admin: { username: string; password: string },
+  patienceMs = READ_TIMEOUT_MS,
+) {
   const secrets = [admin.password];
   const finished = new Set<number>();
   const signIn = async (): Promise<string> => {
@@ -75,7 +91,7 @@ export async function connect(api: string, admin: { username: string; password: 
   const read = async (path: string) => {
     const used = session;
     const ask = async (token: string) =>
-      reach(`${api}/api/v1/${path}`, { headers: { Authorization: `Bearer ${token}` } });
+      reach(`${api}/api/v1/${path}`, { headers: { Authorization: `Bearer ${token}` } }, patienceMs);
     try {
       return await ask(await used);
     } catch (error) {

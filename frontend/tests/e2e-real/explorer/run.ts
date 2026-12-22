@@ -1,98 +1,26 @@
-import { redact } from "../observer/redact.ts";
 import type { StartState } from "./colleague.ts";
 import type { Generator, Host } from "./generator.ts";
 import { createGuide } from "./guide.ts";
-import { Found, newTally, NotOffered, type Journey, type Tally } from "./journey.ts";
-import { knownFindings, type Known } from "./known.ts";
+import { Found, newTally } from "./journey.ts";
+import { knownFindings } from "./known.ts";
 import { pick, WEIGHTS } from "./offers.ts";
 import type { Discovery, Run } from "./report.ts";
-
-/** A browser, and the journeys of its users. */
-export type Player<Scene> = {
-  version: string;
-  isAlive(): boolean;
-  begin(scene: Scene, notes: { known: Known[]; tally: Tally }): Promise<Journey>;
-  close(): Promise<void>;
-};
-
-/**
- * What a run needs of the computer. `prepare` makes a stocked installation in a home, which may
- * be `used` by an earlier one, and `clean` leaves nothing of it.
- */
-export type Machine<Scene> = {
-  prepare(
-    home: string,
-    start: StartState,
-    options: { used: boolean; signal: AbortSignal },
-  ): Promise<Scene>;
-  clean(home: string): Promise<void>;
-  launch(): Promise<Player<Scene>>;
-};
+import { played, scenesIn, type Attempt, type Machine, type Order, type Player } from "./scenes.ts";
 
 /**
  * What to explore and for how long. The journeys begin from the `starts` in turn and `most` is
  * how many of them there may be. Each of the `homes` is a directory for an installation: with
  * two, one is made ready while the user works in the other.
  */
-export type Plan = {
+export type Plan = Order & {
   generator: Generator;
   seed: number;
   budget: number;
   most: number;
   length: number;
-  starts: StartState[];
-  homes: string[];
   tools: string;
-  signal: AbortSignal;
   say: (line: string) => void;
 };
-
-type Ready<Scene> = { scene: Scene } | { failed: Error };
-
-function scenesIn<Scene>({ homes, starts, signal }: Plan, machine: Machine<Scene>) {
-  const made = new Set<string>();
-  const waiting: { home: string; ready: Promise<Ready<Scene>> }[] = [];
-  let count = 0;
-  let current = homes[0];
-  const prepare = async (home: string, from: StartState): Promise<Ready<Scene>> => {
-    try {
-      const used = made.has(home);
-      made.add(home);
-      return { scene: await machine.prepare(home, from, { used, signal }) };
-    } catch (error) {
-      return { failed: error instanceof Error ? error : new Error(String(error)) };
-    }
-  };
-  const sceneOf = (ready: Ready<Scene>): Scene => {
-    if ("failed" in ready) throw ready.failed;
-    return ready.scene;
-  };
-  const order = () => {
-    const home = homes[count % homes.length];
-    waiting.push({ home, ready: prepare(home, starts[count % starts.length]) });
-    count += 1;
-  };
-  return {
-    first: async () => {
-      order();
-      sceneOf(await waiting[0].ready);
-    },
-    next: async (more: boolean): Promise<Scene> => {
-      if (!waiting.length) order();
-      const [{ home, ready }] = waiting.splice(0, 1);
-      current = home;
-      const scene = sceneOf(await ready);
-      if (homes.length > 1 && more) order();
-      return scene;
-    },
-    again: async (from: StartState): Promise<Scene> => sceneOf(await prepare(current, from)),
-    close: async () => {
-      await Promise.all(waiting.map(({ ready }) => ready));
-      const cleaned = await Promise.allSettled([...made].map((home) => machine.clean(home)));
-      for (const one of cleaned) if (one.status === "rejected") throw one.reason;
-    },
-  };
-}
 
 type Play = Parameters<Host["journey"]>[0];
 
@@ -107,7 +35,7 @@ export async function explore<Scene>(
   plan: Plan,
   machine: Machine<Scene>,
 ): Promise<Run & { browser: string }> {
-  const { generator, seed, budget, most, length, tools, signal, say } = plan;
+  const { generator, seed, budget, most, length, tools, starts, signal, say } = plan;
   const known = knownFindings();
   const tally = newTally();
   const guide = createGuide();
@@ -122,52 +50,47 @@ export async function explore<Scene>(
 
   const attempt = async (play: Play, nextScene: () => Promise<Scene>) => {
     signal.throwIfAborted();
-    let journey: Journey | null = null;
-    try {
-      const scene = await nextScene();
-      if (!player?.isAlive()) player = await machine.launch();
-      const playing = await player.begin(scene, { known, tally });
-      journey = playing;
-      guide.begin();
-      await play({
-        offers: () => guide.weigh(playing.offers(), playing.situation(), playing.start),
-        take: async (step) => {
-          const before = playing.situation();
-          await playing.take(step);
-          guide.took(step, before, playing.situation(), playing.start);
-        },
-      });
-      return null;
-    } catch (error) {
-      if (!(error instanceof Error)) throw error;
-      const { steps = [], start: startState } = journey ?? {};
-      if (!(error instanceof Found) || !startState)
-        return {
-          reason: redact(error.message.split("\n")[0]),
-          replay: error instanceof NotOffered ? [] : [...steps],
-          startState,
-        };
-      const { discrepancies } = error;
-      const ms = Math.round(performance.now() - begun);
-      if (generator.counts?.(discrepancies) ?? true)
-        discoveries.push({ sequence: [...steps], startState, discrepancies, ms });
-      throw error;
-    } finally {
-      await journey?.end();
-    }
+    let start = starts[0];
+    const result = await played(
+      async () => {
+        const scene = await nextScene();
+        if (!player?.isAlive()) player = await machine.launch();
+        const journey = await player.begin(scene, { known, tally });
+        ({ start } = journey);
+        guide.begin();
+        return journey;
+      },
+      (journey) =>
+        play({
+          offers: () => guide.weigh(journey.offers(), journey.situation(), start),
+          take: async (step) => {
+            const before = journey.situation();
+            await journey.take(step);
+            guide.took(step, before, journey.situation(), start);
+          },
+        }),
+    );
+    return { ...result, start };
   };
   const journey: Host["journey"] = async (play) => {
     try {
-      let silent = await attempt(play, () => scenes.next(journeys + 1 < most));
-      if (silent?.startState && silent.replay.length && goesOn()) {
-        const { replay, startState, reason } = silent;
+      let result: Attempt & { start: StartState } = await attempt(play, () =>
+        scenes.next(journeys + 1 < most),
+      );
+      if (result.end === "inconclusive" && result.taken.length && goesOn()) {
+        const { taken, start, reason } = result;
         say(`played again, because of ${reason}`);
         const repeat: Play = async ({ take }) => {
-          for (const step of replay) await take(step);
+          for (const step of taken) await take(step);
         };
-        silent = await attempt(repeat, () => scenes.again(startState));
+        result = await attempt(repeat, () => scenes.again(start));
       }
-      if (silent) inconclusive.push(silent.reason);
+      if (result.end === "inconclusive") inconclusive.push(result.reason);
+      if (result.end !== "found") return;
+      const { taken: sequence, start: startState, discrepancies } = result;
+      const ms = Math.round(performance.now() - begun);
+      discoveries.push({ sequence, startState, discrepancies, ms });
+      throw new Found(discrepancies);
     } finally {
       journeys += 1;
       const seconds = Math.round((performance.now() - begun) / 1000);

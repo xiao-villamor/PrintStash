@@ -189,7 +189,7 @@ export async function hireColleague({ api, admin }: Installation) {
 export type Colleague = Awaited<ReturnType<typeof hireColleague>>;
 
 /** What a colleague changes in a Model while its user edits it: something the user does not. */
-export function overtakingOf(step: Step, world: World): Bare | null {
+export function overtakingOf(step: Step, world: Pick<World, "models">): Bare | null {
   if (step.trouble !== "overtaken" || !("model" in step)) return null;
   const { model: name } = step;
   if (step.act !== "describe") return { act: "describe", model: name, text: "By a colleague" };

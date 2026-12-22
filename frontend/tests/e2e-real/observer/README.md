@@ -66,7 +66,10 @@ page may begin a request in between:
 
 If settled views disagree, they are read again until they have disagreed for `patienceMs`
 (5 s) while settled, because a page draws after its answer arrives. Only then is the product
-blamed. If that point is not reached within `timeoutMs` (60 s), the check is inconclusive.
+blamed. If that point is not reached within `timeoutMs` (60 s), the check is inconclusive. A
+read of the API that takes more than 15 s is asked for once more within the same check. If that
+is too slow as well, the check is inconclusive. An answer that is an error is never asked for
+again.
 
 A page learns of its own user's actions at once, and of anybody else's from a periodic
 refresh, seen 5 to 12 s later in the Library. An open Model was not seen to follow within 15 s. If somebody else acted, pass `outdated`: then only the page loaded again
