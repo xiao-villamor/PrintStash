@@ -750,6 +750,10 @@ def _check_blocked_backup_deletions(session: Session, run: VaultAuditRun) -> Non
             identifier=blocked.archive_name,
             details={
                 "deletion_intent_id": blocked.intent_id,
+                "destination": blocked.destination,
+                "location": blocked.location,
+                "version_id": blocked.version_id,
+                "authorized_at": ensure_utc(blocked.authorized_at).isoformat(),
                 "backend": blocked.backend,
                 "provider_ref": blocked.provider_ref,
             },

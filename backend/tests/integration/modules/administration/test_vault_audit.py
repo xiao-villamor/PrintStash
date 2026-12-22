@@ -6,7 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -1976,6 +1976,28 @@ class TestCheckBlockedBackupDeletions:
         assert finding.repair_action == "retry_backup_deletion"
         assert finding.resource_identifier == intent.key.rsplit("/", 1)[-1]
         assert json.loads(finding.details_json)["deletion_intent_id"] == intent.id
+
+    def test_the_finding_identifies_the_copy(
+        self, db_session, make_user, make_blocked_backup_deletion
+    ):
+        make_blocked_backup_deletion(authorized_at=datetime(2026, 1, 2, 3, 4, 5))
+        run, _created = vault_audit.create_run(
+            db_session, make_user().id, VaultAuditMode.QUICK
+        )
+
+        vault_audit.execute_run(run.id)
+
+        db_session.expire_all()
+        [finding] = db_session.exec(
+            select(VaultAuditFinding).where(
+                VaultAuditFinding.code == "backup_deletion_blocked"
+            )
+        ).all()
+        details = json.loads(finding.details_json)
+        assert details["destination"] == "bucket"
+        assert details["location"] == "bucket/printstash-backups"
+        assert details["version_id"] == "retired-version"
+        assert details["authorized_at"] == "2026-01-02T03:04:05+00:00"
 
     def test_a_block_without_evidence_offers_no_repair(
         self, db_session, make_user, make_blocked_backup_deletion

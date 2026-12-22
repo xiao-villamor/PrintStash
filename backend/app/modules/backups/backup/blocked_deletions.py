@@ -5,11 +5,19 @@ storage and block it as ``storage_backend_mismatch`` without asking the backup
 destination. The label proves nothing about the copy: a deletion the destination
 would have refused carries it too. Each retry therefore proves the retired
 version and its destination again, then uses the ordinary backup deletion.
+
+Two destinations can name one physical copy. ``provider_ref``, namespace and
+backend all change with the connection, the spelling of the endpoint, the bucket
+alias or the root, so none of them can show that two rows are different copies.
+The provider's version id and the archive name survive every spelling: a row that
+is not retiring and shares both keeps the copy. So does one that has not recorded
+its version at the same bucket path, because it may be this version.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlmodel import Session, col, select
 
@@ -20,6 +28,7 @@ from app.db.models import (
     StorageObjectState,
 )
 from app.modules.administration import audit
+from app.modules.backups import backup_destination
 from app.modules.backups.backup.receipt_cleanup import (
     can_reclaim_receipt,
     reclaim_receipt,
@@ -38,13 +47,45 @@ from app.modules.storage.storage_receipts import owned_receipt
 class BlockedBackupDeletion:
     intent_id: int
     archive_name: str
+    destination: str
+    location: str
+    version_id: str | None
+    authorized_at: datetime
     backend: str
     provider_ref: str | None
     retryable: bool
 
 
+def _archive_name(key: str) -> str:
+    return key.rsplit("/", 1)[-1]
+
+
+def _bucket_path(row: OwnedStorageObject | StorageDeleteIntent) -> str:
+    """``bucket/folder/archive``, however the S3 client that wrote it says it."""
+    if row.backend == "backup-s3":
+        return f"{row.namespace.split('/', 1)[0]}/{row.key}"
+    return row.key.removeprefix("s3/")
+
+
+def _has_live_owner(session: Session, intent: StorageDeleteIntent) -> bool:
+    """Whether any row, under any identity, may still own this version."""
+    rows = session.exec(
+        select(OwnedStorageObject).where(
+            OwnedStorageObject.state != StorageObjectState.RETIRING,
+            col(OwnedStorageObject.key).endswith(
+                _archive_name(intent.key), autoescape=True
+            ),
+        )
+    ).all()
+    return any(
+        row.version_id == intent.version_id
+        or (row.version_id in (None, "") and _bucket_path(row) == _bucket_path(intent))
+        for row in rows
+    )
+
+
 def _proves_retired_version(session: Session, intent: StorageDeleteIntent) -> bool:
-    """Whether the ledger still shows this exact version retired by its owner."""
+    """Whether its owner retired this exact version and nobody else lists it."""
     if (
         intent.authorization_mode != "verified"
         or intent.provider_ref is None
@@ -52,34 +93,50 @@ def _proves_retired_version(session: Session, intent: StorageDeleteIntent) -> bo
     ):
         return False
     receipt = intent_receipt(intent)
-    claims = [
-        row.state
-        for row in session.exec(
-            select(OwnedStorageObject).where(
-                OwnedStorageObject.backend == intent.backend,
-                OwnedStorageObject.namespace == intent.namespace,
-                OwnedStorageObject.key == intent.key,
-                OwnedStorageObject.provider_ref == intent.provider_ref,
-                col(OwnedStorageObject.token).is_not(None),
-                col(OwnedStorageObject.size_bytes).is_not(None),
-            )
-        ).all()
-        if same_creation(owned_receipt(row), receipt)
-    ]
-    return bool(claims) and all(
-        state is StorageObjectState.RETIRING for state in claims
-    )
+    retired = session.exec(
+        select(OwnedStorageObject).where(
+            OwnedStorageObject.backend == intent.backend,
+            OwnedStorageObject.namespace == intent.namespace,
+            OwnedStorageObject.key == intent.key,
+            OwnedStorageObject.provider_ref == intent.provider_ref,
+            OwnedStorageObject.state == StorageObjectState.RETIRING,
+            col(OwnedStorageObject.token).is_not(None),
+            col(OwnedStorageObject.size_bytes).is_not(None),
+        )
+    ).all()
+    return any(
+        same_creation(owned_receipt(row), receipt) for row in retired
+    ) and not _has_live_owner(session, intent)
 
 
 def blocked_backup_deletions(session: Session) -> list[BlockedBackupDeletion]:
     """Diagnose from the database alone: no write and no provider call."""
+    intents = misrouted_backup_intents(session)
+    connections = (
+        {
+            destination.provider_ref: destination.name
+            for destination in backup_destination.configured_destinations()
+        }
+        if any(intent.backend != "backup-s3" for intent in intents)
+        else {}
+    )
     found = []
-    for intent in misrouted_backup_intents(session):
+    for intent in intents:
         assert intent.id is not None
+        location, _, archive_name = _bucket_path(intent).rpartition("/")
+        bucket = location.split("/", 1)[0]
         found.append(
             BlockedBackupDeletion(
                 intent_id=intent.id,
-                archive_name=intent.key.rsplit("/", 1)[-1],
+                archive_name=archive_name,
+                destination=(
+                    connections.get(intent.provider_ref, bucket)
+                    if intent.provider_ref is not None
+                    else bucket
+                ),
+                location=location,
+                version_id=intent.version_id,
+                authorized_at=intent.authorized_at,
                 backend=intent.backend,
                 provider_ref=intent.provider_ref,
                 retryable=_proves_retired_version(session, intent),
@@ -103,7 +160,7 @@ def retry_blocked_backup_deletion(session: Session, intent_id: int) -> bool:
             raise OperationError(
                 "backup_deletion_evidence_missing", kind=ErrorKind.CONFLICT
             )
-        archive_name = intent.key.rsplit("/", 1)[-1]
+        archive_name = _archive_name(intent.key)
         if not can_reclaim_receipt(intent_receipt(intent)):
             raise OperationError(
                 "backup_deletion_target_unavailable", kind=ErrorKind.CONFLICT

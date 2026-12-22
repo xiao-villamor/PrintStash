@@ -22,6 +22,11 @@ from app.modules.backups.backup import targets
 from app.modules.backups.backup.blocked_deletions import (
     retry_blocked_backup_deletion,
 )
+from app.modules.storage.storage_backend.contracts import CreationReceipt
+from app.modules.storage.storage_ownership import (
+    complete_publication,
+    reserve_publication,
+)
 from tests.factories import build_blocked_backup_deletion, build_storage_connection
 from tests.fakes.versioned_s3 import VersionedS3, versioned_s3
 
@@ -35,6 +40,44 @@ class Destination:
     binding: dict[str, str]
     locator: str
     connection: StorageConnection | None
+
+    def second_identity(self, endpoint: str) -> dict[str, str]:
+        """The same bucket path as a second active configuration records it."""
+        if self.connection is None:
+            saved = dict(_overlay)
+            _overlay.update(
+                {"backup_s3_endpoint_url": endpoint, "backup_s3_region": "auto"}
+            )
+            target = targets._get_backup_s3_target()
+            assert target is not None
+            _overlay.update(saved)
+            return {**self.binding, "provider_ref": target.provider_ref}
+        connection = _connection(self.session, endpoint=endpoint)
+        saved = backup_destination.destination_from_connection(connection)
+        return {**self.binding, "provider_ref": saved.provider_ref}
+
+    def list_under_second_identity(self, endpoint: str) -> None:
+        """Commit the retired version as a backup the second configuration lists."""
+        binding = self.second_identity(endpoint)
+        assert binding["provider_ref"] != self.binding["provider_ref"]
+        reservation = reserve_publication(
+            self.session,
+            **binding,
+            object_kind="backup",
+            expected_size=4,
+            sha256="a" * 64,
+            token="rival-token",
+        )
+        self.session.commit()
+        complete_publication(
+            self.session,
+            reservation,
+            CreationReceipt(**binding, size=4, token="rival-token", version_id="old"),
+            object_kind="backup",
+            sha256="a" * 64,
+            provider_ref=binding["provider_ref"],
+        )
+        self.session.commit()
 
     def block(self, **overrides) -> int:
         intent = build_blocked_backup_deletion(
@@ -68,6 +111,23 @@ class Destination:
         self.session.commit()
 
 
+def _connection(session: Session, *, endpoint: str) -> StorageConnection:
+    connection = build_storage_connection(session)
+    connection.config_json = json.dumps(
+        {
+            "provider": "s3_self_hosted",
+            "bucket": "bucket",
+            "root": "offsite",
+            "region": "us-east-1",
+            "endpoint_url": endpoint,
+            "addressing_style": "path",
+        }
+    )
+    session.add(connection)
+    session.commit()
+    return connection
+
+
 @pytest.fixture(params=["s3", "opendal"])
 def destination(request, db_session: Session) -> Iterator[Destination]:
     with versioned_s3() as store:
@@ -93,19 +153,7 @@ def destination(request, db_session: Session) -> Iterator[Destination]:
             locator = f"bucket/{key}"
             connection = None
         else:
-            connection = build_storage_connection(db_session)
-            connection.config_json = json.dumps(
-                {
-                    "provider": "s3_self_hosted",
-                    "bucket": "bucket",
-                    "root": "offsite",
-                    "region": "us-east-1",
-                    "endpoint_url": store.endpoint,
-                    "addressing_style": "path",
-                }
-            )
-            db_session.add(connection)
-            db_session.commit()
+            connection = _connection(db_session, endpoint=store.endpoint)
             saved = backup_destination.destination_from_connection(connection)
             binding = {
                 "backend": saved.backend.backend_name,
@@ -147,6 +195,19 @@ class TestRetryBlockedBackupDeletion:
         assert retry_blocked_backup_deletion(destination.session, intent_id)
 
         assert destination.store.objects == {destination.locator: {"new": b"new!"}}
+
+    @pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
+    def test_a_version_listed_under_another_identity_survives(self, destination, host):
+        intent_id = destination.block()
+        destination.list_under_second_identity(
+            destination.store.endpoint.replace("127.0.0.1", host)
+        )
+
+        with pytest.raises(OperationError, match="backup_deletion_evidence_missing"):
+            retry_blocked_backup_deletion(destination.session, intent_id)
+
+        assert destination.store.requests == []
+        assert destination.intent(intent_id).status == "blocked"
 
     @pytest.mark.parametrize("change", ["move", "disconnect"])
     def test_a_changed_destination_keeps_the_block(self, destination, change):

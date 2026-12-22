@@ -7,14 +7,18 @@ read again before the block is lifted, and every other block stays as it is.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 from sqlmodel import select
 
 from app.core.errors import OperationError
 from app.db.models import AuditLog, OwnedStorageObject, StorageObjectState
+from app.modules.backups import backup_destination
 from app.modules.backups.backup import blocked_deletions, receipt_cleanup
 
 BACKENDS = ["backup-s3", "backup-opendal-s3"]
+ARCHIVE = "printstash-backup-20260101-000000-abc123.tar.gz"
 
 
 @pytest.fixture
@@ -51,6 +55,51 @@ class TestBlockedBackupDeletions:
 
         assert (found.intent_id, found.retryable) == (intent.id, True)
         assert found.archive_name == intent.key.rsplit("/", 1)[-1]
+
+    def test_names_the_bucket_of_a_configured_target(
+        self, db_session, make_blocked_backup_deletion
+    ):
+        intent = make_blocked_backup_deletion(
+            authorized_at=datetime(2026, 1, 2, 3, 4, 5)
+        )
+
+        [found] = blocked_deletions.blocked_backup_deletions(db_session)
+
+        assert found.destination == "bucket"
+        assert found.location == "bucket/printstash-backups"
+        assert found.version_id == intent.version_id
+        assert found.authorized_at == datetime(2026, 1, 2, 3, 4, 5)
+
+    def test_names_the_saved_connection(
+        self, db_session, make_blocked_backup_deletion, make_storage_connection
+    ):
+        connection = make_storage_connection("Offsite MinIO")
+        saved = backup_destination.destination_from_connection(connection)
+        make_blocked_backup_deletion(
+            backend=saved.backend.backend_name,
+            namespace=saved.namespace,
+            key=saved.key(ARCHIVE),
+            provider_ref=saved.provider_ref,
+        )
+
+        [found] = blocked_deletions.blocked_backup_deletions(db_session)
+
+        assert found.destination == "Offsite MinIO"
+        assert found.location == "test-backups/PrintStash/printstash-backups"
+
+    def test_names_the_bucket_of_a_removed_connection(
+        self, db_session, make_blocked_backup_deletion
+    ):
+        make_blocked_backup_deletion(
+            backend="backup-opendal-s3",
+            namespace="s3/old-bucket/offsite",
+            key=f"s3/old-bucket/offsite/printstash-backups/{ARCHIVE}",
+        )
+
+        [found] = blocked_deletions.blocked_backup_deletions(db_session)
+
+        assert found.destination == "old-bucket"
+        assert found.location == "old-bucket/offsite/printstash-backups"
 
     def test_diagnosis_writes_nothing(
         self, db_session, make_blocked_backup_deletion, provider_calls
@@ -95,6 +144,59 @@ INSUFFICIENT_EVIDENCE = [
 ]
 
 
+LIVE_CLAIMS = [
+    pytest.param({}, id="other-profile"),
+    pytest.param({"provider_ref": None}, id="no-provider"),
+    pytest.param({"state": StorageObjectState.PENDING}, id="pending"),
+    pytest.param({"state": StorageObjectState.BLOCKED}, id="blocked"),
+    pytest.param({"namespace": "alias/printstash-backups/"}, id="bucket-alias"),
+    pytest.param(
+        {
+            "backend": "backup-opendal-s3",
+            "namespace": "s3/alias/offsite",
+            "key": f"s3/alias/offsite/printstash-backups/{ARCHIVE}",
+        },
+        id="connection-with-another-root",
+    ),
+    pytest.param({"size_bytes": None, "token": None}, id="incomplete"),
+    pytest.param({"version_id": None}, id="version-not-recorded"),
+    pytest.param({"version_id": ""}, id="empty-version"),
+]
+
+UNRELATED_CLAIMS = [
+    pytest.param({"version_id": "newer-version"}, id="other-version"),
+    pytest.param({"version_id": "null"}, id="unversioned-generation"),
+    pytest.param({"state": StorageObjectState.RETIRING}, id="retired-copy"),
+    pytest.param({"key": "printstash-backups/another.tar.gz"}, id="other-archive"),
+    pytest.param(
+        {
+            "backend": "backup-opendal-webdav",
+            "namespace": "webdav/bucket",
+            "key": f"webdav/bucket/printstash-backups/{ARCHIVE}",
+            "version_id": None,
+        },
+        id="replica-without-versions",
+    ),
+    pytest.param(
+        {"namespace": "replica/printstash-backups/", "version_id": None},
+        id="replica-in-another-bucket",
+    ),
+]
+
+
+def _other_identity(intent) -> dict:
+    """The intent's version as another configuration of its bucket records it."""
+    return {
+        "backend": intent.backend,
+        "namespace": intent.namespace,
+        "key": intent.key,
+        "provider_ref": "another-profile",
+        "version_id": intent.version_id,
+        "size_bytes": intent.size_bytes,
+        "object_kind": "backup",
+    }
+
+
 class TestRetryBlockedBackupDeletion:
     @pytest.mark.parametrize("evidence", INSUFFICIENT_EVIDENCE)
     def test_insufficient_evidence_keeps_the_block(
@@ -133,6 +235,43 @@ class TestRetryBlockedBackupDeletion:
             blocked_deletions.retry_blocked_backup_deletion(db_session, intent.id)
 
         assert provider_calls == []
+
+    @pytest.mark.parametrize("claim", LIVE_CLAIMS)
+    def test_a_claim_under_another_identity_keeps_the_block(
+        self,
+        db_session,
+        make_blocked_backup_deletion,
+        make_owned_storage_object,
+        provider_calls,
+        claim,
+    ):
+        intent = make_blocked_backup_deletion()
+        make_owned_storage_object(**{**_other_identity(intent), **claim})
+        before = _snapshot(db_session, intent)
+
+        [found] = blocked_deletions.blocked_backup_deletions(db_session)
+        with pytest.raises(OperationError, match="backup_deletion_evidence_missing"):
+            blocked_deletions.retry_blocked_backup_deletion(db_session, intent.id)
+
+        assert found.retryable is False
+        assert _snapshot(db_session, intent) == before
+        assert provider_calls == []
+
+    @pytest.mark.parametrize("claim", UNRELATED_CLAIMS)
+    def test_an_unrelated_copy_never_stops_the_retry(
+        self,
+        db_session,
+        make_blocked_backup_deletion,
+        make_owned_storage_object,
+        provider_calls,
+        claim,
+    ):
+        intent = make_blocked_backup_deletion()
+        make_owned_storage_object(**{**_other_identity(intent), **claim})
+
+        assert blocked_deletions.retry_blocked_backup_deletion(db_session, intent.id)
+
+        assert provider_calls == ["retired-version"]
 
     @pytest.mark.parametrize(
         "binding",
