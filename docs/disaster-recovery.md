@@ -193,9 +193,48 @@ curl -X POST \
   "http://localhost:8000/api/v1/backups/<backup-id>/restore?source_ref=<opaque-source-ref>"
 ```
 
-7. Restart the full stack.
+7. Restart the full stack, then sign in with a password from the backup.
 8. Run the smoke checks from [UPGRADE.md](../UPGRADE.md).
-9. Review the print queue before you expect it to print.
+9. Review accounts, roles and API keys before you let other people in.
+10. Review the print queue before you expect it to print.
+
+### Everyone Signs In Again
+
+A backup also holds the sessions and keys of the day it was taken. A restore
+never makes one work again after it was signed out or revoked:
+
+| Access | After a restore |
+| --- | --- |
+| Browser and API sessions, including yours | Signed out. Sign in again. |
+| Pairing codes, unfinished provider sign-ins and MCP approvals, slicer download links | Cancelled. Start again. |
+| API keys and paired browser extensions | Kept if they still worked just before the restore and their owner was active. Otherwise revoked. |
+| MCP assistants | Kept if still connected just before the restore. Otherwise they need a new approval. |
+| Public share links | Kept if they still worked just before the restore. Otherwise revoked. |
+
+A key, extension, assistant or link added after the backup is not in it, so it
+stops working too. It stays revoked if you then restore a newer backup that does
+contain it, for example after choosing the wrong one first.
+
+**On a new installation, every API key, paired extension, MCP assistant and
+share link stops working.** The new database has no record of which ones you had
+revoked. Create them again. If the new installation signs sessions with a
+different secret, the restart in step 7 signs you out once more.
+
+Accounts, passwords, roles and access to printers and collections come back
+exactly as they were in the backup:
+
+- An account you disabled or deleted since is active again, with its old
+  password. Disable it again before you reopen the installation to others.
+- A password changed since is the old one again. Change it again if you had
+  replaced it because somebody else knew it.
+- An administrator you demoted since is an administrator again.
+
+Saved credentials for other services, such as cloud storage, model sites, Home
+Assistant and notifications, also return as they were. If you had replaced one,
+enter the new value in **Settings**.
+
+The audit log records how many credentials the restore ended and kept, under
+`restore.access_closed`. A restore that fails and rolls back signs nobody out.
 
 ### The Restored Print Queue Is Held
 

@@ -35,7 +35,7 @@ import { listTasks, syncImportJobs } from "@/lib/task-center";
 import { storageConnectionKeys } from "@/lib/queries/settings-storage";
 import { queryKeys } from "@/lib/query-client";
 import { setLocale } from "@/lib/locale";
-import { clearLogin, storeLogin } from "@/lib/auth-store";
+import { clearLogin, emitUnauthorized, isLoggedIn, storeLogin } from "@/lib/auth-store";
 import { AuthProvider } from "@/lib/auth-provider";
 import { getSessionVersion } from "@/lib/session-transport";
 import { workKeys } from "@/features/work/queries";
@@ -4382,6 +4382,40 @@ describe("SettingsPanel", () => {
           ),
         ).toBe(true),
       );
+    });
+
+    describe("when the restore signs everybody out", () => {
+      async function restoreWhileSignedOut(answer: Response) {
+        const user = userEvent.setup();
+        storeLogin("", { id: 1, username: "admin", email: null, is_superuser: true });
+        const restore = Promise.withResolvers<Response>();
+        renderSettings({
+          at: "/settings?section=backup",
+          routes: {
+            "GET /api/v1/backups/sources": json([BACKUP_META]),
+            "POST /api/v1/backups/2026-01-01T000000Z/restore": () => restore.promise,
+          },
+        });
+        await user.click(await screen.findByRole("button", { name: /Restore/ }));
+        await user.click(
+          within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore" }),
+        );
+        act(() => emitUnauthorized());
+        await act(async () => restore.resolve(answer));
+      }
+
+      it("shows the outcome before it ends the session", async () => {
+        await restoreWhileSignedOut(json({ restored_files: 42 }));
+
+        expect(await screen.findByText("Backup restored — 42 files")).toBeVisible();
+        await waitFor(() => expect(isLoggedIn()).toBe(false), { timeout: 2_000 });
+      });
+
+      it("ends the session after a restore that failed", async () => {
+        await restoreWhileSignedOut(json({ detail: "backup_restore_failed" }, 500));
+
+        await waitFor(() => expect(isLoggedIn()).toBe(false));
+      });
     });
 
     it("uses the singular file count after restoring a backup", async () => {

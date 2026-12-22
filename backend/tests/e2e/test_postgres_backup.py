@@ -20,7 +20,7 @@ from app.db.url import normalize_database_url
 from app.modules.printing.jobs import DispatchSource
 from app.modules.search.projection import LibraryProjection
 from tests.containers import postgres_url
-from tests.e2e._backup_helpers import setup_and_login
+from tests.e2e._backup_helpers import setup_and_login, sign_in
 from tests.e2e._jobs import create_backup
 from tests.factories import (
     a_stored_gcode_artifact,
@@ -87,6 +87,7 @@ class TestPostgresBackup:
             f"/api/v1/backups/{backup_id}/restore", headers=headers
         )
         assert restored.status_code == 200, restored.text
+        headers = await sign_in(api)
         result = await api.get(f"/api/v1/documents/{document_id}", headers=headers)
         assert result.status_code == 200, result.text
         assert result.json()["name"] == "Bracket instructions"
@@ -132,6 +133,7 @@ class TestPostgresBackup:
             f"/api/v1/backups/{backup_id}/restore", headers=headers
         )
         assert restored.status_code == 200, restored.text
+        headers = await sign_in(api)
         current = await api.get(path, headers=headers)
         assert current.json()["edit_version"] == before.json()["edit_version"]
         assert current.json()["edit_epoch"] != before.json()["edit_epoch"]
@@ -161,6 +163,7 @@ class TestPostgresBackup:
             f"/api/v1/backups/{backup_id}/restore", headers=headers
         )
         assert restored.status_code == 200, restored.text
+        headers = await sign_in(api)
         queue = await api.get("/api/v1/fleet/queue", headers=headers)
 
         assert [
