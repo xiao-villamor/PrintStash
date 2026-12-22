@@ -14,9 +14,6 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
   OPENBLAS_NUM_THREADS: "1"
 
-# A superseded PR run is stopped. Pushes to main share one group: the run in
-# progress finishes, and GitHub keeps only the newest waiting one. Publishing
-# still needs a green push run of its exact SHA, so rerun a dropped run first.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && 'main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
