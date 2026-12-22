@@ -217,7 +217,11 @@ class TestProductionAttempts:
         job = make_print_job(artifact, printer=printer, state=PrintJobState.UPLOADING)
         assert job.id is not None and printer.id is not None
         assert dispatch_leases.acquire(db_session, printer.id, job.id)
-        assert dispatch_leases.fail(db_session, job.id, dispatch_leases.OUTCOME_UNKNOWN)
+        assert dispatch_leases.fail(
+            db_session,
+            dispatch_leases.DispatchAttempt.of(job),
+            dispatch_leases.OUTCOME_UNKNOWN,
+        )
         db_session.commit()
 
         assert _attempts(db_session) == []
@@ -254,7 +258,11 @@ class TestProductionAttempts:
         )
         assert job.id is not None
         assert dispatch_leases.acquire(db_session, printer.id, job.id)
-        assert dispatch_leases.fail(db_session, job.id, dispatch_leases.OUTCOME_UNKNOWN)
+        assert dispatch_leases.fail(
+            db_session,
+            dispatch_leases.DispatchAttempt.of(job),
+            dispatch_leases.OUTCOME_UNKNOWN,
+        )
         db_session.commit()
 
         job_import.import_runs(
@@ -407,7 +415,10 @@ class TestProductionAttempts:
         )
         assert job.id is not None
         assert dispatch_leases.fail(
-            db_session, job.id, "connection_refused", queued=True
+            db_session,
+            dispatch_leases.DispatchAttempt.of(job),
+            "connection_refused",
+            queued=True,
         )
         db_session.commit()
 
@@ -415,6 +426,7 @@ class TestProductionAttempts:
 
         assert _attempts(db_session) == []
 
+    @pytest.mark.usefixtures("moonraker_that_has_not_printed")
     def test_acknowledged_remote_start_records_attempt(
         self,
         db_session: Session,

@@ -174,6 +174,12 @@ const ERROR_MESSAGES = {
   dispatch_outcome_unknown: "Print outcome unknown. Check the printer before resolving this job.",
   revision_unavailable: "This revision is no longer available. Choose another revision.",
   dispatch_interrupted_before_start: "The transfer expired before printing started. Try again.",
+  start_unanswered:
+    "The printer has not answered the start command yet. Check the printer. If no answer arrives within 30 minutes, choose “Resolve print outcome” in the queue’s Recent view.",
+  queue_job_not_resolvable:
+    "This job has already changed state. Refresh the queue before trying again.",
+  printer_still_active:
+    "The printer still reports an active print. Wait for it to finish or cancel it before closing this job.",
   feed_assignment_required: "Assign a feed for each filament.",
   feed_assignment_incomplete: "Assign a feed for each filament.",
   feed_slot_empty: "An assigned feed is empty.",

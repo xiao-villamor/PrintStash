@@ -18,6 +18,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError, getErrorMessage, parseApiError, userMessage } from "@/lib/errors";
+import { uiText } from "@/lib/locale";
 
 describe("ApiError", () => {
   it("flags 401 as an auth error", () => {
@@ -129,6 +130,33 @@ describe("getErrorMessage", () => {
     } finally {
       localStorage.removeItem("printstash.locale");
     }
+  });
+
+  it.each([
+    ["en", "Resolve print outcome"],
+    ["es", "Confirmar el resultado de la impresión"],
+    ["de", "Druckergebnis klären"],
+    ["fr", "Confirmer le résultat de l’impression"],
+    ["ja", "プリント結果を確定"],
+    ["zh-CN", "确认打印结果"],
+  ])("points an unanswered start to the action that closes it in %s", (locale, action) => {
+    localStorage.setItem("printstash.locale", locale);
+    try {
+      const message = userMessage(new ApiError(409, "start_unanswered", ""));
+      expect(uiText("Resolve print outcome")).toBe(action);
+      expect(message).toContain(action);
+      expect(message).toContain(uiText("Recent"));
+      expect(message).not.toContain("start_unanswered");
+    } finally {
+      localStorage.removeItem("printstash.locale");
+    }
+  });
+
+  it.each([
+    ["queue_job_not_resolvable", /refresh the queue/i],
+    ["printer_still_active", /wait for it to finish or cancel it/i],
+  ])("explains why a job cannot be closed for %s", (code, action) => {
+    expect(userMessage(new ApiError(409, code, ""))).toMatch(action);
   });
 
   it("names an unknown code so a report can quote it", () => {

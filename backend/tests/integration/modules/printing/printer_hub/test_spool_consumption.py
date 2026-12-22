@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from printstash_core.printers import ProviderRun, RunOutcome
+from printstash_core.printers import LastRun, ProviderRun, RunOutcome
 from sqlalchemy import event
 from sqlmodel import Session, create_engine, select
 
@@ -1842,7 +1843,10 @@ class TestSpoolConsumption:
         old_request = _stage_start_intent(job_id)
         with get_session_factory().scoped_session() as session:
             assert dispatch_leases.fail(
-                session, job_id, "printer_not_ready", definitely_not_started=True
+                session,
+                dispatch_leases.DispatchAttempt.of(job),
+                "printer_not_ready",
+                definitely_not_started=True,
             )
             session.commit()
         db_session.refresh(job)
@@ -2022,7 +2026,9 @@ class TestSpoolConsumption:
         )
 
         with get_session_factory().scoped_session() as session:
-            assert dispatch_leases.fail(session, job_id, "printer_not_ready")
+            assert dispatch_leases.fail(
+                session, dispatch_leases.DispatchAttempt.of(job), "printer_not_ready"
+            )
             session.commit()
         db_session.refresh(job)
         assert job.state is PrintJobState.FAILED
@@ -2301,6 +2307,40 @@ class TestSpoolConsumption:
                 ).dispatching_printer_ids
             )
             assert spoolman_wire.decrements == []
+
+    def test_a_run_after_the_known_one_closes_an_unanswered_start(
+        self, usage_db, db_session, spoolman_wire
+    ) -> None:
+        """The printer proved it is the start's own run, on a clock five seconds slow.
+
+        Without the answer the print still draws nothing from the spool.
+        """
+        printer_id, job_id = _record_dispatch(db_session, NON_NATIVE, 1)
+        job = db_session.get_one(PrintJob, job_id)
+        started = utcnow() - timedelta(seconds=5)
+        job.state = PrintJobState.UPLOADING
+        job.start_requested_at = None
+        job.start_confirmed_at = None
+        assert dispatch_leases.acquire(db_session, printer_id, job_id)
+        db_session.commit()
+        _stage_start_intent(job_id)
+        db_session.refresh(job)
+        epoch = started.replace(tzinfo=UTC).timestamp()
+        job.last_run_before_start = asdict(
+            LastRun("complete", REMOTE, run_id="000001", started_at=epoch - 3600)
+        )
+        db_session.commit()
+
+        frames = [_frame("printing", 100), _frame("complete", 1000)]
+        for frame in frames:
+            frame["print_stats"]["run_started_at"] = epoch
+        _drive_usage(printer_id, frames)
+
+        assert db_session.exec(select(PrintJob.id)).all() == [job_id]
+        db_session.refresh(job)
+        assert job.state is PrintJobState.COMPLETED
+        assert job.provider_started_at == started.replace(tzinfo=None)
+        assert spoolman_wire.decrements == []
 
     def test_external_same_file_cannot_take_a_queued_attempt(
         self,

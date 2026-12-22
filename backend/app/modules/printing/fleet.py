@@ -1486,7 +1486,14 @@ def resolve_active_job(
     resolution: Literal["cancelled", "failed"],
     current_user: User,
 ) -> PrintJob:
-    """Close stale PrintStash history without sending a printer command."""
+    """Close stale PrintStash history without sending a printer command.
+
+    An admitted start whose answer is missing cannot be closed here, because an
+    idle status can precede it and closing would free the printer. The answer,
+    or the expiry of its reservation, moves the job on: ``resolve_dispatch``
+    then asks what the printer did. A printer that was deleted has nothing left
+    to protect and reports nothing more, so its jobs can always be closed.
+    """
     begin_write(session, immediate=True)
     current = session.get(PrintJob, job_id)
     if (
@@ -1503,15 +1510,18 @@ def resolve_active_job(
     printer = (
         session.get(Printer, job.printer_id) if job.printer_id is not None else None
     )
+    if printer is not None and printer.deleted_at is not None:
+        printer = None
     if printer is not None and printer.status in _PRINTER_EXECUTING_STATES:
         raise FleetError("printer_still_active")
 
+    uploading = job.state == PrintJobState.UPLOADING
+    start_sent = job.start_requested_at is not None
+    if uploading and start_sent and printer is not None:
+        raise FleetError("start_unanswered")
     bound_upload = (
-        job.spool_selection_target is not None and job.state == PrintJobState.UPLOADING
+        uploading and not start_sent and job.spool_selection_target is not None
     )
-    if bound_upload and job.start_requested_at is not None:
-        # An idle snapshot can precede publication of the admitted command.
-        raise FleetError("queue_job_not_resolvable")
     dispatch_leases.lock_stock_settlement(session, [job])
     now = utcnow()
     reached_the_printer = job.state is not PrintJobState.UPLOADING

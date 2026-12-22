@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
@@ -395,6 +396,7 @@ class TestPrinterFiles:
         assert resp.status_code == 403
         assert resp.json()["detail"] == "printer_permission_denied"
 
+    @pytest.mark.usefixtures("moonraker_that_has_not_printed")
     def test_start_matched_printer_file_creates_vault_job(
         self, client: TestClient, auth_headers, db_session: Session
     ):
@@ -433,6 +435,7 @@ class TestPrinterFiles:
         assert data["state"] == "started"
         mock_start.assert_awaited_once_with("folder/bracket.gcode")
 
+    @pytest.mark.usefixtures("moonraker_that_has_not_printed")
     def test_start_external_printer_file_creates_external_job(
         self, client: TestClient, auth_headers, db_session: Session
     ):
@@ -501,6 +504,7 @@ class TestPrinterFiles:
         assert db_session.exec(select(Model)).all() == []
         assert db_session.exec(select(File)).all() == []
 
+    @pytest.mark.usefixtures("moonraker_that_has_not_printed")
     def test_a_first_external_start_keeps_its_record(
         self, client: TestClient, auth_headers, db_session: Session
     ):
@@ -798,6 +802,7 @@ class TestPrinterFiles:
 
 
 class TestStartPrinterFile:
+    @pytest.mark.usefixtures("moonraker_that_has_not_printed")
     def test_start_with_explicit_file_id_creates_vault_job(
         self, client: TestClient, auth_headers, db_session: Session
     ):
@@ -883,6 +888,7 @@ class TestStartPrinterFile:
         assert resp.status_code == 403
         assert resp.json()["detail"] == "printer_permission_denied"
 
+    @pytest.mark.usefixtures("moonraker_that_has_not_printed")
     def test_start_provider_error_marks_job_failed(
         self, client: TestClient, auth_headers, db_session: Session
     ):

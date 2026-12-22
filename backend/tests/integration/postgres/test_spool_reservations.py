@@ -666,7 +666,11 @@ class TestStockTransitionOrdering:
             version = device.edit_version
             if resolution in {"did_not_print", "rebound"}:
                 assert dispatch_leases.fail(
-                    setup, existing_id, dispatch_leases.OUTCOME_UNKNOWN
+                    setup,
+                    dispatch_leases.DispatchAttempt.of(
+                        setup.get_one(PrintJob, existing_id)
+                    ),
+                    dispatch_leases.OUTCOME_UNKNOWN,
                 )
                 setup.commit()
 
@@ -674,7 +678,7 @@ class TestStockTransitionOrdering:
             if resolution == "feed":
                 override_session_factory(_WriterFactory(session))
                 return printer_jobs._mark_dispatch_failed(
-                    existing_id,
+                    dispatch_leases.DispatchAttempt(existing_id, 1),
                     FeedHoldReason.SLOT_EMPTY.value,
                     claim=dispatch_leases.FleetStockClaim(
                         existing_id,
@@ -711,7 +715,7 @@ class TestStockTransitionOrdering:
                 )
             assert dispatch_leases.fail(
                 session,
-                existing_id,
+                dispatch_leases.DispatchAttempt(existing_id, 0),
                 "provider_command_rejected",
                 definitely_not_started=True,
             )

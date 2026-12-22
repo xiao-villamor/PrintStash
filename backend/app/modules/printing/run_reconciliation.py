@@ -9,6 +9,7 @@ notification either all land or none do.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -21,6 +22,7 @@ from app.db.models import (
     DispatchResolution,
     NotificationEventType,
     Printer,
+    PrinterDispatchLease,
     PrinterProvider,
     PrintJob,
     PrintJobState,
@@ -60,8 +62,10 @@ from app.modules.printing.run_matching import (
     PendingStart,
     RunReport,
     StartUnproven,
+    Unanswered,
 )
 from app.modules.printing.spool_usage_windows import UsageEvidence
+from app.modules.printing.start_evidence import RunAge, proves_own_run
 
 from .unattributed import ensure_unattributed_artifact
 
@@ -195,6 +199,10 @@ def _reconcile_report(
         if watched is not None
         else _match_report(session, memory, report)
     )
+    if isinstance(decision, Unanswered):
+        _name_unanswered_run(session, decision.job, report)
+        _ask_history_for_outcome(session, memory, printer, report)
+        return None
     if decision is NoMatch.AMBIGUOUS:
         return None
     if isinstance(decision, StartUnproven):
@@ -229,6 +237,7 @@ def _reconcile_report(
             return None
     if job is not None and job.finished_at is not None:
         if run_matching.repeats_finished_run(job, report):
+            _name_finished_run(session, job, report)
             return None
         job = None
         memory.active_jobs.pop(report.printer_id, None)
@@ -291,7 +300,81 @@ def _match_report(
         )
     if job is not None:
         return Matched(job)
-    return run_matching.match_run(report, rows, has_start_intent, now=now)
+    return run_matching.match_run(
+        report,
+        rows,
+        has_start_intent,
+        now=now,
+        unanswered=_unanswered_start(session, report.printer_id, rows),
+    )
+
+
+def _unanswered_start(
+    session: Session, printer_id: int, rows: Sequence[PrintJob]
+) -> PrintJob | None:
+    """The job with an unknown outcome that still keeps the printer reserved."""
+    unknown = [row for row in rows if row.error == dispatch_leases.OUTCOME_UNKNOWN]
+    if not unknown:
+        return None
+    lease = session.get(PrinterDispatchLease, printer_id)
+    return next(
+        (row for row in unknown if lease is not None and row.id == lease.job_id), None
+    )
+
+
+def _ask_history_for_outcome(
+    session: Session, memory: RunMemory, printer: Printer | None, report: RunReport
+) -> None:
+    """Let the printer's own history settle a start whose answer is missing.
+
+    Asked once when the print ends, not on each repeated report.
+    """
+    last = memory.last_writes.get(report.printer_id)
+    if (
+        printer is None
+        or report.active
+        or (
+            last is not None
+            and (last.filename, last.state) == (report.filename, report.state)
+        )
+    ):
+        return
+    if history_sync.request(session, printer):
+        session.commit()
+
+
+def _name_unanswered_run(session: Session, job: PrintJob, report: RunReport) -> None:
+    """Remember the first run after a start whose answer was lost.
+
+    That run is the start's own. Knowing its name, the next one is another
+    print, and the printer's history can settle the job without any clock.
+    """
+    if (
+        job.error != dispatch_leases.OUTCOME_UNKNOWN
+        or job.provider_job_id is not None
+        or job.provider_started_at is not None
+        or report.age_for(job) is not RunAge.NEW
+        or not _fill_run_identity(job, report, None)
+    ):
+        return
+    session.add(job)
+    session.commit()
+
+
+def _name_finished_run(session: Session, job: PrintJob, report: RunReport) -> None:
+    """Remember which run an operator closed, so the next one is told apart."""
+    if (
+        job.provider_job_id is not None
+        or job.provider_started_at is not None
+        or job.state not in _FINISHED_JOB_STATES
+        or job.error == dispatch_leases.OUTCOME_UNKNOWN
+        or report.age_for(job) is not RunAge.NEW
+        or not _fill_run_identity(job, report, None)
+    ):
+        return
+    session.add(job)
+    production_attempts.record(session, job)
+    session.commit()
 
 
 def _watched_terminal_job(
@@ -334,9 +417,7 @@ def _restore_disproved_start(session: Session, report: RunReport) -> bool:
         or pending.printer_id != report.printer_id
         or pending.remote_filename != report.filename
         or pending.start_requested_at != requested_at
-        or dispatch_leases.start_matches_request(
-            pending, report.run.started_at, before=report.observed_at
-        )
+        or proves_own_run(pending, report.run, before=report.observed_at)
     ):
         return False
     return _withdraw_provisional_start(session, pending, requested_at)

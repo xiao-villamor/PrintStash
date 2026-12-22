@@ -19,7 +19,7 @@ from websockets.exceptions import WebSocketException
 
 from ..networking.http_address import require_http_address
 from .contracts import PrinterClient, SnapshotCallback
-from .history import HistoryPage, ProviderRun
+from .history import HistoryPage, LastRun, ProviderRun
 from .models import (
     Capability,
     MachineControlConflict,
@@ -34,7 +34,12 @@ from .models import (
     ProviderId,
     TuningControl,
 )
-from .moonraker_runs import HistoryEntryError, RunTracker, run_from_history_job
+from .moonraker_runs import (
+    HistoryEntryError,
+    RunTracker,
+    history_start,
+    run_from_history_job,
+)
 from .moonraker_spoolman import (
     InvalidSpoolmanResponse,
     SpoolmanComponentAbsent,
@@ -353,6 +358,36 @@ class MoonrakerClient:
             if run is not None and isinstance(print_stats, dict):
                 print_stats.update(run)
         return status
+
+    async def last_run(self) -> LastRun:
+        """The newest history job, whatever Klipper's own status still shows.
+
+        Restarting Klipper empties ``print_stats``, so the status alone can
+        lose the previous run while the history keeps it.
+        """
+        status = await self._query_objects({"print_stats": ["state", "filename"]})
+        result = status.get("result")
+        objects = result.get("status") if isinstance(result, Mapping) else None
+        stats = objects.get("print_stats") if isinstance(objects, Mapping) else None
+        shown = stats if isinstance(stats, Mapping) else {}
+        state, filename = shown.get("state"), shown.get("filename")
+        try:
+            data = await self._request(
+                "GET", "/server/history/list", params={"limit": 1, "order": "desc"}
+            )
+        except MoonrakerError:
+            data = {}
+        listing = data.get("result")
+        jobs = listing.get("jobs") if isinstance(listing, Mapping) else None
+        job = jobs[0] if isinstance(jobs, list) and jobs else None
+        job_id = job.get("job_id") if isinstance(job, Mapping) else None
+        return LastRun(
+            state=state.lower() if isinstance(state, str) and state else None,
+            filename=filename if isinstance(filename, str) and filename else None,
+            run_id=str(job_id) if job_id not in (None, "") else None,
+            started_at=history_start(job) if isinstance(job, Mapping) else None,
+            history_empty=isinstance(jobs, list) and not jobs,
+        )
 
     async def _latest_history_job(self) -> Mapping[str, Any] | None:
         """The newest history job, or None when history is unavailable.

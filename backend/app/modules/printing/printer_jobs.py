@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, Protocol, cast
 
 from printstash_core.gcode import PrintArtifactFormatError, classify_print_artifact
+from printstash_core.printers import LastRun
 from printstash_core.printers.bambu import BambuClient
 from printstash_core.printers.bambu_feeds import ProjectFeeds
 from printstash_core.printers.contracts import ProjectPrintClient
@@ -54,7 +55,7 @@ from app.modules.printing import (
     production_costing,
     spool_reservations,
 )
-from app.modules.printing.dispatch_readiness import is_ready_for_dispatch
+from app.modules.printing.dispatch_readiness import check_readiness
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
@@ -65,6 +66,7 @@ from app.modules.printing.printer_provider import (
     ProviderError,
     PrusaLinkProvider,
 )
+from app.modules.printing.start_evidence import observe_last_run
 from app.modules.storage.artifact_content import (
     ArtifactContentError,
     ArtifactContentMissingError,
@@ -263,6 +265,24 @@ def _record_upload(
         )
 
 
+def _start_may_have_begun(
+    code: str, *, crossed_fence: bool, sent_to_bambu: bool
+) -> bool:
+    """Whether a failed start leaves the printer's state in doubt.
+
+    A managed command that crossed the fence is ambiguous unless the provider
+    positively rejected it.
+    """
+    if code == dispatch_leases.OUTCOME_UNKNOWN:
+        return True
+    refused_before_publish = sent_to_bambu and code in FeedHoldReason._value2member_map_
+    return (
+        crossed_fence
+        and code != "provider_command_rejected"
+        and not refused_before_publish
+    )
+
+
 async def transfer_artifact(
     backend: StorageBackend,
     provider: TransferClient,
@@ -275,11 +295,16 @@ async def transfer_artifact(
     subtask_id: str | None = None,
     plate_index: int | None = None,
     feeds: ProjectFeeds | None = None,
-    job_id: int | None = None,
+    attempt: dispatch_leases.DispatchAttempt | None = None,
     authority: dispatch_leases.DispatchAuthority | None = None,
     managed_start: dispatch_leases.StockStart | None = None,
+    last_run: LastRun | None = None,
 ) -> TransferReceipt:
-    """Single storage-to-provider transfer seam for immediate and queued sends."""
+    """Single storage-to-provider transfer seam for immediate and queued sends.
+
+    ``last_run`` is what the readiness check already learned; without it the
+    printer is asked just before the start.
+    """
     try:
         try:
             handle = resolve(artifact, backend=backend)
@@ -341,8 +366,10 @@ async def transfer_artifact(
                     prusalink = (
                         provider if isinstance(provider, PrusaLinkProvider) else None
                     )
+                    if attempt is not None and last_run is None:
+                        last_run = await observe_last_run(provider)
                     if managed_start is not None:
-                        assert job_id is not None
+                        assert attempt is not None
                         try:
                             observation = await spool_reservations.observe(
                                 managed_start.actor, managed_start.selection_target
@@ -353,7 +380,7 @@ async def transfer_artifact(
                         def fence() -> None:
                             nonlocal requested_at
                             requested_at = dispatch_leases.begin_start(
-                                job_id,
+                                attempt,
                                 stock=managed_start,
                                 observation=observation,
                                 command_feed_slots=(
@@ -361,15 +388,19 @@ async def transfer_artifact(
                                     if feeds is not None
                                     else None
                                 ),
+                                last_run=last_run,
                             )
 
                         if prusalink is not None or bambu is not None:
                             before_publish = fence
                         else:
                             await asyncio.to_thread(fence)
-                    elif job_id is not None:
+                    elif attempt is not None:
                         requested_at = await asyncio.to_thread(
-                            dispatch_leases.begin_start, job_id, authority=authority
+                            dispatch_leases.begin_start,
+                            attempt,
+                            authority=authority,
+                            last_run=last_run,
                         )
                     try:
                         if (
@@ -378,8 +409,11 @@ async def transfer_artifact(
                             and subtask_id is not None
                         ):
                             evidence = (
-                                partial(feed_assignments.persist_start_evidence, job_id)
-                                if job_id is not None
+                                partial(
+                                    feed_assignments.persist_start_evidence,
+                                    attempt.job_id,
+                                )
+                                if attempt is not None
                                 else None
                             )
                             if bambu is not None and before_publish is not None:
@@ -413,21 +447,11 @@ async def transfer_artifact(
                         else:
                             await provider.start(remote_filename)
                     except Exception as exc:
-                        # A managed command that crossed the fence is ambiguous
-                        # unless the provider positively rejected it.
-                        code = start_failure_code(exc)
-                        refused_before_publish = (
-                            bambu is not None
-                            and code in FeedHoldReason._value2member_map_
-                        )
-                        if mark_outcome_unknown and (
-                            code == dispatch_leases.OUTCOME_UNKNOWN
-                            or (
-                                managed_start is not None
-                                and requested_at is not None
-                                and code != "provider_command_rejected"
-                                and not refused_before_publish
-                            )
+                        if mark_outcome_unknown and _start_may_have_begun(
+                            start_failure_code(exc),
+                            crossed_fence=managed_start is not None
+                            and requested_at is not None,
+                            sent_to_bambu=bambu is not None,
                         ):
                             raise DispatchOutcomeUnknownError() from exc
                         raise
@@ -475,7 +499,7 @@ class StockDispatchCandidate:
 
 def _claim_next_sync(
     excluded: set[int] | None = None,
-) -> int | StockDispatchCandidate | None:
+) -> dispatch_leases.DispatchAttempt | StockDispatchCandidate | None:
     """Resolve and claim one job using a bounded, fixed-query scheduler batch."""
     claimed_at = utcnow()
     with get_session_factory().scoped_session() as session:
@@ -591,7 +615,11 @@ def _claim_next_sync(
             collection_ids,
         )
 
-        candidate: tuple[int, int, datetime] | StockDispatchCandidate | None = None
+        candidate: (
+            tuple[dispatch_leases.DispatchAttempt, int, datetime]
+            | StockDispatchCandidate
+            | None
+        ) = None
         rates, estimate = None, None
         pending_updates: list[dict[str, object]] = []
         for row, printer, blocked_reason in resolved:
@@ -677,7 +705,11 @@ def _claim_next_sync(
                 and printer is not None
                 and row.spool_selection_target is None
             ):
-                candidate = (row.id, assigned_id, row.updated_at)
+                candidate = (
+                    dispatch_leases.DispatchAttempt(row.id, row.dispatch_attempts + 1),
+                    assigned_id,
+                    row.updated_at,
+                )
                 rates, estimate = production_costing.job_cost_snapshot(
                     session, printer, row, artifact
                 )
@@ -738,7 +770,7 @@ def _claim_next_sync(
         if isinstance(candidate, StockDispatchCandidate):
             session.commit()
             return candidate
-        candidate_id, printer_id, expected_updated_at = candidate
+        attempt, printer_id, expected_updated_at = candidate
         printer_name = next(
             row.name for row in routing.printers if row.id == printer_id
         )
@@ -749,7 +781,7 @@ def _claim_next_sync(
             session.commit()
         if not _stage_dispatch_claim(
             session,
-            candidate_id,
+            attempt.job_id,
             printer_id,
             expected_updated_at,
             claimed_at,
@@ -760,7 +792,7 @@ def _claim_next_sync(
             session.rollback()
             return None
         session.commit()
-        return candidate_id
+        return attempt
 
 
 def _stage_dispatch_claim(
@@ -989,7 +1021,7 @@ async def dispatch_next(
                 )
                 if isinstance(result, dispatch_leases.FleetStockClaim):
                     claim = result
-                    claimed = claimed.job_id
+                    claimed = claim.attempt
                     break
                 held = result is not None
             except OperationError as exc:
@@ -1011,13 +1043,13 @@ async def dispatch_next(
         claimed = await asyncio.to_thread(_claim_next_sync, excluded)
     if claimed is None:
         return None
-    job_id = claimed
+    job_id = claimed.job_id
 
     try:
         if claim is None:
-            await _dispatch_claimed(job_id, provider_builder)
+            await _dispatch_claimed(claimed, provider_builder)
         else:
-            await _dispatch_claimed(job_id, provider_builder, claim=claim)
+            await _dispatch_claimed(claimed, provider_builder, claim=claim)
         record_fleet_dispatch("started")
     except dispatch_leases.StockHoldWriteError as exc:
         raise exc.error from None
@@ -1037,7 +1069,7 @@ async def dispatch_next(
             if exc.needs_hold_check:
                 await asyncio.to_thread(dispatch_leases.hold_stock_claim, claim, reason)
         else:
-            await asyncio.to_thread(_mark_dispatch_failed, job_id, code, claim=claim)
+            await asyncio.to_thread(_mark_dispatch_failed, claimed, code, claim=claim)
     return job_id
 
 
@@ -1055,7 +1087,7 @@ class DispatchContext:
 
 
 def _load_dispatch_context(
-    job_id: int,
+    attempt: dispatch_leases.DispatchAttempt,
     claim: dispatch_leases.FleetStockClaim | None = None,
 ) -> DispatchContext:
     with get_session_factory().scoped_session() as session:
@@ -1070,8 +1102,13 @@ def _load_dispatch_context(
                     "stock_review_required", needs_hold_check=False
                 )
         else:
-            job = session.get(PrintJob, job_id)
-        if job is None or job.deleted_at is not None or job.printer_id is None:
+            job = session.get(PrintJob, attempt.job_id)
+        if (
+            job is None
+            or not attempt.owns(job)
+            or job.deleted_at is not None
+            or job.printer_id is None
+        ):
             raise RuntimeError("queue_job_not_found")
         printer = session.get(Printer, job.printer_id)
         artifact = session.get(File, job.file_id)
@@ -1117,7 +1154,7 @@ def _load_dispatch_context(
             or (
                 job.dispatch_claimed_at is not None
                 and lease is not None
-                and lease.job_id == job_id
+                and lease.job_id == attempt.job_id
             ),
             stock_start=dispatch_leases.stock_start_for(
                 job,
@@ -1137,7 +1174,10 @@ def _load_dispatch_context(
 
 
 def _mark_dispatch_failed(
-    job_id: int, code: str, *, claim: dispatch_leases.FleetStockClaim | None = None
+    attempt: dispatch_leases.DispatchAttempt,
+    code: str,
+    *,
+    claim: dispatch_leases.FleetStockClaim | None = None,
 ) -> None:
     with get_session_factory().scoped_session() as session:
         job = None
@@ -1147,17 +1187,14 @@ def _mark_dispatch_failed(
                 return
         if code in FeedHoldReason._value2member_map_:
             if job is None:
-                job = production_attempts.lock_job(session, job_id)
-            if job is None:
+                job = production_attempts.lock_job(session, attempt.job_id)
+            if job is None or not attempt.owns(job):
                 return
             dispatch_leases.lock_stock_settlement(session, [job])
             changed = (
                 session.exec(
                     update(PrintJob)
-                    .where(
-                        col(PrintJob.id) == job_id,
-                        col(PrintJob.state) == PrintJobState.UPLOADING,
-                    )
+                    .where(attempt.transferring())
                     .values(
                         state=PrintJobState.QUEUED,
                         hold_reason=FeedHoldReason(code),
@@ -1177,7 +1214,7 @@ def _mark_dispatch_failed(
         else:
             dispatch_leases.fail(
                 session,
-                job_id,
+                attempt,
                 code,
                 queued=True,
                 definitely_not_started=code == "provider_command_rejected",
@@ -1185,20 +1222,21 @@ def _mark_dispatch_failed(
         session.commit()
 
 
-def _mark_dispatch_started(job_id: int, receipt: TransferReceipt) -> None:
+def _mark_dispatch_started(
+    attempt: dispatch_leases.DispatchAttempt, receipt: TransferReceipt
+) -> None:
     with get_session_factory().scoped_session() as session:
         if receipt.start_requested_at is not None:
-            dispatch_leases.confirm_start(session, job_id, receipt.start_requested_at)
+            dispatch_leases.confirm_start(
+                session, attempt.job_id, receipt.start_requested_at
+            )
         else:
             # Older locally claimed work can finish its transfer without new proof.
             now = utcnow()
             # MQTT progress or completion can arrive before the start acknowledgement.
-            session.exec(
+            started = session.exec(
                 update(PrintJob)
-                .where(
-                    col(PrintJob.id) == job_id,
-                    col(PrintJob.state) == PrintJobState.UPLOADING,
-                )
+                .where(attempt.transferring())
                 .values(
                     state=PrintJobState.STARTED,
                     started_at=now,
@@ -1208,20 +1246,21 @@ def _mark_dispatch_started(job_id: int, receipt: TransferReceipt) -> None:
                     updated_at=now,
                 )
             )
-            dispatch_leases.release(session, job_id)
+            if started.rowcount == 1:
+                dispatch_leases.release(session, attempt.job_id)
         session.commit()
 
 
 async def _dispatch_claimed(
-    job_id: int,
+    attempt: dispatch_leases.DispatchAttempt,
     provider_builder: ProviderBuilder,
     *,
     claim: dispatch_leases.FleetStockClaim | None = None,
 ) -> None:
     context = (
-        await asyncio.to_thread(_load_dispatch_context, job_id)
+        await asyncio.to_thread(_load_dispatch_context, attempt)
         if claim is None
-        else await asyncio.to_thread(_load_dispatch_context, job_id, claim)
+        else await asyncio.to_thread(_load_dispatch_context, attempt, claim)
     )
     printer = context.printer
     assert printer.id is not None
@@ -1234,7 +1273,8 @@ async def _dispatch_claimed(
             "operation_not_supported_for_provider",
             code="operation_not_supported_for_provider",
         )
-    if not await is_ready_for_dispatch(provider):
+    readiness = await check_readiness(provider)
+    if not readiness.ready:
         raise ProviderError("printer_not_ready", code="printer_not_ready")
 
     receipt = await transfer_artifact(
@@ -1248,16 +1288,19 @@ async def _dispatch_claimed(
         plate_index=context.plate_index,
         subtask_id=context.subtask_id,
         feeds=context.feeds,
-        job_id=job_id if context.leased or context.authority is not None else None,
+        attempt=attempt if context.leased or context.authority is not None else None,
         authority=context.authority,
         managed_start=context.stock_start,
+        last_run=readiness.last_run,
     )
 
     try:
-        await asyncio.to_thread(_mark_dispatch_started, job_id, receipt)
+        await asyncio.to_thread(_mark_dispatch_started, attempt, receipt)
     except Exception as exc:
         logger.error(
-            "fleet start not recorded job=%s error=%s", job_id, type(exc).__name__
+            "fleet start not recorded job=%s error=%s",
+            attempt.job_id,
+            type(exc).__name__,
         )
         raise DispatchOutcomeUnknownError() from exc
 

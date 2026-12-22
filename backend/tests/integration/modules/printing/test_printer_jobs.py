@@ -35,6 +35,7 @@ from app.db.models import (
     RoutingStrategy,
 )
 from app.modules.printing import printer_jobs
+from app.modules.printing.dispatch_leases import DispatchAttempt
 from app.modules.printing.printer_jobs import (
     DispatchOutcomeUnknownError,
     PrinterJobError,
@@ -493,7 +494,9 @@ class TestDispatchClaimed:
 
         with pytest.raises(RuntimeError, match="queue_dependency_missing"):
             asyncio.run(
-                printer_jobs._dispatch_claimed(job.id, _unused_provider_builder)
+                printer_jobs._dispatch_claimed(
+                    DispatchAttempt.of(job), _unused_provider_builder
+                )
             )  # noqa: SLF001
 
     def test_dispatch_claimed_raises_when_job_has_no_printer(
@@ -510,7 +513,9 @@ class TestDispatchClaimed:
 
         with pytest.raises(RuntimeError, match="queue_job_not_found"):
             asyncio.run(
-                printer_jobs._dispatch_claimed(job.id, _unused_provider_builder)
+                printer_jobs._dispatch_claimed(
+                    DispatchAttempt.of(job), _unused_provider_builder
+                )
             )  # noqa: SLF001
 
     def test_dispatch_claimed_raises_when_provider_cannot_upload_or_start(
@@ -525,7 +530,9 @@ class TestDispatchClaimed:
 
         with pytest.raises(ProviderError, match="operation_not_supported_for_provider"):
             asyncio.run(
-                printer_jobs._dispatch_claimed(job.id, _provider_builder(provider))
+                printer_jobs._dispatch_claimed(
+                    DispatchAttempt.of(job), _provider_builder(provider)
+                )
             )  # noqa: SLF001
 
     def test_dispatch_claimed_raises_printer_not_ready_when_requires_ready_before_send(
@@ -547,7 +554,9 @@ class TestDispatchClaimed:
 
         with pytest.raises(ProviderError, match="printer_not_ready"):
             asyncio.run(
-                printer_jobs._dispatch_claimed(job.id, _provider_builder(provider))
+                printer_jobs._dispatch_claimed(
+                    DispatchAttempt.of(job), _provider_builder(provider)
+                )
             )  # noqa: SLF001
 
     def test_dispatch_claimed_proceeds_when_ready_before_send_reports_idle(
@@ -582,7 +591,9 @@ class TestDispatchClaimed:
             ),
         ):
             asyncio.run(
-                printer_jobs._dispatch_claimed(job.id, _provider_builder(provider))
+                printer_jobs._dispatch_claimed(
+                    DispatchAttempt.of(job), _provider_builder(provider)
+                )
             )  # noqa: SLF001
 
         provider.upload.assert_awaited_once()

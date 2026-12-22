@@ -87,6 +87,42 @@ class TestLockRevision:
             engine.dispose()
 
 
+class TestDispatchAttempt:
+    @pytest.mark.parametrize("write", ["start", "fail", "withdraw", "complete"])
+    def test_a_replaced_attempt_leaves_the_retry_alone(
+        self, db_session, make_model, make_file, make_printer, make_print_job, write
+    ):
+        artifact = make_file(make_model(), filename="part.gcode")
+        printer = make_printer()
+        retry = make_print_job(
+            artifact,
+            printer=printer,
+            source="vault",
+            state=PrintJobState.UPLOADING,
+            dispatch_attempts=1,
+        )
+        assert dispatch_leases.acquire(db_session, printer.id, retry.id)
+        db_session.commit()
+        replaced = dispatch_leases.DispatchAttempt(retry.id, 0)
+
+        if write == "start":
+            with pytest.raises(ProviderError, match="dispatch_outcome_unknown"):
+                dispatch_leases.begin_start(replaced)
+        elif write == "fail":
+            assert not dispatch_leases.fail(db_session, replaced, "printer_offline")
+        elif write == "withdraw":
+            assert not dispatch_leases.withdraw(db_session, replaced, printer.id)
+        else:
+            assert not dispatch_leases.complete_upload(db_session, replaced)
+        db_session.commit()
+
+        db_session.refresh(retry)
+        assert retry.state is PrintJobState.UPLOADING
+        assert retry.start_requested_at is None
+        lease = db_session.get_one(PrinterDispatchLease, printer.id)
+        assert lease.job_id == retry.id
+
+
 class TestBeginStart:
     def test_preserves_the_first_request_on_replay(
         self, db_session, make_model, make_file, make_printer, make_print_job
@@ -99,10 +135,11 @@ class TestBeginStart:
         job_id, printer_id = job.id, printer.id
         assert dispatch_leases.acquire(db_session, printer_id, job_id)
         db_session.commit()
-        requested_at = dispatch_leases.begin_start(job_id)
+        attempt = dispatch_leases.DispatchAttempt.of(job)
+        requested_at = dispatch_leases.begin_start(attempt)
 
         with pytest.raises(ProviderError) as raised:
-            dispatch_leases.begin_start(job_id)
+            dispatch_leases.begin_start(attempt)
 
         assert raised.value.code == "dispatch_outcome_unknown"
         db_session.refresh(job)

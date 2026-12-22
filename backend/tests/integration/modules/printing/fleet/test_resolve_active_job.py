@@ -10,8 +10,17 @@ from __future__ import annotations
 import pytest
 from sqlmodel import Session
 
-from app.db.models import File, Printer, PrinterStatus, PrintJobState, User
-from app.modules.printing import fleet
+from app.core.time import utcnow
+from app.db.models import (
+    DispatchResolution,
+    File,
+    Printer,
+    PrinterDispatchLease,
+    PrinterStatus,
+    PrintJobState,
+    User,
+)
+from app.modules.printing import dispatch_leases, fleet, printer_jobs
 
 
 class TestResolveActiveJob:
@@ -112,6 +121,38 @@ class TestResolveActiveJob:
 
         with pytest.raises(fleet.FleetError, match="printer_still_active"):
             fleet.resolve_active_job(db_session, int(job.id), "failed", operator)
+
+    def test_an_unanswered_start_can_be_closed_once_its_reservation_expires(
+        self,
+        db_session: Session,
+        operator: User,
+        artifact: File,
+        printer: Printer,
+        make_print_job,
+    ) -> None:
+        job = make_print_job(
+            artifact,
+            printer=printer,
+            state=PrintJobState.UPLOADING,
+            start_requested_at=utcnow(),
+        )
+        assert dispatch_leases.acquire(db_session, int(printer.id), int(job.id))
+        db_session.commit()
+        with pytest.raises(fleet.FleetError, match="start_unanswered"):
+            fleet.resolve_active_job(db_session, int(job.id), "cancelled", operator)
+        lease = db_session.get_one(PrinterDispatchLease, printer.id)
+        lease.acquired_at -= dispatch_leases.DISPATCH_LEASE_MAX_AGE
+        db_session.commit()
+
+        assert printer_jobs.reconcile_stranded_dispatches() == 1
+        db_session.refresh(job)
+        closed = fleet.resolve_dispatch(
+            db_session, job, DispatchResolution.DID_NOT_PRINT, operator
+        )
+
+        assert closed.state is PrintJobState.FAILED
+        assert closed.error == "operator_confirmed_not_printed"
+        assert db_session.get(PrinterDispatchLease, printer.id) is None
 
     def test_hides_a_trashed_job(
         self,

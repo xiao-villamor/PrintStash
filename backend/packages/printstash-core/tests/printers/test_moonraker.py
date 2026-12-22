@@ -32,7 +32,7 @@ import httpx
 import pytest
 
 from printstash_core.printers.contracts import PrinterClient
-from printstash_core.printers.history import RunOutcome
+from printstash_core.printers.history import LastRun, RunOutcome
 from printstash_core.printers.models import (
     MachineControlConflict,
     MachineControlError,
@@ -1334,6 +1334,53 @@ def _history_client(
         return httpx.Response(200, json={"result": {"count": len(jobs), "jobs": jobs}})
 
     return _client(handler)
+
+
+class TestLastRun:
+    """What the printer had printed last, asked just before a start."""
+
+    @staticmethod
+    def _printer(history: httpx.Response, **shown: Any) -> MoonrakerClient:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/server/history/list":
+                return history
+            return httpx.Response(
+                200, json={"result": {"status": {"print_stats": shown}}}
+            )
+
+        return _client(handler)
+
+    @pytest.mark.asyncio
+    async def test_the_history_names_a_run_the_status_no_longer_shows(self) -> None:
+        """A Klipper restart empties ``print_stats``."""
+        history = httpx.Response(200, json={"result": {"jobs": [_history_job()]}})
+        client = self._printer(history, state="standby", filename="")
+
+        assert await client.last_run() == LastRun(
+            "standby", None, "000001", 1_700_000_000.0
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_new_printer_says_that_its_history_is_empty(self) -> None:
+        history = httpx.Response(200, json={"result": {"jobs": []}})
+        client = self._printer(history, state="standby", filename="")
+
+        assert await client.last_run() == LastRun("standby", None, history_empty=True)
+
+    @pytest.mark.parametrize(
+        "history",
+        [
+            pytest.param(httpx.Response(404, text="disabled"), id="disabled"),
+            pytest.param(httpx.Response(200, json={"result": None}), id="malformed"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_an_unreadable_history_leaves_what_the_status_shows(
+        self, history: httpx.Response
+    ) -> None:
+        client = self._printer(history, state="Complete", filename="cube.gcode")
+
+        assert await client.last_run() == LastRun("complete", "cube.gcode")
 
 
 class TestPrintHistory:

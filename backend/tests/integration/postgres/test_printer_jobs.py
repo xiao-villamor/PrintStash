@@ -12,7 +12,7 @@ from app.db.migrate import run_migrations
 from app.db.models import PrinterDispatchLease, PrintJob, PrintJobState, User
 from app.db.session import SQLiteSessionFactory, override_session_factory
 from app.db.url import normalize_database_url
-from app.modules.printing import fleet, printer_jobs
+from app.modules.printing import dispatch_leases, fleet, printer_jobs
 from tests.containers import fresh_postgres_database
 from tests.factories import a_gcode_artifact, build_print_job, build_printer, build_user
 
@@ -96,7 +96,9 @@ class TestConcurrentScheduling:
                         resume.wait(0.01)
                 finally:
                     resume.set()
-                assert claimed.result(timeout=12) == candidate
+                assert claimed.result(timeout=12) == dispatch_leases.DispatchAttempt(
+                    candidate, 1
+                )
                 assert removed.result(timeout=12) == tail
 
             with Session(engine) as check:

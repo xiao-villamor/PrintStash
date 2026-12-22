@@ -23,8 +23,10 @@ from functools import partial
 from typing import Any, Callable
 
 import pytest
+from printstash_core.printers import LastRun
 from sqlmodel import Session
 
+from app.modules.printing.printer_provider import MoonrakerProvider
 from tests import factories
 from tests._guards import block_real_network  # noqa: F401 — autouse
 from tests.factories.protocols import (
@@ -873,3 +875,13 @@ def no_planner_statistics(db_session: Session) -> Iterator[None]:
     _drop_planner_statistics(db_session)
     yield
     _drop_planner_statistics(db_session)
+
+
+@pytest.fixture
+def moonraker_that_has_not_printed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer the question asked before each start, as a new printer would."""
+
+    async def last_run(_provider: MoonrakerProvider) -> LastRun:
+        return LastRun(state="standby", filename=None, history_empty=True)
+
+    monkeypatch.setattr(MoonrakerProvider, "last_run", last_run)

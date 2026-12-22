@@ -50,6 +50,7 @@ from app.db.models import (
     Model,
     OperatorGateState,
     Printer,
+    PrinterDispatchLease,
     PrinterPermission,
     PrinterRole,
     PrinterStatus,
@@ -61,7 +62,7 @@ from app.db.models import (
 )
 from app.db.models.energy import Quantity
 from app.modules.identity.auth import create_access_token
-from app.modules.printing import fleet
+from app.modules.printing import dispatch_leases, fleet, printer_jobs
 from app.modules.printing.observations import LivePrintObservation
 from app.modules.printing.printer_provider import PrinterProviderClient
 from tests._statements import StatementLog
@@ -619,6 +620,7 @@ class TestQueueScheduler:
         db_session: Session,
     ) -> None:
         from app.core.time import utcnow
+        from app.modules.printing.dispatch_leases import DispatchAttempt
         from app.modules.printing.printer_jobs import _claim_next_sync
 
         printer = build_printer(db_session, status=PrinterStatus.READY)
@@ -643,7 +645,7 @@ class TestQueueScheduler:
         current.state = PrintJobState.COMPLETED
         db_session.add(current)
         db_session.commit()
-        assert _claim_next_sync() == waiting.id
+        assert _claim_next_sync() == DispatchAttempt(waiting.id, 1)
 
     def test_scheduler_rechecks_drain_before_dispatch(
         self,
@@ -1685,6 +1687,104 @@ class TestDeleteQueueJob:
 
         assert resp.status_code == 409
         assert resp.json()["detail"] == "queue_job_not_editable"
+
+
+@pytest.fixture
+def unanswered_on_a_deleted_printer(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    db_session: Session,
+    make_printer,
+    a_gcode_artifact,
+    make_print_job,
+) -> PrintJob:
+    """A start nobody answered, on a printer that was deleted meanwhile."""
+    printer = make_printer("Deleted", status=PrinterStatus.PRINTING)
+    job = make_print_job(
+        a_gcode_artifact("Orphaned cube"),
+        printer=printer,
+        state=PrintJobState.UPLOADING,
+        start_requested_at=utcnow(),
+    )
+    assert dispatch_leases.acquire(db_session, printer.id, job.id)
+    db_session.commit()
+    deleted = client.delete(f"/api/v1/printers/{printer.id}", headers=auth_headers)
+    assert deleted.status_code == 204, deleted.text
+    return job
+
+
+class TestDeletedPrinter:
+    def test_an_unanswered_start_can_be_closed(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        unanswered_on_a_deleted_printer: PrintJob,
+    ) -> None:
+        job = unanswered_on_a_deleted_printer
+
+        response = client.post(
+            f"/api/v1/fleet/queue/{job.id}/resolve",
+            headers=auth_headers,
+            json={"resolution": "cancelled"},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["state"] == PrintJobState.CANCELLED
+        db_session.expire_all()
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
+
+    def test_an_expired_start_can_be_resolved(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        unanswered_on_a_deleted_printer: PrintJob,
+    ) -> None:
+        job = unanswered_on_a_deleted_printer
+        lease = db_session.exec(select(PrinterDispatchLease)).one()
+        lease.acquired_at -= dispatch_leases.DISPATCH_LEASE_MAX_AGE
+        db_session.commit()
+        assert printer_jobs.reconcile_stranded_dispatches() == 1
+
+        response = client.post(
+            f"/api/v1/fleet/queue/{job.id}/resolve-dispatch",
+            headers=auth_headers,
+            json={"resolution": "did_not_print"},
+        )
+
+        assert response.status_code == 200, response.text
+        db_session.expire_all()
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
+
+    @pytest.mark.parametrize(
+        ("action", "resolution"),
+        [("resolve", "cancelled"), ("resolve-dispatch", "did_not_print")],
+    )
+    def test_only_a_superuser_can_close_its_jobs(
+        self,
+        client: TestClient,
+        db_session: Session,
+        unanswered_on_a_deleted_printer: PrintJob,
+        action: str,
+        resolution: str,
+    ) -> None:
+        """The grants on a printer end with it."""
+        job = unanswered_on_a_deleted_printer
+        headers = _user_headers(db_session, "former-operator")
+        printer = db_session.get_one(Printer, job.printer_id)
+        _grant_printer(db_session, "former-operator", printer, PrinterRole.CONTROL)
+
+        response = client.post(
+            f"/api/v1/fleet/queue/{job.id}/{action}",
+            headers=headers,
+            json={"resolution": resolution},
+        )
+
+        assert response.status_code == 404
+        assert response.json()["detail"] == "printer_not_found"
+        db_session.refresh(job)
+        assert job.state is PrintJobState.UPLOADING
 
 
 class TestResolveActiveJob:

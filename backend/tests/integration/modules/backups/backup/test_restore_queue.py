@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from sqlmodel import Session, select
 
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     FeedHoldReason,
     File,
@@ -28,6 +28,7 @@ from app.db.models import (
     RoutingStrategy,
 )
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN
+from app.db.session import get_session_factory
 from app.modules.backups.backup import (
     creation,
     restore,
@@ -35,13 +36,16 @@ from app.modules.backups.backup import (
     restore_queue,
     snapshot,
 )
+from app.modules.printing import dispatch_leases, restored_jobs, run_reconciliation
 from app.modules.printing.jobs import DispatchSource
 from app.modules.printing.printer_jobs import _claim_next_sync
+from app.modules.printing.spool_usage_windows import UsageEvidence
 from app.runtime.maintenance import RestoreConflictError
 from tests.factories import (
     a_stored_gcode_artifact,
     build_print_job,
     build_printer,
+    build_user,
 )
 from tests.integration._backup_harness import BackupEnv, archive_from_revision
 
@@ -286,6 +290,45 @@ class TestRestoredQueue:
 
         assert _job(backup_env, job_id).hold_reason is None
         assert _offered(backup_env)
+
+    def test_a_print_the_backup_forgot_does_not_close_the_released_job(
+        self, backup_env: BackupEnv
+    ) -> None:
+        """The printer repeats the outcome of a run no restored row carries."""
+        with backup_env.new_session() as session:
+            job = _manual(
+                session, a_stored_gcode_artifact(session), build_printer(session)
+            )
+            job_id, printer_id, filename = job.id, job.printer_id, job.remote_filename
+        assert job_id is not None and printer_id is not None
+        backup = creation.create_backup()
+        _finish(backup_env, job_id)
+        forgotten = utcnow() - timedelta(hours=1)
+        restore.restore_backup(backup.id)
+        with backup_env.new_session() as session:
+            operator = build_user(session, "restore-operator")
+            released = session.get_one(PrintJob, job_id)
+            assert restored_jobs.release(session, released, operator)
+            session.commit()
+        attempt = dispatch_leases.DispatchAttempt(job_id, 1)
+        assert _claim_next_sync() == attempt
+        requested = dispatch_leases.begin_start(attempt)
+        with backup_env.new_session() as session:
+            assert dispatch_leases.confirm_start(session, job_id, requested)
+            session.commit()
+
+        run_reconciliation.reconcile_run(
+            get_session_factory(),
+            run_reconciliation.RunMemory(),
+            printer_id,
+            "complete",
+            filename,
+            1.0,
+            {"run_id": "00000A", "run_started_at": ensure_utc(forgotten).timestamp()},
+            UsageEvidence(),
+        )
+
+        assert _job(backup_env, job_id).state is PrintJobState.STARTED
 
 
 class TestHoldRestoredQueue:

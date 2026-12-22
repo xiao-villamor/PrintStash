@@ -15,6 +15,15 @@ from typing import Dict, SupportsFloat, SupportsIndex, SupportsInt
 
 from app.db.models import PrinterStatus, PrintJob, ProductionAttempt
 
+CLOCK_TOLERANCE = timedelta(seconds=15)
+"""How far a printer's clock may differ from this server's.
+
+It absorbs ordinary skew, observation delay and the whole seconds in which
+some printers report. It stays well below a print's length, so a reprint
+started right after a run is not taken for it. A clock can be wrong by more, so
+a comparison that uses it is only good where no better evidence exists.
+"""
+
 _STATE_MAP: Dict[str, PrinterStatus] = {
     "standby": PrinterStatus.READY,
     "ready": PrinterStatus.READY,
@@ -109,6 +118,17 @@ def live_number(value: object, maximum: float) -> float | None:
     return None
 
 
+def epoch_instant(value: object) -> datetime | None:
+    """A printer's epoch seconds as naive UTC; None for a missing or unusable one."""
+    seconds = reported_float(value)
+    if seconds is None or not math.isfinite(seconds) or seconds <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(seconds, tz=UTC).replace(tzinfo=None)
+    except OverflowError, OSError, ValueError:
+        return None
+
+
 @dataclass(frozen=True)
 class ReportedRun:
     """The run identity a provider-neutral report carries, when it has one.
@@ -125,18 +145,9 @@ class ReportedRun:
 
     @classmethod
     def from_print_stats(cls, print_stats: dict[str, object]) -> ReportedRun:
-        started = reported_float(print_stats.get("run_started_at"))
-        start_time = None
-        if started is not None and math.isfinite(started) and started > 0:
-            try:
-                start_time = datetime.fromtimestamp(started, tz=UTC).replace(
-                    tzinfo=None
-                )
-            except OverflowError, OSError, ValueError:
-                pass
         return cls(
             run_id=reported_text(print_stats.get("run_id")),
-            started_at=start_time,
+            started_at=epoch_instant(print_stats.get("run_started_at")),
         )
 
     def contradicts(self, job: PrintJob | ProductionAttempt) -> bool:
