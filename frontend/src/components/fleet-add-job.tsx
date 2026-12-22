@@ -337,6 +337,7 @@ function AddJobForm({
     retry: false,
     mutationFn: async (command: {
       payload: QueueJobCreate;
+      intent: QueueJobCreate;
       session: number;
       stockStillCurrent: () => boolean;
     }) => {
@@ -344,7 +345,7 @@ function AddJobForm({
       if (!command.stockStillCurrent()) throw new SpoolReviewRequired();
       const result = await enqueueFleetJob(
         command.payload,
-        requestKeys.keyFor(JSON.stringify([command.session, command.payload])),
+        requestKeys.keyFor(JSON.stringify([command.session, command.intent])),
       );
       requestKeys.settle();
       requireSessionVersion(command.session);
@@ -417,6 +418,7 @@ function AddJobForm({
       const saved = await enqueue.mutateAsync({
         session,
         stockStillCurrent: spoolPlan.stockStillCurrent,
+        intent: draft,
         payload: review
           ? { ...draft, compatibility_confirmation: review.mismatch.compatibility_confirmation }
           : draft,

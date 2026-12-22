@@ -672,7 +672,7 @@ export function SendToButtons({
             compatibility_confirmation: mismatches[0].compatibility_confirmation,
           }),
         };
-        const key = requestKeys.keyFor(JSON.stringify([session, payload, quantity]));
+        const key = requestKeys.keyFor(JSON.stringify([session, queueDraft, quantity]));
         const rows =
           quantity > 1
             ? (await commands.createFleetBatch({ ...payload, quantity }, key)).jobs

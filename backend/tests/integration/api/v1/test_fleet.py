@@ -1239,6 +1239,80 @@ class TestCreateBatch:
         assert changed.json()["detail"] == "enqueue_request_conflict"
         assert len(db_session.exec(select(PrintJob)).all()) == 3
 
+    def test_a_repeat_requires_the_role_on_every_current_printer(
+        self, client: TestClient, auth_headers, db_session: Session
+    ) -> None:
+        requested = _fleet_printer(db_session, "Requested")
+        moved_to = _fleet_printer(db_session, "Moved to")
+        artifact = a_gcode_artifact(db_session, "Queue cube")
+        member = _user_headers(db_session, "batch-repeater")
+        _grant_printer(db_session, "batch-repeater", requested, PrinterRole.PRINT)
+        user = db_session.exec(
+            select(User).where(User.username == "batch-repeater")
+        ).one()
+        model = db_session.get_one(Model, artifact.model_id)
+        collection = build_collection(
+            db_session, name="Shared", slug="shared", path="shared"
+        )
+        model.collection_id = collection.id
+        db_session.add(model)
+        db_session.commit()
+        grant_collection_role(db_session, user, collection, CollectionRole.EDIT)
+        headers = member | {"Idempotency-Key": "0a" * 16}
+        payload = {
+            "file_id": artifact.id,
+            "quantity": 2,
+            "strategy": "manual",
+            "printer_id": requested.id,
+        }
+        first = client.post("/api/v1/fleet/batches", headers=headers, json=payload)
+        assert first.status_code == 201, first.text
+        moved = client.patch(
+            f"/api/v1/fleet/queue/{first.json()['jobs'][1]['id']}",
+            headers=auth_headers,
+            json={"strategy": "manual", "printer_id": moved_to.id},
+        )
+        assert moved.json()["printer_id"] == moved_to.id, moved.text
+
+        repeated = client.post("/api/v1/fleet/batches", headers=headers, json=payload)
+
+        assert repeated.status_code == 403, repeated.text
+        assert repeated.json()["detail"] == "printer_permission_denied"
+
+    @pytest.mark.parametrize(
+        ("route", "copies"), [("queue", {}), ("batches", {"quantity": 2})]
+    )
+    def test_a_repeat_with_a_newer_compatibility_proof_queues_nothing_more(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session: Session,
+        route: str,
+        copies: dict[str, int],
+    ) -> None:
+        printer = _fleet_printer(db_session, "Proof target")
+        artifact = a_gcode_artifact(db_session, "Queue cube")
+        headers = auth_headers | {"Idempotency-Key": "0a" * 16}
+        payload = copies | {
+            "file_id": artifact.id,
+            "strategy": "manual",
+            "printer_id": printer.id,
+            "compatibility_policy": "allow_mismatch",
+        }
+
+        first, repeated = (
+            client.post(
+                f"/api/v1/fleet/{route}",
+                headers=headers,
+                json=payload | {"compatibility_confirmation": proof * 64},
+            )
+            for proof in "ab"
+        )
+
+        assert first.status_code == repeated.status_code == 201, repeated.text
+        assert repeated.json()["id"] == first.json()["id"]
+        assert len(db_session.exec(select(PrintJob)).all()) == copies.get("quantity", 1)
+
     def test_two_accounts_can_use_one_request_identifier(
         self, client: TestClient, auth_headers, db_session: Session
     ) -> None:

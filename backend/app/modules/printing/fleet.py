@@ -654,14 +654,12 @@ def _queue_request_identity(
     payload: QueueJobCreate | BatchCreate, current_user: User, request_id: UUID
 ) -> tuple[str, str]:
     key = sha256(f"{current_user.id}:{request_id}".encode()).hexdigest()
+    omit = {"compatibility_confirmation"}
     # Preserve fingerprints written by clients that supplied no target.
-    omit = set()
     if not payload.feed_assignment:
         omit.add("feed_assignment")
     if payload.spool_selection_target is None:
         omit.add("spool_selection_target")
-    if payload.compatibility_confirmation is None:
-        omit.add("compatibility_confirmation")
     return key, sha256(payload.model_dump_json(exclude=omit).encode()).hexdigest()
 
 

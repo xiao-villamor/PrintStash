@@ -432,6 +432,10 @@ async def create_batch(
         }:
             status_code = 409
         raise HTTPException(status_code=status_code, detail=exc.code) from exc
+    if request_id is not None:
+        for job in jobs:
+            assert job.id is not None
+            _require_queue_job_role(session, current_user, job.id, PrinterRole.PRINT)
     wake_dispatch()
     assignments = feed_assignments.selections_for_jobs(
         session, {int(job.id) for job in jobs} if payload.feed_assignment else set()

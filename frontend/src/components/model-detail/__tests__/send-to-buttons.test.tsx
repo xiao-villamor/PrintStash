@@ -30,6 +30,7 @@ import { aRevision, aPrinter, aMetadata, aSpool } from "@/test-support/factories
 import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/query-client";
 import type {
+  CompatibilityRead,
   MetadataRead,
   PrintBatchRead,
   PrintJobRead,
@@ -1394,6 +1395,57 @@ describe("SendToQueue", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it.each([
+    ["another reviewed mismatch", "a".repeat(64), 1],
+    ["another reviewed mismatch in a batch", "a".repeat(64), 2],
+    ["no mismatch", null, 1],
+  ])(
+    "repeats a lost request under its key when the proof replaces %s",
+    async (_case, earlier, copies) => {
+      const reportWith = (proof: string | null): CompatibilityRead => ({
+        file_id: 42,
+        requirements: [],
+        nozzle_diameter_mm: null,
+        printers: [
+          {
+            printer_id: 7,
+            verdict: proof ? "mismatch" : "compatible",
+            reasons: proof ? ["nozzle_diameter_mismatch"] : [],
+            missing_materials: [],
+            color_advisories: [],
+            compatibility_confirmation: proof,
+          },
+        ],
+      });
+      const write = copies === 1 ? enqueueFleetJob : createFleetBatch;
+      write.mockRejectedValue(new TypeError("Failed to fetch"));
+      checkFleetCompatibility.mockResolvedValue(reportWith(earlier));
+      renderPanel({
+        open: true,
+        initialDeliveryMode: "queue",
+        spools: [aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` })],
+      });
+      await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
+      await pickSpool(/PLA Red/);
+      if (copies === 2) await userEvent.click(screen.getByRole("button", { name: "More copies" }));
+      const submit = screen.getByRole("button", { name: "Add to queue" });
+
+      await userEvent.click(submit);
+      if (earlier)
+        await userEvent.click(await screen.findByRole("button", { name: "Print anyway" }));
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+      const later = "b".repeat(64);
+      checkFleetCompatibility.mockResolvedValue(reportWith(later));
+      await userEvent.click(submit);
+      await userEvent.click(await screen.findByRole("button", { name: "Print anyway" }));
+      await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+
+      const [lost, repeated] = write.mock.calls;
+      expect(repeated?.[0]).toMatchObject({ compatibility_confirmation: later });
+      expect(repeated?.[1]).toBe(lost?.[1]);
+    },
+  );
 
   it.each([1, 2])("queues %i copies with the reviewed mismatch proof", async (copies) => {
     const confirmation = "a".repeat(64);
