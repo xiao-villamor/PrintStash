@@ -8,9 +8,10 @@ the database; it says what a report establishes and what it leaves open.
 from __future__ import annotations
 
 import math
+from collections.abc import Buffer
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Dict
+from typing import Dict, SupportsFloat, SupportsIndex, SupportsInt
 
 from app.db.models import PrinterStatus, PrintJob
 
@@ -43,7 +44,9 @@ NO_ACTIVE_JOB_STATES = frozenset({"idle", "ready", "standby"})
 TERMINAL_REPORT_STATES = frozenset({"complete", "cancelled", "error", "failed"})
 
 
-def derive_printer_status(snapshot: Dict[str, Any]) -> tuple[str, PrinterStatus]:
+def derive_printer_status(
+    snapshot: dict[str, dict[str, object]],
+) -> tuple[str, PrinterStatus]:
     """Derive coarse printer status from snapshot data.
 
     Prefer `print_stats.state` because it reflects active print lifecycle.
@@ -63,20 +66,32 @@ def derive_printer_status(snapshot: Dict[str, Any]) -> tuple[str, PrinterStatus]
     return "", PrinterStatus.UNKNOWN
 
 
-def reported_text(value: Any) -> str | None:
+def reported_text(value: object) -> str | None:
     return str(value) if value is not None and value != "" else None
 
 
-def reported_int(value: Any) -> int | None:
+def reported_int(value: object) -> int | None:
     try:
-        return int(value) if value is not None and value != "" else None
+        return (
+            int(value)
+            if value is not None
+            and value != ""
+            and isinstance(value, (str, Buffer, SupportsInt, SupportsIndex))
+            else None
+        )
     except TypeError, ValueError:
         return None
 
 
-def reported_float(value: Any) -> float | None:
+def reported_float(value: object) -> float | None:
     try:
-        return float(value) if value is not None and value != "" else None
+        return (
+            float(value)
+            if value is not None
+            and value != ""
+            and isinstance(value, (str, Buffer, SupportsFloat, SupportsIndex))
+            else None
+        )
     except TypeError, ValueError:
         return None
 
@@ -109,7 +124,7 @@ class ReportedRun:
     started_at: datetime | None
 
     @classmethod
-    def from_print_stats(cls, print_stats: Dict[str, Any]) -> ReportedRun:
+    def from_print_stats(cls, print_stats: dict[str, object]) -> ReportedRun:
         started = reported_float(print_stats.get("run_started_at"))
         start_time = None
         if started is not None and math.isfinite(started) and started > 0:
@@ -147,7 +162,7 @@ MOONRAKER_MEASUREMENTS = ("filament_used", "total_duration", "print_duration")
 
 
 def reset_moonraker_measurements(
-    previous: dict[str, Any], incoming: dict[str, Any]
+    previous: dict[str, object], incoming: dict[str, object]
 ) -> None:
     old_state = previous.get("state")
     new_state = incoming.get("state", old_state)
@@ -190,11 +205,11 @@ BAMBU_ID_FIELDS = (
 LIVE_RUN_KEYS = ("filename", "run_id", "run_started_at", *BAMBU_ID_FIELDS)
 
 
-def live_run_key(stats: dict[str, Any]) -> tuple[object, ...]:
+def live_run_key(stats: dict[str, object]) -> tuple[object, ...]:
     return tuple(stats.get(key) for key in LIVE_RUN_KEYS)
 
 
-def bambu_identity(values: Dict[str, Any] | PrintJob) -> dict[str, str]:
+def bambu_identity(values: dict[str, object] | PrintJob) -> dict[str, str]:
     """Return non-empty Bambu identity fields without erasing their types."""
 
     identity: dict[str, str] = {}

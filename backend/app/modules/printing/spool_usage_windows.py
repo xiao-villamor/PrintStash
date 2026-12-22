@@ -13,7 +13,6 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
 
 from app.core.logging import get_logger
 from app.db.session import SessionFactory
@@ -52,7 +51,7 @@ class SpoolUsageWindow:
     duration_samples: dict[str, float] = field(default_factory=dict)
     invalidated: bool = False
 
-    def accept(self, fields: dict[str, Any], *, active: bool) -> bool:
+    def accept(self, fields: dict[str, object], *, active: bool) -> bool:
         """Take one frame of the run and say whether it proves a watched start."""
         if self.filename is None or self.invalidated:
             return False
@@ -97,7 +96,7 @@ class SpoolUsageWindow:
             self._sample(fields)
         return new_start and not self.invalidated
 
-    def _sample(self, fields: dict[str, Any]) -> None:
+    def _sample(self, fields: dict[str, object]) -> None:
         if "filament_used" in fields:
             sample = fields["filament_used"]
             measured = reported_float(sample) if type(sample) in (int, float) else None
@@ -128,7 +127,7 @@ class SpoolUsageWindow:
             else:
                 self.duration_samples[duration_field] = elapsed
 
-    def completion_evidence(self, fields: dict[str, Any]) -> UsageEvidence:
+    def completion_evidence(self, fields: dict[str, object]) -> UsageEvidence:
         """What the completion report and the samples before it establish."""
         if self.identity is None:
             return UsageEvidence()
@@ -160,7 +159,7 @@ class SpoolUsageWindow:
 
 
 def unwatched_completion_evidence(
-    filename: str | None, fields: dict[str, Any]
+    filename: str | None, fields: dict[str, object]
 ) -> UsageEvidence:
     """What a completion says by itself when no window followed its run."""
     report = ReportedRun.from_print_stats(fields)
@@ -169,8 +168,7 @@ def unwatched_completion_evidence(
         filename
         and report.run_id is not None
         and report.started_at is not None
-        and sample is not None
-        and type(sample) in (int, float)
+        and (type(sample) is int or type(sample) is float)
         and math.isfinite(sample)
         and sample >= 0
     ):
@@ -211,7 +209,7 @@ class SpoolUsageWatch:
         connection: object,
         state: str,
         filename: str | None,
-        fields: dict[str, Any],
+        fields: dict[str, object],
     ) -> tuple[SpoolUsageWindow, bool]:
         window = self._windows.get(printer_id)
         active = state in ("printing", "paused")

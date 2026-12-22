@@ -104,8 +104,10 @@ class _LiveRun:
 
 
 def _merge_frame(
-    snapshot: dict[str, Any], status: dict[str, Any], provider: PrinterProvider | None
-) -> dict[str, dict[str, Any]]:
+    snapshot: dict[str, dict[str, object]],
+    status: dict[str, object],
+    provider: PrinterProvider | None,
+) -> dict[str, dict[str, object]]:
     """Merge a partial frame into the snapshot and return what it carried."""
     changes = {
         name: fields for name, fields in status.items() if isinstance(fields, dict)
@@ -120,8 +122,10 @@ def _merge_frame(
 
 
 def _reconciliation_facts(
-    print_stats: dict[str, Any], status: dict[str, Any], client: Any | None
-) -> dict[str, Any]:
+    print_stats: dict[str, object],
+    status: dict[str, object],
+    client: PrinterProviderClient | None,
+) -> dict[str, object]:
     """Copy the merged print fields and add only what this process vouches for."""
     facts = dict(print_stats)
     for key in (
@@ -142,7 +146,7 @@ def _reconciliation_facts(
 
 
 def _add_provisional_start(
-    facts: dict[str, Any], window: SpoolUsageWindow, state: str, *, resumed: bool
+    facts: dict[str, object], window: SpoolUsageWindow, state: str, *, resumed: bool
 ) -> None:
     """Tell reconciliation which command this connection already tied to the run."""
     if resumed and not window.invalidated:
@@ -173,11 +177,11 @@ class PrinterHub:
         session_factory: SessionFactory | None = None,
         provider_builder: Callable[[Printer], PrinterProviderClient] | None = None,
     ) -> None:
-        self.snapshots: Dict[int, Dict[str, Any]] = {}
+        self.snapshots: dict[int, dict[str, dict[str, Any]]] = {}
         self.live_print_observations: dict[int, LivePrintObservation] = {}
         self._live_runs: dict[int, _LiveRun] = {}
         self._status_connections: dict[int, object] = {}
-        self._qidi_box_reports: dict[int, tuple[object, list[dict[str, Any]]]] = {}
+        self._qidi_box_reports: dict[int, tuple[object, list[dict[str, object]]]] = {}
         self._status_frame = 0
         self._loop: asyncio.AbstractEventLoop | None = None
         self._refresh: Future[None] | None = None
@@ -218,7 +222,7 @@ class PrinterHub:
     async def detach(self, printer_id: int, ws: MessageSink) -> None:
         await self.bus.unsubscribe(self._channel(printer_id), ws)
 
-    async def _broadcast(self, printer_id: int, payload: Dict[str, Any]) -> None:
+    async def _broadcast(self, printer_id: int, payload: dict[str, object]) -> None:
         await self.bus.publish(self._channel(printer_id), payload)
 
     async def add_printer(self, printer_id: int) -> None:
@@ -377,7 +381,7 @@ class PrinterHub:
             idle_session = idle.IdleSession(provider)
 
             async def on_status(
-                status: Dict[str, Any],
+                status: dict[str, object],
                 provider_client: PrinterProviderClient = client,
                 evidence: idle.IdleSession = idle_session,
                 source: object = connection,
@@ -508,9 +512,9 @@ class PrinterHub:
     async def _handle_status(
         self,
         printer_id: int,
-        status: Dict[str, Any],
+        status: dict[str, object],
         *,
-        client: Any | None = None,
+        client: PrinterProviderClient | None = None,
         connection: object | None = None,
         provider: PrinterProvider | None = None,
         idle_session: idle.IdleSession | None = None,
@@ -653,7 +657,7 @@ class PrinterHub:
         self,
         printer_id: int,
         status: PrinterStatus,
-        changes: dict[str, dict[str, Any]],
+        changes: dict[str, dict[str, object]],
         received_at: datetime,
         provider: PrinterProvider | None,
     ) -> _LiveRun | None:
@@ -699,7 +703,10 @@ class PrinterHub:
             live_run.confirmed_frame = frame
 
     def _start_capture(
-        self, printer_id: int, capture: tuple[int, str] | None, client: Any | None
+        self,
+        printer_id: int,
+        capture: tuple[int, str] | None,
+        client: PrinterProviderClient | None,
     ) -> None:
         if capture is None or not isinstance(client, ArtifactCaptureClient):
             return
@@ -719,9 +726,9 @@ class PrinterHub:
     async def _sync_materials(
         self,
         printer_id: int,
-        status: dict[str, Any],
-        changes: dict[str, dict[str, Any]],
-        snap: dict[str, Any],
+        status: dict[str, object],
+        changes: dict[str, dict[str, object]],
+        snap: dict[str, dict[str, object]],
         provider: PrinterProvider | None,
         connection: object | None,
     ) -> None:
@@ -759,7 +766,7 @@ class PrinterHub:
         printer_id: int,
         status: PrinterStatus,
         previous: LivePrintObservation | None,
-        frame: dict[str, dict[str, Any]],
+        frame: dict[str, dict[str, object]],
         received_at: datetime,
     ) -> None:
         progress_fields = frame.get("virtual_sdcard", {})
@@ -798,7 +805,10 @@ class PrinterHub:
         )
 
     async def _sync_qidi_box(
-        self, printer_id: int, snap: dict[str, Any], connection: object | None
+        self,
+        printer_id: int,
+        snap: dict[str, dict[str, object]],
+        connection: object | None,
     ) -> None:
         slots = qidi_box_material_slots(snap)
         if slots is None:
@@ -915,7 +925,7 @@ class PrinterHub:
         ms_state: str,
         filename: str | None,
         progress: float,
-        print_stats: Dict[str, Any],
+        print_stats: dict[str, object],
         *,
         usage: UsageEvidence = UsageEvidence(),
         force_reconcile: bool = False,
@@ -981,7 +991,7 @@ class PrinterHub:
         ms_state: str,
         filename: str | None,
         progress: float,
-        print_stats: Dict[str, Any],
+        print_stats: dict[str, object],
         *,
         usage: UsageEvidence = UsageEvidence(),
     ) -> ReconciledJob | None:

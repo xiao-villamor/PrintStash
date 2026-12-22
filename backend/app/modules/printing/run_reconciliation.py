@@ -11,7 +11,6 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
 
 from sqlalchemy import update
 from sqlmodel import Session, col, select
@@ -139,7 +138,7 @@ def reconcile_run(
     ms_state: str,
     filename: str | None,
     progress: float,
-    print_stats: dict[str, Any],
+    print_stats: dict[str, object],
     usage: UsageEvidence,
 ) -> ReconciledJob | None:
     """Reflect one normalized provider report onto the PrintJob it is about."""
@@ -281,7 +280,7 @@ def _watched_terminal_job(
     memory: RunMemory,
     printer_id: int,
     ms_state: str,
-    print_stats: dict[str, Any],
+    print_stats: dict[str, object],
 ) -> PrintJob | None:
     """The watched job an outcome without a filename or an identity closes."""
     if ms_state not in ("complete", "cancelled"):
@@ -422,7 +421,7 @@ def _apply_report(
     job: PrintJob,
     printer: Printer | None,
     report: RunReport,
-    print_stats: dict[str, Any],
+    print_stats: dict[str, object],
     progress: float,
     usage: UsageEvidence,
     *,
@@ -494,7 +493,7 @@ def _apply_report(
     )
 
 
-def _fill_reported_fields(job: PrintJob, print_stats: dict[str, Any]) -> bool:
+def _fill_reported_fields(job: PrintJob, print_stats: dict[str, object]) -> bool:
     """Copy what the printer says about the run without replacing a typed identity."""
     reported_fields = {
         **{
@@ -553,7 +552,7 @@ def _fill_run_identity(
 
 
 def _request_capture(
-    job: PrintJob, print_stats: dict[str, Any]
+    job: PrintJob, print_stats: dict[str, object]
 ) -> tuple[int, str] | None:
     """Mark an external run's file for capture and name where the printer keeps it."""
     capture_path = reported_text(
@@ -584,7 +583,7 @@ def _enter_state(
     job: PrintJob,
     new_state: PrintJobState,
     printer: Printer | None,
-    print_stats: dict[str, Any],
+    print_stats: dict[str, object],
 ) -> bool:
     if new_state == job.state:
         return False
@@ -620,7 +619,7 @@ def _advance_progress(job: PrintJob, new_state: PrintJobState, progress: float) 
 def _capture_job_measurements(
     session: Session,
     job: PrintJob,
-    print_stats: dict[str, Any],
+    print_stats: dict[str, object],
     *,
     preserve_started_measurements: bool,
 ) -> bool:
@@ -661,7 +660,7 @@ def _settle_finished_run(
     job: PrintJob,
     new_state: PrintJobState,
     printer: Printer | None,
-    print_stats: dict[str, Any],
+    print_stats: dict[str, object],
     usage: UsageEvidence,
 ) -> spool_consumption.StagedCompletion | None:
     """Free the printer's lease, then fix the finished run's usage and cost."""
@@ -697,7 +696,7 @@ def _record_change(
     job: PrintJob,
     new_state: PrintJobState,
     printer: Printer | None,
-    print_stats: dict[str, Any],
+    print_stats: dict[str, object],
     *,
     just_finished: bool,
     receipt_id: int | None,

@@ -10,8 +10,9 @@ from __future__ import annotations
 import asyncio
 import tempfile
 from pathlib import Path
-from typing import Any
 from urllib.parse import unquote, urlparse
+
+from printstash_core.printers import ArtifactCaptureClient
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -31,7 +32,7 @@ async def capture_external_artifact(
     printer_id: int,
     job_id: int,
     remote_path: str,
-    client: Any,
+    client: ArtifactCaptureClient,
 ) -> None:
     """Best-effort Bambu cache recovery, outside the MQTT callback thread."""
 
