@@ -104,6 +104,7 @@
 - Photos saved by the browser extension appear again on Model cards, in the expanded gallery and in the inspector’s Images tab.
 - **Phones and tablets** keep navigation, search and page actions within reach, even in landscape or with the library tree open. Home, model details, printer history and reports adapt to the space available. On phones, **Home** is first in the bottom bar, **Search** is available from the top bar and administrators can open **Materials** from **More**.
 - **3D and G-code previews** load when the bundled stylesheet uses shorthand colours. On shared models, long filenames sit below the preview so you can still rotate the model and switch layers.
+- **Upgrades from v0.12.** **Home** now says when new uploads are blocked because a storage folder is waiting for confirmation, links administrators to **Settings → Storage**, and asks for the restart afterwards. A refused upload names the storage as the cause. Previously, Home said nothing needed attention and the upload failed with an internal code.
 - **Statistics** keeps the cost report period separate from the dashboard date range. You can open the affected records from the cost checklist and tap a failure day or an hourly utilization cell to see the details.
 - A collection tree that cannot load says so in one quiet line inside the tree, followed by a **Retry** link that shows a spinner while it runs.
 - Materials opens immediately after first-run account creation without requiring an account verification retry.

@@ -142,6 +142,7 @@ function routes(overrides: RouteTable = {}) {
     "GET /api/v1/home/layout": json(everyWorkshopWidget),
     "GET /api/v1/fleet/overview": json(fleet),
     "GET /api/v1/inbox/attention": json([]),
+    "GET /api/v1/storage/write-state": json({ state: "ready" }),
     "GET /api/v1/fleet/summary": json(noPrinters),
     "GET /api/v1/analytics/fleet/history": json(quietWeek),
     "GET /api/v1/models/browse": json({

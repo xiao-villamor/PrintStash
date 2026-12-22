@@ -157,6 +157,15 @@ class StorageCapabilities:
         }
 
 
+class StorageWriteState(StrEnum):
+    """Whether this storage accepts new files, and what has to happen if not."""
+
+    READY = "ready"
+    ROOTS_UNCONFIRMED = "roots_unconfirmed"
+    RESTART_PENDING = "restart_pending"
+    BLOCKED = "blocked"
+
+
 @dataclass(frozen=True)
 class StorageObjectInfo:
     size: int
@@ -349,6 +358,12 @@ class StorageBackend(ABC):
                 + self.staging_probe.warnings,
             )
         return capabilities
+
+    def write_state(self) -> StorageWriteState:
+        """Read whether new files are accepted now; never changes the storage."""
+        if self.capabilities.conditional_create:
+            return StorageWriteState.READY
+        return StorageWriteState.BLOCKED
 
     @property
     def probe_diagnostics(self) -> dict[str, object]:
