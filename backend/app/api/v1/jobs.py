@@ -25,7 +25,7 @@ from fastapi import (
 from sqlmodel import Session, col, select
 from starlette.websockets import WebSocketState
 
-from app.api.live_access import LiveAccess, LiveAccessEndedError
+from app.api.live_access import SocketAccess, SocketAccessEndedError
 from app.core.security import (
     ApiKeyOperation,
     allow_scoped_api_key,
@@ -273,7 +273,7 @@ async def events_ws(websocket: WebSocket) -> None:
     async def still_allowed() -> bool:
         return await asyncio.to_thread(_all_permitted, identity, frozenset(channels))
 
-    access = LiveAccess(websocket, still_allowed, confirmed_at=confirmed_at)
+    access = SocketAccess(websocket, still_allowed, confirmed_at=confirmed_at)
     try:
         for channel in channels:
             await bus.subscribe(channel, access.send)
@@ -285,7 +285,7 @@ async def events_ws(websocket: WebSocket) -> None:
 
 async def _follow(
     websocket: WebSocket,
-    access: LiveAccess,
+    access: SocketAccess,
     bus: RealtimeBus,
     identity: SessionIdentity,
     channels: set[str],
@@ -326,7 +326,7 @@ async def _follow(
             if isinstance(unwanted, str) and unwanted in channels:
                 channels.discard(unwanted)
                 await bus.unsubscribe(unwanted, access.send)
-    except WebSocketDisconnect, LiveAccessEndedError, ValueError:
+    except WebSocketDisconnect, SocketAccessEndedError, ValueError:
         pass
 
 

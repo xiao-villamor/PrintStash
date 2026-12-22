@@ -246,7 +246,7 @@ class TestRestoredQueue:
     ) -> None:
         _queue(backup_env)
         backup = creation.create_backup()
-        publish = snapshot._restore_database_from_path
+        publish = snapshot.restore_database_from_path
         published: list[str | None] = []
 
         def observe(source: Path, *args: object, **kwargs: object) -> object:
@@ -257,7 +257,7 @@ class TestRestoredQueue:
                 )
             return publish(source, *args, **kwargs)
 
-        monkeypatch.setattr(snapshot, "_restore_database_from_path", observe)
+        monkeypatch.setattr(snapshot, "restore_database_from_path", observe)
         restore.restore_backup(backup.id)
 
         assert published == ["restored_from_backup"]

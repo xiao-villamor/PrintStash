@@ -1,7 +1,7 @@
 """The access an open WebSocket still has.
 
 Opening a WebSocket authorizes it once, and it can then live for days. A
-``LiveAccess`` keeps asking. It reads the database, where every process commits
+``SocketAccess`` keeps asking. It reads the database, where every process commits
 its revocations, so it needs no notice from the process that made the change.
 Both product sockets send through it: the events stream and the printer status
 stream. ``docs/adr/0006-live-connection-access.md`` records the trade-offs.
@@ -33,11 +33,11 @@ ACCESS_WITHDRAWN = 1008
 ACCESS_UNVERIFIABLE = 1011
 
 
-class LiveAccessEndedError(Exception):
+class SocketAccessEndedError(Exception):
     """The connection may no longer receive anything."""
 
 
-class LiveAccess:
+class SocketAccess:
     """One connection's access, confirmed again while the connection is open.
 
     ``still_allowed`` answers for everything the connection currently receives.
@@ -69,7 +69,7 @@ class LiveAccess:
         if not self._is_recent(MAX_AGE_SECONDS):
             self._end(ACCESS_UNVERIFIABLE)
         if self._ended.is_set():
-            raise LiveAccessEndedError
+            raise SocketAccessEndedError
         await self._websocket.send_json(message)
 
     async def admit(self, check: Callable[[], Awaitable[bool]]) -> bool:

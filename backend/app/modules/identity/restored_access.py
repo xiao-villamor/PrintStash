@@ -36,7 +36,7 @@ _BATCH = 500
 
 
 @dataclass(frozen=True)
-class LiveAccess:
+class UsableCredentials:
     """What works in a database: digests of credentials and usable MCP grants."""
 
     api_keys: frozenset[str]
@@ -62,10 +62,10 @@ class ClosedAccess:
     mcp_grants_revoked: int
 
 
-def read_live(session: Session) -> LiveAccess:
+def read_live(session: Session) -> UsableCredentials:
     """Read what the database about to be replaced would still accept."""
     active_owner = (col(User.is_active).is_(True), live(User))
-    return LiveAccess(
+    return UsableCredentials(
         api_keys=frozenset(
             session.exec(
                 select(ApiKey.key_hash)
@@ -91,7 +91,7 @@ def read_live(session: Session) -> LiveAccess:
     )
 
 
-def close(session: Session, replaced: LiveAccess) -> ClosedAccess:
+def close(session: Session, replaced: UsableCredentials) -> ClosedAccess:
     """End restored access that ``replaced`` does not vouch for. Repeatable.
 
     The caller owns the transaction, on the restored database.

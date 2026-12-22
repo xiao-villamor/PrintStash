@@ -22,7 +22,7 @@ from app.modules.analytics.telemetry_archive import ARTIFACT
 from app.modules.backups.backup.adoption import upload_backup_archive
 from app.modules.backups.backup.archive_format import read_archive_manifest
 from app.modules.backups.backup.contracts import BackupVerification
-from app.modules.backups.backup.restore_staging import _stage_restore_archive
+from app.modules.backups.backup.restore_staging import stage_restore_archive
 from app.modules.backups.backup.verification import verify_backup
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.integration._backup_harness import BackupEnv
@@ -505,7 +505,7 @@ class TestArchiveContract:
         assert result.findings == []
         assert (result.valid, result.app_compatible) == (True, True)
         assert read_archive_manifest(archive) == draft.manifest
-        _database_path, blobs, _ledger = _stage_restore_archive(archive, staging)
+        _database_path, blobs, _ledger = stage_restore_archive(archive, staging)
         assert [blob.key for blob in blobs] == [e["key"] for e in draft.entries]
 
     @pytest.mark.parametrize("deviate", ACCEPTED)
@@ -553,7 +553,7 @@ class TestArchiveContract:
         staging.mkdir()
 
         with pytest.raises(RuntimeError, match=f"^{restore_code}$"):
-            _stage_restore_archive(archive, staging)
+            stage_restore_archive(archive, staging)
 
         assert list(staging.iterdir()) == []
         assert list(draft.data_dir.glob("*.stl")) == []
@@ -571,7 +571,7 @@ class TestDatabaseEvidence:
 
         assert _verify(archive).findings == [{"code": WRONG_HASH, "member": DATABASE}]
         with pytest.raises(RuntimeError, match=f"^{WRONG_HASH}$"):
-            _stage_restore_archive(archive, staging)
+            stage_restore_archive(archive, staging)
         assert list(staging.glob("blob-*")) == []
         with pytest.raises(RuntimeError, match=f"^{WRONG_HASH}$"):
             upload_backup_archive(UPLOAD_NAME, io.BytesIO(archive.read_bytes()))
@@ -604,7 +604,7 @@ class TestTelemetryRows:
 
         assert _verify(archive).findings == [{"code": TELEMETRY}]
         with pytest.raises(RuntimeError, match=f"^{TELEMETRY}$"):
-            _stage_restore_archive(archive, staging)
+            stage_restore_archive(archive, staging)
 
 
 class TestStorageCompatibility:

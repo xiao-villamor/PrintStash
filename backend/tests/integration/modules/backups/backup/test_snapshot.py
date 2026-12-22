@@ -62,7 +62,7 @@ def without_garbage_collection() -> Iterator[None]:
 class TestSnapshotValidation:
     def test_successive_validations_leave_no_companion_files(self, tmp_path: Path):
         for index in range(3):
-            snapshot._validate_sqlite_snapshot(_wal_database(tmp_path / f"{index}.db"))
+            snapshot.validate_sqlite_snapshot(_wal_database(tmp_path / f"{index}.db"))
 
         assert sorted(path.name for path in tmp_path.iterdir()) == [
             "0.db",
@@ -77,7 +77,7 @@ class TestSnapshotValidation:
         database.write_bytes(content)
 
         with pytest.raises((sqlite3.DatabaseError, RuntimeError)):
-            snapshot._validate_sqlite_snapshot(database)
+            snapshot.validate_sqlite_snapshot(database)
 
         assert [path.name for path in tmp_path.iterdir()] == ["damaged.db"]
 
@@ -87,7 +87,7 @@ class TestSnapshotValidation:
             connection.execute("INSERT INTO vault VALUES ('pending')")
             connection.commit()
 
-            snapshot._validate_sqlite_snapshot(_wal_database(tmp_path / "copy.db"))
+            snapshot.validate_sqlite_snapshot(_wal_database(tmp_path / "copy.db"))
 
             assert {path.name for path in tmp_path.iterdir()} == {
                 "copy.db",
@@ -111,7 +111,7 @@ class TestSqliteSnapshot:
     def test_a_snapshot_in_use_holds_no_connection_to_the_vault(
         self, live: Path
     ) -> None:
-        with snapshot._sqlite_snapshot_file():
+        with snapshot.sqlite_snapshot_file():
             assert [path.name for path in live.parent.iterdir()] == [live.name]
 
     def test_a_snapshot_in_use_has_closed_every_connection_it_opened(
@@ -126,7 +126,7 @@ class TestSqliteSnapshot:
 
         monkeypatch.setattr(sqlite3, "connect", remember)
 
-        with snapshot._sqlite_snapshot_file():
+        with snapshot.sqlite_snapshot_file():
             assert len(opened) == 3
             for connection in opened:
                 with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
@@ -138,7 +138,7 @@ class TestCreatedArchive:
         self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The snapshot changes after its digest was taken, keeping its length."""
-        measure = archive_format._sha256_path
+        measure = archive_format.sha256_path
 
         def measure_then_change(path: Path) -> str:
             digest = measure(path)
@@ -147,7 +147,7 @@ class TestCreatedArchive:
                     connection.execute("PRAGMA user_version = 4242")
             return digest
 
-        monkeypatch.setattr(archive_format, "_sha256_path", measure_then_change)
+        monkeypatch.setattr(archive_format, "sha256_path", measure_then_change)
 
         with pytest.raises(RuntimeError, match="^backup_database_changed$"):
             creation.create_backup()
@@ -161,7 +161,7 @@ class TestCreatedArchive:
         archive.write_bytes(undeclared_database(archive.read_bytes()))
 
         with pytest.raises(RuntimeError, match="^backup_manifest_invalid$"):
-            snapshot._validate_created_archive_payload(archive)
+            archive_format.validate_created_archive(archive)
 
     def test_the_database_is_judged_before_the_telemetry_behind_it(
         self, backup_env: BackupEnv
@@ -174,7 +174,7 @@ class TestCreatedArchive:
         )
 
         with pytest.raises(RuntimeError, match="^backup_database_changed$"):
-            snapshot._validate_created_archive_payload(archive)
+            archive_format.validate_created_archive(archive)
 
 
 @pytest.fixture
@@ -216,7 +216,7 @@ class TestPostgresSnapshot:
             generation = build_index_generation(session, space)
             vector = build_passage_vector(session, generation, file)
             identity, blob = vector.id, vector.vector_blob
-        with snapshot._sqlite_snapshot_file() as path:
+        with snapshot.sqlite_snapshot_file() as path:
             # Snapshot is portable SQLite, not a pgvector-dependent SQL dump.
             portable = create_engine(f"sqlite:///{path}")
             try:
@@ -232,7 +232,7 @@ class TestPostgresSnapshot:
             with engine.begin() as connection:
                 connection.execute(text("UPDATE models SET name='Changed'"))
                 connection.execute(text("DELETE FROM passage_vectors"))
-            snapshot._restore_database_from_path(path)
+            snapshot.restore_database_from_path(path)
         with engine.connect() as connection:
             assert (
                 connection.execute(text("SELECT name FROM models")).scalar_one()
@@ -242,4 +242,4 @@ class TestPostgresSnapshot:
                 text("SELECT id,vector_blob FROM passage_vectors")
             ).one() == (identity, blob)
         assert snapshot.database_backup_capability().restore_supported
-        assert snapshot._database_snapshot_size() > 0
+        assert snapshot.database_snapshot_size() > 0

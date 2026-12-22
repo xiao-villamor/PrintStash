@@ -71,7 +71,7 @@ class TestS3Adoption:
 
     def test_missing_target_is_explicit(self, remote_archive, monkeypatch):
         proof = remote_archive()
-        monkeypatch.setattr(targets, "_get_backup_s3_target", lambda: None)
+        monkeypatch.setattr(targets, "configured_s3_target", lambda: None)
         with pytest.raises(RuntimeError, match="backup_s3_unavailable"):
             adoption.adopt_s3_backup(
                 proof.meta.path, source_ref="selected", expected_archive_sha256="a" * 64
@@ -138,7 +138,7 @@ class TestLocalAdoption:
         def refuse(_path):
             raise PermissionError(archive)
 
-        monkeypatch.setattr(archive_format, "_read_manifest", refuse)
+        monkeypatch.setattr(archive_format, "describe_archive", refuse)
 
         with pytest.raises(OperationError) as refused:
             adoption.adopt_local_backup(archive.name)

@@ -461,7 +461,7 @@ def find_backup_witness() -> BackupWitness | None:
             or not meta.archive_sha256
         ):
             continue
-        evidence = _source_identity_evidence(meta)
+        evidence = source_identity_evidence(meta)
         if evidence is None:
             continue
         try:
@@ -473,7 +473,7 @@ def find_backup_witness() -> BackupWitness | None:
             continue
         if not verification.valid or not verification.app_compatible:
             continue
-        if _source_identity_evidence(meta) != evidence:
+        if source_identity_evidence(meta) != evidence:
             continue
         return BackupWitness(
             backup_id=meta.id,
@@ -487,10 +487,10 @@ def find_backup_witness() -> BackupWitness | None:
     return None
 
 
-def _source_identity_evidence(meta) -> tuple[dict, dict] | None:
-
+def source_identity_evidence(meta) -> tuple[dict, dict] | None:
+    """Prove a remote copy is stored apart from the vault, or ``None``."""
     if meta.location == "s3":
-        target = backup_targets._get_backup_s3_target()
+        target = backup_targets.configured_s3_target()
         if target is None or target.provider_ref != meta.provider_ref:
             return None
         storage_target = target.storage_target
@@ -657,7 +657,7 @@ def _reverify_backup(run: GcRun) -> None:
 
 
 def _require_unchanged_identity(run: GcRun, source) -> None:
-    evidence = _source_identity_evidence(source)
+    evidence = source_identity_evidence(source)
     if evidence is None or (
         _serialize_evidence(evidence[0]) != run.active_identity_evidence
         or _serialize_evidence(evidence[1]) != run.backup_identity_evidence

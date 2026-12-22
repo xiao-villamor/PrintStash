@@ -5,16 +5,18 @@ from __future__ import annotations
 import json
 import os
 import secrets
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy.engine import URL
 from sqlmodel import Session, create_engine, delete, select
 
-import app.modules.backups.backup.contracts as _contracts_module
+from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.models import LibraryRevision, RestoreMarker
 from app.db.session import get_session_factory
+from app.modules.backups.backup.restore_staging import StagedBlob
 from app.modules.storage.storage_backend.contracts import CreationReceipt
 from app.modules.storage.storage_backend.io import fsync_directory
 from app.modules.storage.storage_backend.runtime import get_backend
@@ -23,11 +25,46 @@ from app.runtime.maintenance import RestoreConflictError
 
 logger = get_logger(__name__)
 
+_RESTORE_JOURNAL_VERSION = 2
+
 _TAIL_BLOCK = 4096
 
 
+@dataclass(frozen=True)
+class AppliedBlob:
+    """One file this restore created or adopted, with the proof it holds."""
+
+    key: str
+    receipt: CreationReceipt
+    sha256: str
+    generation: int
+
+
+@dataclass(frozen=True)
+class RestoreJournalState:
+    """What a journal proves about the restore that writes it."""
+
+    started: dict[str, object]
+    intents: dict[str, dict[str, object]]
+    published: dict[str, dict[str, object]]
+    generations: dict[str, int]
+    database_swap_intent: bool = False
+    database_active: bool = False
+    complete: bool = False
+    cache_paths: set[str] = field(default_factory=set)
+
+    def intends(self, blob: StagedBlob) -> bool:
+        """Whether the open intent for this key describes exactly these bytes."""
+        intent = self.intents.get(blob.key)
+        return intent is not None and _journal_intent_matches(intent, blob)
+
+    def generation_of(self, key: str) -> int:
+        """The generation of the open intent for this key."""
+        return _journal_generation(self.intents[key])
+
+
 def _journal_has_mutation_evidence(
-    state: _contracts_module._RestoreJournalState,
+    state: RestoreJournalState,
 ) -> bool:
     """Return whether a restore journal must remain for recovery.
 
@@ -45,7 +82,7 @@ def _journal_has_mutation_evidence(
 
 
 def _restore_provider_ref(
-    blobs: list[_contracts_module._StagedBlob] | None = None,
+    blobs: list[StagedBlob] | None = None,
 ) -> str:
     """Return the current vault destination identity for restore journaling.
 
@@ -92,7 +129,7 @@ def discard_unstarted_journals(directory: Path) -> None:
     """
     for path in directory.glob(".restore-*.journal"):
         if journal_never_started(path):
-            _remove_restore_journal(path)
+            remove_restore_journal(path)
 
 
 def _last_line(fd: int) -> bytes:
@@ -138,7 +175,7 @@ def _append_restore_journal(path: Path, event: dict[str, object]) -> None:
     fsync_directory(path.parent)
 
 
-def _remove_restore_journal(path: Path) -> None:
+def remove_restore_journal(path: Path) -> None:
     """Remove a journal that has nothing left to recover.
 
     Once it is gone the removal stands, synced or not. A power cut may bring it
@@ -151,15 +188,13 @@ def _remove_restore_journal(path: Path) -> None:
         logger.warning("restore journal removal is not synced", exc_info=True)
 
 
-def abandon_restore_journal(
-    path: Path, state: _contracts_module._RestoreJournalState
-) -> None:
+def abandon_restore_journal(path: Path, state: RestoreJournalState) -> None:
     """Remove the journal of a restore that failed before it changed anything."""
     if not _journal_has_mutation_evidence(state):
-        _remove_restore_journal(path)
+        remove_restore_journal(path)
 
 
-def _stage_restore_marker(
+def stage_restore_marker(
     database_path: Path,
     backup_id: str,
     *,
@@ -232,7 +267,24 @@ def _active_restore_marker(
         return None
 
 
-def _load_restore_journal(path: Path) -> _contracts_module._RestoreJournalState:
+def marker_is_active(state: RestoreJournalState) -> bool | None:
+    """Whether the live database is the one this journal's restore swapped in.
+
+    ``None`` means the state is unknowable. An un-upgraded v1 journal has no
+    nonce, so it can never prove a marker.
+    """
+    nonce = state.started.get("operation_nonce")
+    archive_sha256 = state.started.get("archive_sha256")
+    if not isinstance(nonce, str) or not isinstance(archive_sha256, str):
+        return None
+    return _active_restore_marker(
+        str(state.started.get("backup_id", "")),
+        operation_nonce=nonce,
+        archive_sha256=archive_sha256,
+    )
+
+
+def load_restore_journal(path: Path) -> RestoreJournalState:
     try:
         raw_lines = _finished_records(path.read_bytes()).splitlines()
         events = [json.loads(line.decode("utf-8")) for line in raw_lines]
@@ -245,14 +297,14 @@ def _load_restore_journal(path: Path) -> _contracts_module._RestoreJournalState:
         raise RestoreConflictError("restore_journal_invalid")
     if raw_started.get("version") not in {
         1,
-        _contracts_module._RESTORE_JOURNAL_VERSION,
+        _RESTORE_JOURNAL_VERSION,
     }:
         raise RestoreConflictError("restore_journal_invalid")
     started = dict(raw_started)
     upgrade_events = [
         event for event in events[1:] if event.get("event") == "journal_upgrade"
     ]
-    if raw_started.get("version") == _contracts_module._RESTORE_JOURNAL_VERSION:
+    if raw_started.get("version") == _RESTORE_JOURNAL_VERSION:
         if upgrade_events:
             raise RestoreConflictError("restore_journal_invalid")
         nonce = started.get("operation_nonce")
@@ -297,7 +349,7 @@ def _load_restore_journal(path: Path) -> _contracts_module._RestoreJournalState:
         if (
             upgrade.get("backup_id") != raw_started.get("backup_id")
             or upgrade.get("from_version") != 1
-            or upgrade.get("to_version") != _contracts_module._RESTORE_JOURNAL_VERSION
+            or upgrade.get("to_version") != _RESTORE_JOURNAL_VERSION
             or not isinstance(nonce, str)
             or len(nonce) != 64
             or any(char not in "0123456789abcdef" for char in nonce)
@@ -315,7 +367,7 @@ def _load_restore_journal(path: Path) -> _contracts_module._RestoreJournalState:
             )
         ):
             raise RestoreConflictError("restore_journal_invalid")
-        started["version"] = _contracts_module._RESTORE_JOURNAL_VERSION
+        started["version"] = _RESTORE_JOURNAL_VERSION
         started["operation_nonce"] = nonce
         started["archive_sha256"] = archive_sha
         if provider_ref is not None:
@@ -332,9 +384,7 @@ def _load_restore_journal(path: Path) -> _contracts_module._RestoreJournalState:
         event_name = event.get("event")
         if complete:
             raise RestoreConflictError("restore_journal_invalid")
-        if raw_started.get(
-            "version"
-        ) == _contracts_module._RESTORE_JOURNAL_VERSION and event_name in {
+        if raw_started.get("version") == _RESTORE_JOURNAL_VERSION and event_name in {
             "database_swap_intent",
             "database_active",
             "complete",
@@ -386,9 +436,7 @@ def _load_restore_journal(path: Path) -> _contracts_module._RestoreJournalState:
             cache_path = event.get("cache_path")
             if not isinstance(cache_path, str) or not cache_path:
                 raise RestoreConflictError("restore_journal_invalid")
-            if raw_started.get(
-                "version"
-            ) == _contracts_module._RESTORE_JOURNAL_VERSION and any(
+            if raw_started.get("version") == _RESTORE_JOURNAL_VERSION and any(
                 event.get(field) != started.get(field)
                 for field in (
                     "backup_id",
@@ -423,7 +471,7 @@ def _load_restore_journal(path: Path) -> _contracts_module._RestoreJournalState:
         if (
             started.get("provider_ref") is not None
             and (
-                raw_started.get("version") == _contracts_module._RESTORE_JOURNAL_VERSION
+                raw_started.get("version") == _RESTORE_JOURNAL_VERSION
                 or upgrade_index is None
                 or event_index > upgrade_index
             )
@@ -457,7 +505,7 @@ def _load_restore_journal(path: Path) -> _contracts_module._RestoreJournalState:
             continue
         intents.pop(key)
         published.pop(key, None)
-    return _contracts_module._RestoreJournalState(
+    return RestoreJournalState(
         started,
         intents,
         published,
@@ -469,14 +517,56 @@ def _load_restore_journal(path: Path) -> _contracts_module._RestoreJournalState:
     )
 
 
-def _prepare_restore_journal(
+def load_resumable_journal(path: Path) -> RestoreJournalState:
+    """Load the journal of an interrupted restore that this vault can resume.
+
+    A changed remote endpoint must never resume a journal against the same keys
+    on a different provider.
+    """
+    try:
+        state = load_restore_journal(path)
+        provider_ref = state.started.get("provider_ref")
+        if provider_ref is not None and provider_ref != _restore_provider_ref():
+            raise RestoreConflictError("restore_storage_provider_changed")
+        if state.started.get("version") == 1 and get_backend().backend_name != "local":
+            raise RestoreConflictError("restore_journal_mismatch")
+    except RestoreConflictError:
+        raise
+    except Exception as exc:
+        raise RestoreConflictError("restore_storage_provider_unknown") from exc
+    return state
+
+
+def pins_cache(path: str) -> bool:
+    """Return whether an unresolved restore names this exact cache locator.
+
+    Arbitrary or malformed text is not ownership evidence for a cache. It may
+    keep restore maintenance fail-closed, but it must not pin an unrelated
+    derivative forever. An unreadable journal directory is already fail-closed
+    for restore; retaining the cache is the safe choice for reconciliation too.
+    """
+    try:
+        journals = settings.backup_dir.glob(".restore-*.journal")
+        for journal in journals:
+            try:
+                state = load_restore_journal(journal)
+            except RestoreConflictError:
+                continue
+            if str(path) in state.cache_paths:
+                return True
+        return False
+    except OSError:
+        return True
+
+
+def prepare_restore_journal(
     path: Path,
     *,
     backup_id: str,
     archive_sha256: str,
-    blobs: list[_contracts_module._StagedBlob],
+    blobs: list[StagedBlob],
     operation_nonce: str | None = None,
-) -> _contracts_module._RestoreJournalState:
+) -> RestoreJournalState:
     operation_nonce = operation_nonce or secrets.token_hex(32)
     discard_unstarted_journals(path.parent)
     for other in path.parent.glob(".restore-*.journal"):
@@ -486,7 +576,7 @@ def _prepare_restore_journal(
     current_provider_ref = _restore_provider_ref(blobs)
     expected_start: dict[str, object] = {
         "event": "started",
-        "version": _contracts_module._RESTORE_JOURNAL_VERSION,
+        "version": _RESTORE_JOURNAL_VERSION,
         "backup_id": backup_id,
         "archive_sha256": archive_sha256,
         "operation_nonce": operation_nonce,
@@ -495,20 +585,20 @@ def _prepare_restore_journal(
         "provider_ref": current_provider_ref,
     }
     if not path.exists():
-        state = _contracts_module._RestoreJournalState(expected_start, {}, {}, {})
+        state = RestoreJournalState(expected_start, {}, {}, {})
         try:
             _append_restore_journal(path, expected_start)
         except Exception:
             abandon_restore_journal(path, state)
             raise
         return state
-    state = _load_restore_journal(path)
+    state = load_restore_journal(path)
     if state.started.get("version") == 1 and state.complete:
         # A legacy terminal journal has no nonce-bound marker proof. It is
         # forensic evidence only and must never be projected into a resumable
         # v2 operation.
         raise RestoreConflictError("restore_journal_terminal")
-    if state.started.get("version") == _contracts_module._RESTORE_JOURNAL_VERSION:
+    if state.started.get("version") == _RESTORE_JOURNAL_VERSION:
         existing_nonce = state.started.get("operation_nonce")
         if isinstance(existing_nonce, str):
             expected_start["operation_nonce"] = existing_nonce
@@ -543,7 +633,7 @@ def _prepare_restore_journal(
                 "event": "journal_upgrade",
                 "backup_id": backup_id,
                 "from_version": 1,
-                "to_version": _contracts_module._RESTORE_JOURNAL_VERSION,
+                "to_version": _RESTORE_JOURNAL_VERSION,
                 "operation_nonce": operation_nonce,
                 "archive_sha256": archive_sha256,
                 "provider_ref": current_provider_ref,
@@ -551,7 +641,7 @@ def _prepare_restore_journal(
         )
         # Re-read so callers use the effective v2 identity immediately. A
         # stale v1 state must never perform a backup-id-only marker lookup.
-        state = _load_restore_journal(path)
+        state = load_restore_journal(path)
     expected_keys = {blob.key for blob in blobs}
     if not set(state.intents).issubset(expected_keys) or not set(
         state.published
@@ -566,9 +656,7 @@ def _prepare_restore_journal(
     return state
 
 
-def _journal_intent_matches(
-    event: dict[str, object], blob: _contracts_module._StagedBlob
-) -> bool:
+def _journal_intent_matches(event: dict[str, object], blob: StagedBlob) -> bool:
     generation = event.get("generation")
     required = {
         "event": "intent",
@@ -628,6 +716,19 @@ def _receipt_from_event(event: dict[str, object]) -> CreationReceipt:
     )
 
 
+def published_receipt(event: dict[str, object], blob: StagedBlob) -> CreationReceipt:
+    """The receipt a journal kept for a file, refused when it is another file's."""
+    receipt = _receipt_from_event(event)
+    if (
+        receipt.key != blob.key
+        or receipt.size != blob.size
+        or receipt.namespace != blob.namespace
+        or event.get("sha256") != blob.sha256
+    ):
+        raise RestoreConflictError("restore_journal_mismatch")
+    return receipt
+
+
 def _journal_binding(started: dict[str, object]) -> dict[str, object]:
     binding = {
         "backup_id": started["backup_id"],
@@ -640,20 +741,105 @@ def _journal_binding(started: dict[str, object]) -> dict[str, object]:
     return binding
 
 
-def _published_restore_event(item: _contracts_module._AppliedBlob) -> dict[str, object]:
+def _bound(state: RestoreJournalState, event: dict[str, object]) -> dict[str, object]:
+    """Bind an event to its operation. A v1 journal has no identity to bind to."""
+    if state.started.get("version") != _RESTORE_JOURNAL_VERSION:
+        return event
+    return {**event, **_journal_binding(state.started)}
+
+
+def record_cache_pin(path: Path, state: RestoreJournalState, cache_path: Path) -> None:
+    """Keep the downloaded archive until this restore no longer needs it."""
+    if str(cache_path) in state.cache_paths:
+        return
+    event: dict[str, object] = {"event": "cache_pinned", "cache_path": str(cache_path)}
+    _append_restore_journal(path, _bound(state, event))
+    state.cache_paths.add(str(cache_path))
+
+
+def record_intent(path: Path, state: RestoreJournalState, blob: StagedBlob) -> None:
+    """Announce a file before the restore creates it or adopts the one there."""
+    generation = state.generations.get(blob.key, 0) + 1
+    event = _bound(
+        state,
+        {
+            "event": "intent",
+            "key": blob.key,
+            "size": blob.size,
+            "sha256": blob.sha256,
+            "namespace": blob.namespace,
+            "generation": generation,
+        },
+    )
+    _append_restore_journal(path, event)
+    state.intents[blob.key] = event
+    state.generations[blob.key] = generation
+
+
+def record_publication(
+    path: Path, state: RestoreJournalState, item: AppliedBlob
+) -> None:
+    """Keep the proof of a file that is now in place."""
     receipt = item.receipt
-    return {
-        "event": "published",
-        "key": item.key,
-        "generation": item.generation,
-        "size": receipt.size,
-        "sha256": item.sha256,
-        "token": receipt.token,
-        "backend": receipt.backend,
-        "namespace": receipt.namespace,
-        "etag": receipt.etag,
-        "version_id": receipt.version_id,
-        "device": receipt.device,
-        "inode": receipt.inode,
-        "ctime_ns": receipt.ctime_ns,
+    event = _bound(
+        state,
+        {
+            "event": "published",
+            "key": item.key,
+            "generation": item.generation,
+            "size": receipt.size,
+            "sha256": item.sha256,
+            "token": receipt.token,
+            "backend": receipt.backend,
+            "namespace": receipt.namespace,
+            "etag": receipt.etag,
+            "version_id": receipt.version_id,
+            "device": receipt.device,
+            "inode": receipt.inode,
+            "ctime_ns": receipt.ctime_ns,
+        },
+    )
+    _append_restore_journal(path, event)
+    state.published[item.key] = event
+
+
+def record_retraction(
+    path: Path, state: RestoreJournalState, key: str, generation: int
+) -> None:
+    """Withdraw a file that is no longer there, so its key can be announced again."""
+    event: dict[str, object] = {
+        "event": "retracted",
+        "key": key,
+        "generation": generation,
     }
+    _append_restore_journal(path, _bound(state, event))
+    state.intents.pop(key, None)
+    state.published.pop(key, None)
+
+
+def record_swap_intent(path: Path, state: RestoreJournalState) -> RestoreJournalState:
+    """Announce the database swap once. A retry reuses the intent it finds.
+
+    A second one would make the journal invalid and erase the ordering proof
+    around the point of no return.
+    """
+    if state.database_swap_intent:
+        return state
+    _append_restore_journal(path, _bound(state, {"event": "database_swap_intent"}))
+    return replace(state, database_swap_intent=True)
+
+
+def record_database_active(
+    path: Path, state: RestoreJournalState
+) -> RestoreJournalState:
+    """Acknowledge the database swap, unless the journal already does."""
+    if state.database_active:
+        return state
+    _append_restore_journal(path, _bound(state, {"event": "database_active"}))
+    return replace(state, database_active=True)
+
+
+def finish_restore_journal(path: Path, state: RestoreJournalState) -> None:
+    """Close the journal of a restore that did everything, then remove it."""
+    _append_restore_journal(path, _bound(state, {"event": "complete"}))
+    remove_restore_journal(path)

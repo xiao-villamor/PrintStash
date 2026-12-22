@@ -27,6 +27,7 @@
     "app/db/transactions.py",
     "app/modules/analytics/duckdb_metrics.py",
     "app/modules/analytics/metric_catalog.py",
+    "app/modules/backups/backup/archive_names.py",
     "app/modules/backups/backup_catalogue.py",
     "app/modules/backups/backup_replica_retry.py",
     "app/modules/backups/backup_replication.py",

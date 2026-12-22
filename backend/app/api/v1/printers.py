@@ -34,7 +34,7 @@ from sqlmodel import Session, col, select
 from app.api.command_actor import CommandActor, command_session, require_command_user
 from app.api.command_execution import run_command
 from app.api.edit_preconditions import edit_precondition
-from app.api.live_access import LiveAccess
+from app.api.live_access import SocketAccess
 from app.bootstrap.dependencies import get_hub, get_hub_from_ws
 from app.core.errors import OperationError
 from app.core.http import get_or_404
@@ -1687,7 +1687,7 @@ async def printer_ws(
         return
 
     await websocket.accept()
-    access = LiveAccess(
+    access = SocketAccess(
         websocket,
         partial(asyncio.to_thread, _may_watch, identity, printer_id),
         confirmed_at=confirmed_at,

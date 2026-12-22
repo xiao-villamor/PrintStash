@@ -67,10 +67,10 @@ def remote_archive(backup_env, monkeypatch):
         aws_access_key_id="test-access",
         aws_secret_access_key="test-secret",
     )
-    target = targets._BackupS3Target(
+    target = targets.BackupS3Target(
         client, "archive-bucket", "signature", "provider-ref"
     )
-    monkeypatch.setattr(targets, "_get_backup_s3_target", lambda: target)
+    monkeypatch.setattr(targets, "configured_s3_target", lambda: target)
     with Stubber(client) as stub:
 
         def create(payload=b"an archive body", **changes):

@@ -13,11 +13,11 @@ from unittest.mock import patch
 import pytest
 
 from app.modules.backups.backup import (
-    contracts,
     creation,
     restore,
     restore_blobs,
     restore_journal,
+    restore_staging,
 )
 from app.modules.storage.storage_backend import local
 from app.modules.storage.storage_backend.runtime import get_backend
@@ -103,7 +103,7 @@ class _Publication:
             staged.write_bytes(content)
             key = str(self.folder / f"{number}.stl")
             self.blobs.append(
-                contracts._StagedBlob(
+                restore_staging.StagedBlob(
                     key=key,
                     path=staged,
                     size=len(content),
@@ -118,13 +118,13 @@ class _Publication:
             get_backend().write_bytes(blob.path.read_bytes(), blob.key)
 
     def publish(self) -> None:
-        state = restore_journal._prepare_restore_journal(
+        state = restore_journal.prepare_restore_journal(
             self.journal,
             backup_id=self.folder.name,
             archive_sha256="b" * 64,
             blobs=self.blobs,
         )
-        restore_blobs._apply_staged_blobs(
+        restore_blobs.apply_staged_blobs(
             self.blobs,
             self.folder,
             journal_path=self.journal,
@@ -155,7 +155,7 @@ class TestRestoreOfALargeLibrary:
             publication = _Publication(backup_env, files)
             with _bytes_read_from(publication.journal) as sizes:
                 publication.publish()
-                restore_journal._load_restore_journal(publication.journal)
+                restore_journal.load_restore_journal(publication.journal)
             assert sum(sizes) >= publication.journal.stat().st_size
             read_per_file[files] = sum(sizes) / files
             publication.finish()
@@ -196,27 +196,30 @@ class TestCollisionPreflight:
         key = str(backup_env.data_dir / "part.stl")
         staged = tmp_path / "part.stl"
         staged.write_bytes(b"restored")
-        blob = contracts._StagedBlob(
+        blob = restore_staging.StagedBlob(
             key=key,
             path=staged,
             size=8,
             sha256=hashlib.sha256(b"restored").hexdigest(),
             namespace=backend.namespace_for(key),
         )
-        journal = None
+        journal = restore_journal.RestoreJournalState({}, {}, {}, {})
         blobs = [blob, blob] if case == "duplicate" else [blob]
         if case != "duplicate":
             backend.write_bytes(b"operator bytes", key)
         if case == "wrong-intent":
-            journal = contracts._RestoreJournalState(
+            journal = restore_journal.RestoreJournalState(
                 started={},
                 intents={key: {"sha256": "wrong"}},
                 published={},
                 generations={},
             )
         with pytest.raises(RestoreConflictError):
-            restore_blobs._apply_staged_blobs(
-                blobs, tmp_path / "rollback", journal_state=journal
+            restore_blobs.apply_staged_blobs(
+                blobs,
+                tmp_path / "rollback",
+                journal_path=tmp_path / ".restore-backup.journal",
+                journal_state=journal,
             )
         assert staged.read_bytes() == b"restored"
         assert backend.exists(key) is (case != "duplicate")

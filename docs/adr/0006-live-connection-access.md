@@ -1,6 +1,6 @@
 # Confirm the access of open WebSockets from the database
 
-A WebSocket is authorized when it opens and can stay open for days. Signing out, deactivating an account or removing a grant takes effect on the next HTTP request, so an open socket needs an equivalent of that next request. [LiveAccess](../../backend/app/api/live_access.py) supplies it for the events stream and the printer status stream.
+A WebSocket is authorized when it opens and can stay open for days. Signing out, deactivating an account or removing a grant takes effect on the next HTTP request, so an open socket needs an equivalent of that next request. [SocketAccess](../../backend/app/api/live_access.py) supplies it for the events stream and the printer status stream.
 
 ## Read the database instead of announcing revocations
 

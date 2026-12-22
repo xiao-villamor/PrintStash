@@ -1629,7 +1629,7 @@ class TestCheckBackups:
         def refuse(_meta, **_options):
             raise failure
 
-        monkeypatch.setattr(backup_downloads, "_download_backup_to_local", refuse)
+        monkeypatch.setattr(backup_downloads, "download_backup_to_local", refuse)
         with backup_env.new_session() as session:
             run = _make_run(
                 session, _make_user(session, "audit-owner"), VaultAuditMode.FULL
@@ -1683,9 +1683,7 @@ class TestCheckBackups:
             except Exception as exc:
                 raise BackupDestinationError("backup_remote_read_failed") from exc
 
-        monkeypatch.setattr(
-            backup_downloads, "_download_backup_to_local", cancel_midway
-        )
+        monkeypatch.setattr(backup_downloads, "download_backup_to_local", cancel_midway)
 
         with backup_env.new_session() as session:
             run = session.get_one(VaultAuditRun, run_id)

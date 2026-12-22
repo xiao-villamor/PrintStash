@@ -92,7 +92,7 @@ class TestRestoredLibraryAuthority:
             authority.authorization_revision = 7
             session.commit()
             before = revision(session)
-        restore_journal._stage_restore_marker(
+        restore_journal.stage_restore_marker(
             backup_env.db_file,
             "restore-epoch",
             operation_nonce="a" * 64,
@@ -131,7 +131,7 @@ class TestRestoredLibraryAuthority:
         event.listen(Session, "before_commit", fail_after_flush)
         try:
             with pytest.raises(OSError, match="private marker commit failed"):
-                restore_journal._stage_restore_marker(
+                restore_journal.stage_restore_marker(
                     backup_env.db_file,
                     "replacement",
                     operation_nonce="a" * 64,
@@ -158,7 +158,7 @@ class TestRestoredLibraryAuthority:
             session.exec(delete(LibraryRevision))
             session.commit()
         with pytest.raises(RuntimeError, match="restore_library_revision_missing"):
-            restore_journal._stage_restore_marker(
+            restore_journal.stage_restore_marker(
                 backup_env.db_file,
                 "replacement",
                 operation_nonce="a" * 64,
@@ -223,7 +223,7 @@ class TestRestoredLibraryAuthority:
         monkeypatch.setattr(restore_journal, "_append_restore_journal", append)
         monkeypatch.setattr(
             restore_journal,
-            "_stage_restore_marker",
+            "stage_restore_marker",
             lambda *_args, **_kwargs: pytest.fail("published epoch rotated on retry"),
         )
         restore.restore_backup(backup.id)
@@ -288,12 +288,12 @@ class TestFullDisk:
             ),
         )
         monkeypatch.setattr(
-            downloads, "_download_backup_to_local", lambda meta: Path(meta.path)
+            downloads, "download_backup_to_local", lambda meta: Path(meta.path)
         )
-        owned = downloads._require_backup_archive_owned
+        owned = downloads.require_backup_archive_owned
         monkeypatch.setattr(
             downloads,
-            "_require_backup_archive_owned",
+            "require_backup_archive_owned",
             lambda meta: owned(replace(meta, location="local")),
         )
         append = restore_journal._append_restore_journal
@@ -327,7 +327,7 @@ class TestFullDisk:
             raise OSError(errno.ENOSPC, "No space left on device")
 
         with monkeypatch.context() as full:
-            full.setattr(restore_journal, "_stage_restore_marker", no_room)
+            full.setattr(restore_journal, "stage_restore_marker", no_room)
             with pytest.raises(OSError, match="No space left"):
                 restore.restore_backup(backup_id)
         assert not blob.exists()
@@ -350,7 +350,7 @@ class TestFileLostWhileWaiting:
             raise KeyboardInterrupt
 
         with monkeypatch.context() as dying:
-            dying.setattr(snapshot, "_restore_database_from_path", die)
+            dying.setattr(snapshot, "restore_database_from_path", die)
             for _attempt in range(2):
                 blob.unlink()
                 with pytest.raises(KeyboardInterrupt):
@@ -393,14 +393,14 @@ class TestRestoredTelemetry:
     ) -> None:
         vault = a_vault_with_a_past(backup_env, Past.BLOBS_LOST)
         live = vault.contents().telemetry
-        swap = snapshot._restore_database_from_path
+        swap = snapshot.restore_database_from_path
 
         def lose_the_ledger(database: Path) -> None:
             swap(database)
             (database.parent / ARTIFACT).unlink()
 
         with monkeypatch.context() as losing:
-            losing.setattr(snapshot, "_restore_database_from_path", lose_the_ledger)
+            losing.setattr(snapshot, "restore_database_from_path", lose_the_ledger)
             with pytest.raises(
                 RestoreConflictError, match="restore_post_swap_recovery_required"
             ):
@@ -426,7 +426,7 @@ class TestRestoreOutcome:
             raise KeyboardInterrupt
 
         with monkeypatch.context() as dying:
-            dying.setattr(restore_journal, "_remove_restore_journal", die)
+            dying.setattr(restore_journal, "remove_restore_journal", die)
             with pytest.raises(KeyboardInterrupt):
                 restore.restore_backup(backup.id)
 
