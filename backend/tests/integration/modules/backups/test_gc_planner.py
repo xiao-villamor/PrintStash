@@ -22,6 +22,7 @@ import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
 import app.runtime.maintenance as backup_maintenance
 from app.core.config import _overlay
+from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db.models import (
     Collection,
@@ -35,7 +36,11 @@ from app.db.models import (
     RestoreMarker,
 )
 from app.modules.backups import gc_planner
-from app.modules.storage.storage_backend.contracts import StorageTier
+from app.modules.backups.backup_catalogue import BackupIdentityConflictError
+from app.modules.storage.storage_backend.contracts import (
+    StorageConfigurationError,
+    StorageTier,
+)
 from app.modules.storage.storage_backend.s3 import S3StorageBackend
 from app.modules.storage.storage_deletion import enqueue_owned_key
 from app.modules.storage.storage_identity import independent_evidence, s3_target
@@ -577,6 +582,65 @@ class TestApproveGcPlan:
         assert gc_planner.find_backup_witness() is None
 
     @pytest.mark.parametrize(
+        "failure",
+        [
+            OperationError("backup_source_unavailable", kind=ErrorKind.UNAVAILABLE),
+            FileNotFoundError("unreadable"),
+            BackupIdentityConflictError("backup_identity_conflict"),
+            StorageConfigurationError("storage_connection_invalid"),
+        ],
+        ids=["unavailable", "gone", "ambiguous", "misconfigured"],
+    )
+    def test_an_unreadable_backup_does_not_hide_a_readable_one(
+        self, monkeypatch: pytest.MonkeyPatch, failure: Exception
+    ) -> None:
+        candidates = [
+            backup_contracts.BackupMeta(
+                id=backup_id,
+                created_at=utcnow().isoformat(),
+                path=f"{backup_id}.tar.gz",
+                location="s3",
+                provider_ref="2" * 64,
+                size_bytes=1,
+                storage_backend="local",
+                file_count=1,
+                app_version="0.13.0",
+                archive_sha256="a" * 64,
+                source_ref=backup_id,
+                namespace="backups",
+            )
+            for backup_id in ("unreadable", "readable")
+        ]
+        monkeypatch.setattr(gc_planner, "_active_provider_ref", lambda: "1" * 64)
+        monkeypatch.setattr(backup_catalogue, "list_backup_sources", lambda: candidates)
+        monkeypatch.setattr(
+            backup_targets,
+            "_get_backup_s3_target",
+            lambda: backup_targets._BackupS3Target(
+                None, "backups", "signature", "2" * 64, ""
+            ),
+        )
+
+        def verify(backup_id: str, *, source_ref: str):
+            if backup_id == "unreadable":
+                raise failure
+            return backup_contracts.BackupVerification(
+                backup_id=backup_id,
+                valid=True,
+                app_compatible=True,
+                manifest_version="3",
+                checked_members=1,
+                findings=[],
+            )
+
+        monkeypatch.setattr(backup_verification, "verify_backup", verify)
+
+        witness = gc_planner.find_backup_witness()
+
+        assert witness is not None
+        assert witness.backup_id == "readable"
+
+    @pytest.mark.parametrize(
         ("mutation", "error"),
         [
             ("digest", "gc_digest_changed"),
@@ -757,6 +821,7 @@ class TestFinalizeGcPlan:
             "target",
             "archive",
             "compatibility",
+            "unreadable",
             "active-tier",
         ],
     )
@@ -813,6 +878,14 @@ class TestFinalizeGcPlan:
             meta.archive_sha256 = "c" * 64
         elif mutation == "compatibility":
             verification.app_compatible = False
+        elif mutation == "unreadable":
+
+            def unreadable(*_args, **_kwargs):
+                raise OperationError(
+                    "backup_source_unavailable", kind=ErrorKind.UNAVAILABLE
+                )
+
+            monkeypatch.setattr(backup_verification, "verify_backup", unreadable)
         else:
             backend = gc_planner.get_backend()
             monkeypatch.setattr(
