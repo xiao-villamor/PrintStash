@@ -25,10 +25,14 @@ server from it onto a new copy of the database. Use `--isolated` to confirm a fa
 it replaces every process. A reset does the same by itself when the sources changed.
 
 Close browser contexts before a reset. Their cookies and open pages belong to the
-previous run. Read `diagnose` first too, because a reset empties the logs.
+previous run, and the server rejects that session. Read `diagnose` first too, because a reset empties the logs.
+
+In a spec, call `clean` from a fixture or an `afterAll` hook. Playwright abandons the
+body of an interrupted test, so its `finally` never runs and the services would go on.
 
 The migrated database and web bundle are built once per content of their sources under
 `../.harness/`, read-only. A new migration head is a new template. Delete the directory
 to reclaim space while no installation runs.
 
-`pnpm test:e2e:harness` tests the harness itself. It needs no browser.
+`pnpm test:e2e:harness` tests the harness itself, on every pull request too. One test
+signs in through Chromium. Add `--grep-invert "browser session"` to run without a browser.

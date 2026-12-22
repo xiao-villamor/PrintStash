@@ -654,7 +654,12 @@ class TestQuickGate:
             assert f"{excluded}.py::" not in result.stdout
 
     @pytest.mark.parametrize(
-        ("script", "folder"), [("test:mesh", "mesh"), ("test:e2e:pr", "pr-smoke")]
+        ("script", "folder"),
+        [
+            ("test:mesh", "mesh"),
+            ("test:e2e:pr", "pr-smoke"),
+            ("test:e2e:harness", "harness"),
+        ],
     )
     def test_rejects_retry_only_browser_passes(self, script: str, folder: str) -> None:
         job = _workflow("ci.yml")["jobs"]["browser-smoke"]

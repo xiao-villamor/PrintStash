@@ -5,7 +5,7 @@
  * Processes and ports are checked with `ps` and plain sockets, never with the harness's
  * own process search, which would share its blind spots.
  */
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -14,6 +14,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -21,7 +22,7 @@ import { createServer } from "node:http";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, test as base } from "@playwright/test";
+import { expect, test as base, type Page } from "@playwright/test";
 import {
   clean,
   diagnose,
@@ -103,7 +104,31 @@ const storedFiles = ({ dataRoot }: Installation) =>
 
 const digest = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
-const test = base.extend<{ home: string }>({
+const detachedWorkers = () => running().filter(({ command }) => command === "sleep 7311");
+
+const test = base.extend<{
+  forked: ChildProcess;
+  home: string;
+  pair: [string, string];
+  scratch: string;
+}>({
+  // oxlint-disable-next-line no-empty-pattern -- Playwright reads a fixture's dependencies from this pattern.
+  forked: async ({}, provide) => {
+    const worker = "subprocess.Popen(['sleep', '7311'], env={}, start_new_session=True)";
+    const server = `import subprocess; subprocess.Popen(["${PYTHON}", "-c", "import subprocess; ${worker}"]); __import__("time").sleep(7312)`;
+    const parent = spawn(
+      PYTHON,
+      ["-m", "tests.fork_server", "time:time", "timeit", "-n1", "-r1", server],
+      { cwd: BACKEND, stdio: "ignore" },
+    );
+    try {
+      await provide(parent);
+    } finally {
+      const children = running().filter((found) => found.parent === parent.pid);
+      parent.kill("SIGKILL");
+      for (const { pid } of [...children, ...detachedWorkers()]) signalTo(pid, "SIGKILL");
+    }
+  },
   // oxlint-disable-next-line no-empty-pattern -- Playwright reads a fixture's dependencies from this pattern.
   home: async ({}, provide, info) => {
     const home = info.outputPath("installation");
@@ -112,6 +137,24 @@ const test = base.extend<{ home: string }>({
       await provide(home);
     } finally {
       await clean(home);
+    }
+  },
+  // oxlint-disable-next-line no-empty-pattern -- Playwright reads a fixture's dependencies from this pattern.
+  scratch: async ({}, provide, info) => {
+    const scratch = info.outputPath("scratch");
+    mkdirSync(scratch, { recursive: true });
+    try {
+      await provide(scratch);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  },
+  pair: async ({ scratch }, provide) => {
+    const pair: [string, string] = [join(scratch, "one"), join(scratch, "two")];
+    try {
+      await provide(pair);
+    } finally {
+      await Promise.all(pair.map(clean));
     }
   },
 });
@@ -147,29 +190,25 @@ test.describe("start", () => {
     expect(existsSync(home)).toBe(false);
   });
 
-  test("lets two installations share a vault path without sharing files", async ({ home }) => {
-    const vault = join(home, "vault");
-    const [one, two] = [join(home, "one"), join(home, "two")];
-    mkdirSync(home, { recursive: true });
-    try {
-      const first = await start(one, { admin: ADMIN, vault });
-      const second = await start(two, { admin: ADMIN, vault });
-      const owner = await session(first, ADMIN);
-      await owner.finished(await owner.upload("only-in-one", "orca"));
+  test("lets two installations share a vault path without sharing files", async ({
+    pair: [one, two],
+    scratch,
+  }) => {
+    const vault = join(scratch, "vault");
+    const first = await start(one, { admin: ADMIN, vault });
+    const second = await start(two, { admin: ADMIN, vault });
+    const owner = await session(first, ADMIN);
+    await owner.finished(await owner.upload("only-in-one", "orca"));
 
-      for (const { api } of [first, second]) {
-        const { storage } = await (await fetch(`${api}/api/v1/health`)).json();
-        expect(storage.diagnostics.roots).toContainEqual(
-          expect.objectContaining({ role: "data", path: join(vault, "files") }),
-        );
-      }
-      expect((await observe(one)).library?.models).toEqual(["only-in-one"]);
-      expect((await observe(two)).library?.models).toEqual([]);
-      expect(readdirSync(vault)).toEqual([]);
-    } finally {
-      await Promise.all([clean(one), clean(two)]);
-      execFileSync("rm", ["-rf", home]);
+    for (const { api } of [first, second]) {
+      const { storage } = await (await fetch(`${api}/api/v1/health`)).json();
+      expect(storage.diagnostics.roots).toContainEqual(
+        expect.objectContaining({ role: "data", path: join(vault, "files") }),
+      );
     }
+    expect((await observe(one)).library?.models).toEqual(["only-in-one"]);
+    expect((await observe(two)).library?.models).toEqual([]);
+    expect(readdirSync(vault)).toEqual([]);
   });
 });
 
@@ -266,6 +305,48 @@ test.describe("reset", () => {
     await reset(home);
 
     expect((await diagnose(home)).failing).toEqual([]);
+  });
+});
+
+test.describe("browser session", () => {
+  test.use({ serviceWorkers: "block" });
+
+  const upload = (page: Page) => page.getByRole("button", { name: "Upload", exact: true });
+  const signIn = async (page: Page) => {
+    await page.getByLabel("Username").fill(ADMIN.username);
+    await page.getByLabel("Password", { exact: true }).fill(ADMIN.password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(upload(page)).toBeVisible();
+  };
+
+  test("ends with a reset until the user signs in again", async ({ home, page }) => {
+    const { origin } = await start(home, { admin: ADMIN });
+    const cookie = async () => {
+      const cookies = await page.context().cookies(origin);
+      const [{ value }] = cookies.filter(({ name }) => name === "printstash_session");
+      return `printstash_session=${value}`;
+    };
+    const account = async (Cookie: string) =>
+      (await fetch(`${origin}/api/v1/auth/me`, { headers: { Cookie } })).status;
+    await page.goto(`${origin}/login`);
+    await signIn(page);
+    await page.reload();
+    await expect(upload(page)).toBeVisible();
+    const previous = await cookie();
+    expect(await account(previous)).toBe(200);
+
+    await reset(home);
+
+    expect(await account(previous)).toBe(401);
+    await page.reload();
+    await expect(page).toHaveURL(`${origin}/login`);
+    await expect(upload(page)).toBeHidden();
+
+    await signIn(page);
+    await page.reload();
+    await expect(upload(page)).toBeVisible();
+    expect(await account(await cookie())).toBe(200);
+    expect(await account(previous)).toBe(401);
   });
 });
 
@@ -372,23 +453,20 @@ test.describe("clean", () => {
     expect(existsSync(home)).toBe(false);
   });
 
-  test("refuses a directory the harness did not create", async ({ home }) => {
-    mkdirSync(home, { recursive: true });
-    const file = join(home, "kept.txt");
+  test("refuses a directory the harness did not create", async ({ scratch }) => {
+    const file = join(scratch, "kept.txt");
     writeFileSync(file, "kept");
-    try {
-      await expect(clean(home)).rejects.toThrow("not an installation");
-      expect(readFileSync(file, "utf8")).toBe("kept");
-    } finally {
-      execFileSync("rm", ["-rf", home]);
-    }
+
+    await expect(clean(scratch)).rejects.toThrow("not an installation");
+
+    expect(readFileSync(file, "utf8")).toBe("kept");
   });
 });
 
 test.describe("database template", () => {
-  test("is replaced when a migration adds a head", async ({ home }) => {
-    const backend = join(home, "backend");
-    const cache = join(home, "cache");
+  test("is replaced when a migration adds a head", async ({ scratch }) => {
+    const backend = join(scratch, "backend");
+    const cache = join(scratch, "cache");
     for (const name of ["alembic", "app", "tests", "uv.lock"])
       cpSync(join(BACKEND, name), join(backend, name), { recursive: true });
     const headOf = (template: string) => {
@@ -399,22 +477,18 @@ test.describe("database template", () => {
         database.close();
       }
     };
-    try {
-      const before = await prepare(databaseTemplate(backend), { cache });
-      expect(await prepare(databaseTemplate(backend), { cache })).toBe(before);
-      const [{ version_num: head }] = headOf(before);
-      writeFileSync(
-        join(backend, "alembic/versions/ffffffffffff_harness_probe.py"),
-        `revision = "ffffffffffff"\ndown_revision = "${head}"\n\n\ndef upgrade():\n    pass\n`,
-      );
+    const before = await prepare(databaseTemplate(backend), { cache });
+    expect(await prepare(databaseTemplate(backend), { cache })).toBe(before);
+    const [{ version_num: head }] = headOf(before);
+    writeFileSync(
+      join(backend, "alembic/versions/ffffffffffff_harness_probe.py"),
+      `revision = "ffffffffffff"\ndown_revision = "${head}"\n\n\ndef upgrade():\n    pass\n`,
+    );
 
-      const migrated = await prepare(databaseTemplate(backend), { cache });
+    const migrated = await prepare(databaseTemplate(backend), { cache });
 
-      expect(migrated).not.toBe(before);
-      expect(headOf(migrated)).toEqual([{ version_num: "ffffffffffff" }]);
-    } finally {
-      execFileSync("rm", ["-rf", home]);
-    }
+    expect(migrated).not.toBe(before);
+    expect(headOf(migrated)).toEqual([{ version_num: "ffffffffffff" }]);
   });
 
   test("is never written by the installations that copy it", async ({ home }) => {
@@ -431,45 +505,26 @@ test.describe("database template", () => {
 });
 
 test.describe("web bundle", () => {
-  test("is built by two starts at once", async ({ home }) => {
-    const cache = join(home, "cache");
-    try {
-      const [one, two] = await Promise.all([
-        prepare(webBundle, { cache }),
-        prepare(webBundle, { cache }),
-      ]);
+  test("is built by two starts at once", async ({ scratch }) => {
+    const [one, two] = await Promise.all([
+      prepare(webBundle, { cache: scratch }),
+      prepare(webBundle, { cache: scratch }),
+    ]);
 
-      expect(one).toBe(two);
-      expect(readdirSync(cache)).toHaveLength(1);
-      expect(existsSync(join(one, "index.html"))).toBe(true);
-    } finally {
-      execFileSync("rm", ["-rf", home]);
-    }
+    expect(one).toBe(two);
+    expect(readdirSync(scratch)).toHaveLength(1);
+    expect(existsSync(join(one, "index.html"))).toBe(true);
   });
 });
 
 test.describe("fork server", () => {
-  test("ends a worker that detached itself completely", async () => {
-    const worker = "subprocess.Popen(['sleep', '7311'], env={}, start_new_session=True)";
-    const server = `import subprocess; subprocess.Popen(["${PYTHON}", "-c", "import subprocess; ${worker}"]); __import__("time").sleep(7312)`;
-    const parent = spawn(
-      PYTHON,
-      ["-m", "tests.fork_server", "time:time", "timeit", "-n1", "-r1", server],
-      { cwd: BACKEND, stdio: "ignore" },
-    );
-    const workers = () => running().filter(({ command }) => command === "sleep 7311");
-    try {
-      await expect.poll(() => workers().map((found) => found.parent)).toEqual([parent.pid]);
+  test("ends a worker that detached itself completely", async ({ forked }) => {
+    await expect.poll(() => detachedWorkers().map((found) => found.parent)).toEqual([forked.pid]);
 
-      parent.kill("SIGHUP");
+    forked.kill("SIGHUP");
 
-      await expect.poll(workers).toEqual([]);
-      expect(parent.exitCode).toBeNull();
-    } finally {
-      const children = running().filter((found) => found.parent === parent.pid);
-      parent.kill("SIGKILL");
-      for (const { pid } of [...children, ...workers()]) signalTo(pid, "SIGKILL");
-    }
+    await expect.poll(detachedWorkers).toEqual([]);
+    expect(forked.exitCode).toBeNull();
   });
 
   test("keeps the data across a restart the administrator requests", async ({ home }) => {
