@@ -1,0 +1,127 @@
+import { createHash } from "node:crypto";
+import type { Stored, StoredModel } from "./judge.ts";
+
+/** The view could not be read, for a reason that says nothing about the product. */
+export class Unreachable extends Error {}
+/** The product is running and failed to answer a read. */
+export class ReadFailed extends Error {}
+
+const PAGE = 200;
+const READ_TIMEOUT_MS = 15_000;
+const OPEN_JOB = new Set(["queued", "running", "interrupted"]);
+const OPEN_DERIVATIVE = new Set(["pending", "queued", "running"]);
+const NOT_ALLOWED = new Set([401, 403, 429]);
+
+export const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+/** Fetch from a service. A service that does not answer in time is unreachable. */
+export async function reach(url: string, init: RequestInit = {}): Promise<Response> {
+  const { pathname } = new URL(url);
+  let response: Response;
+  try {
+    response = await fetch(url, { ...init, signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+  } catch (error) {
+    throw new Unreachable(`${pathname} did not answer`, { cause: error });
+  }
+  if (NOT_ALLOWED.has(response.status))
+    throw new Unreachable(`${pathname} refused the observer: ${response.status}`);
+  if (!response.ok) throw new ReadFailed(`${pathname} answered ${response.status}`);
+  return response;
+}
+
+type ApiCollection = { id: number; name: string; path: string; parent_id: number | null };
+type ApiModel = {
+  id: number;
+  name: string;
+  description: string | null;
+  tags: string[];
+  collection_id: number | null;
+  starred: boolean;
+  files: { id: number; original_filename: string; file_type: string }[];
+};
+type ApiJob = { job_id: string; kind: string; state: string; error: string | null };
+
+export type Work = { open: string[]; failed: { id: string; kind: string; error: string }[] };
+
+/** The public API, read as an administrator with a session of its own. */
+export async function connect(api: string, admin: { username: string; password: string }) {
+  const login = await reach(`${api}/api/v1/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(admin),
+  });
+  const { access_token: token }: { access_token: string } = await login.json();
+  const read = (path: string) =>
+    reach(`${api}/api/v1/${path}`, { headers: { Authorization: `Bearer ${token}` } });
+  const json = async <T>(path: string): Promise<T> => (await read(path)).json();
+  const all = async <T>(path: string): Promise<T[]> => {
+    const entries: T[] = [];
+    for (;;) {
+      const page = await json<T[]>(`${path}?limit=${PAGE}&offset=${entries.length}`);
+      entries.push(...page);
+      if (page.length < PAGE) return entries;
+    }
+  };
+
+  const modelOf = async (id: number, pathOf: (id: number) => string): Promise<StoredModel> => {
+    const model = await json<ApiModel>(`models/${id}`);
+    const files = model.files.map(async (file) => {
+      const body = await (await read(`files/${file.id}/download`)).arrayBuffer();
+      return { name: file.original_filename, sha256: sha256(new Uint8Array(body)) };
+    });
+    return {
+      id,
+      name: model.name,
+      description: model.description ?? "",
+      tags: model.tags,
+      collection: model.collection_id === null ? null : pathOf(model.collection_id),
+      favorite: model.starred,
+      files: await Promise.all(files),
+      gcodes: model.files.filter(({ file_type: type }) => type === "gcode").length,
+    };
+  };
+
+  const stored = async (): Promise<Stored> => {
+    const [listed, trash, collections, trashedCollections] = await Promise.all([
+      all<{ id: number }>("models"),
+      all<{ id: number; name: string }>("models/trash"),
+      json<ApiCollection[]>("collections"),
+      json<{ name: string }[]>("collections/trash"),
+    ]);
+    const pathOf = (id: number): string => {
+      const found = collections.find((collection) => collection.id === id);
+      if (!found) throw new ReadFailed(`collection ${id} is used and not listed`);
+      return found.parent_id === null ? found.name : `${pathOf(found.parent_id)}/${found.name}`;
+    };
+    return {
+      models: await Promise.all(listed.map(({ id }) => modelOf(id, pathOf))),
+      trash: trash.map(({ id, name }) => ({ id, name })),
+      collections: collections.map(({ id, path }) => ({ id, path: pathOf(id), address: path })),
+      trashedCollections: trashedCollections.map(({ name }) => name),
+    };
+  };
+
+  const work = async (): Promise<Work> => {
+    const jobs = await json<ApiJob[]>("jobs?include_system=true&terminal_limit=100");
+    const failed = jobs
+      .filter(({ state }) => state === "failed")
+      .map(({ job_id: id, kind, error }) => ({ id, kind, error: error ?? "no reason" }));
+    const open = jobs.filter(({ state }) => OPEN_JOB.has(state)).map(({ kind }) => kind);
+    if (open.length) return { open, failed };
+    const listed = await all<{ id: number }>("models");
+    const files = await Promise.all(
+      listed.map(async ({ id }) => (await json<ApiModel>(`models/${id}`)).files),
+    );
+    const derived = await Promise.all(
+      files
+        .flat()
+        .map(({ id }) => json<{ kind: string; state: string }[]>(`files/${id}/derivatives`)),
+    );
+    const unfinished = derived
+      .flat()
+      .filter(({ state }) => OPEN_DERIVATIVE.has(state))
+      .map(({ kind }) => `derived ${kind}`);
+    return { open: unfinished, failed };
+  };
+  return { stored, work, secrets: [token, admin.password] };
+}

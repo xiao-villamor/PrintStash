@@ -1,0 +1,530 @@
+import type { Action, Model, Order, Trashed, TrashedCollection, World } from "./world.ts";
+
+export const KINDS = [
+  "missing",
+  "returned",
+  "duplicated",
+  "unexpected",
+  "replaced",
+  "bytes-changed",
+  "field-changed",
+  "half-applied",
+  "refused-but-changed",
+  "refused-in-silence",
+  "work-failed",
+  "api-error",
+  "page-disagrees",
+  "reload-disagrees",
+  "command-missing",
+  "command-extra",
+  "command-wrong-file",
+  "page-error",
+  "console-error",
+  "request-unhandled",
+] as const;
+export type Kind = (typeof KINDS)[number];
+
+export type Discrepancy = { kind: Kind; subject: string; expected: string; found: string };
+
+export type StoredModel = Model & { id: number; gcodes: number };
+export type StoredCollection = { id: number; path: string; address: string };
+
+/** What the public API holds. A collection has a `path` of names and its product `address`. */
+export type Stored = {
+  models: StoredModel[];
+  trash: { id: number; name: string }[];
+  collections: StoredCollection[];
+  trashedCollections: string[];
+};
+
+/**
+ * One list a page shows, such as its Model cards. It is incomplete when the page says it
+ * holds more than it lists, and then only what is listed can be judged.
+ */
+export type Fact = { name: string; values: string[]; complete: boolean };
+/** `deep` is whether the Library says that it includes the Models of subfolders. */
+export type Shown = { address: string; facts: Fact[]; alerts: string[]; deep: boolean };
+
+/**
+ * The commands a printer received since the last verdict, and every file it holds now.
+ * A file is `fresh` when it was written since then.
+ */
+export type Printed = {
+  commands: string[];
+  files: { path: string; sha256: string; fresh: boolean }[];
+};
+
+/**
+ * What the browser reported. `notices` counts those the user had when the request began, and
+ * `recovered` says whether the same request succeeded later.
+ */
+export type Problem =
+  | { kind: "page-error" | "console-error"; text: string }
+  | {
+      kind: "request";
+      method: string;
+      address: string;
+      reason: string;
+      notices: number;
+      recovered: boolean;
+    };
+
+export type Told = { action: Action; from: number; to: number | null };
+
+const say = (values: string[]) => (values.length ? values.toSorted().join(", ") : "nothing");
+const quote = (value: string | null) => (value === null ? "none" : JSON.stringify(value));
+const short = (sha256: string) => sha256.slice(0, 12);
+
+function minus<T>(from: T[], taken: T[], same: (a: T, b: T) => boolean): T[] {
+  const left = [...taken];
+  return from.filter((entry) => {
+    const at = left.findIndex((other) => same(entry, other));
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+}
+
+const sameText = (a: string, b: string) => a === b;
+
+function filesOf(expected: Model, found: StoredModel): Discrepancy[] {
+  const same = (a: { sha256: string }, b: { sha256: string }) => a.sha256 === b.sha256;
+  const gone = minus(expected.files, found.files, same);
+  const added = minus(found.files, expected.files, same);
+  const changed = gone.flatMap((file) => {
+    const now = added.find(({ name }) => name === file.name);
+    return now ? [{ file, now }] : [];
+  });
+  const lost = gone.filter((file) => !changed.some((pair) => pair.file === file));
+  const extra = added.filter((file) => !changed.some(({ now }) => now === file));
+  const subject = (name: string) => `file ${name} of ${expected.name}`;
+  return [
+    ...changed.map(({ file, now }) => ({
+      kind: "bytes-changed" as const,
+      subject: subject(file.name),
+      expected: short(file.sha256),
+      found: short(now.sha256),
+    })),
+    ...lost.map(({ name, sha256 }) => ({
+      kind: "missing" as const,
+      subject: subject(name),
+      expected: short(sha256),
+      found: "no such file",
+    })),
+    ...extra.map((file) => ({
+      kind: expected.files.some((own) => same(own, file))
+        ? ("duplicated" as const)
+        : ("unexpected" as const),
+      subject: subject(file.name),
+      expected: `${expected.files.length} files`,
+      found: `${found.files.length} files`,
+    })),
+  ];
+}
+
+function detailsOf(expected: Model, found: StoredModel): Discrepancy[] {
+  const read = (model: Model) => ({
+    name: quote(model.name),
+    description: quote(model.description),
+    tags: say(model.tags),
+    collection: quote(model.collection),
+    favorite: String(model.favorite),
+  });
+  const before = read(expected);
+  const now = read(found);
+  const fields = ["name", "description", "tags", "collection", "favorite"] as const;
+  return fields
+    .filter((field) => before[field] !== now[field])
+    .map((field) => ({
+      kind: "field-changed" as const,
+      subject: `${field} of ${expected.name}`,
+      expected: before[field],
+      found: now[field],
+    }));
+}
+
+type Pair = { expected: Model; found: StoredModel };
+
+/** Match what the user has with what is stored, by identity where it is known, then by name. */
+export function pairModels(expected: Model[], stored: StoredModel[]) {
+  const pairs: Pair[] = [];
+  let lost = expected;
+  let extra = stored;
+  const match = (same: (model: Model, other: StoredModel) => boolean) => {
+    for (const model of lost) {
+      const found = extra.find((other) => same(model, other));
+      if (!found) continue;
+      pairs.push({ expected: model, found });
+      lost = lost.filter((other) => other !== model);
+      extra = extra.filter((other) => other !== found);
+    }
+  };
+  match((model, other) => model.id === other.id);
+  match(
+    (model, other) =>
+      model.name === other.name &&
+      model.files.some(({ sha256 }) => other.files.some((file) => file.sha256 === sha256)),
+  );
+  match((model, other) => model.name === other.name);
+  return { pairs, lost, extra };
+}
+
+function modelsOf(world: World, stored: Stored): Discrepancy[] {
+  const { pairs, lost, extra } = pairModels(world.models, stored.models);
+  const trashed = (name: string) => stored.trash.some((entry) => entry.name === name);
+  const removed = [...world.trash.map(({ name }) => name), ...world.purged];
+  const surplus = (name: string) => {
+    if (world.models.some((model) => model.name === name)) return "duplicated" as const;
+    return removed.includes(name) ? ("returned" as const) : ("unexpected" as const);
+  };
+  return [
+    ...pairs.flatMap(({ expected, found }) => [
+      ...(expected.id !== null && expected.id !== found.id
+        ? [
+            {
+              kind: "replaced" as const,
+              subject: `Model ${expected.name}`,
+              expected: `/models/${expected.id}`,
+              found: `/models/${found.id}`,
+            },
+          ]
+        : []),
+      ...detailsOf(expected, found),
+      ...filesOf(expected, found),
+    ]),
+    ...lost.map(({ name }) => ({
+      kind: "missing" as const,
+      subject: `Model ${name}`,
+      expected: "in the Library",
+      found: trashed(name) ? "in Trash" : "nowhere",
+    })),
+    ...extra.map(({ name }) => ({
+      kind: surplus(name),
+      subject: `Model ${name}`,
+      expected: `${world.models.filter((model) => model.name === name).length} in the Library`,
+      found: `${stored.models.filter((model) => model.name === name).length} in the Library`,
+    })),
+  ];
+}
+
+function trashOf(world: World, stored: Stored): Discrepancy[] {
+  const byName = (a: { name: string }, b: { name: string }) => a.name === b.name;
+  const inLibrary = (name: string) =>
+    stored.models.filter((model) => model.name === name).length >
+    world.models.filter((model) => model.name === name).length;
+  const wanted = (name: string) => world.models.some((model) => model.name === name);
+  const lost = minus<{ name: string }>(world.trash, stored.trash, byName);
+  const extra = minus<{ name: string }>(stored.trash, world.trash, byName);
+  return [
+    ...lost
+      .filter(({ name }) => !inLibrary(name))
+      .map(({ name }) => ({
+        kind: "missing" as const,
+        subject: `Model ${name}`,
+        expected: "in Trash",
+        found: "nowhere",
+      })),
+    ...extra
+      .filter(({ name }) => !wanted(name) || stored.models.some((model) => model.name === name))
+      .map(({ name }) => ({
+        kind: world.purged.includes(name)
+          ? ("returned" as const)
+          : wanted(name) || world.trash.some((entry) => entry.name === name)
+            ? ("duplicated" as const)
+            : ("unexpected" as const),
+        subject: `Model ${name}`,
+        expected: "not in Trash",
+        found: "in Trash",
+      })),
+  ];
+}
+
+const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+const listedInTrash = (entries: TrashedCollection[]) =>
+  entries
+    .filter(
+      ({ collection }) => !entries.some((above) => collection.startsWith(`${above.collection}/`)),
+    )
+    .map(({ collection }) => leaf(collection));
+
+function collectionsOf(world: World, stored: Stored): Discrepancy[] {
+  const paths = stored.collections.map(({ path }) => path);
+  const buried = world.trashedCollections.flatMap((entry) => entry.paths);
+  const trashed = listedInTrash(world.trashedCollections);
+  return [
+    ...minus(world.collections, paths, sameText).map((path) => ({
+      kind: "missing" as const,
+      subject: `collection ${path}`,
+      expected: "in the Library",
+      found: stored.trashedCollections.includes(leaf(path)) ? "in Trash" : "nowhere",
+    })),
+    ...minus(paths, world.collections, sameText).map((path) => ({
+      kind: world.collections.includes(path)
+        ? ("duplicated" as const)
+        : buried.includes(path)
+          ? ("returned" as const)
+          : ("unexpected" as const),
+      subject: `collection ${path}`,
+      expected: "not in the Library",
+      found: "in the Library",
+    })),
+    ...minus(trashed, stored.trashedCollections, sameText)
+      .filter((name) => !paths.some((path) => leaf(path) === name))
+      .map((name) => ({
+        kind: "missing" as const,
+        subject: `collection ${name}`,
+        expected: "in Trash",
+        found: "nowhere",
+      })),
+    ...minus(stored.trashedCollections, trashed, sameText)
+      .filter((name) => !world.collections.some((path) => leaf(path) === name))
+      .map((name) => ({
+        kind: "returned" as const,
+        subject: `collection ${name}`,
+        expected: "not in Trash",
+        found: "in Trash",
+      })),
+  ];
+}
+
+/** Everything the store has wrong about one world. */
+export function compareStored(world: World, stored: Stored): Discrepancy[] {
+  return [...modelsOf(world, stored), ...trashOf(world, stored), ...collectionsOf(world, stored)];
+}
+
+const UPLOAD = "POST /server/files/upload";
+const START = /^POST \/printer\/print\/start\?(?:.*&)?filename=([^&]+)/;
+
+/** Everything a printer received that differs from what the user confirmed. */
+export function comparePrinted(orders: Order[], { commands, files }: Printed): Discrepancy[] {
+  const uploads = commands.filter((line) => line === UPLOAD).length;
+  const others = commands.filter((line) => line !== UPLOAD && !START.test(line));
+  const startsOf = commands.flatMap((line) => {
+    const path = START.exec(line)?.[1];
+    if (path === undefined) return [];
+    const name = decodeURIComponent(path.replaceAll("+", " "));
+    return [files.find((file) => file.path === name)?.sha256 ?? `unknown file ${name}`];
+  });
+  const wanted = orders.filter(({ start }) => start).map(({ sha256 }) => sha256);
+  const absent = minus(wanted, startsOf, sameText);
+  const surplus = minus(startsOf, wanted, sameText);
+  const swapped = Math.min(absent.length, surplus.length);
+  const fresh = files.filter((file) => file.fresh).map(({ sha256 }) => sha256);
+  const undelivered = [...new Set(orders.map(({ sha256 }) => sha256))].filter(
+    (sha256) => !fresh.includes(sha256),
+  );
+  const finding = (kind: Kind, subject: string, expected: string, found: string) => ({
+    kind,
+    subject,
+    expected,
+    found,
+  });
+  return [
+    ...(uploads >= orders.length ? undelivered : []).map((sha256) =>
+      finding("command-wrong-file", "file sent to the printer", short(sha256), "other bytes"),
+    ),
+    ...absent
+      .slice(0, swapped)
+      .map((sha256, at) =>
+        finding("command-wrong-file", "started print", short(sha256), short(surplus[at])),
+      ),
+    ...absent
+      .slice(swapped)
+      .map((sha256) => finding("command-missing", "start", short(sha256), "nothing")),
+    ...surplus
+      .slice(swapped)
+      .map((sha256) => finding("command-extra", "start", "nothing", short(sha256))),
+    ...(uploads < orders.length
+      ? [finding("command-missing", "upload", `${orders.length} uploads`, `${uploads} uploads`)]
+      : []),
+    ...(uploads > orders.length
+      ? [finding("command-extra", "upload", `${orders.length} uploads`, `${uploads} uploads`)]
+      : []),
+    ...others.map((line) => finding("command-extra", "printer", "nothing", line)),
+  ];
+}
+
+type Scope = { models: StoredModel[]; folders: StoredCollection[] };
+
+const NEUTRAL = new Set(["type", "sort", "c", "cid"]);
+
+function scopeOf(url: URL, deep: boolean, { models, collections }: Stored): Scope | null {
+  const parent = url.searchParams.get("c");
+  const at = collections.find(({ address }) => address === parent);
+  if (parent !== null && !at) return null;
+  const inside = at ? `${at.path}/` : "";
+  return {
+    models: models.filter(
+      ({ collection }) =>
+        collection === (at?.path ?? null) ||
+        (deep && (collection === null ? !at : collection.startsWith(inside))),
+    ),
+    folders: collections.filter(
+      ({ path }) => path.startsWith(inside) && !path.slice(inside.length).includes("/"),
+    ),
+  };
+}
+
+const names = (entries: { name: string }[]) => entries.map(({ name }) => name);
+const leaves = (entries: StoredCollection[]) => entries.map(({ path }) => leaf(path));
+
+function owedBy(
+  address: string,
+  deep: boolean,
+  stored: Stored,
+): Map<string, { values: string[]; exact: boolean }> {
+  const url = new URL(address, "http://page");
+  const owed = new Map([
+    [
+      "tree",
+      {
+        values: [
+          ...leaves(stored.collections.filter(({ path }) => !path.includes("/"))),
+          ...names(stored.models.filter(({ collection }) => collection === null)),
+        ],
+        exact: true,
+      },
+    ],
+    [
+      "folder tree",
+      {
+        values: leaves(stored.collections.filter(({ path }) => !path.includes("/"))),
+        exact: true,
+      },
+    ],
+    ["deleted Models", { values: names(stored.trash), exact: true }],
+    ["deleted collections", { values: stored.trashedCollections, exact: true }],
+  ]);
+  const plain =
+    [...url.searchParams.keys()].every((key) => NEUTRAL.has(key)) &&
+    (url.searchParams.get("type") ?? "all") === "all";
+  const scope = plain ? scopeOf(url, deep, stored) : null;
+  const models = scope?.models ?? stored.models;
+  owed.set("cards", { values: names(models), exact: scope !== null });
+  owed.set("folders", {
+    values: leaves(scope?.folders ?? stored.collections),
+    exact: scope !== null,
+  });
+  if (scope) owed.set("total", { values: [String(models.length)], exact: true });
+  const id = /^\/models\/(\d+)$/.exec(url.pathname)?.[1];
+  const model = stored.models.find((entry) => String(entry.id) === id);
+  if (id === undefined) return owed;
+  const only = (value: string | null | undefined) => ({
+    values: value ? [value] : [],
+    exact: true,
+  });
+  owed.set("name", only(model?.name));
+  owed.set("description", only(model?.description));
+  owed.set("collection", only(model?.collection?.split("/").at(-1)));
+  owed.set("tags", { values: model?.tags ?? [], exact: true });
+  owed.set("favorite", only(model && String(model.favorite)));
+  owed.set("revisions", only(model && String(model.gcodes)));
+  return owed;
+}
+
+/** Everything a page shows that the store does not hold, or leaves out. */
+export function compareShown({ address, facts, deep }: Shown, stored: Stored): Discrepancy[] {
+  const owed = owedBy(address, deep, stored);
+  return facts.flatMap(({ name, values, complete }) => {
+    const rule = owed.get(name);
+    if (!rule) return [];
+    const extra = minus(values, rule.values, sameText);
+    const absent = complete && rule.exact ? minus(rule.values, values, sameText) : [];
+    if (!extra.length && !absent.length) return [];
+    return [
+      {
+        kind: "page-disagrees" as const,
+        subject: `${name} at ${address}`,
+        expected: say(rule.values),
+        found: say(values),
+      },
+    ];
+  });
+}
+
+/** Everything that a page shows differently once it is loaded again. */
+export function compareReload(shown: Shown, reloaded: Shown): Discrepancy[] {
+  return shown.facts.flatMap(({ name, values, complete }) => {
+    const again = reloaded.facts.find((fact) => fact.name === name);
+    if (again && (!complete || !again.complete || say(values) === say(again.values))) return [];
+    return [
+      {
+        kind: "reload-disagrees" as const,
+        subject: `${name} at ${shown.address}`,
+        expected: say(values),
+        found: again ? say(again.values) : "not shown",
+      },
+    ];
+  });
+}
+
+/** Refused actions for which no notice reached the user. */
+export function compareTold(refused: Told[], notices: string[]): Discrepancy[] {
+  return refused
+    .filter(({ from, to }) => notices.slice(from, to ?? undefined).length === 0)
+    .map(({ action }) => ({
+      kind: "refused-in-silence" as const,
+      subject: action.intent.do,
+      expected: "a notice",
+      found: "nothing",
+    }));
+}
+
+/** Errors of the page, and failed requests that it neither repeated nor told the user about. */
+export function compareProblems(
+  problems: Problem[],
+  notices: string[],
+  { alerts }: Shown,
+): Discrepancy[] {
+  return problems.flatMap((problem): Discrepancy[] => {
+    if (problem.kind !== "request")
+      return [
+        { kind: problem.kind, subject: "browser", expected: "no error", found: problem.text },
+      ];
+    if (problem.recovered || alerts.length || notices.length > problem.notices) return [];
+    return [
+      {
+        kind: "request-unhandled",
+        subject: `${problem.method} ${problem.address}`,
+        expected: "a notice or a successful retry",
+        found: problem.reason,
+      },
+    ];
+  });
+}
+
+const modelOf = ({ id, name, description, tags, collection, favorite, files }: StoredModel) => ({
+  id,
+  name,
+  description,
+  tags,
+  collection,
+  favorite,
+  files,
+});
+
+/** The world that is stored now, with what only the user's history can tell about Trash. */
+export function adopt(world: World, stored: Stored): World {
+  const { lost } = pairModels(world.models, stored.models);
+  const contentsOf = (id: number, name: string): Trashed => {
+    const same = [...world.trash, ...lost.map((contents) => ({ ...contents, contents }))];
+    const entry =
+      same.find((trashed) => trashed.id === id) ?? same.find((trashed) => trashed.name === name);
+    return { id, name, contents: entry?.contents ? { ...entry.contents, id } : null };
+  };
+  const remembered = world.trashedCollections.filter(
+    ({ collection }) => !stored.collections.some(({ path }) => path === collection),
+  );
+  const unknown = minus(stored.trashedCollections, listedInTrash(remembered), sameText);
+  return {
+    models: stored.models.map(modelOf),
+    trash: stored.trash.map(({ id, name }) => contentsOf(id, name)),
+    purged: world.purged,
+    collections: stored.collections.map(({ path }) => path),
+    trashedCollections: [
+      ...remembered,
+      ...unknown.map((collection) => ({ collection, paths: [collection] })),
+    ],
+    orders: [],
+  };
+}

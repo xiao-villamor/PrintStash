@@ -1,0 +1,103 @@
+# Observer
+
+Decides after each user action whether what the user sees and what is stored are right.
+It holds its own model of what the user did and imports nothing from `frontend/src` or
+`backend/app`. Whoever chooses the actions, a script or a random generator, uses the same
+three calls.
+
+```ts
+const observer = await observeInstallation(installation, page);
+const action = observer.record({ do: "delete", models: ["gear"] }, "done");
+const verdict = await observer.check();
+```
+
+- `record(intent, outcome)` says what the user asked for and how it ended for them:
+  `done`, `refused` or `lost` (the response never arrived). An [intent](world.ts) is plain
+  data, so a journey can be stored and replayed. Use `look` for anything that must change
+  nothing: opening a page, going back, reloading, cancelling a dialog.
+- `retry(action, outcome)` says that the user repeated an action. It must not take effect twice.
+- `check()` waits for the installation to settle and gives one of three verdicts.
+
+`observeInstallation` attaches to the page's browser context. Call it after the user signed
+in and call `close` at the end. Check after each action for the most precise report. Several
+actions may be recorded before a check, and then a notice for one can hide the silence of
+another.
+
+| Verdict        | Meaning                                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------------------------- |
+| `agrees`       | Every view matches the model. `judged` lists what was compared, because not every page can be read.     |
+| `disagrees`    | The product is wrong. Each discrepancy has a kind, a subject and the expected and found values.         |
+| `inconclusive` | The installation did not settle, a service did not answer or the browser is gone. Nothing is forgotten. |
+
+After `disagrees`, what is stored becomes the new starting point, so a stored defect is
+reported once. A page that stays wrong is reported at every check.
+
+## Views
+
+| View    | Read from                                                                                                                                                                |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| API     | Models with their fields, collections, Trash, and every file downloaded and hashed again.                                                                                |
+| Printer | The commands in the emulator's log and the bytes of the files it holds.                                                                                                  |
+| Page    | The accessibility tree of the user's page: cards, folders, counts, sidebar, Trash rows and the fields of a Model. `alerts` and error toasts are recorded as they appear. |
+| Reload  | The same address in a second tab, which gets a copy of the session storage. The user's own tab is not disturbed.                                                         |
+
+[observer.ts](observer.ts) and [judge.ts](judge.ts) decide, and take the views as an argument.
+[installation-views.ts](installation-views.ts) reads them from an installation of the
+[harness](../harness/README.md).
+
+Uncaught errors, console errors and failed requests come from the browser. A failed request
+is handled if a notice appeared after it began or if the same request later succeeded.
+[redact.ts](redact.ts) removes credentials, cookies and tokens from everything kept. Headers,
+cookies and bodies are never read.
+
+## When the installation has settled
+
+There is no fixed wait. All of these must hold before and after the views are read, and no
+page may begin a request in between:
+
+1. No Job is queued, running or interrupted, system Jobs included.
+2. No derived output of a file is pending, queued or running. A finished upload has some of
+   these for a moment before a Job exists for them, so an empty list of Jobs is not enough.
+3. No page waits for a request.
+
+If settled views disagree, they are read again until they have disagreed for `patienceMs`
+(5 s) while settled, because a page draws after its answer arrives. Only then is the product
+blamed. If that point is not reached within `timeoutMs` (60 s), the check is inconclusive.
+
+A page learns of its own user's actions at once, and of anybody else's from a periodic
+refresh, seen 5 to 12 s later. If a generator acts through another session, pass a
+`patienceMs` above that, or the open page is reported as `page-disagrees`.
+
+## After a lost response
+
+Two worlds are possible until a check: the action took effect in full, or not at all.
+Anything between them is `half-applied`. The open page cannot know which, so for that check
+it may show the whole state from before. The page loaded again must show what is stored.
+
+## The same file twice
+
+Stored bytes never make a second Model. If the user uploads the same file again on purpose,
+the Model that holds it may keep one copy or gain another. A `retry` may add nothing.
+
+## What it cannot see
+
+- A wrong value that appeared and was corrected before the installation settled.
+- Anything but text and state in the accessibility tree: layout, colours, thumbnails, the 3D
+  view, focus and motion.
+- The content of a page it has no reader for, such as Search or Statistics. `judged` then has
+  no `page` entry. With filters, a page is only checked for Models that do not exist.
+- Models beyond those a long page has drawn, except by their count.
+- Multipart Models, documents, Revision labels and recommendations, print history and
+  deleted single files. The model does not hold them, and a page listing multipart Models
+  would be reported as wrong.
+- A printer that is switched off: its emulator cannot be read, so the check is inconclusive.
+- Two Models with the same name as different targets of an action.
+- Requests that the page itself cancelled, and whether a notice says the right thing.
+- Other users and permissions: it reads as the administrator.
+- Pages in a language other than English.
+
+## Tests
+
+`pnpm test:e2e:observer` runs a Library journey against a real installation and checks the
+browser evidence. The verdicts are tested without a browser in `tests/repo/observer.test.ts`,
+with one wrong and one right view for each kind of discrepancy.
