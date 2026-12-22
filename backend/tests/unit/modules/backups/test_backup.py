@@ -1189,7 +1189,7 @@ class TestRestoreJournalV2:
             encoding="utf-8",
         )
 
-        state = backup_restore_journal.prepare_restore_journal(  # noqa: SLF001
+        state = backup_restore_journal.prepare_restore_journal(
             path,
             backup_id="abc",
             archive_sha256="a" * 64,

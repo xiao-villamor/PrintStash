@@ -3,6 +3,7 @@
 import hashlib
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from sqlmodel import select
@@ -47,6 +48,25 @@ class TestArchiveOwnership:
             contracts.BackupOwnershipError, match="ownership_unverified"
         ):
             downloads.require_backup_archive_owned(proof.meta)
+
+    @pytest.mark.parametrize("size", [None, "x"], ids=["missing", "not-a-number"])
+    def test_an_unreadable_size_does_not_authorize_download(
+        self, remote_archive, size: str | None
+    ):
+        proof = remote_archive()
+        answer = {
+            "ContentLength": size,
+            "ETag": '"archive-etag"',
+            "Metadata": {"printstash-create-token": "archive-token"},
+        }
+        client = SimpleNamespace(head_object=lambda **_locator: answer)
+
+        with pytest.raises(
+            contracts.BackupOwnershipError, match="ownership_unverified"
+        ):
+            downloads.require_backup_archive_owned(
+                proof.meta, target=replace(proof.target, client=client)
+            )
 
     def test_remote_head_failure_does_not_authorize_download(self, remote_archive):
         proof = remote_archive()
