@@ -52,7 +52,6 @@ test.describe("a session that ends during an edit", () => {
     administrator,
     page,
   }) => {
-    test.fail(true, "The draft is discarded and neither the sign-in form nor the Model says so.");
     const { member, model, editor } = await draftOnModel(administrator, page);
     await expireSession(page);
     await save(editor);
@@ -63,6 +62,7 @@ test.describe("a session that ends during an edit", () => {
     const declaredAtSignIn = await declared.isVisible();
     await fillSignIn(page, member);
     await expect(page.getByRole("heading", { name: model.name, exact: true })).toBeVisible();
+    test.fail(true, "The draft is discarded and neither the sign-in form nor the Model says so.");
     if (!declaredAtSignIn)
       await expect(declared.or(page.getByText(DRAFT, { exact: true }))).toBeVisible();
   });

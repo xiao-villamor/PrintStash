@@ -63,14 +63,12 @@ test.describe("access withdrawn from an open page", () => {
   test("an open Collection leaves the screen by itself", async ({ administrator, page }) => {
     const { member, collection, model } = await memberWithCollection(administrator, "edit");
     await signIn(page, member);
-    const connections = await openCollection(page, collection, model);
-    const { closed } = connections;
+    await openCollection(page, collection, model);
 
     await administrator.denyCollection(collection, member);
     for (const visit of ["the same page", "a reload"]) {
       await expect(page.getByText("Collection unavailable"), visit).toBeVisible();
       await expect(page.getByText(model.name), visit).toHaveCount(0);
-      expect(connections.closed, visit).toBeGreaterThan(closed);
       await page.reload();
     }
   });

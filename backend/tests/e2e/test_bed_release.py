@@ -320,6 +320,45 @@ class TestBedRelease:
 
         await bench.assert_waits_for_release(vanished, following)
 
+    async def test_an_old_print_asks_nothing_while_another_one_runs(
+        self, bench, work_engine
+    ):
+        running = await bench.enqueue("Running now")
+        assert await _dispatch() == running
+        await bench.report()
+        assert bench.job(running).state is PrintJobState.PRINTING
+        old = bench.vanished_print("Old plate", days_ago=90)
+
+        history_sync.request_for(bench.printer_id)
+        work_engine.drain()
+
+        assert bench.job(old).error is None
+        assert bench.job(old).operator_gate_state is OperatorGateState.NOT_REQUIRED
+
+    async def test_waits_for_the_last_print_after_the_clock_was_set_back(
+        self, bench, work_engine
+    ):
+        ahead = utcnow() + timedelta(minutes=30)
+        build_print_job(
+            bench.session,
+            a_gcode_artifact(bench.session, "Before the power cut"),
+            printer=bench.session.get_one(Printer, bench.printer_id),
+            state=PrintJobState.COMPLETED,
+            source="vault",
+            started_at=ahead,
+            finished_at=ahead + timedelta(minutes=10),
+            operator_gate_state=OperatorGateState.RELEASED,
+        )
+        first = await bench.enqueue("On the bed")
+        assert await _dispatch() == first
+        bench.finish_print()
+
+        history_sync.request_for(bench.printer_id)
+        work_engine.drain()
+        following = await bench.enqueue("Next plate")
+
+        await bench.assert_waits_for_release(first, following)
+
     async def test_waits_after_an_operator_closes_a_stale_print(self, bench):
         first = await bench.enqueue("First plate")
         following = await bench.enqueue("Next plate")

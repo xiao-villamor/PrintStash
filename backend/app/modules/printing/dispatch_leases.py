@@ -43,6 +43,7 @@ DISPATCH_LEASE_MAX_AGE = timedelta(minutes=30)
 START_OBSERVATION_MAX_AGE = timedelta(minutes=1)
 INTERRUPTED_BEFORE_START = "dispatch_interrupted_before_start"
 REVISION_UNAVAILABLE = "revision_unavailable"
+_ON_THE_BED = (PrintJobState.STARTED, PrintJobState.PRINTING, PrintJobState.PAUSED)
 
 
 def acquire(session: Session, printer_id: int, job_id: int) -> bool:
@@ -688,9 +689,11 @@ def hold_bed(job: PrintJob, printer: Printer | None) -> None:
 
 
 def bed_used_since(session: Session, job: PrintJob) -> bool:
-    """Whether a later managed print already ran where this one did.
+    """Whether a later managed print already ran where this vanished one did.
 
-    History can end a print months after it vanished. The bed was cleared for the
+    History can end a print months after it vanished. Ask this only of a vanished
+    print: start times decide here, and a clock set back would make the print
+    before one that has just ended look later. The bed was cleared for the
     later print, which asks for its own release, so the old one has nothing left
     to ask. A later job counts only with evidence that it reached the printer.
     """
@@ -715,7 +718,7 @@ def bed_used_since(session: Session, job: PrintJob) -> bool:
     )
     ended = later.where(col(PrintJob.finished_at) > job.started_at, ran)
     running = later.where(
-        ACTIVE_PRINT_STATE_PREDICATE, PrintJob.state == PrintJobState.STARTED
+        ACTIVE_PRINT_STATE_PREDICATE, col(PrintJob.state).in_(_ON_THE_BED)
     )
     return any(session.exec(query).first() is not None for query in (ended, running))
 
