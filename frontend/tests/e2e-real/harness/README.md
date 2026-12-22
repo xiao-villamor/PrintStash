@@ -29,6 +29,15 @@ It needs Linux, `uv sync --locked --extra dev` in `backend/` and `pnpm install` 
 itself or changed that password. It reads at most 100 finished Jobs, so count a longer
 history through the API.
 
+`stop(home, services)` ends services and keeps what they stored. `resume(home, services)`
+starts them again at the same addresses. Without `services` both act on all three. Stop
+`emulator` to switch the printer off. `restart(home)` stops and resumes the backend.
+A resumed backend is a new process that first runs `python -m app.db.migrate`, as every start
+of the container does. If that fails it does not serve, and the error shows why. `start` and
+`reset` do not repeat it, because their database is a copy of one that step has just made. A
+restart requested through the API only replaces the server, without a migration.
+`printerCommands(home)` reads what the printer received, even while the backend is stopped.
+
 `start` refuses a directory that is in use, that another start has just taken, or that is
 inside another installation. A check of a service reads its port before the processes, so a
 server that begins to listen meanwhile is found late and never taken for a foreign one. `reset` refuses an installation whose `data`, `tmp` or logs
@@ -79,7 +88,8 @@ Close browser contexts before a reset. Their cookies and open pages belong to th
 previous run, and the server rejects that session. Read `diagnose` first too, because a reset empties the logs.
 
 The migrated database and web bundle are built once per content of their sources under
-`../.harness/`, read-only. A new migration head is a new template. Delete the directory
+`../.harness/`, read-only. A cancelled build can leave its directory there, and the next
+build removes it. A new migration head is a new template. Delete the directory
 to reclaim space while no installation runs.
 
 `pnpm test:e2e:harness` tests the harness itself, on every pull request too. One test

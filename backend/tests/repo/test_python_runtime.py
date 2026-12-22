@@ -126,6 +126,7 @@ class TestPythonRuntime:
             "frontend",
             "frontend-tests",
             "browser-smoke",
+            "installations",
             "browser-extension",
             "gate",
         }
@@ -133,7 +134,7 @@ class TestPythonRuntime:
         frontend_shards = jobs["frontend-tests"]["strategy"]["matrix"]["shard"]
         assert len(backend_partitions) == 15
         assert frontend_shards == [1, 2]
-        assert len(jobs) - 2 + len(backend_partitions) + len(frontend_shards) == 23
+        assert len(jobs) - 2 + len(backend_partitions) + len(frontend_shards) == 24
 
     @pytest.mark.parametrize(
         "dockerfile",

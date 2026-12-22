@@ -27,6 +27,18 @@ describe("real-backend Playwright suites", () => {
     expect(ownedFolders()).toContain("mcp-oauth");
   });
 
+  it.each(["harness", "installations"])("runs every %s test of the pull request", (folder) => {
+    const specs = readdirSync(`${process.cwd()}/tests/e2e-real/${folder}`).filter((name) =>
+      name.endsWith(".spec.ts"),
+    );
+    const omitted = specs.filter((name) =>
+      /\.(?:skip|fixme)\b/.test(read(`tests/e2e-real/${folder}/${name}`)),
+    );
+
+    expect(specs).not.toEqual([]);
+    expect(omitted, "Playwright exits with 0 when a test is omitted").toEqual([]);
+  });
+
   it.each(ownedFolders())("keeps %s out of the general real suite", (folder) => {
     expect(read("playwright.real.config.ts")).toContain(`"${folder}/**/*.spec.ts"`);
   });

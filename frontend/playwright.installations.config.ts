@@ -1,9 +1,13 @@
 import { defineConfig } from "@playwright/test";
 import { DESKTOP_CHROMIUM } from "./tests/playwright-desktop";
 
+/**
+ * The suite starts its own installations, so it has no `webServer`. `globalTimeout`
+ * ends before the limit of its CI step, so a slow run still writes its report.
+ */
 export default defineConfig({
   testDir: "./tests/e2e-real/installations",
-  globalSetup: "./tests/e2e-real/installations/build-web.ts",
+  globalTimeout: 570_000,
   timeout: 120_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,

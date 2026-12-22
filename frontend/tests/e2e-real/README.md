@@ -146,36 +146,38 @@ returns a nonzero exit code.
 pnpm test:e2e:installations
 ```
 
-Each test starts the installations it needs and removes them afterwards. An
-[installation](installations/installation.ts) has its own database, storage,
-secrets and free loopback ports, and serves the production web build. The
-[site fixture](installations/fixtures.ts) completes first-run setup and signs in
-through the login form. A restart sets `PLAYWRIGHT_REAL_KEEP_DATA=1`, so the
-start script keeps the existing state. A launch has its own two-minute deadline
-and does not consume the test's.
+Each test starts the installations it needs with the [harness](harness/README.md)
+and removes them afterwards. The [site fixture](installations/fixtures.ts) gives
+each one its own secrets and signs in through the login form. A launch has its own
+two-minute deadline and does not consume the test's.
 
-A local backup only returns to the absolute vault path it came from. The suite
-binds one path to a different directory for each backend, which needs Linux
-user and mount namespaces and util-linux. Use a checkout without `backend/.env`.
+A local backup only returns to the absolute vault path it came from, so the
+installations of a test share a `vault` path, which needs Linux user and mount
+namespaces and util-linux. Use a checkout without `backend/.env`.
 
 - [Restore](installations/restore.spec.ts) downloads a backup from Settings,
   uploads and restores it in the other installation and restarts the backend.
-  It compares the description, revisions and Artifact bytes. A second test
-  compares the printer telemetry history.
+  It compares the description, revisions and Artifact bytes, and then adds a
+  Model to show that the restored storage accepts writes. A second test
+  compares the printer telemetry history. A third checks that a session of the
+  replaced installation is refused, before the restart and after it. The secrets
+  come from the environment there, so only the restore itself can end it.
 - [Refused archives](installations/rejected-archives.spec.ts) uploads damaged
   archives and one from another vault path. The receiver must give a reason,
   record nothing and keep its own Library. The files under `backups`, `files`,
   `staging` and `thumbs` must stay the same on disk. The intact archive must
   still upload under the same name.
 - [Restored queue](installations/restored-queue.spec.ts) restores a print that
-  was still queued. The Moonraker emulator logs every request, so the test can
+  was still queued. The printer is off while the source queues it. The Moonraker
+  emulator logs every request, so the test can
   require no commands until an operator releases the print. It watches a ready
   printer for more than one dispatch cycle before the restart, and again after.
   A restored printer reconnects on a restart or when an operator saves it, so
   the test saves it for the first watch.
 
-The backend logs are attached to a failed test. The suite runs on demand and is
-not part of `@pr-smoke` or Deep CI.
+A failed test keeps the state of every service and its whole log. The
+`installations` job of the pull request workflow runs this suite, and `PR gate`
+requires it.
 
 ## Seeded Library exploration
 

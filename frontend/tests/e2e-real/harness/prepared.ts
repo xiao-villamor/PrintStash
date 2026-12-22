@@ -69,7 +69,12 @@ export async function prepare(
   const ready = join(cache, keyOf(recipe));
   if (existsSync(ready)) return ready;
   mkdirSync(cache, { recursive: true });
-  const building = mkdtempSync(join(cache, "building-"));
+  for (const name of readdirSync(cache)) {
+    const [, builder] = /^building-(\d+)-/.exec(name) ?? [];
+    if (builder && !existsSync(`/proc/${builder}`))
+      rmSync(join(cache, name), { recursive: true, force: true });
+  }
+  const building = mkdtempSync(join(cache, `building-${process.pid}-`));
   try {
     await recipe.build(building, signal);
     writable(building, 0o444);

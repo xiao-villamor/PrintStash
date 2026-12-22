@@ -12,6 +12,8 @@ export type Process = {
 };
 
 const END_TIMEOUT_MS = 15_000;
+const EXEC_TIMEOUT_MS = 1_000;
+const pause = new Int32Array(new SharedArrayBuffer(4));
 
 function readable<T>(read: () => T): T | null {
   try {
@@ -21,8 +23,20 @@ function readable<T>(read: () => T): T | null {
   }
 }
 
+function environment(pid: number): string {
+  const read = (name: string) => readable(() => readFileSync(`/proc/${pid}/${name}`, "utf8")) ?? "";
+  const deadline = Date.now() + EXEC_TIMEOUT_MS;
+  for (;;) {
+    const text = read("environ");
+    if (text) return text;
+    const program = readable(() => readlinkSync(`/proc/${pid}/exe`));
+    if (read("cmdline") || !program || Date.now() > deadline) return read("environ");
+    Atomics.wait(pause, 0, 0, 1);
+  }
+}
+
 function entries(pid: number) {
-  const text = readable(() => readFileSync(`/proc/${pid}/environ`, "utf8")) ?? "";
+  const text = environment(pid);
   return new Map(
     text.split("\0").map((entry): [string, string] => {
       const at = entry.indexOf("=");
@@ -48,6 +62,8 @@ function statusOf(pid: number) {
  * A record of pids would miss what a crash left behind and could name a reused pid.
  * Descendants count even when a worker starts with an environment of its own, and so
  * does a killed server until its last thread has released its sockets and files.
+ * A process has neither arguments nor environment for an instant while it replaces its
+ * program, so one like that is read again.
  */
 export function processesOf(home: string): Process[] {
   const parents = new Map<number, number>();

@@ -42,6 +42,7 @@ import {
 
 const SERVICES = ["backend", "emulator", "web"] as const;
 export type Service = (typeof SERVICES)[number];
+type Services = readonly Service[];
 export type Admin = { username: string; password: string };
 
 /** How long the services may take to answer, whatever test is waiting for them. */
@@ -152,7 +153,14 @@ async function freePorts(): Promise<Record<Service, number>> {
   return { backend, emulator, web };
 }
 
-function commandOf(home: string, service: Service, record: Stored): [string, ...string[]] {
+type Launch = { migrates?: boolean };
+
+function commandOf(
+  home: string,
+  service: Service,
+  record: Stored,
+  { migrates = false }: Launch,
+): [string, ...string[]] {
   const { ports, prepared, vault } = record;
   const port = ["--port", String(ports[service])];
   const forked: [string, ...string[]] = [PYTHON, "-m", "tests.fork_server"];
@@ -185,9 +193,15 @@ function commandOf(home: string, service: Service, record: Stored): [string, ...
     "--timeout-keep-alive=120",
     ...port,
   ];
-  if (!vault) return server;
-  const mounted = 'mount --bind "$1" "$2"; shift 2; exec "$@"';
-  return ["unshare", "-Urm", "bash", "-ec", mounted, "backend", dataRoot(home), vault, ...server];
+  if (!vault && !migrates) return server;
+  const steps = [
+    ...(vault ? ['mount --bind "$1" "$2"'] : []),
+    ...(migrates ? ['"$3" -m app.db.migrate'] : []),
+    'shift 2; exec "$@"',
+  ];
+  const shell: [string, ...string[]] = ["bash", "-ec", steps.join("; "), "backend"];
+  shell.push(dataRoot(home), vault ?? "", ...server);
+  return vault ? ["unshare", "-Urm", ...shell] : shell;
 }
 
 function environmentOf(home: string, service: Service, record: Stored) {
@@ -213,8 +227,8 @@ function environmentOf(home: string, service: Service, record: Stored) {
   };
 }
 
-async function launch(home: string, service: Service, record: Stored) {
-  const [command, ...args] = commandOf(home, service, record);
+async function launch(home: string, service: Service, record: Stored, options: Launch = {}) {
+  const [command, ...args] = commandOf(home, service, record, options);
   const output = openSync(logFile(home, service), "a");
   try {
     const child = spawn(command, args, {
@@ -229,6 +243,9 @@ async function launch(home: string, service: Service, record: Stored) {
     closeSync(output);
   }
 }
+
+const runs = (home: string, service: Service) =>
+  processesOf(home).some((found) => found.service === service);
 
 export type ServiceState = "ready" | "gone" | "not listening" | "port taken" | "not answering";
 
@@ -300,12 +317,16 @@ export function report({ home, dataRoot: data, services }: Diagnosis): string {
   return [`installation ${home}, data ${data}`, ...lines].join("\n");
 }
 
-async function untilReady(home: string, { ports }: Stored, signal?: AbortSignal) {
+async function untilReady(
+  home: string,
+  { ports }: Stored,
+  { services = SERVICES, signal }: { services?: Services; signal?: AbortSignal } = {},
+) {
   const deadline = Date.now() + LAUNCH_TIMEOUT_MS;
   for (;;) {
     signal?.throwIfAborted();
     const states = await Promise.all(
-      SERVICES.map((service) => stateOf(home, service, ports[service])),
+      services.map((service) => stateOf(home, service, ports[service])),
     );
     if (states.every((state) => state === "ready")) return;
     const lost = states.some((state) => state === "gone" || state === "port taken");
@@ -345,7 +366,7 @@ async function bringUp(home: string, record: Stored, signal?: AbortSignal): Prom
       else if (service !== "web") signalTo(running.pid, "SIGUSR1");
     }),
   );
-  await untilReady(home, record, signal);
+  await untilReady(home, record, { signal });
   const installation = describe(home, record);
   const { api, admin } = installation;
   if (admin) {
@@ -458,6 +479,49 @@ export async function reset(
   return bringUp(home, { ...record, prepared, token: null }, signal);
 }
 
+/**
+ * Stop some services, or all of them, and keep everything they stored.
+ *
+ * Each process is asked once to end in order. One that has not ended when `untilGone`
+ * gives up is an error, and goes on running.
+ */
+export async function stop(place: string, services: Services = SERVICES): Promise<void> {
+  const home = placeOf(place);
+  load(home);
+  const asked = new Set<number>();
+  await untilGone(home, {
+    kept: ({ service }) => !services.some((stopped) => stopped === service),
+    step: ({ pid }) => {
+      if (!asked.has(pid)) signalTo(pid, "SIGTERM");
+      asked.add(pid);
+    },
+  });
+}
+
+/**
+ * Start again, over the stored data and on the same addresses, services that `stop` ended.
+ *
+ * The backend first migrates that data, as every start of the container does. It is not
+ * served when the migration fails, and the error carries the end of the migration's log.
+ */
+export async function resume(place: string, services: Services = SERVICES): Promise<void> {
+  const home = placeOf(place);
+  const record = load(home);
+  refuseDotenv();
+  const already = services.filter((service) => runs(home, service));
+  if (already.length) throw new Error(`Already running in ${home}: ${already.join(", ")}`);
+  await Promise.all(services.map((service) => launch(home, service, record, { migrates: true })));
+  await untilReady(home, record, { services });
+}
+
+/** Restart the backend as a restarted container does: a new process, after a migration. */
+export async function restart(place: string): Promise<void> {
+  const home = placeOf(place);
+  if (!runs(home, "backend")) throw new Error(`No backend runs in ${home}`);
+  await stop(home, ["backend"]);
+  await resume(home, ["backend"]);
+}
+
 type Named = { id: number; name: string };
 
 /** What an administrator can read of the vault. */
@@ -518,11 +582,19 @@ async function observeLibrary(api: string, token: string): Promise<Library> {
   };
 }
 
+/** The requests that can change the printer, in arrival order, even while it is stopped. */
+export function printerCommands(place: string): string[] {
+  const requests = readFileSync(logFile(placeOf(place), "emulator"), "utf8").matchAll(
+    /"((?!GET|HEAD|OPTIONS|WebSocket)[A-Z]+ \S+) HTTP/g,
+  );
+  return [...requests].map(([, line]) => line);
+}
+
 /**
  * Read the current state through the public API and the emulator.
  *
- * `library` is null while nobody has configured the installation. `commands` lists the
- * requests that can change the printer, in arrival order.
+ * `library` is null while nobody has configured the installation. `commands` are
+ * those of `printerCommands`.
  * It signs in as the installation's first administrator. Pass `admin` when the
  * journey configured the installation itself or changed that password.
  */
@@ -550,13 +622,10 @@ export async function observe(
       return (await response.json()).result;
     }),
   );
-  const requests = readFileSync(logFile(home, "emulator"), "utf8").matchAll(
-    /"((?!GET|HEAD|OPTIONS|WebSocket)[A-Z]+ \S+) HTTP/g,
-  );
   return {
     library,
     emulator: {
-      commands: [...requests].map(([, line]) => line),
+      commands: printerCommands(home),
       files: files.map(({ path }: { path: string }) => path),
       state: printer.status.print_stats.state,
     },
