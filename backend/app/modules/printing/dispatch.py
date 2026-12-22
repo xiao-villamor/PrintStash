@@ -31,7 +31,7 @@ from app.db.models import (
     PrintJobState,
     User,
 )
-from app.db.transactions import begin_write
+from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.identity import printer_rbac, rbac
 from app.modules.media.sliced_gcode import selected_plate
 from app.modules.printing import (
@@ -228,6 +228,10 @@ async def send_to_printer(
         spool_reservations.require_feed_mapping(
             plan, spool_reservations.feed_slots(payload.feed_assignment)
         )
+
+    if stock is None:
+        with rollback_on_failure(session):
+            dispatch_leases.lock_revision(session, payload.file_id, f.model_id)
 
     override = confirmation is not None or (
         stock is None

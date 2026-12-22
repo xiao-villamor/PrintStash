@@ -358,20 +358,35 @@ def _settle_expired_direct(
     return fail(session, job.id, INTERRUPTED_BEFORE_START)
 
 
-def _revision_available(session: Session, file_id: int, model_id: int) -> bool:
+def _live_revision(file_id: int, model_id: int):
     return (
-        session.exec(
-            select(col(File.id))
-            .join(Model, col(File.model_id) == col(Model.id))
-            .where(
-                col(File.id) == file_id,
-                col(Model.id) == model_id,
-                live(File),
-                live(Model),
-            )
-        ).one_or_none()
-        is not None
+        select(col(File.id))
+        .join(Model, col(File.model_id) == col(Model.id))
+        .where(
+            col(File.id) == file_id,
+            col(Model.id) == model_id,
+            live(File),
+            live(Model),
+        )
     )
+
+
+def _revision_available(session: Session, file_id: int, model_id: int) -> bool:
+    return session.exec(_live_revision(file_id, model_id)).one_or_none() is not None
+
+
+def lock_revision(session: Session, file_id: int, model_id: int) -> None:
+    """Keep a live Revision from being purged until the caller commits its job.
+
+    The storage check runs outside any transaction, so the Revision may have
+    been withdrawn since the request validated it.
+    """
+    begin_write(session, immediate=True)
+    revision = _live_revision(file_id, model_id).with_for_update(
+        read=True, key_share=True
+    )
+    if session.exec(revision).one_or_none() is None:
+        raise OperationError(REVISION_UNAVAILABLE, kind=ErrorKind.CONFLICT)
 
 
 @dataclass(frozen=True)

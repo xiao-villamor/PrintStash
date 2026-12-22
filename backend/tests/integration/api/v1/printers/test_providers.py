@@ -20,9 +20,14 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
+from app.core.time import utcnow
 from app.db.models import (
+    File,
+    FileType,
     Printer,
     PrinterDispatchLease,
     PrinterFile,
@@ -35,7 +40,9 @@ from app.db.models import (
     SpoolReservationPlan,
     StockAttemptState,
 )
+from app.db.session import get_session_factory
 from app.modules.administration import runtime_config
+from app.modules.library import trash
 from app.modules.printing import spoolman, spoolman_editing
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
@@ -44,7 +51,7 @@ from app.modules.printing.printer_files import (
 from app.modules.printing.printer_jobs import TransferReceipt
 from app.modules.printing.printer_provider import BambuLanProvider, ProviderError
 from app.modules.storage.storage_backend.runtime import get_backend
-from tests.factories import build_file, build_model, build_printer
+from tests.factories import build_file, build_model, build_printer, build_stored_file
 from tests.factories.stock_reservations import build_plain_demand
 
 _FEED = {
@@ -104,6 +111,18 @@ def _stored_revision(
     return artifact
 
 
+def _owned_revision(session: Session) -> File:
+    """A revision with the storage receipt a purge requires."""
+    return build_stored_file(
+        session,
+        get_backend(),
+        build_model(session),
+        filename="part.gcode",
+        file_type=FileType.GCODE,
+        data=b"G28\n",
+    )
+
+
 def _recorded_work(session: Session) -> list[object]:
     """Everything a send can persist: work, its lease, reservations, inventory."""
     session.expire_all()
@@ -134,6 +153,33 @@ def _withdraw_before_reply(monkeypatch, client, headers, artifact, operation):
         return result
 
     monkeypatch.setattr(BambuLanProvider, operation, reply)
+
+
+def _trash_revision(session: Session, file_id: int) -> None:
+    session.get_one(File, file_id).deleted_at = utcnow()
+
+
+def _purge_revision(session: Session, file_id: int) -> None:
+    trash.hard_delete_file(session, session.get_one(File, file_id))
+
+
+def _withdraw_during_storage_check(monkeypatch, file_id, withdraw):
+    """Commit from a second session once storage has confirmed the bytes."""
+    backend = type(get_backend())
+    exists = backend.exists
+    confirmed: list[bool] = []
+
+    def check(self, key):
+        found = exists(self, key)
+        if not confirmed:
+            confirmed.append(found)
+            with get_session_factory().session() as session:
+                withdraw(session, file_id)
+                session.commit()
+        return found
+
+    monkeypatch.setattr(backend, "exists", check)
+    return confirmed
 
 
 class TestBambuPrinter:
@@ -607,9 +653,71 @@ class TestBambuPrinter:
         else:
             assert inventory == []
 
+    @pytest.mark.parametrize(
+        "withdraw",
+        [
+            pytest.param(_purge_revision, id="purged"),
+            pytest.param(_trash_revision, id="trashed"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "start_print",
+        [pytest.param(False, id="upload-only"), pytest.param(True, id="start")],
+    )
+    def test_withdrawal_during_the_storage_check_records_no_work(
+        self,
+        client,
+        db_session,
+        auth_headers,
+        make_printer,
+        bambu_calls,
+        monkeypatch,
+        start_print,
+        withdraw,
+    ):
+        artifact = _owned_revision(db_session)
+        url = f"/api/v1/printers/{make_printer(provider=PrinterProvider.BAMBU_LAN).id}/send"
+        payload = {"file_id": artifact.id, "start_print": start_print}
+        confirmed = _withdraw_during_storage_check(monkeypatch, artifact.id, withdraw)
+
+        response = client.post(url, json=payload, headers=auth_headers)
+
+        assert confirmed == [True]
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "revision_unavailable"
+        assert bambu_calls == []
+        assert _recorded_work(db_session) == []
+
+    def test_an_unrelated_integrity_failure_is_not_reported_as_withdrawal(
+        self, client, db_session, auth_headers, make_printer, bambu_calls
+    ):
+        artifact = _stored_revision(db_session)
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        db_session.execute(
+            text("""
+                CREATE TRIGGER refuse_job BEFORE INSERT ON print_jobs
+                BEGIN SELECT RAISE(ABORT, 'fixture constraint'); END
+            """)
+        )
+        db_session.commit()
+        try:
+            with pytest.raises(IntegrityError, match="fixture constraint"):
+                client.post(
+                    f"/api/v1/printers/{printer.id}/send",
+                    json={"file_id": artifact.id, "start_print": False},
+                    headers=auth_headers,
+                )
+        finally:
+            db_session.rollback()
+            db_session.execute(text("DROP TRIGGER refuse_job"))
+            db_session.commit()
+
+        assert bambu_calls == []
+        assert _recorded_work(db_session) == []
+
     @pytest.fixture
     def verified_send(self, db_session, make_printer, monkeypatch):
-        artifact = _stored_revision(db_session)
+        artifact = _owned_revision(db_session)
         build_plain_demand(db_session, artifact, 60)
         printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
         runtime_config.set_spoolman_config(
@@ -681,6 +789,24 @@ class TestBambuPrinter:
         reservations = [job.id] if reserved else []
         for table in (SpoolReservationPlan, SpoolReservationAttempt):
             assert db_session.exec(select(table.job_id)).all() == reservations
+
+    def test_purge_during_the_storage_check_stops_a_planned_upload(
+        self, client, db_session, auth_headers, verified_send, bambu_calls, monkeypatch
+    ):
+        artifact, url, payload = verified_send
+        confirmed = _withdraw_during_storage_check(
+            monkeypatch, artifact.id, _purge_revision
+        )
+
+        response = client.post(
+            url, headers=auth_headers, json={**payload, "start_print": False}
+        )
+
+        assert confirmed == [True]
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "revision_unavailable"
+        assert bambu_calls == []
+        assert _recorded_work(db_session) == []
 
     def test_withdrawal_during_status_releases_verified_stock(
         self, client, db_session, auth_headers, verified_send, bambu_calls, monkeypatch
