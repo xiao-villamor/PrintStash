@@ -1957,6 +1957,45 @@ class TestReparseMetadata:
         assert result is True
 
 
+class TestCheckBlockedBackupDeletions:
+    @pytest.mark.parametrize("mode", list(VaultAuditMode), ids=lambda m: m.value)
+    def test_every_audit_offers_to_retry_a_mistaken_block(
+        self, db_session, make_user, make_blocked_backup_deletion, mode
+    ):
+        intent = make_blocked_backup_deletion()
+        run, _created = vault_audit.create_run(db_session, make_user().id, mode)
+
+        vault_audit.execute_run(run.id)
+
+        db_session.expire_all()
+        [finding] = db_session.exec(
+            select(VaultAuditFinding).where(
+                VaultAuditFinding.code == "backup_deletion_blocked"
+            )
+        ).all()
+        assert finding.repair_action == "retry_backup_deletion"
+        assert finding.resource_identifier == intent.key.rsplit("/", 1)[-1]
+        assert json.loads(finding.details_json)["deletion_intent_id"] == intent.id
+
+    def test_a_block_without_evidence_offers_no_repair(
+        self, db_session, make_user, make_blocked_backup_deletion
+    ):
+        make_blocked_backup_deletion(version_id=None)
+        run, _created = vault_audit.create_run(
+            db_session, make_user().id, VaultAuditMode.QUICK
+        )
+
+        vault_audit.execute_run(run.id)
+
+        db_session.expire_all()
+        [finding] = db_session.exec(
+            select(VaultAuditFinding).where(
+                VaultAuditFinding.code == "backup_deletion_blocked"
+            )
+        ).all()
+        assert finding.repair_action is None
+
+
 class TestRepairFinding:
     def test_disabled_metadata_repair_preserves_an_open_finding(
         self,
