@@ -52,6 +52,7 @@ function installation() {
   const problems: Problem[] = [];
   const notices: string[] = [];
   const open: string[] = [];
+  const unmade: string[] = [];
   const failed: { id: string; kind: string; error: string }[] = [];
   const printer = {
     commands: ["seen"].slice(1),
@@ -85,6 +86,7 @@ function installation() {
       }),
     evidence: () => ({ problems: [...problems], notices: [...notices] }),
     work: async () => ({ open: [...open], failed: [...failed] }),
+    derived: async () => [...unmade],
     waiting: () => waits.page,
     activity: () => 0,
     endCheck: async (judged) => {
@@ -101,6 +103,7 @@ function installation() {
     problems,
     notices,
     open,
+    unmade,
     failed,
     printer,
     page,
@@ -554,6 +557,18 @@ describe("observer", () => {
       world.open.push("ingestion.upload");
       later(() => {
         world.open.length = 0;
+        world.stored.models.push(bracket());
+        world.show(cards("Gear", "Bracket"));
+      });
+      expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+    });
+    it("waits for a derived output before it blames the product", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record(add, "done");
+      world.unmade.push("derived thumbnail");
+      later(() => {
+        world.unmade.length = 0;
         world.stored.models.push(bracket());
         world.show(cards("Gear", "Bracket"));
       });

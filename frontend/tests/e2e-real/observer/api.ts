@@ -58,6 +58,7 @@ export type Work = { open: string[]; failed: { id: string; kind: string; error: 
 /** The public API, read as an administrator with a session of its own. */
 export async function connect(api: string, admin: { username: string; password: string }) {
   const secrets = [admin.password];
+  const finished = new Set<number>();
   const signIn = async (): Promise<string> => {
     const login = await reach(`${api}/api/v1/auth/login`, {
       method: "POST",
@@ -139,21 +140,18 @@ export async function connect(api: string, admin: { username: string; password: 
     const open = jobs
       .filter(({ kind, state }) => OPEN_JOB.has(state) && !MAINTENANCE.has(kind))
       .map(({ kind }) => kind);
-    if (open.length) return { open, failed };
-    const listed = await all<{ id: number }>("models");
-    const files = await Promise.all(
-      listed.map(async ({ id }) => (await json<ApiModel>(`models/${id}`)).files),
-    );
-    const derived = await Promise.all(
-      files
-        .flat()
-        .map(({ id }) => json<{ kind: string; state: string }[]>(`files/${id}/derivatives`)),
-    );
-    const unfinished = derived
-      .flat()
-      .filter(({ state }) => OPEN_DERIVATIVE.has(state))
-      .map(({ kind }) => `derived ${kind}`);
-    return { open: unfinished, failed };
+    return { open, failed };
   };
-  return { stored, work, secrets };
+
+  const derived = async ({ models }: Stored): Promise<string[]> => {
+    const files = models.flatMap(({ fileIds }) => fileIds).filter((id) => !finished.has(id));
+    const outputs = files.map(async (id) => {
+      const kinds = await json<{ kind: string; state: string }[]>(`files/${id}/derivatives`);
+      const open = kinds.filter(({ state }) => OPEN_DERIVATIVE.has(state));
+      if (kinds.length && !open.length) finished.add(id);
+      return open.map(({ kind }) => `derived ${kind}`);
+    });
+    return (await Promise.all(outputs)).flat();
+  };
+  return { stored, work, derived, secrets };
 }

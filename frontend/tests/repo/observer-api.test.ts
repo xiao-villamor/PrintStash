@@ -12,9 +12,11 @@ afterEach(() => {
   for (const server of servers.splice(0)) server.close();
 });
 
-type Rules = { accepts?: (token: string) => boolean; jobs?: { kind: string; state: string }[] };
+type Entry = { kind: string; state: string };
+type Rules = { accepts?: (token: string) => boolean; jobs?: Entry[]; outputs?: Entry[] };
 
-async function service({ accepts = () => true, jobs = [] }: Rules) {
+async function service({ accepts = () => true, jobs = [], outputs = [] }: Rules) {
+  const asked: string[] = [];
   let logins = 0;
   const server = createServer((request, response) => {
     const answer = (status: number, body: string) => {
@@ -27,14 +29,21 @@ async function service({ accepts = () => true, jobs = [] }: Rules) {
       return;
     }
     const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
-    if (accepts(token)) answer(200, request.url?.includes("/jobs?") ? JSON.stringify(jobs) : "[]");
+    const { pathname } = new URL(request.url ?? "", "http://service");
+    asked.push(pathname);
+    const entries = pathname.endsWith("/jobs")
+      ? jobs
+      : pathname.endsWith("/derivatives")
+        ? outputs
+        : [];
+    if (accepts(token)) answer(200, JSON.stringify(entries));
     else answer(401, "{}");
   });
   servers.push(server);
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
   const address = server.address();
   if (!(address instanceof Object)) throw new Error("The service has no port");
-  return { url: `http://127.0.0.1:${address.port}`, logins: () => logins };
+  return { url: `http://127.0.0.1:${address.port}`, logins: () => logins, asked };
 }
 
 describe("connect", () => {
@@ -65,5 +74,18 @@ describe("connect", () => {
     const { url } = await service({ jobs: [{ kind: "storage.inventory", state: "failed" }] });
     const api = await connect(url, admin);
     expect(await api.work()).toMatchObject({ failed: [{ kind: "storage.inventory" }] });
+  });
+  it("asks for the outputs of a file until all are made", async () => {
+    const outputs = [{ kind: "thumbnail", state: "running" }];
+    const { url, asked } = await service({ outputs });
+    const api = await connect(url, admin);
+    const details = { name: "gear", description: "", tags: [], collection: null, favorite: false };
+    const model = { ...details, id: 1, files: [], gcodes: 0, fileIds: [5] };
+    const stored = { models: [model], trash: [], collections: [], trashedCollections: [] };
+    expect(await api.derived(stored)).toEqual(["derived thumbnail"]);
+    outputs[0].state = "ready";
+    expect(await api.derived(stored)).toEqual([]);
+    expect(await api.derived(stored)).toEqual([]);
+    expect(asked).toEqual(["/api/v1/files/5/derivatives", "/api/v1/files/5/derivatives"]);
   });
 });

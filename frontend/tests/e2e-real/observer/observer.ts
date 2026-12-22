@@ -26,7 +26,8 @@ export type Judged = { printed: Printed; problems: Problem[] };
  * The four outside views, and whether any of them is still about to change.
  *
  * `reloaded` reads the same address in a page loaded from nothing. `waiting` names what a page
- * still waits for, and `activity` changes whenever a page begins a request. `endCheck` ends the
+ * still waits for, `derived` names the outputs of stored files that are not made yet, and
+ * `activity` changes whenever a page begins a request. `endCheck` ends the
  * visit of `reloaded` and forgets what a verdict was given on. `lost` says that the browser is
  * gone, so nothing more can be read from it.
  */
@@ -37,6 +38,7 @@ export type Views = {
   reloaded(): Promise<Shown>;
   evidence(): Evidence;
   work(): Promise<Work>;
+  derived(stored: Stored): Promise<string[]>;
   waiting(): string | null;
   activity(): number;
   endCheck(judged: Judged | null): Promise<void>;
@@ -76,7 +78,7 @@ type Look =
       settled: true;
       discrepancies: Discrepancy[];
       judged: string[];
-      read: (Judged & { stored: Stored }) | null;
+      read: (Judged & Pick<Work, "failed"> & { stored: Stored }) | null;
       matching: Candidate[];
     };
 
@@ -178,8 +180,8 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
       views.printed(),
       views.shown(),
     ]);
-    const work = await views.work();
-    const after = waitingFor(work);
+    const [work, unmade] = await Promise.all([views.work(), views.derived(stored)]);
+    const after = waitingFor({ ...work, open: [...work.open, ...unmade] });
     if (after) return { settled: false, ...after };
     if (views.activity() !== activity) return began;
     let { problems, notices } = views.evidence();
@@ -208,7 +210,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
       found.push(...compareProblems(problems, notices, reloaded, { gone, troubled }));
     }
     const judged = ["api", "printer", "browser", ...shown.facts.map(({ name }) => `page ${name}`)];
-    const read = { stored, printed, problems };
+    const read = { stored, printed, problems, failed: work.failed };
     return { settled: true, discrepancies: found, judged, read, matching };
   };
 
@@ -232,7 +234,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
   const settle = async (view: Extract<Look, { settled: true }>) => {
     const { read, matching } = view;
     if (!read) return views.endCheck(null);
-    const { stored } = read;
+    const { stored, failed } = read;
     candidates = matching.map(({ world, landed }) => ({ world: adopt(world, stored), landed }));
     previous = stored;
     for (const resource of resourcesOf(stored)) seen.add(resource);
@@ -240,7 +242,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     latest = null;
     refused = [];
     heard = views.evidence().notices.length;
-    for (const { id } of (await views.work()).failed) failures.add(id);
+    for (const { id } of failed) failures.add(id);
     await views.endCheck(read);
   };
 
@@ -327,15 +329,17 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     orders: [],
   };
   const deadline = performance.now() + usual.timeoutMs;
+  let initial: Stored;
   for (;;) {
     const { open, failed } = await views.work();
     for (const { id } of failed) failures.add(id);
+    initial = await views.stored();
+    open.push(...(await views.derived(initial)));
     if (!open.length) break;
     if (performance.now() > deadline)
       throw new Unreachable(`The installation did not settle: ${open.join(", ")}`);
     await pause(POLL_MS.work);
   }
-  const initial = await views.stored();
   previous = initial;
   for (const resource of resourcesOf(initial)) seen.add(resource);
   candidates = [{ world: adopt(nothing, initial), landed: new Set() }];

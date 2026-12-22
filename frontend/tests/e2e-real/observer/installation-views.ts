@@ -19,7 +19,7 @@ export async function installationViews(
   const { admin, api } = installation;
   if (!admin) throw new Error("The observer needs the administrator of the installation");
   const context: BrowserContext = current().context();
-  const [{ stored, work, secrets }, printer] = await Promise.all([
+  const [{ stored, work, derived, secrets }, printer] = await Promise.all([
     connect(api, admin),
     connectPrinter(installation),
   ]);
@@ -54,6 +54,7 @@ export async function installationViews(
   const views: Views = {
     stored,
     work,
+    derived,
     printed: printer.read,
     shown: () => read(current()),
     reloaded: async () => {
