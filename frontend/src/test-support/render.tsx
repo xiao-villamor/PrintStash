@@ -24,8 +24,9 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render, type RenderOptions, type RenderResult } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
+import { toast } from "sonner";
 import { TestRouter, type TestRoute } from "@/test-support/router";
-import { vi } from "vitest";
+import { afterAll, vi } from "vitest";
 
 import { clearLogin, storeLogin } from "@/lib/auth-store";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
@@ -33,6 +34,16 @@ import { I18nProvider } from "@/lib/i18n";
 import { MobileFilterContext } from "@/lib/mobile-filter-context";
 import { Toaster } from "@/components/toaster";
 import { queryClient } from "@/lib/query-client";
+
+const SONNER_REMOVES_CLOSED_TOAST_AFTER_MS = 200;
+
+async function outliveTimersOfClosedToasts() {
+  if (toast.getHistory().length === 0) return;
+  vi.useRealTimers();
+  await new Promise((resolve) => setTimeout(resolve, SONNER_REMOVES_CLOSED_TOAST_AFTER_MS + 50));
+}
+
+afterAll(outliveTimersOfClosedToasts);
 
 /** A signed-in superuser — the ordinary case for an admin-facing page. */
 export function adminSession(override?: Partial<AuthState>): AuthState {
