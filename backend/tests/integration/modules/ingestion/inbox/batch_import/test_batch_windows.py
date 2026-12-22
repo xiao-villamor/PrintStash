@@ -23,7 +23,8 @@ from app.db.models import (
     JobState,
 )
 from app.db.session import get_session_factory
-from app.modules.ingestion import import_resolvers, importer, inbox
+from app.modules.ingestion import import_resolvers, importer
+from app.modules.ingestion.inbox import import_execution, review
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.work.jobs import jobs
 from tests.factories.content import gcode, zip_bytes
@@ -133,7 +134,7 @@ def remote_window(
 def _run(item_id, job_id):
     context = build_job_context(job_id)
     with cancellation_scope(context.cancelled):
-        inbox.run_import_job(item_id, context)
+        import_execution.run_import_job(item_id, context)
 
 
 def _partial(item_id, job_id, bodies, baseline):
@@ -219,7 +220,7 @@ class TestRemoteWindows:
             created = [file for file in files if file.id not in baseline]
             assert len(created) == 1
             assert get_backend().read_bytes(created[0].path) == bodies["good"]
-            inbox.retry(session, item)
+            review.retry(session, item)
             assert item.state is InboxItemState.REVIEW
 
     def test_stops_when_a_committed_window_cannot_be_released(
@@ -312,9 +313,9 @@ class TestRemoteWindows:
         with get_session_factory().scoped_session() as session:
             item = session.get(InboxItem, item_id)
             assert item is not None
-            inbox.retry(session, item)
+            review.retry(session, item)
             assert json.loads(item.manifest_json)["selected_ids"] == ["bad"]
-            retry_job = inbox.begin_import(session, item, ["bad"])
+            retry_job = review.begin_import(session, item, ["bad"])
             assert retry_job is not None
         _run(item_id, retry_job)
         assert observed["resolved"] == [["bad"]]
@@ -436,8 +437,8 @@ class TestRemoteWindows:
                 .result_key
                 == "self"
             )
-            inbox.retry(session, item)
-            expanded_job = inbox.begin_import(session, item, ["bad"])
+            review.retry(session, item)
+            expanded_job = review.begin_import(session, item, ["bad"])
             assert expanded_job is not None
         observed["available"] = True
         bodies["bad"] = bytes(broken_zip)
@@ -469,8 +470,8 @@ class TestRemoteWindows:
                 and entry.state is IngestionEntryState.FAILED
                 for entry in entries
             )
-            inbox.retry(session, item)
-            retry_job = inbox.begin_import(session, item, ["bad"])
+            review.retry(session, item)
+            retry_job = review.begin_import(session, item, ["bad"])
             assert retry_job is not None
         bodies["bad"] = complete_zip
         observed["downloads"].clear()

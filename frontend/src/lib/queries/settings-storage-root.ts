@@ -5,6 +5,8 @@ import { enrollStorageRoot } from "@/lib/api/config";
 import { onAuthChange } from "@/lib/auth-store";
 import { useAuth } from "@/lib/auth-context";
 import { ApiError, parseApiError } from "@/lib/errors";
+import { settingsSystemKeys } from "@/lib/queries/settings-system";
+import { storageWriteStateKey } from "@/lib/queries/storage-write-state";
 import { queryKeys } from "@/lib/query-client";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import type { StorageRootRole, VaultConfigRead } from "@/types";
@@ -64,6 +66,8 @@ export function useStorageRootEnrollment() {
         signal: controller.signal,
       });
       assertCurrent();
+      void client.invalidateQueries({ queryKey: settingsSystemKeys.health, exact: true });
+      void client.invalidateQueries({ queryKey: storageWriteStateKey });
       return receipt;
     } catch (error) {
       if (

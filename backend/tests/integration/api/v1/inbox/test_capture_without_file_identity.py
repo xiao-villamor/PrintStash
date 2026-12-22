@@ -40,7 +40,7 @@ from app.db.models import (
     StagingLease,
     StorageDeleteIntent,
 )
-from app.modules.ingestion import inbox
+from app.modules.ingestion.inbox import disposal
 from app.modules.ingestion.staging_leases import capture_slot_staging_path
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import process_storage_delete_intents
@@ -420,7 +420,7 @@ class TestExpiringACapture:
             db_session.add(lease)
         db_session.commit()
 
-        assert inbox.prune_expired_browser_leases() == 1
+        assert disposal.prune_expired_browser_leases() == 1
 
         db_session.expire_all()
         row = db_session.get(InboxItem, item_id)

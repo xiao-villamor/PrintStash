@@ -15,6 +15,7 @@ import sys
 import pytest
 
 from app.modules.media import worker_template
+from tests._bounds import within
 from tests.paths import BACKEND_DIR
 
 
@@ -51,11 +52,23 @@ def _job(owner: socket.socket) -> tuple[socket.socket, int]:
     return job, write_end
 
 
+def _announcement(process: subprocess.Popen) -> bytes:
+    assert process.stdout is not None
+    return within(60, "the template to announce itself", process.stdout.readline)
+
+
+def _read_once_released(read_end: int) -> bytes:
+    """What the pipe held once every copy of its write end was closed."""
+    return within(
+        30, "the template to close its descriptor", lambda: os.read(read_end, 16)
+    )
+
+
 class TestServe:
     def test_announces_its_virtual_size_when_ready(self) -> None:
         process, owner = _template()
 
-        line = process.stdout.readline()
+        line = _announcement(process)
 
         owner.close()
         process.wait(timeout=30)
@@ -75,7 +88,7 @@ class TestServe:
             "sys.exit(worker_template.main(sys.argv[1:]))\n"
         )
 
-        line = process.stdout.readline()
+        line = _announcement(process)
 
         owner.close()
         process.wait(timeout=30)
@@ -84,7 +97,7 @@ class TestServe:
 
     def test_exits_when_its_owner_goes_away(self) -> None:
         process, owner = _template()
-        process.stdout.readline()
+        _announcement(process)
 
         owner.close()
 
@@ -108,7 +121,7 @@ class TestServe:
 
     def test_ignores_a_message_that_is_not_a_job(self) -> None:
         process, owner = _template()
-        process.stdout.readline()
+        _announcement(process)
 
         owner.send(b"hey")
         owner.close()
@@ -118,13 +131,13 @@ class TestServe:
 
     def test_keeps_nothing_handed_over_with_a_message_that_is_not_a_job(self) -> None:
         process, owner = _template()
-        process.stdout.readline()
+        _announcement(process)
         read_end, write_end = os.pipe()
 
         socket.send_fds(owner, [b"hey"], [write_end])
         os.close(write_end)
 
-        released = os.read(read_end, 16)
+        released = _read_once_released(read_end)
         still_serving = process.poll() is None
         os.close(read_end)
         owner.close()
@@ -142,7 +155,7 @@ class TestServe:
             "template._become_worker = work\n"
             "raise SystemExit(template.serve(int(sys.argv[1])))\n"
         )
-        process.stdout.readline()
+        _announcement(process)
         abandoned, release = _job(owner)
         abandoned.recv(worker_template.PID.size)
 
@@ -164,17 +177,18 @@ class TestServe:
 
     def test_forks_nothing_for_a_malformed_request(self) -> None:
         process, owner = _template()
-        process.stdout.readline()
+        _announcement(process)
         job, handed = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         read_end, write_end = os.pipe()
         socket.send_fds(owner, [worker_template.JOB], [handed.fileno(), write_end])
         handed.close()
         os.close(write_end)
+        job.settimeout(30)
 
         job.sendall(worker_template.LENGTH.pack(2) + b"[]")
 
         refused = job.recv(worker_template.PID.size)
-        output = os.read(read_end, 16)
+        output = _read_once_released(read_end)
         job.close()
         os.close(read_end)
         owner.close()

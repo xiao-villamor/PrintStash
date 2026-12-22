@@ -575,7 +575,7 @@ def material_requirements(
         session.exec(
             select(ArtifactMaterialRequirement)
             .where(ArtifactMaterialRequirement.file_id == file_id)
-            .order_by(ArtifactMaterialRequirement.tool_index)
+            .order_by(col(ArtifactMaterialRequirement.tool_index))
         ).all()
     )
 

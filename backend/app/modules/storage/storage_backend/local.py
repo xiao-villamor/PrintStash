@@ -25,6 +25,7 @@ from app.runtime.maintenance import guarded_storage_destruction
 
 from .contracts import (
     _DIRECT_ADAPTER_IDENTITY,
+    ByteSource,
     CapacityReliability,
     CreationReceipt,
     LocalRootProbe,
@@ -36,6 +37,7 @@ from .contracts import (
     StorageCollisionError,
     StorageConfigurationError,
     StorageObjectInfo,
+    StorageWriteState,
     local_generation_token,
 )
 from .io import _copy_stream_create_only, fsync_directory
@@ -48,7 +50,7 @@ logger = get_logger(__name__)
 _LINK_UNAVAILABLE = LINK_UNAVAILABLE_ERRNOS
 
 
-def _stage_stream(src: BinaryIO, out: BinaryIO) -> tuple[int, str]:
+def _stage_stream(src: ByteSource, out: BinaryIO) -> tuple[int, str]:
     digest = hashlib.sha256()
     written = 0
     while chunk := src.read(1024 * 1024):
@@ -247,6 +249,7 @@ class LocalStorageBackend(StorageBackend):
             ):
                 self._root_binding_diagnostics[role] = "binding_mismatch"
                 return False
+            self._root_binding_diagnostics.pop(role, None)
             return True
         except FileNotFoundError:
             self._root_binding_diagnostics[role] = "binding_missing"
@@ -700,7 +703,7 @@ class LocalStorageBackend(StorageBackend):
         return self.create_bytes(data, key).size
 
     def _create_stream_pinned(
-        self, src: BinaryIO, dest: Path
+        self, src: ByteSource, dest: Path
     ) -> CreationReceipt | None:
         """Publish a managed local object through a pinned directory fd.
 
@@ -777,7 +780,7 @@ class LocalStorageBackend(StorageBackend):
             os.close(parent_fd)
             os.close(root_fd)
 
-    def create_stream(self, src: BinaryIO, key: str) -> CreationReceipt:
+    def create_stream(self, src: ByteSource, key: str) -> CreationReceipt:
         # A remote-compatible subclass may override ``direct_path`` while
         # inheriting this class. Keep it on the generic seam rather than
         # interpreting its opaque key as a local filesystem path.
@@ -1424,6 +1427,36 @@ class LocalStorageBackend(StorageBackend):
 
     def delivery_diagnostics(self) -> dict:
         return {"mode": "local", "native_candidate": False, "ranges": True}
+
+    def write_state(self) -> StorageWriteState:
+        """Re-read both root markers, which can change while the process runs.
+
+        Only a root that startup already found without a marker is offered for
+        confirmation. One that loses its marker later is most likely an empty
+        mount point, and confirming it would adopt the wrong disk. Startup alone
+        turns writes on, so roots confirmed since then leave a restart pending.
+
+        The answer covers both roots together: losing either one is reported,
+        although writes to the other root still succeed.
+        """
+        confirmed = True
+        for role, configured in (("data", self.data_dir), ("thumb", self.thumb_dir)):
+            root = Path(configured).expanduser()
+            if not root.is_dir():
+                return StorageWriteState.BLOCKED
+            if self._bind_root(role, root):
+                continue
+            if (
+                not self.recovery_mode
+                or self._root_binding_diagnostics.get(role) != "binding_missing"
+            ):
+                return StorageWriteState.BLOCKED
+            confirmed = False
+        if not confirmed:
+            return StorageWriteState.ROOTS_UNCONFIRMED
+        if self.recovery_mode:
+            return StorageWriteState.RESTART_PENDING
+        return super().write_state()
 
     def health_probe(self) -> dict:
         # Re-read both sentinels so a mount disappearing after startup is

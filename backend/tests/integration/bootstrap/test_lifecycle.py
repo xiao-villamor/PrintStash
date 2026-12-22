@@ -185,7 +185,7 @@ class TestStorageComposition:
         self, _local_storage: None, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """An unresolved restore binds read/recovery access without startup I/O."""
-        from app.modules.ingestion import inbox
+        from app.modules.ingestion.inbox import recovery
 
         events: list[str] = []
 
@@ -212,7 +212,7 @@ class TestStorageComposition:
             lambda value: events.append("bind") or value,
         )
         monkeypatch.setattr(
-            inbox,
+            recovery,
             "reconcile_storage_publications",
             lambda: events.append("unexpected-publication-reconcile") or 1,
         )
@@ -228,7 +228,7 @@ class TestStorageComposition:
     def test_storage_composition_runs_publication_recovery_after_binding(
         self, _local_storage: None, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from app.modules.ingestion import inbox
+        from app.modules.ingestion.inbox import recovery
 
         events: list[str] = []
 
@@ -254,7 +254,7 @@ class TestStorageComposition:
             lambda value: events.append("bind") or value,
         )
         monkeypatch.setattr(
-            inbox,
+            recovery,
             "reconcile_storage_publications",
             lambda: events.append("recover") or 1,
         )
@@ -318,7 +318,8 @@ class TestStorageComposition:
         depend on background-task shutdown completing.
         """
         from app.db.session import get_session_factory
-        from app.modules.ingestion import inbox, staging_leases
+        from app.modules.ingestion import staging_leases
+        from app.modules.ingestion.inbox import recovery
         from app.modules.storage.storage_backend.local import LocalStorageBackend
 
         owner = build_user(db_session, "startup-capture-owner")
@@ -397,7 +398,7 @@ class TestStorageComposition:
             return 0
 
         monkeypatch.setattr(
-            inbox, "reconcile_interrupted_items", record_interrupted_reconcile
+            recovery, "reconcile_interrupted_items", record_interrupted_reconcile
         )
         storage_runtime._backend = None
 
@@ -654,7 +655,7 @@ class TestLifespan:
     ) -> None:
         """A lost SFTP root leaves diagnostics reachable and storage fail-closed."""
         from app.modules.administration import runtime_config
-        from app.modules.ingestion import inbox
+        from app.modules.ingestion.inbox import recovery
         from app.modules.storage import storage_opendal
         from app.modules.storage.storage_backend.runtime import get_backend
 
@@ -690,9 +691,11 @@ class TestLifespan:
             raise AssertionError("storage recovery must wait for provider recovery")
 
         monkeypatch.setattr(
-            inbox, "reconcile_storage_publications", _unexpected_recovery
+            recovery, "reconcile_storage_publications", _unexpected_recovery
         )
-        monkeypatch.setattr(inbox, "reconcile_interrupted_items", _unexpected_recovery)
+        monkeypatch.setattr(
+            recovery, "reconcile_interrupted_items", _unexpected_recovery
+        )
 
         runtime_config.update_storage_provider(
             db_session,

@@ -43,6 +43,7 @@ from app.modules.backups.backup import snapshot as backup_snapshot
 from app.modules.identity import mcp_oauth
 from app.modules.identity.mcp_oauth import READ_SCOPE, PrintStashOAuth
 from app.modules.ingestion import provider_connections
+from tests._bounds import received_until_closed
 from tests.factories import build_printer, build_user
 from tests.factories.identity import PASSWORD
 from tests.integration._backup_harness import (
@@ -363,11 +364,9 @@ class TestRestoredSessions:
 
         with client.websocket_connect(f"{path}?ticket={ticket}") as socket:
             assert vault.restore(backup.id) == 200
-            with pytest.raises(WebSocketDisconnect) as closed:
-                while True:
-                    socket.receive_json()
+            _, code = received_until_closed(socket)
 
-        assert closed.value.code in {ACCESS_WITHDRAWN, ACCESS_UNVERIFIABLE}
+        assert code in {ACCESS_WITHDRAWN, ACCESS_UNVERIFIABLE}
 
 
 class TestRestoredCredentials:

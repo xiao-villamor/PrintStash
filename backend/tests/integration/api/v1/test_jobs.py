@@ -839,7 +839,9 @@ class TestEventsSocket:
                 "app": SimpleNamespace(state=SimpleNamespace(event_bus=bus)),
             }
             stream = asyncio.create_task(events_ws(WebSocket(scope, inbound.get, send)))
+            deadline = time.monotonic() + 5
             while not bus._subscribers.get(channel):
+                assert time.monotonic() < deadline, f"never subscribed to {channel}"
                 await asyncio.sleep(0.01)
             await bus.publish(channel, {"type": "job", "job_id": "j1"})
             inbound.put_nowait({"type": "websocket.receive", "text": "{}"})

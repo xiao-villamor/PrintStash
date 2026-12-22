@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -49,7 +50,7 @@ def validate_disjoint_directories(paths: dict[str, str | Path]) -> dict[str, Pat
 
 
 def validate_path_outside_roots(
-    candidate: str | Path, roots: dict[str, str | Path]
+    candidate: str | Path, roots: Mapping[str, str | Path]
 ) -> Path:
     resolved = canonical_path(candidate)
     for label, root in roots.items():
@@ -95,7 +96,7 @@ def validate_runtime_storage_paths() -> dict[str, Path]:
 
 
 def validate_file_outside_roots(
-    candidate: str | Path, roots: dict[str, str | Path]
+    candidate: str | Path, roots: Mapping[str, str | Path]
 ) -> Path:
     """Reject a managed file located inside any independently mutable root."""
     resolved = canonical_path(candidate)

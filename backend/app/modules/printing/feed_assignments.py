@@ -148,7 +148,9 @@ def replace(
 ) -> None:
     assert job.id is not None
     session.execute(
-        delete(PrintJobFeedAssignment).where(PrintJobFeedAssignment.job_id == job.id)
+        delete(PrintJobFeedAssignment).where(
+            col(PrintJobFeedAssignment.job_id) == job.id
+        )
     )
     for selection in selections:
         session.add(

@@ -1,5 +1,5 @@
 /** Home's arrangement edits: what each gesture does to the draft, and what reaches the account. */
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HomeLayout, Placement } from "@/lib/api/home";
@@ -41,6 +41,7 @@ async function openHome(
     "GET /api/v1/home/layout": json(arrangement(widgets)),
     "GET /api/v1/fleet/overview": json({ has_printers: false, attention: [], running: [] }),
     "GET /api/v1/inbox/attention": json([]),
+    "GET /api/v1/storage/write-state": json({ state: "ready" }),
     ...routes,
   };
   const app = renderApp(<Home />, {
@@ -350,5 +351,44 @@ describe("HomeDashboard", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(await screen.findByRole("button", { name: "Customize" })).toBeVisible();
+  });
+});
+
+describe("blocked uploads", () => {
+  const routes: RouteTable = {
+    "GET /api/v1/storage/write-state": json({ state: "roots_unconfirmed" }),
+  };
+
+  it("are announced above a Home arranged without the attention list", async () => {
+    await openHome([CLOCK], { routes });
+
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent("New uploads are blocked");
+    expect(within(notice).getByRole("link", { name: "Open Storage" })).toHaveAttribute(
+      "href",
+      "/settings?section=storage",
+    );
+  });
+
+  it("leave an error with a retry when the state cannot be read any more", async () => {
+    const app = await openHome([CLOCK], {
+      routes: { "GET /api/v1/storage/write-state": json({ state: "restart_pending" }) },
+    });
+    await screen.findByText("Restart PrintStash to allow uploads");
+
+    app.route({ "GET /api/v1/storage/write-state": json({ detail: "unavailable" }, 500) });
+    await act(() => app.client.refetchQueries({ queryKey: ["storage", "write-state"] }));
+    expect(await screen.findByText("Upload status is unavailable.")).toBeVisible();
+
+    app.route({ "GET /api/v1/storage/write-state": json({ state: "ready" }) });
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText("Upload status is unavailable.")).toBeNull());
+  });
+
+  it("are announced once when the attention list is on Home", async () => {
+    await openHome([CLOCK, ATTENTION], { routes });
+
+    expect(await screen.findAllByText("New uploads are blocked")).toHaveLength(1);
+    expect(screen.queryByRole("link", { name: "Open Storage" })).toBeNull();
   });
 });
