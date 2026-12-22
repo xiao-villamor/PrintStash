@@ -686,7 +686,10 @@ class TestQuickGate:
             if item.get("run", "").startswith("pnpm test:e2e:harness ")
         ]
 
+        config = (REPO_ROOT / "frontend/playwright.harness.config.ts").read_text()
+        [limit] = re.findall(r"^  globalTimeout: ([\d_]+),$", config, re.MULTILINE)
         assert step["timeout-minutes"] == 8
+        assert int(limit) <= (step["timeout-minutes"] * 60 - 30) * 1000
         assert step["timeout-minutes"] < job["timeout-minutes"]
 
     def test_uploads_browser_evidence_after_failure(self) -> None:

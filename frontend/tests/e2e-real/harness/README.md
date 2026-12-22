@@ -29,6 +29,11 @@ It needs Linux, `uv sync --locked --extra dev` in `backend/` and `pnpm install` 
 itself or changed that password. It reads at most 100 finished Jobs, so count a longer
 history through the API.
 
+`start` refuses a directory that is in use, that another start has just taken, or that is
+inside another installation. A check of a service reads its port before the processes, so a
+server that begins to listen meanwhile is found late and never taken for a foreign one. `reset` refuses an installation whose `data`, `tmp` or logs
+were replaced by links, because it would empty what they point at.
+
 ## Use it in a spec
 
 [journey.ts](journey.ts) has the shared steps. `session` signs in and then uploads, edits

@@ -8,19 +8,21 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import {
+import fs, {
   cpSync,
   existsSync,
   linkSync,
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { connect } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -163,6 +165,34 @@ const copyBackend = (backend: string) => {
     cpSync(join(BACKEND, name), join(backend, name), { recursive: true });
 };
 
+function duringPortLookup(act: () => void) {
+  const original = fs.readFileSync;
+  const restore = () => {
+    fs.readFileSync = original;
+    syncBuiltinESMExports();
+  };
+  fs.readFileSync = new Proxy(original, {
+    apply: (read, _self, args: Parameters<typeof original>) => {
+      if (args[0] === "/proc/net/tcp") {
+        restore();
+        act();
+      }
+      return read(...args);
+    },
+  });
+  syncBuiltinESMExports();
+  return restore;
+}
+
+function waitForListener(port: number) {
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  const deadline = Date.now() + 30_000;
+  while (!execFileSync("ss", ["-ltnH", `sport = :${port}`], { encoding: "utf8" })) {
+    if (Date.now() > deadline) throw new Error(`Nothing listens on ${port}`);
+    Atomics.wait(pause, 0, 0, 25);
+  }
+}
+
 test.describe("start", () => {
   test("serves the application with its API on the web origin", async ({ home }) => {
     const { origin } = await start(home, { admin: ADMIN });
@@ -192,6 +222,38 @@ test.describe("start", () => {
     expect(serving(ports)).toEqual([]);
     expect(await open(ports)).toEqual([]);
     expect(existsSync(home)).toBe(false);
+  });
+
+  test("names the port another program took while it was starting", async ({ home }) => {
+    const starting = start(home, { admin: ADMIN }).then(
+      () => "started",
+      (error: Error) => error.message,
+    );
+    await expect.poll(() => existsSync(join(home, "installation.json"))).toBe(true);
+    const [backend] = recordedPorts(home);
+    const foreign = createServer((_, response) => response.end("{}"));
+    foreign.listen(backend, "127.0.0.1");
+    await once(foreign, "listening");
+    try {
+      const failure = await starting;
+
+      expect(failure).toContain(`backend: port taken, port ${backend}`);
+      expect(failure).toContain("Another program listens on the port of: backend");
+      expect(existsSync(home)).toBe(false);
+    } finally {
+      await once(foreign.close(), "close");
+    }
+  });
+
+  test("lets only one of two simultaneous starts have a directory", async ({ home }) => {
+    const results = await Promise.allSettled([
+      start(home, { admin: ADMIN }),
+      start(home, { admin: ADMIN }),
+    ]);
+
+    const refused = results.flatMap((one) => (one.status === "rejected" ? [one.reason] : []));
+    expect(refused.map(String)).toEqual([expect.stringContaining("is in use")]);
+    expect((await diagnose(home)).failing).toEqual([]);
   });
 });
 
@@ -459,6 +521,51 @@ test.describe("an installation in trouble", () => {
 
     expect(existsSync(outside)).toBe(false);
     expect((await diagnose(home)).failing).toEqual([]);
+  });
+
+  for (const name of ["data", "tmp", "web.log"])
+    test(`is not reset while its ${name} is a link to somewhere else`, async () => {
+      const [own, moved, outside] = [join(home, name), join(scratch, "moved"), join(scratch, name)];
+      const file = name.endsWith(".log") ? outside : join(outside, "kept.txt");
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, "kept");
+      renameSync(own, moved);
+      symlinkSync(outside, own);
+      try {
+        await expect(reset(home)).rejects.toThrow(`so nothing was reset: ${own}`);
+      } finally {
+        rmSync(own);
+        renameSync(moved, own);
+      }
+
+      expect(readFileSync(file, "utf8")).toBe("kept");
+      expect((await diagnose(home)).failing).toEqual([]);
+    });
+
+  test("does not take an installation inside it", async () => {
+    await expect(start(join(home, "tmp/inner"), { admin: ADMIN })).rejects.toThrow(
+      `inside the installation ${home}`,
+    );
+
+    expect(readdirSync(join(home, "tmp"))).not.toContain("inner");
+  });
+
+  test("recognises its own server when it starts to listen during the check", async () => {
+    const [{ pids, port }] = (await diagnose(home)).services;
+    const parents = new Map(running().map(({ pid, parent }) => [pid, parent]));
+    const [root] = pids.filter((pid) => !pids.includes(parents.get(pid) ?? 0));
+    process.kill(root, "SIGHUP");
+    await expect.poll(() => open([port])).toEqual([]);
+    const restore = duringPortLookup(() => {
+      process.kill(root, "SIGUSR1");
+      waitForListener(port);
+    });
+    try {
+      expect((await diagnose(home)).failing).toEqual([]);
+      expect(await open([port])).toEqual([port]);
+    } finally {
+      restore();
+    }
   });
 
   test("is not observed as unconfigured when its backend fails", async () => {

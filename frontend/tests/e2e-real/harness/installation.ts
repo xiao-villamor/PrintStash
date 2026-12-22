@@ -248,8 +248,8 @@ async function answers(service: Service, port: number): Promise<boolean> {
 }
 
 async function stateOf(home: string, service: Service, port: number): Promise<ServiceState> {
-  const own = processesOf(home).filter((found) => found.service === service);
   const socket = listener(port);
+  const own = processesOf(home).filter((found) => found.service === service);
   if (socket && !own.some((found) => holds(found, socket))) return "port taken";
   if (!own.length) return "gone";
   if (!socket) return "not listening";
@@ -360,6 +360,24 @@ async function bringUp(home: string, record: Stored, signal?: AbortSignal): Prom
   return installation;
 }
 
+function requireUnused(home: string) {
+  if (processesOf(home).length || (existsSync(home) && readdirSync(home).length))
+    throw new Error(`${home} is in use. Clean it first.`);
+  for (let outer = dirname(home); outer !== dirname(outer); outer = dirname(outer))
+    if (owned(outer))
+      throw new Error(`${home} is inside the installation ${outer}, which would delete it.`);
+}
+
+function claim(home: string) {
+  mkdirSync(home, { recursive: true });
+  try {
+    writeFileSync(ownerFile(home), OWNER, { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+    throw new Error(`${home} is in use. Clean it first.`, { cause: error });
+  }
+}
+
 /** Start an installation in `home`, a new or empty directory that it then owns. */
 export async function start(
   place: string,
@@ -368,21 +386,35 @@ export async function start(
   const { signal, admin = ADMIN, env = {}, vault = null } = options;
   const home = placeOf(place);
   if (!existsSync(PYTHON)) throw new Error("Run `uv sync --locked --extra dev` in backend/ first.");
-  if (processesOf(home).length || (existsSync(home) && readdirSync(home).length))
-    throw new Error(`${home} is in use. Clean it first.`);
+  requireUnused(home);
   const prepared = await preparedNow(signal);
   const record = { admin, env, vault, ports: await freePorts(), prepared, token: null };
-  mkdirSync(home, { recursive: true });
-  writeWhole(ownerFile(home), OWNER);
-  save(home, record);
+  requireUnused(home);
+  claim(home);
   try {
+    save(home, record);
     for (const directory of [dataRoot(home), temporary(home)]) mkdirSync(directory);
     if (vault) mkdirSync(vault, { recursive: true });
     return await bringUp(home, record, signal);
   } catch (error) {
-    await clean(home);
-    throw error;
+    const failed = await clean(home).then(
+      () => null,
+      (reason: Error) => reason.message,
+    );
+    if (!failed) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`${reason}\nCleaning up also failed: ${failed}`, { cause: error });
   }
+}
+
+function requireOwnEntries(directories: string[], logs: string[]) {
+  const kind = (path: string) => lstatSync(path, { throwIfNoEntry: false });
+  const foreign = [
+    ...directories.filter((path) => !kind(path)?.isDirectory()),
+    ...logs.filter((path) => kind(path)?.isFile() === false),
+  ];
+  if (foreign.length)
+    throw new Error(`Not made by the harness, so nothing was reset: ${foreign.join(", ")}`);
 }
 
 function empty(directory: string, kept: string[] = []) {
@@ -407,6 +439,9 @@ export async function reset(
 ): Promise<Installation> {
   const home = placeOf(place);
   const record = load(home);
+  const directories = [dataRoot(home), temporary(home)];
+  const logs = SERVICES.map((service) => logFile(home, service));
+  requireOwnEntries(directories, logs);
   const prepared = await preparedNow(signal);
   const same =
     prepared.database === record.prepared.database && prepared.web === record.prepared.web;
@@ -417,8 +452,6 @@ export async function reset(
       if (found.root && found.service !== "web") signalTo(found.pid, "SIGHUP");
     await untilGone(home, { kept });
   } else await killAll(home);
-  const directories = [dataRoot(home), temporary(home)];
-  const logs = SERVICES.map((service) => logFile(home, service));
   empty(home, [ownerFile(home), recordFile(home), ...directories, ...logs]);
   for (const directory of directories) empty(directory);
   for (const log of logs) if (existsSync(log)) truncateSync(log);
