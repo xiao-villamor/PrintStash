@@ -19,6 +19,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SettingsPanel } from "@/components/settings-panel";
+import { retirePrivateSessionScope } from "@/lib/auth-store";
 import { useRouter } from "@/lib/navigation";
 import { PREVIEW_PREFERENCES_STORAGE_KEY } from "@/lib/preview-preferences";
 import { PRINTER_CARD_IMAGE_STORAGE_KEY } from "@/lib/printer-card-display";
@@ -32,7 +33,13 @@ import {
   aVaultConfig,
   vaultStats,
 } from "@/test-support/factories";
-import { json, renderApp, type RouteTable } from "@/test-support/render";
+import {
+  adminSession,
+  json,
+  memberSession,
+  renderApp,
+  type RouteTable,
+} from "@/test-support/render";
 
 const CONFIG = aVaultConfig({
   backup_retention_days: 30,
@@ -86,7 +93,7 @@ function visit(section: SettingsSection) {
   fireEvent.submit(target);
 }
 
-function open(section: SettingsSection, routes: RouteTable = {}) {
+function open(section: SettingsSection, routes: RouteTable = {}, auth = adminSession()) {
   return renderApp(
     <>
       <Links />
@@ -94,6 +101,7 @@ function open(section: SettingsSection, routes: RouteTable = {}) {
     </>,
     {
       at: `/settings?section=${section}`,
+      auth,
       routes: {
         "GET /api/v1/health/details": json({
           status: "ok",
@@ -342,7 +350,118 @@ describe("SettingsPanel", () => {
     });
   });
 
+  describe("a retired session", () => {
+    const retire = () => act(async () => retirePrivateSessionScope());
+
+    it.each([
+      { section: "backup", label: "Retention (days)", typed: "14" },
+      { section: "trash", label: "Keep deleted items for", typed: "12" },
+    ] as const)("drops the unsaved $label", async (row) => {
+      open(row.section);
+      const field = await ready(() => screen.findByLabelText<HTMLInputElement>(row.label));
+      fireEvent.change(field, { target: { value: row.typed } });
+
+      await retire();
+
+      await waitFor(() => expect(screen.getByLabelText(row.label)).toHaveDisplayValue("30"));
+    });
+
+    it("drops an unsaved backup destination", async () => {
+      open("backup");
+      const name = "Use NAS for manual backups";
+      await userEvent.click(await ready(() => screen.findByRole("checkbox", { name })));
+
+      await retire();
+
+      await waitFor(() => expect(screen.getByRole("checkbox", { name })).toBeChecked());
+    });
+
+    it("drops the described user with the password", async () => {
+      open("access");
+      const start = () => ready(() => screen.findByRole("button", { name: "Create user" }));
+      await userEvent.click(await start());
+      fireEvent.change(await screen.findByLabelText("Initial password"), {
+        target: { value: "a-new-secret" },
+      });
+
+      await retire();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await userEvent.click(await start());
+
+      expect(await screen.findByLabelText("Initial password")).toHaveValue("");
+    });
+
+    it("drops the typed replacement password", async () => {
+      open("access");
+      const start = () => ready(() => screen.findByRole("button", { name: "Reset password" }));
+      await userEvent.click(await start());
+      fireEvent.change(await screen.findByLabelText("New password"), {
+        target: { value: "a-new-secret" },
+      });
+
+      await retire();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await userEvent.click(await start());
+
+      expect(await screen.findByLabelText("New password")).toHaveValue("");
+    });
+
+    it("drops the ticked trash", async () => {
+      open("trash");
+      const name = "Select deleted model Old bracket";
+      await userEvent.click(await screen.findByRole("checkbox", { name }));
+
+      await retire();
+
+      await waitFor(() => expect(screen.getByRole("checkbox", { name })).not.toBeChecked());
+    });
+
+    it("closes the confirmation of a purge", async () => {
+      open("trash");
+      await userEvent.click(await ready(() => screen.findByRole("button", { name: "Delete" })));
+      await screen.findByRole("dialog");
+
+      await retire();
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("returns Storage to its first tab with the migration plan closed", async () => {
+      open("storage");
+      await userEvent.click(await screen.findByRole("button", { name: "Plan migration" }));
+      await userEvent.click(screen.getByRole("tab", { name: "Usage" }));
+
+      await retire();
+
+      await waitFor(() =>
+        expect(screen.getByRole("tab", { name: "Location" })).toHaveAttribute(
+          "aria-selected",
+          "true",
+        ),
+      );
+      expect(screen.getByRole("button", { name: "Plan migration" })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+    });
+  });
+
   describe("an issued key", () => {
+    it("reports the copied OrcaSlicer command after leaving Users & Access", async () => {
+      const user = userEvent.setup();
+      const copying = Promise.withResolvers<void>();
+      open("access", { "POST /api/v1/auth/api-keys": json(MINTED_KEY) });
+      await user.click(await ready(() => screen.findByRole("button", { name: "Generate" })));
+      vi.spyOn(navigator.clipboard, "writeText").mockReturnValue(copying.promise);
+      await user.click(await screen.findByTitle("Copy OrcaSlicer post-processing command"));
+      visit("about");
+      await title("About");
+
+      await act(async () => copying.resolve());
+
+      expect(await screen.findByText("OrcaSlicer command copied.")).toBeVisible();
+    });
+
     it("stays available after visiting another section", async () => {
       open("access", { "POST /api/v1/auth/api-keys": json(MINTED_KEY) });
       await userEvent.click(await ready(() => screen.findByRole("button", { name: "Generate" })));
@@ -546,6 +665,28 @@ describe("SettingsPanel", () => {
     ])("asks once for what $section shows", async ({ section, expected }) => {
       const app = open(section);
       await waitFor(() => expect(reads(app)).toEqual([...expected].sort()));
+
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+
+      expect(reads(app)).toEqual([...expected].sort());
+    });
+
+    it.each<{ section: SettingsSection; expected: string[] }>([
+      { section: "overview", expected: ["/models/stats"] },
+      { section: "access", expected: ["/auth/api-keys"] },
+      { section: "backup", expected: [] },
+      { section: "imports", expected: ["/auth/api-keys"] },
+      { section: "design", expected: [] },
+      { section: "previews", expected: [] },
+      { section: "gpu", expected: [] },
+      {
+        section: "trash",
+        expected: ["/collections/trash", "/models/trash", "/multipart-models/trash"],
+      },
+      { section: "about", expected: [] },
+    ])("asks only for what a member may see in $section", async ({ section, expected }) => {
+      const app = open(section, {}, memberSession());
+      await screen.findByRole("heading", { level: 1 });
 
       await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
 

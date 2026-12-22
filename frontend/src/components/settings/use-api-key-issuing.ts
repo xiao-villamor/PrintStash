@@ -119,16 +119,19 @@ export function useApiKeyIssuing(shown: boolean) {
     }
   }
 
-  async function copySecret() {
-    if (!secret) return;
+  async function copy(text: string, copied: () => string) {
     const session = getSessionVersion();
     try {
-      await copyText(secret);
-      if (accountCurrent(session)) toast.success(uiText("API key copied."));
+      await copyText(text);
+      if (accountCurrent(session)) toast.success(copied());
     } catch {
       if (accountCurrent(session))
         toast.error(uiText("Copy failed. Select the text and copy it manually."));
     }
+  }
+
+  async function copySecret() {
+    if (secret) await copy(secret, () => uiText("API key copied."));
   }
 
   return {
@@ -138,6 +141,7 @@ export function useApiKeyIssuing(shown: boolean) {
     receipt,
     issue,
     revoke,
+    copy,
     copySecret,
     dismissReceipt,
   };

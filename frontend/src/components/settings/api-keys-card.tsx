@@ -1,6 +1,5 @@
 import { Copy } from "lucide-react";
 import { formatDateTime, selectedOption } from "@/components/settings/settings-format";
-import { useAccountGuard } from "@/components/settings/use-account-guard";
 import type { ApiKeyIssuing } from "@/components/settings/use-api-key-issuing";
 import { SettingsCard } from "@/components/settings-card";
 import {
@@ -12,11 +11,8 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/lib/auth-context";
-import { copyText } from "@/lib/clipboard";
 import { useI18n, useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
-import { getSessionVersion } from "@/lib/session-transport";
-import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import type { ApiKeyAccess, ApiKeyOptions } from "@/types";
 
@@ -123,7 +119,6 @@ function KeyForm({
 function IssuedKey({ apiKeys }: { apiKeys: ApiKeyIssuing }) {
   const { user } = useAuth();
   const { t } = useI18n();
-  const accountCurrent = useAccountGuard();
   const { keys, receipt } = apiKeys;
 
   async function copyOrcaCommand() {
@@ -139,14 +134,7 @@ function IssuedKey({ apiKeys }: { apiKeys: ApiKeyIssuing }) {
       "--api-key",
       shellQuote(receipt.secret),
     ].join(" ");
-    const session = getSessionVersion();
-    try {
-      await copyText(command);
-      if (accountCurrent(session)) toast.success(uiText("OrcaSlicer command copied."));
-    } catch {
-      if (accountCurrent(session))
-        toast.error(uiText("Copy failed. Select the text and copy it manually."));
-    }
+    await apiKeys.copy(command, () => uiText("OrcaSlicer command copied."));
   }
 
   if (!receipt || receipt.extension) return null;
