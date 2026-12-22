@@ -16,6 +16,7 @@ from glob import glob
 from io import BytesIO
 from itertools import product
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 import yaml
@@ -1766,6 +1767,40 @@ class TestImageGraph:
         assert "docker buildx imagetools create" in _commands(merge)
 
 
+def _split_package_gate(
+    monkeypatch: pytest.MonkeyPatch, covered: dict[str, int]
+) -> ModuleType:
+    """The backend coverage gate over a synthetic report of one split package.
+
+    `large.py` has 1,000 statements and the other files 100, so the package total
+    can stay healthy while a small file loses its tests.
+    """
+    path = REPO_ROOT / "backend/tests/repo/test_coverage_floors.py"
+    spec = importlib.util.spec_from_file_location("split_coverage_floors", path)
+    assert spec is not None and spec.loader is not None
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    files = {
+        f"app/split/{name}": {
+            "summary": {
+                "covered_lines": lines,
+                "covered_branches": 0,
+                "num_statements": 1000 if name == "large.py" else 100,
+                "num_branches": 0,
+            }
+        }
+        for name, lines in covered.items()
+    }
+    monkeypatch.setattr(gate, "_report", lambda: {"files": files})
+    monkeypatch.setattr(gate, "PINNED_BELOW_FLOOR", {"app/split": 84.0})
+    monkeypatch.setattr(
+        gate,
+        "PACKAGE_FILE_FLOORS",
+        {"app/split": {"listed.py": 70.0, "large.py": 70.0}},
+    )
+    return gate
+
+
 class TestCoveragePolicy:
     @pytest.mark.parametrize(
         ("percentage", "fails"),
@@ -1788,6 +1823,52 @@ class TestCoveragePolicy:
                 check()
         else:
             check()
+
+    @pytest.mark.parametrize(
+        ("covered", "check", "message"),
+        [
+            (
+                {"listed.py": 69, "unlisted.py": 100, "large.py": 1000},
+                "test_every_pinned_module_holds_its_pin",
+                r"app/split/listed\.py 69\.00% < 70\.0%",
+            ),
+            (
+                {"listed.py": 100, "unlisted.py": 0, "large.py": 1000},
+                "test_every_unpinned_module_clears_the_floor",
+                r"app/split/unlisted\.py \(0\.00%\)",
+            ),
+            (
+                {"listed.py": 70, "unlisted.py": 90, "large.py": 700},
+                "test_every_pinned_module_holds_its_pin",
+                r"app/split 71\.67% < 84\.0%",
+            ),
+        ],
+        ids=["listed_file", "unlisted_file", "package_total"],
+    )
+    def test_backend_split_package_floor(
+        self, monkeypatch, covered: dict[str, int], check: str, message: str
+    ) -> None:
+        gate = _split_package_gate(monkeypatch, covered)
+
+        with pytest.raises(AssertionError, match=message):
+            getattr(gate.TestModuleFloor(), check)()
+
+    def test_backend_split_package_passes_at_its_floors(self, monkeypatch) -> None:
+        gate = _split_package_gate(
+            monkeypatch, {"listed.py": 70, "unlisted.py": 90, "large.py": 900}
+        )
+
+        gate.TestModuleFloor().test_every_pinned_module_holds_its_pin()
+        gate.TestModuleFloor().test_every_unpinned_module_clears_the_floor()
+
+    def test_backend_file_floor_needs_a_pinned_package(self, monkeypatch) -> None:
+        gate = _split_package_gate(
+            monkeypatch, {"listed.py": 70, "unlisted.py": 90, "large.py": 900}
+        )
+        monkeypatch.setattr(gate, "PINNED_BELOW_FLOOR", {})
+
+        with pytest.raises(AssertionError, match=r"app/split/listed\.py \(70\.00%\)"):
+            gate.TestModuleFloor().test_every_unpinned_module_clears_the_floor()
 
     @pytest.mark.parametrize(
         ("percentage", "fails"),
