@@ -30,6 +30,7 @@ from sqlmodel import Session, col, delete, select
 from app.api.artifact_responses import serve_stored_file
 from app.api.command_actor import CommandActor, command_session, require_command_writer
 from app.api.command_execution import bounded_command
+from app.api.edit_preconditions import edit_precondition
 from app.core.config import settings
 from app.core.http import get_or_404
 from app.core.security import (
@@ -66,6 +67,8 @@ from app.modules.library import (
     taxonomy,
     trash,
 )
+from app.modules.library.edit_preconditions import EditKind, etag
+from app.modules.library.edit_preconditions import claim as claim_edit
 from app.modules.library.model_views.trash import list_trashed_collections
 from app.modules.storage.storage_backend.contracts import StorageCollisionError
 from app.modules.storage.storage_backend.runtime import get_backend
@@ -85,6 +88,7 @@ from app.schemas.collection_covers import (
     ImageCover,
     ModelsCover,
 )
+from app.schemas.editing import EditingBase, EditPrecondition
 from app.schemas.models import (
     CollectionCreate,
     CollectionImageUpload,
@@ -143,7 +147,41 @@ def _collection_read(
         tags=tags.get(collection.id or 0, []),
         has_readme=bool(collection.readme),
         has_custom_cover=collection.cover_selection is not None,
+        edit_epoch=collection.edit_epoch,
+        edit_version=collection.edit_version,
     )
+
+
+def _claimed_collection(
+    session: Session,
+    actor: User,
+    collection_id: int,
+    precondition: EditPrecondition,
+    role: CollectionRole,
+) -> Collection:
+    """The Collection *actor* is about to edit, its version already advanced.
+
+    The caller ends the edit with ``_finish_edit``.
+    """
+    collection = get_or_404(session, Collection, collection_id, "collection_not_found")
+    if collection.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="collection_not_found")
+    rbac.require_collection_role(session, actor, collection_id, role)
+    claim_edit(session, actor, collection, precondition, role=role)
+    return collection
+
+
+def _finish_edit(session: Session, collection: Collection, *, changed: bool) -> None:
+    """Store a claimed edit, or give its version back when it changed nothing."""
+    if changed:
+        session.commit()
+    else:
+        session.rollback()
+    session.refresh(collection)
+
+
+def _collection_etag(collection_id: int, base: EditingBase) -> str:
+    return etag(EditKind.COLLECTION, collection_id, base.edit_version, base.edit_epoch)
 
 
 # ---------------------------------------------------------------------------
@@ -259,6 +297,8 @@ def list_collections(
             # Only whether a readme exists; the text can be large.
             func.coalesce(func.length(Collection.readme), 0) > 0,
             col(Collection.cover_selection).is_not(None),
+            Collection.edit_epoch,
+            Collection.edit_version,
         )
         .where(Collection.id.in_(visible))  # type: ignore[union-attr]
         .order_by(Collection.path)
@@ -271,10 +311,10 @@ def list_collections(
         ).all()
     )
     totals = taxonomy.subtree_totals(
-        {path: direct_counts.get(cid, 0) for cid, _, _, path, _, _, _ in rows}
+        {row.path: direct_counts.get(row.id, 0) for row in rows}
     )
     roles = rbac.effective_roles_for_paths(
-        session, current_user, ((cid, path) for cid, _, _, path, _, _, _ in rows)
+        session, current_user, ((row.id, row.path) for row in rows)
     )
     tags_by_collection = collection_tree.collection_tags(session, visible)
     return [
@@ -289,8 +329,20 @@ def list_collections(
             tags=tags_by_collection.get(cid, []),
             has_readme=has_readme,
             has_custom_cover=has_custom_cover,
+            edit_epoch=edit_epoch,
+            edit_version=edit_version,
         )
-        for cid, name, slug, path, parent_id, has_readme, has_custom_cover in rows
+        for (
+            cid,
+            name,
+            slug,
+            path,
+            parent_id,
+            has_readme,
+            has_custom_cover,
+            edit_epoch,
+            edit_version,
+        ) in rows
     ]
 
 
@@ -345,13 +397,16 @@ def create_collection(
 )
 def move_collection(
     collection_id: int,
+    response: Response,
     payload: CollectionMove,
     current_user: User = Depends(require_user),
     _: None = Depends(require_auth),
     session: Session = Depends(get_session),
+    precondition: EditPrecondition = Depends(edit_precondition),
 ) -> CollectionRead:
-    col = get_or_404(session, Collection, collection_id, "collection_not_found")
-    rbac.require_collection_role(session, current_user, col.id, CollectionRole.ADMIN)
+    col = _claimed_collection(
+        session, current_user, collection_id, precondition, CollectionRole.ADMIN
+    )
 
     moving = (
         "parent_id" in payload.model_fields_set and payload.parent_id != col.parent_id
@@ -374,23 +429,18 @@ def move_collection(
     elif moving and not current_user.is_superuser:
         raise HTTPException(status_code=403, detail="root_collection_admin_required")
 
-    if not moving and new_name == col.name:
-        return _collection_read(
-            session,
-            current_user,
-            col,
-            model_count=_collection_model_count(session, col.path, current_user),
-        )
-
-    taxonomy.move_collection(session, col, parent=parent, name=new_name)
-    session.commit()
-    session.refresh(col)
-    return _collection_read(
+    changed = moving or new_name != col.name
+    if changed:
+        taxonomy.move_collection(session, col, parent=parent, name=new_name)
+    _finish_edit(session, col, changed=changed)
+    result = _collection_read(
         session,
         current_user,
         col,
         model_count=_collection_model_count(session, col.path, current_user),
     )
+    response.headers["ETag"] = _collection_etag(collection_id, result)
+    return result
 
 
 @router.put(
@@ -401,34 +451,42 @@ def move_collection(
 )
 def replace_collection_tags(
     collection_id: int,
+    response: Response,
     payload: TagSetUpdate,
     current_user: User = Depends(require_user),
     _: None = Depends(require_auth),
     session: Session = Depends(get_session),
+    precondition: EditPrecondition = Depends(edit_precondition),
 ) -> CollectionRead:
-    collection = get_or_404(session, Collection, collection_id, "collection_not_found")
-    if collection.deleted_at is not None:
-        raise HTTPException(status_code=404, detail="collection_not_found")
-    rbac.require_collection_role(
-        session, current_user, collection.id, CollectionRole.EDIT
+    collection = _claimed_collection(
+        session, current_user, collection_id, precondition, CollectionRole.EDIT
     )
 
-    session.exec(
-        delete(CollectionTagLink).where(
+    linked = session.exec(
+        select(CollectionTagLink.tag_id).where(
             CollectionTagLink.collection_id == collection_id
         )
-    )
+    ).all()
     tags = taxonomy.resolve_or_create_tags_in_transaction(session, payload.tags)
-    for tag in tags:
-        session.add(CollectionTagLink(collection_id=collection_id, tag_id=tag.id))
-    content_changed(session, "collection", [collection_id])
-    session.commit()
-    return _collection_read(
+    changed = set(linked) != {tag.id for tag in tags}
+    if changed:
+        session.exec(
+            delete(CollectionTagLink).where(
+                CollectionTagLink.collection_id == collection_id
+            )
+        )
+        for tag in tags:
+            session.add(CollectionTagLink(collection_id=collection_id, tag_id=tag.id))
+        content_changed(session, "collection", [collection_id])
+    _finish_edit(session, collection, changed=changed)
+    result = _collection_read(
         session,
         current_user,
         collection,
         model_count=_collection_model_count(session, collection.path, current_user),
     )
+    response.headers["ETag"] = _collection_etag(collection_id, result)
+    return result
 
 
 @router.get(
@@ -458,9 +516,11 @@ def get_collection_cover(
 )
 def set_collection_cover(
     collection_id: int,
+    response: Response,
     payload: CollectionCover,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    precondition: EditPrecondition = Depends(edit_precondition),
 ) -> CollectionCover:
     collection = get_or_404(session, Collection, collection_id, "collection_not_found")
     rbac.require_collection_role(
@@ -482,12 +542,19 @@ def set_collection_cover(
         )
 
     selection = None if isinstance(payload, AutomaticCover) else payload.model_dump()
-    if selection != collection.cover_selection:
+    collection = _claimed_collection(
+        session, current_user, collection_id, precondition, CollectionRole.EDIT
+    )
+    changed = selection != collection.cover_selection
+    if changed:
         collection.cover_selection = selection
         collection.updated_by = current_user.id
         session.add(collection)
         content_changed(session, "collection", [collection_id])
-        session.commit()
+    _finish_edit(session, collection, changed=changed)
+    response.headers["ETag"] = _collection_etag(
+        collection_id, EditingBase.model_validate(collection, from_attributes=True)
+    )
     return payload
 
 
@@ -519,12 +586,15 @@ def regenerate_collection_thumbnails(
 )
 def get_collection_readme(
     collection_id: int,
+    response: Response,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> CollectionReadmeRead:
     col = get_or_404(session, Collection, collection_id, "collection_not_found")
     rbac.require_collection_role(session, current_user, col.id, CollectionRole.VIEW)
-    return CollectionReadmeRead(readme=col.readme)
+    result = CollectionReadmeRead.model_validate(col, from_attributes=True)
+    response.headers["ETag"] = _collection_etag(collection_id, result)
+    return result
 
 
 @router.put(
@@ -535,20 +605,27 @@ def get_collection_readme(
 )
 def set_collection_readme(
     collection_id: int,
+    response: Response,
     payload: CollectionReadmeUpdate,
     current_user: User = Depends(require_user),
     _: None = Depends(require_auth),
     session: Session = Depends(get_session),
+    precondition: EditPrecondition = Depends(edit_precondition),
 ) -> CollectionReadmeRead:
-    col = get_or_404(session, Collection, collection_id, "collection_not_found")
-    rbac.require_collection_role(session, current_user, col.id, CollectionRole.EDIT)
+    col = _claimed_collection(
+        session, current_user, collection_id, precondition, CollectionRole.EDIT
+    )
     readme = payload.readme or None  # store empty as NULL
-    col.readme = readme
-    col.updated_by = current_user.id
-    session.add(col)
-    content_changed(session, "collection", [col.id])
-    session.commit()
-    return CollectionReadmeRead(readme=readme)
+    changed = readme != col.readme
+    if changed:
+        col.readme = readme
+        col.updated_by = current_user.id
+        session.add(col)
+        content_changed(session, "collection", [col.id])
+    _finish_edit(session, col, changed=changed)
+    result = CollectionReadmeRead.model_validate(col, from_attributes=True)
+    response.headers["ETag"] = _collection_etag(collection_id, result)
+    return result
 
 
 @router.post(

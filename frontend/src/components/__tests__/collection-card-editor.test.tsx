@@ -4,8 +4,8 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CollectionCardRename, CollectionCoverEditor } from "@/components/collection-card-editor";
-import { aCollection, aModel } from "@/test-support/factories";
-import { json, renderApp } from "@/test-support/render";
+import { aCollection, aCollectionNode, aModel } from "@/test-support/factories";
+import { json, renderApp, type RouteAnswer } from "@/test-support/render";
 
 const collection = aCollection();
 const coverRoute = "/api/v1/collections/1/cover";
@@ -35,7 +35,7 @@ describe("collection card editor", () => {
     const update = vi
       .fn<() => Response>()
       .mockImplementationOnce(() => json({ detail: "Name already exists" }, 409))
-      .mockImplementationOnce(() => json(aCollection({ name: "New parts" })));
+      .mockImplementationOnce(() => json(aCollection({ name: "New parts", edit_version: 2 })));
     const app = renderApp(<CollectionCardRename collection={collection} onEnd={onEnd} />, {
       routes: { "PATCH /api/v1/collections/1": update },
     });
@@ -55,6 +55,57 @@ describe("collection card editor", () => {
       { name: "New parts" },
       { name: "New parts" },
     ]);
+  });
+
+  describe("when someone else renamed it first", () => {
+    async function refused() {
+      const user = userEvent.setup();
+      const onEnd = vi.fn<(saved: boolean) => void>();
+      const versions: (string | null)[] = [];
+      const update: RouteAnswer = (_url, init) => {
+        versions.push(new Headers(init?.headers).get("If-Match"));
+        return versions.length === 1
+          ? json({ detail: "edit_conflict" }, 412)
+          : json(aCollection({ name: "Mine", edit_version: 8 }));
+      };
+      const app = renderApp(<CollectionCardRename collection={collection} onEnd={onEnd} />, {
+        routes: {
+          "PATCH /api/v1/collections/1": update,
+          "GET /api/v1/collections/lookup": json({
+            collection: aCollectionNode({ name: "Theirs", edit_version: 7 }),
+            ancestors: [],
+          }),
+        },
+      });
+      const name = screen.getByRole("textbox", { name: "Collection name" });
+      await user.clear(name);
+      await user.type(name, "Mine{Enter}");
+      await user.click(await screen.findByRole("button", { name: "Review latest version" }));
+      const latest = await screen.findByRole("region", { name: "Latest saved version" });
+      expect(latest).toHaveTextContent("Theirs");
+      return { user, app, onEnd, name, versions };
+    }
+
+    it("keeps the typed name when the review is closed", async () => {
+      const { user, app, onEnd, name } = await refused();
+
+      await user.keyboard("{Escape}");
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(name).toHaveValue("Mine");
+      expect(onEnd).not.toHaveBeenCalled();
+      expect(app.requestsWithMethod("PATCH")).toHaveLength(1);
+    });
+
+    it("renames over the reviewed version on request", async () => {
+      const { user, app, onEnd, versions } = await refused();
+
+      await user.click(screen.getByRole("button", { name: "Save my draft against this version" }));
+
+      await waitFor(() => expect(onEnd).toHaveBeenCalledWith(true));
+      expect(JSON.parse(app.requestsWithMethod("PATCH")[1].body)).toEqual({ name: "Mine" });
+      expect(versions[1]).toMatch(/-v7"$/);
+    });
   });
 
   it("saves a curated cover of at most four models", async () => {
