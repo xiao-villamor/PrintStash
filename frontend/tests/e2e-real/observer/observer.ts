@@ -252,6 +252,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
   };
 
   const lookWithin = async (ms: number): Promise<Look | { gone: Inconclusive; detail: string }> => {
+    if (views.lost()) return { gone: "browser-lost", detail: "the page is closed or crashed" };
     const ended = new AbortController();
     const overdue = pause(Math.max(ms, 0), null, { signal: ended.signal }).then(() => {
       throw new Unread("a view did not answer in time");

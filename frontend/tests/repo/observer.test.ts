@@ -673,6 +673,13 @@ describe("observer", () => {
       spoil(world);
       expect(await observer.check()).toMatchObject({ verdict: "inconclusive", reason });
     });
+    it("says that the browser is gone although its page still waits", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      world.waits.page = "1 requests of the page";
+      world.failure.lost = true;
+      expect(await observer.check()).toMatchObject({ reason: "browser-lost" });
+    });
     it("gives no verdict when time ends before the patience does", async () => {
       const world = installation();
       const observer = await createObserver(world.views, { patienceMs: 5_000, timeoutMs: 100 });
