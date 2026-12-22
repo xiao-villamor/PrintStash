@@ -82,7 +82,8 @@ def _records_completion(restore: Callable[_P, dict]) -> Callable[_P, dict]:
 
         # Written against the now-restored database. The pre-restore actor may not
         # exist there (an older/different backup's users table), so validate
-        # before trusting the id.
+        # before trusting the id — a foreign-key violation here must not turn a
+        # successful restore into a failure.
         try:
             with get_session_factory().session() as session:
                 audit.record(
