@@ -919,3 +919,19 @@ class TestRemote:
 
         assert source.reads == []
         assert _indexed(db_session) == {}
+
+    def test_leaving_index_mode_removes_the_remote_models(
+        self, db_session: Session, bucket
+    ) -> None:
+        library, source = bucket
+        source.put("models/kit.zip", zip_bytes({"a.stl": stl("remote-leaving")}))
+        external_library.scan_remote_library(library.id)
+        library.archive_mode = ExternalLibraryArchiveMode.LIST
+        db_session.add(library)
+        db_session.commit()
+
+        summary = external_library.scan_remote_library(library.id)
+
+        assert _indexed(db_session) == {}
+        assert (summary["removed"], summary["error"]) == (1, None)
+        assert summary["archives"] == 1
