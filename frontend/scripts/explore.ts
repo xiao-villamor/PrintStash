@@ -28,6 +28,8 @@ const GENERATORS = ["seeded", "fast-check", "bombadil"] as const;
 const STARTS: StartState[] = ["stocked", "empty"];
 const root = resolve(import.meta.dirname, "../..");
 
+const LAUNCH = { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false };
+
 class Usage extends Error {}
 
 function budgetOf(text: string): number {
@@ -136,7 +138,7 @@ async function main() {
 
   const { signal } = cancelled;
   let installation = await start(home, { signal });
-  let browser = await chromium.launch();
+  let browser = await chromium.launch(LAUNCH);
   const version = browser.version();
   try {
     begun = performance.now();
@@ -155,7 +157,7 @@ async function main() {
         try {
           if (used) installation = await reset(home, { signal });
           used = true;
-          if (!browser.isConnected()) browser = await chromium.launch();
+          if (!browser.isConnected()) browser = await chromium.launch(LAUNCH);
           const options = { start: startState, known, tally };
           journey = await beginJourney(browser, installation, options);
           await play(journey);

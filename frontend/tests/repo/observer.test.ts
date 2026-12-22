@@ -476,7 +476,7 @@ describe("observer", () => {
         expect(await observer.check()).toMatchObject({ verdict: "agrees" });
       },
     );
-    it("may be answered 404 for a collection and what was in it", async () => {
+    it("may be answered 404 for a collection with its Models", async () => {
       const world = installation();
       world.stored.models = [gear({ collection: "Parts" })];
       const observer = await createObserver(world.views, LIMITS);

@@ -59,7 +59,7 @@ describe("connect", () => {
     const api = await connect(url, admin);
     await expect(api.stored()).rejects.toBeInstanceOf(Unreachable);
   });
-  it("waits for the work of its user and not for maintenance", async () => {
+  it("waits for the work of its user, never for maintenance", async () => {
     const jobs = [
       { kind: "storage.inventory", state: "running" },
       { kind: "work.housekeeping", state: "queued" },
