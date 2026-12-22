@@ -121,6 +121,13 @@
 - 3MF conversions identify the slicer that saved a project and refuse conflicting signatures. Review what the target slicer may change before downloading a conversion or opening it in a slicer.
 - Multipart Model details are beside the parts list when the editor has room, and long part lists stay within the editor's scroll area. ([#784](https://github.com/xiao-villamor/PrintStash/issues/784))
 - Tag suggestions include Multipart Models in their counts, and searching for a Multipart Model's tag finds the set. ([#783](https://github.com/xiao-villamor/PrintStash/issues/783))
+- **Storage migration.** Trying to recover a migration that does not exist, or while files are still being read, no longer leaves the library read-only.
+- **Spoolman.** An address with an invalid port is refused before it is saved. If one was already saved, you can open the settings and correct it.
+- A printer address with an invalid port now shows as a printer connection error instead of a server error. A print whose request could not be sent is no longer held as an unknown outcome.
+- **Maintenance.** You can change only the start or the end of a maintenance window. Clearing the date, category or note of a maintenance record is refused with a clear reason.
+- Backup storage connections that hold no backups can be deleted on the lite image, which does not include OpenDAL.
+- **Collections.** A collection can no longer be created in or moved into one that is in the trash, which blocked emptying it. Collection previews also work for deeply nested folders.
+- API requests with a number too large to store now get a 422 response instead of a server error.
 
 ### Performance
 
