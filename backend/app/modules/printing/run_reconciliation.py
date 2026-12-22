@@ -20,7 +20,6 @@ from app.core.time import utcnow
 from app.db.models import (
     DispatchResolution,
     NotificationEventType,
-    OperatorGateState,
     Printer,
     PrinterProvider,
     PrintJob,
@@ -697,13 +696,7 @@ def _settle_finished_run(
             job.filament_g_effective,
             job.cost,
         ) = print_results.resolve_completion_cost(session, job)
-        printer = session.get(Printer, job.printer_id)
-        if (
-            job.source == "vault"
-            and printer is not None
-            and printer.operator_release_required
-        ):
-            job.operator_gate_state = OperatorGateState.PENDING
+        dispatch_leases.hold_bed(job, session.get(Printer, job.printer_id))
     return staged
 
 

@@ -1630,6 +1630,10 @@ def resolve_dispatch(
     if not dispatch_leases.settle_unknown(session, job, resolution, actor_id=user.id):
         raise FleetError("queue_job_not_resolvable")
     if resolution is DispatchResolution.PRINTED:
+        printer = (
+            session.get(Printer, job.printer_id) if job.printer_id is not None else None
+        )
+        dispatch_leases.hold_bed(job, printer)
         finish_job_cost(job)
         attempt = production_attempts.record(
             session, job, observed=True, end_observed=False

@@ -17,6 +17,7 @@ from app.db.models import (
     DispatchResolution,
     File,
     Model,
+    OperatorGateState,
     PrintDispatchResolution,
     Printer,
     PrinterDispatchLease,
@@ -662,6 +663,21 @@ def release(session: Session, job_id: int) -> None:
     session.exec(
         delete(PrinterDispatchLease).where(col(PrinterDispatchLease.job_id) == job_id)
     )
+
+
+def hold_bed(job: PrintJob, printer: Printer | None) -> None:
+    """Keep the next print off a bed that a completed one still occupies.
+
+    Every path that completes a managed print calls this, whether the printer
+    reported the end live, its history told it, or an operator recorded it.
+    """
+    if (
+        job.state is PrintJobState.COMPLETED
+        and job.source == "vault"
+        and printer is not None
+        and printer.operator_release_required
+    ):
+        job.operator_gate_state = OperatorGateState.PENDING
 
 
 def release_for_purge(session: Session, scope: ColumnElement[bool]) -> bool:
