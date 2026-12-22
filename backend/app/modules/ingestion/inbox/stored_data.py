@@ -1,7 +1,7 @@
 """The JSON a Pending Import row stores, read strictly.
 
-Owns how the stored manifest, tags and selection are parsed: damaged data raises
-and is never mistaken for an empty value.
+Owns how the stored manifest, page, tags and selection are read: damaged data
+raises and is never mistaken for an empty value.
 """
 
 from __future__ import annotations
@@ -32,6 +32,13 @@ def _stored_json(value: str, default: str, kind: type) -> Any:
 
 def stored_manifest(value: str) -> dict:
     return _stored_json(value, "{}", dict)
+
+
+def captured_url(row: InboxItem) -> str:
+    """The page an import came from; every way to capture one stores it."""
+    if not row.source_url:
+        raise OperationError(DATA_UNREADABLE, kind=ErrorKind.UNPROCESSABLE)
+    return row.source_url
 
 
 def requested_tags(value: str) -> list[str]:

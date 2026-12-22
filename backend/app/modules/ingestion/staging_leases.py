@@ -25,6 +25,7 @@ from typing import BinaryIO, Iterator
 
 from printstash_core.files import PublicationStrategy, publish_staged_file
 from sqlalchemy import ColumnElement, and_, func, or_
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 
 from app.core.cancellation import checkpoint as cancellation_checkpoint
@@ -638,7 +639,8 @@ def remove_capture_slot_staging(
             session.add(lease)
             session.flush()
             try:
-                lease.path and Path(lease.path).parent.rmdir()
+                if lease.path:
+                    Path(lease.path).parent.rmdir()
             except OSError:
                 pass
             return True
@@ -662,8 +664,8 @@ def reconcile_capture_staging(session: Session) -> int:
     leases = list(
         session.exec(
             select(StagingLease).where(
-                (StagingLease.capture_upload_slot_id.is_not(None))
-                | (StagingLease.capture_upload_slot_origin_id.is_not(None))
+                (col(StagingLease.capture_upload_slot_id).is_not(None))
+                | (col(StagingLease.capture_upload_slot_origin_id).is_not(None))
             )
         )
     )
@@ -1014,16 +1016,16 @@ def _ensure_capacity(
         # Every file in one browser capture has its own byte-owned lease, but
         # together they represent one active review. Count that review once
         # without weakening the byte cap or the limit on separate captures.
-        leases = session.exec(
-            select(
-                StagingLease.id,
-                StagingLease.owner_user_id,
-                StagingLease.size_bytes,
-                CaptureUploadSlot.inbox_item_id,
+        leases = session.execute(
+            sa_select(
+                col(StagingLease.id),
+                col(StagingLease.owner_user_id),
+                col(StagingLease.size_bytes),
+                col(CaptureUploadSlot.inbox_item_id),
                 holds_a_slot(),
             ).outerjoin(
                 CaptureUploadSlot,
-                CaptureUploadSlot.id
+                col(CaptureUploadSlot.id)
                 == func.coalesce(
                     StagingLease.capture_upload_slot_id,
                     StagingLease.capture_upload_slot_origin_id,

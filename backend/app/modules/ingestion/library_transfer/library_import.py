@@ -119,7 +119,10 @@ def _import_print_jobs(
     """
     imported_jobs = 0
     for job_data in jobs:
-        model = source_models.get(job_data.get("model_source_id"))
+        model_source_id = job_data.get("model_source_id")
+        if model_source_id is None:
+            continue
+        model = source_models.get(model_source_id)
         file_row = source_files.get(job_data.get("file_source_id"))
         if model is None or file_row is None:
             continue

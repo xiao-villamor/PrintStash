@@ -133,14 +133,16 @@ def _resolve_committed_artifact(
     with get_session_factory().session() as verification:
         namespace = backend.namespace_for(key)
         provider_ref = provider_ref_for_backend(backend, namespace=namespace)
-        provider_scope = OwnedStorageObject.provider_ref == provider_ref
+        provider_scope = col(OwnedStorageObject.provider_ref) == provider_ref
         # Local receipts written before provider_ref was introduced are safe
         # to resolve only within the current backend namespace. Remote legacy
         # NULL receipts intentionally have no compatibility path: their
         # destination cannot be proven and destructive recovery must fail
         # closed.
         if backend.backend_name == "local":
-            provider_scope = provider_scope | OwnedStorageObject.provider_ref.is_(None)  # type: ignore[union-attr]
+            provider_scope = provider_scope | col(OwnedStorageObject.provider_ref).is_(
+                None
+            )
         ownership = verification.exec(
             select(OwnedStorageObject).where(
                 OwnedStorageObject.backend == backend.backend_name,
@@ -287,10 +289,10 @@ def _reserve_next_version(session: Session, model_id: int) -> int:
         else_=Model.next_file_version,
     )
     statement = (
-        update(Model)  # pyright: ignore[reportCallIssue]
-        .where(Model.id == model_id)  # pyright: ignore[reportArgumentType]
+        update(Model)
+        .where(col(Model.id) == model_id)
         .values(next_file_version=reserved + 1)
-        .returning(Model.next_file_version)  # pyright: ignore[reportArgumentType]
+        .returning(col(Model.next_file_version))
     )
     next_value = session.execute(statement).scalar_one_or_none()
     if next_value is None:

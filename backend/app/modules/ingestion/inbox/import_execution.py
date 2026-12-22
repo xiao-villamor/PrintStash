@@ -382,7 +382,7 @@ def _import_context(
     return {
         "manifest": manifest,
         "selected": stored_data.selected_ids(row.manifest_json),
-        "source_url": row.source_url,
+        "source_url": stored_data.captured_url(row),
         "staging_key": row.staging_key,
         "job_id": job_id,
         "collection_path": collection.path if collection else None,

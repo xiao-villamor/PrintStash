@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlmodel import Session, select
+from sqlalchemy import NotNullable
+from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.core.time import utcnow
@@ -52,8 +53,8 @@ def _attach_capture_cover(
         select(CaptureUploadSlot).where(
             CaptureUploadSlot.inbox_item_id == row.id,
             CaptureUploadSlot.role == "cover",
-            (CaptureUploadSlot.image_position == position)
-            | ((CaptureUploadSlot.image_position.is_(None)) & (position == 0)),
+            (col(CaptureUploadSlot.image_position) == position)
+            | ((col(CaptureUploadSlot.image_position).is_(None)) & (position == 0)),
             CaptureUploadSlot.state == CaptureUploadSlotState.UPLOADED,
         )
     ).first()
@@ -222,16 +223,15 @@ def _prepare_images(
             )
         )
     positions = session.exec(
-        select(CaptureUploadSlot.image_position)
+        select(NotNullable(col(CaptureUploadSlot.image_position)))
         .where(
             CaptureUploadSlot.inbox_item_id == item_id,
             CaptureUploadSlot.role == "cover",
-            CaptureUploadSlot.image_position > 0,
+            col(CaptureUploadSlot.image_position) > 0,
         )
-        .order_by(CaptureUploadSlot.image_position)
+        .order_by(col(CaptureUploadSlot.image_position))
     ).all()
     for position in positions:
-        assert position is not None
         for imported_id in model_ids:
             keep(
                 _attach_capture_cover(

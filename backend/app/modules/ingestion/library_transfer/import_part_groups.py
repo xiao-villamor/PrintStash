@@ -19,6 +19,7 @@ from app.db.models import (
     MultipartPart,
     User,
 )
+from app.db.stored_ids import stored_id
 from app.db.text_bounds import column_length
 from app.modules.ingestion.library_transfer.manifest import (
     PortableModel,
@@ -68,7 +69,7 @@ def restore_part_groups(
         model = source_models[model_data.source_id]
         part_options.replace_for_model(
             session,
-            model.id,
+            stored_id(model),
             [
                 PartGroupWrite(
                     name=group.name,
@@ -172,9 +173,9 @@ def _restore_legacy_multipart_model(
 
     if aggregate.deleted_at is not None:
         return
-    assert aggregate.id is not None
+    aggregate_id = stored_id(aggregate)
     old_parts = session.exec(
-        select(MultipartPart).where(MultipartPart.multipart_model_id == aggregate.id)
+        select(MultipartPart).where(MultipartPart.multipart_model_id == aggregate_id)
     ).all()
     for old_part in old_parts:
         old_choices = session.exec(
@@ -186,12 +187,14 @@ def _restore_legacy_multipart_model(
             session.delete(old_choice)
         session.delete(old_part)
     session.flush()
-    _materialize_legacy_parts(session, aggregate, groups, source_models, source_files)
+    _materialize_legacy_parts(
+        session, aggregate_id, groups, source_models, source_files
+    )
 
 
 def _materialize_legacy_parts(
     session: Session,
-    aggregate: MultipartModel,
+    aggregate_id: int,
     groups: list[PortablePartGroup],
     source_models: dict[int, Model],
     source_files: dict[int | None, File],
@@ -199,7 +202,7 @@ def _materialize_legacy_parts(
     for part_order, group in enumerate(groups):
         part_name = " ".join(group.name.split())
         part = MultipartPart(
-            multipart_model_id=aggregate.id,
+            multipart_model_id=aggregate_id,
             name=part_name,
             name_key=part_name.casefold(),
             sort_order=part_order,
@@ -220,15 +223,14 @@ def _materialize_legacy_parts(
             )
             if member is None or member.id is None:
                 continue
-            kwargs: dict[str, object] = {
-                "multipart_model_id": aggregate.id,
-                "multipart_part_id": part.id,
-                "model_id": member.id,
-                "sort_order": choice_order,
-            }
-            if hasattr(MultipartModelChoice, "source_file_id"):
-                kwargs["source_file_id"] = source_file.id if source_file else None
-            if hasattr(MultipartModelChoice, "label"):
-                kwargs["label"] = option.name
-            session.add(MultipartModelChoice(**kwargs))
+            session.add(
+                MultipartModelChoice(
+                    multipart_model_id=aggregate_id,
+                    multipart_part_id=part.id,
+                    model_id=member.id,
+                    sort_order=choice_order,
+                    source_file_id=source_file.id if source_file else None,
+                    label=option.name,
+                )
+            )
     session.flush()

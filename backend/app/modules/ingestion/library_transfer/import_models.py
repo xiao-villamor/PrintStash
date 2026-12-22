@@ -30,6 +30,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.db.stored_ids import stored_id
 from app.modules.ingestion import ingestion
 from app.modules.ingestion.library_transfer.import_preflight import ValidatedArchive
 from app.modules.ingestion.library_transfer.manifest import (
@@ -289,5 +290,5 @@ def _star_model(session: Session, model: Model, user: User) -> None:
         )
     ).first()
     if exists is None:
-        session.add(ModelStar(user_id=user.id, model_id=model.id))
+        session.add(ModelStar(user_id=stored_id(user), model_id=stored_id(model)))
         session.commit()
