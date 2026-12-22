@@ -18,10 +18,12 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mcp.server.auth.provider import AuthorizationParams, TokenError
 from pydantic import AnyUrl
+from sqlalchemy import text
 from sqlmodel import delete, select
 from starlette.websockets import WebSocketDisconnect
 
@@ -499,6 +501,29 @@ class TestRestoredMcpGrants:
 
         assert not grant.works()
         assert not grant.rotate()
+
+    def test_restores_past_a_grant_whose_key_was_lost(self, vault: Vault) -> None:
+        lost, readable = _mcp_grant(vault), _mcp_grant(vault)
+        backup = creation.create_backup()
+        with vault.env.new_session() as session:
+            for key in (
+                mcp_oauth._key(mcp_oauth.Kind.ACCESS, lost.access),
+                mcp_oauth._key(mcp_oauth.Kind.REFRESH, lost.refresh),
+            ):
+                session.connection().execute(
+                    text("UPDATE mcp_oauth_records SET payload = :p WHERE key = :key"),
+                    {
+                        "p": "enc:v1:"
+                        + Fernet(Fernet.generate_key()).encrypt(b"{}").decode(),
+                        "key": key,
+                    },
+                )
+            session.commit()
+
+        assert vault.restore(backup.id) == 200
+
+        assert not lost.works()
+        assert readable.works()
 
     def test_refuses_a_grant_its_owner_signed_out_of(self, vault: Vault) -> None:
         grant = _mcp_grant(vault)

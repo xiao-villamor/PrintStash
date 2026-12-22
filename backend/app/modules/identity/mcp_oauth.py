@@ -26,15 +26,19 @@ from mcp.server.auth.provider import (
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import AnyUrl, BaseModel, ValidationError
-from sqlalchemy import delete, insert
+from sqlalchemy import Text, delete, insert, type_coerce
 from sqlmodel import Session, col, select
 from starlette.concurrency import run_in_threadpool
 
+from app.core.logging import get_logger
+from app.core.secrets import decrypt_secret
 from app.core.url_safety import UnsafeUrlError, pinned_transport, resolve_public_target
 from app.db.models import McpOAuthKind as Kind
 from app.db.models import McpOAuthRecord, User
 from app.db.session import get_session_factory
 from app.modules.identity.auth import verify_access_token
+
+logger = get_logger(__name__)
 
 READ_SCOPE = "printstash:read"
 UPLOAD_SCOPE = "printstash:upload"
@@ -161,22 +165,42 @@ def _grant_generation(kind: Kind, payload: dict[str, Any]) -> int:
 def live_grants(session: Session) -> LiveGrants:
     """The tokens of every grant that can still be used, by grant."""
     grants: dict[str, list[GrantToken]] = {}
-    for record in session.exec(
-        select(McpOAuthRecord).where(
+    for key, kind, grant_id, expires_at, stored in session.exec(
+        select(
+            McpOAuthRecord.key,
+            McpOAuthRecord.kind,
+            McpOAuthRecord.grant_id,
+            McpOAuthRecord.expires_at,
+            type_coerce(col(McpOAuthRecord.payload), Text),
+        ).where(
             col(McpOAuthRecord.kind).in_((Kind.ACCESS, Kind.REFRESH)),
             col(McpOAuthRecord.expires_at) > int(time.time()),
+            col(McpOAuthRecord.grant_id).is_not(None),
         )
     ):
-        payload = json.loads(record.payload)
-        generation = _grant_generation(record.kind, payload)
-        if (
-            record.grant_id is not None
-            and _active_user(session, payload["subject"], generation) is not None
-        ):
-            grants.setdefault(record.grant_id, []).append(
-                GrantToken(record.key, record.kind, payload, record.expires_at)
+        payload = _readable(stored)
+        if payload is None:
+            continue
+        generation = _grant_generation(kind, payload)
+        if _active_user(session, payload["subject"], generation) is not None:
+            grants.setdefault(grant_id, []).append(
+                GrantToken(key, kind, payload, expires_at)
             )
     return grants
+
+
+def _readable(stored: str) -> dict[str, Any] | None:
+    """The payload, or nothing when the key that encrypted it is gone.
+
+    Nobody can use such a token, and a lost key is a reason to restore.
+    """
+    try:
+        payload = decrypt_secret(stored)
+    except ValueError:
+        logger.warning("an MCP token cannot be decrypted and will not be kept")
+        return None
+    assert payload is not None
+    return json.loads(payload)
 
 
 def drop_pending_authorizations(session: Session) -> int:

@@ -173,7 +173,8 @@ never makes one work again after it was signed out or revoked:
 | Public share links | Kept if they still worked just before the restore. Otherwise revoked. |
 
 A key, extension, assistant or link added after the backup is not in it, so it
-stops working too.
+stops working too. It stays revoked if you then restore a newer backup that does
+contain it, for example after choosing the wrong one first.
 
 **On a new installation, every API key, paired extension, MCP assistant and
 share link stops working.** The new database has no record of which ones you had
