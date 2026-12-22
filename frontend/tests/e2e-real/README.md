@@ -27,6 +27,9 @@ Artifact bytes. Historical release archives are checked separately by the
 - Vite on `:3310` with `VITE_API_URL` pointed at that backend.
 - The standalone Moonraker/Spoolman emulator used by fleet scenarios.
 
+To start, reset, inspect and clean a disposable installation from a command or a spec,
+use the [installation harness](harness/README.md).
+
 The former Model Overview caption editor flow is replaced by the hash display;
 caption conflict handling remains covered by the caption API and component suites.
 

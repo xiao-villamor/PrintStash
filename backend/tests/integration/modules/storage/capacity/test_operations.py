@@ -5,7 +5,8 @@ import pytest
 from app.core.config import _overlay
 from app.core.errors import OperationError
 from app.db.models import FileType
-from app.modules.ingestion.library_transfer import create_archive, import_archive
+from app.modules.ingestion.library_transfer.library_export import create_archive
+from app.modules.ingestion.library_transfer.library_import import import_archive
 
 
 class TestOperationAdmission:

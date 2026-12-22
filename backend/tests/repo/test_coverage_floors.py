@@ -21,8 +21,8 @@ total and stays one entry of the debt cap, because it is the same code as before
 That total alone would let one untested file hide behind its siblings, so every
 file of the package is still a module of its own: it clears the module floor, or
 `PACKAGE_FILE_FLOORS` lists it with the floor it must hold. The floors listed for
-`ingestion/inbox` were measured from the tests of that area alone. They are lower
-bounds, to be raised with the next Deep CI report.
+`ingestion/inbox` and `ingestion/library_transfer` were measured from the tests of
+each area alone. They are lower bounds, to be raised with the next Deep CI report.
 
 Goes red when: aggregate coverage falls below 90%; a new module, or an unlisted
 file of a pinned package, lands under the module floor; or a pinned module, a
@@ -62,7 +62,7 @@ PINNED_BELOW_FLOOR = {
     "app/modules/ingestion/staging_leases.py": 79.0,
     "app/modules/ingestion/inbox": 84.0,
     "app/modules/library/provenance.py": 81.5,
-    "app/modules/ingestion/library_transfer.py": 84.0,
+    "app/modules/ingestion/library_transfer": 84.0,
     "app/modules/ingestion/ingestion.py": 85.5,
     "app/modules/ingestion/capture_provider_connections.py": 86.5,
     "app/modules/identity/ws_tickets.py": 87.0,
@@ -80,6 +80,13 @@ PACKAGE_FILE_FLOORS = {
         "batch_import.py": 89.0,
         "resolution.py": 89.0,
         "stored_data.py": 89.5,
+    },
+    "app/modules/ingestion/library_transfer": {
+        "jobs.py": 65.0,
+        "archive_rules.py": 81.5,
+        "import_compositions.py": 81.5,
+        "provenance_sidecar.py": 82.5,
+        "library_export.py": 88.0,
     },
 }
 
