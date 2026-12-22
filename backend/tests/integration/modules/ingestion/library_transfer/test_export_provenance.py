@@ -7,32 +7,200 @@ not on how long their capture history is.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import zipfile
 from pathlib import Path
+from typing import Any
 
+import pytest
+from printstash_core.imports import CaptureManifestV3
 from sqlmodel import Session, select
 
+from app.core.time import utcnow
 from app.db.models import (
     ArtifactProvenanceLink,
+    File,
+    FileType,
     Model,
     ModelProvenanceField,
     ModelProvenanceSource,
     ProvenanceCapture,
 )
 from app.modules.ingestion.library_transfer import (
+    import_preflight,
     library_export,
     library_import,
+    provenance_contexts,
 )
 from app.modules.library import provenance
 from app.schemas.provenance import CaptureManifestV2
+from tests.factories import build_file
+from tests.factories.capture import capture_source
 from tests.integration.modules.ingestion.library_transfer._archives import (
     rewrite_manifest,
     seed_library,
 )
 
 
+def _capture(
+    session: Session,
+    file_row: File,
+    *offered: str,
+    title: str = "Captured",
+    revision: str | None = None,
+    entry: str | None = None,
+    keep_fields: bool = False,
+    profiled: tuple[str, ...] = (),
+) -> None:
+    """Link the first of the ``offered`` files of a page to the Artifact."""
+    manifest = CaptureManifestV3.from_dict(
+        {
+            "schema_version": 3,
+            "kind": "model_files",
+            "source": capture_source(
+                provider="printables",
+                canonical_url="https://www.printables.com/model/42",
+                source_item_id="42",
+                source_revision=revision,
+                fields={"title": {"value": title, "origin": "confirmed"}},
+            ),
+            "files": [
+                {"id": name, "name": f"{name}.stl", "file_type": "stl", "size": 1}
+                for name in offered
+            ],
+            "selected_ids": list(offered),
+            "profiles": {
+                name: {"id": name, "name": name, "origin": "provider"}
+                for name in profiled
+            },
+        }
+    )
+    context = provenance.ProvenanceContext(
+        manifest=manifest,
+        source_file_id=offered[0],
+        source_filename=f"{offered[0]}.stl",
+        container_entry_path=entry,
+        blob_sha256=file_row.sha256,
+    )
+    if keep_fields:
+        provenance.attach_existing_artifact(session, file_row, context)
+    else:
+        provenance.attach_ingested_artifact(session, file_row, context)
+    session.commit()
+
+
+def _only_one_file_of_the_page(session: Session, file_row: File, other: File) -> None:
+    _capture(session, file_row, "cube", "lid")
+
+
+def _another_file_in_trash(session: Session, file_row: File, other: File) -> None:
+    _capture(session, file_row, "cube", "lid")
+    _capture(session, other, "lid", "cube")
+    other.deleted_at = utcnow()
+    session.add(other)
+    session.commit()
+
+
+def _page_captured_again(session: Session, file_row: File, other: File) -> None:
+    """The latest capture does not name the file that came first."""
+    _capture(session, file_row, "cube")
+    _capture(session, other, "lid")
+
+
+def _earlier_capture_seen_again(session: Session, file_row: File, other: File) -> None:
+    """The fields are those of the first capture, and the second is the newest."""
+    _capture(session, file_row, "cube")
+    _capture(session, file_row, "cube", title="Renamed")
+    _capture(session, file_row, "cube")
+
+
+def _library_kept_its_own_fields(session: Session, file_row: File, other: File) -> None:
+    _capture(session, file_row, "cube")
+    _capture(session, file_row, "cube", title="Renamed", keep_fields=True)
+
+
 class TestBuildProvenance:
+    @pytest.mark.parametrize(
+        "arrange",
+        [
+            _only_one_file_of_the_page,
+            _another_file_in_trash,
+            _page_captured_again,
+            _earlier_capture_seen_again,
+            _library_kept_its_own_fields,
+        ],
+    )
+    def test_describes_a_source_that_its_latest_capture_no_longer_fits(
+        self, db_session, auth_headers, tmp_path, caplog, arrange
+    ):
+        user, model, file_row = seed_library(db_session, tmp_path)
+        lid = tmp_path / "files" / "lid.stl"
+        lid.write_bytes(b"solid lid")
+        other = build_file(
+            db_session,
+            model,
+            path=str(lid),
+            filename="lid.stl",
+            file_type=FileType.STL,
+            size_bytes=lid.stat().st_size,
+            sha256=hashlib.sha256(lid.read_bytes()).hexdigest(),
+            version=2,
+        )
+        arrange(db_session, file_row, other)
+
+        archive_path = library_export.create_archive(db_session, user)
+
+        with zipfile.ZipFile(archive_path) as archive:
+            contexts = import_preflight.validate_archive(archive).contexts
+        ((context, _overrides),) = contexts[(model.id, file_row.id)]
+        assert context.source_file_id == "cube"
+        source = context.manifest.source
+        assert source.canonical_url == "https://www.printables.com/model/42"
+        assert source.fields["title"].value == "Captured"
+        assert {file.id for file in context.manifest.files} == {
+            linked.source_file_id for ((linked, _),) in contexts.values()
+        }
+        assert "1 provenance sources name only the exported files" in caplog.text
+
+    def test_keeps_the_profiles_of_the_exported_files_only(
+        self, db_session, auth_headers, tmp_path
+    ):
+        user, _, file_row = seed_library(db_session, tmp_path)
+        _capture(db_session, file_row, "cube", "lid", profiled=("cube", "lid"))
+
+        archive_path = library_export.create_archive(db_session, user)
+
+        with zipfile.ZipFile(archive_path) as archive:
+            contexts = import_preflight.validate_archive(archive).contexts
+        (((context, _overrides),),) = contexts.values()
+        assert set(context.manifest.profiles) == {"cube"}
+
+    @pytest.mark.parametrize(
+        "unreadable",
+        [
+            pytest.param({"entry": "../escape.stl"}, id="unsafe-entry-path"),
+            pytest.param({"revision": "r1"}, id="older-revision"),
+        ],
+    )
+    def test_reports_a_source_that_no_import_could_read(
+        self, db_session, auth_headers, tmp_path, caplog, unreadable
+    ):
+        user, model, file_row = seed_library(db_session, tmp_path)
+        _capture(db_session, file_row, "cube", **unreadable)
+        source = db_session.exec(select(ModelProvenanceSource)).one()
+        source.source_revision = None
+        db_session.add(source)
+        db_session.commit()
+
+        archive_path = library_export.create_archive(db_session, user)
+
+        with zipfile.ZipFile(archive_path) as archive:
+            validated = import_preflight.validate_archive(archive)
+        assert validated.contexts == {}
+        assert [row["name"] for row in validated.manifest["models"]] == [model.name]
+        assert "1 were left out" in caplog.text
+
     def test_library_archive_round_trips_override_for_absent_captured_field(
         self, db_session: Session, auth_headers: dict[str, str], tmp_path: Path
     ) -> None:
@@ -223,13 +391,35 @@ class TestBuildProvenance:
 
         user, model, file = seed_library(db_session, tmp_path)
         source = make_provenance_source(model)
-        make_artifact_link(file, source)
+        make_artifact_link(file, source, source_file_id="cube")
+
+        def snapshot(tag: str) -> dict[str, Any]:
+            content = {
+                "provider": source.provider,
+                "canonical_url": source.canonical_url,
+                "source_item_id": source.source_item_id,
+                "source_revision": None,
+                "tags": [tag],
+                "fields": {},
+                "files": [
+                    {
+                        "source_selection_id": "cube",
+                        "source_file_id": "cube",
+                        "source_filename": file.original_filename,
+                    }
+                ],
+            }
+            digest = provenance_contexts.snapshot_digest(content)
+            return {"snapshot": content, "snapshot_sha256": digest}
+
         instructions = []
         for i in range(256):
-            capture = make_capture(source, snapshot={"version": i})
+            capture = make_capture(source, **snapshot(f"version-{i}"))
             if i not in (7, 255):
                 continue
-            make_capture(source, snapshot={"tied": i}, captured_at=capture.captured_at)
+            make_capture(
+                source, **snapshot(f"tied-{i}"), captured_at=capture.captured_at
+            )
             with sqlite_work(db_session) as work:
                 archive = library_export.create_archive(db_session, user)
             instructions.append(work.instructions)

@@ -14,24 +14,27 @@ backup/restore).
 
 from __future__ import annotations
 
+import hashlib
 import io
 from pathlib import Path
 
 import pytest
 from PIL import Image
 from sqlalchemy import event
-from sqlmodel import SQLModel, create_engine
+from sqlmodel import SQLModel, create_engine, select
 
 import app.modules.storage.storage_backend.runtime as storage_runtime
 from app.core.config import _overlay
 from app.core.time import utcnow
-from app.db.models import File, PrintJobState
+from app.db.models import File, FileType, Model, PrintJobState
 from app.db.session import (
     SQLiteSessionFactory,
     _set_sqlite_pragmas,
+    get_session_factory,
     override_session_factory,
 )
-from app.modules.library import provenance
+from app.modules.ingestion import ingestion
+from app.modules.library import provenance, trash
 from app.schemas.provenance import CaptureManifestV2
 from tests.e2e._jobs import completed_job
 from tests.factories import print_job_config
@@ -130,17 +133,129 @@ async def _captured_model(api, session, headers: dict[str, str], item_id: str) -
         ),
     )
     session.commit()
+    await _upload_cover(api, headers, model["id"])
+    return {"id": model["id"], "file_id": artifact.id, "name": model["name"]}
+
+
+def _add_file(session, model_id: int, tmp_path: Path, filename: str) -> File:
+    """Store one more Artifact in a Model, as a capture of several files does."""
+    content = f"solid {filename}".encode()
+    staged = tmp_path / f"{model_id}-{filename}"
+    staged.write_bytes(content)
+    return ingestion.persist_artifact(
+        session,
+        ingestion.ArtifactCommand(
+            model=session.get(Model, model_id),
+            staged_path=staged,
+            original_filename=filename,
+            file_type=FileType.STL,
+            blob_hash=hashlib.sha256(content).hexdigest(),
+        ),
+    )
+
+
+async def _model_captured_from_one_page(
+    api,
+    session,
+    headers: dict[str, str],
+    tmp_path: Path,
+    *,
+    name: str,
+    own: tuple[str, ...] = (),
+    captured: tuple[str, ...],
+    offered: tuple[str, ...] = ("left.stl", "right.stl"),
+) -> dict:
+    """A Model with files of its own, files captured from one page, and a cover.
+
+    ``offered`` is what the page had, which can be more than what was captured.
+    """
+    first, *rest = (*own, *captured)
+    uploaded = await api.post(
+        "/api/v1/ingest/model",
+        files={"file": (first, f"solid {first}".encode(), "model/stl")},
+        data={"model_name": name},
+        headers=headers,
+    )
+    await completed_job(api, uploaded, headers)
+    models = (await api.get("/api/v1/models", headers=headers)).json()
+    model_id = next(item["id"] for item in models if item["name"] == name)
+    for filename in rest:
+        _add_file(session, model_id, tmp_path, filename)
+    manifest = CaptureManifestV2.from_dict(
+        {
+            "schema_version": 2,
+            "kind": "model_files",
+            "source": capture_source(
+                provider="printables",
+                canonical_url="https://www.printables.com/model/200",
+                source_item_id="200",
+            ),
+            "files": [
+                {"id": filename, "name": filename, "file_type": "stl", "size": 1}
+                for filename in offered
+            ],
+            "selected_ids": list(captured),
+        }
+    )
+    files = session.exec(select(File).where(File.model_id == model_id)).all()
+    ids = {file.original_filename: file.id for file in files}
+    for filename in captured:
+        file_row = session.get(File, ids[filename])
+        provenance.attach_existing_artifact(
+            session,
+            file_row,
+            provenance.ProvenanceContext(
+                manifest=manifest,
+                source_file_id=filename,
+                source_filename=filename,
+                blob_sha256=file_row.sha256,
+            ),
+            imported_overrides={"title": f"My title for {name}"},
+        )
+    session.commit()
+    await _upload_cover(api, headers, model_id)
+    return {"id": model_id, "file_ids": ids}
+
+
+async def _upload_cover(api, headers: dict[str, str], model_id: int) -> None:
     image = io.BytesIO()
     Image.new("RGB", (64, 48), "teal").save(image, "PNG")
-    source = await _only_source(api, headers, model["id"])
-    current = await api.get(f"/api/v1/models/{model['id']}", headers=headers)
+    source = await _only_source(api, headers, model_id)
+    current = await api.get(f"/api/v1/models/{model_id}", headers=headers)
     cover = await api.put(
-        f"/api/v1/models/{model['id']}/provenance/{source['id']}/cover",
+        f"/api/v1/models/{model_id}/provenance/{source['id']}/cover",
         headers={**headers, "If-Match": current.headers["etag"]},
         files={"file": ("cover.png", image.getvalue(), "image/png")},
     )
     assert cover.status_code == 200, cover.text
-    return {"id": model["id"], "file_id": artifact.id, "name": model["name"]}
+
+
+async def _library_contents(api, headers: dict[str, str]) -> dict[str, dict[str, str]]:
+    """The hash of the stored bytes of every Artifact, by Model and file name."""
+    contents: dict[str, dict[str, str]] = {}
+    for model in (await api.get("/api/v1/models", headers=headers)).json():
+        detail = await api.get(f"/api/v1/models/{model['id']}", headers=headers)
+        contents[model["name"]] = {}
+        for file in detail.json()["files"]:
+            stored = await api.get(
+                f"/api/v1/files/{file['id']}/download", headers=headers
+            )
+            assert stored.status_code == 200, stored.text
+            digest = hashlib.sha256(stored.content).hexdigest()
+            contents[model["name"]][file["original_filename"]] = digest
+    return contents
+
+
+async def _export_to_an_empty_library(
+    api, tmp_path: Path, headers: dict[str, str]
+) -> dict[str, str]:
+    """Export the library, import it into a new one, and return the new login."""
+    exported = await api.get("/api/v1/models/library-archive", headers=headers)
+    assert exported.status_code == 200, exported.text
+    _switch_to_fresh_instance(tmp_path, "empty")
+    restored = await _setup_instance(api, tmp_path, name="empty", username="owner-z")
+    await _import_library(api, restored, exported.content)
+    return restored
 
 
 async def _only_source(api, headers: dict[str, str], model_id: int) -> dict:
@@ -524,3 +639,92 @@ class TestLibraryTransfer:
         models_b = (await api.get("/api/v1/models", headers=headers_b)).json()
         matching = [m for m in models_b if m["name"] == "Idempotent Benchy"]
         assert len(matching) == 1
+
+
+class TestEveryExportImports:
+    """A full export is a backup, so an empty library must be able to import it."""
+
+    @pytest.mark.asyncio
+    async def test_restores_a_library_that_overlapped_with_an_earlier_import(
+        self, api, tmp_path, e2e_db
+    ):
+        """The overlapping file keeps its first link, so the page is only half linked."""
+        headers = await _setup_instance(api, tmp_path, name="one", username="owner-a")
+        await _model_captured_from_one_page(
+            api,
+            e2e_db,
+            headers,
+            tmp_path,
+            name="Both",
+            captured=("left.stl", "right.stl"),
+        )
+        archive = await api.get("/api/v1/models/library-archive", headers=headers)
+        _switch_to_fresh_instance(tmp_path, "two")
+        headers = await _setup_instance(api, tmp_path, name="two", username="owner-b")
+        with get_session_factory().scoped_session() as session:
+            await _model_captured_from_one_page(
+                api,
+                session,
+                headers,
+                tmp_path,
+                name="Mine",
+                own=("own.stl",),
+                captured=("left.stl",),
+                offered=("left.stl",),
+            )
+        overlap = await _import_library(api, headers, archive.content)
+        assert overlap["provenance_conflicts"] == 1
+        before = await _library_contents(api, headers)
+
+        restored = await _export_to_an_empty_library(api, tmp_path, headers)
+
+        assert await _library_contents(api, restored) == before
+        assert await _covers_by_model(api, restored) == {"Both": 200, "Mine": 200}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("purged", [False, True], ids=["in-trash", "purged"])
+    async def test_restores_a_library_that_lost_one_captured_file(
+        self, api, tmp_path, e2e_db, purged
+    ):
+        headers = await _setup_instance(api, tmp_path, name="one", username="owner-a")
+        model = await _model_captured_from_one_page(
+            api,
+            e2e_db,
+            headers,
+            tmp_path,
+            name="Both",
+            captured=("left.stl", "right.stl"),
+        )
+        removed = await api.delete(
+            f"/api/v1/models/{model['id']}/files/{model['file_ids']['right.stl']}",
+            headers=headers,
+        )
+        assert removed.status_code in {200, 204}, removed.text
+        e2e_db.rollback()
+        if purged:
+            assert trash.gc_soft_deleted(retention_days=0)["rows"] == 1
+        before = await _library_contents(api, headers)
+        assert list(before["Both"]) == ["left.stl"]
+
+        restored = await _export_to_an_empty_library(api, tmp_path, headers)
+
+        assert await _library_contents(api, restored) == before
+        (imported,) = (await api.get("/api/v1/models", headers=restored)).json()
+        source = await _only_source(api, restored, imported["id"])
+        assert source["canonical_url"] == "https://www.printables.com/model/200"
+        assert await _covers_by_model(api, restored) == {"Both": 200}
+
+    @pytest.mark.asyncio
+    async def test_restores_a_library_that_took_only_some_files_of_a_page(
+        self, api, tmp_path, e2e_db
+    ):
+        headers = await _setup_instance(api, tmp_path, name="one", username="owner-a")
+        await _model_captured_from_one_page(
+            api, e2e_db, headers, tmp_path, name="Some", captured=("left.stl",)
+        )
+        before = await _library_contents(api, headers)
+
+        restored = await _export_to_an_empty_library(api, tmp_path, headers)
+
+        assert await _library_contents(api, restored) == before
+        assert await _covers_by_model(api, restored) == {"Some": 200}

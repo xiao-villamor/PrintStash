@@ -179,6 +179,11 @@ conflicts with an imported override. A source file that is already linked to
 another Artifact, live or in Trash, keeps that link. The imported Artifact gets the
 source without it.
 
+A capture lists every file of its page. If some of them are not in the library, for
+example because they are in Trash, the export describes the source by the files that it
+carries. A source that has no exported file, or that cannot be described, is left out.
+The server log says how many sources were changed or left out.
+
 If a Model in the archive is in Trash, the import restores it, as uploading the same
 file does. The Model keeps its name, description and collection. Its source images and
 part options come from the archive.
