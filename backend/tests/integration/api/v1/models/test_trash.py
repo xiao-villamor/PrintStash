@@ -37,6 +37,7 @@ from tests.factories import (
     build_file,
     build_model,
     build_stored_file,
+    publish_source_cover,
     store_owned_bytes,
 )
 
@@ -545,7 +546,6 @@ class TestGalleryPurge:
     def test_purges_all_owned_gallery_images(
         self, client, auth_headers, db_session, make_model, make_provenance_source
     ):
-        from app.modules.library import source_covers
         from app.modules.storage.storage_backend.runtime import get_backend
         from tests.factories.content import png
 
@@ -553,7 +553,7 @@ class TestGalleryPurge:
         source = make_provenance_source(model)
         gallery = []
         for position in range(3):
-            write = source_covers.put(
+            write = publish_source_cover(
                 db_session,
                 get_backend(),
                 provenance_source_id=source.id,

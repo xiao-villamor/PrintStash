@@ -45,7 +45,7 @@ from app.modules.storage.storage_ownership import (
 )
 from app.modules.storage.storage_receipts import UnsafeStorageDeleteError
 from app.modules.work.jobs import jobs as registry
-from tests.factories import build_job, build_model, build_user
+from tests.factories import build_job, build_model, build_user, publish_source_cover
 
 
 def _png(color: str = "navy") -> bytes:
@@ -106,7 +106,7 @@ def _put_cover(session, backend, source, colour: str):
     Three of these in a row is what "successive replacements" means, so it lives
     here rather than being written out per test.
     """
-    return source_covers.put(
+    return publish_source_cover(
         session,
         backend,
         provenance_source_id=source.id,
@@ -116,7 +116,7 @@ def _put_cover(session, backend, source, colour: str):
     )
 
 
-class TestPut:
+class TestPreparePut:
     def test_persists_the_publication_provider_ref_after_an_active_switch(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -135,7 +135,7 @@ class TestPut:
             lambda *_args, **_kwargs: switched_ref,
         )
 
-        source_covers.put(
+        publish_source_cover(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -161,7 +161,7 @@ class TestPut:
         )
 
         with pytest.raises(RuntimeError, match="proof failed"):
-            source_covers.put(
+            publish_source_cover(
                 db_session,
                 backend,
                 provenance_source_id=source.id,
@@ -197,7 +197,7 @@ class TestPut:
         backend.replace_bytes.side_effect = RuntimeError("replace failed")
 
         with pytest.raises(RuntimeError, match="replace failed"):
-            source_covers.put(
+            publish_source_cover(
                 db_session,
                 backend,
                 provenance_source_id=source.id,
@@ -259,7 +259,7 @@ class TestPut:
     ) -> None:
         source = _source(db_session)
         backend = get_backend()
-        first = source_covers.put(
+        first = publish_source_cover(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -269,7 +269,7 @@ class TestPut:
         )
         db_session.commit()
 
-        source_covers.put(
+        publish_source_cover(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -282,7 +282,7 @@ class TestPut:
         db_session.rollback()
         assert db_session.exec(select(StagingLease)).one()
 
-        latest = source_covers.put(
+        latest = publish_source_cover(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -306,7 +306,7 @@ class TestPut:
         backend.create_bytes.side_effect = RuntimeError("publish failed")
 
         with pytest.raises(RuntimeError, match="publish failed"):
-            source_covers.put(
+            publish_source_cover(
                 db_session,
                 backend,
                 provenance_source_id=source.id,
@@ -385,7 +385,7 @@ class TestPut:
         backend = _backend()
         receipt = _receipt(f"opaque/covers/{source.id}.webp")
         backend.create_bytes.return_value = receipt
-        result = source_covers.put(
+        result = publish_source_cover(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -407,7 +407,7 @@ class TestPut:
     ) -> None:
         source = _source(db_session)
         backend = get_backend()
-        first = source_covers.put(
+        first = publish_source_cover(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -418,7 +418,7 @@ class TestPut:
         db_session.commit()
         old_bytes = backend.read_bytes(first.cover.storage_key)
 
-        replacement = source_covers.put(
+        replacement = publish_source_cover(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -464,7 +464,7 @@ class TestPut:
         source = _source(db_session)
         backend = get_backend()
         data = _png("navy")
-        result = source_covers.put(
+        result = publish_source_cover(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -503,7 +503,7 @@ class TestPut:
             lambda: commits.append(object()),
         )
         backend = get_backend()
-        result = source_covers.put(
+        result = publish_source_cover(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -658,7 +658,7 @@ class TestPut:
         model = db_session.get(Model, source.model_id)
         assert model is not None
         backend = get_backend()
-        result = source_covers.put(
+        result = publish_source_cover(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -686,7 +686,7 @@ class TestPut:
         model = db_session.get(Model, source.model_id)
         assert model is not None
         backend = get_backend()
-        result = source_covers.put(
+        result = publish_source_cover(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -780,7 +780,7 @@ class TestReconcilePending:
     ) -> None:
         source = _source(db_session)
         backend = get_backend()
-        first = source_covers.put(
+        first = publish_source_cover(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -790,7 +790,7 @@ class TestReconcilePending:
         )
         db_session.commit()
         replacement_data = _png("maroon")
-        source_covers.put(
+        publish_source_cover(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -1722,7 +1722,7 @@ class TestGalleryPublishing:
         for position, color in enumerate(("red", "green", "blue")):
             image = io.BytesIO()
             Image.new("RGB", (16, 16), color).save(image, "PNG")
-            result = source_covers.put(
+            result = publish_source_cover(
                 db_session,
                 backend,
                 provenance_source_id=source.id,

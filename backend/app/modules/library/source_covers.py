@@ -1223,30 +1223,6 @@ def adopt_write(session: Session, result: SourceCoverWrite) -> None:
     adopt_publication(session, result.publication)
 
 
-def put(
-    session: Session,
-    backend: StorageBackend,
-    *,
-    provenance_source_id: int,
-    actor_id: int | None,
-    data: bytes,
-    content_type: str | None,
-    position: int = 0,
-) -> SourceCoverWrite:
-    result = prepare_put(
-        session,
-        backend,
-        provenance_source_id=provenance_source_id,
-        actor_id=actor_id,
-        data=data,
-        content_type=content_type,
-        position=position,
-    )
-    session.flush()
-    adopt_write(session, result)
-    return result
-
-
 def rollback_after_commit_failure(
     session: Session, backend: StorageBackend, result: SourceCoverWrite
 ) -> None:

@@ -46,7 +46,7 @@ from app.modules.storage.storage_backend.contracts import (
     StorageConfigurationError,
 )
 from app.runtime.realtime import InProcessBus
-from tests.factories import build_model, build_printer, build_user
+from tests.factories import build_model, build_printer, build_user, publish_source_cover
 
 
 @pytest.fixture
@@ -265,7 +265,6 @@ class TestStorageComposition:
     def test_storage_composition_recovers_cover_published_before_restart_binding(
         self, _local_storage: None, db_session
     ) -> None:
-        from app.modules.library import source_covers
         from app.modules.storage.storage_backend.local import LocalStorageBackend
         from app.modules.storage.storage_backend.runtime import get_backend
 
@@ -289,7 +288,7 @@ class TestStorageComposition:
         storage_runtime.bind_backend(LocalStorageBackend())
         image = BytesIO()
         Image.new("RGB", (1, 1), "navy").save(image, format="PNG")
-        result = source_covers.put(
+        result = publish_source_cover(
             db_session,
             get_backend(),
             provenance_source_id=source.id,

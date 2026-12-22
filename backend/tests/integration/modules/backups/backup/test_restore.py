@@ -33,7 +33,12 @@ from app.runtime.maintenance import (
     hold_restore_maintenance,
     restore_in_progress,
 )
-from tests.factories import build_document, build_model, build_multipart_model
+from tests.factories import (
+    build_document,
+    build_model,
+    build_multipart_model,
+    publish_source_cover,
+)
 from tests.integration._backup_harness import (
     BackupEnv,
     backup_admin_headers,
@@ -528,7 +533,6 @@ class TestGalleryRestore:
 
         from app.db.models import ModelSourceCover
         from app.modules.backups.backup import creation, restore
-        from app.modules.library import source_covers
         from app.modules.storage.storage_backend.runtime import get_backend
         from tests.factories import build_model, build_provenance_source
 
@@ -540,7 +544,7 @@ class TestGalleryRestore:
             for position, color in enumerate(("red", "green", "blue")):
                 buffer = io.BytesIO()
                 Image.new("RGB", (16, 16), color).save(buffer, "PNG")
-                write = source_covers.put(
+                write = publish_source_cover(
                     session,
                     get_backend(),
                     provenance_source_id=source_id,
