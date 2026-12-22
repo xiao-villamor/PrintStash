@@ -60,8 +60,14 @@ class LiveAccess:
         self._close_code: int | None = None
 
     async def send(self, message: dict[str, Any]) -> None:
-        """Deliver one frame, or raise when the access behind it has ended."""
+        """Deliver one frame, or raise when the access behind it has ended.
+
+        An answer that took longer than the bound to arrive proves nothing any
+        more, so it ends the connection like a database that cannot answer.
+        """
         await self._confirm(max_age=MAX_AGE_SECONDS)
+        if not self._is_recent(MAX_AGE_SECONDS):
+            self._end(ACCESS_UNVERIFIABLE)
         if self._ended.is_set():
             raise LiveAccessEndedError
         await self._websocket.send_json(message)
@@ -76,16 +82,22 @@ class LiveAccess:
             return await check()
 
     async def serve(self, conversation: Coroutine[Any, Any, None]) -> None:
-        """Read from the client until it leaves or its access ends."""
+        """Read from the client until it leaves or its access ends.
+
+        The client is told before the tasks are collected: a check stuck in the
+        database would otherwise hold the close back until it returned.
+        """
         async with asyncio.TaskGroup() as tasks:
             reading = tasks.create_task(conversation)
             watching = tasks.create_task(self._watch())
-            await asyncio.wait({reading, watching}, return_when=asyncio.FIRST_COMPLETED)
-            close_code = self._close_code
-            reading.cancel()
-            watching.cancel()
-        if close_code is not None:
-            await self._close(close_code)
+            ending = tasks.create_task(self._ended.wait())
+            await asyncio.wait(
+                {reading, watching, ending}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if self._close_code is not None:
+                await self._close(self._close_code)
+            for task in (reading, watching, ending):
+                task.cancel()
 
     async def _watch(self) -> None:
         while not self._ended.is_set():
