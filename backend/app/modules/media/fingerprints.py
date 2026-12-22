@@ -243,7 +243,9 @@ def _matte_depth() -> MatteDepth | None:
     return depth
 
 
-def _describe(vertices: Any, faces: Any, *, partial: bool) -> dict[str, Any]:
+def _describe(
+    vertices: FloatArray, faces: IntArray, *, partial: bool
+) -> dict[str, Any]:
     import numpy as np
     from printstash_core.mesh.similarity.cloud import CLOUD_RECIPE, surface_cloud
     from printstash_core.mesh.similarity.descriptors import (

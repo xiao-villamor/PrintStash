@@ -17,11 +17,7 @@ from app.modules.ingestion.library_transfer import (
     provenance_contexts,
     provenance_sidecar,
 )
-from app.modules.ingestion.library_transfer.manifest import (
-    FORMAT,
-    LEGACY_FORMAT,
-    PortableManifest,
-)
+from app.modules.ingestion.library_transfer.manifest import PortableManifest
 from app.modules.storage import storage
 
 
@@ -33,7 +29,7 @@ class ValidatedArchive:
     level. Such an archive may hold them below its Models, as part groups.
     """
 
-    manifest: dict[str, Any]
+    manifest: PortableManifest
     sidecar: dict[str, Any] | None
     contexts: provenance_contexts.ProvenanceContexts
     has_standalone_compositions: bool
@@ -54,33 +50,35 @@ def validate_archive(archive: zipfile.ZipFile) -> ValidatedArchive:
     manifest, has_standalone_compositions = _read_manifest(archive)
     sidecar = provenance_sidecar.read_sidecar(archive, manifest)
     provenance_sidecar.validate_cover_members(archive, sidecar)
-    for model_data in manifest["models"]:
-        for artifact in model_data.get("artifacts", []):
+    for model_data in manifest.models:
+        for artifact in model_data.artifacts:
             try:
-                artifact["original_filename"] = storage.validate_leaf_name(
-                    artifact["original_filename"]
+                artifact.original_filename = storage.validate_leaf_name(
+                    artifact.original_filename
                 )
-            except (KeyError, TypeError, storage.UnsafeStorageComponent) as exc:
+            except storage.UnsafeStorageComponent as exc:
                 raise ValueError("portable_manifest_invalid") from exc
             archive_rules.validate_artifact_member(archive, artifact)
-    contexts = provenance_contexts.provenance_contexts(sidecar, manifest)
+    contexts = provenance_contexts.provenance_contexts(
+        sidecar, provenance_contexts.proven_artifacts(manifest)
+    )
     return ValidatedArchive(
         manifest=manifest,
         sidecar=sidecar,
         contexts=contexts,
         has_standalone_compositions=has_standalone_compositions,
         uncompressed_size=sum(item.file_size for item in infos),
-        artifact_count=sum(
-            len(model.get("artifacts", [])) for model in manifest["models"]
-        ),
+        artifact_count=sum(len(model.artifacts) for model in manifest.models),
     )
 
 
-def _read_manifest(archive: zipfile.ZipFile) -> tuple[dict[str, Any], bool]:
+def _read_manifest(archive: zipfile.ZipFile) -> tuple[PortableManifest, bool]:
     """Return the manifest, and whether it has compositions at the top level.
 
     The size is checked on the declared length and again on the bytes read. The retired
-    ``families`` member of older archives is dropped, and the rest stays importable.
+    ``families`` member of older archives is dropped, and the rest stays importable. The
+    manifest is returned as its own JSON encoding reads, so a number that JSON cannot
+    hold is null.
     """
     try:
         manifest_info = archive.getinfo("manifest.json")
@@ -98,15 +96,13 @@ def _read_manifest(archive: zipfile.ZipFile) -> tuple[dict[str, Any], bool]:
             raise ValueError("portable_manifest_invalid")
         has_standalone_compositions = bool(raw_manifest.get("multipart_models"))
         raw_manifest.pop("families", None)
-        manifest = PortableManifest.model_validate(raw_manifest).model_dump(mode="json")
+        manifest = PortableManifest.model_validate(
+            PortableManifest.model_validate(raw_manifest).model_dump(mode="json")
+        )
     except ValueError as exc:
         if str(exc) == "portable_manifest_invalid":
             raise
         raise ValueError("portable_manifest_invalid") from exc
     except (KeyError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise ValueError("portable_manifest_invalid") from exc
-    if manifest.get("format") not in {FORMAT, LEGACY_FORMAT} or not isinstance(
-        manifest.get("models"), list
-    ):
-        raise ValueError("unsupported_archive_format")
     return manifest, has_standalone_compositions

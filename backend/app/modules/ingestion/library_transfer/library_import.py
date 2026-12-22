@@ -76,24 +76,24 @@ def import_archive(
             )
             import_compositions.import_compositions(
                 session,
-                manifest.get("multipart_models", []),
+                manifest.multipart_models,
                 user,
                 imported.models,
                 imported.files,
             )
             if not validated.has_standalone_compositions:
                 import_part_groups.restore_legacy_compositions(
-                    session, manifest["models"], user, imported.models, imported.files
+                    session, manifest.models, user, imported.models, imported.files
                 )
             import_part_groups.restore_part_groups(
-                session, manifest["models"], imported.models, imported.files
+                session, manifest.models, imported.models, imported.files
             )
 
         with import_covers.committed_with_covers(
             session, archive, validated.sidecar, imported.models, user
         ):
             imported_jobs = _import_print_jobs(
-                session, manifest.get("print_jobs", []), imported.models, imported.files
+                session, manifest.print_jobs, imported.models, imported.files
             )
         result = {
             "created_models": imported.created_models,
@@ -103,7 +103,7 @@ def import_archive(
         }
         if imported.provenance_conflicts:
             result["provenance_conflicts"] = imported.provenance_conflicts
-        saved_views.import_saved_views(session, user, manifest.get("saved_views", []))
+        saved_views.import_saved_views(session, user, manifest.saved_views)
         return result
 
 
@@ -111,7 +111,7 @@ def _import_print_jobs(
     session: Session,
     jobs: list[dict[str, Any]],
     source_models: dict[int, Model],
-    source_files: dict[int, File],
+    source_files: dict[int | None, File],
 ) -> int:
     """Stage the Print Jobs the library does not have, and return how many.
 

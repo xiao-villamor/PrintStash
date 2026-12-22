@@ -14,6 +14,8 @@ import hashlib
 import zipfile
 from pathlib import PurePosixPath
 
+from app.modules.ingestion.library_transfer.manifest import PortableArtifact
+
 MAX_ENTRIES = 250_000
 MAX_UNCOMPRESSED = 100 * 1024 * 1024 * 1024
 MAX_MANIFEST_BYTES = 128 * 1024 * 1024
@@ -38,18 +40,16 @@ def safe_provenance_reference(value: str | None) -> bool:
     )
 
 
-def validate_artifact_member(archive: zipfile.ZipFile, artifact: dict) -> None:
+def validate_artifact_member(
+    archive: zipfile.ZipFile, artifact: PortableArtifact
+) -> None:
     """Validate one Artifact member without materializing its bytes in memory."""
     try:
-        entry = str(artifact["entry"])
-        expected_size = int(artifact["size_bytes"])
-        expected_sha256 = str(artifact["sha256"]).lower()
-        info = archive.getinfo(entry)
+        info = archive.getinfo(artifact.entry)
     except KeyError as exc:
         raise ValueError("archive_blob_missing") from exc
-    except (TypeError, ValueError) as exc:
-        raise ValueError("invalid_manifest") from exc
 
+    expected_size = artifact.size_bytes
     if info.is_dir() or info.file_size != expected_size:
         raise ValueError("archive_blob_hash_mismatch")
 
@@ -61,5 +61,5 @@ def validate_artifact_member(archive: zipfile.ZipFile, artifact: dict) -> None:
             if actual_size > expected_size:
                 raise ValueError("archive_blob_hash_mismatch")
             digest.update(chunk)
-    if actual_size != expected_size or digest.hexdigest() != expected_sha256:
+    if actual_size != expected_size or digest.hexdigest() != artifact.sha256.lower():
         raise ValueError("archive_blob_hash_mismatch")

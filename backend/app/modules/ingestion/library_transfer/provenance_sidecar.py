@@ -14,13 +14,14 @@ import zipfile
 from typing import Any
 
 from app.modules.ingestion.library_transfer import archive_rules
+from app.modules.ingestion.library_transfer.manifest import PortableManifest
 
 PROVENANCE_FORMAT = "printstash-provenance-v2"
 LEGACY_PROVENANCE_FORMAT = "printstash-provenance-v1"
 
 
 def read_sidecar(
-    archive: zipfile.ZipFile, manifest: dict[str, Any]
+    archive: zipfile.ZipFile, manifest: PortableManifest
 ) -> dict[str, Any] | None:
     """Validate the optional portable sidecar before any storage/DB write."""
     names = [info.filename for info in archive.infolist()]
@@ -42,7 +43,7 @@ def read_sidecar(
         or not isinstance(sidecar.get("models"), list)
     ):
         raise ValueError("portable_provenance_invalid")
-    manifest_ids = {row["source_id"] for row in manifest["models"]}
+    manifest_ids = {model.source_id for model in manifest.models}
     sidecar_ids = [
         row.get("model_source_id") for row in sidecar["models"] if isinstance(row, dict)
     ]

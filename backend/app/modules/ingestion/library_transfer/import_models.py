@@ -16,7 +16,6 @@ import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from sqlmodel import Session, select
 
@@ -25,7 +24,6 @@ from app.db.models import (
     File,
     FileRevisionStatus,
     FileTagLink,
-    FileType,
     Model,
     ModelStar,
     ModelTagLink,
@@ -34,6 +32,10 @@ from app.db.models import (
 from app.db.scopes import live
 from app.modules.ingestion import ingestion
 from app.modules.ingestion.library_transfer.import_preflight import ValidatedArchive
+from app.modules.ingestion.library_transfer.manifest import (
+    PortableArtifact,
+    PortableModel,
+)
 from app.modules.ingestion.library_transfer.provenance_contexts import ArtifactContext
 from app.modules.library import provenance, taxonomy
 from app.modules.storage.storage_deletion import PreparedOwnedDeletion
@@ -43,10 +45,13 @@ type Progress = Callable[[int, int, int, int, str | None], None]
 
 @dataclass(frozen=True)
 class ImportedModels:
-    """The library rows behind each source id of the archive, and what was counted."""
+    """The library rows behind each source id of the archive, and what was counted.
+
+    ``files`` keeps the last Artifact that the archive gave no source id under ``None``.
+    """
 
     models: dict[int, Model]
-    files: dict[int, File]
+    files: dict[int | None, File]
     created_models: int
     created_files: int
     skipped_files: int
@@ -68,12 +73,10 @@ def import_models(
     committed on return, so the session holds no write lock against other connections.
     """
     source_models: dict[int, Model] = {}
-    source_files: dict[int, File] = {}
+    source_files: dict[int | None, File] = {}
     created_models = created_files = skipped_files = provenance_conflicts = 0
-    for model_data in validated.manifest["models"]:
-        model = session.exec(
-            select(Model).where(Model.hash == model_data["hash"])
-        ).first()
+    for model_data in validated.manifest.models:
+        model = session.exec(select(Model).where(Model.hash == model_data.hash)).first()
         if model is None:
             model = _create_model(session, model_data, user)
             created_models += 1
@@ -82,19 +85,21 @@ def import_models(
                 session, dedup_hash=model.hash, model_name=model.name, actor=user
             )
         assert model.id is not None
-        source_models[model_data["source_id"]] = model
+        source_models[model_data.source_id] = model
         _add_model_tags(session, model, model_data)
         session.commit()
-        for artifact_data in sorted(
-            model_data.get("artifacts", []), key=lambda row: row["version"]
-        ):
-            contexts = validated.contexts.get(
-                (model_data["source_id"], artifact_data.get("source_id")), []
+        for artifact_data in sorted(model_data.artifacts, key=lambda row: row.version):
+            contexts = (
+                validated.contexts.get(
+                    (model_data.source_id, artifact_data.source_id), []
+                )
+                if artifact_data.source_id is not None
+                else []
             )
             file_row = session.exec(
                 select(File).where(
                     File.model_id == model.id,
-                    File.sha256 == artifact_data["sha256"],
+                    File.sha256 == artifact_data.sha256,
                     live(File),
                 )
             ).first()
@@ -108,9 +113,7 @@ def import_models(
                 created_files += 1
                 if progress is not None:
                     session.commit()
-            source_files[artifact_data.get("source_id", artifact_data["version"])] = (
-                file_row
-            )
+            source_files[artifact_data.source_id] = file_row
             provenance_conflicts += conflicts
             if progress is not None:
                 progress(
@@ -118,9 +121,9 @@ def import_models(
                     validated.artifact_count,
                     created_files,
                     skipped_files,
-                    artifact_data["original_filename"],
+                    artifact_data.original_filename,
                 )
-        if model_data.get("starred"):
+        if model_data.starred:
             _star_model(session, model, user)
     session.commit()
     return ImportedModels(
@@ -133,23 +136,21 @@ def import_models(
     )
 
 
-def _create_model(session: Session, model_data: dict[str, Any], user: User) -> Model:
+def _create_model(session: Session, model_data: PortableModel, user: User) -> Model:
     """Create and commit a Model with a slug of its own, never the archive's."""
     collection = (
-        taxonomy.resolve_or_create_collection(
-            session, model_data.get("collection") or ""
-        )
-        if model_data.get("collection")
+        taxonomy.resolve_or_create_collection(session, model_data.collection)
+        if model_data.collection
         else None
     )
-    imported_name = ingestion.checked_model_name(str(model_data["name"]))
+    imported_name = ingestion.checked_model_name(model_data.name)
     generated_slug = ingestion.unique_model_slug(session, imported_name)
     model = Model(
         name=imported_name,
         slug=generated_slug,
-        hash=model_data["hash"],
-        description=model_data.get("description"),
-        source_url=model_data.get("source_url"),
+        hash=model_data.hash,
+        description=model_data.description,
+        source_url=model_data.source_url,
         collection_id=collection.id if collection else None,
         created_by=user.id,
     )
@@ -159,11 +160,11 @@ def _create_model(session: Session, model_data: dict[str, Any], user: User) -> M
     return model
 
 
-def _add_model_tags(session: Session, model: Model, model_data: dict[str, Any]) -> None:
+def _add_model_tags(session: Session, model: Model, model_data: PortableModel) -> None:
     """Stage the tags that the Model and its Collection do not have yet."""
     if model.collection_id is not None:
         collection_tags = taxonomy.resolve_or_create_tags(
-            session, model_data.get("collection_tags", [])
+            session, model_data.collection_tags
         )
         existing_collection_tag_ids = set(
             session.exec(
@@ -177,7 +178,7 @@ def _add_model_tags(session: Session, model: Model, model_data: dict[str, Any]) 
                 session.add(
                     CollectionTagLink(collection_id=model.collection_id, tag_id=tag.id)
                 )
-    resolved_tags = taxonomy.resolve_or_create_tags(session, model_data.get("tags", []))
+    resolved_tags = taxonomy.resolve_or_create_tags(session, model_data.tags)
     existing_tag_ids = set(
         session.exec(
             select(ModelTagLink.tag_id).where(ModelTagLink.model_id == model.id)
@@ -191,7 +192,7 @@ def _add_model_tags(session: Session, model: Model, model_data: dict[str, Any]) 
 def _merge_artifact(
     session: Session,
     existing: File,
-    artifact_data: dict[str, Any],
+    artifact_data: PortableArtifact,
     contexts: list[ArtifactContext],
 ) -> int:
     """Add provenance and tags to an Artifact the Model already has, and commit.
@@ -199,9 +200,7 @@ def _merge_artifact(
     Returns how many imported overrides and links lost to one the library already had.
     """
     retirements, conflicts = _attach_provenance(session, existing, contexts)
-    artifact_tags = taxonomy.resolve_or_create_tags(
-        session, artifact_data.get("tags", [])
-    )
+    artifact_tags = taxonomy.resolve_or_create_tags(session, artifact_data.tags)
     existing_file_tag_ids = set(
         session.exec(
             select(FileTagLink.tag_id).where(FileTagLink.file_id == existing.id)
@@ -219,7 +218,7 @@ def _create_artifact(
     session: Session,
     archive: zipfile.ZipFile,
     model: Model,
-    artifact_data: dict[str, Any],
+    artifact_data: PortableArtifact,
     contexts: list[ArtifactContext],
     staging_dir: Path,
 ) -> tuple[File, int]:
@@ -231,10 +230,10 @@ def _create_artifact(
     """
     staged = (
         staging_dir
-        / f"{model.id}-{artifact_data['version']}-{Path(artifact_data['original_filename']).name}"
+        / f"{model.id}-{artifact_data.version}-{Path(artifact_data.original_filename).name}"
     )
     with (
-        archive.open(artifact_data["entry"]) as src,
+        archive.open(artifact_data.entry) as src,
         staged.open("xb") as dst,
     ):
         shutil.copyfileobj(src, dst)
@@ -243,23 +242,21 @@ def _create_artifact(
         ingestion.ArtifactCommand(
             model=model,
             staged_path=staged,
-            original_filename=artifact_data["original_filename"],
-            file_type=FileType(artifact_data["file_type"]),
-            blob_hash=artifact_data["sha256"],
-            meta=artifact_data.get("metadata", {}),
+            original_filename=artifact_data.original_filename,
+            file_type=artifact_data.file_type,
+            blob_hash=artifact_data.sha256,
+            meta=artifact_data.metadata,
             revision=ingestion.Revision(
-                label=artifact_data.get("revision_label"),
-                status=FileRevisionStatus(artifact_data["revision_status"])
-                if artifact_data.get("revision_status")
+                label=artifact_data.revision_label,
+                status=FileRevisionStatus(artifact_data.revision_status)
+                if artifact_data.revision_status
                 else None,
-                notes=artifact_data.get("revision_notes"),
-                is_recommended=artifact_data.get("is_recommended", False),
+                notes=artifact_data.revision_notes,
+                is_recommended=artifact_data.is_recommended,
             ),
         ),
     )
-    artifact_tags = taxonomy.resolve_or_create_tags(
-        session, artifact_data.get("tags", [])
-    )
+    artifact_tags = taxonomy.resolve_or_create_tags(session, artifact_data.tags)
     for tag in artifact_tags:
         session.add(FileTagLink(file_id=file_row.id, tag_id=tag.id))
     retirements, conflicts = _attach_provenance(session, file_row, contexts)
