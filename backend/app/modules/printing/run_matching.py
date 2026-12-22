@@ -20,7 +20,12 @@ from enum import Enum
 from typing import Any
 
 from app.core.time import ensure_utc
-from app.db.models import PrinterProvider, PrintJob, PrintJobState
+from app.db.models import (
+    PrinterProvider,
+    PrintJob,
+    PrintJobState,
+    ProductionAttempt,
+)
 from app.modules.printing import dispatch_leases
 from app.modules.printing.printer_reports import (
     TERMINAL_REPORT_STATES,
@@ -227,7 +232,7 @@ def _bambu_identity_matches(
 
 
 def _identityless_filename_match_allowed(
-    bambu_printer: bool, candidate: PrintJob
+    bambu_printer: bool, candidate: PrintJob | ProductionAttempt
 ) -> bool:
     """Allow filename fallback without overriding an external Bambu identity.
 
@@ -578,4 +583,22 @@ def repeats_finished_run(job: PrintJob, report: RunReport) -> bool:
         report.run.started_at is not None
         and job.provider_started_at is not None
         and not report.run.contradicts(job)
+    )
+
+
+def repeats_run_outside_history(attempt: ProductionAttempt, report: RunReport) -> bool:
+    """Whether an outcome only repeats a finished run whose job left the history.
+
+    ``attempt`` is the printer's last finished run. It answers by the same
+    evidence as its job did: typed identities decide alone, and otherwise the
+    filename does unless the reported run contradicts it.
+    """
+    if report.state not in TERMINAL_REPORT_STATES:
+        return False
+    if report.identity:
+        return _bambu_identity_matches(report.identity, bambu_identity(attempt))
+    return (
+        attempt.remote_filename == report.filename
+        and _identityless_filename_match_allowed(report.bambu, attempt)
+        and not report.run.contradicts(attempt)
     )

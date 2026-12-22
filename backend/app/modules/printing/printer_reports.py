@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Dict, SupportsFloat, SupportsIndex, SupportsInt
 
-from app.db.models import PrinterStatus, PrintJob
+from app.db.models import PrinterStatus, PrintJob, ProductionAttempt
 
 _STATE_MAP: Dict[str, PrinterStatus] = {
     "standby": PrinterStatus.READY,
@@ -139,7 +139,7 @@ class ReportedRun:
             started_at=start_time,
         )
 
-    def contradicts(self, job: PrintJob) -> bool:
+    def contradicts(self, job: PrintJob | ProductionAttempt) -> bool:
         """Whether ``job`` is provably a different run from this report."""
         if (
             self.run_id is not None
@@ -209,7 +209,9 @@ def live_run_key(stats: dict[str, object]) -> tuple[object, ...]:
     return tuple(stats.get(key) for key in LIVE_RUN_KEYS)
 
 
-def bambu_identity(values: dict[str, object] | PrintJob) -> dict[str, str]:
+def bambu_identity(
+    values: dict[str, object] | PrintJob | ProductionAttempt,
+) -> dict[str, str]:
     """Return non-empty Bambu identity fields without erasing their types."""
 
     identity: dict[str, str] = {}
