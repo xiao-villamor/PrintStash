@@ -732,8 +732,6 @@ class TestCollectionMovesOntoTrashedCollections:
     def test_refuses_to_create_a_collection_inside_a_trashed_one(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
     ) -> None:
-        # Collections are looked up by id without checking deleted_at, so a live
-        # folder lands under a trashed parent, which then cannot be purged.
         parent = build_collection(db_session, "Gone", trashed=True)
 
         resp = client.post(

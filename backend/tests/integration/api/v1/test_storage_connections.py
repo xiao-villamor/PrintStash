@@ -701,8 +701,6 @@ class TestStorageConnections:
         auth_headers: dict[str, str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        # The lite image ships without OpenDAL. It accepts the connection, but
-        # the delete route resolves its transport to look for backups and raises.
         monkeypatch.setitem(sys.modules, "opendal", None)
         connection = build_storage_connection(db_session)
 

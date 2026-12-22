@@ -1856,8 +1856,6 @@ class TestPatchMaintenanceWindow:
     def test_extends_a_window_by_its_end_alone(
         self, client: TestClient, auth_headers: dict[str, str], db_session: Session
     ) -> None:
-        # The stored start comes back from SQLite without its offset, and
-        # comparing it with the offset-aware end from the request raises.
         printer = build_printer(db_session)
         window = build_printer_maintenance_window(db_session, printer)
         later = utcnow() + timedelta(days=1)
@@ -1949,8 +1947,6 @@ class TestPatchMaintenanceLog:
     def test_refuses_to_clear_a_required_field(
         self, client: TestClient, auth_headers: dict[str, str], db_session: Session
     ) -> None:
-        # The update schema accepts null for performed_at, category and note,
-        # which the table requires, so the commit raises an IntegrityError.
         printer = build_printer(db_session)
         log = build_printer_maintenance_log(db_session, printer)
 

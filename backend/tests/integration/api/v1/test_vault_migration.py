@@ -37,8 +37,6 @@ class TestMigrationControls:
     def test_recovering_a_missing_run_keeps_writes_available(
         self, client, auth_headers
     ):
-        # A refused recovery leaves the restore gate held: every later write
-        # answers 503 `restore_in_progress`.
         refused = client.post(
             "/api/v1/storage/migrations/missing/recover", headers=auth_headers
         )

@@ -163,8 +163,6 @@ class TestSchemaStrictness:
     def test_an_identifier_past_the_integer_column_is_refused(
         self, app: FastAPI, auth_headers: dict[str, str]
     ) -> None:
-        # Most integer parameters declare no upper bound, so the value reaches
-        # SQLite, which cannot bind it. Similarity routes already answer 422.
         response = TestClient(app, raise_server_exceptions=False).get(
             f"/api/v1/models/{2**63}", headers=auth_headers
         )

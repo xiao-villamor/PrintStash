@@ -809,8 +809,6 @@ class TestCollectionPreview:
     def test_previews_a_collection_nested_past_the_filter_limit(
         self, app, auth_headers, make_collection, make_model
     ):
-        # The path column and CollectionPreviewQuery hold 2048 characters, but
-        # the BrowseQuery built from them stops at 512 and raises inside the route.
         folder = None
         for name in ("a" * 200, "b" * 200, "c" * 200):
             folder = make_collection(name, parent=folder)
