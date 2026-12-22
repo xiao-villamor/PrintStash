@@ -66,6 +66,7 @@ from app.modules.printing import (
 )
 from app.modules.printing.energy import idle
 from app.modules.printing.energy.attribution import Interval
+from app.modules.printing.jobs import wake_dispatch_after_commit
 from app.modules.printing.printer_provider import (
     PrinterProviderClient,
     ProviderError,
@@ -1879,6 +1880,7 @@ class PrinterHub:
             production_attempts.lock_printer(session, printer_id)
             if ms_state in _NO_ACTIVE_JOB_STATES:
                 if _stage_disappeared_jobs(session, printer_id):
+                    wake_dispatch_after_commit(session)
                     session.commit()
                 self._active_job_cache.pop(printer_id, None)
                 return None
