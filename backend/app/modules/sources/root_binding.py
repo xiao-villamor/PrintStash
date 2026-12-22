@@ -29,6 +29,7 @@ from app.modules.storage.root_markers import (
     ROOT_MARKER_FILENAME,
     ROOT_MARKER_FORMAT,
     ROOT_MARKER_ROLE,
+    RootMarker,
     read_root_marker_fd,
 )
 
@@ -67,7 +68,7 @@ def expected_root_marker(library: ExternalLibrary) -> dict[str, object]:
     return _marker_payload(library, _installation_identity())
 
 
-def _read_root_marker(root: Path) -> dict[str, object]:
+def _read_root_marker(root: Path) -> RootMarker:
     root_fd = os.open(
         root,
         os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
@@ -243,7 +244,7 @@ def _create_marker(root: Path, payload: dict[str, object]) -> bool:
         os.close(root_fd)
 
 
-def _refsync_marker(root: Path, expected: dict[str, object]) -> None:
+def _refsync_marker(root: Path, expected: RootMarker) -> None:
     """Re-read and fsync an orphan marker before adopting its identity."""
     root_fd = os.open(
         root,
@@ -340,7 +341,7 @@ def enroll_external_root(session: Session, library: ExternalLibrary) -> External
             ):
                 raise ExternalRootBindingError("mismatch", "root_marker_conflict")
             _refsync_marker(root, actual)
-            library.root_identity = str(actual["root_identity"])
+            library.root_identity = actual["root_identity"]
             payload = actual
         else:
             try:

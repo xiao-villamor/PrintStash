@@ -40,6 +40,7 @@ from app.db.models import (
     SourceArchive,
     User,
 )
+from app.db.stored_ids import stored_id
 from app.modules.identity import rbac
 from app.modules.ingestion.archive_formats import ArchiveFormat, named_format
 
@@ -126,7 +127,7 @@ def _record_batch(
         if row is None:
             session.add(
                 SourceArchive(
-                    library_id=int(library.id),  # type: ignore[arg-type]
+                    library_id=stored_id(library),
                     source_key=sighting.source_key,
                     collection_id=collection_id,
                     name=sighting.name,
@@ -183,17 +184,15 @@ def forget_absent(
         if present is None or key not in present
     ]
     for batch in batched(absent, _BATCH, strict=False):
-        session.exec(  # type: ignore[call-overload]
-            delete(SourceArchive).where(col(SourceArchive.id).in_(batch))
-        )
+        session.exec(delete(SourceArchive).where(col(SourceArchive.id).in_(batch)))
     session.commit()
     return len(absent)
 
 
 def clear_library(session: Session, library_id: int) -> None:
     """Drop every listed archive of a source (it stopped listing them)."""
-    session.exec(  # type: ignore[call-overload]
-        delete(SourceArchive).where(SourceArchive.library_id == library_id)
+    session.exec(
+        delete(SourceArchive).where(col(SourceArchive.library_id) == library_id)
     )
 
 
@@ -228,7 +227,7 @@ def _listing_scope():
     """Rows of sources that currently list archives."""
     return (
         select(SourceArchive, ExternalLibrary.name)
-        .join(ExternalLibrary, ExternalLibrary.id == SourceArchive.library_id)
+        .join(ExternalLibrary, col(ExternalLibrary.id) == SourceArchive.library_id)
         .where(
             ExternalLibrary.enabled,
             col(ExternalLibrary.archive_mode).in_(

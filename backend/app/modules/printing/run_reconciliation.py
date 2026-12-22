@@ -274,7 +274,7 @@ def _match_report(
             col(PrintJob.hold_reason).is_(None),
             live(PrintJob),
         )
-        .order_by(PrintJob.created_at.desc())  # type: ignore[attr-defined]
+        .order_by(col(PrintJob.created_at).desc())
     ).all()
     now = utcnow()
     job = run_matching.match_typed_identity(report, rows)
@@ -311,9 +311,9 @@ def _watched_terminal_job(
         select(PrintJob).where(
             PrintJob.id == job_id,
             PrintJob.printer_id == printer_id,
-            PrintJob.state.in_(OBSERVED_ACTIVE_JOB_STATES),  # type: ignore[union-attr]
-            PrintJob.finished_at.is_(None),  # type: ignore[union-attr]
-            PrintJob.dedupe_absorbed_at.is_(None),  # type: ignore[union-attr]
+            col(PrintJob.state).in_(OBSERVED_ACTIVE_JOB_STATES),
+            col(PrintJob.finished_at).is_(None),
+            col(PrintJob.dedupe_absorbed_at).is_(None),
             live(PrintJob),
         )
     ).first()
