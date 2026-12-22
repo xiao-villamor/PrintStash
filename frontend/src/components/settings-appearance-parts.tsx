@@ -6,6 +6,7 @@ import { SETTINGS_FIELD } from "@/components/settings-controls";
 import { formatCalendarDate, formatDuration, formatNumber } from "@/lib/format";
 import { RevisionStatusBadge } from "@/components/revision-status-badge";
 import "./library-items.css";
+import "./settings-appearance-parts.css";
 import { cn } from "@/lib/utils";
 import { uiText } from "@/lib/locale";
 import { CARD_METRIC_OPTIONS, type CardMetricId, type CardMetrics } from "@/lib/card-metrics";
@@ -36,7 +37,10 @@ function ThemeLayer({ theme, half = false }: { theme: "light" | "dark"; half?: b
   );
 }
 
-/** Theme as three small pictures of the interface, so the choice shows what it does. */
+/**
+ * Theme as three small pictures of the interface, so the choice shows what it does.
+ * Each picture resolves its own theme's roles, whichever theme is in use.
+ */
 export function ThemeTiles({
   value,
   onChange,

@@ -38,6 +38,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useI18n } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 import { Localized } from "@/components/ui/localized";
+import "./storage-config-card.css";
 import {
   defaultProviderValues,
   StorageProviderPicker,

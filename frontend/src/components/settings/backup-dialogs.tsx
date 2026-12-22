@@ -1,0 +1,122 @@
+import {
+  backupFileCount,
+  backupSourceDescription,
+  restoreSourceDescription,
+} from "@/components/settings/backup-format";
+import { formatBytes } from "@/components/settings/settings-format";
+import type { BackupArchives } from "@/components/settings/use-backup-archives";
+import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { useAuth } from "@/lib/auth-context";
+import { useI18n } from "@/lib/i18n";
+import { uiText } from "@/lib/locale";
+
+function AdoptionDialogs({ adoption }: { adoption: BackupArchives["adoption"] }) {
+  const { t } = useI18n();
+  const { local, s3, remote } = adoption;
+  return (
+    <>
+      <ConfirmModal
+        open={local.target !== null}
+        variant="default"
+        onClose={() => {
+          if (!local.busy) local.ask(null);
+        }}
+        onConfirm={local.confirm}
+        busy={local.busy}
+        title={t("settings.backupLegacyConfirmTitle")}
+        description={
+          local.target
+            ? t("settings.backupLegacyConfirmDescription", {
+                filename: local.target.filename,
+                files: backupFileCount(local.target.file_count),
+                size: formatBytes(local.target.size_bytes),
+              })
+            : ""
+        }
+        confirmLabel={t("settings.backupLegacyAdoptAction")}
+      />
+      <ConfirmModal
+        open={s3.target !== null}
+        variant="default"
+        onClose={() => {
+          if (!s3.busy) s3.ask(null);
+        }}
+        onConfirm={s3.confirm}
+        busy={s3.busy}
+        title={t("settings.backupS3ConfirmTitle")}
+        description={
+          s3.target
+            ? t("settings.backupS3ConfirmDescription", {
+                key: s3.target.key,
+                namespace: s3.target.namespace ?? uiText("unavailable"),
+                hash: s3.target.archive_sha256?.slice(0, 16) ?? uiText("unavailable"),
+              })
+            : ""
+        }
+        confirmLabel={t("settings.backupLegacyAdoptAction")}
+      />
+      <ConfirmModal
+        open={remote.target !== null}
+        variant="default"
+        onClose={() => {
+          if (!remote.busy) remote.ask(null);
+        }}
+        onConfirm={remote.confirm}
+        busy={remote.busy}
+        title={t("settings.backupRemoteConfirmTitle")}
+        description={
+          remote.target
+            ? t("settings.backupRemoteConfirmDescription", {
+                key: remote.target.key,
+                connection: remote.target.connection_name,
+                hash: remote.target.archive_sha256?.slice(0, 16) ?? uiText("unavailable"),
+              })
+            : ""
+        }
+        confirmLabel={t("settings.backupLegacyAdoptAction")}
+      />
+    </>
+  );
+}
+
+/** The confirmations of the Backups section; an open one stays while the section changes. */
+export function BackupDialogs({ archives }: { archives: BackupArchives }) {
+  const { user } = useAuth();
+  const { t } = useI18n();
+  const { catalog, restore, deletion } = archives;
+  return (
+    <>
+      <ConfirmModal
+        open={restore.target !== null && !catalog.denied && !!user?.is_superuser}
+        onClose={() => restore.ask(null)}
+        onConfirm={restore.confirm}
+        busy={restore.busy}
+        title={uiText("Restore backup?")}
+        description={
+          restore.target
+            ? restoreSourceDescription(restore.target, t)
+            : t("settings.backupRestoreWarning")
+        }
+        confirmLabel={uiText("Restore")}
+      />
+      <ConfirmModal
+        open={deletion.target !== null && !catalog.denied && !!user?.is_superuser}
+        onClose={() => {
+          if (deletion.source === null) deletion.ask(null);
+        }}
+        onConfirm={deletion.confirm}
+        busy={deletion.source !== null}
+        title={t("settings.backupDeleteConfirmTitle")}
+        description={
+          deletion.target
+            ? t("settings.backupDeleteConfirmDescription", {
+                source: backupSourceDescription(deletion.target, t),
+              })
+            : ""
+        }
+        confirmLabel={t("settings.backupDeleteAction")}
+      />
+      <AdoptionDialogs adoption={archives.adoption} />
+    </>
+  );
+}
