@@ -52,6 +52,7 @@ from app.modules.library import document_access, document_uploads, multipart_mod
 from app.modules.library.edit_preconditions import EditKind, etag
 from app.modules.library.edit_preconditions import claim as claim_edit
 from app.modules.library.model_views.access import accessible_live_model_ids_stmt
+from app.modules.library.restore_destination import restore_destination
 from app.modules.library.trash import (
     StorageRiskConfirmationRequired,
     hard_delete_document,
@@ -363,7 +364,9 @@ def restore_trashed_document(
     rbac.require_collection_role(
         session,
         current_user,
-        document_access.collection_id(session, document),
+        restore_destination(session, document)
+        if document.model_id is None
+        else document_access.collection_id(session, document),
         CollectionRole.EDIT,
     )
     restore_document(session, document)

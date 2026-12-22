@@ -791,6 +791,26 @@ class TestRestoreDocument:
         assert response.status_code == 404, response.text
         assert response.json()["detail"] == "document_not_found"
 
+    def test_returns_to_the_root_when_its_collection_was_deleted(
+        self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
+    ) -> None:
+        collection = taxonomy.resolve_or_create_collection(db_session, "Manuals")
+        doc = client.post(
+            "/api/v1/documents",
+            json={"name": "Guide", "collection_id": collection.id, "body": "x"},
+            headers=admin_headers,
+        ).json()
+        for path in (f"documents/{doc['id']}", f"collections/{collection.id}"):
+            deleted = client.delete(f"/api/v1/{path}", headers=admin_headers)
+            assert deleted.status_code == 204, deleted.text
+
+        restored = client.post(
+            f"/api/v1/documents/{doc['id']}/restore", headers=admin_headers
+        )
+
+        assert restored.status_code == 200, restored.text
+        assert restored.json()["collection_id"] is None
+
     def test_requires_edit_on_the_collection(
         self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
     ) -> None:

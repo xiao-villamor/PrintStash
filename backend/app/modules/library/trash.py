@@ -74,6 +74,7 @@ from app.db.scopes import live, trashed
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
 from app.modules.library import collection_covers, part_options
+from app.modules.library.restore_destination import restore_destination
 from app.modules.printing import (
     dispatch_leases,
     production_attempts,
@@ -856,6 +857,8 @@ def restore_resource(session: Session, resource, *, commit: bool = True) -> None
         _clear_model_tombstones(session, resource)
     elif isinstance(resource, File):
         _clear_file_tombstone(session, resource)
+    if isinstance(resource, (Model, MultipartModel, Document)):
+        resource.collection_id = restore_destination(session, resource)
     resource.deleted_at = None
     if hasattr(resource, "deleted_by"):
         resource.deleted_by = None
