@@ -6,6 +6,7 @@ import os
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from functools import cache
 from pathlib import Path
 from unittest.mock import patch
@@ -202,16 +203,15 @@ class TestCollisionPreflight:
             sha256=hashlib.sha256(b"restored").hexdigest(),
             namespace=backend.namespace_for(key),
         )
-        journal = restore_journal.RestoreJournalState({}, {}, {}, {})
+        journal = restore_journal.RestoreJournalState({})
         blobs = [blob, blob] if case == "duplicate" else [blob]
         if case != "duplicate":
             backend.write_bytes(b"operator bytes", key)
         if case == "wrong-intent":
-            journal = restore_journal.RestoreJournalState(
-                started={},
-                intents={key: {"sha256": "wrong"}},
-                published={},
-                generations={},
+            restore_journal.record_intent(
+                tmp_path / ".restore-backup.journal",
+                journal,
+                replace(blob, sha256="wrong"),
             )
         with pytest.raises(RestoreConflictError):
             restore_blobs.apply_staged_blobs(

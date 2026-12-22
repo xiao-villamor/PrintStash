@@ -298,9 +298,7 @@ def apply_staged_blobs(
         if not stored_blob_matches(blob):
             raise RestoreConflictError("restore_destination_changed")
 
-    backend.discard_interrupted_creates(
-        journal_state.intents.keys() - journal_state.published.keys()
-    )
+    backend.discard_interrupted_creates(journal_state.unproven_keys())
 
     # Complete collision preflight before recording adoption intent. This
     # keeps a later conflicting key from leaving partial restore evidence.

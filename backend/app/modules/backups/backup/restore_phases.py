@@ -150,8 +150,7 @@ def admit_restore(backup_id: str, *, source_ref: str | None) -> AdmittedRestore:
             pending = resumable or restore_journal.load_restore_journal(journal_path)
         except Exception as exc:
             raise RestoreConflictError("restore_journal_invalid") from exc
-        journal_hash = pending.started.get("archive_sha256")
-        if not isinstance(journal_hash, str) or backup.archive_sha256 != journal_hash:
+        if not pending.restores_archive(backup.archive_sha256):
             raise RestoreConflictError("restore_journal_mismatch")
     return AdmittedRestore(backup_id, backup, journal_path)
 
@@ -206,8 +205,13 @@ def open_journal(staged: StagedRestore) -> JournaledRestore | FinishedRestore:
     A complete journal can remain when the process died while removing it. The marker
     in the live database is the only proof that the restore finished, so neither its
     files nor its swap are replayed.
+
+    A journal that never announced a swap is not compared with the live database: an
+    active marker there would be another restore's.
     """
-    journal = _reconcile_with_live_database(staged, _prepare_journal(staged))
+    journal = _prepare_journal(staged)
+    if journal.database_swap_intent:
+        _reconcile_with_live_database(staged, journal)
     if journal.complete:
         if restore_journal.marker_is_active(journal) is not True:
             raise RestoreUnresolvedError("restore_database_state_unknown")
@@ -239,25 +243,20 @@ def _prepare_journal(staged: StagedRestore) -> RestoreJournalState:
 
 def _reconcile_with_live_database(
     staged: StagedRestore, journal: RestoreJournalState
-) -> RestoreJournalState:
+) -> None:
     """Settle, for a journal that announced its swap, whether the swap happened.
 
     The marker in the live database decides, because the process may have died between
     the swap and its acknowledgement. The acknowledgement is then written as its own
-    record, so another cut here is still visible to the next retry. A journal that
-    never announced a swap needs no answer: an active marker would be another
-    restore's.
+    record, so another cut here is still visible to the next retry.
     """
-    if not journal.database_swap_intent:
-        return journal
     swapped = restore_journal.marker_is_active(journal)
     if swapped is None or (journal.database_active and not swapped):
         raise RestoreUnresolvedError("restore_database_state_unknown")
     if swapped:
-        journal = restore_journal.record_database_active(staged.journal_path, journal)
-    if {blob.key for blob in staged.blobs} != set(journal.published):
+        restore_journal.record_database_active(staged.journal_path, journal)
+    if not journal.proves_exactly(staged.blobs):
         raise RestoreUnresolvedError("restore_journal_invalid")
-    return journal
 
 
 def _require_published_files_unchanged(blobs: list[StagedBlob]) -> None:
@@ -309,10 +308,10 @@ def swap_database(published: PublishedRestore) -> SwappedRestore:
         return SwappedRestore(staged, journal)
     with _withdrawing_files_on_failure(published):
         _prepare_database(published)
-        journal = restore_journal.record_swap_intent(staged.journal_path, journal)
+        restore_journal.record_swap_intent(staged.journal_path, journal)
         _replace_live_database(staged.database_path, journal)
     with _recovering_forward():
-        journal = restore_journal.record_database_active(staged.journal_path, journal)
+        restore_journal.record_database_active(staged.journal_path, journal)
     return SwappedRestore(staged, journal)
 
 
@@ -323,7 +322,6 @@ def _prepare_database(published: PublishedRestore) -> None:
     across both stores, of which database is live.
     """
     staged = published.journaled.staged
-    started = published.journaled.journal.started
     restore_blobs.bind_restored_database(
         staged.database_path,
         published.applied,
@@ -333,12 +331,7 @@ def _prepare_database(published: PublishedRestore) -> None:
     restore_meters.pause_restored_meters(staged.database_path)
     restore_queue.hold_restored_queue(staged.database_path)
     restore_access.close_restored_access(staged.database_path)
-    restore_journal.stage_restore_marker(
-        staged.database_path,
-        staged.backup_id,
-        operation_nonce=str(started["operation_nonce"]),
-        archive_sha256=str(started["archive_sha256"]),
-    )
+    restore_journal.stage_marker_of(published.journaled.journal, staged.database_path)
 
 
 def _replace_live_database(database_path: Path, journal: RestoreJournalState) -> None:
