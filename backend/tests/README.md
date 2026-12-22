@@ -57,6 +57,26 @@ migration path self-hosters upgrade through, and the S3 storage and backup desti
 A run that verified none of that should not look like a run that did. `fast` needs
 nothing, and containers start only on the first test that needs one.
 
+## A test that hangs
+
+A wait for something the product must do needs a bound, so that breaking the product
+fails the test. `tests/_bounds.py` has the shared ones: `within` for a blocking call,
+`happens` for an asyncio event, `received_until_closed` for a socket the server must
+close. Every WebSocket `receive` in the pytest process is already bounded.
+
+Whatever still hangs meets `faulthandler_timeout` in `pyproject.toml`: after 360 seconds
+pytest prints every thread's stack and ends the process. Under xdist only that worker
+ends: its test is reported by name as a crash and the rest of the run continues. In a
+serial run nothing else runs. The stack names a plain test function, but not an
+`async def` one, whose coroutine is on no stack: the serial lanes pass `-vv`, so the last
+test printed is the one that hung.
+
+The limit is above every wait a test declares for itself (300 seconds at most outside
+image and extension builds, which a cold cache can push past it), so a test's own message
+comes first. It fires inside the 15-minute PR job unless the hang starts after about nine
+minutes. The `scale` lanes print the stacks and carry on: Deep CI lowers their limit to
+120 seconds, less than seeding their library takes.
+
 ## Before you add one
 
 Read `.agents/skills/create-tests/references/testing.md`. The coverage matrix it

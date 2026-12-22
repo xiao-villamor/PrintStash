@@ -26,6 +26,7 @@ import pytest
 
 from app.modules.media import worker_launch
 from app.modules.media.worker_bootstrap import RESOURCE_EXIT, command
+from tests._bounds import within
 from tests.paths import BACKEND_DIR
 
 MB = 1024**2
@@ -79,12 +80,22 @@ def descriptor_pressure():
         resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
 
 
+def _exit_status(worker) -> int:
+    return within(30, "the worker's exit status", worker.wait)
+
+
+def _await_ready(worker, ready: Path) -> None:
+    deadline = time.monotonic() + 30
+    while not ready.exists():
+        assert worker.poll() is None
+        assert time.monotonic() < deadline, "the worker never reported ready"
+
+
 def _polled_exit(worker) -> int:
     deadline = time.monotonic() + 10
     while (result := worker.poll()) is None:
         if time.monotonic() >= deadline:
             worker.kill()
-            worker.wait()
             raise AssertionError("worker did not report its exit status")
     return result
 
@@ -102,8 +113,8 @@ def _launch(*arguments: str, budget: int = ROOMY, warm: bool = True, **options):
 
 def _reply(worker) -> str:
     assert worker.stdout is not None
-    reply = worker.stdout.read().decode()
-    worker.wait()
+    reply = within(30, "the worker to end its reply", worker.stdout.read).decode()
+    _exit_status(worker)
     worker.stdout.close()
     return reply
 
@@ -262,26 +273,25 @@ class TestLaunch:
     ) -> None:
         worker = _launch("exit", "7")
 
-        assert worker.wait() == 7
+        assert _exit_status(worker) == 7
 
     def test_a_forked_worker_killed_by_a_signal_reports_the_signal(
         self, forkable_probe, tmp_path: Path
     ) -> None:
         ready = tmp_path / "ready"
         worker = _launch("wait", str(ready))
-        while not ready.exists():
-            assert worker.poll() is None
+        _await_ready(worker, ready)
 
         worker.kill()
 
-        assert worker.wait() == -signal.SIGKILL
+        assert _exit_status(worker) == -signal.SIGKILL
 
     def test_a_forked_worker_over_its_ceiling_reports_a_resource_refusal(
         self, forkable_probe
     ) -> None:
         worker = _launch("burst", budget=1024 * MB)
 
-        assert worker.wait() == RESOURCE_EXIT
+        assert _exit_status(worker) == RESOURCE_EXIT
 
     def test_poll_is_none_while_a_forked_worker_runs(
         self, forkable_probe, tmp_path: Path
@@ -292,7 +302,7 @@ class TestLaunch:
         running = worker.poll()
 
         worker.kill()
-        worker.wait()
+        _exit_status(worker)
         assert running is None
 
     def test_a_ceiling_too_close_to_the_template_is_spawned(
@@ -347,12 +357,11 @@ class TestTemplateLifetime:
     ) -> None:
         ready = tmp_path / "ready"
         worker = _launch("wait", str(ready))
-        while not ready.exists():
-            assert worker.poll() is None
+        _await_ready(worker, ready)
 
         os.kill(_template_pid(), signal.SIGKILL)
 
-        assert worker.wait() == -signal.SIGKILL
+        assert _exit_status(worker) == -signal.SIGKILL
 
     def test_a_template_that_cannot_start_costs_the_job_a_spawn(
         self, forkable_probe, monkeypatch: pytest.MonkeyPatch
