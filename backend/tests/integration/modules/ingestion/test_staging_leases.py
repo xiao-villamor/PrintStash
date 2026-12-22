@@ -1124,14 +1124,17 @@ class TestCaptureSpoolContext:
         self, db_session, make_user, tmp_path, monkeypatch
     ):
         from app.core.config import _overlay
-        from app.modules.ingestion import inbox
+        from app.modules.ingestion import importer
+        from app.modules.ingestion.inbox import capture_sessions
         from tests.integration.api.v1.inbox.conftest import slot_payload
 
         monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
-        monkeypatch.setattr(inbox.importer, "validate_public_url", lambda _url: None)
+        monkeypatch.setattr(importer, "validate_public_url", lambda _url: None)
         owner = make_user("descriptor-only-capture")
         payload = slot_payload(b"owned bytes")
-        _item, slots = inbox.create_capture_upload_slots(db_session, owner, payload)
+        _item, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, payload
+        )
         slot_id = slots[0].id
         path = staging_leases.prepare_capture_slot_staging(db_session, slot_id=slot_id)
         with Session(db_session.get_bind()) as session:
@@ -1147,13 +1150,14 @@ class TestCaptureSpoolContext:
         self, db_session, make_user, tmp_path, monkeypatch
     ):
         from app.core.config import _overlay
-        from app.modules.ingestion import inbox
+        from app.modules.ingestion import importer
+        from app.modules.ingestion.inbox import capture_sessions
         from tests.integration.api.v1.inbox.conftest import slot_payload
 
         monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
-        monkeypatch.setattr(inbox.importer, "validate_public_url", lambda _url: None)
+        monkeypatch.setattr(importer, "validate_public_url", lambda _url: None)
         owner = make_user("capture-foreign-inode")
-        _item, slots = inbox.create_capture_upload_slots(
+        _item, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, slot_payload(b"owned bytes")
         )
         slot_id = slots[0].id

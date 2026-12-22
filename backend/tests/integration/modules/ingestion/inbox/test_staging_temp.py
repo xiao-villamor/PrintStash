@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 from sqlmodel import Session, select
 
-from app.core.config import _overlay
+from app.core.config import _overlay, settings
 from app.core.time import utcnow
 from app.db.models import (
     CaptureUploadSlot,
@@ -33,7 +33,8 @@ from app.db.models import (
     JobKind,
     StagingLease,
 )
-from app.modules.ingestion import inbox, staging_leases
+from app.modules.ingestion import staging_leases
+from app.modules.ingestion.inbox import capture_sessions, capture_slots, disposal
 from app.schemas.inbox import CaptureUploadSlotsCreate
 from tests.factories import build_job, build_user
 
@@ -71,7 +72,9 @@ class TestRecoverCaptureStaging:
         monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
         owner = build_user(db_session, "staging-recovery", superuser=True)
         data = b"complete upload bytes"
-        _, slots = inbox.create_capture_upload_slots(db_session, owner, _payload(data))
+        _, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, _payload(data)
+        )
         slot = slots[0]
 
         owned = staging_leases.prepare_capture_slot_staging(db_session, slot_id=slot.id)
@@ -93,7 +96,7 @@ class TestRecoverCaptureStaging:
     ) -> None:
         monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
         owner = build_user(db_session, "staging-replaced", superuser=True)
-        _, slots = inbox.create_capture_upload_slots(
+        _, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _payload(b"upload bytes")
         )
         slot = slots[0]
@@ -115,7 +118,7 @@ class TestPruneExpired:
     ) -> None:
         monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
         owner = build_user(db_session, "staging-expiry", superuser=True)
-        _, slots = inbox.create_capture_upload_slots(
+        _, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _payload(b"upload bytes")
         )
         slot = slots[0]
@@ -129,7 +132,7 @@ class TestPruneExpired:
         lease.expires_at = utcnow()
         db_session.commit()
 
-        assert inbox.prune_expired_browser_leases() == 1
+        assert disposal.prune_expired_browser_leases() == 1
         assert not owned.exists()
         assert db_session.get(CaptureUploadSlot, slot_id) is None
 
@@ -141,10 +144,12 @@ class TestUploadCaptureSlot:
         monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
         owner = build_user(db_session, "staging-success", superuser=True)
         data = b"upload bytes"
-        _, slots = inbox.create_capture_upload_slots(db_session, owner, _payload(data))
+        _, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, _payload(data)
+        )
         slot = slots[0]
 
-        uploaded = inbox.upload_capture_slot(
+        uploaded = capture_slots.upload_capture_slot(
             db_session,
             slot,
             stream=BytesIO(data),
@@ -162,7 +167,9 @@ class TestCaptureStagingLeaseEdges:
         monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
         owner = build_user(db_session, "staging-stream", superuser=True)
         data = b"streamed payload"
-        _, slots = inbox.create_capture_upload_slots(db_session, owner, _payload(data))
+        _, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, _payload(data)
+        )
         slot = slots[0]
         path = staging_leases.prepare_capture_slot_staging(db_session, slot_id=slot.id)
 
@@ -184,7 +191,9 @@ class TestCaptureStagingLeaseEdges:
         monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
         owner = build_user(db_session, "staging-too-large", superuser=True)
         data = b"too large"
-        _, slots = inbox.create_capture_upload_slots(db_session, owner, _payload(data))
+        _, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, _payload(data)
+        )
         slot = slots[0]
         staging_leases.prepare_capture_slot_staging(db_session, slot_id=slot.id)
 
@@ -205,7 +214,7 @@ class TestCaptureStagingLeaseEdges:
     ) -> None:
         monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
         owner = build_user(db_session, "staging-invalid-path", superuser=True)
-        _, slots = inbox.create_capture_upload_slots(
+        _, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _payload(b"payload")
         )
         lease = db_session.exec(
@@ -228,7 +237,7 @@ class TestCaptureStagingLeaseEdges:
     ) -> None:
         monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
         owner = build_user(db_session, "staging-open-mismatch", superuser=True)
-        _, slots = inbox.create_capture_upload_slots(
+        _, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _payload(b"payload")
         )
         slot = slots[0]
@@ -270,7 +279,7 @@ class TestCaptureStagingLeaseEdges:
     ) -> None:
         monkeypatch.setitem(_overlay, "staging_dir", tmp_path / "staging")
         owner = build_user(db_session, "staging-review-directory", superuser=True)
-        row, _slots = inbox.create_capture_upload_slots(
+        row, _slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _payload(b"payload")
         )
         directory = tmp_path / "not-a-file"
@@ -293,7 +302,7 @@ class TestCaptureStagingLeaseEdges:
         self, db_session: Session, tmp_path: Path
     ) -> None:
         owner = build_user(db_session, "staging-renew-review", superuser=True)
-        row, _slots = inbox.create_capture_upload_slots(
+        row, _slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _payload(b"payload")
         )
         path = tmp_path / "review.stl"
@@ -314,7 +323,7 @@ class TestCaptureStagingLeaseEdges:
 
         assert renewed.id == lease.id
         assert renewed.expires_at == now + timedelta(
-            days=inbox.settings.staging_review_lease_days
+            days=settings.staging_review_lease_days
         )
 
     def test_job_lease_renews_for_every_capture_slot(
@@ -322,7 +331,7 @@ class TestCaptureStagingLeaseEdges:
     ) -> None:
         monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
         owner = build_user(db_session, "staging-renew-job", superuser=True)
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _payload(b"payload")
         )
         job = build_job(db_session, kind=JobKind.INGESTION_INBOX_IMPORT, owner=owner)
@@ -335,7 +344,7 @@ class TestCaptureStagingLeaseEdges:
 
         assert renewed.job_id == job.id
         assert renewed.expires_at == now + timedelta(
-            hours=inbox.settings.staging_import_lease_hours
+            hours=settings.staging_import_lease_hours
         )
         assert db_session.exec(
             select(StagingLease).where(StagingLease.job_id == job.id)

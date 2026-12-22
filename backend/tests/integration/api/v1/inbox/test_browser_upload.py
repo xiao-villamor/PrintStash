@@ -199,12 +199,13 @@ class TestCaptureBrowserUpload:
     def test_reports_a_file_past_the_upload_cap(
         self, client: TestClient, user_headers, staging, monkeypatch
     ) -> None:
-        from app.modules.ingestion import inbox
+        from app.modules.ingestion.inbox import intake
+        from app.modules.storage import storage
 
         def too_large(*_args: object, **_kwargs: object):
-            raise inbox.storage.UploadTooLarge("upload_too_large")
+            raise storage.UploadTooLarge("upload_too_large")
 
-        monkeypatch.setattr(inbox, "create_browser_upload", too_large)
+        monkeypatch.setattr(intake, "create_browser_upload", too_large)
 
         response = client.post(
             "/api/v1/inbox/browser-upload",
@@ -219,12 +220,13 @@ class TestCaptureBrowserUpload:
     def test_reports_staging_that_has_no_room_left(
         self, client: TestClient, user_headers, staging, monkeypatch
     ) -> None:
-        from app.modules.ingestion import inbox
+        from app.modules.ingestion import staging_leases
+        from app.modules.ingestion.inbox import intake
 
         def full(*_args: object, **_kwargs: object):
-            raise inbox.staging_leases.StagingCapacityExceeded("staging_full")
+            raise staging_leases.StagingCapacityExceeded("staging_full")
 
-        monkeypatch.setattr(inbox, "create_browser_upload", full)
+        monkeypatch.setattr(intake, "create_browser_upload", full)
 
         response = client.post(
             "/api/v1/inbox/browser-upload",
