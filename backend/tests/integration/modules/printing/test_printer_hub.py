@@ -1934,6 +1934,25 @@ class TestProviderJobDisappearance:
         db_session.expire_all()
         assert db_session.get(PrinterDispatchLease, printer.id) is None
 
+    def test_idle_keeps_the_reservation_of_a_start_nobody_saw(
+        self, hub, db_session, printer
+    ):
+        """Nothing shows whether it ran, so only the operator can end it."""
+        job = build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "restored-start"),
+            printer=printer,
+            state=PrintJobState.STARTED,
+        )
+        restored_jobs.hold_all(db_session)
+        db_session.commit()
+
+        self._report_idle(hub, printer.id)
+
+        db_session.expire_all()
+        assert db_session.get_one(PrintJob, job.id).state is PrintJobState.STARTED
+        assert db_session.get(PrinterDispatchLease, printer.id) is not None
+
     def test_execution_keeps_an_unconfirmed_end(self, hub, db_session):
         printer_id, job_id, _ = self._committed_run(db_session, "execution")
 

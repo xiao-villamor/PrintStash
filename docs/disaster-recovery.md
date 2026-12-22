@@ -181,6 +181,9 @@ restore therefore never uploads a file or starts a print by itself:
   reserved. PrintStash sends nothing to it until the printer reports on that
   print, reports that it is idle, or you mark the job as failed or cancelled in
   the queue. An idle report ends that job as failed.
+- A print the backup caught between its start and the first report from the
+  printer keeps the printer reserved even while it is idle. Look at the printer,
+  then mark the job as failed or cancelled.
 - Finished history comes back unchanged.
 
 New jobs added after the restore are not held.
