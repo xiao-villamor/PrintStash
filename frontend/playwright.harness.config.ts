@@ -1,0 +1,20 @@
+import { defineConfig } from "@playwright/test";
+import { DESKTOP_CHROMIUM } from "./tests/playwright-desktop";
+
+/**
+ * The harness starts its own installations, so this suite has no `webServer`.
+ * `globalTimeout` ends before the limit of its CI step, so a slow run still writes its
+ * report. The worker then cleans the installation of the test it was running.
+ */
+export default defineConfig({
+  testDir: "./tests/e2e-real/harness",
+  globalTimeout: 450_000,
+  timeout: 180_000,
+  expect: { timeout: 15_000 },
+  fullyParallel: false,
+  forbidOnly: Boolean(process.env.CI),
+  retries: 0,
+  workers: 1,
+  reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : "list",
+  projects: [{ name: "chromium", use: { ...DESKTOP_CHROMIUM } }],
+});

@@ -666,7 +666,12 @@ class TestQuickGate:
             assert f"{excluded}.py::" not in result.stdout
 
     @pytest.mark.parametrize(
-        ("script", "folder"), [("test:mesh", "mesh"), ("test:e2e:pr", "pr-smoke")]
+        ("script", "folder"),
+        [
+            ("test:mesh", "mesh"),
+            ("test:e2e:pr", "pr-smoke"),
+            ("test:e2e:harness", "harness"),
+        ],
     )
     def test_rejects_retry_only_browser_passes(self, script: str, folder: str) -> None:
         job = _workflow("ci.yml")["jobs"]["browser-smoke"]
@@ -684,6 +689,20 @@ class TestQuickGate:
         )
         assert not step.get("continue-on-error")
         assert not step.get("if")
+
+    def test_a_hung_harness_leaves_time_to_upload_its_evidence(self) -> None:
+        job = _workflow("ci.yml")["jobs"]["browser-smoke"]
+        [step] = [
+            item
+            for item in job["steps"]
+            if item.get("run", "").startswith("pnpm test:e2e:harness ")
+        ]
+
+        config = (REPO_ROOT / "frontend/playwright.harness.config.ts").read_text()
+        [limit] = re.findall(r"^  globalTimeout: ([\d_]+),$", config, re.MULTILINE)
+        assert step["timeout-minutes"] == 8
+        assert int(limit) <= (step["timeout-minutes"] * 60 - 30) * 1000
+        assert step["timeout-minutes"] < job["timeout-minutes"]
 
     def test_uploads_browser_evidence_after_failure(self) -> None:
         job = _workflow("ci.yml")["jobs"]["browser-smoke"]
