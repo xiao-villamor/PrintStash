@@ -1,7 +1,9 @@
 """How an import run settles its Pending Import.
 
 Owns the per-file results, the covers, the release of the captured bytes and the
-terminal state, written together under the Job's authority.
+terminal state, all written under the Job's authority. The batch commits each file's
+result as soon as that file ends. The covers, the release and the terminal state
+commit together when the run finishes.
 """
 
 from __future__ import annotations

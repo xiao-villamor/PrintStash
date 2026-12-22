@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from urllib.parse import urlsplit
 
 from printstash_core.imports import (
@@ -382,7 +382,7 @@ def _import_context(
     return {
         "manifest": manifest,
         "selected": stored_data.selected_ids(row.manifest_json),
-        "source_url": cast(str, row.source_url),
+        "source_url": row.source_url,
         "staging_key": row.staging_key,
         "job_id": job_id,
         "collection_path": collection.path if collection else None,

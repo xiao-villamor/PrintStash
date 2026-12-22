@@ -1,7 +1,8 @@
-"""The end of a Pending Import that will not be imported, or no longer matters.
+"""How a Pending Import gives up its staged bytes, and how it leaves the inbox.
 
-Owns dismissal, the release of staged bytes that goes with it, and the expiry of
-abandoned captures and old history.
+Owns the release of staged bytes, which a dismissal and a finished import both use,
+and the removal of items: dismissal, the expiry of abandoned captures and the
+pruning of old history.
 """
 
 from __future__ import annotations

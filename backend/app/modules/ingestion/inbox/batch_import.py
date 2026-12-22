@@ -86,7 +86,7 @@ class ImportContext(TypedDict):
 
     manifest: dict[str, Any]
     selected: list[str]
-    source_url: str
+    source_url: str | None
     staging_key: str | None
     job_id: str
     collection_path: str | None
