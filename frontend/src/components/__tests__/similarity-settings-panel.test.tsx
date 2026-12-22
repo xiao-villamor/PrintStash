@@ -281,7 +281,6 @@ describe("SimilaritySettingsPanel", () => {
       "GET /api/v1/similarity/status": json(
         similarityStatus({
           settings: similaritySettings({ triangle_cap: 180000 }),
-          capabilities: { multipart_resolution: true, step: false, local_embeddings: false },
         }),
       ),
     });

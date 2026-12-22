@@ -1,13 +1,16 @@
 import { type GetJsonOptions, getJson, jsonHeaders, requestApi } from "@/lib/api/request";
 import type {
   SemanticNeighbors,
-  SimilarityCandidate,
   SimilarityCandidateDetail,
   SimilarityDecision,
+  SimilarityDecisionResult,
   SimilarityFilters,
   SimilarityPage,
   SimilarityQueryResult,
   SimilarityRun,
+  SimilarityRunPage,
+  SimilaritySelection,
+  SimilaritySelectionPreview,
   SimilaritySettings,
   SimilarityStatus,
 } from "@/types/similarity";
@@ -33,7 +36,7 @@ export function startSimilarityRun(scope: SimilarityRun["scope"], ids: number[] 
   return writeSimilarity<SimilarityRun>("/api/v1/similarity/runs", "POST", { scope, ids });
 }
 export function listSimilarityRuns(beforeId?: number, options?: GetJsonOptions) {
-  return getJson<{ items: SimilarityRun[]; next_cursor: number | null }>(
+  return getJson<SimilarityRunPage>(
     `/api/v1/similarity/runs${beforeId ? `?before_id=${beforeId}` : ""}`,
     { ...options },
   );
@@ -62,12 +65,11 @@ export function getSimilarityCandidate(id: number, options?: GetJsonOptions) {
   });
 }
 export function decideSimilarity(id: number, decision: SimilarityDecision) {
-  return writeSimilarity<{
-    decision_id: number;
-    resolution_kind: SimilarityCandidate["resolution_kind"];
-    target_id: number | null;
-    candidate: SimilarityCandidate;
-  }>(`/api/v1/similarity/candidates/${id}/decision`, "POST", decision);
+  return writeSimilarity<SimilarityDecisionResult>(
+    `/api/v1/similarity/candidates/${id}/decision`,
+    "POST",
+    decision,
+  );
 }
 export function findModelSimilar(id: number) {
   return writeSimilarity<SimilarityQueryResult>(`/api/v1/models/${id}/similar/query`, "POST", {});
@@ -86,13 +88,10 @@ export function searchSimilarModels(
 }
 
 export function previewSimilaritySelection(
-  selection: Pick<SimilaritySettings, "minimum_confidence" | "class_overrides">,
+  selection: SimilaritySelection,
   options?: GetJsonOptions,
 ) {
-  return requestApi<{
-    total: number;
-    by_class: Partial<Record<import("@/types/similarity").EvidenceClass, number>>;
-  }>("/api/v1/similarity/selection-preview", {
+  return requestApi<SimilaritySelectionPreview>("/api/v1/similarity/selection-preview", {
     method: "POST",
     headers: jsonHeaders(),
     body: JSON.stringify(selection),

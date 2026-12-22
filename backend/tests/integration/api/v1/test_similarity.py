@@ -1,20 +1,31 @@
 """Public analysis controls enforce scope and do not reveal hidden candidates."""
 
 import json
+from dataclasses import dataclass
 
 import httpx
 import pytest
 from sqlalchemy import event
 from sqlmodel import select
 
+from app.core.config import _overlay
 from app.core.time import utcnow
 from app.db.models import (
     CollectionRole,
     GeometryFingerprint,
+    IndexGeneration,
+    MultipartModel,
     SimilarityCandidateObservation,
+    SimilarityReviewDecision,
     SimilarityRun,
+    User,
 )
+from app.db.session import get_session_factory
+from app.modules.inference.local import configured_provider
+from app.modules.media.fingerprints import ALGORITHM_VERSION
+from app.modules.similarity import configuration, vector_sources
 from tests.factories import grant_collection_role
+from tests.factories.embeddings import local_embedding_assets
 
 
 @pytest.fixture
@@ -808,6 +819,522 @@ class TestModelSimilar:
         assert response.status_code == 409
         assert response.json() == {"detail": "similarity_disabled"}
         assert db_session.exec(select(SimilarityRun)).all() == []
+
+
+@dataclass(frozen=True)
+class EmbeddingIndex:
+    actor: User
+    generation: IndexGeneration
+
+
+@pytest.fixture
+def embedding_index(db_session, make_user, tmp_path, monkeypatch):
+    """An administrator with embeddings on, and the empty index they search."""
+    assets = local_embedding_assets(tmp_path / "assets")
+    monkeypatch.setitem(_overlay, "embedding_local_model_dir", str(assets))
+    monkeypatch.setitem(_overlay, "embedding_model_key", "two-tower-contract")
+    actor = make_user(superuser=True)
+    configuration.update_settings(
+        db_session, actor, {"enabled": True, "embeddings_enabled": True}
+    )
+    sessions = get_session_factory()
+    generation_id = vector_sources.initialize(sessions, configured_provider(sessions))
+    generation = db_session.get(IndexGeneration, generation_id)
+    assert generation is not None
+    return EmbeddingIndex(actor, generation)
+
+
+DEFAULT_SETTINGS = {
+    "enabled": False,
+    "fingerprint_on_ingest": True,
+    "minimum_confidence": 0.9,
+    "class_overrides": {},
+    "triangle_cap": 2_000_000,
+    "sample_points": 5000,
+    "voxel_resolution": 64,
+    "max_candidates": 20,
+    "page_size": 100,
+    "schedule_hours": 0,
+    "embeddings_enabled": False,
+}
+
+
+@pytest.fixture
+def scope_ids(make_collection, make_model, make_external_library, tmp_path):
+    return {
+        "library": [],
+        "collections": [make_collection().id],
+        "models": [make_model().id],
+        "sources": [make_external_library(tmp_path).id],
+    }
+
+
+class TestSimilarityStatus:
+    path = "/api/v1/similarity/status"
+
+    def test_describes_the_installation_to_an_administrator(
+        self, client, auth_headers, enabled_similarity
+    ):
+        response = client.get(self.path, headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        capabilities = body.pop("capabilities")
+        assert set(capabilities) == {
+            "multipart_resolution",
+            "step",
+            "local_embeddings",
+            "text_to_shape",
+            "embedding_reason",
+        }
+        assert capabilities["multipart_resolution"] is True
+        assert capabilities["local_embeddings"] is False
+        assert isinstance(capabilities["embedding_reason"], str)
+        assert body == {
+            "enabled": True,
+            "embeddings_enabled": False,
+            "algorithm_version": ALGORITHM_VERSION,
+            "pending_fingerprints": 0,
+            "selection": {"minimum_confidence": 0.9, "class_overrides": {}},
+            "settings": DEFAULT_SETTINGS | {"enabled": True},
+        }
+
+    def test_withholds_settings_from_an_editor(self, client, user_headers):
+        response = client.get(self.path, headers=user_headers())
+
+        assert response.status_code == 200, response.text
+        assert response.json()["settings"] is None
+        assert response.json()["selection"] == {
+            "minimum_confidence": 0.9,
+            "class_overrides": {},
+        }
+
+    def test_reports_a_validated_embedding_space(
+        self, client, embedding_index, headers_for
+    ):
+        response = client.get(self.path, headers=headers_for(embedding_index.actor))
+
+        assert response.status_code == 200, response.text
+        assert response.json()["embeddings_enabled"] is True
+        capabilities = response.json()["capabilities"]
+        assert capabilities["local_embeddings"] is True
+        assert capabilities["text_to_shape"] is True
+        assert capabilities["embedding_reason"] is None
+
+
+class TestSimilaritySettings:
+    def test_returns_every_setting_after_a_partial_change(self, client, auth_headers):
+        response = client.patch(
+            "/api/v1/similarity/settings",
+            json={"class_overrides": {"rescaled": 1, "plate_of": 0.75}},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json() == DEFAULT_SETTINGS | {
+            "class_overrides": {"rescaled": 1.0, "plate_of": 0.75}
+        }
+        assert set(response.json()) == set(
+            configuration.SimilaritySettings.model_fields
+        )
+
+
+@pytest.mark.usefixtures("enabled_similarity")
+class TestStartRun:
+    @pytest.mark.parametrize("scope", ["library", "collections", "models", "sources"])
+    def test_accepts_the_run_with_its_scope(
+        self, client, auth_headers, db_session, scope_ids, scope
+    ):
+        response = client.post(
+            "/api/v1/similarity/runs",
+            json={"scope": scope, "ids": scope_ids[scope]},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 202, response.text
+        run = db_session.exec(select(SimilarityRun)).one()
+        assert response.json() == {
+            "id": run.id,
+            "actor_id": run.actor_id,
+            "scope": scope,
+            "scope_ids": scope_ids[scope],
+            "algorithm_version": ALGORITHM_VERSION,
+            "state": "queued",
+            "phase": "fingerprint",
+            "checkpoint": {},
+            "counters": {},
+            "cutoff": run.cutoff.isoformat(),
+            "cancel_requested": False,
+            "failure_code": None,
+            "trigger": "manual",
+            "peak_rss_bytes": None,
+            "created_at": run.created_at.isoformat(),
+            "started_at": None,
+            "finished_at": None,
+        }
+
+    def test_refuses_a_second_run_of_the_same_scope(self, client, auth_headers):
+        path = "/api/v1/similarity/runs"
+        client.post(path, json={}, headers=auth_headers).raise_for_status()
+
+        response = client.post(path, json={}, headers=auth_headers)
+
+        assert response.status_code == 409
+        assert response.json() == {"detail": "similarity_run_active"}
+
+    @pytest.mark.parametrize("scope", ["library", "sources"])
+    def test_refuses_an_administrator_scope_to_an_editor(
+        self, client, user_headers, scope_ids, scope, db_session
+    ):
+        response = client.post(
+            "/api/v1/similarity/runs",
+            json={"scope": scope, "ids": scope_ids[scope]},
+            headers=user_headers(),
+        )
+
+        assert response.status_code == 403
+        assert response.json() == {"detail": "admin_required"}
+        assert db_session.exec(select(SimilarityRun)).all() == []
+
+
+class TestListRuns:
+    path = "/api/v1/similarity/runs"
+
+    def test_continues_an_older_page_from_a_numeric_cursor(
+        self, client, make_user, headers_for, make_similarity_run
+    ):
+        admin = make_user(superuser=True)
+        oldest, middle, newest = (
+            make_similarity_run(admin, active=False) for _ in range(3)
+        )
+        headers = headers_for(admin)
+
+        first = client.get(self.path, params={"limit": 2}, headers=headers)
+        last = client.get(
+            self.path,
+            params={"limit": 1, "before_id": first.json()["next_cursor"]},
+            headers=headers,
+        )
+
+        assert first.status_code == last.status_code == 200
+        assert set(first.json()) == {"items", "next_cursor"}
+        assert [run["id"] for run in first.json()["items"]] == [newest.id, middle.id]
+        assert first.json()["next_cursor"] == middle.id
+        assert [run["id"] for run in last.json()["items"]] == [oldest.id]
+        assert last.json()["next_cursor"] is None
+
+    def test_keeps_the_cursor_of_a_page_the_editor_can_no_longer_see(
+        self, client, make_user, headers_for, make_model, make_similarity_run
+    ):
+        editor = make_user()
+        older = make_similarity_run(editor, model_ids=(make_model().id,))
+        newer = make_similarity_run(editor, model_ids=(make_model().id,))
+
+        page = client.get(self.path, params={"limit": 1}, headers=headers_for(editor))
+
+        assert older.id < newer.id
+        assert page.status_code == 200, page.text
+        assert page.json() == {"items": [], "next_cursor": newer.id}
+
+    def test_omits_runs_of_another_account(
+        self, client, make_user, user_headers, make_similarity_run
+    ):
+        make_similarity_run(make_user(superuser=True))
+
+        page = client.get(self.path, headers=user_headers())
+
+        assert page.status_code == 200, page.text
+        assert page.json() == {"items": [], "next_cursor": None}
+
+
+class TestReadRun:
+    path = "/api/v1/similarity/runs"
+
+    @pytest.mark.parametrize(
+        "field,value",
+        [
+            ("state", "queued"),
+            ("state", "running"),
+            ("state", "cancelling"),
+            ("state", "cancelled"),
+            ("state", "completed"),
+            ("state", "failed"),
+            ("phase", "fingerprint"),
+            ("phase", "embeddings"),
+            ("phase", "candidates"),
+            ("trigger", "manual"),
+            ("trigger", "schedule"),
+            ("trigger", "ingest"),
+        ],
+    )
+    def test_reports_each_stored_value(
+        self, client, make_user, headers_for, make_similarity_run, field, value
+    ):
+        admin = make_user(superuser=True)
+        run = make_similarity_run(admin, **{field: value})
+
+        response = client.get(f"{self.path}/{run.id}", headers=headers_for(admin))
+
+        assert response.status_code == 200, response.text
+        assert response.json()[field] == value
+
+    def test_reads_a_run_stored_by_an_older_version(
+        self, client, make_user, auth_headers, make_similarity_run
+    ):
+        progress = {
+            "fingerprint_id": 8,
+            "file_id": 5,
+            "embedding_fingerprint_id": 3,
+            "generation_id": 2,
+            "space_hash": "a" * 64,
+            "embedding_failure_code": "embedding_runtime_unavailable",
+            "legacy_counters": {"verified": 4, "observations": 1},
+        }
+        counters = {"ready": 2, "verified": 4, "retired_counter": 7}
+        run = make_similarity_run(
+            make_user(),
+            active=False,
+            actor_id=None,
+            state="failed",
+            phase="candidates",
+            trigger="schedule",
+            algorithm_version="geometry-v2-sh5f4577c4",
+            failure_code="analysis_failed",
+            peak_rss_bytes=2**40,
+            started_at=utcnow(),
+            finished_at=utcnow(),
+            counters_json=json.dumps(counters),
+            settings_json=json.dumps({"private_setting": "secret"}),
+            checkpoint_json=json.dumps(progress | {"pending_pairs": [[1, 2]]}),
+        )
+
+        detail = client.get(f"{self.path}/{run.id}", headers=auth_headers)
+        listed = client.get(self.path, headers=auth_headers)
+
+        assert detail.status_code == listed.status_code == 200
+        assert detail.json() == {
+            "id": run.id,
+            "actor_id": None,
+            "scope": "library",
+            "scope_ids": [],
+            "algorithm_version": "geometry-v2-sh5f4577c4",
+            "state": "failed",
+            "phase": "candidates",
+            "checkpoint": progress,
+            "counters": counters,
+            "cutoff": run.cutoff.isoformat(),
+            "cancel_requested": False,
+            "failure_code": "analysis_failed",
+            "trigger": "schedule",
+            "peak_rss_bytes": 2**40,
+            "created_at": run.created_at.isoformat(),
+            "started_at": run.started_at.isoformat(),
+            "finished_at": run.finished_at.isoformat(),
+        }
+        assert listed.json()["items"] == [detail.json()]
+
+    @pytest.mark.parametrize(
+        "method,suffix", [("get", ""), ("post", "/cancel")], ids=["read", "cancel"]
+    )
+    def test_conceals_a_run_of_another_account(
+        self,
+        client,
+        make_user,
+        user_headers,
+        make_similarity_run,
+        db_session,
+        method,
+        suffix,
+    ):
+        run = make_similarity_run(make_user(superuser=True))
+
+        response = client.request(
+            method, f"{self.path}/{run.id}{suffix}", headers=user_headers()
+        )
+
+        assert response.status_code == 404
+        assert response.json() == {"detail": "similarity_run_not_found"}
+        db_session.refresh(run)
+        assert run.cancel_requested is False
+
+
+class TestCancelRun:
+    @pytest.mark.parametrize(
+        "stored,answered",
+        [
+            ("queued", ("cancelling", True)),
+            ("running", ("cancelling", True)),
+            ("completed", ("completed", False)),
+        ],
+    )
+    def test_returns_the_run_after_the_request(
+        self, client, make_user, headers_for, make_similarity_run, stored, answered
+    ):
+        admin = make_user(superuser=True)
+        run = make_similarity_run(admin, state=stored, writer="job:1")
+        path = f"/api/v1/similarity/runs/{run.id}"
+        headers = headers_for(admin)
+
+        response = client.post(f"{path}/cancel", headers=headers)
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert set(body) == RUN_FIELDS
+        assert (body["state"], body["cancel_requested"]) == answered
+        assert body == client.get(path, headers=headers).json()
+
+
+class TestDecideCandidate:
+    @staticmethod
+    def path(candidate):
+        return f"/api/v1/similarity/candidates/{candidate.id}"
+
+    @pytest.mark.parametrize(
+        "action,resolution,state",
+        [
+            ("confirm_evidence", "evidence_only", "confirmed"),
+            ("reject", None, "rejected"),
+            ("later", None, "later"),
+            ("reopen", None, "open"),
+        ],
+    )
+    def test_returns_the_reviewed_comparison(
+        self,
+        client,
+        auth_headers,
+        db_session,
+        current_pair,
+        action,
+        resolution,
+        state,
+    ):
+        response = client.post(
+            f"{self.path(current_pair)}/decision",
+            json={"action": action, "version": 1, "request_id": "review"},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        candidate = body.pop("candidate")
+        assert body == {
+            "decision_id": db_session.exec(select(SimilarityReviewDecision)).one().id,
+            "resolution_kind": resolution,
+            "target_id": None,
+        }
+        assert candidate["review_state"] == state
+        assert candidate["version"] == 2
+        assert len(candidate["observations"]) == 1
+        detail = client.get(self.path(current_pair), headers=auth_headers)
+        assert candidate == detail.json()
+
+    def test_names_the_multipart_model_it_created(
+        self, client, auth_headers, db_session, current_pair
+    ):
+        part = {"model_id": current_pair.model_a_id, "quantity": 6}
+        current_pair.evidence_class = "plate_of"
+        current_pair.summary_json = json.dumps({"composition": [part]})
+        db_session.commit()
+
+        response = client.post(
+            f"{self.path(current_pair)}/decision",
+            json={
+                "action": "create_multipart",
+                "version": 1,
+                "request_id": "group",
+                "name": "Assembly",
+                "parts": [
+                    {"name": "Part", "model_ids": [part["model_id"]], "quantity": 6}
+                ],
+            },
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        created = db_session.exec(select(MultipartModel)).one()
+        assert response.json()["resolution_kind"] == "multipart"
+        assert response.json()["target_id"] == created.id
+        assert response.json()["candidate"]["summary"] == {"composition": [part]}
+
+    def test_conceals_a_pair_the_account_cannot_edit(
+        self, client, user_headers, db_session, current_pair
+    ):
+        response = client.post(
+            f"{self.path(current_pair)}/decision",
+            json={"action": "reject", "version": 1, "request_id": "hidden"},
+            headers=user_headers(),
+        )
+
+        assert response.status_code == 404
+        assert response.json() == {"detail": "similarity_candidate_not_found"}
+        assert db_session.exec(select(SimilarityReviewDecision)).all() == []
+
+
+class TestSearchSimilar:
+    path = "/api/v1/similarity/search"
+
+    def test_ranks_neighbors_of_a_model(
+        self,
+        client,
+        headers_for,
+        embedding_index,
+        make_model,
+        make_file,
+        make_passage_vector,
+    ):
+        target, neighbor = make_model(), make_model()
+        make_passage_vector(embedding_index.generation, make_file(target))
+        make_passage_vector(embedding_index.generation, make_file(neighbor))
+
+        response = client.post(
+            self.path,
+            json={"model_id": target.id},
+            headers=headers_for(embedding_index.actor),
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json() == {
+            "items": [
+                {
+                    "model": {
+                        "id": neighbor.id,
+                        "name": neighbor.name,
+                        "slug": neighbor.slug,
+                        "thumbnail_file_id": None,
+                    },
+                    "score": 1.0,
+                    "evidence_kind": "semantic",
+                }
+            ],
+            "evidence_kind": "semantic",
+            "space_id": embedding_index.generation.space_id,
+            "index_state": "ready",
+            "scanned": 1,
+            "truncated": False,
+        }
+
+    @pytest.mark.parametrize("state", ["empty", "missing_model_vectors"])
+    def test_reports_an_unanswerable_index(
+        self, client, headers_for, embedding_index, make_model, state
+    ):
+        queries = {
+            "empty": {"text": "red"},
+            "missing_model_vectors": {"model_id": make_model().id},
+        }
+
+        response = client.post(
+            self.path, json=queries[state], headers=headers_for(embedding_index.actor)
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json() == {
+            "items": [],
+            "evidence_kind": "semantic",
+            "space_id": embedding_index.generation.space_id,
+            "index_state": state,
+            "scanned": 0,
+            "truncated": False,
+        }
 
 
 class TestRunScopeInput:

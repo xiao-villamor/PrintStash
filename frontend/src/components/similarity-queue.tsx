@@ -344,14 +344,14 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
         <label className="min-w-48 flex-1 space-y-1 text-xs">
           {t("similarity.threshold")}{" "}
           <output>
-            {threshold ?? Math.round((status.data?.selection?.minimum_confidence ?? 0.9) * 100)}%
+            {threshold ?? Math.round((status.data?.selection.minimum_confidence ?? 0.9) * 100)}%
           </output>
           <input
             type="range"
             min={50}
             max={100}
             value={
-              threshold ?? Math.round((status.data?.selection?.minimum_confidence ?? 0.9) * 100)
+              threshold ?? Math.round((status.data?.selection.minimum_confidence ?? 0.9) * 100)
             }
             aria-label={t("similarity.threshold")}
             className="block w-full accent-primary"
@@ -624,7 +624,7 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
                 {t("similarity.embeddingProgress", { count: run.data.counters.embedded })}
               </p>
             )}
-            {run.data.checkpoint?.embedding_failure_code && (
+            {run.data.checkpoint.embedding_failure_code && (
               <p className="text-xs text-warning">{t("similarity.embeddingSkipped")}</p>
             )}
             {!!run.data.counters.skipped_by_budget && (

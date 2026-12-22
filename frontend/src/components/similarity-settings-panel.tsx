@@ -658,7 +658,7 @@ export function SimilaritySettingsPanel({
                       {t("similarity.embeddingProgress", { count: run.counters.embedded })}
                     </p>
                   )}
-                  {run.checkpoint?.embedding_failure_code && (
+                  {run.checkpoint.embedding_failure_code && (
                     <p className="text-xs text-warning">{t("similarity.embeddingSkipped")}</p>
                   )}
                   {run.state === "failed" && (
