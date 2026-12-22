@@ -1,3 +1,5 @@
+import type { EditingBase } from "@/types/editing";
+import { editHeaders, requireEditingReceipt } from "@/lib/api/editing";
 import {
   getJson,
   sendAction,
@@ -16,6 +18,7 @@ import {
   CollectionPermissionRead,
   CollectionPermissionUpdate,
   CollectionRead,
+  CollectionReadmeRead,
   CollectionTrashPurgeRead,
   TagCreate,
   TagRead,
@@ -113,12 +116,33 @@ export function purgeCollection(
   });
 }
 
+async function saveCollection<T extends EditingBase>(
+  id: number,
+  part: { method: "PATCH" | "PUT"; path: "" | "/tags" | "/readme" },
+  payload: { name: string } | { tags: string[] } | { readme: string | null },
+  base: EditingBase,
+): Promise<T> {
+  const saved = await sendJson<T>(
+    `/api/v1/collections/${id}${part.path}`,
+    part.method,
+    payload,
+    editHeaders("collection", id, base),
+  );
+  requireEditingReceipt(saved, base);
+  return saved;
+}
+
+/** A move carries no draft that a newer version could overwrite, so it sends no base. */
 export function moveCollection(id: number, parentId: number | null): Promise<CollectionRead> {
   return sendJson<CollectionRead>(`/api/v1/collections/${id}`, "PATCH", { parent_id: parentId });
 }
 
-export function renameCollection(id: number, name: string): Promise<CollectionRead> {
-  return sendJson<CollectionRead>(`/api/v1/collections/${id}`, "PATCH", { name });
+export function renameCollection(
+  id: number,
+  name: string,
+  base: EditingBase,
+): Promise<CollectionRead> {
+  return saveCollection(id, { method: "PATCH", path: "" }, { name }, base);
 }
 
 export function getCollectionCover(id: number, options?: GetJsonOptions): Promise<CollectionCover> {
@@ -135,15 +159,19 @@ export function regenerateCollectionThumbnails(id: number): Promise<{ queued: nu
   });
 }
 
-export function replaceCollectionTags(id: number, tags: string[]): Promise<CollectionRead> {
-  return sendJson<CollectionRead>(`/api/v1/collections/${id}/tags`, "PUT", { tags });
+export function replaceCollectionTags(
+  id: number,
+  tags: string[],
+  base: EditingBase,
+): Promise<CollectionRead> {
+  return saveCollection(id, { method: "PUT", path: "/tags" }, { tags }, base);
 }
 
 export function getCollectionReadme(
   id: number,
   options: GetJsonOptions = {},
-): Promise<{ readme: string | null }> {
-  return getJson<{ readme: string | null }>(`/api/v1/collections/${id}/readme`, {
+): Promise<CollectionReadmeRead> {
+  return getJson<CollectionReadmeRead>(`/api/v1/collections/${id}/readme`, {
     ...options,
   });
 }
@@ -151,8 +179,9 @@ export function getCollectionReadme(
 export function setCollectionReadme(
   id: number,
   readme: string | null,
-): Promise<{ readme: string | null }> {
-  return sendJson<{ readme: string | null }>(`/api/v1/collections/${id}/readme`, "PUT", { readme });
+  base: EditingBase,
+): Promise<CollectionReadmeRead> {
+  return saveCollection(id, { method: "PUT", path: "/readme" }, { readme }, base);
 }
 
 export function uploadCollectionImage(id: number, file: File): Promise<{ url: string }> {

@@ -162,6 +162,8 @@ const ERROR_MESSAGES = {
   feed_unit_missing: "An assigned AMS unit is missing.",
   feed_state_unknown: "Current feed information is unavailable.",
   feed_mapping_unsupported: "Feed assignment is unavailable for this printer or AMS.",
+  enqueue_request_conflict:
+    "This request was already used for another job. Check the queue before adding it again.",
   printer_not_ready: "The printer is not ready. Check its live status.",
   printer_not_idle: "Wait until the printer is idle to use this control.",
   axis_not_homed: "Home this axis before moving it.",
@@ -361,6 +363,9 @@ const ERROR_MESSAGES = {
   project_conversion_unavailable:
     "This PrintStash server was built without the slicer project converter. Download the original instead.",
   backup_retry_cancelled: "The retry was cancelled before it published a copy.",
+  backup_deletion_evidence_missing: "maintenance.backupDeletionEvidenceMissing",
+  backup_deletion_target_unavailable: "maintenance.backupDeletionTargetUnavailable",
+  backup_deletion_pending: "maintenance.backupDeletionPending",
   backup_remote_delete_unverified:
     "This remote backup changed or couldn't be verified, so it was not deleted.",
   // General

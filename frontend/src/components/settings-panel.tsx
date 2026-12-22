@@ -88,7 +88,7 @@ import {
   usePrinterAccess,
   accessDenied,
 } from "@/lib/queries/settings-access";
-import { onAuthChange } from "@/lib/auth-store";
+import { holdSessionExpiry, onAuthChange } from "@/lib/auth-store";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BackupRunHistory } from "@/components/backup-run-history";
@@ -1526,20 +1526,26 @@ export function SettingsPanel() {
   async function confirmRestoreBackup() {
     if (!restoreTarget) return;
     const session = getSessionVersion();
+    const endSession = holdSessionExpiry();
     setRestoringBackup(true);
     try {
       const receipt = await backupCommand.run({ kind: "restore", session, target: restoreTarget });
-      if (!accountCurrent(session)) return;
+      if (!accountCurrent(session)) {
+        endSession();
+        return;
+      }
       if (receipt.kind !== "restored") throw new Error("Expected a restored backup receipt");
       toast.success(
         uiText("settings.backupRestoredFiles", { count: receipt.result.restored_files }),
       );
       setRestoreTarget(null);
       window.setTimeout(() => {
+        endSession();
         if (accountCurrent(session)) window.location.reload();
       }, 800);
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
+      endSession();
     } finally {
       if (accountCurrent(session)) setRestoringBackup(false);
     }

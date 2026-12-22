@@ -1,0 +1,160 @@
+"""Decide who and what may still get in after a backup replaces the database.
+
+A backup holds the credentials of the day it was taken. Sessions and one-time
+codes end with the restore. An API key, a paired browser, a share link or an MCP
+grant survives only if it still worked in the database being replaced, because
+nothing in the backup can tell that it was revoked since. The reasoning is in
+docs/adr/0007-restored-access.md.
+"""
+
+import secrets
+from dataclasses import dataclass
+from itertools import batched
+
+from sqlalchemy import delete, update
+from sqlmodel import Session, col, select
+
+from app.core.time import utcnow
+from app.db.models import (
+    ApiKey,
+    BrowserDevice,
+    BrowserPairingCode,
+    Model,
+    ProviderOAuthState,
+    RefreshToken,
+    ShareLink,
+    User,
+    WebSocketTicket,
+)
+from app.db.scopes import live
+from app.modules.identity import mcp_oauth
+
+_FIRST_RESTORED_GENERATION = 2**30
+_SIGN_OUTS_BEFORE_OVERFLOW = 2**20
+_LAST_RESTORED_GENERATION = 2**31 - 1 - _SIGN_OUTS_BEFORE_OVERFLOW
+_BATCH = 500
+
+
+@dataclass(frozen=True)
+class LiveAccess:
+    """What works in a database: digests of credentials and usable MCP grants."""
+
+    api_keys: frozenset[str]
+    browser_devices: frozenset[str]
+    share_links: frozenset[str]
+    mcp_grants: mcp_oauth.LiveGrants
+
+
+@dataclass(frozen=True)
+class ClosedAccess:
+    """How many credentials a restore ended or kept. Counts only, for the audit."""
+
+    accounts_signed_out: int
+    refresh_tokens: int
+    one_time_codes: int
+    api_keys_kept: int
+    api_keys_revoked: int
+    browser_devices_kept: int
+    browser_devices_revoked: int
+    share_links_kept: int
+    share_links_revoked: int
+    mcp_grants_kept: int
+    mcp_grants_revoked: int
+
+
+def read_live(session: Session) -> LiveAccess:
+    """Read what the database about to be replaced would still accept."""
+    active_owner = (col(User.is_active).is_(True), live(User))
+    return LiveAccess(
+        api_keys=frozenset(
+            session.exec(
+                select(ApiKey.key_hash)
+                .join(User, col(User.id) == col(ApiKey.user_id))
+                .where(col(ApiKey.revoked_at).is_(None), *active_owner)
+            )
+        ),
+        browser_devices=frozenset(
+            session.exec(
+                select(BrowserDevice.credential_hash)
+                .join(User, col(User.id) == col(BrowserDevice.user_id))
+                .where(col(BrowserDevice.revoked_at).is_(None), *active_owner)
+            )
+        ),
+        share_links=frozenset(
+            session.exec(
+                select(ShareLink.token_hash)
+                .join(Model, col(Model.id) == col(ShareLink.model_id))
+                .where(col(ShareLink.revoked_at).is_(None), live(Model))
+            )
+        ),
+        mcp_grants=mcp_oauth.live_grants(session),
+    )
+
+
+def close(session: Session, replaced: LiveAccess) -> ClosedAccess:
+    """End restored access that ``replaced`` does not vouch for. Repeatable.
+
+    The caller owns the transaction, on the restored database.
+    """
+    generation = _new_generation()
+    accounts = session.exec(update(User).values(auth_version=generation)).rowcount
+    refresh_tokens = session.exec(
+        update(RefreshToken)
+        .where(col(RefreshToken.revoked).is_(False))
+        .values(revoked=True, revoked_at=utcnow())
+    ).rowcount
+    one_time_codes = mcp_oauth.drop_pending_authorizations(session) + sum(
+        session.exec(delete(table)).rowcount
+        for table in (WebSocketTicket, BrowserPairingCode, ProviderOAuthState)
+    )
+    api_keys = _revoke_unknown(session, ApiKey, ApiKey.key_hash, replaced.api_keys)
+    devices = _revoke_unknown(
+        session,
+        BrowserDevice,
+        BrowserDevice.credential_hash,
+        replaced.browser_devices,
+    )
+    shares = _revoke_unknown(
+        session, ShareLink, ShareLink.token_hash, replaced.share_links
+    )
+    grants = mcp_oauth.carry_over_grants(session, replaced.mcp_grants, generation)
+    return ClosedAccess(
+        accounts_signed_out=accounts,
+        refresh_tokens=refresh_tokens,
+        one_time_codes=one_time_codes,
+        api_keys_kept=api_keys.kept,
+        api_keys_revoked=api_keys.revoked,
+        browser_devices_kept=devices.kept,
+        browser_devices_revoked=devices.revoked,
+        share_links_kept=shares.kept,
+        share_links_revoked=shares.revoked,
+        mcp_grants_kept=grants.kept,
+        mcp_grants_revoked=grants.revoked,
+    )
+
+
+def _new_generation() -> int:
+    """A session generation no earlier session can have been issued under.
+
+    Signing out counts up from zero, so ordinary generations stay far below this
+    range, and a random start keeps two restores apart.
+    """
+    return _FIRST_RESTORED_GENERATION + secrets.randbelow(
+        _LAST_RESTORED_GENERATION - _FIRST_RESTORED_GENERATION
+    )
+
+
+def _revoke_unknown(
+    session: Session,
+    table: type[ApiKey] | type[BrowserDevice] | type[ShareLink],
+    digest: str,
+    known: frozenset[str],
+) -> mcp_oauth.Survivors:
+    unrevoked = session.exec(
+        select(table.id, digest).where(col(table.revoked_at).is_(None))
+    ).all()
+    unknown = [row_id for row_id, stored in unrevoked if stored not in known]
+    now = utcnow()
+    for ids in batched(unknown, _BATCH, strict=False):
+        session.exec(update(table).where(col(table.id).in_(ids)).values(revoked_at=now))
+    return mcp_oauth.Survivors(kept=len(unrevoked) - len(unknown), revoked=len(unknown))

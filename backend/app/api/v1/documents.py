@@ -185,7 +185,11 @@ def _require_collection_edit(
     session: Session, user: User, collection_id: Optional[int]
 ) -> None:
     if collection_id is not None:
-        get_or_404(session, Collection, collection_id, "collection_not_found")
+        collection = get_or_404(
+            session, Collection, collection_id, "collection_not_found"
+        )
+        if collection.deleted_at is not None:
+            raise HTTPException(status_code=404, detail="collection_not_found")
     rbac.require_collection_role(session, user, collection_id, CollectionRole.EDIT)
 
 

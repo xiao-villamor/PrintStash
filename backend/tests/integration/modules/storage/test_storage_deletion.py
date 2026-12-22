@@ -25,6 +25,7 @@ from dataclasses import replace
 import pytest
 from sqlmodel import Session, select
 
+from app.core.time import utcnow
 from app.db.models import OwnedStorageObject, StorageDeleteIntent, StorageObjectState
 from app.modules.administration import audit
 from app.modules.storage import storage_deletion as storage_deletion_service
@@ -43,6 +44,7 @@ from app.modules.storage.storage_deletion import (
     process_storage_delete_intents,
     receipt_deletion_tier,
     record_legacy_blocked_intent,
+    reopen_misrouted_backup_intent,
 )
 from app.modules.storage.storage_ownership import (
     UnsafeStorageDeleteError,
@@ -792,6 +794,44 @@ def backup_intent(
     )
     db_session.commit()
     return intent
+
+
+class TestReopenMisroutedBackupIntent:
+    def test_clears_what_the_mistaken_block_left(
+        self, db_session, make_blocked_backup_deletion
+    ):
+        intent = make_blocked_backup_deletion(next_attempt_at=utcnow())
+
+        assert reopen_misrouted_backup_intent(db_session, intent.id) is True
+
+        db_session.expire_all()
+        reopened = db_session.get(StorageDeleteIntent, intent.id)
+        assert (reopened.status, reopened.last_error) == ("pending", None)
+        assert reopened.quarantine_state == "none"
+        assert reopened.next_attempt_at is None
+
+    @pytest.mark.parametrize(
+        "settled",
+        [
+            pytest.param({"status": "completed"}, id="completed"),
+            pytest.param({"status": "pending"}, id="already-reopened"),
+            pytest.param({"last_error": "storage_receipt_mismatch"}, id="refused-copy"),
+            pytest.param({"backend": "s3"}, id="refused-vault-object"),
+        ],
+    )
+    def test_leaves_any_other_row_unchanged(
+        self, db_session, make_blocked_backup_deletion, settled
+    ):
+        intent = make_blocked_backup_deletion(
+            quarantine_state="deleted", next_attempt_at=utcnow(), **settled
+        )
+        before = intent.model_dump()
+
+        assert reopen_misrouted_backup_intent(db_session, intent.id) is False
+
+        db_session.expire_all()
+        kept = db_session.get(StorageDeleteIntent, intent.id)
+        assert kept.model_dump() == before
 
 
 class TestBackupReceiptAuthority:

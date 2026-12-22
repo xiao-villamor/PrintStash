@@ -2,13 +2,17 @@
 
 import asyncio
 from collections.abc import Callable
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from sqlmodel import Session, delete, select
+from printstash_core.printers import Capability, PrintArtifactFormat
+from sqlmodel import Session, create_engine, delete, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
+from app.db.migrate import run_migrations
 from app.db.models import (
     ArtifactDerivative,
     File,
@@ -18,12 +22,21 @@ from app.db.models import (
     SpoolReservationAttempt,
     SpoolReservationPlan,
 )
-from app.db.session import get_session_factory
+from app.db.session import (
+    SQLiteSessionFactory,
+    get_session_factory,
+    override_session_factory,
+)
+from app.db.url import normalize_database_url
 from app.modules.administration import runtime_config
-from app.modules.printing import dispatch_leases, spoolman_editing
+from app.modules.printing import dispatch_leases, fleet, spoolman, spoolman_editing
 from app.modules.printing.dispatch import require_live_gcode, send_to_printer
 from app.modules.printing.moonraker import MoonrakerClient
+from app.modules.printing.printer_provider import ProviderCapabilities
+from app.modules.storage.storage_backend.runtime import get_backend
 from app.schemas.printers import SendToPrinter
+from tests.containers import fresh_postgres_database
+from tests.factories import a_stored_gcode_artifact, build_printer, build_user
 from tests.factories.stock_reservations import build_plain_demand
 
 
@@ -242,6 +255,91 @@ class TestStockAdmission:
             SpoolReservationAttempt,
         ):
             assert db_session.exec(select(table)).all() == []
+
+
+class TestStockLock:
+    @pytest.mark.postgres
+    def test_a_purge_after_the_recheck_is_still_a_conflict(self, monkeypatch):
+        """PostgreSQL lets a purge commit while the send holds the stock lock."""
+        url = fresh_postgres_database("stock_send")
+        run_migrations(url)
+        engine = create_engine(
+            normalize_database_url(url),
+            connect_args={"options": "-c lock_timeout=5000"},
+        )
+        override_session_factory(SQLiteSessionFactory(engine))
+        lock_admission = fleet.lock_admission
+        provider = SimpleNamespace(
+            capabilities=ProviderCapabilities(
+                frozenset({Capability.UPLOAD, Capability.START}),
+                frozenset({PrintArtifactFormat.GCODE_TEXT}),
+            )
+        )
+
+        def purge_after_lock(*args, **kwargs):
+            proof = lock_admission(*args, **kwargs)
+            with Session(engine) as purge:
+                _purge(purge, file_id)
+                purge.commit()
+            return proof
+
+        monkeypatch.setattr(fleet, "lock_admission", purge_after_lock)
+        monkeypatch.setattr(
+            spoolman.SpoolmanClient,
+            "list_spools",
+            AsyncMock(
+                return_value=[
+                    {
+                        "id": 3,
+                        "filament": {"id": 8, "material": "PLA"},
+                        "remaining_weight": 100,
+                    }
+                ]
+            ),
+        )
+        try:
+            with Session(engine) as session:
+                actor = build_user(session, superuser=True)
+                printer = build_printer(session)
+                artifact = a_stored_gcode_artifact(session, "Contended stock")
+                file_id = artifact.id
+                build_plain_demand(session, artifact, 60)
+                runtime_config.set_spoolman_config(
+                    session, base_url="http://spoolman.invalid"
+                )
+                runtime_config.set_spoolman_enabled(session, True)
+                payload = SendToPrinter(
+                    file_id=file_id,
+                    start_print=True,
+                    spool_id=3,
+                    spool_filament_id=8,
+                    spool_selection_target=spoolman_editing.inventory_target(
+                        *spoolman_editing.read(session)
+                    ),
+                )
+                session.commit()
+
+                with pytest.raises(OperationError) as raised:
+                    asyncio.run(
+                        send_to_printer(
+                            printer.id,
+                            payload,
+                            actor,
+                            session,
+                            provider_builder=lambda _printer: provider,
+                            backend_provider=get_backend,
+                        )
+                    )
+
+                assert (raised.value.code, raised.value.kind) == (
+                    "stock_selection_changed",
+                    ErrorKind.CONFLICT,
+                )
+                session.rollback()
+                for table in (PrintJob, PrinterDispatchLease, SpoolReservationPlan):
+                    assert session.exec(select(table)).all() == []
+        finally:
+            engine.dispose()
 
 
 class TestSlicedDispatch:

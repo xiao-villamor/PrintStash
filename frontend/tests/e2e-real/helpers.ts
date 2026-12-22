@@ -39,11 +39,18 @@ export async function createFirstAdmin(
   }
 }
 
-async function ensureAuth(): Promise<{ token: string; user: string }> {
-  if (cachedToken && cachedUser) return { token: cachedToken, user: cachedUser };
+async function stillSignedIn(ctx: APIRequestContext, token: string): Promise<boolean> {
+  const me = await ctx.get(`${API}/api/v1/auth/me`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return me.status() !== 401;
+}
 
+async function ensureAuth(): Promise<{ token: string; user: string }> {
   const ctx = await pwRequest.newContext();
   try {
+    if (cachedToken && cachedUser && (await stillSignedIn(ctx, cachedToken)))
+      return { token: cachedToken, user: cachedUser };
     const status = await (await ctx.get(`${API}/api/v1/setup/status`)).json();
     if (!status.configured) await createFirstAdmin(ctx, API, ADMIN);
     const login = await ctx.post(`${API}/api/v1/auth/login`, { data: ADMIN });

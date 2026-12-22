@@ -186,6 +186,66 @@ def build_storage_delete_intent(
     return save(session, row)
 
 
+def build_blocked_backup_deletion(
+    session: Session,
+    *,
+    backend: str = "backup-s3",
+    namespace: str = "bucket/printstash-backups/",
+    key: str = "printstash-backups/printstash-backup-20260101-000000-abc123.tar.gz",
+    provider_ref: str | None = "saved-profile",
+    version_id: str | None = "retired-version",
+    last_error: str = "storage_backend_mismatch",
+    proof: StorageObjectState | None = StorageObjectState.RETIRING,
+    **overrides: Any,
+) -> StorageDeleteIntent:
+    """A backup deletion stopped the way 0.15.0 to 0.17.1 left it.
+
+    Those releases let the publication sweep compare the pending row with the
+    Vault's own storage. It wrote these four columns without counting an attempt
+    or calling the provider. ``proof`` is the ledger row the deletion retired;
+    ``None`` leaves the deletion without one.
+    """
+    token = unique_hash("backup-token")
+    owned = (
+        build_owned_storage_object(
+            session,
+            backend=backend,
+            namespace=namespace,
+            key=key,
+            object_kind="backup",
+            state=proof,
+            token=token,
+            size_bytes=4,
+            sha256="a" * 64,
+            provider_ref=provider_ref,
+            version_id=version_id,
+        )
+        if proof is not None
+        else None
+    )
+    overrides.setdefault("status", "blocked")
+    overrides.setdefault("quarantine_state", "blocked")
+    overrides.setdefault("authorization_mode", "verified")
+    return save(
+        session,
+        StorageDeleteIntent(
+            backend=backend,
+            namespace=namespace,
+            key=key,
+            provider_ref=provider_ref,
+            object_kind="backup",
+            token=token,
+            size_bytes=4,
+            sha256="a" * 64,
+            version_id=version_id,
+            resource_kind="backup",
+            resource_id=str(owned.id) if owned is not None else None,
+            last_error=last_error,
+            **overrides,
+        ),
+    )
+
+
 def build_storage_history_at_scale(
     session: Session,
     backend: StorageBackend,

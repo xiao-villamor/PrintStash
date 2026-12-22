@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -17,7 +18,7 @@ from sqlmodel import Session, col, delete, select, update
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
-from app.db.models import ApiKey, ApiKeyAccess, RefreshToken, User
+from app.db.models import ApiKey, ApiKeyAccess, LibraryRevision, RefreshToken, User
 from app.db.session import get_session_factory
 
 logger = get_logger(__name__)
@@ -93,14 +94,22 @@ def verify_access_token(token: str) -> Optional[dict]:
         return None
 
 
+def _database_epoch(session: Session) -> str:
+    return session.exec(
+        select(LibraryRevision.epoch).where(LibraryRevision.id == 1)
+    ).one()
+
+
 def create_file_download_token(
-    file_id: int, *, report_digest: str | None = None
+    session: Session, file_id: int, *, report_digest: str | None = None
 ) -> str:
     """Mint a short-lived, file-scoped token for "Open in slicer" downloads.
 
     An external slicer process opens the download URL with no Authorization
     header, so it can't use a normal access token. This token is a bearer
-    capability for *one* file, narrowly scoped and short-lived.
+    capability for *one* file, narrowly scoped and short-lived. It names the
+    database it was issued from: a restore renews that epoch, and may give the
+    same file id to another file.
     """
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=settings.slicer_download_token_expire_minutes
@@ -109,19 +118,22 @@ def create_file_download_token(
         "scope": "file_download",
         "report_digest": report_digest,
         "file_id": int(file_id),
+        "database_epoch": _database_epoch(session),
         "exp": expire,
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
 def verify_file_download_token(
-    token: str, file_id: int, *, report_digest: str | None = None
+    session: Session, token: str, file_id: int, *, report_digest: str | None = None
 ) -> bool:
     """True iff *token* is a valid, unexpired download token for *file_id*."""
     payload = verify_access_token(token)
     if not payload:
         return False
     if payload.get("scope") != "file_download":
+        return False
+    if payload.get("database_epoch") != _database_epoch(session):
         return False
     return payload.get("file_id") == int(file_id) and (
         report_digest is None or payload.get("report_digest") == report_digest
@@ -263,6 +275,25 @@ def get_user_by_username(session: Session, username: str) -> Optional[User]:
 
 def get_user_by_id(session: Session, user_id: int) -> Optional[User]:
     return session.get(User, user_id)
+
+
+@dataclass(frozen=True)
+class SessionIdentity:
+    """The account a credential names and the login generation it belongs to."""
+
+    user_id: int
+    auth_version: int
+
+
+def resolve_session(session: Session, identity: SessionIdentity) -> User | None:
+    """The account, while it is active and *identity*'s generation is current.
+
+    ``invalidate_user_sessions`` retires every generation issued before it.
+    """
+    user = get_user_by_id(session, identity.user_id)
+    if user is None or not user.is_active or user.auth_version != identity.auth_version:
+        return None
+    return user
 
 
 def authenticate_user(

@@ -346,23 +346,23 @@ class TestAuthenticateUser:
 
 class TestFileDownloadToken:
     def test_authorises_the_file_it_was_issued_for(self, db_session: Session) -> None:
-        token = create_file_download_token(7)
+        token = create_file_download_token(db_session, 7)
 
-        assert verify_file_download_token(token, 7) is True
+        assert verify_file_download_token(db_session, token, 7) is True
 
     def test_refuses_another_file(self, db_session: Session) -> None:
-        token = create_file_download_token(7)
+        token = create_file_download_token(db_session, 7)
 
         # These land in a URL a slicer can fetch without a login, so one must
         # never work for a different file.
-        assert verify_file_download_token(token, 8) is False
+        assert verify_file_download_token(db_session, token, 8) is False
 
     def test_refuses_an_ordinary_access_token(self, db_session: Session) -> None:
         user = build_user(db_session, f"auth-{uuid.uuid4().hex[:8]}")
         token = create_access_token(user.id, user.username, scope="write")
 
         # A login token in a URL would be a login token in a proxy log.
-        assert verify_file_download_token(token, 7) is False
+        assert verify_file_download_token(db_session, token, 7) is False
 
-    def test_refuses_a_token_it_cannot_read(self) -> None:
-        assert verify_file_download_token("not.a.jwt", 7) is False
+    def test_refuses_a_token_it_cannot_read(self, db_session: Session) -> None:
+        assert verify_file_download_token(db_session, "not.a.jwt", 7) is False

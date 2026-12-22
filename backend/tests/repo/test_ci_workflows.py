@@ -259,6 +259,9 @@ def _test_file(root: Path, path: str) -> None:
     file.touch()
 
 
+CHECK_PYRIGHT = "uv run --locked python scripts/check_pyright.py"
+
+
 class TestRequiredTypeCheck:
     @staticmethod
     def _step() -> dict:
@@ -266,13 +269,13 @@ class TestRequiredTypeCheck:
             item
             for job in _workflow("ci.yml")["jobs"].values()
             for item in job["steps"]
-            if "check_ty" in item.get("run", "")
+            if "check_ty.py" in item.get("run", "")
         ]
         return step
 
     def test_runs_beside_pyright_in_one_partition(self) -> None:
         steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
-        [pyright] = [step for step in steps if step.get("run") == "uv run pyright"]
+        [pyright] = [step for step in steps if step.get("run") == CHECK_PYRIGHT]
         step = self._step()
 
         assert steps.index(step) == steps.index(pyright) + 1
@@ -302,6 +305,31 @@ class TestRequiredTypeCheck:
 
         assert result.returncode == status, result.stderr
         assert result.stdout == ("run --locked python scripts/check_ty.py --required\n")
+
+    def test_core_is_checked_from_its_own_environment(self) -> None:
+        for workflow in ("ci.yml", "deep-ci.yml"):
+            runs = [
+                step["run"]
+                for job in _workflow(workflow)["jobs"].values()
+                if job.get("defaults", {}).get("run", {}).get("working-directory")
+                == "backend/packages/printstash-core"
+                for step in job["steps"]
+                if "pyright" in step.get("run", "")
+            ]
+
+            assert runs == [
+                ".venv/bin/python ../../scripts/check_pyright.py --config pyproject.toml"
+            ], workflow
+
+    def test_scope_is_compared_with_the_commit_a_change_starts_from(self) -> None:
+        backend = _workflow("ci.yml")["jobs"]["backend"]
+        checkout = backend["steps"][0]
+        [step] = [item for item in backend["steps"] if "check_type_scope" in str(item)]
+
+        assert step["run"].endswith("scripts/check_type_scope.py --base HEAD^1")
+        assert step["if"] == "matrix.suite == 'repository'"
+        assert "matrix.suite == 'repository' && 2" in checkout["with"]["fetch-depth"]
+        assert not step.get("continue-on-error")
 
 
 class TestQuickGate:
@@ -513,7 +541,8 @@ class TestQuickGate:
             step
             for step in jobs["backend"]["steps"]
             if any(
-                tool in step.get("run", "") for tool in ("ruff", "pyright", "check_ty")
+                tool in step.get("run", "")
+                for tool in ("ruff", "pyright", "check_ty.py")
             )
         ]
         assert all(step["if"] == "matrix.suite == 'unit'" for step in static_steps)

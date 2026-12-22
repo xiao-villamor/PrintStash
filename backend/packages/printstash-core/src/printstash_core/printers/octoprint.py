@@ -18,6 +18,7 @@ import httpx
 import websockets
 from websockets.exceptions import InvalidHandshake, WebSocketException
 
+from ..networking.http_address import require_http_address
 from .contracts import PrinterClient, SnapshotCallback
 from .history import HistoryPage, ProviderRun, RunOutcome
 from .http_start import start_outcome_uncertain
@@ -181,9 +182,10 @@ class OctoPrintClient:
     ) -> Any:
         allow_not_found = bool(kwargs.pop("allow_not_found", False))
         try:
+            require_http_address(self.base_url)
             async with self._client() as client:
                 response = await client.request(method, path, **kwargs)
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             if starting and start_outcome_uncertain(exc):
                 raise OctoPrintError(
                     "dispatch_outcome_unknown", code="dispatch_outcome_unknown"

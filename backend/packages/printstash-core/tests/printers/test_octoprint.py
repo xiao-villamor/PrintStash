@@ -816,6 +816,31 @@ class TestRequestErrorMapping:
         assert caught.value.code == "provider_timeout"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "address",
+        [
+            "http://printer.local:71z5",
+            "http://printer.local:65536",
+            "http://xn--/",
+        ],
+    )
+    async def test_a_malformed_address_is_an_undelivered_provider_error(
+        self, address: str
+    ) -> None:
+        def handler(_request: httpx.Request) -> httpx.Response:
+            raise AssertionError("no request can be addressed")
+
+        client = OctoPrintClient(
+            OctoPrintConfig(address, API_KEY),
+            transport=httpx.MockTransport(handler),
+        )
+
+        with pytest.raises(OctoPrintError) as failure:
+            await client.start("cube.gcode")
+
+        assert failure.value.code == "provider_transport_error"
+
+    @pytest.mark.asyncio
     async def test_reports_a_transport_failure(self) -> None:
         def handler(_request: httpx.Request) -> httpx.Response:
             raise httpx.ConnectError("no route to host")

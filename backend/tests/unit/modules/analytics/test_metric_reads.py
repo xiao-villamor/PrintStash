@@ -30,3 +30,15 @@ class TestCalendarPeriod:
     def test_rejects_unknown_calendar_timezone(self):
         with pytest.raises(ValueError, match="Unknown IANA timezone"):
             Calendar(CalendarGrain.DAY, "Unknown/Timezone")
+
+
+class TestMetricFilters:
+    @pytest.mark.parametrize(
+        "reference", ["printer_id", "collection_id", "model_id", "spool_filament_id"]
+    )
+    def test_refuses_a_reference_no_row_can_have(self, reference):
+        with pytest.raises(ValueError, match="64-bit"):
+            MetricFilters(**{reference: 2**63})
+
+    def test_accepts_the_largest_reference(self):
+        assert MetricFilters(printer_id=2**63 - 1).printer_id == 2**63 - 1

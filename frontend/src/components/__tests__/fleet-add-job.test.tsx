@@ -251,6 +251,51 @@ describe("Fleet Add to queue", () => {
     ).toHaveLength(1);
   });
 
+  it("keys a command by its content, so only an unchanged one repeats", async () => {
+    const keys: (string | null)[] = [];
+    let reply = () => Promise.reject<Response>(new TypeError("Failed to fetch"));
+    const app = setup({
+      "POST /api/v1/fleet/queue": (_url, init) => {
+        keys.push(new Headers(init?.headers).get("Idempotency-Key"));
+        return reply();
+      },
+    });
+    await selectRevision();
+    const submit = screen.getByRole("button", { name: "Add to queue" });
+
+    await userEvent.click(submit);
+    expect(await screen.findByRole("alert")).toBeVisible();
+    await userEvent.click(submit);
+    await waitFor(() => expect(keys).toHaveLength(2));
+    await userEvent.click(screen.getByRole("radio", { name: "Rush" }));
+    reply = () => Promise.resolve(json(aPrintJob({ id: 9, file_id: 7, printer_id: 8 })));
+    await userEvent.click(submit);
+    await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
+
+    expect(keys[0]).toMatch(/^[0-9a-f]{32}$/);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it("asks under a new key once the queue refuses the old one", async () => {
+    const keys: (string | null)[] = [];
+    setup({
+      "POST /api/v1/fleet/queue": (_url, init) => {
+        keys.push(new Headers(init?.headers).get("Idempotency-Key"));
+        return json({ detail: "enqueue_request_conflict" }, 409);
+      },
+    });
+    await selectRevision();
+    const submit = screen.getByRole("button", { name: "Add to queue" });
+
+    await userEvent.click(submit);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Check the queue");
+    await userEvent.click(submit);
+    await waitFor(() => expect(keys).toHaveLength(2));
+
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+
   it("closes after a verified receipt without rereading the preview", async () => {
     const receipt = Promise.withResolvers<Response>();
     const spool = aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` });
@@ -332,6 +377,57 @@ describe("Fleet Add to queue", () => {
       compatibility_policy: "allow_mismatch",
       compatibility_confirmation: confirmation,
     });
+  });
+
+  it("repeats a lost request under its key when the mismatch proof changes", async () => {
+    const assessment = report("mismatch");
+    let proof = "a".repeat(64);
+    const writes: { key: string | null; body: string }[] = [];
+    setup({
+      "GET /api/v1/spoolman": json(aSpoolmanStatus()),
+      "GET /api/v1/spoolman/spools": json([
+        aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` }),
+      ]),
+      "POST /api/v1/fleet/compatibility": () =>
+        json({
+          ...assessment,
+          printers: [
+            {
+              ...assessment.printers[0],
+              reasons: ["nozzle_diameter_mismatch"],
+              compatibility_confirmation: proof,
+            },
+          ],
+        }),
+      "POST /api/v1/fleet/queue": (_url, init) => {
+        writes.push({
+          key: new Headers(init?.headers).get("Idempotency-Key"),
+          body: String(init?.body),
+        });
+        return Promise.reject(new TypeError("Failed to fetch"));
+      },
+    });
+    await selectRevision();
+    await userEvent.click(await screen.findByRole("button", { name: "Spool" }));
+    await userEvent.click(await screen.findByRole("option", { name: /PLA Red/ }));
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Allow material or nozzle mismatch" }),
+    );
+    const submit = screen.getByRole("button", { name: "Add to queue" });
+
+    await userEvent.click(submit);
+    await userEvent.click(await screen.findByRole("button", { name: "Print anyway" }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    proof = "b".repeat(64);
+    await waitFor(() => expect(submit).toBeEnabled());
+    await userEvent.click(submit);
+    await userEvent.click(await screen.findByRole("button", { name: "Print anyway" }));
+    await waitFor(() => expect(writes).toHaveLength(2));
+
+    const [lost, repeated] = writes;
+    expect(JSON.parse(repeated.body)).toMatchObject({ compatibility_confirmation: proof });
+    expect(lost.key).toMatch(/^[0-9a-f]{32}$/);
+    expect(repeated.key).toBe(lost.key);
   });
 
   it("holds the Fleet enqueue when picker stock fails during compatibility", async () => {

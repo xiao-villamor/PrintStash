@@ -30,6 +30,7 @@ import { aRevision, aPrinter, aMetadata, aSpool } from "@/test-support/factories
 import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/query-client";
 import type {
+  CompatibilityRead,
   MetadataRead,
   PrintBatchRead,
   PrintJobRead,
@@ -42,6 +43,7 @@ import type {
 // payload the UI submits without a network in the way.
 const checkFleetCompatibility = vi.fn<SendToCommands["checkFleetCompatibility"]>();
 const createFleetBatch = vi.fn<SendToCommands["createFleetBatch"]>();
+const requestId = expect.stringMatching(/^[0-9a-f]{32}$/);
 const enqueueFleetJob = vi.fn<SendToCommands["enqueueFleetJob"]>();
 const sendToPrinter = vi.fn<SendToCommands["sendToPrinter"]>();
 const commands: SendToCommands = {
@@ -559,6 +561,7 @@ describe("SendToQueue", () => {
           strategy: "least_busy",
           printer_id: undefined,
         }),
+        requestId,
       ),
     );
   });
@@ -1102,6 +1105,7 @@ describe("SendToQueue", () => {
     await waitFor(() =>
       expect(command).toHaveBeenCalledWith(
         expect.objectContaining({ spool_id: 12, spool_selection_target: target }),
+        requestId,
       ),
     );
   });
@@ -1263,7 +1267,7 @@ describe("SendToQueue", () => {
         const command =
           mode === "send" ? sendToPrinter : mode === "queue" ? enqueueFleetJob : createFleetBatch;
         await waitFor(() =>
-          expect(command.mock.lastCall?.at(-1)).toMatchObject({
+          expect(command.mock.lastCall?.[mode === "send" ? 1 : 0]).toMatchObject({
             spool_id: choice.id,
             spool_selection_target: choice.selection_target,
           }),
@@ -1392,6 +1396,57 @@ describe("SendToQueue", () => {
     }
   });
 
+  it.each([
+    ["another reviewed mismatch", "a".repeat(64), 1],
+    ["another reviewed mismatch in a batch", "a".repeat(64), 2],
+    ["no mismatch", null, 1],
+  ])(
+    "repeats a lost request under its key when the proof replaces %s",
+    async (_case, earlier, copies) => {
+      const reportWith = (proof: string | null): CompatibilityRead => ({
+        file_id: 42,
+        requirements: [],
+        nozzle_diameter_mm: null,
+        printers: [
+          {
+            printer_id: 7,
+            verdict: proof ? "mismatch" : "compatible",
+            reasons: proof ? ["nozzle_diameter_mismatch"] : [],
+            missing_materials: [],
+            color_advisories: [],
+            compatibility_confirmation: proof,
+          },
+        ],
+      });
+      const write = copies === 1 ? enqueueFleetJob : createFleetBatch;
+      write.mockRejectedValue(new TypeError("Failed to fetch"));
+      checkFleetCompatibility.mockResolvedValue(reportWith(earlier));
+      renderPanel({
+        open: true,
+        initialDeliveryMode: "queue",
+        spools: [aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` })],
+      });
+      await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
+      await pickSpool(/PLA Red/);
+      if (copies === 2) await userEvent.click(screen.getByRole("button", { name: "More copies" }));
+      const submit = screen.getByRole("button", { name: "Add to queue" });
+
+      await userEvent.click(submit);
+      if (earlier)
+        await userEvent.click(await screen.findByRole("button", { name: "Print anyway" }));
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+      const later = "b".repeat(64);
+      checkFleetCompatibility.mockResolvedValue(reportWith(later));
+      await userEvent.click(submit);
+      await userEvent.click(await screen.findByRole("button", { name: "Print anyway" }));
+      await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+
+      const [lost, repeated] = write.mock.calls;
+      expect(repeated?.[0]).toMatchObject({ compatibility_confirmation: later });
+      expect(repeated?.[1]).toBe(lost?.[1]);
+    },
+  );
+
   it.each([1, 2])("queues %i copies with the reviewed mismatch proof", async (copies) => {
     const confirmation = "a".repeat(64);
     checkFleetCompatibility.mockResolvedValue({
@@ -1441,6 +1496,7 @@ describe("SendToQueue", () => {
         compatibility_policy: "allow_mismatch",
         compatibility_confirmation: confirmation,
       }),
+      requestId,
     );
   });
 
@@ -1474,6 +1530,7 @@ describe("SendToQueue", () => {
           compatibility_policy: "allow_mismatch",
           printer_id: 7,
         }),
+        requestId,
       ),
     );
   });
@@ -1497,6 +1554,7 @@ describe("SendToQueue", () => {
           priority: "rush",
           target_group: "Workshop",
         }),
+        requestId,
       ),
     );
   });
@@ -1652,6 +1710,7 @@ describe("Print revision draft", () => {
     await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
     expect(enqueueFleetJob).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ printer_id: 9 }),
+      requestId,
     );
   });
 
@@ -1714,7 +1773,36 @@ describe("Print revision draft", () => {
     expect(enqueueFleetJob).toHaveBeenCalledOnce();
     await userEvent.click(submit);
     const payload = expect.objectContaining({ file_id: 43, printer_id: 7, plate_index: 10 });
-    expect(enqueueFleetJob.mock.calls).toEqual([[payload], [payload]]);
+    const key = enqueueFleetJob.mock.calls[0]?.[1];
+    expect(key).toMatch(/^[0-9a-f]{32}$/);
+    expect(enqueueFleetJob.mock.calls).toEqual([
+      [payload, key],
+      [payload, key],
+    ]);
+  });
+
+  it("queues the same revision again as a new request after reopening", async () => {
+    enqueueFleetJob.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const panel = renderPanel({
+      open: true,
+      files,
+      preselectFileId: 42,
+      initialDeliveryMode: "queue",
+      onOpenChange: vi.fn<(open: boolean) => void>(),
+      onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+    });
+    await chooseSecond(panel.client);
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    await waitFor(() => expect(enqueueFleetJob).toHaveBeenCalledOnce());
+    panel.setOpen(false);
+    panel.setOpen(true);
+    await chooseSecond(panel.client);
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    await waitFor(() => expect(enqueueFleetJob).toHaveBeenCalledTimes(2));
+
+    const [lost, repeated] = enqueueFleetJob.mock.calls;
+    expect(repeated?.[0]).toEqual(lost?.[0]);
+    expect(repeated?.[1]).not.toBe(lost?.[1]);
   });
 
   describe.each(["send", "queue"] as const)("%s", (mode) => {
@@ -1755,7 +1843,7 @@ describe("Print revision draft", () => {
       await act(async () => panel.finish());
       const payload = { file_id: 43, plate_index: 10 };
       const direct = [7, expect.objectContaining(payload)];
-      const queued = [expect.objectContaining({ ...payload, printer_id: 7 })];
+      const queued = [expect.objectContaining({ ...payload, printer_id: 7 }), requestId];
       expect(sendToPrinter.mock.calls).toEqual(mode === "send" ? [direct] : []);
       expect(enqueueFleetJob.mock.calls).toEqual(mode === "queue" ? [queued] : []);
     });
@@ -1813,7 +1901,7 @@ describe("Print revision draft", () => {
       );
       const payload = { file_id: 43, plate_index: 10 };
       const direct = [9, expect.objectContaining(payload)];
-      const queued = [expect.objectContaining({ ...payload, printer_id: 9 })];
+      const queued = [expect.objectContaining({ ...payload, printer_id: 9 }), requestId];
       expect(sendToPrinter.mock.calls).toEqual(mode === "send" ? [direct] : []);
       expect(enqueueFleetJob.mock.calls).toEqual(mode === "queue" ? [queued] : []);
     });
@@ -2244,6 +2332,7 @@ describe("SendToButtons sliced archives", () => {
     await waitFor(() =>
       expect(enqueueFleetJob).toHaveBeenCalledWith(
         expect.objectContaining({ file_id: 42, plate_index: 2 }),
+        requestId,
       ),
     );
   });
@@ -2294,6 +2383,7 @@ describe("SendToButtons sliced archives", () => {
     await waitFor(() =>
       expect(createFleetBatch).toHaveBeenCalledWith(
         expect.objectContaining({ file_id: 42, plate_index: 10, quantity: 3 }),
+        requestId,
       ),
     );
   });
