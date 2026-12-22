@@ -8,6 +8,7 @@ from sqlmodel import Session, SQLModel
 
 from alembic import command
 from app.core.config import _overlay
+from app.core.time import utcnow
 from app.db.migrate import _alembic_config
 from app.db.projections import bind_content_projection
 from app.db.session import (
@@ -16,10 +17,16 @@ from app.db.session import (
     override_session_factory,
 )
 from app.db.url import normalize_database_url
+from app.modules.printing.jobs import DispatchSource
 from app.modules.search.projection import LibraryProjection
 from tests.containers import postgres_url
 from tests.e2e._backup_helpers import setup_and_login
 from tests.e2e._jobs import create_backup
+from tests.factories import (
+    a_stored_gcode_artifact,
+    build_print_job,
+    build_printer,
+)
 from tests.search_projection import drain_search
 
 
@@ -135,3 +142,38 @@ class TestPostgresBackup:
         )
         assert rejected.status_code == 412, rejected.text
         assert (await api.get(path, headers=headers)).json()["name"] == "Before restore"
+
+    @pytest.mark.postgres
+    @pytest.mark.asyncio
+    async def test_holds_the_print_queue_until_an_operator_releases_it(
+        self, api, tmp_path, postgres_e2e_db
+    ):
+        headers = await setup_and_login(api, tmp_path)
+        artifact = a_stored_gcode_artifact(postgres_e2e_db, "Queued plate")
+        job_id = build_print_job(
+            postgres_e2e_db, artifact, printer=build_printer(postgres_e2e_db)
+        ).id
+        backup_id = (await create_backup(api, headers))["backup_id"]
+        postgres_e2e_db.execute(text("UPDATE print_jobs SET state = 'COMPLETED'"))
+        postgres_e2e_db.commit()
+
+        restored = await api.post(
+            f"/api/v1/backups/{backup_id}/restore", headers=headers
+        )
+        assert restored.status_code == 200, restored.text
+        queue = await api.get("/api/v1/fleet/queue", headers=headers)
+
+        assert [
+            (row["id"], row["state"], row["hold_reason"]) for row in queue.json()
+        ] == [(job_id, "queued", "restored_from_backup")]
+        source = DispatchSource()
+        assert not source.pending(postgres_e2e_db, now=utcnow(), limit=1)
+
+        released = await api.post(
+            f"/api/v1/fleet/queue/{job_id}/operator-decision",
+            headers=headers,
+            json={"action": "release"},
+        )
+        assert released.status_code == 200, released.text
+        postgres_e2e_db.rollback()
+        assert source.pending(postgres_e2e_db, now=utcnow(), limit=1)

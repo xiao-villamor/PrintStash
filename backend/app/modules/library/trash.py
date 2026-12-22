@@ -74,7 +74,11 @@ from app.db.scopes import live, trashed
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
 from app.modules.library import collection_covers, part_options
-from app.modules.printing import production_attempts, spool_consumption
+from app.modules.printing import (
+    dispatch_leases,
+    production_attempts,
+    spool_consumption,
+)
 from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.expenses import late_material
 from app.modules.storage.storage_backend.contracts import (
@@ -1003,6 +1007,8 @@ def hard_delete_file(
         if checked is None
         else file_jobs & checked
     )
+    if not dispatch_leases.release_for_purge(session, job_scope):
+        raise PurgeConflictError("storage_cleanup_blocked")
     # Every table with a NOT NULL foreign key to this row, or the delete is refused.
     # `foreign_keys=ON` is a production pragma and these are all `RESTRICT`, so a
     # child left behind is a failed purge rather than a dangling id — and the two
@@ -1064,6 +1070,8 @@ def hard_delete_printer(session: Session, printer: Printer) -> None:
         if checked is None
         else printer_jobs & checked
     )
+    if not dispatch_leases.release_for_purge(session, job_scope):
+        raise PurgeConflictError("storage_cleanup_blocked")
     spool_consumption.discard_starts(session, job_scope)
     session.exec(
         update(PrintJob)

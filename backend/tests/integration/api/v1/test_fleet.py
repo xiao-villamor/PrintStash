@@ -54,6 +54,7 @@ from app.db.models import (
     PrinterStatus,
     PrintJob,
     PrintJobState,
+    RestoreHoldReason,
     RoutingStrategy,
     User,
 )
@@ -3364,6 +3365,61 @@ class TestOperatorDecision:
         # A double-click, or two operators disagreeing. Letting the second answer
         # win would silently undo a hold somebody made deliberately.
         assert response.status_code == 409, response.text
+
+    @pytest.mark.parametrize(
+        ("role", "status", "hold"),
+        [
+            (PrinterRole.VIEW, 403, "restored_from_backup"),
+            (PrinterRole.PRINT, 200, None),
+        ],
+        ids=["view", "print"],
+    )
+    def test_requires_print_access_to_release_a_restored_job(
+        self,
+        client: TestClient,
+        db_session: Session,
+        role: PrinterRole,
+        status: int,
+        hold: str | None,
+    ) -> None:
+        printer = _fleet_printer(db_session, "Restored target")
+        job = build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "Restored cube"),
+            printer=printer,
+            hold_reason=RestoreHoldReason.RESTORED,
+        )
+        headers = _user_headers(db_session, "restore-member")
+        _grant_printer(db_session, "restore-member", printer, role)
+
+        response = client.post(
+            f"/api/v1/fleet/queue/{job.id}/operator-decision",
+            headers=headers,
+            json={"action": "release"},
+        )
+
+        assert response.status_code == status, response.text
+        db_session.refresh(job)
+        assert job.hold_reason == hold
+
+    def test_hides_an_unassigned_restored_job_from_a_member(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        job = build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "Restored cube"),
+            hold_reason=RestoreHoldReason.RESTORED,
+        )
+
+        response = client.post(
+            f"/api/v1/fleet/queue/{job.id}/operator-decision",
+            headers=_user_headers(db_session, "restore-member"),
+            json={"action": "release"},
+        )
+
+        assert response.status_code == 404, response.text
+        db_session.refresh(job)
+        assert job.hold_reason is RestoreHoldReason.RESTORED
 
 
 @pytest.fixture

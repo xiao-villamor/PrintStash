@@ -815,6 +815,8 @@
   "Needs review": "要確認",
   "In progress": "進行中",
   "Release": "送信を再開",
+  "Restored from a backup. Check that it has not printed yet, then release it.": "バックアップから復元されました。まだプリントされていないことを確認してから送信を再開してください。",
+  "Release {value1}": "{value1} の送信を再開",
   "Hold": "送信を保留",
   "release needed": "送信再開の確認待ち",
   "Batch #": "バッチ番号",

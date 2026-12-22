@@ -184,8 +184,8 @@ test.describe("AI Search", () => {
       await page.getByRole("button", { name: "Estimate resources" }).click();
       await expect(page.getByRole("status").filter({ hasText: /passages · up to/ })).toBeVisible();
       for (const [label, width, height] of [
-        ["desktop", 1920, 1080],
         ["mobile", 390, 844],
+        ["desktop", 1920, 1080],
       ] as const) {
         await page.setViewportSize({ width, height });
         await expect(page.getByRole("button", { name: "Build new index" })).toBeEnabled();

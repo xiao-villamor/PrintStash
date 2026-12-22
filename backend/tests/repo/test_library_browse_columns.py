@@ -30,6 +30,7 @@ POST_V2_IGNORED_FIELDS = {
 POST_V6_TELEMETRY_FIELDS = {
     "print_jobs": {
         "hold_reason",
+        "hold_reason_before_restore",
         "spool_selection_target",
         "start_confirmed_at",
         "start_requested_at",
