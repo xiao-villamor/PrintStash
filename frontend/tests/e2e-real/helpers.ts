@@ -2,6 +2,7 @@ import {
   test as base,
   expect,
   request as pwRequest,
+  type APIRequestContext,
   type Browser,
   type Page,
 } from "@playwright/test";
@@ -18,11 +19,19 @@ export const ADMIN = { username: "admin", password: "admin1234" };
 let cachedToken: string | null = null;
 let cachedUser: string | null = null;
 
-async function ensureAuth(): Promise<{ token: string; user: string }> {
-  if (cachedToken && cachedUser) return { token: cachedToken, user: cachedUser };
+/** Restoring a backup ends every session, including the one this worker cached. */
+async function stillSignedIn(ctx: APIRequestContext, token: string): Promise<boolean> {
+  const me = await ctx.get(`${API}/api/v1/auth/me`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return me.status() !== 401;
+}
 
+async function ensureAuth(): Promise<{ token: string; user: string }> {
   const ctx = await pwRequest.newContext();
   try {
+    if (cachedToken && cachedUser && (await stillSignedIn(ctx, cachedToken)))
+      return { token: cachedToken, user: cachedUser };
     const status = await (await ctx.get(`${API}/api/v1/setup/status`)).json();
     if (!status.configured) {
       const preparation = await ctx.post(`${API}/api/v1/setup/session`, {
