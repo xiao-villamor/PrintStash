@@ -6,6 +6,8 @@ terminal state, written together under the Job's authority.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from sqlmodel import Session, select
 
 from app.core.config import settings
@@ -152,6 +154,135 @@ def _lock_import_completion(
     )
 
 
+@dataclass(frozen=True)
+class _PreparedImages:
+    """Cover bytes already published, whose visible pointers still wait for a commit."""
+
+    writes: list[source_covers.SourceCoverCandidate]
+    stale: list[source_covers.StaleSourceImage]
+
+
+def _imported_model_ids(session: Session, item_id: int, model_id: int) -> list[int]:
+    """Every Model this item produced, over all its attempts."""
+    # Result upserts have not flushed: include both new receipts
+    # and previously committed results from selective retries.
+    results = list(
+        session.exec(
+            select(InboxItemResult).where(InboxItemResult.inbox_item_id == item_id)
+        ).all()
+    )
+    results.extend(
+        result
+        for result in session.new
+        if isinstance(result, InboxItemResult) and result.inbox_item_id == item_id
+    )
+    model_ids = {
+        result.model_id
+        for result in results
+        if result.model_id is not None
+        and result.state
+        in {
+            InboxItemResultState.IMPORTED,
+            InboxItemResultState.DEDUPLICATED,
+        }
+    }
+    model_ids.add(model_id)
+    return sorted(model_ids)
+
+
+def _prepare_images(
+    session: Session, row: InboxItem, item_id: int, model_id: int
+) -> _PreparedImages:
+    """Publish the capture's images for its Models, leaving every pointer unset.
+
+    An image without a provable source leaves the item retryable, and then the
+    earlier gallery stays as it is.
+    """
+    writes: list[source_covers.SourceCoverCandidate] = []
+
+    def keep(outcome: source_covers.SourceCoverCandidate | bool | None) -> None:
+        if outcome is False:
+            row.error_code = "capture_cover_attach_pending"
+            row.retryable = True
+        elif isinstance(outcome, source_covers.SourceCoverCandidate):
+            writes.append(outcome)
+
+    model_ids = _imported_model_ids(session, item_id, model_id)
+    for imported_id in model_ids:
+        keep(
+            _attach_capture_cover(
+                session, row.model_copy(update={"resulting_model_id": imported_id})
+            )
+        )
+    positions = session.exec(
+        select(CaptureUploadSlot.image_position)
+        .where(
+            CaptureUploadSlot.inbox_item_id == item_id,
+            CaptureUploadSlot.role == "cover",
+            CaptureUploadSlot.image_position > 0,
+        )
+        .order_by(CaptureUploadSlot.image_position)
+    ).all()
+    for position in positions:
+        assert position is not None
+        for imported_id in model_ids:
+            keep(
+                _attach_capture_cover(
+                    session,
+                    row.model_copy(update={"resulting_model_id": imported_id}),
+                    position=position,
+                )
+            )
+    stale = [] if row.retryable else _prepare_stale_gallery(session, writes)
+    return _PreparedImages(writes, stale)
+
+
+def _release_imported_capture(
+    session: Session, row: InboxItem, images: _PreparedImages
+) -> None:
+    """Point the covers at their new bytes and give up the captured ones.
+
+    A release that cannot be proven keeps the import and leaves the item
+    retryable, so a later pass finishes only the cleanup.
+    """
+    # Local staging is removed before source/cover locks or any
+    # storage anchor. Candidate preparation never touched it.
+    if row.staging_key and not row.retryable:
+        if disposal.release_inbox_staging(session, row):
+            row.staging_key = None
+        else:
+            row.error_code = "capture_upload_cleanup_pending"
+            row.retryable = True
+    for cover_write in images.writes:
+        source_covers.attach_candidate(session, cover_write)
+    for stale in images.stale:
+        source_covers.detach_stale_image(session, stale)
+    if not row.retryable and not capture_slots.cleanup_capture_slots(
+        session,
+        row,
+        durable_only=True,
+        cover_candidates=tuple(images.writes),
+    ):
+        row.error_code = "capture_upload_cleanup_pending"
+        row.retryable = True
+
+
+def _commit_completion(session: Session, images: _PreparedImages) -> None:
+    """Commit the item with its covers, or abandon every image it had published."""
+    try:
+        session.flush()
+        for cover_write in images.writes:
+            source_covers.adopt_candidate(session, cover_write)
+        for stale in images.stale:
+            source_covers.retire_stale_image(session, stale)
+        session.commit()
+    except Exception:
+        session.rollback()
+        for cover_write in images.writes:
+            abandon_publication(session, cover_write.publication)
+        raise
+
+
 def finish_import(
     item_id: int, execution: JobExecution, session_factory: SessionFactory
 ) -> None:
@@ -160,14 +291,13 @@ def finish_import(
         row = session.get(InboxItem, item_id)
         if row is None:
             return
-        cover_writes: list[source_covers.SourceCoverCandidate] = []
-        stale_images: list[source_covers.StaleSourceImage] = []
+        images = _PreparedImages([], [])
         # The cover intent uses a separate engine-bound transaction. Keep this
         # terminalization session in ``no_autoflush`` until that intent commit
         # is complete; otherwise result upserts or Inbox state assignment can
         # open a SQLite write transaction and contend with the intent writer.
         with session.no_autoflush:
-            results_durable, succeeded, failed = record_v2_results(
+            results_durable, _succeeded, failed = record_v2_results(
                 session, row, job.result if job is not None else None
             )
             if job is not None:
@@ -184,70 +314,7 @@ def finish_import(
                 )
                 row.retryable = failed > 0
                 if not row.retryable:
-                    # Result upserts have not flushed: include both new receipts
-                    # and previously committed results from selective retries.
-                    results = list(
-                        session.exec(
-                            select(InboxItemResult).where(
-                                InboxItemResult.inbox_item_id == item_id
-                            )
-                        ).all()
-                    )
-                    results.extend(
-                        result
-                        for result in session.new
-                        if isinstance(result, InboxItemResult)
-                        and result.inbox_item_id == item_id
-                    )
-                    model_ids = {
-                        result.model_id
-                        for result in results
-                        if result.model_id is not None
-                        and result.state
-                        in {
-                            InboxItemResultState.IMPORTED,
-                            InboxItemResultState.DEDUPLICATED,
-                        }
-                    }
-                    model_ids.add(job.model_id)
-                    for model_id in sorted(model_ids):
-                        cover_result = _attach_capture_cover(
-                            session,
-                            row.model_copy(update={"resulting_model_id": model_id}),
-                        )
-                        if cover_result is False:
-                            row.error_code = "capture_cover_attach_pending"
-                            row.retryable = True
-                        elif isinstance(
-                            cover_result, source_covers.SourceCoverCandidate
-                        ):
-                            cover_writes.append(cover_result)
-                    positions = session.exec(
-                        select(CaptureUploadSlot.image_position)
-                        .where(
-                            CaptureUploadSlot.inbox_item_id == item_id,
-                            CaptureUploadSlot.role == "cover",
-                            CaptureUploadSlot.image_position > 0,
-                        )
-                        .order_by(CaptureUploadSlot.image_position)
-                    ).all()
-                    for position in positions:
-                        assert position is not None
-                        for model_id in sorted(model_ids):
-                            image_result = _attach_capture_cover(
-                                session,
-                                row.model_copy(update={"resulting_model_id": model_id}),
-                                position=position,
-                            )
-                            if image_result is False:
-                                row.error_code = "capture_cover_attach_pending"
-                                row.retryable = True
-                            elif isinstance(
-                                image_result, source_covers.SourceCoverCandidate
-                            ):
-                                cover_writes.append(image_result)
-                    if not row.retryable:
-                        stale_images = _prepare_stale_gallery(session, cover_writes)
+                    images = _prepare_images(session, row, item_id, job.model_id)
                 # Byte publication above precedes the short authority transaction.
                 # Never clean staging or commit completion across a retry.
                 if not _lock_import_completion(session, item_id, execution):
@@ -256,26 +323,7 @@ def finish_import(
                     # this stale execution cannot publish or remove any cover.
                     session.rollback()
                     return
-                # Local staging is removed before source/cover locks or any
-                # storage anchor. Candidate preparation never touched it.
-                if row.staging_key and not row.retryable:
-                    if disposal.release_inbox_staging(session, row):
-                        row.staging_key = None
-                    else:
-                        row.error_code = "capture_upload_cleanup_pending"
-                        row.retryable = True
-                for cover_write in cover_writes:
-                    source_covers.attach_candidate(session, cover_write)
-                for stale in stale_images:
-                    source_covers.detach_stale_image(session, stale)
-                if not row.retryable and not capture_slots.cleanup_capture_slots(
-                    session,
-                    row,
-                    durable_only=True,
-                    cover_candidates=tuple(cover_writes),
-                ):
-                    row.error_code = "capture_upload_cleanup_pending"
-                    row.retryable = True
+                _release_imported_capture(session, row, images)
             else:
                 if not _lock_import_completion(session, item_id, execution):
                     session.rollback()
@@ -291,18 +339,7 @@ def finish_import(
                 row.retryable = True
             row.updated_at = utcnow()
             session.add(row)
-        try:
-            session.flush()
-            for cover_write in cover_writes:
-                source_covers.adopt_candidate(session, cover_write)
-            for stale in stale_images:
-                source_covers.retire_stale_image(session, stale)
-            session.commit()
-        except Exception:
-            session.rollback()
-            for cover_write in cover_writes:
-                abandon_publication(session, cover_write.publication)
-            raise
+        _commit_completion(session, images)
 
 
 def record_v2_results(

@@ -13,7 +13,7 @@ import zipfile
 from collections.abc import Iterator
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from printstash_core.imports import CaptureManifest, ResolvedAsset, StagedAsset
 from printstash_core.imports.contracts import CaptureFile
@@ -81,13 +81,27 @@ def zip_result_key(source_selection_id: str, entry_name: str) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+class ImportContext(TypedDict):
+    """What one attempt reads from the stored item before it touches any source."""
+
+    manifest: dict[str, Any]
+    selected: list[str]
+    source_url: str
+    staging_key: str | None
+    job_id: str
+    collection_path: str | None
+    tags: str | None
+    owner_id: int
+    slot_storage: dict[str, str]
+
+
 class InboxBatchImport:
     """Consume a Pending Import's durable selections one disposable unit at a time."""
 
     def __init__(
         self,
         item_id: int,
-        context: dict[str, Any],
+        context: ImportContext,
         factory: SessionFactory,
         job: JobContext,
     ) -> None:

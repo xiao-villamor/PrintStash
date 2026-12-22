@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import BinaryIO
 
 from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core.config import settings
 from app.core.errors import OperationError
@@ -35,6 +36,7 @@ from app.modules.library import source_covers
 from app.modules.media.source_cover_processing import process_source_cover_upload
 from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
+    StorageBackend,
     StorageCollisionError,
     StorageTier,
 )
@@ -243,6 +245,171 @@ def _receipt_from_json(value: str | None) -> CreationReceipt | None:
         return None
 
 
+@dataclass(frozen=True)
+class _ProvenUpload:
+    """A slot's published object, whose receipt still names this storage."""
+
+    slot_id: str
+    sha256: str
+    receipt: CreationReceipt
+
+
+def _receipt_order(receipt: CreationReceipt) -> tuple[str, str, str]:
+    """The one order in which storage locators are locked."""
+    return receipt.backend, receipt.namespace, receipt.key
+
+
+def _slot_lease(slot: CaptureUploadSlot) -> SelectOfScalar[StagingLease]:
+    return select(StagingLease).where(
+        (StagingLease.capture_upload_slot_id == slot.id)
+        | (StagingLease.capture_upload_slot_origin_id == slot.id)
+    )
+
+
+def _release_refusal(session: Session, row: InboxItem) -> str | None:
+    """Lock Job then item, and say why the capture is not free to release."""
+    # Claim and release share Job -> Inbox authority. An older execution's
+    # receipt remains a source custodian until its descriptor is closed.
+    if row.job_id is not None:
+        job = registry.lock_execution(session, row.job_id)
+        if job is None or job.state not in TERMINAL_STATES:
+            return "capture import job is not terminal"
+    current_binding = session.exec(
+        select(InboxItem.job_id).where(InboxItem.id == row.id).with_for_update()
+    ).first()
+    if current_binding != row.job_id:
+        return "capture import job changed"
+    active_source = session.exec(
+        select(IngestionScratchWindow.id)
+        .join(Job, col(Job.id) == col(IngestionScratchWindow.origin_job_id))
+        .where(Job.subject_key == f"inbox_item/{row.id}")
+        .limit(1)
+    ).first()
+    if active_source is not None:
+        return "capture import still reads its source"
+    return None
+
+
+def _prove_upload(
+    session: Session,
+    backend: StorageBackend,
+    slot: CaptureUploadSlot,
+    deletion_tier: StorageTier,
+    *,
+    durable_only: bool,
+) -> _ProvenUpload | None:
+    """Settle one slot's staging and prove its object, or None when it has none.
+
+    Raises when either cannot be proven, which keeps the slot and its lease.
+    """
+    lease = session.exec(_slot_lease(slot)).first()
+    if lease is None:
+        raise ValueError("capture upload slot lease missing")
+    if durable_only and (
+        slot.state != CaptureUploadSlotState.UPLOADED
+        or lease.device is not None
+        or lease.inode is not None
+    ):
+        # A terminal completion holds domain authority. Partial spools
+        # and missing receipts stay with their durable staging owner;
+        # recovery performs their provider/filesystem work separately.
+        raise ValueError("capture upload cleanup requires recovery")
+    if slot.state != CaptureUploadSlotState.UPLOADED:
+        # A crash can leave bytes published while both receipt columns
+        # are still empty. Reconcile before considering the slot safe
+        # to remove. If no object exists, the durable intent is clean;
+        # if an object exists but cannot be adopted, keep ownership.
+        recovered = staging_leases.reconcile_capture_slot(session, backend, slot)
+        if (
+            not recovered
+            and slot.storage_key
+            and backend.object_info(slot.storage_key) is not None
+        ):
+            raise ValueError("capture upload receipt missing")
+    # A pending request can die after writing the deterministic spool
+    # but before publication. Release that exact inode before its
+    # lease/slot rows are removed; replacements remain untouched.
+    # The lease may already belong to the background job, in which
+    # case capture_upload_slot_id is intentionally NULL and the
+    # origin column is the only durable slot identity left. Passing
+    # the exact row avoids looking it up through the pre-import owner.
+    if not durable_only and not staging_leases.remove_capture_slot_staging(
+        session, lease=lease
+    ):
+        raise ValueError("capture upload staging cleanup failed")
+    receipt = _receipt_from_json(slot.receipt_json)
+    if slot.state != CaptureUploadSlotState.UPLOADED:
+        return None
+    if receipt is None:
+        raise ValueError("capture upload receipt missing")
+    expected_namespace = backend.namespace_for(receipt.key)
+    expected_ref = provider_ref_for_backend(backend, namespace=expected_namespace)
+    if (
+        receipt.backend != backend.backend_name
+        or receipt.namespace != expected_namespace
+        or receipt.provider_ref not in (None, expected_ref)
+    ):
+        raise ValueError("capture upload receipt provider mismatch")
+    if (
+        not durable_only
+        and deletion_tier is StorageTier.VERIFIED
+        and not backend.creation_matches(receipt)
+    ):
+        raise ValueError("capture upload receipt no longer matches")
+    return _ProvenUpload(
+        slot.id, slot.sha256, replace(receipt, provider_ref=expected_ref)
+    )
+
+
+def _lock_release(
+    session: Session,
+    row: InboxItem,
+    slots: list[CaptureUploadSlot],
+    uploads: list[_ProvenUpload],
+    cover_candidates: tuple[source_covers.SourceCoverCandidate, ...],
+) -> None:
+    """Lock the slots, their leases, then every locator the release will touch."""
+    session.exec(
+        select(CaptureUploadSlot)
+        .where(CaptureUploadSlot.inbox_item_id == row.id)
+        .with_for_update()
+    ).all()
+    for slot in slots:
+        session.exec(_slot_lease(slot).with_for_update()).all()
+    if cover_candidates:
+        receipts = [upload.receipt for upload in uploads]
+        for candidate in cover_candidates:
+            receipts.append(candidate.publication.receipt)
+            if candidate.previous is not None:
+                receipts.append(candidate.previous.receipt)
+        for receipt in sorted(receipts, key=_receipt_order):
+            lock_publication_locator(
+                session,
+                backend=receipt.backend,
+                namespace=receipt.namespace,
+                key=receipt.key,
+            )
+
+
+def _delete_slots(session: Session, slots: list[CaptureUploadSlot]) -> None:
+    for slot in slots:
+        lease = session.exec(_slot_lease(slot)).first()
+        if lease is not None:
+            session.delete(lease)
+    # Flush lease removals before deleting their parent slots; on SQLite
+    # the slot FK cascade otherwise races the ORM's pending lease DELETE.
+    session.flush()
+    for slot in slots:
+        session.delete(slot)
+    session.flush()
+    # Keep caller-held slot objects usable after the commit. SQLAlchemy
+    # expires persistent instances on commit; an object whose row was
+    # intentionally deleted would otherwise raise ObjectDeletedError when
+    # a request/test reads its already-known id for a postcondition.
+    for slot in slots:
+        session.expunge(slot)
+
+
 def cleanup_capture_slots(
     session: Session,
     row: InboxItem,
@@ -257,34 +424,14 @@ def cleanup_capture_slots(
     """
     if row.id is None:
         return False
-
-    def refuse(reason: str) -> bool:
+    refusal = _release_refusal(session, row)
+    if refusal is not None:
         logger.warning(
             "capture upload cleanup refused inbox_item_id=%s reason=%s",
             row.id,
-            reason,
+            refusal,
         )
         return False
-
-    # Claim and release share Job -> Inbox authority. An older execution's
-    # receipt remains a source custodian until its descriptor is closed.
-    if row.job_id is not None:
-        job = registry.lock_execution(session, row.job_id)
-        if job is None or job.state not in TERMINAL_STATES:
-            return refuse("capture import job is not terminal")
-    current_binding = session.exec(
-        select(InboxItem.job_id).where(InboxItem.id == row.id).with_for_update()
-    ).first()
-    if current_binding != row.job_id:
-        return refuse("capture import job changed")
-    active_source = session.exec(
-        select(IngestionScratchWindow.id)
-        .join(Job, col(Job.id) == col(IngestionScratchWindow.origin_job_id))
-        .where(Job.subject_key == f"inbox_item/{row.id}")
-        .limit(1)
-    ).first()
-    if active_source is not None:
-        return refuse("capture import still reads its source")
     slots = list(
         session.exec(
             select(CaptureUploadSlot).where(CaptureUploadSlot.inbox_item_id == row.id)
@@ -301,151 +448,40 @@ def cleanup_capture_slots(
         intent.id for intent in session.exec(select(StorageDeleteIntent)).all()
     }
     created_intents: list[StorageDeleteIntent] = []
-    validated_receipts: list[tuple[str, str, CreationReceipt]] = []
+    uploads: list[_ProvenUpload] = []
     try:
         # Do not relinquish any slot ownership until every deletion intent is
         # durable. Compensate intents made in this caller transaction on a
         # later failure, rather than using a SQLite SAVEPOINT (whose release
         # can commit an otherwise rollbackable implicit transaction).
         for slot in slots:
-            lease = session.exec(
-                select(StagingLease).where(
-                    (StagingLease.capture_upload_slot_id == slot.id)
-                    | (StagingLease.capture_upload_slot_origin_id == slot.id)
-                )
-            ).first()
-            if lease is None:
-                raise ValueError("capture upload slot lease missing")
-            if durable_only and (
-                slot.state != CaptureUploadSlotState.UPLOADED
-                or lease.device is not None
-                or lease.inode is not None
-            ):
-                # A terminal completion holds domain authority. Partial spools
-                # and missing receipts stay with their durable staging owner;
-                # recovery performs their provider/filesystem work separately.
-                raise ValueError("capture upload cleanup requires recovery")
-            if slot.state != CaptureUploadSlotState.UPLOADED:
-                # A crash can leave bytes published while both receipt columns
-                # are still empty. Reconcile before considering the slot safe
-                # to remove. If no object exists, the durable intent is clean;
-                # if an object exists but cannot be adopted, keep ownership.
-                recovered = staging_leases.reconcile_capture_slot(
-                    session, backend, slot
-                )
-                if (
-                    not recovered
-                    and slot.storage_key
-                    and backend.object_info(slot.storage_key) is not None
-                ):
-                    raise ValueError("capture upload receipt missing")
-            # A pending request can die after writing the deterministic spool
-            # but before publication. Release that exact inode before its
-            # lease/slot rows are removed; replacements remain untouched.
-            # The lease may already belong to the background job, in which
-            # case capture_upload_slot_id is intentionally NULL and the
-            # origin column is the only durable slot identity left. Passing
-            # the exact row avoids looking it up through the pre-import owner.
-            if not durable_only and not staging_leases.remove_capture_slot_staging(
-                session, lease=lease
-            ):
-                raise ValueError("capture upload staging cleanup failed")
-            receipt = _receipt_from_json(slot.receipt_json)
-            if slot.state != CaptureUploadSlotState.UPLOADED:
-                continue
-            if receipt is None:
-                raise ValueError("capture upload receipt missing")
-            expected_namespace = backend.namespace_for(receipt.key)
-            expected_ref = provider_ref_for_backend(
-                backend, namespace=expected_namespace
+            upload = _prove_upload(
+                session, backend, slot, deletion_tier, durable_only=durable_only
             )
-            if (
-                receipt.backend != backend.backend_name
-                or receipt.namespace != expected_namespace
-                or receipt.provider_ref not in (None, expected_ref)
-            ):
-                raise ValueError("capture upload receipt provider mismatch")
-            if (
-                not durable_only
-                and deletion_tier is StorageTier.VERIFIED
-                and not backend.creation_matches(receipt)
-            ):
-                raise ValueError("capture upload receipt no longer matches")
-            validated_receipts.append(
-                (slot.id, slot.sha256, replace(receipt, provider_ref=expected_ref))
-            )
+            if upload is not None:
+                uploads.append(upload)
         # Lock all domain owners before acquiring any locator anchor. Their
         # deletion happens only after every exact outbox insert succeeds, so
         # a failed later insert leaves the original slot/lease rows intact.
         session.flush()
-        session.exec(
-            select(CaptureUploadSlot)
-            .where(CaptureUploadSlot.inbox_item_id == row.id)
-            .with_for_update()
-        ).all()
-        for slot in slots:
-            session.exec(
-                select(StagingLease)
-                .where(
-                    (StagingLease.capture_upload_slot_id == slot.id)
-                    | (StagingLease.capture_upload_slot_origin_id == slot.id)
-                )
-                .with_for_update()
-            ).all()
-        if cover_candidates:
-            receipts = [receipt for _slot_id, _sha256, receipt in validated_receipts]
-            for candidate in cover_candidates:
-                receipts.append(candidate.publication.receipt)
-                if candidate.previous is not None:
-                    receipts.append(candidate.previous.receipt)
-            for receipt in sorted(
-                receipts,
-                key=lambda receipt: (receipt.backend, receipt.namespace, receipt.key),
-            ):
-                lock_publication_locator(
-                    session,
-                    backend=receipt.backend,
-                    namespace=receipt.namespace,
-                    key=receipt.key,
-                )
+        _lock_release(session, row, slots, uploads, cover_candidates)
         # Every probe/spool operation and domain mutation above precedes the
         # first storage anchor. Attach only validated exact receipts below.
-        for slot_id, sha256, receipt in sorted(
-            validated_receipts,
-            key=lambda item: (item[2].backend, item[2].namespace, item[2].key),
+        for upload in sorted(
+            uploads, key=lambda upload: _receipt_order(upload.receipt)
         ):
             intent = enqueue_prevalidated_receipt(
                 session,
-                receipt,
+                upload.receipt,
                 object_kind="capture_upload_slot",
-                sha256=sha256,
+                sha256=upload.sha256,
                 resource_kind="capture_upload_slot",
-                resource_id=slot_id,
+                resource_id=upload.slot_id,
                 authorization=deletion_tier,
             )
             if intent.id not in existing_intent_ids:
                 created_intents.append(intent)
-        for slot in slots:
-            lease = session.exec(
-                select(StagingLease).where(
-                    (StagingLease.capture_upload_slot_id == slot.id)
-                    | (StagingLease.capture_upload_slot_origin_id == slot.id)
-                )
-            ).first()
-            if lease is not None:
-                session.delete(lease)
-        # Flush lease removals before deleting their parent slots; on SQLite
-        # the slot FK cascade otherwise races the ORM's pending lease DELETE.
-        session.flush()
-        for slot in slots:
-            session.delete(slot)
-        session.flush()
-        # Keep caller-held slot objects usable after the commit. SQLAlchemy
-        # expires persistent instances on commit; an object whose row was
-        # intentionally deleted would otherwise raise ObjectDeletedError when
-        # a request/test reads its already-known id for a postcondition.
-        for slot in slots:
-            session.expunge(slot)
+        _delete_slots(session, slots)
     except Exception as exc:
         for intent in created_intents:
             session.delete(intent)
