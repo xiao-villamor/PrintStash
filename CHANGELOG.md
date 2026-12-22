@@ -63,6 +63,7 @@
 - A swipe over a 3D preview scrolls the page while the model is still loading. Previously the preview captured the swipe until it finished.
 - Destructive confirmation buttons are high-contrast again in both themes, including on hover.
 - Backup verification, upload, adoption and restore now refuse the same damaged archives. A wrong checksum, a cut-off end or extra data after the archive used to pass, and some damage stopped a Vault audit before it reached the remaining backups.
+- Uploading a damaged backup, or one from an installation that keeps its files somewhere else, now explains why it was refused instead of showing an error code.
 - A backup that changed after PrintStash took ownership of it now fails verification, and its last verified time stays at the last good check.
 - Backup archives that contain printer telemetry can now be uploaded.
 - Backup verification now flags incomplete storage metadata, duplicate destination keys and undeclared files before recovery. Restore now also rejects version 3 entries missing `provider` and version 2 manifests missing `file_count`. PrintStash still reads numeric and text version numbers.

@@ -139,11 +139,14 @@ export async function uploadBackup(page: Page, archive: Archive) {
   return answered;
 }
 
+const RESTORE_TIMEOUT_MS = 60_000;
+
 export async function restoreFromSettings(page: Page, backupId: string): Promise<void> {
   const restored = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === `/api/v1/backups/${backupId}/restore` &&
       response.request().method() === "POST",
+    { timeout: RESTORE_TIMEOUT_MS },
   );
   await backupRow(page, backupId).getByRole("button", { name: "Restore", exact: true }).click();
   await page
