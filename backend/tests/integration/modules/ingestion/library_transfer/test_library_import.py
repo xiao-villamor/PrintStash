@@ -16,6 +16,8 @@ from sqlmodel import Session, select, update
 from app.core.time import utcnow
 from app.db.models import (
     CapacityReservation,
+    File,
+    FileType,
     Model,
     ModelStar,
     PrintJob,
@@ -26,6 +28,7 @@ from app.modules.ingestion.library_transfer import (
     library_export,
     library_import,
 )
+from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import (
     build_print_job,
     build_user,
@@ -96,6 +99,35 @@ class TestImportArchive:
             assert result2["imported_jobs"] == 0
         finally:
             archive_path.unlink(missing_ok=True)
+
+    @pytest.mark.parametrize("file_type", FileType)
+    def test_brings_back_an_artifact_of_every_file_type(
+        self, db_session, auth_headers, tmp_path, file_type
+    ):
+        user, _, file_row = seed_library(db_session, tmp_path)
+        file_row.file_type = file_type
+        file_row.original_filename = f"part.{file_type.value}"
+        db_session.add(file_row)
+        db_session.commit()
+        archive_path = library_export.create_archive(db_session, user)
+        rewrite_manifest(
+            archive_path,
+            lambda manifest: manifest["models"][0].update({"hash": "e" * 64}),
+        )
+
+        result = library_import.import_archive(db_session, archive_path, user)
+
+        assert result["created_files"] == 1
+        imported = db_session.exec(
+            select(File)
+            .join(Model, Model.id == File.model_id)
+            .where(Model.hash == "e" * 64)
+        ).one()
+        assert imported.file_type is file_type
+        assert imported.original_filename == file_row.original_filename
+        assert get_backend().read_bytes(imported.path) == get_backend().read_bytes(
+            file_row.path
+        )
 
     def test_re_importing_the_same_archive_changes_nothing(
         self, db_session: Session, auth_headers: dict[str, str], tmp_path: Path
