@@ -39,7 +39,7 @@ const alert = (page: Page, text: string) =>
     element.textContent = message;
     document.body.append(element);
   }, text);
-const screen = { address: "/", facts: [], alerts: [], deep: false };
+const screen = { address: "/", facts: [], absent: [], alerts: [], deep: false };
 const kinds = (watch: Watch) => {
   const { problems, notices } = watch.evidence();
   return compareProblems(problems, notices, screen).map(({ kind }) => kind);

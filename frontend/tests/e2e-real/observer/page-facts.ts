@@ -78,14 +78,16 @@ function treeFacts(page: Node): Fact[] {
   return [{ name: everything ? "tree" : "folder tree", values, complete }];
 }
 
-function libraryFacts(main: Node): Fact[] {
+type Reading = { facts: Fact[]; absent: string[] };
+
+function readLibrary(main: Node): Reading {
   const cards = matches(
     find(main, "article").flatMap((card) => find(card, "checkbox")),
     /^Select (.*)$/,
   );
   const [total] = matches(find(main, "radio"), /^All ([\d,]+)$/);
   const count = total === undefined ? null : total.replaceAll(",", "");
-  return [
+  const facts = [
     { name: "cards", values: cards, complete: String(cards.length) === count },
     ...(count === null ? [] : [{ name: "total", values: [count], complete: true }]),
     {
@@ -94,12 +96,22 @@ function libraryFacts(main: Node): Fact[] {
       complete: count !== null && !find(main, "button", MORE).length,
     },
   ];
+  const absent = [
+    ...(count === null ? ["total"] : []),
+    ...(cards.length || count === "0" ? [] : ["cards"]),
+  ];
+  return { facts, absent };
 }
 
-function trashFacts(main: Node): Fact[] {
+function readTrash(main: Node): Reading {
   const complete = !find(main, "button", MORE).length;
-  const boxes = find(main, "checkbox");
-  return [
+  const boxes = find(main, "checkbox", /^Select deleted /);
+  const empty = find(main, "region", /^Deleted items$/).some((region) =>
+    /\bis empty\b/.test(wording(region)),
+  );
+  if (!boxes.length && !empty)
+    return { facts: [], absent: ["deleted Models", "deleted collections"] };
+  const facts = [
     { name: "deleted Models", values: matches(boxes, /^Select deleted model (.*)$/), complete },
     {
       name: "deleted collections",
@@ -107,20 +119,17 @@ function trashFacts(main: Node): Fact[] {
       complete,
     },
   ];
+  return { facts, absent: [] };
 }
 
-function modelFacts(main: Node): Fact[] {
+function readModel(main: Node): Reading {
   const fact = (name: string, values: string[]): Fact => ({ name, values, complete: true });
   const facts: Fact[] = [];
-  if (!find(main, "textbox", /^Model name$/).length) {
-    const headings = find(main, "heading").filter(({ states }) => states.includes("[level=1]"));
-    facts.push(
-      fact(
-        "name",
-        headings.map(({ name }) => name),
-      ),
-    );
-  }
+  const editing = find(main, "textbox", /^Model name$/).length > 0;
+  const titles = find(main, "heading")
+    .filter(({ states }) => states.includes("[level=1]"))
+    .map(({ name }) => name);
+  if (!editing && titles.length) facts.push(fact("name", titles));
   const [favorite] = find(main, "button", /^(?:Add|Remove) .* (?:to|from) favorites$/);
   if (favorite) facts.push(fact("favorite", [String(favorite.name.startsWith("Remove"))]));
   const [print] = find(main, "tab", /^Print(?: \d+)?$/);
@@ -134,7 +143,16 @@ function modelFacts(main: Node): Fact[] {
   }
   if (collection) facts.push(fact("collection", matches(find(collection, "link"), /^(.*)$/)));
   if (tags) facts.push(fact("tags", tagsOf(tags)));
-  return facts;
+  const elsewhere = find(main, "tab").some(
+    ({ name, states }) => name !== "Overview" && states.includes("[selected]"),
+  );
+  const absent = [
+    ...(editing ? [] : ["name"]),
+    "favorite",
+    "revisions",
+    ...(elsewhere ? [] : ["description", "collection", "tags"]),
+  ].filter((name) => !facts.some((one) => one.name === name));
+  return { facts, absent };
 }
 
 const tagsOf = (tags: Node): string[] =>
@@ -143,22 +161,27 @@ const tagsOf = (tags: Node): string[] =>
     .flatMap((child) => (child.children.length ? tagsOf(child) : [wording(child)]))
     .filter(Boolean);
 
+const BLANK: Node = { role: "main", name: "", states: "", text: "", children: [] };
+
+function readerOf(pathname: string, query: URLSearchParams) {
+  if (pathname === "/") return readLibrary;
+  if (/^\/models\/\d+$/.test(pathname)) return readModel;
+  return pathname === "/settings" && query.get("section") === "trash" ? readTrash : null;
+}
+
 /** What the page at an address tells the user, as far as the observer can read it. */
 export function factsOf(address: string, snapshot: string): Shown {
   const page = parse(snapshot);
   const { pathname, searchParams } = new URL(address, "http://page");
   const [main] = find(page, "main");
-  const alerts = find(page, "alert").map(wording);
-  const place = () => {
-    if (!main) return [];
-    if (pathname === "/") return libraryFacts(main);
-    if (/^\/models\/\d+$/.test(pathname)) return modelFacts(main);
-    if (pathname === "/settings" && searchParams.get("section") === "trash")
-      return trashFacts(main);
-    return [];
-  };
+  const alerts = find(page, "alert").map(wording).filter(Boolean);
+  const covered =
+    !main && ["dialog", "alertdialog", "menu"].some((role) => find(page, role).length);
+  const reader = readerOf(pathname, searchParams);
+  const { facts, absent }: Reading =
+    reader && !covered ? reader(main ?? BLANK) : { facts: [], absent: [] };
   const deep = find(page, "button", /^Include subfolders$/).some(({ states }) =>
     states.includes("[pressed]"),
   );
-  return { address, alerts, deep, facts: [...treeFacts(page), ...place()] };
+  return { address, alerts, deep, absent, facts: [...treeFacts(page), ...(main ? facts : [])] };
 }

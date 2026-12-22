@@ -9,6 +9,7 @@ import {
   type Fact,
   type Kind,
   type Problem,
+  type Shown,
   type Stored,
   type StoredModel,
 } from "../e2e-real/observer/judge";
@@ -36,7 +37,7 @@ const gear = (changes: Partial<StoredModel> = {}): StoredModel => ({
 });
 const cards = (...values: string[]): Fact => ({ name: "cards", values, complete: true });
 
-type Reload = { facts: Fact[] | null };
+type Reload = { [View in "facts" | "absent"]: Shown[View] | null };
 type Failure = { read: Error | null; lost: boolean };
 type Waits = { page: string | null };
 
@@ -55,8 +56,14 @@ function installation() {
     commands: ["seen"].slice(1),
     files: [{ path: "old.gcode", sha256: "old", fresh: false }],
   };
-  const page = { address: "/", facts: [cards("Gear")], alerts: ["seen"].slice(1), deep: false };
-  const reload: Reload = { facts: null };
+  const page: Shown = {
+    address: "/",
+    facts: [cards("Gear")],
+    absent: [],
+    alerts: [],
+    deep: false,
+  };
+  const reload: Reload = { facts: null, absent: null };
   const failure: Failure = { read: null, lost: false };
   const waits: Waits = { page: null };
   const views: Views = {
@@ -69,7 +76,12 @@ function installation() {
       files: structuredClone(printer.files),
     }),
     shown: async () => structuredClone(page),
-    reloaded: async () => structuredClone({ ...page, facts: reload.facts ?? page.facts }),
+    reloaded: async () =>
+      structuredClone({
+        ...page,
+        facts: reload.facts ?? page.facts,
+        absent: reload.absent ?? page.absent,
+      }),
     evidence: () => ({ problems: [...problems], notices: [...notices] }),
     work: async () => ({ open: [...open], failed: [...failed] }),
     waiting: () => waits.page,
@@ -224,6 +236,15 @@ const SCENES = {
     right: ({ show }) =>
       show(cards("Gear"), { name: "folders", values: ["Parts"], complete: true }),
     wrong: ({ show }) => show(cards("Gear"), { name: "folders", values: [], complete: true }),
+  },
+  "page-incomplete": {
+    right: ({ page }) => {
+      page.absent = ["total"];
+      page.alerts = ["Could not load the Library"];
+    },
+    wrong: ({ page }) => {
+      page.absent = ["total"];
+    },
   },
   "reload-disagrees": {
     right: ({ reload }) => {
@@ -519,6 +540,12 @@ describe("observer", () => {
     world.stored.models = [gear({ description: "Changed" })];
     expect(kindsOf(await observer.check())).toEqual(["field-changed"]);
     expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+  });
+  it("judges how complete a page loaded again is", async () => {
+    const world = installation();
+    const observer = await createObserver(world.views, LIMITS);
+    world.reload.absent = ["total"];
+    expect(kindsOf(await observer.check())).toEqual(["page-incomplete"]);
   });
   it("names the page facts it judged", async () => {
     const world = installation();

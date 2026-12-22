@@ -68,6 +68,14 @@ A page learns of its own user's actions at once, and of anybody else's from a pe
 refresh, seen 5 to 12 s later. If a generator acts through another session, pass a
 `patienceMs` above that, or the open page is reported as `page-disagrees`.
 
+## A page that is not drawn
+
+The Library, a Model and Trash each have facts that a drawn page must show, such as the count
+of the Library or the name of a Model. A page that still lacks one when the patience ends is
+`page-incomplete`, whether it is blank, a skeleton or half drawn. A page with an alert has
+told its user, and a Model that is not stored owes nothing. The page loaded again follows the
+same rule.
+
 ## After a lost response
 
 Two worlds are possible until a check: the action took effect in full, or not at all.

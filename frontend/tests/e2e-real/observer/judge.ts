@@ -14,6 +14,7 @@ export const KINDS = [
   "work-failed",
   "api-error",
   "page-disagrees",
+  "page-incomplete",
   "reload-disagrees",
   "command-missing",
   "command-extra",
@@ -42,8 +43,17 @@ export type Stored = {
  * holds more than it lists, and then only what is listed can be judged.
  */
 export type Fact = { name: string; values: string[]; complete: boolean };
-/** `deep` is whether the Library says that it includes the Models of subfolders. */
-export type Shown = { address: string; facts: Fact[]; alerts: string[]; deep: boolean };
+/**
+ * What a page shows. `deep` is whether the Library says that it includes the Models of
+ * subfolders. `absent` names the facts that a drawn page of this address has, and this one lacks.
+ */
+export type Shown = {
+  address: string;
+  facts: Fact[];
+  absent: string[];
+  alerts: string[];
+  deep: boolean;
+};
 
 /**
  * The commands a printer received since the last verdict, and every file it holds now.
@@ -368,6 +378,11 @@ function scopeOf(url: URL, deep: boolean, { models, collections }: Stored): Scop
 const names = (entries: { name: string }[]) => entries.map(({ name }) => name);
 const leaves = (entries: StoredCollection[]) => entries.map(({ path }) => leaf(path));
 
+const modelAt = (address: string, { models }: Stored) => {
+  const id = /^\/models\/(\d+)$/.exec(new URL(address, "http://page").pathname)?.[1];
+  return { asked: id !== undefined, model: models.find((entry) => String(entry.id) === id) };
+};
+
 function owedBy(
   address: string,
   deep: boolean,
@@ -406,9 +421,8 @@ function owedBy(
     exact: scope !== null,
   });
   if (scope) owed.set("total", { values: [String(models.length)], exact: true });
-  const id = /^\/models\/(\d+)$/.exec(url.pathname)?.[1];
-  const model = stored.models.find((entry) => String(entry.id) === id);
-  if (id === undefined) return owed;
+  const { asked, model } = modelAt(address, stored);
+  if (!asked) return owed;
   const only = (value: string | null | undefined) => ({
     values: value ? [value] : [],
     exact: true,
@@ -422,10 +436,26 @@ function owedBy(
   return owed;
 }
 
+function undrawn({ address, absent, alerts }: Shown, stored: Stored): Discrepancy[] {
+  const { asked, model } = modelAt(address, stored);
+  if (alerts.length || (asked && !model)) return [];
+  const owed = absent.filter((name) => name !== "collection" || model?.collection);
+  if (!owed.length) return [];
+  return [
+    {
+      kind: "page-incomplete",
+      subject: `page at ${address}`,
+      expected: `${say(owed)}, or an alert`,
+      found: "neither",
+    },
+  ];
+}
+
 /** Everything a page shows that the store does not hold, or leaves out. */
-export function compareShown({ address, facts, deep }: Shown, stored: Stored): Discrepancy[] {
+export function compareShown(shown: Shown, stored: Stored): Discrepancy[] {
+  const { address, facts, deep } = shown;
   const owed = owedBy(address, deep, stored);
-  return facts.flatMap(({ name, values, complete }) => {
+  const wrong = facts.flatMap(({ name, values, complete }) => {
     const rule = owed.get(name);
     if (!rule) return [];
     const extra = minus(values, rule.values, sameText);
@@ -440,6 +470,7 @@ export function compareShown({ address, facts, deep }: Shown, stored: Stored): D
       },
     ];
   });
+  return [...wrong, ...undrawn(shown, stored)];
 }
 
 /** Everything that a page shows differently once it is loaded again. */

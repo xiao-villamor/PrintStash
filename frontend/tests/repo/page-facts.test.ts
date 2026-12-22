@@ -132,7 +132,7 @@ describe("page facts", () => {
     expect(subjects(at, wrong)).toContain(fact);
   });
   it("notices an absent card although the count is right for the store", () => {
-    expect(subjects("/", ROOT.replace(card("bracket"), ""))).toEqual([]);
+    expect(subjects("/", ROOT.replace(card("bracket"), ""))).toEqual(["page"]);
     expect(subjects("/", ROOT.replace(card("bracket"), "").replace("All 1", "All 0"))).toEqual([
       "cards",
       "total",
@@ -151,6 +151,89 @@ describe("page facts", () => {
     const pressed = '  - button "Include subfolders" [pressed]\n  - radio';
     expect(subjects("/", deep.replace("  - radio", pressed))).toEqual([]);
     expect(subjects("/", ROOT.replace("  - radio", pressed))).toEqual(["cards", "total"]);
+  });
+  describe("incomplete pages", () => {
+    const MODEL = ["name", "favorite", "revisions", "description", "collection", "tags"];
+    const READERS = [
+      { page: "the Library", address: "/", all: ["total", "cards"] },
+      { page: "a collection", address: COLLECTION, all: ["total", "cards"] },
+      { page: "a Model", address: "/models/2", all: MODEL },
+      {
+        page: "Trash",
+        address: "/settings?section=trash",
+        all: ["deleted Models", "deleted collections"],
+      },
+    ];
+    const VIEWS = READERS.flatMap((reader) => [
+      { ...reader, view: "a blank main", snapshot: `${TREE}- main` },
+      { ...reader, view: "no main", snapshot: TREE },
+      { ...reader, view: "nothing at all", snapshot: "" },
+      { ...reader, view: "a skeleton", snapshot: `${TREE}- main:\n  - status: Loading\n` },
+    ]);
+    const kinds = (address: string, snapshot: string) =>
+      compareShown(factsOf(address, snapshot), stored).map(({ kind }) => kind);
+
+    it.each(VIEWS)("are reported for $view in $page", ({ address, all, snapshot }) => {
+      expect(factsOf(address, snapshot).absent).toEqual(all);
+      expect(kinds(address, snapshot)).toEqual(["page-incomplete"]);
+    });
+    it.each(VIEWS)("are accepted for $view in $page with an alert", ({ address, snapshot }) => {
+      const told = `${snapshot}\n- alert: Something went wrong`;
+      expect(kinds(address, told)).toEqual([]);
+    });
+    it("are reported beside an empty alert region", () => {
+      expect(kinds("/", "- alert")).toEqual(["page-incomplete"]);
+    });
+    it("are reported for a Library without its count", () => {
+      const waiting = ROOT.replace('radio "All 1"', 'radio "All"');
+      expect(factsOf("/", waiting).absent).toEqual(["total"]);
+      expect(kinds("/", waiting)).toEqual(["page-incomplete"]);
+    });
+    it.each([
+      { fact: "name", lines: / {2}- 'heading.*\n/ },
+      { fact: "favorite", lines: / {2}- 'button "Remove.*\n/ },
+      { fact: "revisions", lines: / {2}- tab "Print 2"\n/ },
+      { fact: "description", lines: / {4}- term: Description\n.*\n/ },
+      { fact: "collection", lines: / {4}- term: Collection\n.*\n.*\n.*\n/ },
+      { fact: "tags", lines: / {4}- term: Tags\n[^]*$/ },
+    ])("are reported for a Model without its $fact", ({ fact, lines }) => {
+      const part = DETAIL.replace(lines, "");
+      expect(part).not.toBe(DETAIL);
+      expect(factsOf("/models/2", part).absent).toEqual([fact]);
+      expect(kinds("/models/2", part)).toEqual(["page-incomplete"]);
+    });
+    it("do not include a Model that no longer exists", () => {
+      expect(kinds("/models/3", `${TREE}- main`)).toEqual([]);
+    });
+    it("do not include the collection of a Model outside collections", () => {
+      const outside = DETAIL.replace(/ {4}- term: Collection\n.*\n.*\n.*\n/, "")
+        .replaceAll('gear: \\"big\\"', "bracket")
+        .replace("Remove bracket from", "Add bracket to")
+        .replace("Print 2", "Print 1")
+        .replace('"Print: two"', '\n      - button "Add description"')
+        .replace("      - text: petg\n      - text: spare\n", "");
+      expect(kinds("/models/1", outside)).toEqual([]);
+    });
+    it("do not include the details of a Model while another tab is open", () => {
+      const files = DETAIL.replace(/ {2}- region "Model details":[^]*$/, "").replace(
+        'tab "Print 2"',
+        'tab "Print 2" [selected]',
+      );
+      expect(kinds("/models/2", files)).toEqual([]);
+    });
+    it("do not include an empty Library or an empty Trash", () => {
+      const none = { ...stored, models: [], trash: [], collections: [], trashedCollections: [] };
+      const empty = '- main:\n  - radio "All 0" [checked]\n';
+      const trash = '- main:\n  - region "Deleted items":\n    - strong: Trash is empty.\n';
+      expect(compareShown(factsOf("/", empty), none)).toEqual([]);
+      expect(compareShown(factsOf("/settings?section=trash", trash), none)).toEqual([]);
+    });
+    it("do not include a page the observer has no reader for", () => {
+      expect(factsOf("/printers", "- main").absent).toEqual([]);
+    });
+    it("do not include a page behind a dialog", () => {
+      expect(factsOf("/", '- dialog "New collection"').absent).toEqual([]);
+    });
   });
   it("judges nothing behind an open dialog", () => {
     expect(factsOf("/", '- dialog "New collection"').facts).toEqual([]);
