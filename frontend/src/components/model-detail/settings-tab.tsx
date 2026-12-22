@@ -17,6 +17,7 @@ import type { PrintSettingRow } from "./presentation";
 import { Localized } from "@/components/ui/localized";
 import type { GcodePlates } from "@/lib/api/plates";
 import { PlateEstimates } from "./plate-estimates";
+import { MissingFact } from "./missing-fact";
 import { InspectorSection, PropertyList, PropertyRow, SoftCard } from "./inspector-section";
 import { formatPlateEstimate } from "./format-plate-estimate";
 
@@ -30,16 +31,14 @@ interface SettingGroup {
   rows: SettingValue[];
 }
 
-function SettingRows({ group }: { group: SettingGroup }) {
+function SettingRows({ group, reading }: { group: SettingGroup; reading: boolean }) {
   return (
     <>
       {group.rows
         .filter((row) => row.visible)
         .map((row) => (
           <PropertyRow key={row.labelKey} label={uiText(row.labelKey)}>
-            {row.value ?? (
-              <span className="text-muted-foreground">{uiText("Not in the file")}</span>
-            )}
+            {row.value ?? <MissingFact reading={reading} />}
           </PropertyRow>
         ))}
     </>
@@ -58,6 +57,7 @@ export function SettingsTab({
   plateEstimates,
   selectedSlicedPlate = null,
   fileName,
+  reading = false,
 }: {
   meta: MetadataRead | null | undefined;
   printSettingRows: PrintSettingRow[];
@@ -71,6 +71,7 @@ export function SettingsTab({
   selectedSlicedPlate?: number | null;
   /** The inspected revision's file, listed as a setup row. */
   fileName?: string;
+  reading?: boolean;
 }) {
   useUiLocale();
   const slicer = slicerDisplayName(meta);
@@ -304,11 +305,13 @@ export function SettingsTab({
           <>
             {!hasEmbeddedSlicerMetadata && (
               <p className="text-sm text-muted-foreground">
-                {hasSlicedRevision
-                  ? uiText("No print settings are available for this sliced revision.")
-                  : uiText(
-                      "No print settings recorded yet. Add a sliced G-code revision to capture them.",
-                    )}
+                {reading
+                  ? uiText("Reading file…")
+                  : hasSlicedRevision
+                    ? uiText("No print settings are available for this sliced revision.")
+                    : uiText(
+                        "No print settings recorded yet. Add a sliced G-code revision to capture them.",
+                      )}
               </p>
             )}
             {hasEmbeddedSlicerMetadata && hasEstimates && (
@@ -333,7 +336,7 @@ export function SettingsTab({
                 <SoftCard>
                   <PropertyList label={uiText("Print setup")}>
                     {setupGroups.map((group) => (
-                      <SettingRows key={group.titleKey} group={group} />
+                      <SettingRows key={group.titleKey} group={group} reading={reading} />
                     ))}
                     <PropertyRow label={uiText("Plates")}>{String(plateCount)}</PropertyRow>
                     {fileName && <PropertyRow label={uiText("File")}>{fileName}</PropertyRow>}
@@ -354,7 +357,7 @@ export function SettingsTab({
           <InspectorSection title={uiText(geometry.titleKey)}>
             <SoftCard>
               <PropertyList>
-                <SettingRows group={geometry} />
+                <SettingRows group={geometry} reading={reading} />
               </PropertyList>
             </SoftCard>
           </InspectorSection>

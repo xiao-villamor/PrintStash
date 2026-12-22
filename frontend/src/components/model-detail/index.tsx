@@ -123,6 +123,7 @@ import { useDerivativeRefresh } from "./use-derivative-refresh";
 import { ViewerDimensions, ViewerToolbar } from "./viewer-toolbar";
 import { ModelCoverEditor } from "./cover-editor";
 import { PlatePicker } from "./plate-picker";
+import { useFileReading } from "@/lib/queries/file-reading";
 import { useFilePlates, useGcodePlates } from "@/lib/queries/file-plates";
 import { matchSlicedPlate } from "./plate-mapping";
 import { preloadMeshPreview, STLViewer } from "@/components/stl-viewer-preload";
@@ -912,6 +913,10 @@ function ModelDetailPresentation({
       : inspectedGcode;
   const printSettingsFile =
     slicedMetadataFile ?? sortedFiles.findLast((file) => file.file_type === "resin");
+  const readingSettings = useFileReading(
+    model.id,
+    activeTab === "settings" ? (printSettingsFile?.id ?? null) : null,
+  );
   const slicedEstimates = useGcodePlates(
     model.id,
     slicedMetadataFile?.original_filename.toLowerCase().endsWith(".3mf")
@@ -1866,6 +1871,7 @@ function ModelDetailPresentation({
                       ) : undefined
                     }
                     fileName={inspectedGcode?.original_filename}
+                    reading={readingSettings}
                     plateEstimates={slicedEstimates}
                     selectedSlicedPlate={selectedEstimatePlate}
                     headerActions={
