@@ -22,6 +22,7 @@ from fastapi import (
 from sqlmodel import Session, select
 from starlette.websockets import WebSocketState
 
+from app.api import session_sockets
 from app.core.security import (
     ApiKeyOperation,
     allow_scoped_api_key,
@@ -238,6 +239,8 @@ async def events_ws(websocket: WebSocket) -> None:
         await websocket.close(code=1011)
         return
     await websocket.accept()
+    hang_up = session_sockets.hang_up(websocket)
+    await bus.subscribe(events.SESSIONS_CHANNEL, hang_up)
     sink = websocket.send_json
     channels = {f"jobs:{user.id}", "derivatives:policy"} | (
         {"work:admin"} if user.is_superuser else set()
@@ -280,6 +283,7 @@ async def events_ws(websocket: WebSocket) -> None:
     except WebSocketDisconnect, ValueError:
         pass
     finally:
+        await bus.unsubscribe(events.SESSIONS_CHANNEL, hang_up)
         for channel in channels:
             await bus.unsubscribe(channel, sink)
 

@@ -30,6 +30,7 @@ from printstash_core.printers.contracts import ProjectPrintClient
 from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, select
 
+from app.api import session_sockets
 from app.api.command_actor import CommandActor, command_session, require_command_user
 from app.api.command_execution import run_command
 from app.api.edit_preconditions import edit_precondition
@@ -98,7 +99,7 @@ from app.modules.printing.printer_provider import (
 )
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.modules.storage.storage_backend.runtime import get_backend
-from app.modules.work import nudge
+from app.modules.work import events, nudge
 from app.schemas.editing import EditPrecondition
 from app.schemas.feed_assignments import FeedAssignmentRead
 from app.schemas.materials import ManualMaterialStateUpdate, PrinterMaterialStateRead
@@ -1709,6 +1710,8 @@ async def printer_ws(
         return
 
     await websocket.accept()
+    hang_up = session_sockets.hang_up(websocket)
+    await hub.bus.subscribe(events.SESSIONS_CHANNEL, hang_up)
     await hub.attach(printer_id, websocket.send_json)
     try:
         while True:
@@ -1717,4 +1720,5 @@ async def printer_ws(
     except WebSocketDisconnect:
         pass
     finally:
+        await hub.bus.unsubscribe(events.SESSIONS_CHANNEL, hang_up)
         await hub.detach(printer_id, websocket.send_json)
