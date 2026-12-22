@@ -77,6 +77,7 @@
 - If PrintStash stops while a restore is writing its recovery record, or the disk fills up at that moment, the restore can now be retried. Previously the installation stayed in restore maintenance and refused every retry.
 - PrintStash now removes the temporary copy of the library that an interrupted restore left in the backup folder when it starts again.
 - Retrying an interrupted restore now removes the partial file the first attempt left in the library folder.
+- The audit log now records a restore as complete when only its recovery record was left to remove.
 - **Manage saved views** now opens the menu when you return to the Library from another page. Going back and forward leaves it closed.
 - **Library.** Opening a New collection link now focuses the name field and keeps the selected filters as the collection loads. Closing the dialog and returning through browser history leaves it closed.
 - **HTTPS reverse proxies.** PrintStash now recognises an HTTPS visit when a chain of proxies sends `X-Forwarded-Proto: https, http`, and on image searches. Unknown values fall back to the scheme of the direct connection.
