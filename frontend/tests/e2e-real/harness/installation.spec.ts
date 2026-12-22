@@ -342,6 +342,18 @@ test.describe("clean", () => {
     expect(existsSync(home)).toBe(false);
   });
 
+  test("ends the services of a directory that was deleted under them", async ({ home }) => {
+    const ports = portsOf(await start(home, { admin: ADMIN }));
+    execFileSync("rm", ["-rf", home]);
+    mkdirSync(home);
+    writeFileSync(join(home, "written-later"), "");
+
+    await clean(home);
+
+    expect(serving(ports)).toEqual([]);
+    expect(existsSync(home)).toBe(false);
+  });
+
   test("runs by itself when a start is cancelled", async ({ home }) => {
     const launcher = spawn(process.execPath, [CLI, "start", home], { stdio: "ignore" });
     const exit = once(launcher, "exit");

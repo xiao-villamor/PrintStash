@@ -494,12 +494,14 @@ export async function observe(
  * End every process of the installation and remove its directory.
  *
  * It needs no living owner, so it also recovers from a crash or a cancelled start, and
- * repeating it is harmless. A directory the harness did not create is refused.
+ * repeating it is harmless. A directory is refused when neither its record nor a running
+ * service shows that the harness created it.
  */
 export async function clean(place: string): Promise<void> {
   const home = resolve(place);
   const owned = existsSync(recordFile(home));
-  if (!owned && existsSync(home) && readdirSync(home).length)
+  const foreign = !owned && !processesOf(home).length;
+  if (foreign && existsSync(home) && readdirSync(home).length)
     throw new Error(`${home} is not an installation, so nothing was removed.`);
   await killAll(home);
   const held = owned && SERVICES.filter((service) => listener(load(home).ports[service]));
