@@ -134,6 +134,24 @@ class TestUpdateModel:
 
         assert response.json()["description"] == "Holds the shelf up"
 
+    def test_replacing_tags_leaves_other_models_tagged(
+        self, client: TestClient, auth_headers, make_model
+    ) -> None:
+        edited = make_model("Edited")
+        bystander = make_model("Bystander")
+        for model, tags in ((edited, ["keep"]), (bystander, ["keep", "new"])):
+            client.patch(
+                f"/api/v1/models/{model.id}", headers=auth_headers, json={"tags": tags}
+            )
+
+        edit = client.patch(
+            f"/api/v1/models/{edited.id}", headers=auth_headers, json={"tags": ["new"]}
+        )
+
+        response = client.get(f"/api/v1/models/{bystander.id}", headers=auth_headers)
+        assert edit.json()["tags"] == ["new"]
+        assert sorted(response.json()["tags"]) == ["keep", "new"]
+
     def test_replaces_the_tags_it_is_given(
         self, client: TestClient, auth_headers, make_model
     ) -> None:

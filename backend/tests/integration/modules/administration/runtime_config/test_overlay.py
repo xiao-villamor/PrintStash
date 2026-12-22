@@ -319,6 +319,19 @@ class TestApplyOverlay:
 
         assert runtime_config._stored_provider_config(config) is None  # noqa: SLF001
 
+    def test_apply_overlay_keeps_a_backup_retention_of_zero(
+        self, db_session: Session
+    ) -> None:
+        config = runtime_config.get_or_create(db_session)
+        config.backup_retention_days = 0
+        db_session.add(config)
+        db_session.commit()
+        _overlay.pop("backup_retention_days", None)
+
+        runtime_config.apply_overlay(db_session)
+
+        assert settings.backup_retention_days == 0
+
 
 class TestLegacyS3Root:
     def test_recovery_overlay_uses_historical_root_without_persisting(

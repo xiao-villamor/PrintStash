@@ -21,6 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
+from app.core.config import _overlay
 from app.core.time import utcnow
 from app.db.models import Model
 from app.modules.backups.gc_planner import run_scheduled_gc
@@ -523,6 +524,21 @@ class TestPurgeExpiredTrash:
         assert not paths["old"].exists()
         assert paths["new"].exists()
         assert backend.read_bytes(unrelated) == b"other cleanup"
+
+    def test_keeps_a_model_one_day_inside_its_retention(
+        self,
+        client: TestClient,
+        auth_headers,
+        make_model,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        model = make_model("Nearly expired", deleted_at=utcnow() - timedelta(days=44))
+        monkeypatch.setitem(_overlay, "trash_retention_days", 45)
+
+        response = client.delete("/api/v1/models/trash/expired", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert model.id not in response.json()["purged_model_ids"]
 
 
 class TestGalleryPurge:

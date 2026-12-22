@@ -1561,6 +1561,26 @@ class TestCaptureStagingLeaseEdges:
                 sha256="b" * 64,
             )
 
+    def test_a_captured_file_waits_for_the_whole_review_period(
+        self, db_session: Session, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(_overlay, "staging_review_lease_days", 45)
+        owner = build_user(db_session, "staging-review-length", superuser=True)
+        before = datetime.now(timezone.utc)
+
+        _row, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, slot_payload(b"payload")
+        )
+
+        lease = db_session.exec(
+            select(StagingLease).where(
+                StagingLease.capture_upload_slot_id == slots[0].id
+            )
+        ).one()
+        assert lease.expires_at.replace(tzinfo=timezone.utc) >= before + timedelta(
+            days=45
+        )
+
     def test_review_lease_renews_until_the_review_deadline(
         self, db_session: Session, tmp_path: Path
     ) -> None:

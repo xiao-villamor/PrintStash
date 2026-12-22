@@ -514,6 +514,26 @@ class TestBatchTags:
 
         assert response.status_code == 401, response.text
 
+    def test_removing_a_tag_leaves_other_models_tagged(
+        self, client: TestClient, db_session: Session, auth_headers, model_in
+    ) -> None:
+        chosen = model_in("Chosen", None)
+        bystander = model_in("Bystander", None)
+        (tag,) = taxonomy.resolve_or_create_tags(db_session, ["alpha"])
+        for model in (chosen, bystander):
+            db_session.add(ModelTagLink(model_id=model.id, tag_id=tag.id))
+        db_session.commit()
+
+        client.post(
+            "/api/v1/models/batch/tags",
+            headers=auth_headers,
+            json={"model_ids": [chosen.id], "remove": ["alpha"]},
+        )
+
+        db_session.expire_all()
+        assert _tag_slugs(db_session, chosen.id) == set()
+        assert _tag_slugs(db_session, bystander.id) == {"alpha"}
+
 
 class TestBatchRevisionLabels:
     def test_labels_every_named_revision(

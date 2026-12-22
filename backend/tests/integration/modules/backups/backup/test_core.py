@@ -51,6 +51,7 @@ import app.modules.storage.storage_backend.local as storage_local
 import app.modules.storage.storage_ownership as backup_ownership
 import app.runtime.maintenance as backup_maintenance
 from app.core.config import _overlay
+from app.core.time import utcnow
 from app.db.models import (
     SENTINEL_FILE_HASH,
     SENTINEL_MODEL_HASH,
@@ -5352,6 +5353,32 @@ class TestPurgeOldBackups:
             ("unverifiable", "first-source"),
             ("deletable", "second-source"),
         ]
+
+    def test_retention_zero_keeps_a_backup_of_any_age(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(
+            backup_creation, "utcnow", lambda: utcnow() - timedelta(days=60)
+        )
+        old = backup_creation.create_backup()
+
+        removed = backup_deletion.purge_old_backups(retain_days=0)
+
+        assert removed == 0
+        assert old.id in {meta.id for meta in backup_catalogue.list_backups()}
+
+    def test_purge_keeps_a_backup_one_day_inside_its_retention(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(
+            backup_creation, "utcnow", lambda: utcnow() - timedelta(days=44)
+        )
+        kept = backup_creation.create_backup()
+
+        removed = backup_deletion.purge_old_backups(retain_days=45)
+
+        assert removed == 0
+        assert kept.id in {meta.id for meta in backup_catalogue.list_backups()}
 
 
 class TestDocument:

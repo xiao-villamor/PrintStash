@@ -20,6 +20,7 @@ from tests.factories import a_gcode_artifact, build_print_job, build_printer
 
 NOW = datetime(2026, 12, 21, 12, 0)
 AN_INSTANT = timedelta(microseconds=1)
+SLOW_FIRST_REPORT = timedelta(seconds=45)
 
 
 @pytest.fixture(autouse=True)
@@ -36,6 +37,14 @@ class TestDispatchingPrinters:
                 {"state": PrintJobState.STARTED, "start_confirmed_at": NOW},
                 True,
                 id="just-started",
+            ),
+            pytest.param(
+                {
+                    "state": PrintJobState.STARTED,
+                    "start_confirmed_at": NOW - SLOW_FIRST_REPORT,
+                },
+                True,
+                id="awaiting-its-first-report",
             ),
             pytest.param(
                 {
