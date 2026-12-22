@@ -22,8 +22,14 @@ from app.db.models import (
     PrinterRole,
     PrinterStatus,
 )
+from app.db.session import get_session_factory
 from app.modules.administration import runtime_config
-from app.modules.printing import materials, printer_hub, spoolman_editing
+from app.modules.printing import (
+    material_reports,
+    materials,
+    printer_hub,
+    spoolman_editing,
+)
 from tests.factories import build_printer, build_printer_tool
 from tests.integration.api.v1.printers._helpers import grant_printer, user_headers
 
@@ -336,8 +342,9 @@ class TestReplaceManualMaterialState:
             .json()
         )
         received = datetime.fromisoformat(initial["updated_at"]) + timedelta(seconds=30)
-        monkeypatch.setattr(printer_hub, "utcnow", lambda: received)
-        client.app.state.printer_hub._sync_material_state_db(
+        monkeypatch.setattr(material_reports, "utcnow", lambda: received)
+        material_reports.record_material_report(
+            get_session_factory(),
             printer.id,
             [{"slot_key": "tracked", "state": "loaded", "material_type": "PETG"}],
         )
