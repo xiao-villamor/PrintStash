@@ -128,6 +128,13 @@ The same comparison fails when Pyright becomes less strict: a lower
 `strictParameterNoneValue` turned off. Raising the mode while exempting rules
 that the earlier mode did not report passes.
 
+It also fails when `backend/app` gains uses of `Any`, or `# type: ignore`,
+`# pyright: ignore` and `# ty: ignore` comments. The two totals are compared
+separately. A use may move to another file, and the output names each file that
+holds more than before. Give the value the type it has: an existing model, a
+`TypedDict`, a `Protocol` or an array type. `object`, a cast or an alias for `Any`
+says no more than `Any` does.
+
 To add a module:
 
 1. Install the dependencies CI uses with
