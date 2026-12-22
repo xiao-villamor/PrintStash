@@ -111,23 +111,30 @@ resumes the old ones by itself.
    with the same settings. Rotated credentials are fine.
 3. Open **Settings → Maintenance** and select **Run quick check**. Each stopped
    deletion is listed as **Backup deletion was stopped by mistake** with its
-   archive name. The check reads only the database for these entries.
-4. Select **Repair** on one entry and confirm. PrintStash checks the retired
-   ownership record, the provider, the location and the exact version before it
-   contacts the destination, then deletes that version. Other versions with the
-   same name stay. There is no bulk action.
+   archive name, destination, location, version ID and the date the deletion was
+   requested. The check reads only the database for these entries.
+4. Select **Delete backup version** on one entry, compare those details in the
+   dialog and confirm. PrintStash checks the retired ownership record, the
+   provider, the location and the exact version before it contacts the
+   destination, then deletes that version. Other versions with the same name
+   stay. There is no bulk action.
+
+PrintStash keeps the version while another backup in this installation may use
+it, even through a different connection. It cannot see other installations: if
+one shares the bucket and uses that version, it loses it too.
 
 | Result | What it means |
 | --- | --- |
 | Repair completed | The destination accepted the deletion, or that version was already gone. |
-| `backup_deletion_pending` | The destination did not confirm. The hourly cleanup retries the same version. Repeating **Repair** does not contact the destination early. |
+| `backup_deletion_pending` | The destination did not confirm. The hourly cleanup retries the same version. Repeating **Delete backup version** does not contact the destination early. |
 | `backup_deletion_target_unavailable` | The destination is missing, disabled or different. Nothing was deleted. Restore its settings and repeat step 4. |
-| No **Repair** button, or `backup_deletion_evidence_missing` | The version cannot be proven. PrintStash keeps the copy. |
+| No **Delete backup version** button, or `backup_deletion_evidence_missing` | The version cannot be proven, or another backup may still use it. PrintStash keeps the copy. |
 
 PrintStash never deletes a copy it cannot prove. Before removing one with your
-provider's own tools, compare its version ID and date with the backups you want
-to keep. Do not edit the `storage_delete_intents` table: a blocked row can also
-be a genuine refusal.
+provider's own tools, find it by the location and version ID in the entry and
+compare them with the backups you want to keep. The date in the entry is when
+the deletion was requested, not when the copy was uploaded. Do not edit the
+`storage_delete_intents` table: a blocked row can also be a genuine refusal.
 
 ## Create A Backup Before Risky Work
 
