@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import event
-from sqlmodel import Session, delete, select
+from sqlmodel import Session, col, delete, select
 
-from app.db.models import LibraryRevision, Model, RestoreMarker
+from app.db.models import AuditLog, LibraryRevision, Model, RestoreMarker
 from app.modules.backups.backup import creation, restore, restore_journal
 from app.modules.library.model_views.browse import revision
 from app.modules.storage.storage_backend.contracts import UnavailableStorageBackend
@@ -215,6 +215,27 @@ class TestRestoredLibraryAuthority:
             assert session.get_one(Model, model_id).edit_epoch == published_editing
         assert Path(key).read_bytes() == b"ack"
         assert not (backup_env.backup_dir / f".restore-{backup.id}.journal").exists()
+
+
+class TestRestoreOutcome:
+    def test_reports_a_restore_that_only_had_its_journal_left(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        backup = creation.create_backup()
+
+        def die(_path: Path) -> None:
+            raise KeyboardInterrupt
+
+        with monkeypatch.context() as dying:
+            dying.setattr(restore_journal, "_remove_restore_journal", die)
+            with pytest.raises(KeyboardInterrupt):
+                restore.restore_backup(backup.id)
+
+        restore.restore_backup(backup.id)
+
+        with backup_env.new_session() as session:
+            actions = session.exec(select(AuditLog.action).order_by(col(AuditLog.id)))
+            assert actions.all()[-1] == "restore.complete"
 
 
 class TestRestoredEditingIdentity:
