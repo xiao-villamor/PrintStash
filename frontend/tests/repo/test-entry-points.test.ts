@@ -44,7 +44,7 @@ describe("test entry points", () => {
         const definitions = [...section.matchAll(/^  ([\w-]+):[ \t]*$/gm)];
         return definitions.flatMap((definition, index) => {
           const body = section.slice(definition.index, definitions[index + 1]?.index);
-          return body.includes("pnpm exec playwright install --with-deps chromium")
+          return /pnpm exec playwright install (--with-deps )?chromium/.test(body)
             ? [{ name: `${file}:${definition[1]}`, body }]
             : [];
         });

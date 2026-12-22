@@ -386,10 +386,22 @@ class TestQuickGate:
             "node --test frontend/scripts/viewer-representation-pilot.test.mjs"
             in step["run"]
         )
-        assert "playwright/cli.js install --with-deps chromium" in step["run"]
+        assert "playwright/cli.js install chromium" in step["run"]
         assert step["env"]["PLAYWRIGHT_SKIP_BROWSER_GC"] == "1"
         assert not step.get("continue-on-error", False)
         assert not job.get("continue-on-error", False)
+
+    def test_pull_request_browsers_need_no_package_mirror(self) -> None:
+        """The runner image has the libraries; a slow mirror cancelled the gate."""
+        commands = "\n".join(
+            step.get("run", "")
+            for job in _workflow("ci.yml")["jobs"].values()
+            for step in job["steps"]
+        )
+
+        assert "playwright install chromium" in commands
+        assert "--with-deps" not in commands
+        assert "apt-get" not in commands
 
     def test_provisions_real_pid_namespace_qualification(self) -> None:
         steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
