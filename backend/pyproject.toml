@@ -76,11 +76,11 @@ full = [
     "asyncssh>=2.21,<3",
     "cascadio>=0.1.1,<0.2",
     "cadquery-ocp-novtk==8.0.1.1.0",
-    "opendal==0.47.12",
+    "opendal==0.48.0",
 ]
 storage-opendal = [
     "asyncssh>=2.21,<3",
-    "opendal==0.47.12",
+    "opendal==0.48.0",
 ]
 dev = [
     "duckdb>=1.4,<3",

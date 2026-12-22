@@ -54,7 +54,7 @@ class TestOpenDALWheel:
     def test_builds_the_core_release_that_publishes_that_python_release(self) -> None:
         # OpenDAL tags core releases; each publishes one Python distribution.
         # Bump the pair together (bindings/python/Cargo.toml at the tag).
-        published = {"0.59.5": "0.47.12"}
+        published = {"0.60.0": "0.48.0"}
 
         assert (
             published[_dockerfile_arg("OPENDAL_SOURCE_VERSION")]

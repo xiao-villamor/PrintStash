@@ -114,6 +114,12 @@ class _RemoteAdapter:
 
         return AsyncReadOperator(to_async())
 
+    def _generation(self, metadata: Any) -> str | None:
+        """The object generation, where this transport can read one back by name."""
+        if not self._transport.names_generations:
+            return None
+        return getattr(metadata, "version", None) or None
+
     @property
     def storage_target(self) -> StorageTargetIdentity | None:
         return self._transport.target(self._spec.options)
@@ -331,7 +337,7 @@ class _RemoteAdapter:
             backend=self.backend_name,
             namespace=self._namespace,
             etag=getattr(metadata, "etag", None),
-            version_id=getattr(metadata, "version", None),
+            version_id=self._generation(metadata),
         )
 
     def stat_size(self, key: str) -> int:
@@ -361,7 +367,7 @@ class _RemoteAdapter:
         return StorageObjectInfo(
             size=int(metadata.content_length),
             etag=getattr(metadata, "etag", None),
-            version_id=getattr(metadata, "version", None),
+            version_id=self._generation(metadata),
             modified_at=getattr(metadata, "last_modified", None),
         )
 
@@ -546,7 +552,7 @@ class _RemoteAdapter:
                         is_dir=bool(getattr(metadata, "is_dir", False)),
                         modified_at=modified_at,
                         etag=getattr(metadata, "etag", None) or None,
-                        version_id=getattr(metadata, "version", None) or None,
+                        version_id=self._generation(metadata),
                     )
             except StorageConfigurationError:
                 raise
@@ -1013,7 +1019,7 @@ class _AsyncSSHSFTPOperator:
             except asyncssh.SFTPNoSuchFile:
                 try:
                     await client.mkdir(current)
-                except (asyncssh.SFTPFailure, asyncssh.SFTPFileAlreadyExists):
+                except asyncssh.SFTPFailure, asyncssh.SFTPFileAlreadyExists:
                     # Another publisher can create it between the stat and the
                     # mkdir, which SFTPv3 servers report as a bare failure.
                     if not await client.isdir(current):
