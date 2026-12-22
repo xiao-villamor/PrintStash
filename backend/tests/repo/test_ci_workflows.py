@@ -321,12 +321,23 @@ class TestRequiredTypeCheck:
                 ".venv/bin/python ../../scripts/check_pyright.py --config pyproject.toml"
             ], workflow
 
-    def test_scope_is_compared_with_the_commit_a_change_starts_from(self) -> None:
+    @pytest.mark.parametrize(
+        "script",
+        [
+            "scripts/check_type_scope.py",
+            "scripts/architecture.py",
+            "scripts/check_sizes.py",
+        ],
+        ids=["type-scope", "private-names", "sizes"],
+    )
+    def test_ratchet_is_compared_with_the_commit_a_change_starts_from(
+        self, script: str
+    ) -> None:
         backend = _workflow("ci.yml")["jobs"]["backend"]
         checkout = backend["steps"][0]
-        [step] = [item for item in backend["steps"] if "check_type_scope" in str(item)]
+        [step] = [item for item in backend["steps"] if script in str(item)]
 
-        assert step["run"].endswith("scripts/check_type_scope.py --base HEAD^1")
+        assert step["run"].strip().endswith(f"{script} --base HEAD^1")
         assert step["if"] == "matrix.suite == 'repository'"
         assert "matrix.suite == 'repository' && 2" in checkout["with"]["fetch-depth"]
         assert not step.get("continue-on-error")

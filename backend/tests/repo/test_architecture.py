@@ -5,6 +5,7 @@ other through unrelated files can no longer change or be tested independently.
 """
 
 import json
+import shutil
 import subprocess
 import sys
 
@@ -12,12 +13,14 @@ import pytest
 
 from scripts.architecture import (
     ONE_WAY_OWNERS,
+    check_private_uses,
     cyclic_edges,
     graph_for,
     implicit_api_exports,
     imports,
     inspect,
     module_name,
+    outside_private_uses,
     owner,
     violations,
 )
@@ -437,6 +440,133 @@ class TestMutualOwnerDependencies:
         named = set(ONE_WAY_OWNERS).union(*ONE_WAY_OWNERS.values())
 
         assert named <= owners
+
+
+MODULES = {
+    "app": True,
+    "app.core": True,
+    "app.core.config": False,
+    "app.modules.backups": True,
+    "app.modules.backups.backup": True,
+    "app.modules.backups.backup.targets": False,
+    "app.modules.backups.queries": False,
+}
+
+
+class TestOutsidePrivateUses:
+    @pytest.mark.parametrize(
+        ("source", "consumer", "used"),
+        [
+            (
+                "from app.core.config import _overlay",
+                "app.modules.media.mesh_isolation",
+                "app.core.config._overlay",
+            ),
+            (
+                "from app.core.config import settings\nsettings._frozen",
+                "app.modules.backups.backup.targets",
+                "app.core.config.settings._frozen",
+            ),
+            (
+                "def run():\n    from .backup.targets import _get_target",
+                "app.modules.backups.queries",
+                "app.modules.backups.backup.targets._get_target",
+            ),
+            (
+                "from app.modules.backups import backup\nbackup._entries",
+                "app.modules.backups.queries",
+                "app.modules.backups.backup._entries",
+            ),
+        ],
+        ids=["core", "member", "sibling-of-a-subpackage", "package-itself"],
+    )
+    def test_reports_a_use_from_outside_the_package(self, source, consumer, used):
+        uses = outside_private_uses(imports(source, consumer), MODULES)
+
+        assert {use.private_key for use in uses} == {f"{consumer} -> {used}"}
+
+    @pytest.mark.parametrize(
+        ("source", "consumer"),
+        [
+            ("from .targets import _get_target", "app.modules.backups.backup.creation"),
+            (
+                "from app.modules.backups.queries import _page",
+                "app.modules.backups.backup.creation",
+            ),
+            (
+                "from app.core.config import Mode\nMode._value2member_map_",
+                "app.modules.backups.queries",
+            ),
+            (
+                "from app.core import config\nconfig.__name__",
+                "app.modules.backups.queries",
+            ),
+            ("import numpy\nnumpy._core", "app.modules.backups.queries"),
+        ],
+        ids=["same-package", "from-a-subpackage", "enum", "dunder", "third-party"],
+    )
+    def test_allows_a_use_that_breaks_no_package(self, source, consumer):
+        assert outside_private_uses(imports(source, consumer), MODULES) == set()
+
+
+class TestCheckPrivateUses:
+    OWNER = ("app/core/config.py", "_overlay = _frozen = {}\n")
+    USE = "from app.core.config import _overlay\n"
+
+    @pytest.fixture
+    def compare(self, tmp_path):
+        root = tmp_path / "backend"
+
+        def git(*arguments):
+            return subprocess.run(
+                ["git", *arguments],
+                cwd=tmp_path,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+
+        def snapshot(*modules):
+            shutil.rmtree(root, ignore_errors=True)
+            write_modules(root, ("app/core/__init__.py", ""), self.OWNER, *modules)
+            git("add", "-A")
+            return git("write-tree")
+
+        def run(before, after):
+            base = snapshot(*before)
+            return check_private_uses(root, base, snapshot(*after))
+
+        git("init", "-q")
+        return run
+
+    def test_reports_each_added_use(self, compare):
+        before = [("app/modules/media/one.py", self.USE)]
+        after = [*before, ("app/modules/media/two.py", self.USE)]
+
+        assert compare(before, after) == [
+            "app.modules.media.two -> app.core.config._overlay"
+        ]
+
+    @pytest.mark.parametrize(
+        "after",
+        [
+            [("app/modules/media/one.py", f"{USE}VALUE = 1\n")],
+            [("app/modules/media/moved.py", USE)],
+            [("app/modules/media/one.py", "")],
+            [],
+        ],
+        ids=["unrelated-edit", "moved", "removed", "deleted-file"],
+    )
+    def test_allows_debt_that_stays_or_shrinks(self, compare, after):
+        assert compare([("app/modules/media/one.py", self.USE)], after) == []
+
+    def test_does_not_trade_one_private_name_for_another(self, compare):
+        path = "app/modules/media/one.py"
+        other = "from app.core.config import _frozen\n"
+
+        assert compare([(path, self.USE)], [(path, other)]) == [
+            "app.modules.media.one -> app.core.config._frozen"
+        ]
 
 
 class TestArchitecture:

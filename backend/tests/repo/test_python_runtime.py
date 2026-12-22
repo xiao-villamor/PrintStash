@@ -67,6 +67,16 @@ class TestPythonRuntime:
         assert mise["tools"]["python"] == CURRENT_PYTHON
         assert (REPO_ROOT / ".python-version").read_text().strip() == CURRENT_PYTHON
 
+    def test_pins_the_backend_project_runtime(self) -> None:
+        """uv stops looking for a pin at the project root, which is `backend/`.
+
+        Without this one it takes the newest installed interpreter, and the full
+        dependency set has no wheels for a newer one.
+        """
+        pin = REPO_ROOT / "backend/.python-version"
+
+        assert pin.read_text().strip() == CURRENT_PYTHON
+
     def test_targets_current_python_in_static_tools(self) -> None:
         backend = _toml(PROJECT_PATHS[0])
         core = _toml(PROJECT_PATHS[1])

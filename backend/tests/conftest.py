@@ -19,6 +19,8 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.pool import NullPool, StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
+from tests._storage_root import private_storage_root
+
 # Settings() (app.core.config) reads VAULT_* env vars once at import time, so
 # the suite's data root must land before that import. Every app path derives
 # from it, so the suite owns its whole layout: a developer shell's own root or
@@ -34,6 +36,8 @@ if _xdist_worker:
     # two concurrent pytest sessions both have a gw0, gw1, etc.
     _xdist_namespace = f"{_xdist_run_uid or 'xdist'}-{_xdist_worker}"
     _TEST_STORAGE_ROOT /= _xdist_namespace
+else:
+    _TEST_STORAGE_ROOT = private_storage_root(_TEST_STORAGE_ROOT)
 os.environ["VAULT_DATA_ROOT"] = str(_TEST_STORAGE_ROOT)
 for _override in (
     "VAULT_DATA_DIR",
