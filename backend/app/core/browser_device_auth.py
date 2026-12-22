@@ -1,7 +1,7 @@
 """Opt-in authentication for browser importer device credentials.
 
 This intentionally does not participate in the normal JWT/user dependencies:
-only the two importer routes explicitly opting in can accept a paired browser.
+only the capture routes that explicitly opt in accept a paired browser.
 """
 
 from __future__ import annotations

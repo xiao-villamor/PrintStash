@@ -8,6 +8,7 @@ which is why the suite needs the recorder at all.
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -50,8 +51,8 @@ def through(first, second, stand_in):
     write(first)
     stand_in(second)
 
-def reserved(first, second):
-    first.exec_driver_sql("BEGIN IMMEDIATE")
+def raw(first, second, statement):
+    first.exec_driver_sql(statement)
     write(second)
 """
 
@@ -108,11 +109,24 @@ class TestWriterCollisions:
         assert "app/collision_probe.py:7 nested" in message
         assert "Commit the first write before the second starts" in message
 
-    def test_reports_a_write_lock_taken_before_any_row_changes(
-        self, probe, run
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            "BEGIN IMMEDIATE",
+            "CREATE TABLE labels (id INTEGER)",
+            "WITH one AS (SELECT 1) INSERT INTO notes SELECT * FROM one",
+        ],
+    )
+    def test_reports_a_write_lock_taken_by_raw_sql(
+        self, probe, run, statement: str
     ) -> None:
-        with pytest.raises(WriterCollision, match="BEGIN IMMEDIATE"):
-            run(probe["reserved"])
+        with pytest.raises(WriterCollision, match="on two SQLite connections"):
+            run(partial(probe["raw"], statement=statement))
+
+    def test_accepts_raw_sql_that_only_reads(self, probe, run) -> None:
+        reading = "WITH one AS (SELECT 1) SELECT * FROM one"
+
+        run(partial(probe["raw"], statement=reading))
 
     def test_reports_a_call_that_continues_an_open_transaction(
         self, probe, run

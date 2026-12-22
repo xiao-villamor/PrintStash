@@ -4,7 +4,7 @@ SQLite lets one connection write at a time. A call that writes on one session
 and, before committing it, writes on another waits for a lock only it can
 release: production answers "database is locked" once the busy timeout ends.
 Most tests share one in-memory connection between all sessions, so the same
-call passes there. A paired browser could not send a file for four releases
+call passes there. A paired browser could not send a file from 0.14.0 to 0.17.1
 while its integration test stayed green.
 
 The recorder watches every SQLite engine in the process. It keeps the first
@@ -14,7 +14,9 @@ that call is still running. A test holding a session open is not such a call,
 and neither is a write that a test's own stand-in makes to simulate a race.
 
 It cannot see a request whose dependency and endpoint write on different
-threads, nor a write to a database SQLAlchemy does not manage.
+threads, nor a write through ``engine.raw_connection()`` or to a database
+SQLAlchemy does not manage. It keeps the frame of an open write, and so its local
+variables, until that write ends.
 
 ``KNOWN_DEFECTS`` names the application calls that still collide, each with the
 work that fixes it. An import publishes its covers while its own rows are
@@ -36,13 +38,15 @@ from sqlalchemy import event
 from sqlalchemy.engine import Connection, Engine
 
 KNOWN_DEFECTS = {
-    "modules/ingestion/library_transfer/library_import.py:import_archive": "PRI-181",
+    "modules/ingestion/library_transfer/import_covers.py:commit_with_covers": "PRI-181",
 }
 
 _TESTS = f"{Path(__file__).resolve().parent}/"
 _APP = f"{Path(__file__).resolve().parents[1] / 'app'}/"
 _RAW_WRITE = re.compile(
-    r"\s*(?:INSERT|UPDATE|DELETE|REPLACE|BEGIN\s+(?:IMMEDIATE|EXCLUSIVE))\b", re.I
+    r"\s*(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER"
+    r"|BEGIN\s+(?:IMMEDIATE|EXCLUSIVE)|WITH\b.*\b(?:INSERT|UPDATE|DELETE)\s)",
+    re.I | re.S,
 )
 _SHOWN_CALLS = 6
 
