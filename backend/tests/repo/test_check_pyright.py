@@ -90,6 +90,21 @@ class TestMain:
                 {"include": ["src"], "exclude": ["src"]}, "uses exclude", id="exclude"
             ),
             pytest.param(
+                {
+                    "include": ["src"],
+                    "executionEnvironments": [
+                        {"root": "src", "reportAssignmentType": False}
+                    ],
+                },
+                "uses executionEnvironments",
+                id="environment",
+            ),
+            pytest.param(
+                {"include": ["src"], "defineConstant": {"TYPE_CHECKING": False}},
+                "uses defineConstant",
+                id="constant",
+            ),
+            pytest.param(
                 {"include": ["src"], "typeCheckingMode": "strictt"},
                 'Config "typeCheckingMode" entry must contain',
                 id="mode",

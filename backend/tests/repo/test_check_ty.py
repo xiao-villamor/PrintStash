@@ -38,6 +38,8 @@ WARNING = "warns.py:5:12: warning[redundant-cast]"
 
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
+    tmp_path /= "project"
+    tmp_path.mkdir()
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nname = "sample"\nversion = "0"\nrequires-python = ">=3.14"\n'
     )
@@ -376,12 +378,61 @@ async def send() -> Job:
     def test_blocks_when_ty_rejects_its_configuration(self, project):
         _register(project, "valid.py")
         with (project / "pyproject.toml").open("a") as settings:
-            settings.write('[tool.ty.rules]\nredundant-cast = "unsupported"\n')
+            settings.write('[tool.ty.environment]\npython-version = "unsupported"\n')
 
         result = _check(project, "--required")
 
         assert result.returncode == 2, result.stdout + result.stderr
         assert "ty failed" in result.stderr
+
+    @pytest.mark.parametrize(
+        ("file", "settings", "message"),
+        [
+            pytest.param(
+                "pyproject.toml",
+                '[tool.ty.rules]\ninvalid-assignment = "ignore"\n',
+                "pyproject.toml uses tool.ty.rules",
+                id="rules",
+            ),
+            pytest.param(
+                "pyproject.toml",
+                '[[tool.ty.overrides]]\ninclude = ["invalid.py"]\n'
+                '[tool.ty.overrides.rules]\nall = "ignore"\n',
+                "pyproject.toml uses tool.ty.overrides",
+                id="overrides",
+            ),
+            pytest.param(
+                "pyproject.toml",
+                '[tool.ty.analysis]\nreplace-imports-with-any = ["**"]\n',
+                "pyproject.toml uses tool.ty.analysis",
+                id="analysis",
+            ),
+            pytest.param(
+                "ty.toml",
+                '[rules]\ninvalid-assignment = "ignore"\n',
+                "ty.toml is not supported",
+                id="own-file",
+            ),
+            pytest.param(
+                "../ty.toml",
+                '[rules]\ninvalid-assignment = "ignore"\n',
+                "ty.toml is not supported",
+                id="parent-folder",
+            ),
+        ],
+    )
+    def test_refuses_a_configuration_that_silences_errors(
+        self, project, file, settings, message
+    ):
+        """Each of these alone turns the type error in the selection green."""
+        _register(project, "invalid.py")
+        with (project / file).open("a") as configuration:
+            configuration.write(settings)
+
+        result = _check(project, "--required")
+
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert message in result.stderr
 
     def test_blocks_when_ty_is_not_installed(self, project):
         _register(project, "valid.py")

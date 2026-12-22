@@ -10,7 +10,13 @@ import tomllib
 from pathlib import Path
 
 PYTHON_SUFFIXES = (".py", ".pyi")
-UNSUPPORTED_SETTINGS = ("exclude", "extends", "ignore")
+UNSUPPORTED_SETTINGS = (
+    "exclude",
+    "extends",
+    "ignore",
+    "executionEnvironments",
+    "defineConstant",
+)
 
 
 class SelectionError(Exception):

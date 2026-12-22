@@ -1,4 +1,4 @@
-"""Fail when a change stops type checking a file that still exists.
+"""Fail when a change type checks a file that still exists less than before.
 
     uv run --locked python scripts/check_type_scope.py --base origin/main
 
@@ -6,6 +6,9 @@ A registry entry can be deleted and every checker stays green, having checked
 less. This compares each registry with the one at the base commit. A deleted
 module leaves with its entry, and a renamed one must be registered under its
 new name. Nothing here lists files by hand.
+
+The settings answer to the same comparison: a mode, a rule or the analysis of
+unannotated functions may become stricter, and never laxer.
 """
 
 import argparse
@@ -13,7 +16,8 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 
-from type_selection import PYTHON_SUFFIXES, SelectionError, read_entries
+from type_selection import PYTHON_SUFFIXES, SelectionError, read_entries, read_settings
+from type_strictness import lowered
 
 REGISTRIES = (
     "backend/pyrightconfig.json",
@@ -55,6 +59,14 @@ def coverage(root: Path, commit: str, registry: str, files: set[str]) -> set[str
     return covered(registry, read_entries(registry, text), files)
 
 
+def loosened(root: Path, base: str, registry: str) -> list[str]:
+    before, after = (
+        read_settings(registry, git(root, "show", f"{commit}:{registry}"))
+        for commit in (base, "HEAD")
+    )
+    return lowered(registry, before, after)
+
+
 def renames(root: Path, base: str) -> dict[str, str]:
     fields = git(
         root, "diff", "-z", "-M", "--diff-filter=R", "--name-status", base, "HEAD"
@@ -78,13 +90,21 @@ def main() -> None:
                 & after - coverage(root, "HEAD", registry, after)
             )
         ]
+        laxer = [
+            (registry, change)
+            for registry in REGISTRIES
+            if registry in before & after
+            for change in loosened(root, base, registry)
+        ]
     except subprocess.CalledProcessError as error:
         parser.error(error.stderr.strip())
     except SelectionError as error:
         parser.error(str(error))
     for registry, file in lost:
         print(f"{registry} no longer covers {file}")
-    sys.exit(bool(lost))
+    for registry, change in laxer:
+        print(f"{registry} lowers {change}")
+    sys.exit(bool(lost or laxer))
 
 
 if __name__ == "__main__":
