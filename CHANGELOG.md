@@ -68,6 +68,7 @@
 - A swipe over a 3D preview scrolls the page while the model is still loading. Previously the preview captured the swipe until it finished.
 - Destructive confirmation buttons are high-contrast again in both themes, including on hover.
 - Backup verification, upload, adoption and restore now refuse the same damaged archives. A wrong checksum, a cut-off end or extra data after the archive used to pass, and some damage stopped a Vault audit before it reached the remaining backups.
+- Uploading a damaged backup, or one from an installation that keeps its files somewhere else, now explains why it was refused instead of showing an error code.
 - A backup that changed after PrintStash took ownership of it now fails verification, and its last verified time stays at the last good check.
 - Backup archives that contain printer telemetry can now be uploaded.
 - **Fleet queue.** If the reply to **Add to queue** is lost, choosing it again no longer adds the job or the batch twice. `POST /api/v1/fleet/batches` accepts an `Idempotency-Key`, like the single job.
