@@ -139,18 +139,18 @@ class TestUpdateModel:
     ) -> None:
         edited = make_model("Edited")
         bystander = make_model("Bystander")
-        client.patch(
-            f"/api/v1/models/{bystander.id}",
-            headers=auth_headers,
-            json={"tags": ["keep"]},
-        )
+        for model, tags in ((edited, ["keep"]), (bystander, ["keep", "new"])):
+            client.patch(
+                f"/api/v1/models/{model.id}", headers=auth_headers, json={"tags": tags}
+            )
 
-        client.patch(
+        edit = client.patch(
             f"/api/v1/models/{edited.id}", headers=auth_headers, json={"tags": ["new"]}
         )
 
         response = client.get(f"/api/v1/models/{bystander.id}", headers=auth_headers)
-        assert response.json()["tags"] == ["keep"]
+        assert edit.json()["tags"] == ["new"]
+        assert sorted(response.json()["tags"]) == ["keep", "new"]
 
     def test_replaces_the_tags_it_is_given(
         self, client: TestClient, auth_headers, make_model

@@ -1314,14 +1314,15 @@ class TestDismiss:
     def test_dismiss_keeps_the_uploaded_files_of_another_capture(
         self, db_session: Session
     ) -> None:
+        owner = build_user(db_session, "slot-dismiss-one", superuser=True)
         dismissed, _ = capture_sessions.create_capture_upload_slots(
             db_session,
-            build_user(db_session, "slot-dismiss-one", superuser=True),
+            owner,
             _slot_payload(),
         )
         _, kept = capture_sessions.create_capture_upload_slots(
             db_session,
-            build_user(db_session, "slot-dismiss-other", superuser=True),
+            owner,
             _slot_payload(),
         )
         kept_id = _upload(db_session, kept[0]).id

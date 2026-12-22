@@ -332,9 +332,9 @@ class TestCreateGcPlan:
     def test_leaves_out_a_model_one_day_inside_its_retention(
         self, db_session: Session
     ) -> None:
-        build_model(db_session, "gc-inside", deleted_at=utcnow() - timedelta(days=29))
+        build_model(db_session, "gc-inside", deleted_at=utcnow() - timedelta(days=44))
 
-        run = gc_planner.create_plan(db_session, retention_days=30, requested_by=None)
+        run = gc_planner.create_plan(db_session, retention_days=45, requested_by=None)
 
         assert run.resource_count == 0
 
@@ -795,13 +795,13 @@ class TestApproveGcPlan:
     def test_approval_quarantines_for_the_configured_days(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setitem(_overlay, "gc_quarantine_days", 7)
+        monkeypatch.setitem(_overlay, "gc_quarantine_days", 9)
 
         _, run = _approved_run(db_session, monkeypatch, slug="gc-quarantine-length")
 
         assert run.approved_at is not None
         assert run.quarantine_until is not None
-        assert run.quarantine_until - run.approved_at == timedelta(days=7)
+        assert run.quarantine_until - run.approved_at == timedelta(days=9)
 
 
 class TestFinalizeGcPlan:

@@ -341,12 +341,9 @@ class TestHardDeleteFile:
     def test_keeps_the_print_history_of_other_files(
         self, db_session: Session, storage
     ) -> None:
-        purged = build_stored_file(
-            db_session, storage, build_model(db_session, "purged"), filename="a.gcode"
-        )
-        keeper = build_stored_file(
-            db_session, storage, build_model(db_session, "keeper"), filename="b.gcode"
-        )
+        model = build_model(db_session, "printed")
+        purged = build_stored_file(db_session, storage, model, filename="a.gcode")
+        keeper = build_stored_file(db_session, storage, model, filename="b.gcode")
         build_print_job(db_session, purged, state=PrintJobState.COMPLETED)
         kept_id = build_print_job(db_session, keeper, state=PrintJobState.COMPLETED).id
 

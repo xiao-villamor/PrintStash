@@ -5371,11 +5371,11 @@ class TestPurgeOldBackups:
         self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setattr(
-            backup_creation, "utcnow", lambda: utcnow() - timedelta(days=29)
+            backup_creation, "utcnow", lambda: utcnow() - timedelta(days=44)
         )
         kept = backup_creation.create_backup()
 
-        removed = backup_deletion.purge_old_backups(retain_days=30)
+        removed = backup_deletion.purge_old_backups(retain_days=45)
 
         assert removed == 0
         assert kept.id in {meta.id for meta in backup_catalogue.list_backups()}

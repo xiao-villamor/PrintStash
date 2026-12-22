@@ -1562,8 +1562,9 @@ class TestCaptureStagingLeaseEdges:
             )
 
     def test_a_captured_file_waits_for_the_whole_review_period(
-        self, db_session: Session
+        self, db_session: Session, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        monkeypatch.setitem(_overlay, "staging_review_lease_days", 45)
         owner = build_user(db_session, "staging-review-length", superuser=True)
         before = datetime.now(timezone.utc)
 
@@ -1577,7 +1578,7 @@ class TestCaptureStagingLeaseEdges:
             )
         ).one()
         assert lease.expires_at.replace(tzinfo=timezone.utc) >= before + timedelta(
-            days=settings.staging_review_lease_days
+            days=45
         )
 
     def test_review_lease_renews_until_the_review_deadline(

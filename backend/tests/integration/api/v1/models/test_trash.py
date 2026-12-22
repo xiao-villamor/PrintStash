@@ -532,8 +532,8 @@ class TestPurgeExpiredTrash:
         make_model,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        model = make_model("Nearly expired", deleted_at=utcnow() - timedelta(days=29))
-        monkeypatch.setitem(_overlay, "trash_retention_days", 30)
+        model = make_model("Nearly expired", deleted_at=utcnow() - timedelta(days=44))
+        monkeypatch.setitem(_overlay, "trash_retention_days", 45)
 
         response = client.delete("/api/v1/models/trash/expired", headers=auth_headers)
 
