@@ -3,17 +3,45 @@
 from __future__ import annotations
 
 import json
+import shutil
+from pathlib import Path
 
 import app.modules.backups.backup.restore_journal as _restore_journal_module
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.modules.backups.backup.contracts import RESTORE_STAGING_PREFIX
 from app.runtime.maintenance import hold_restore_maintenance
 
 logger = get_logger(__name__)
 
 
+def _started_journals() -> list[Path]:
+    """Journals that announce an operation. Raises ``OSError`` when unreadable."""
+    return [
+        path
+        for path in sorted(settings.backup_dir.glob(".restore-*.journal"))
+        if not _restore_journal_module.journal_never_started(path)
+    ]
+
+
+def _discard_dead_staging() -> None:
+    """Remove the private copies of the library that a dead restore left.
+
+    A retry stages the archive again, so recovery never reads them. Only the first
+    process of an installation calls this, when no restore can be running.
+    """
+    try:
+        for path in settings.backup_dir.glob(f"{RESTORE_STAGING_PREFIX}*"):
+            if path.is_dir(follow_symlinks=False):
+                shutil.rmtree(path)
+    except OSError:
+        logger.warning("could not remove interrupted restore staging", exc_info=True)
+
+
 def inspect_restore_recovery() -> bool:
     """Put the process in restore maintenance when a restore was interrupted.
+
+    Whatever recovery will never read is removed first.
 
     A sidecar journal is deliberately treated as evidence of an unfinished
     operation across process restarts.  In particular, a database-swap intent
@@ -21,8 +49,10 @@ def inspect_restore_recovery() -> bool:
     marker in the active database.  Keeping the gate set makes reads and
     operator recovery available while preventing background mutation work.
     """
+    _discard_dead_staging()
     try:
-        journals = sorted(settings.backup_dir.glob(".restore-*.journal"))
+        _restore_journal_module.discard_unstarted_journals(settings.backup_dir)
+        journals = _started_journals()
     except OSError:
         # An unreadable backup directory cannot prove that no restore journal
         # exists. Keep maintenance active until an operator can inspect or
@@ -72,7 +102,7 @@ def unresolved_restore_backup_id() -> str | None:
     new restore to bypass the unresolved operation.
     """
     try:
-        journals = sorted(settings.backup_dir.glob(".restore-*.journal"))
+        journals = _started_journals()
     except OSError:
         return None
     if len(journals) != 1:
@@ -96,7 +126,7 @@ def unresolved_restore_backup_id() -> str | None:
     try:
         first_line = path.read_bytes().splitlines()[0]
         started = json.loads(first_line.decode("utf-8"))
-    except (IndexError, OSError, ValueError, UnicodeDecodeError):
+    except IndexError, OSError, ValueError, UnicodeDecodeError:
         return None
     if not isinstance(started, dict):
         return None
@@ -112,7 +142,7 @@ def _restore_journal_pending() -> bool:
     unresolved restore on the next request.
     """
     try:
-        return any(settings.backup_dir.glob(".restore-*.journal"))
+        return bool(_started_journals())
     except OSError:
         # An unreadable backup directory cannot prove resolution. Fail closed.
         return True

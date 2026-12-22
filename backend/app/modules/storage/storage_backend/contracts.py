@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import BinaryIO, Iterator, Protocol
+from typing import BinaryIO, Collection, Iterator, Protocol
 
 from printstash_core.files import PublicationStrategy
 
@@ -533,6 +533,15 @@ class StorageBackend(ABC):
     def write_bytes(self, data: bytes, key: str) -> int:
         """Compatibility create-only write; never replaces an existing key."""
         return self.create_bytes(data, key).size
+
+    def discard_interrupted_creates(self, keys: Collection[str]) -> None:
+        """Remove partial copies a dead process left while creating ``keys``.
+
+        Only for a caller that excludes every other writer: a live creation next
+        to one of them would lose its copy. Backends whose creations leave nothing
+        beside the object have nothing to remove.
+        """
+        del keys
 
     def create_stream(self, src: ByteSource, key: str) -> CreationReceipt:
         """Create *key* without replacement.

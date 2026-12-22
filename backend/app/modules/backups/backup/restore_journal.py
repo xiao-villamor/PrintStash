@@ -23,6 +23,8 @@ from app.runtime.maintenance import RestoreConflictError
 
 logger = get_logger(__name__)
 
+_TAIL_BLOCK = 4096
+
 
 def _journal_has_mutation_evidence(
     state: _contracts_module._RestoreJournalState,
@@ -58,12 +60,75 @@ def _restore_provider_ref(
     return provider_ref_for_backend(backend)
 
 
+def _finished_records(raw: bytes) -> bytes:
+    """Drop a last record whose append never finished.
+
+    An append returns only once its record is durable, and nothing the record
+    announces happens before that. Half a record therefore says that the restore
+    stopped at the previous one. No proper prefix of a JSON object is JSON, so a
+    record that only lacks its newline is whole. Bytes that do not begin a record
+    are damage, and stay for the parser to refuse.
+    """
+    finished, newline, tail = raw.rpartition(b"\n")
+    if not tail.startswith(b"{"):
+        return raw
+    try:
+        json.loads(tail.decode("utf-8"))
+    except ValueError:
+        return finished + newline
+    return raw
+
+
+def journal_never_started(path: Path) -> bool:
+    """Whether the process died before its first record, so before any change."""
+    return not _finished_records(path.read_bytes())
+
+
+def discard_unstarted_journals(directory: Path) -> None:
+    """Remove journals whose restore stopped before announcing anything.
+
+    Only for a caller that knows no other restore is running: the first process of
+    an installation as it starts, or the restore that holds the fence.
+    """
+    for path in directory.glob(".restore-*.journal"):
+        if journal_never_started(path):
+            _remove_restore_journal(path)
+
+
+def _last_line(fd: int) -> bytes:
+    """The end of a journal, back to a newline, so any unfinished record is whole.
+
+    A restore appends twice per file, so an append must not read what the others
+    wrote. After a finished record this is only its newline.
+    """
+    end = os.fstat(fd).st_size
+    line = os.pread(fd, 1, max(end - 1, 0))
+    if line == b"\n":
+        return line
+    start = max(end - 1, 0)
+    while start and b"\n" not in line:
+        size = min(_TAIL_BLOCK, start)
+        start -= size
+        line = os.pread(fd, size, start) + line
+    return line
+
+
 def _append_restore_journal(path: Path, event: dict[str, object]) -> None:
-    """Durably append one restore transition before proceeding."""
+    """Durably append one restore transition before proceeding.
+
+    An earlier append may have failed halfway, in this process or a dead one. Its
+    half record is removed first, so no two records ever share a line.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = (json.dumps(event, sort_keys=True) + "\n").encode("utf-8")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
     try:
+        existing = _last_line(fd)
+        finished = _finished_records(existing)
+        if finished != existing:
+            os.ftruncate(fd, os.fstat(fd).st_size - len(existing) + len(finished))
+        if finished and not finished.endswith(b"\n"):
+            payload = b"\n" + payload
         written = 0
         while written < len(payload):
             written += os.write(fd, payload[written:])
@@ -74,8 +139,24 @@ def _append_restore_journal(path: Path, event: dict[str, object]) -> None:
 
 
 def _remove_restore_journal(path: Path) -> None:
+    """Remove a journal that has nothing left to recover.
+
+    Once it is gone the removal stands, synced or not. A power cut may bring it
+    back, and then it says again what a retry already knows how to finish.
+    """
     path.unlink(missing_ok=True)
-    fsync_directory(path.parent)
+    try:
+        fsync_directory(path.parent)
+    except OSError:
+        logger.warning("restore journal removal is not synced", exc_info=True)
+
+
+def abandon_restore_journal(
+    path: Path, state: _contracts_module._RestoreJournalState
+) -> None:
+    """Remove the journal of a restore that failed before it changed anything."""
+    if not _journal_has_mutation_evidence(state):
+        _remove_restore_journal(path)
 
 
 def _stage_restore_marker(
@@ -153,7 +234,7 @@ def _active_restore_marker(
 
 def _load_restore_journal(path: Path) -> _contracts_module._RestoreJournalState:
     try:
-        raw_lines = path.read_bytes().splitlines()
+        raw_lines = _finished_records(path.read_bytes()).splitlines()
         events = [json.loads(line.decode("utf-8")) for line in raw_lines]
     except (OSError, ValueError, UnicodeDecodeError) as exc:
         raise RestoreConflictError("restore_journal_invalid") from exc
@@ -375,7 +456,7 @@ def _load_restore_journal(path: Path) -> _contracts_module._RestoreJournalState:
             published[key] = event
             continue
         intents.pop(key)
-        published.pop(key)
+        published.pop(key, None)
     return _contracts_module._RestoreJournalState(
         started,
         intents,
@@ -397,6 +478,7 @@ def _prepare_restore_journal(
     operation_nonce: str | None = None,
 ) -> _contracts_module._RestoreJournalState:
     operation_nonce = operation_nonce or secrets.token_hex(32)
+    discard_unstarted_journals(path.parent)
     for other in path.parent.glob(".restore-*.journal"):
         if other != path:
             raise RestoreConflictError("restore_incomplete_other_backup")
@@ -413,8 +495,13 @@ def _prepare_restore_journal(
         "provider_ref": current_provider_ref,
     }
     if not path.exists():
-        _append_restore_journal(path, expected_start)
-        return _contracts_module._RestoreJournalState(expected_start, {}, {}, {})
+        state = _contracts_module._RestoreJournalState(expected_start, {}, {}, {})
+        try:
+            _append_restore_journal(path, expected_start)
+        except Exception:
+            abandon_restore_journal(path, state)
+            raise
+        return state
     state = _load_restore_journal(path)
     if state.started.get("version") == 1 and state.complete:
         # A legacy terminal journal has no nonce-bound marker proof. It is

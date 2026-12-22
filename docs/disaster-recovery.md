@@ -200,6 +200,30 @@ curl -X POST \
   "http://localhost:8000/api/v1/backups/<backup-id>/restore?source_ref=<opaque-source-ref>"
 ```
 
+   If PrintStash stops during a restore, start it again and repeat this step
+   with the same backup. A restore writes each step to a record in the backup
+   folder before it takes it, so that folder needs storage that honours
+   `fsync`. If a power cut can lose a confirmed write, as with some network
+   shares and disk caches, PrintStash can start as if the restore had never
+   begun, with the library partly restored. In that case, restore the backup
+   again before you use the library. If it answers `restore_destination_exists`,
+   the power cut left a file empty or damaged, and the server log names it. Move
+   that file out of the library folder and repeat the restore, until no file is
+   named.
+
+   If the disk fills up during a restore, the request fails with
+   `backup_restore_failed`, and PrintStash may keep refusing changes with
+   `restore_in_progress` while you can still browse. Free some space and repeat
+   the restore with the **same** backup; another one is refused with
+   `restore_recovery_required` until that restore finishes.
+
+   If it fails with `restore_post_swap_recovery_required`, the restored database
+   is already in place and everyone is signed out. Sign in with a password from
+   the backup and repeat the restore with the same backup. If it answers
+   `restore_destination_changed`, a restored file is missing or was changed
+   since. The server log names it: put the file from the backup back in its
+   place, then repeat the restore.
+
 7. Restart the full stack, then sign in with a password from the backup.
 8. Run the smoke checks from [UPGRADE.md](../UPGRADE.md).
 9. Review accounts, roles and API keys before you let other people in.

@@ -120,8 +120,8 @@ def validate_ledger(source: LedgerLines, count: int) -> None:
         raise RuntimeError("backup_telemetry_invalid")
 
 
-def require_ledger_destination(path: Path) -> None:
-    if path.exists() and configured_analytics() is None:
+def require_ledger_destination(path: Path | None) -> None:
+    if path is not None and configured_analytics() is None:
         raise RuntimeError("backup_telemetry_destination_required")
 
 
@@ -130,13 +130,17 @@ def _record(row: LedgerRow) -> tuple:
     return (printer_id, ensure_utc(sampled_at).replace(tzinfo=None), *columns)
 
 
-def restore_ledger(path: Path) -> None:
+def restore_ledger(path: Path | None) -> None:
+    """Replace the live ledger. ``None`` is a backup without one, which empties it.
+
+    A ledger that was there and is gone raises instead, and changes nothing.
+    """
     config = configured_analytics()
     if config is None:
-        if path.exists():
+        if path is not None:
             raise RuntimeError("backup_telemetry_destination_required")
         return
-    if not path.exists() and not config.path.is_file():
+    if path is None and not config.path.is_file():
         return
     from app.modules.analytics.duckdb_projection import connect
     from app.modules.analytics.duckdb_telemetry import (
@@ -146,7 +150,7 @@ def restore_ledger(path: Path) -> None:
     )
     from app.modules.analytics.telemetry import _ensure_duckdb_retention
 
-    batches = read_ledger_batches(path) if path.exists() else iter(())
+    batches = read_ledger_batches(path) if path is not None else iter(())
     config.path.parent.mkdir(parents=True, exist_ok=True)
     with connect(config.path) as engine:
         engine.begin()

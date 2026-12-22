@@ -496,6 +496,31 @@ class TestCreateStream:
         assert not destination.exists()
 
 
+class TestDiscardInterruptedCreates:
+    def test_removes_only_the_partial_copies(
+        self, configured_backend: LocalStorageBackend, tmp_path: Path
+    ) -> None:
+        """Thumbnails lie in the root itself, next to the marker that enrols it."""
+        thumbs = tmp_path / "thumbs"
+        marker = thumbs / ".printstash-storage-root.json"
+        enrolled = marker.read_bytes()
+        kept = {
+            marker,
+            thumbs / ".operator-notes",
+            thumbs / ".printstash-restore-report",
+            thumbs / "part.webp",
+        }
+        for path in kept - {marker}:
+            path.write_bytes(b"kept")
+        for name in ("one", "two"):
+            (thumbs / f".printstash-create-{name}").write_bytes(b"partial")
+
+        configured_backend.discard_interrupted_creates([str(thumbs / "lost.webp")])
+
+        assert set(thumbs.iterdir()) == kept
+        assert marker.read_bytes() == enrolled
+
+
 class TestMoveIn:
     def test_publishes_a_staged_file_by_hard_link(
         self, configured_backend: LocalStorageBackend, tmp_path: Path

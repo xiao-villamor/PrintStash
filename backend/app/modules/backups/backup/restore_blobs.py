@@ -27,6 +27,12 @@ logger = get_logger(__name__)
 def _rollback_applied_blobs(
     applied: list[_contracts_module._AppliedBlob], *, journal_path: Path | None = None
 ) -> None:
+    """Take back what a failed restore created, while the old database is in place.
+
+    Once the journal on disk announces the swap, or cannot be read, this process
+    cannot tell which database needs the files. They stay, and so does maintenance,
+    until a retry finishes the restore.
+    """
     backend = get_backend()
     journal_binding: dict[str, object] = {}
     if journal_path is not None:
@@ -34,11 +40,10 @@ def _rollback_applied_blobs(
             state = _restore_journal_module._load_restore_journal(journal_path)
         except RestoreConflictError:
             state = None
-        if (
-            state is not None
-            and state.started.get("version")
-            == _contracts_module._RESTORE_JOURNAL_VERSION
-        ):
+        if state is None or state.database_swap_intent:
+            logger.error("restore keeps the files it created for a retry")
+            return
+        if state.started.get("version") == _contracts_module._RESTORE_JOURNAL_VERSION:
             journal_binding = _restore_journal_module._journal_binding(state.started)
     for item in reversed(applied):
         try:
@@ -243,6 +248,29 @@ def _sync_restored_storage_identity(database_path: Path) -> None:
         connection.commit()
 
 
+def _intent_record(
+    blob: _contracts_module._StagedBlob,
+    generation: int,
+    journal_state: _contracts_module._RestoreJournalState | None,
+) -> dict[str, object]:
+    """Describe a file before the restore creates it or adopts the one there."""
+    record: dict[str, object] = {
+        "event": "intent",
+        "key": blob.key,
+        "size": blob.size,
+        "sha256": blob.sha256,
+        "namespace": blob.namespace,
+        "generation": generation,
+    }
+    if (
+        journal_state is not None
+        and journal_state.started.get("version")
+        == _contracts_module._RESTORE_JOURNAL_VERSION
+    ):
+        record.update(_restore_journal_module._journal_binding(journal_state.started))
+    return record
+
+
 def _apply_staged_blobs(
     blobs: list[_contracts_module._StagedBlob],
     rollback_dir: Path,
@@ -257,11 +285,15 @@ def _apply_staged_blobs(
     clobber unrelated bytes. Conflicting restores now fail before the first
     write. Existing bytes are reused only when their size and SHA-256 match the
     archive, and that adoption is journalled before it can affect ownership.
+
+    A journal that announces the swap takes no more records about files. A retry
+    that finds one of them gone writes it again under the record it already has.
     """
     del rollback_dir
     backend = get_backend()
     applied: list[_contracts_module._AppliedBlob] = []
     created: list[_contracts_module._AppliedBlob] = []
+    announced = journal_state is not None and journal_state.database_swap_intent
 
     seen: set[str] = set()
     matching_existing: list[_contracts_module._StagedBlob] = []
@@ -275,6 +307,9 @@ def _apply_staged_blobs(
         intent = journal_state.intents.get(blob.key) if journal_state else None
         if intent is None:
             if not _stored_blob_matches(blob):
+                logger.error(
+                    "restore refused: %s exists and differs from the backup", blob.key
+                )
                 raise RestoreConflictError("restore_destination_exists")
             matching_existing.append(blob)
             continue
@@ -283,27 +318,18 @@ def _apply_staged_blobs(
         if not _stored_blob_matches(blob):
             raise RestoreConflictError("restore_destination_changed")
 
+    if journal_state is not None:
+        backend.discard_interrupted_creates(
+            journal_state.intents.keys() - journal_state.published.keys()
+        )
+
     # Complete collision preflight before recording adoption intent. This
     # keeps a later conflicting key from leaving partial restore evidence.
     for blob in matching_existing:
         if journal_path is None or journal_state is None:
             raise RestoreConflictError("restore_destination_exists")
         generation = journal_state.generations.get(blob.key, 0) + 1
-        adoption_intent: dict[str, object] = {
-            "event": "intent",
-            "key": blob.key,
-            "size": blob.size,
-            "sha256": blob.sha256,
-            "namespace": blob.namespace,
-            "generation": generation,
-        }
-        if (
-            journal_state.started.get("version")
-            == _contracts_module._RESTORE_JOURNAL_VERSION
-        ):
-            adoption_intent.update(
-                _restore_journal_module._journal_binding(journal_state.started)
-            )
+        adoption_intent = _intent_record(blob, generation, journal_state)
         _restore_journal_module._append_restore_journal(journal_path, adoption_intent)
         journal_state.intents[blob.key] = adoption_intent
         journal_state.generations[blob.key] = generation
@@ -339,7 +365,7 @@ def _apply_staged_blobs(
                         journal_state.published[blob.key] = event
                 continue
 
-            if published is not None and journal_path is not None:
+            if published is not None and journal_path is not None and not announced:
                 generation = _restore_journal_module._journal_generation(published)
                 _restore_journal_module._append_restore_journal(
                     journal_path,
@@ -369,22 +395,7 @@ def _apply_staged_blobs(
                     if journal_state is not None
                     else 1
                 )
-                intent = {
-                    "event": "intent",
-                    "key": blob.key,
-                    "size": blob.size,
-                    "sha256": blob.sha256,
-                    "namespace": blob.namespace,
-                    "generation": generation,
-                }
-                if (
-                    journal_state is not None
-                    and journal_state.started.get("version")
-                    == _contracts_module._RESTORE_JOURNAL_VERSION
-                ):
-                    intent.update(
-                        _restore_journal_module._journal_binding(journal_state.started)
-                    )
+                intent = _intent_record(blob, generation, journal_state)
             else:
                 generation = _restore_journal_module._journal_generation(intent)
             if journal_path is not None and (
@@ -409,7 +420,7 @@ def _apply_staged_blobs(
             )
             applied.append(item)
             created.append(item)
-            if journal_path is not None:
+            if journal_path is not None and not announced:
                 event = _restore_journal_module._published_restore_event(item)
                 if (
                     journal_state is not None

@@ -1089,7 +1089,7 @@ class TestRestoreJournalV2:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         journal = tmp_path / ".restore-legacy-swap.journal"
-        journal.touch()
+        journal.write_text('{"event": "started", "version": 1}\n')
         monkeypatch.setitem(_overlay, "backup_dir", tmp_path)
         monkeypatch.setattr(
             backup_restore_journal,

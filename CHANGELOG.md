@@ -84,6 +84,10 @@
 - **3D viewer.** If you close or replace the preview while a screenshot is being encoded, PrintStash now discards the old image.
 - **Preview G-code** no longer shows an old toolpath when you switch Revisions and quickly return. A change to processing settings also cancels pending work before the viewer reloads.
 - Restoring a backup no longer starts prints that may already have finished. Queued jobs come back on hold until an operator chooses **Release**, and an upload the backup caught halfway asks for its outcome. [The restored print queue](docs/disaster-recovery.md#the-restored-print-queue-is-held)
+- If PrintStash stops during a restore, or the disk fills up, you can now repeat the restore of the same backup once it runs again or has room. If a full disk stopped it before its first file, another backup works too. Previously the installation could stay in restore maintenance and refuse every retry. A recovery record with damaged contents still needs manual attention. [Restore from a backup](docs/disaster-recovery.md#restore-from-a-backup)
+- PrintStash now removes the temporary copy of the library that an interrupted restore left in the backup folder when it starts again.
+- Retrying an interrupted restore now removes the partial file the first attempt left in the library folder.
+- The audit log now records a restore as complete when only its recovery record was left to remove.
 - **Manage saved views** now opens the menu when you return to the Library from another page. Going back and forward leaves it closed.
 - **Library.** Opening a New collection link now focuses the name field and keeps the selected filters as the collection loads. Closing the dialog and returning through browser history leaves it closed.
 - Restoring a backup no longer brings back access that was taken away after it was made. Everyone signs in again, and API keys, paired browsers, MCP assistants and share links survive only if they still worked just before the restore. On a new installation they all have to be created again. [Everyone signs in again](docs/disaster-recovery.md#everyone-signs-in-again) lists what to review.

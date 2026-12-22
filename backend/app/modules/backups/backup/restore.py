@@ -6,8 +6,11 @@ import secrets
 import tarfile
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import replace
+from functools import wraps
 from pathlib import Path
+from typing import ParamSpec
 
 from sqlalchemy.engine import URL
 from sqlmodel import select
@@ -53,9 +56,58 @@ logger = get_logger(__name__)
 
 _RESTORE_GRACE_PERIOD_S = 2.0
 
+_P = ParamSpec("_P")
+
+
+def _records_completion(restore: Callable[_P, dict]) -> Callable[_P, dict]:
+    """Audit a finished restore, whether it ran now or had finished before a cut.
+
+    The journal is gone by then, so an audit row that cannot be written, on a full disk
+    for example, is logged and never turns the finished restore into a failure.
+    """
+
+    @wraps(restore)
+    def recorded(*args: _P.args, **kwargs: _P.kwargs) -> dict:
+        # Captured before any DB swap: the actor/IP behind this restore, for the
+        # post-swap "complete" row (the ambient ContextVar survives the swap, but
+        # writing it from a session bound to the restored DB is easiest to read).
+        restoring_actor_id, restoring_ip = audit.current_audit_context()
+        outcome = restore(*args, **kwargs)
+
+        logger.info(
+            "backup %s restored: %d files",
+            outcome["backup_id"],
+            outcome["restored_files"],
+        )
+
+        # Written against the now-restored database. The pre-restore actor may not
+        # exist there (an older/different backup's users table), so validate
+        # before trusting the id — a foreign-key violation here must not turn a
+        # successful restore into a failure.
+        try:
+            with get_session_factory().session() as session:
+                audit.record(
+                    session,
+                    action="restore.complete",
+                    resource_type="backup",
+                    actor_id=_restore_access_module.known_actor(
+                        session, restoring_actor_id
+                    ),
+                    ip=restoring_ip,
+                    diff=outcome,
+                )
+        except Exception:  # noqa: BLE001 - reported in the log instead
+            logger.exception(
+                "restore of %s finished without its audit row", outcome["backup_id"]
+            )
+        return outcome
+
+    return recorded
+
 
 @exclusive_backup_operation
 @guarded_destructive_operation
+@_records_completion
 def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
     """Restore a backup with staged blobs and SQLite's online backup API.
 
@@ -116,11 +168,6 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
         if not isinstance(journal_hash, str) or meta.archive_sha256 != journal_hash:
             raise RestoreConflictError("restore_journal_mismatch")
 
-    # Captured before any DB swap: the actor/IP behind this restore, for the
-    # post-swap "complete" row (the ambient ContextVar survives the swap, but
-    # writing it from a session bound to the restored DB is easiest to read).
-    restoring_actor_id, restoring_ip = audit.current_audit_context()
-    restored_files = 0
     maintenance_required = False
     restore_cache_path: Path | None = None
 
@@ -201,21 +248,20 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
                 restore_cache_path = archive_path
             settings.backup_dir.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(
-                prefix=".printstash-restore-", dir=settings.backup_dir
+                prefix=_contracts_module.RESTORE_STAGING_PREFIX,
+                dir=settings.backup_dir,
             ) as raw_staging_dir:
                 staging_dir = Path(raw_staging_dir)
-                database_path, staged_blobs = (
+                database_path, staged_blobs, ledger_path = (
                     _restore_staging_module._stage_restore_archive(
                         archive_path, staging_dir
                     )
                 )
                 from app.modules.analytics.telemetry_archive import (
-                    ARTIFACT,
                     require_ledger_destination,
                     restore_ledger,
                 )
 
-                ledger_path = staging_dir / ARTIFACT
                 require_ledger_destination(ledger_path)
                 # Detect replacement/in-place mutation while the archive was
                 # being staged, before any live blob or database mutation.
@@ -249,16 +295,22 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
                 )
                 if restore_cache_path is not None:
                     if str(restore_cache_path) not in journal_state.cache_paths:
-                        _restore_journal_module._append_restore_journal(
-                            journal_path,
-                            {
-                                "event": "cache_pinned",
-                                "cache_path": str(restore_cache_path),
-                                **_restore_journal_module._journal_binding(
-                                    journal_state.started
-                                ),
-                            },
-                        )
+                        try:
+                            _restore_journal_module._append_restore_journal(
+                                journal_path,
+                                {
+                                    "event": "cache_pinned",
+                                    "cache_path": str(restore_cache_path),
+                                    **_restore_journal_module._journal_binding(
+                                        journal_state.started
+                                    ),
+                                },
+                            )
+                        except Exception:
+                            _restore_journal_module.abandon_restore_journal(
+                                journal_path, journal_state
+                            )
+                            raise
                         journal_state.cache_paths.add(str(restore_cache_path))
                 operation_nonce = str(
                     journal_state.started.get("operation_nonce", operation_nonce)
@@ -331,20 +383,24 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
                         maintenance_required = True
                         raise RestoreConflictError("restore_database_state_unknown")
                     _restore_journal_module._remove_restore_journal(journal_path)
-                    restored_files = len(staged_blobs)
-                    return {
-                        "backup_id": backup_id,
-                        "restored_files": restored_files,
-                    }
-                if journal_state.database_active and any(
-                    not _restore_blobs_module._stored_blob_matches(blob)
+                    return {"backup_id": backup_id, "restored_files": len(staged_blobs)}
+                changed = [
+                    blob.key
                     for blob in staged_blobs
-                ):
+                    if journal_state.database_active
+                    and not _restore_blobs_module._stored_blob_matches(blob)
+                ]
+                if changed:
                     # After the database marker is active, the journal is a
                     # forward-only recovery record.  A missing or changed
                     # published blob is an unresolved post-swap mutation, not
                     # permission to publish a replacement generation.
                     maintenance_required = True
+                    logger.error(
+                        "restore refused: %s is missing or changed since the restore "
+                        "published it",
+                        ", ".join(changed),
+                    )
                     raise RestoreConflictError("restore_destination_changed")
                 try:
                     applied, created = _restore_blobs_module._apply_staged_blobs(
@@ -354,10 +410,9 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
                         journal_state=journal_state,
                     )
                 except Exception:
-                    if not _restore_journal_module._journal_has_mutation_evidence(
-                        journal_state
-                    ):
-                        _restore_journal_module._remove_restore_journal(journal_path)
+                    _restore_journal_module.abandon_restore_journal(
+                        journal_path, journal_state
+                    )
                     raise
                 db_swapped = False
                 try:
@@ -498,7 +553,7 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
                     raise RestoreConflictError(
                         "restore_post_swap_recovery_required"
                     ) from None
-                restored_files = len(staged_blobs)
+                return {"backup_id": backup_id, "restored_files": len(staged_blobs)}
         except Exception:
             try:
                 with get_session_factory().session() as session:
@@ -514,35 +569,20 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
                 )
             raise
     finally:
-        if capacity_claim is not None and not maintenance_required:
-            capacity_claim.release()
-        if not maintenance_required and not _recovery_module._restore_journal_pending():
-            if restore_cache_path is not None:
+        settled = (
+            not maintenance_required and not _recovery_module._restore_journal_pending()
+        )
+        try:
+            if capacity_claim is not None and not maintenance_required:
+                capacity_claim.release()
+            if settled and restore_cache_path is not None:
                 _caches_module.cleanup_backup_cache(restore_cache_path)
+        except Exception:
+            logger.exception("restore left space reserved or a cached archive behind")
+        if settled:
             end_restore_maintenance()
         else:
             logger.critical(
                 "restore outcome is unknown; leaving the application in maintenance mode",
                 extra={"backup_id": backup_id},
             )
-
-    logger.info("backup %s restored: %d files", backup_id, restored_files)
-
-    # Written against the now-restored database. The pre-restore actor may not
-    # exist there (an older/different backup's users table), so validate
-    # before trusting the id — a foreign-key violation here must not turn a
-    # successful restore into a failure.
-    with get_session_factory().session() as session:
-        audit.record(
-            session,
-            action="restore.complete",
-            resource_type="backup",
-            actor_id=_restore_access_module.known_actor(session, restoring_actor_id),
-            ip=restoring_ip,
-            diff={"backup_id": backup_id, "restored_files": restored_files},
-        )
-
-    return {
-        "backup_id": backup_id,
-        "restored_files": restored_files,
-    }
