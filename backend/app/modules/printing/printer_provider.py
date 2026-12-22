@@ -25,6 +25,7 @@ from printstash_core.printers import (
     Capability,
     ElegooCentauriConfig,
     HistoryPage,
+    LastRun,
     MoonrakerConfig,
     MotionAxis,
     OctoPrintConfig,
@@ -114,8 +115,22 @@ class PrinterProviderClient(Protocol):
     ) -> None: ...
 
 
+@runtime_checkable
+class LastRunClient(Protocol):
+    """A provider that can name the newest run its printer knows of."""
+
+    async def last_run(self) -> LastRun: ...
+
+
+@runtime_checkable
+class StatusClient(Protocol):
+    """A provider that answers a status request."""
+
+    async def query_status(self) -> dict[str, object]: ...
+
+
 async def query_dispatch_snapshot(
-    provider: PrinterProviderClient,
+    provider: StatusClient,
 ) -> PrinterSnapshot | None:
     """Assess readiness from a status reply, never a bare push update."""
     payload: dict[str, object] = await provider.query_status()
@@ -357,6 +372,9 @@ class MoonrakerProvider(DelegatingProvider):
         body = await self._call("list_files")
         result = body.get("result", [])
         return result if isinstance(result, list) else []
+
+    async def last_run(self) -> LastRun:
+        return cast(LastRun, await self._call("last_run"))
 
     async def console_history(self) -> dict[str, Any]:
         return await self._call("console_history")

@@ -539,6 +539,14 @@ class PrintJob(SQLModel, table=True):
     # Durable command boundary survives lease release and worker reconnects.
     start_requested_at: NaiveDatetime | None = None
     start_confirmed_at: NaiveDatetime | None = None
+    last_run_before_start: dict | None = Field(
+        default=None,
+        sa_column=Column(JSON(none_as_null=True), nullable=True),
+        description=(
+            "The newest run the printer knew of just before this start was sent "
+            "(printstash_core.printers.LastRun); null when it did not say."
+        ),
+    )
     dispatch_attempts: int = Field(
         default=0, sa_column=Column(Integer, nullable=False, server_default="0")
     )

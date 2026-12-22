@@ -1,9 +1,10 @@
 """Database fence shared by all PrintStash paths that talk to a printer to dispatch."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 
+from printstash_core.printers import LastRun
 from printstash_core.printers.models import ProviderError
 from sqlalchemy import and_, case, delete, inspect, literal, or_, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -482,8 +483,13 @@ def begin_start(
     stock: StockStart | None = None,
     observation: spool_reservations.StockObservation | None = None,
     command_feed_slots: dict[int, str] | None = None,
+    last_run: LastRun | None = None,
 ) -> datetime:
-    """Fence the command before issuing it, including after a long transfer."""
+    """Fence the command before issuing it, including after a long transfer.
+
+    ``last_run`` is the newest run the printer named just before, which later
+    tells this start's run from that one.
+    """
     with get_session_factory().scoped_session() as session:
         claim = stock.claim if stock is not None else None
         if claim is not None:
@@ -580,6 +586,7 @@ def begin_start(
             )
         job.start_requested_at = now
         job.start_confirmed_at = None
+        job.last_run_before_start = asdict(last_run) if last_run is not None else None
         session.add(job)
         session.commit()
         return now

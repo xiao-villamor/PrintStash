@@ -197,9 +197,10 @@ async def _start_selected_print(client: httpx.AsyncClient, job_id: int) -> None:
             printer_version=printer.edit_version,
             artifact_sha256=admission.file_hash,
         )
+        attempt = dispatch_leases.DispatchAttempt.of(job)
     observation = await spool_reservations.observe(start.actor, start.selection_target)
     requested_at = await asyncio.to_thread(
-        dispatch_leases.begin_start, job_id, stock=start, observation=observation
+        dispatch_leases.begin_start, attempt, stock=start, observation=observation
     )
     response = await client.post("/printer/print/start", params={"filename": REMOTE})
     response.raise_for_status()

@@ -64,7 +64,16 @@ from app.modules.printing import (
 from app.modules.printing import filament as filament_svc
 from app.modules.printing.costing import cost_profiles
 from app.modules.printing.print_spools import ReportedSpool, SpoolSnapshot
-from app.modules.printing.printer_reports import CLOCK_TOLERANCE
+from app.modules.printing.printer_reports import (
+    CLOCK_TOLERANCE,
+    ReportedRun,
+    epoch_instant,
+)
+from app.modules.printing.start_evidence import (
+    RunAge,
+    last_run_before,
+    recorded_run_age,
+)
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.schemas.models import ImportedPrintJobRead
 
@@ -84,12 +93,6 @@ _OPERATIONAL_FAILURES = frozenset(
         "operator_marked_failed",
     }
 )
-
-# A printer runs one job at a time. A run PrintStash measured live (dispatch
-# or live tracking, on its own clock) is the recorded attempt whose time span
-# contains the run's midpoint. The tolerance absorbs printer/server clock
-# skew and observation delay; it stays well below a print's length so a
-# reprint started right after a run is not taken for it.
 
 # Two records of the printer's own start time for one run must agree.
 _SAME_INSTANT = timedelta(seconds=1)
@@ -177,8 +180,47 @@ def _id_match(run: _Run, job: PrintJob | ProductionAttempt) -> bool:
     )
 
 
+def _can_own_unseen_run(job: PrintJob) -> bool:
+    """Whether a start still lacks its run: it is open, lost, or closed as printed."""
+    return (
+        job.finished_at is None
+        or job.state is PrintJobState.COMPLETED
+        or job.error in (_DISAPPEARED, dispatch_leases.OUTCOME_UNKNOWN)
+    )
+
+
+def _distance_from_last_run(run: _Run, job: PrintJob) -> float:
+    """How long after the run before ``job`` this one began, on one clock."""
+    before = last_run_before(job)
+    began = epoch_instant(before.started_at) if before is not None else None
+    return (run.started_at - (began or datetime.min)).total_seconds()
+
+
+def _distance_from_command(run: _Run, job: PrintJob) -> float | None:
+    """Match a start nobody saw printing to a run that spans the time after it.
+
+    It compares two clocks, so it holds only while they differ by less than half
+    the print. A job closed as printed also bounds the run from above.
+    """
+    requested = job.start_requested_at
+    if requested is None or job.started_at is not None:
+        return None
+    closed = job.finished_at if job.state is PrintJobState.COMPLETED else None
+    if run.midpoint < requested - CLOCK_TOLERANCE or (
+        closed is not None and run.midpoint > closed + CLOCK_TOLERANCE
+    ):
+        return None
+    return abs((requested - run.started_at).total_seconds())
+
+
 def _measured_match(run: _Run, job: PrintJob | ProductionAttempt) -> float | None:
-    """Distance between a run and an attempt PrintStash timed, if they match."""
+    """Distance between a run and an attempt PrintStash timed, if they match.
+
+    A printer runs one job at a time, so a run PrintStash measured live, on its
+    own clock, is the recorded attempt whose time span contains the run's
+    midpoint. An attempt that knows which run its printer had before its start
+    needs no such comparison: the first run after that one is its own.
+    """
     if _ids_disagree(run.run, job):
         return None
     if job.provider_started_at is not None:
@@ -189,6 +231,15 @@ def _measured_match(run: _Run, job: PrintJob | ProductionAttempt) -> float | Non
             return None
         distance = abs(job.started_at - run.started_at)
         return distance.total_seconds() if distance <= _SAME_INSTANT else None
+    if isinstance(job, PrintJob):
+        age = recorded_run_age(job, ReportedRun(run.run.run_id, run.started_at))
+        if age is RunAge.PREVIOUS:
+            return None
+        if _can_own_unseen_run(job):
+            if age is RunAge.NEW:
+                return _distance_from_last_run(run, job)
+            if (distance := _distance_from_command(run, job)) is not None:
+                return distance
     if isinstance(job, PrintJob) and job.error == dispatch_leases.OUTCOME_UNKNOWN:
         # A dispatch timestamp can correlate a run in history, but is never
         # itself recorded as the physical start. The provider supplies that.
@@ -343,6 +394,7 @@ def _pair_recorded_attempts(
             if isinstance(job, PrintJob)
             and (type(job), job.id) not in claimed
             and job.id not in selected_dispatches
+            and job.state is not PrintJobState.UPLOADING
             and (
                 job.source == "manual"
                 or not (job.started_at or job.finished_at or job.dispatch_claimed_at)
@@ -601,6 +653,8 @@ def import_runs(
                     or_(
                         col(PrintJob.finished_at).is_(None),
                         col(PrintJob.finished_at) >= oldest - CLOCK_TOLERANCE,
+                        col(PrintJob.last_run_before_start).is_not(None)
+                        & col(PrintJob.provider_started_at).is_(None),
                     )
                 )
                 .where(

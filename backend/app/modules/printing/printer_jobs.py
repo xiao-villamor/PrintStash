@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, Protocol, cast
 
 from printstash_core.gcode import PrintArtifactFormatError, classify_print_artifact
+from printstash_core.printers import LastRun
 from printstash_core.printers.bambu import BambuClient
 from printstash_core.printers.bambu_feeds import ProjectFeeds
 from printstash_core.printers.contracts import ProjectPrintClient
@@ -54,7 +55,7 @@ from app.modules.printing import (
     production_costing,
     spool_reservations,
 )
-from app.modules.printing.dispatch_readiness import is_ready_for_dispatch
+from app.modules.printing.dispatch_readiness import check_readiness
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
@@ -65,6 +66,7 @@ from app.modules.printing.printer_provider import (
     ProviderError,
     PrusaLinkProvider,
 )
+from app.modules.printing.start_evidence import observe_last_run
 from app.modules.storage.artifact_content import (
     ArtifactContentError,
     ArtifactContentMissingError,
@@ -263,6 +265,24 @@ def _record_upload(
         )
 
 
+def _start_may_have_begun(
+    code: str, *, crossed_fence: bool, sent_to_bambu: bool
+) -> bool:
+    """Whether a failed start leaves the printer's state in doubt.
+
+    A managed command that crossed the fence is ambiguous unless the provider
+    positively rejected it.
+    """
+    if code == dispatch_leases.OUTCOME_UNKNOWN:
+        return True
+    refused_before_publish = sent_to_bambu and code in FeedHoldReason._value2member_map_
+    return (
+        crossed_fence
+        and code != "provider_command_rejected"
+        and not refused_before_publish
+    )
+
+
 async def transfer_artifact(
     backend: StorageBackend,
     provider: TransferClient,
@@ -278,8 +298,13 @@ async def transfer_artifact(
     attempt: dispatch_leases.DispatchAttempt | None = None,
     authority: dispatch_leases.DispatchAuthority | None = None,
     managed_start: dispatch_leases.StockStart | None = None,
+    last_run: LastRun | None = None,
 ) -> TransferReceipt:
-    """Single storage-to-provider transfer seam for immediate and queued sends."""
+    """Single storage-to-provider transfer seam for immediate and queued sends.
+
+    ``last_run`` is what the readiness check already learned; without it the
+    printer is asked just before the start.
+    """
     try:
         try:
             handle = resolve(artifact, backend=backend)
@@ -341,6 +366,8 @@ async def transfer_artifact(
                     prusalink = (
                         provider if isinstance(provider, PrusaLinkProvider) else None
                     )
+                    if attempt is not None and last_run is None:
+                        last_run = await observe_last_run(provider)
                     if managed_start is not None:
                         assert attempt is not None
                         try:
@@ -361,6 +388,7 @@ async def transfer_artifact(
                                     if feeds is not None
                                     else None
                                 ),
+                                last_run=last_run,
                             )
 
                         if prusalink is not None or bambu is not None:
@@ -369,7 +397,10 @@ async def transfer_artifact(
                             await asyncio.to_thread(fence)
                     elif attempt is not None:
                         requested_at = await asyncio.to_thread(
-                            dispatch_leases.begin_start, attempt, authority=authority
+                            dispatch_leases.begin_start,
+                            attempt,
+                            authority=authority,
+                            last_run=last_run,
                         )
                     try:
                         if (
@@ -416,21 +447,11 @@ async def transfer_artifact(
                         else:
                             await provider.start(remote_filename)
                     except Exception as exc:
-                        # A managed command that crossed the fence is ambiguous
-                        # unless the provider positively rejected it.
-                        code = start_failure_code(exc)
-                        refused_before_publish = (
-                            bambu is not None
-                            and code in FeedHoldReason._value2member_map_
-                        )
-                        if mark_outcome_unknown and (
-                            code == dispatch_leases.OUTCOME_UNKNOWN
-                            or (
-                                managed_start is not None
-                                and requested_at is not None
-                                and code != "provider_command_rejected"
-                                and not refused_before_publish
-                            )
+                        if mark_outcome_unknown and _start_may_have_begun(
+                            start_failure_code(exc),
+                            crossed_fence=managed_start is not None
+                            and requested_at is not None,
+                            sent_to_bambu=bambu is not None,
                         ):
                             raise DispatchOutcomeUnknownError() from exc
                         raise
@@ -1252,7 +1273,8 @@ async def _dispatch_claimed(
             "operation_not_supported_for_provider",
             code="operation_not_supported_for_provider",
         )
-    if not await is_ready_for_dispatch(provider):
+    readiness = await check_readiness(provider)
+    if not readiness.ready:
         raise ProviderError("printer_not_ready", code="printer_not_ready")
 
     receipt = await transfer_artifact(
@@ -1269,6 +1291,7 @@ async def _dispatch_claimed(
         attempt=attempt if context.leased or context.authority is not None else None,
         authority=context.authority,
         managed_start=context.stock_start,
+        last_run=readiness.last_run,
     )
 
     try:

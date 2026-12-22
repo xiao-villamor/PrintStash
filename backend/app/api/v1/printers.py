@@ -102,6 +102,7 @@ from app.modules.printing.printer_provider import (
     get_provider_client,
     provider_diagnostic_summary,
 )
+from app.modules.printing.start_evidence import observe_last_run
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.work import nudge
@@ -1090,14 +1091,17 @@ async def start_printer_file(
     session.commit()
 
     try:
-        await dispatch.require_ready_before_send(provider)
+        last_run = await dispatch.require_ready_before_send(provider)
     except OperationError:
         dispatch_leases.withdraw(session, attempt, printer_id)
         raise
 
     try:
         requested_at = await asyncio.to_thread(
-            dispatch_leases.begin_start, attempt, authority=authority
+            dispatch_leases.begin_start,
+            attempt,
+            authority=authority,
+            last_run=last_run or await observe_last_run(provider),
         )
         if (
             native_project

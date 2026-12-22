@@ -264,12 +264,8 @@ of an earlier start. If the printer is idle and the original job is known
 to have failed or been cancelled, choose **Resolve** on the active job in
 the printer queue. This closes the local job without sending a command.
 
-Moonraker and Bambu report when each print started. A result whose start is more
-than 15 seconds before the command belongs to an earlier print and does not
-close the job. If the printer's clock is slow by more than that, PrintStash still
-follows every print it sees running. A print that ran entirely while PrintStash
-was disconnected is recorded as an external print, and you close the job with
-**Resolve**.
+PrintStash tells the job's own print from an earlier print of the same file. See
+[Repeated results of an earlier print](#repeated-results-of-an-earlier-print).
 
 Turning off write-back prevents new deductions. An operation already recorded
 as in flight may still reach the original Spoolman server, even after you change
@@ -435,6 +431,47 @@ retrying them, too. Existing records keep their original status.
 On OctoPrint and PrusaLink, a redirect after a start also leaves the
 outcome uncertain. A failed connection before sending the command can
 be retried. PrusaLink checks its storage before sending the start.
+
+An administrator can still resolve a job whose printer was deleted, through the
+API: `POST /api/v1/fleet/queue/{job_id}/resolve`, or `resolve-dispatch` once the
+job is uncertain. The queue does not list jobs of deleted printers.
+
+### Repeated results of an earlier print
+
+A printer can repeat the result of its previous print after you send the same
+file again. Before each start, PrintStash asks the printer for its last print and
+keeps the answer with the job. Bambu answers in the readiness check, before the
+upload. The others answer right before the start command. A later report of that
+same print does not close the job. A different print does. This does not depend on
+the printer's clock being right. If the printer does not answer the question, the
+start is still sent.
+
+What identifies a print depends on the provider:
+
+| Provider | Identifies the last print by | What PrintStash cannot tell |
+| --- | --- | --- |
+| Moonraker | Its newest history entry: job ID and start time | A change to the printer's clock between two prints |
+| Bambu | The start time the printer reports | A report that arrives before the printer updates that time |
+| PrusaLink | Job ID | Prints it never saw, because PrusaLink keeps no history |
+| Elegoo Centauri | Task ID | The order of older history entries when the clock is wrong |
+| OctoPrint | State and file name only | Whether a repeated "complete" of the same file is the old print or the new one |
+
+On OctoPrint, PrintStash ignores such a result while the start is unanswered, and
+accepts it once OctoPrint has accepted the start.
+
+If the printer did not say what its last print was, only times are left. A
+finished print is new when its start plus its duration falls after the command. If
+the printer's clock is wrong by hours and PrintStash did not see the print
+running, the job stays open and the print is recorded separately. Close the job
+with **Resolve** so the print counts once.
+
+When the reply to a start was lost and the printer then reports that print,
+PrintStash does not record it as a print started elsewhere. On Moonraker,
+OctoPrint and Elegoo Centauri, the job stays uncertain until the printer's
+history confirms the outcome or you resolve it. Bambu and PrusaLink have no
+history to read, so you resolve it. A Moonraker print with a verified spool
+selection is recorded separately if the printer did not say what its last print
+was.
 
 ## Moonraker / Klipper
 
@@ -778,7 +815,9 @@ saw start but not end. An unattributed live capture of the run moves to the
 matched G-code revision, so Statistics counts the run once. PrintStash
 recognizes a run by its time on the printer and, where the provider has one,
 its run ID. Neither is a key alone: Moonraker reuses job IDs after history is
-cleared. A live attempt PrintStash timed on its own clock matches when the
+cleared. On Moonraker, a print sent from PrintStash matches the first entry after
+the one the printer had before the start, even when its clock is wrong. Without
+that answer, an attempt PrintStash timed on its own clock matches when the
 printer and PrintStash clocks agree within 15 seconds.
 
 For a Moonraker print with a verified spool selection, a matching filename

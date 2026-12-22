@@ -1491,7 +1491,8 @@ def resolve_active_job(
     An admitted start whose answer is missing cannot be closed here, because an
     idle status can precede it and closing would free the printer. The answer,
     or the expiry of its reservation, moves the job on: ``resolve_dispatch``
-    then asks what the printer did.
+    then asks what the printer did. A printer that was deleted has nothing left
+    to protect and reports nothing more, so its jobs can always be closed.
     """
     begin_write(session, immediate=True)
     current = session.get(PrintJob, job_id)
@@ -1509,13 +1510,18 @@ def resolve_active_job(
     printer = (
         session.get(Printer, job.printer_id) if job.printer_id is not None else None
     )
+    if printer is not None and printer.deleted_at is not None:
+        printer = None
     if printer is not None and printer.status in _PRINTER_EXECUTING_STATES:
         raise FleetError("printer_still_active")
 
     uploading = job.state == PrintJobState.UPLOADING
-    if uploading and job.start_requested_at is not None:
+    start_sent = job.start_requested_at is not None
+    if uploading and start_sent and printer is not None:
         raise FleetError("start_unanswered")
-    bound_upload = uploading and job.spool_selection_target is not None
+    bound_upload = (
+        uploading and not start_sent and job.spool_selection_target is not None
+    )
     dispatch_leases.lock_stock_settlement(session, [job])
     now = utcnow()
     reached_the_printer = job.state is not PrintJobState.UPLOADING

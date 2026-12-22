@@ -488,6 +488,32 @@ def _require_queue_job_role(
     return job
 
 
+def _require_outcome_role(
+    session: Session, current_user: User, job_id: int
+) -> PrintJob:
+    """Who may record what became of a job, including one whose printer is gone.
+
+    A deleted printer takes its grants with it, so only a superuser can still
+    close a job it left open, as for a job without a printer.
+    """
+    job = session.get(PrintJob, job_id)
+    printer = (
+        session.get(Printer, job.printer_id)
+        if job is not None and job.printer_id is not None
+        else None
+    )
+    if (
+        job is not None
+        and job.deleted_at is None
+        and job.dedupe_absorbed_at is None
+        and printer is not None
+        and printer.deleted_at is not None
+        and current_user.is_superuser
+    ):
+        return job
+    return _require_queue_job_role(session, current_user, job_id, PrinterRole.CONTROL)
+
+
 @router.get(
     "/queue/{job_id}/spools",
     response_model=PrintJobSpoolsRead,
@@ -562,7 +588,7 @@ def resolve_active_job(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> PrintJobRead:
-    _require_queue_job_role(session, current_user, job_id, PrinterRole.CONTROL)
+    _require_outcome_role(session, current_user, job_id)
     try:
         job = fleet.resolve_active_job(
             session, job_id, payload.resolution, current_user
@@ -581,7 +607,7 @@ def resolve_dispatch_outcome(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> PrintJobRead:
-    job = _require_queue_job_role(session, current_user, job_id, PrinterRole.CONTROL)
+    job = _require_outcome_role(session, current_user, job_id)
     try:
         job = fleet.resolve_dispatch(
             session, job, DispatchResolution(payload.resolution), current_user

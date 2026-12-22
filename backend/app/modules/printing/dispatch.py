@@ -11,6 +11,7 @@ import asyncio
 from typing import Callable
 
 from printstash_core.gcode import declared_print_artifact_format
+from printstash_core.printers import LastRun
 from sqlmodel import Session
 
 from app.core.errors import ErrorKind, OperationError
@@ -43,7 +44,7 @@ from app.modules.printing import (
     production_costing,
     spool_reservations,
 )
-from app.modules.printing.dispatch_readiness import is_ready_for_dispatch
+from app.modules.printing.dispatch_readiness import check_readiness
 from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_jobs import (
     PrinterJobError,
@@ -65,13 +66,17 @@ from app.schemas.printers import (
 logger = get_logger(__name__)
 
 
-async def require_ready_before_send(provider: PrinterProviderClient) -> None:
+async def require_ready_before_send(
+    provider: PrinterProviderClient,
+) -> LastRun | None:
+    """Refuse a busy printer; return the run it showed when it had to be asked."""
     try:
-        ready = await is_ready_for_dispatch(provider)
+        readiness = await check_readiness(provider)
     except ProviderError as exc:
         raise OperationError(exc.code, kind=ErrorKind.UPSTREAM) from exc
-    if not ready:
+    if not readiness.ready:
         raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
+    return readiness.last_run
 
 
 def require_live_gcode(session: Session, file_id: int) -> File:
@@ -285,7 +290,7 @@ async def send_to_printer(
     printer_version = p.edit_version
     session.commit()
     try:
-        await require_ready_before_send(provider)
+        last_run = await require_ready_before_send(provider)
     except OperationError:
         dispatch_leases.withdraw(session, attempt, printer_id)
         raise
@@ -326,6 +331,7 @@ async def send_to_printer(
             managed_start=managed_start,
             plate_index=plate_index,
             feeds=feeds,
+            last_run=last_run,
         )
     except (ProviderError, PrinterJobError) as exc:
         code = (

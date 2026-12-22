@@ -224,6 +224,7 @@ class TestSendToPrinter:
         job = db_session.exec(select(PrintJob).where(PrintJob.printer_id == p.id)).one()
         assert job.state == PrintJobState.FAILED
 
+    @pytest.mark.usefixtures("moonraker_that_has_not_printed")
     @pytest.mark.parametrize("start_print", [False, True])
     def test_send_records_printer_file_inventory(
         self,

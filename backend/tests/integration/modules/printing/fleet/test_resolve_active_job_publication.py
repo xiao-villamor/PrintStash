@@ -66,6 +66,10 @@ class PrusaDispatch:
             return httpx.Response(
                 200, json={"storage_list": [{"path": "/usb", "available": True}]}
             )
+        if request.method == "GET" and request.url.path == "/api/v1/status":
+            return httpx.Response(200, json={"printer": {"state": "IDLE"}})
+        if request.method == "GET" and request.url.path == "/api/v1/job":
+            return httpx.Response(404)
         if request.method == "PUT" and request.url.path.startswith(
             "/api/v1/files/usb/"
         ):

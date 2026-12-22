@@ -7,6 +7,7 @@ from functools import partial
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from printstash_core.printers import LastRun
 from sqlmodel import select
 
 from app.db.models import PrinterDispatchLease, PrinterProvider, PrintJob, PrintJobState
@@ -58,6 +59,11 @@ def commands(monkeypatch):
         calls.attach_mock(command, method)
         monkeypatch.setattr(BambuLanProvider, method, command)
         monkeypatch.setattr(MoonrakerProvider, method, command)
+    monkeypatch.setattr(
+        MoonrakerProvider,
+        "last_run",
+        AsyncMock(return_value=LastRun(state="standby", filename=None)),
+    )
     return calls
 
 
@@ -130,6 +136,20 @@ class TestDispatchReadiness:
         assert _calls(commands) == ["query_status", *expected]
         assert db_session.exec(select(PrintJob.state)).one() == PrintJobState.STARTED
         assert db_session.exec(select(PrinterDispatchLease)).all() == []
+
+    @pytest.mark.parametrize(("route", "expected"), _COMMANDS)
+    def test_keeps_the_run_the_readiness_answer_showed(
+        self, commands, deliver, db_session, route, expected
+    ):
+        report = _status("complete")
+        report["result"]["status"]["print_stats"]["filename"] = "earlier.gcode"
+        commands.query_status.return_value = report
+
+        deliver(route)
+
+        assert _calls(commands) == ["query_status", *expected]
+        before = db_session.exec(select(PrintJob.last_run_before_start)).one()
+        assert (before["state"], before["filename"]) == ("complete", "earlier.gcode")
 
     @pytest.mark.parametrize(("route", "expected"), _COMMANDS)
     def test_skips_status_for_moonraker(

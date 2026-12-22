@@ -93,6 +93,11 @@ def _instant(value: object) -> datetime | None:
     return None if seconds is None else datetime.fromtimestamp(seconds, tz=UTC)
 
 
+def history_start(job: Mapping[str, Any]) -> float | None:
+    """When a history job started, in epoch seconds on the printer's clock."""
+    return _number(job.get("start_time"))
+
+
 def _energy_fields(auxiliary: object) -> tuple[RunEnergyField, ...]:
     """Wh describes a dimension, not whether the host subtracted its baseline."""
     if not isinstance(auxiliary, list):

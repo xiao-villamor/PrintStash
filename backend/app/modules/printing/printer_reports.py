@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Dict, SupportsFloat, SupportsIndex, SupportsInt
 
-from app.core.time import ensure_utc
 from app.db.models import PrinterStatus, PrintJob, ProductionAttempt
 
 CLOCK_TOLERANCE = timedelta(seconds=15)
@@ -21,7 +20,8 @@ CLOCK_TOLERANCE = timedelta(seconds=15)
 
 It absorbs ordinary skew, observation delay and the whole seconds in which
 some printers report. It stays well below a print's length, so a reprint
-started right after a run is not taken for it.
+started right after a run is not taken for it. A clock can be wrong by more, so
+a comparison that uses it is only good where no better evidence exists.
 """
 
 _STATE_MAP: Dict[str, PrinterStatus] = {
@@ -118,6 +118,17 @@ def live_number(value: object, maximum: float) -> float | None:
     return None
 
 
+def epoch_instant(value: object) -> datetime | None:
+    """A printer's epoch seconds as naive UTC; None for a missing or unusable one."""
+    seconds = reported_float(value)
+    if seconds is None or not math.isfinite(seconds) or seconds <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(seconds, tz=UTC).replace(tzinfo=None)
+    except OverflowError, OSError, ValueError:
+        return None
+
+
 @dataclass(frozen=True)
 class ReportedRun:
     """The run identity a provider-neutral report carries, when it has one.
@@ -134,18 +145,9 @@ class ReportedRun:
 
     @classmethod
     def from_print_stats(cls, print_stats: dict[str, object]) -> ReportedRun:
-        started = reported_float(print_stats.get("run_started_at"))
-        start_time = None
-        if started is not None and math.isfinite(started) and started > 0:
-            try:
-                start_time = datetime.fromtimestamp(started, tz=UTC).replace(
-                    tzinfo=None
-                )
-            except OverflowError, OSError, ValueError:
-                pass
         return cls(
             run_id=reported_text(print_stats.get("run_id")),
-            started_at=start_time,
+            started_at=epoch_instant(print_stats.get("run_started_at")),
         )
 
     def contradicts(self, job: PrintJob | ProductionAttempt) -> bool:
@@ -160,27 +162,6 @@ class ReportedRun:
             self.started_at is not None
             and job.provider_started_at is not None
             and abs(job.provider_started_at - self.started_at) > _RUN_START_TOLERANCE
-        )
-
-    def predates_command(self, job: PrintJob) -> bool:
-        """Whether this run's own start falls before the start of ``job`` was sent.
-
-        A printer stamps a run when it obeys the command, so a run of that
-        command can only look earlier through the two clocks. Moonraker sends
-        its host's time with fractions and Bambu whole seconds, which drops up
-        to one second. ``CLOCK_TOLERANCE`` covers that and the skew of a clock
-        set from the network. PrusaLink, OctoPrint and Elegoo report no start
-        while they print, and a report without one rules nothing out.
-
-        A printer whose clock is slow by hours makes its genuine runs look
-        this old too. The caller therefore weighs what the printer is doing
-        as well, and never rejects a run on this evidence alone.
-        """
-        return (
-            self.started_at is not None
-            and job.start_requested_at is not None
-            and ensure_utc(job.start_requested_at) - ensure_utc(self.started_at)
-            > CLOCK_TOLERANCE
         )
 
     def names(self, job: PrintJob) -> bool:

@@ -426,6 +426,7 @@ class TestProductionAttempts:
 
         assert _attempts(db_session) == []
 
+    @pytest.mark.usefixtures("moonraker_that_has_not_printed")
     def test_acknowledged_remote_start_records_attempt(
         self,
         db_session: Session,
