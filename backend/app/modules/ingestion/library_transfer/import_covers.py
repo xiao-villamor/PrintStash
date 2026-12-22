@@ -1,14 +1,20 @@
 """Restoring the source images that an archive carries for its provenance.
 
-Owns the last transaction over library rows: the adoption of the images and whatever
-the caller has already staged, which is the Print Jobs, commit together. Each image is
-published before that, under a recovery row that ``source_covers`` commits on its own.
-If the shared commit fails, every published image is rolled back in storage too.
+Owns the last transaction over library rows: the images and whatever the caller stages
+inside ``committed_with_covers``, which is the Print Jobs, commit together or not at all.
+
+Every image is published before the first of those rows is written. A publication records
+its own durable reservation on a second connection, and on SQLite that writer would wait
+for ever on a caller that already holds the write lock. Until the commit no row points at
+an image, so an import that stops leaves the visible covers as they were, and the
+reservation lets the orphan sweep retire the bytes.
 """
 
 from __future__ import annotations
 
 import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from sqlmodel import Session, select
@@ -17,42 +23,61 @@ from app.db.models import Model, ModelProvenanceSource, User
 from app.modules.ingestion.library_transfer import provenance_sidecar
 from app.modules.library import source_covers
 from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_ownership import abandon_publication
 
 
-def commit_with_covers(
+@contextmanager
+def committed_with_covers(
     session: Session,
     archive: zipfile.ZipFile,
     sidecar: dict[str, Any] | None,
     source_models: dict[int, Model],
     user: User,
-) -> None:
-    """Publish the images of the sidecar and commit them with the staged rows."""
-    cover_writes = _restore_portable_covers(
-        session, archive, sidecar, source_models, user
-    )
+) -> Iterator[None]:
+    """Publish the images of the sidecar, then commit them with the rows of the block.
+
+    The session must have no uncommitted write on entry. A failure, in the block or in
+    the commit, rolls the block back and retires every image published for it.
+    """
+    candidates: list[source_covers.SourceCoverCandidate] = []
     try:
+        for source_id, position, cover_data in _portable_covers(
+            session, sidecar, source_models
+        ):
+            candidates.append(
+                source_covers.prepare_candidate(
+                    session,
+                    get_backend(),
+                    provenance_source_id=source_id,
+                    actor_id=user.id,
+                    data=archive.read(cover_data["entry"]),
+                    content_type=cover_data["content_type"],
+                    position=position,
+                )
+            )
+        yield
+        for candidate in candidates:
+            source_covers.attach_candidate(session, candidate)
         session.flush()
-        for write in sorted(cover_writes, key=lambda value: value.cover.storage_key):
-            source_covers.adopt_write(session, write)
+        for candidate in candidates:
+            source_covers.adopt_candidate(session, candidate)
         session.commit()
-    except Exception:
+    except BaseException:
         session.rollback()
-        for write in cover_writes:
-            source_covers.rollback_after_commit_failure(session, get_backend(), write)
+        for candidate in candidates:
+            abandon_publication(session, candidate.publication)
         raise
 
 
-def _restore_portable_covers(
+def _portable_covers(
     session: Session,
-    archive: zipfile.ZipFile,
     sidecar: dict[str, Any] | None,
     source_models: dict[int, Model],
-    user: User,
-) -> list[source_covers.SourceCoverWrite]:
-    """Restore sidecar covers through the private source-cover seam."""
+) -> list[tuple[int, int, dict[str, Any]]]:
+    """Match each image of the sidecar to its imported source, ordered by both."""
     if sidecar is None:
         return []
-    writes: list[source_covers.SourceCoverWrite] = []
+    covers: list[tuple[int, int, dict[str, Any]]] = []
     for model_row in sidecar["models"]:
         model = source_models.get(model_row["model_source_id"])
         if model is None or model.id is None:
@@ -75,18 +100,7 @@ def _restore_portable_covers(
             sources = session.exec(source_query).all()
             if len(sources) != 1 or sources[0].id is None:
                 raise ValueError("portable_provenance_invalid")
-            source = sources[0]
-            for position, cover_data in images:
-                data = archive.read(cover_data["entry"])
-                writes.append(
-                    source_covers.prepare_put(
-                        session,
-                        get_backend(),
-                        provenance_source_id=source.id,
-                        actor_id=user.id,
-                        data=data,
-                        content_type=cover_data["content_type"],
-                        position=position,
-                    )
-                )
-    return writes
+            covers.extend(
+                (sources[0].id, position, cover_data) for position, cover_data in images
+            )
+    return sorted(covers, key=lambda cover: cover[:2])

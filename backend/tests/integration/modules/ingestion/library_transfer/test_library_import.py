@@ -10,21 +10,25 @@ import json
 import zipfile
 from pathlib import Path
 
-from sqlmodel import Session, select
+import pytest
+from sqlmodel import Session, select, update
 
 from app.core.time import utcnow
 from app.db.models import (
+    CapacityReservation,
     Model,
     ModelStar,
     PrintJob,
     PrintJobState,
 )
 from app.modules.ingestion.library_transfer import (
+    import_compositions,
     library_export,
     library_import,
 )
 from tests.factories import (
     build_print_job,
+    build_user,
 )
 from tests.integration.modules.ingestion.library_transfer._archives import (
     rewrite_manifest,
@@ -116,3 +120,29 @@ class TestImportArchive:
             }
         finally:
             archive_path.unlink(missing_ok=True)
+
+    def test_reports_its_own_error_from_a_session_that_has_written(
+        self, backup_env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The space held for the import is released on a second connection, which would
+        wait on the failed session and replace its error with a locked database.
+        """
+        with backup_env.new_session() as session:
+            build_user(session, "owner", superuser=True)
+            user, _, _ = seed_library(session, tmp_path)
+            archive_path = library_export.create_archive(session, user)
+
+            def write_then_fail(db: Session, *_args: object, **_kwargs: object) -> None:
+                db.exec(update(Model).values(name="Half written"))
+                raise RuntimeError("composition failed")
+
+            monkeypatch.setattr(
+                import_compositions, "import_compositions", write_then_fail
+            )
+
+            with pytest.raises(RuntimeError, match="composition failed"):
+                library_import.import_archive(session, archive_path, user)
+
+            assert session.exec(select(CapacityReservation)).all() == []
+            names = session.exec(select(Model.name)).all()
+            assert names == ["Calibration cube"]

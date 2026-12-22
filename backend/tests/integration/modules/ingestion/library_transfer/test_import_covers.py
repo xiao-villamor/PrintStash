@@ -2,6 +2,10 @@
 
 A source can carry a gallery. An import that restored only the main image, or changed
 the order, would lose part of what the person exported.
+
+An image is published by a second database connection. The shared in-memory database of
+the suite has only one, so it cannot show a writer that waits on another: the tests of
+what is written when run on a database file.
 """
 
 from __future__ import annotations
@@ -9,30 +13,47 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from collections.abc import Iterator
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from PIL import Image
 from sqlmodel import Session, delete, select
 
+from app.core.time import utcnow
 from app.db.models import (
     ArtifactProvenanceLink,
     File,
+    Model,
     ModelProvenanceSource,
+    ModelSourceCover,
+    PrintJob,
+    StagingLease,
     User,
 )
 from app.modules.ingestion.library_transfer import (
+    import_covers,
     library_export,
     library_import,
 )
 from app.modules.library import provenance, source_covers
 from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_deletion import process_storage_delete_intents
+from app.modules.storage.storage_ownership import sweep_orphaned_publications
 from app.schemas.provenance import CaptureManifestV2
+from tests.factories import build_print_job, build_user
 from tests.factories.capture import capture_source
 from tests.integration.modules.ingestion.library_transfer._archives import (
     rewrite_manifest,
     seed_library,
 )
+
+
+def _png(color: str) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (16, 16), color).save(buffer, "PNG")
+    return buffer.getvalue()
 
 
 def _seed_covered_library(
@@ -72,14 +93,12 @@ def _seed_covered_library(
     ).one()
     expected = []
     for position, color in enumerate(colors):
-        buffer = io.BytesIO()
-        Image.new("RGB", (16, 16), color).save(buffer, "PNG")
         write = source_covers.put(
             db_session,
             get_backend(),
             provenance_source_id=source.id,
             actor_id=user.id,
-            data=buffer.getvalue(),
+            data=_png(color),
             content_type="image/png",
             position=position,
         )
@@ -108,7 +127,34 @@ def _fail_to_adopt(*_args: object, **_kwargs: object) -> None:
     raise RuntimeError("adoption failed")
 
 
-class TestCommitWithCovers:
+@pytest.fixture
+def disk_session(backup_env) -> Iterator[Session]:
+    """A session on a database file, where every session has its own connection."""
+    with backup_env.new_session() as session:
+        build_user(session, "owner", superuser=True)
+        yield session
+
+
+def _new_model_covers(session: Session) -> list[tuple[int, bytes]]:
+    """The position and the bytes of each image of the imported Model."""
+    rows = session.exec(
+        select(ModelSourceCover)
+        .join(
+            ModelProvenanceSource,
+            ModelProvenanceSource.id == ModelSourceCover.provenance_source_id,
+        )
+        .join(Model, Model.id == ModelProvenanceSource.model_id)
+        .where(Model.hash == "e" * 64)
+        .order_by(ModelSourceCover.position)
+    ).all()
+    return [(row.position, get_backend().read_bytes(row.storage_key)) for row in rows]
+
+
+def _stored_images(tmp_path: Path) -> list[Path]:
+    return sorted(path for path in tmp_path.rglob("*.webp") if path.is_file())
+
+
+class TestCommittedWithCovers:
     def test_portable_archive_preserves_all_source_images(
         self, db_session, auth_headers, tmp_path
     ):
@@ -148,16 +194,139 @@ class TestCommitWithCovers:
         finally:
             archive.unlink(missing_ok=True)
 
-    def test_removes_the_new_images_when_the_commit_fails(
-        self, db_session, auth_headers, tmp_path, monkeypatch
+    def test_restores_a_gallery_together_with_print_history(
+        self, disk_session, tmp_path
     ):
-        user, _, _, _ = _seed_covered_library(db_session, tmp_path, ("red", "green"))
-        archive = _export_for_new_model(db_session, user)
-        images_before = sorted(tmp_path.rglob("*.webp"))
-        monkeypatch.setattr(source_covers, "adopt_write", _fail_to_adopt)
+        user, file_row, _, _ = _seed_covered_library(
+            disk_session, tmp_path, ("red", "green", "blue")
+        )
+        build_print_job(disk_session, file_row)
+        archive = _export_for_new_model(disk_session, user)
+
+        counts = library_import.import_archive(disk_session, archive, user)
+
+        assert counts["imported_jobs"] == 1
+        assert [position for position, _ in _new_model_covers(disk_session)] == [
+            0,
+            1,
+            2,
+        ]
+        assert disk_session.exec(select(StagingLease)).all() == []
+
+    def test_removes_the_new_images_when_the_commit_fails(
+        self, disk_session, tmp_path, monkeypatch
+    ):
+        user, _, _, _ = _seed_covered_library(disk_session, tmp_path, ("red", "green"))
+        archive = _export_for_new_model(disk_session, user)
+        images_before = _stored_images(tmp_path)
+        monkeypatch.setattr(source_covers, "adopt_candidate", _fail_to_adopt)
 
         with pytest.raises(RuntimeError, match="adoption failed"):
-            library_import.import_archive(db_session, archive, user)
+            library_import.import_archive(disk_session, archive, user)
 
-        assert len(images_before) == 2
-        assert sorted(tmp_path.rglob("*.webp")) == images_before
+        assert _new_model_covers(disk_session) == []
+        assert len(_stored_images(tmp_path)) == 4
+        process_storage_delete_intents()
+        assert _stored_images(tmp_path) == images_before
+
+    def test_keeps_no_print_job_when_the_images_fail_to_commit(
+        self, disk_session, tmp_path, monkeypatch
+    ):
+        user, file_row, _, _ = _seed_covered_library(disk_session, tmp_path, ("red",))
+        job = build_print_job(disk_session, file_row)
+        archive = _export_for_new_model(disk_session, user)
+        monkeypatch.setattr(source_covers, "adopt_candidate", _fail_to_adopt)
+
+        with pytest.raises(RuntimeError, match="adoption failed"):
+            library_import.import_archive(disk_session, archive, user)
+
+        assert disk_session.exec(select(PrintJob.id)).all() == [job.id]
+
+    def test_retires_the_images_already_published_when_a_later_one_fails(
+        self, disk_session, tmp_path, monkeypatch
+    ):
+        user, _, _, _ = _seed_covered_library(disk_session, tmp_path, ("red", "green"))
+        archive = _export_for_new_model(disk_session, user)
+        images_before = _stored_images(tmp_path)
+        prepare = source_covers.prepare_candidate
+
+        def fail_on_the_second(*args, **kwargs):
+            if kwargs["position"] == 1:
+                raise OSError("disk full")
+            return prepare(*args, **kwargs)
+
+        monkeypatch.setattr(source_covers, "prepare_candidate", fail_on_the_second)
+
+        with pytest.raises(OSError, match="disk full"):
+            library_import.import_archive(disk_session, archive, user)
+
+        assert _new_model_covers(disk_session) == []
+        process_storage_delete_intents()
+        assert _stored_images(tmp_path) == images_before
+
+    def test_importing_again_after_a_crash_completes_the_library(
+        self, disk_session, tmp_path, monkeypatch
+    ):
+        """A killed process runs no compensation, so the bytes it published stay."""
+        user, file_row, _, _ = _seed_covered_library(
+            disk_session, tmp_path, ("red", "green")
+        )
+        build_print_job(disk_session, file_row)
+        archive = _export_for_new_model(disk_session, user)
+        images_before = _stored_images(tmp_path)
+        with monkeypatch.context() as crash:
+            crash.setattr(source_covers, "adopt_candidate", _fail_to_adopt)
+            crash.setattr(import_covers, "abandon_publication", lambda *_args: None)
+            with pytest.raises(RuntimeError, match="adoption failed"):
+                library_import.import_archive(disk_session, archive, user)
+        assert len(_stored_images(tmp_path)) == 4
+
+        counts = library_import.import_archive(disk_session, archive, user)
+
+        assert counts["imported_jobs"] == 1
+        assert [position for position, _ in _new_model_covers(disk_session)] == [0, 1]
+        disk_session.rollback()
+        sweep_orphaned_publications(
+            disk_session, get_backend(), now=utcnow() + timedelta(days=30)
+        )
+        process_storage_delete_intents()
+        assert len(_stored_images(tmp_path)) == len(images_before) + 2
+
+    def test_completes_a_library_that_an_earlier_release_left_half_imported(
+        self, disk_session, tmp_path
+    ):
+        """That release committed a cover row and its lease, then stopped on the lock.
+
+        Startup reconciles the lease before anyone can import again.
+        """
+        user, _, _, _ = _seed_covered_library(disk_session, tmp_path, ("red", "green"))
+        archive = _export_for_new_model(disk_session, user)
+        library_import.import_archive(disk_session, archive, user)
+        source = disk_session.exec(
+            select(ModelProvenanceSource)
+            .join(Model, Model.id == ModelProvenanceSource.model_id)
+            .where(Model.hash == "e" * 64)
+        ).one()
+        disk_session.exec(
+            delete(ModelSourceCover).where(
+                ModelSourceCover.provenance_source_id == source.id
+            )
+        )
+        disk_session.commit()
+        source_covers.prepare_put(
+            disk_session,
+            get_backend(),
+            provenance_source_id=source.id,
+            actor_id=user.id,
+            data=_png("red"),
+            content_type="image/png",
+        )
+        disk_session.rollback()
+        assert len(disk_session.exec(select(StagingLease)).all()) == 1
+        source_covers.reconcile_pending(disk_session, get_backend())
+        disk_session.commit()
+
+        library_import.import_archive(disk_session, archive, user)
+
+        assert [position for position, _ in _new_model_covers(disk_session)] == [0, 1]
+        assert disk_session.exec(select(StagingLease)).all() == []

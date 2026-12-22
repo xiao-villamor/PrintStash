@@ -14,20 +14,28 @@ backup/restore).
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
 
 import pytest
+from PIL import Image
+from sqlalchemy import event
 from sqlmodel import SQLModel, create_engine
 
 import app.modules.storage.storage_backend.runtime as storage_runtime
 from app.core.config import _overlay
 from app.core.time import utcnow
 from app.db.models import File, PrintJobState
-from app.db.session import SQLiteSessionFactory, override_session_factory
+from app.db.session import (
+    SQLiteSessionFactory,
+    _set_sqlite_pragmas,
+    override_session_factory,
+)
 from app.modules.library import provenance
 from app.schemas.provenance import CaptureManifestV2
 from tests.e2e._jobs import completed_job
 from tests.factories import print_job_config
+from tests.factories.capture import capture_source
 from tests.paths import FIXTURES_DIR
 
 FIXTURE = FIXTURES_DIR / "real_orca_ender3_benchy.gcode"
@@ -64,6 +72,7 @@ def _switch_to_fresh_instance(tmp_path: Path, name: str) -> None:
     engine = create_engine(
         f"sqlite:///{db_file}", connect_args={"check_same_thread": False}
     )
+    event.listen(engine, "connect", _set_sqlite_pragmas)
     SQLModel.metadata.create_all(engine)
     override_session_factory(SQLiteSessionFactory(engine))
     _overlay["db_url"] = f"sqlite:///{db_file}"
@@ -76,7 +85,173 @@ def _switch_to_fresh_instance(tmp_path: Path, name: str) -> None:
     storage_runtime._backend = None
 
 
+async def _captured_model(api, session, headers: dict[str, str], item_id: str) -> dict:
+    """Upload a Model, record where it was captured from, and give it a cover."""
+    uploaded = await api.post(
+        "/api/v1/ingest/model",
+        files={
+            "file": (f"part-{item_id}.stl", f"solid {item_id}".encode(), "model/stl")
+        },
+        data={"model_name": f"Captured {item_id}"},
+        headers=headers,
+    )
+    await completed_job(api, uploaded, headers)
+    models = (await api.get("/api/v1/models", headers=headers)).json()
+    model = next(item for item in models if item["name"] == f"Captured {item_id}")
+    detail = await api.get(f"/api/v1/models/{model['id']}", headers=headers)
+    artifact = session.get(File, detail.json()["files"][0]["id"])
+    provenance.attach_existing_artifact(
+        session,
+        artifact,
+        provenance.ProvenanceContext(
+            manifest=CaptureManifestV2.from_dict(
+                {
+                    "schema_version": 2,
+                    "kind": "model_files",
+                    "source": capture_source(
+                        provider="printables",
+                        canonical_url=f"https://www.printables.com/model/{item_id}",
+                        source_item_id=item_id,
+                    ),
+                    "files": [
+                        {
+                            "id": f"{item_id}:part",
+                            "name": artifact.original_filename,
+                            "file_type": "stl",
+                            "size": artifact.size_bytes,
+                        }
+                    ],
+                    "selected_ids": [f"{item_id}:part"],
+                }
+            ),
+            source_file_id=f"{item_id}:part",
+            source_filename=artifact.original_filename,
+            blob_sha256=artifact.sha256,
+        ),
+    )
+    session.commit()
+    image = io.BytesIO()
+    Image.new("RGB", (64, 48), "teal").save(image, "PNG")
+    source = await _only_source(api, headers, model["id"])
+    current = await api.get(f"/api/v1/models/{model['id']}", headers=headers)
+    cover = await api.put(
+        f"/api/v1/models/{model['id']}/provenance/{source['id']}/cover",
+        headers={**headers, "If-Match": current.headers["etag"]},
+        files={"file": ("cover.png", image.getvalue(), "image/png")},
+    )
+    assert cover.status_code == 200, cover.text
+    return {"id": model["id"], "file_id": artifact.id, "name": model["name"]}
+
+
+async def _only_source(api, headers: dict[str, str], model_id: int) -> dict:
+    read = await api.get(f"/api/v1/models/{model_id}/provenance", headers=headers)
+    assert read.status_code == 200, read.text
+    (source,) = read.json()["sources"]
+    return source
+
+
+async def _import_library(api, headers: dict[str, str], content: bytes) -> dict:
+    """Upload the archive, follow its Job, and return the counts it reports."""
+    accepted = await api.post(
+        "/api/v1/models/library-import",
+        headers=headers,
+        files={"file": ("library.zip", content, "application/zip")},
+    )
+    return (await completed_job(api, accepted, headers))["result"]
+
+
+async def _covers_by_model(api, headers: dict[str, str]) -> dict[str, int]:
+    """The status of each Model's source cover, by the name of the Model."""
+    models = (await api.get("/api/v1/models", headers=headers)).json()
+    statuses = {}
+    for model in models:
+        source = await _only_source(api, headers, model["id"])
+        cover = await api.get(
+            f"/api/v1/models/{model['id']}/provenance/{source['id']}/cover",
+            headers=headers,
+        )
+        statuses[model["name"]] = cover.status_code
+    return statuses
+
+
 class TestLibraryTransfer:
+    @pytest.mark.asyncio
+    async def test_imports_the_covers_of_several_models(self, api, tmp_path, e2e_db):
+        headers_a = await _setup_instance(
+            api, tmp_path, name="covers-a", username="owner-a"
+        )
+        for item_id in ("101", "102"):
+            await _captured_model(api, e2e_db, headers_a, item_id)
+        exported = await api.get("/api/v1/models/library-archive", headers=headers_a)
+        _switch_to_fresh_instance(tmp_path, "covers-b")
+        headers_b = await _setup_instance(
+            api, tmp_path, name="covers-b", username="owner-b"
+        )
+
+        counts = await _import_library(api, headers_b, exported.content)
+
+        assert counts["created_models"] == 2
+        assert await _covers_by_model(api, headers_b) == {
+            "Captured 101": 200,
+            "Captured 102": 200,
+        }
+
+    @pytest.mark.asyncio
+    async def test_imports_a_cover_together_with_print_history(
+        self, api, tmp_path, e2e_db
+    ):
+        headers_a = await _setup_instance(
+            api, tmp_path, name="history-a", username="owner-a"
+        )
+        model = await _captured_model(api, e2e_db, headers_a, "103")
+        e2e_db.add(
+            print_job_config(
+                model_id=model["id"],
+                file_id=model["file_id"],
+                remote_filename="part.gcode",
+                printer_name="Voron 2.4",
+                state=PrintJobState.COMPLETED,
+                source="external",
+                started_at=utcnow(),
+                finished_at=utcnow(),
+            )
+        )
+        e2e_db.commit()
+        exported = await api.get("/api/v1/models/library-archive", headers=headers_a)
+        _switch_to_fresh_instance(tmp_path, "history-b")
+        headers_b = await _setup_instance(
+            api, tmp_path, name="history-b", username="owner-b"
+        )
+
+        counts = await _import_library(api, headers_b, exported.content)
+
+        assert counts["imported_jobs"] == 1
+        assert await _covers_by_model(api, headers_b) == {"Captured 103": 200}
+
+    @pytest.mark.asyncio
+    async def test_reimports_an_artifact_that_was_moved_to_trash(
+        self, api, tmp_path, e2e_db
+    ):
+        headers = await _setup_instance(
+            api, tmp_path, name="trash-a", username="owner-a"
+        )
+        first = await _captured_model(api, e2e_db, headers, "104")
+        await _captured_model(api, e2e_db, headers, "105")
+        exported = await api.get("/api/v1/models/library-archive", headers=headers)
+        removed = await api.delete(
+            f"/api/v1/models/{first['id']}/files/{first['file_id']}", headers=headers
+        )
+        assert removed.status_code in {200, 204}, removed.text
+
+        counts = await _import_library(api, headers, exported.content)
+
+        assert counts["created_files"] == 1
+        assert counts["skipped_files"] == 1
+        detail = await api.get(f"/api/v1/models/{first['id']}", headers=headers)
+        assert [file["original_filename"] for file in detail.json()["files"]] == [
+            "part-104.stl"
+        ]
+
     @pytest.mark.asyncio
     async def test_dxf_original_survives_portable_library_transfer(
         self, api, tmp_path, e2e_db
