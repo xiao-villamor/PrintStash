@@ -539,6 +539,25 @@ describe("observer", () => {
         discrepancies: [{ kind: "page-disagrees", subject: "page at /models/1" }],
       });
     });
+    it("must not stay open for a collection either", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record({ do: "delete-collection", collection: "Parts" }, "done");
+      Object.assign(world.stored, { collections: [], trashedCollections: ["Parts"] });
+      const alerts = ["This collection may have been deleted"];
+      Object.assign(world.page, { address: "/?type=all&c=parts&cid=1", facts: [], alerts });
+      const verdict = await observer.check();
+      expect(verdict).toMatchObject({
+        discrepancies: [
+          {
+            kind: "page-disagrees",
+            expected: "another page, as Parts is deleted",
+            found: alerts[0],
+          },
+        ],
+      });
+      expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+    });
     it("may stay open while the user does not know whether it worked", async () => {
       expect(await (await stay("lost")).check()).toMatchObject({ verdict: "agrees" });
     });

@@ -504,21 +504,38 @@ export function compareTold(refused: Told[], notices: string[]): Discrepancy[] {
 
 const RESOURCE = /^\/api\/v1\/((?:models|files|collections)\/\d+)(?=[/?]|$)/;
 
-/** The Models, files and collections that the public API answers for. */
-export const resourcesOf = ({ models, collections }: Stored): string[] => [
-  ...models.flatMap(({ id, fileIds }) => [
-    `models/${id}`,
-    ...fileIds.map((file) => `files/${file}`),
+/**
+ * What the public API and the pages can be asked for, with the name the user knows it by. A
+ * page of the Library is named by the address of its collection.
+ */
+export const resourcesOf = ({ models, collections }: Stored): [string, string][] => [
+  ...models.flatMap(({ id, name, fileIds }): [string, string][] => [
+    [`models/${id}`, name],
+    ...fileIds.map((file): [string, string] => [`files/${file}`, name]),
   ]),
-  ...collections.map(({ id }) => `collections/${id}`),
+  ...collections.flatMap(({ id, path, address }): [string, string][] => [
+    [`collections/${id}`, path],
+    [`?c=${address}`, path],
+  ]),
 ];
 
-/** A page of a Model that its user has just deleted, which should have closed. */
-export function compareStay({ address, alerts }: Shown, gone: Set<string>): Discrepancy[] {
-  const { pathname } = new URL(address, "http://page");
-  if (!gone.has(pathname.slice(1))) return [];
-  const [expected, found] = ["another page, as the Model is deleted", alerts.join("; ") || "open"];
-  return [{ kind: "page-disagrees", subject: `page at ${pathname}`, expected, found }];
+function pageOf(address: string): string {
+  const { pathname, searchParams } = new URL(address, "http://page");
+  return pathname === "/" ? `?c=${searchParams.get("c") ?? ""}` : pathname.slice(1);
+}
+
+/** A page of a Model or collection that its user has just deleted, which should have closed. */
+export function compareStay({ address, alerts }: Shown, gone: Map<string, string>): Discrepancy[] {
+  const name = gone.get(pageOf(address));
+  if (name === undefined) return [];
+  return [
+    {
+      kind: "page-disagrees",
+      subject: `page at ${address}`,
+      expected: `another page, as ${name} is deleted`,
+      found: alerts.join("; ") || "still open",
+    },
+  ];
 }
 
 /**
@@ -531,9 +548,9 @@ export function compareProblems(
   problems: Problem[],
   notices: string[],
   { address, alerts }: Shown,
-  { gone, troubled }: { gone: Set<string>; troubled: boolean },
+  { gone, troubled }: { gone: Map<string, string>; troubled: boolean },
 ): Discrepancy[] {
-  const here = new URL(address, "http://page").pathname.slice(1);
+  const here = pageOf(address);
   return problems.flatMap((problem): Discrepancy[] => {
     if (problem.kind !== "request")
       return [

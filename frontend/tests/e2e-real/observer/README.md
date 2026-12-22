@@ -82,9 +82,9 @@ same rule.
 
 A page may ask once more for a Model, file or collection that its user has deleted, and be
 answered 404. That is no discrepancy while the page is right. It is one if the user sees an
-error for it (`needless-error`), or if the page stays on the Model after a deletion that
-succeeded (`page-disagrees`). While the user cannot know whether the deletion worked, or after
-they go back to that address, the page may say that the Model does not exist.
+error for it (`needless-error`), or if the page stays on the Model or collection after a
+deletion that succeeded (`page-disagrees`). While the user cannot know whether the deletion
+worked, or after they go back to that address, the page may say that it does not exist.
 
 ## After a lost response
 

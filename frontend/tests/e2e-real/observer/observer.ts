@@ -104,7 +104,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
   let heard = 0;
   let previous: Stored | null = null;
   const failures = new Set<string>();
-  const seen = new Set<string>();
+  const seen = new Map<string, string>();
 
   const compareWorlds = (stored: Stored, printed: Printed) => {
     const compared = candidates.map((candidate) => ({
@@ -187,8 +187,8 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     let { problems, notices } = views.evidence();
     const { matching, discrepancies } = compareWorlds(stored, printed);
     const untold = isStaleAfterLoss(shown);
-    const held = new Set(resourcesOf(stored));
-    const gone = new Set([...seen].filter((resource) => !held.has(resource)));
+    const held = new Map(resourcesOf(stored));
+    const gone = new Map([...seen].filter(([resource]) => !held.has(resource)));
     const troubled = outcomes.some((outcome) => outcome !== "done");
     const closes = !troubled && latest !== null && DELETES.has(latest.do);
     const found = [
@@ -237,7 +237,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     const { stored, failed } = read;
     candidates = matching.map(({ world, landed }) => ({ world: adopt(world, stored), landed }));
     previous = stored;
-    for (const resource of resourcesOf(stored)) seen.add(resource);
+    for (const [resource, name] of resourcesOf(stored)) seen.set(resource, name);
     outcomes = [];
     latest = null;
     refused = [];
@@ -341,7 +341,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     await pause(POLL_MS.work);
   }
   previous = initial;
-  for (const resource of resourcesOf(initial)) seen.add(resource);
+  for (const [resource, name] of resourcesOf(initial)) seen.set(resource, name);
   candidates = [{ world: adopt(nothing, initial), landed: new Set() }];
 
   return {

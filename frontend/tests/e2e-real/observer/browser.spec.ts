@@ -40,7 +40,7 @@ const alert = (page: Page, text: string) =>
     document.body.append(element);
   }, text);
 const screen = { address: "/", facts: [], absent: [], alerts: [], deep: false };
-const calm = { gone: new Set<string>(), troubled: false };
+const calm = { gone: new Map<string, string>(), troubled: false };
 const kinds = (watch: Watch) => {
   const { problems, notices } = watch.evidence();
   return compareProblems(problems, notices, screen, calm).map(({ kind }) => kind);
