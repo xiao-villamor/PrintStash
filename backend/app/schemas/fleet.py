@@ -2,10 +2,17 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    model_validator,
+)
 
+from app.core.time import ensure_utc
 from app.db.models import (
     CompatibilityPolicy,
     JobPriority,
@@ -132,11 +139,21 @@ class PrinterRoutingRead(BaseModel):
     drain_updated_at: Optional[datetime] = None
 
 
+def _utc_window_bound(value: datetime) -> datetime:
+    try:
+        return ensure_utc(value)
+    except OverflowError as exc:
+        raise ValueError("maintenance_window_invalid") from exc
+
+
+MaintenanceWindowBound = Annotated[datetime, AfterValidator(_utc_window_bound)]
+
+
 class MaintenanceWindowCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    starts_at: datetime
-    ends_at: datetime
+    starts_at: MaintenanceWindowBound
+    ends_at: MaintenanceWindowBound
     reason: Optional[str] = Field(default=None, max_length=512)
 
     @model_validator(mode="after")
@@ -159,8 +176,8 @@ class MaintenanceWindowRead(BaseModel):
 class MaintenanceWindowUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    starts_at: Optional[datetime] = None
-    ends_at: Optional[datetime] = None
+    starts_at: Optional[MaintenanceWindowBound] = None
+    ends_at: Optional[MaintenanceWindowBound] = None
     reason: Optional[str] = Field(default=None, max_length=512)
 
 

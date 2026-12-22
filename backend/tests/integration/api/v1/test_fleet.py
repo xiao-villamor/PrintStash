@@ -29,16 +29,17 @@ import asyncio
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlmodel import Session, select
 
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     CollectionRole,
     FeedHoldReason,
@@ -1800,6 +1801,35 @@ class TestPostMaintenanceWindow:
         assert resp.json()["detail"] == "printer_not_found"
 
 
+    @pytest.mark.parametrize(
+        ("starts_at", "ends_at", "expected"),
+        [
+            ("2026-05-01T12:00:00", "2026-05-01T13:00:00Z", 201),
+            ("2026-05-01T12:00:00Z", "2026-05-01T12:00:00", 422),
+            ("0001-01-01T00:00:00+14:00", "2026-05-01T12:00:00Z", 422),
+        ],
+        ids=["mixed-offsets", "empty-range", "before-the-calendar"],
+    )
+    def test_compares_both_bounds_as_utc(
+        self,
+        app: FastAPI,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        starts_at: str,
+        ends_at: str,
+        expected: int,
+    ) -> None:
+        printer = build_printer(db_session)
+
+        resp = TestClient(app, raise_server_exceptions=False).post(
+            f"/api/v1/fleet/printers/{printer.id}/maintenance-windows",
+            headers=auth_headers,
+            json={"starts_at": starts_at, "ends_at": ends_at},
+        )
+
+        assert resp.status_code == expected, resp.text
+
+
 class TestPatchMaintenanceWindow:
     def test_patch_maintenance_window_404_for_missing_window(
         self, client: TestClient, auth_headers: dict[str, str], db_session: Session
@@ -1838,9 +1868,6 @@ class TestPatchMaintenanceWindow:
             },
         ).json()
 
-        # Both bounds are supplied tz-aware so the comparison never falls back to
-        # `row.starts_at`/`row.ends_at` read back from the DB (SQLite loses the
-        # tzinfo on round-trip; see genuine bug note below).
         resp = client.patch(
             f"/api/v1/fleet/printers/{printer.id}/maintenance-windows/{created['id']}",
             headers=auth_headers,
@@ -1868,6 +1895,32 @@ class TestPatchMaintenanceWindow:
 
         assert resp.status_code == 200, resp.text
 
+    def test_reads_a_partial_edit_in_the_offset_it_was_sent_with(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        printer = build_printer(db_session)
+        window = build_printer_maintenance_window(
+            db_session, printer, starts_at=datetime(2026, 5, 1, 12, tzinfo=timezone.utc)
+        )
+        url = f"/api/v1/fleet/printers/{printer.id}/maintenance-windows/{window.id}"
+
+        too_early = client.patch(
+            url, headers=auth_headers, json={"ends_at": "2026-05-01T13:30:00+02:00"}
+        )
+        moved = client.patch(
+            url, headers=auth_headers, json={"starts_at": "2026-05-01T14:30:00+02:00"}
+        )
+
+        assert too_early.json()["detail"] == "maintenance_window_invalid"
+        assert moved.status_code == 200, moved.text
+        db_session.refresh(window)
+        assert ensure_utc(window.starts_at) == datetime(
+            2026, 5, 1, 12, 30, tzinfo=timezone.utc
+        )
+        assert ensure_utc(window.ends_at) == datetime(
+            2026, 5, 1, 13, tzinfo=timezone.utc
+        )
+
     def test_patch_maintenance_window_invalid_range_404(
         self, client: TestClient, auth_headers: dict[str, str], db_session: Session
     ) -> None:
@@ -1887,8 +1940,6 @@ class TestPatchMaintenanceWindow:
             },
         ).json()
 
-        # Both bounds supplied tz-aware, same reason as above, to isolate the
-        # `ends_at <= starts_at` check from the naive/aware DB round-trip bug.
         resp = client.patch(
             f"/api/v1/fleet/printers/{printer.id}/maintenance-windows/{created['id']}",
             headers=auth_headers,

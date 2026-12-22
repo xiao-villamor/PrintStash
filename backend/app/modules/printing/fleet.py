@@ -18,7 +18,7 @@ from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     ArtifactMaterialRequirement,
     CollectionRole,
@@ -1753,8 +1753,8 @@ def update_maintenance_window(
     row = session.get(PrinterMaintenanceWindow, window_id)
     if row is None or row.printer_id != printer_id or row.deleted_at is not None:
         raise FleetError("maintenance_window_not_found")
-    starts_at = payload.starts_at or row.starts_at
-    ends_at = payload.ends_at or row.ends_at
+    starts_at = payload.starts_at or ensure_utc(row.starts_at)
+    ends_at = payload.ends_at or ensure_utc(row.ends_at)
     if ends_at <= starts_at:
         raise FleetError("maintenance_window_invalid")
     row.starts_at = starts_at
