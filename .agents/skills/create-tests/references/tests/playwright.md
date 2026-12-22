@@ -128,8 +128,10 @@ pnpm test:perf viewers.spec.ts --output="$out/results" >"$out/run.log" 2>&1
 
 The PR workflow (`.github/workflows/ci.yml`) runs `pnpm test:e2e:pr` from
 `frontend/`. Use `pnpm test:e2e:pr --list` to see the current `@pr-smoke`
-selection. The same job runs `pnpm test:e2e:harness`. Manual Deep CI runs the real and mock-API suites
-(`.github/workflows/deep-ci.yml`).
+selection. The same job runs `pnpm test:e2e:harness`. The `installations` job runs
+`pnpm test:e2e:installations`, which restores backups between two installations of the
+[harness](../../../../../frontend/tests/e2e-real/harness/README.md). Manual Deep CI
+runs the real and mock-API suites (`.github/workflows/deep-ci.yml`).
 `retries` are on in CI only; a spec that needs
 the retry to pass is flaky — fix the wait, don't lean on the retry.
 

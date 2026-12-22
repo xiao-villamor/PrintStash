@@ -107,7 +107,7 @@ export async function leaveTraces(installation: Installation, admin: Admin) {
   return { owner, queue: () => owner.upload("leftover-queued", "model") };
 }
 
-type Outcome = Pick<TestInfo, "attach" | "expectedStatus" | "status">;
+export type Outcome = Pick<TestInfo, "attach" | "expectedStatus" | "status">;
 
 /**
  * Clean an installation when its test ends. A failed test first keeps the state of the

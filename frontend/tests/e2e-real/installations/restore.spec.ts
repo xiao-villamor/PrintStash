@@ -1,4 +1,5 @@
 /** A library must survive the loss of its server: another installation restores all of it. */
+import { stop } from "../harness/installation";
 import { ingestModelFixture } from "../util";
 import { expect, SOURCE_ADMIN, TARGET_ADMIN, test } from "./fixtures";
 import {
@@ -8,7 +9,6 @@ import {
   restoreFromSettings,
   uploadBackup,
 } from "./library";
-import { reserveEmulator } from "./printer";
 import type { Page } from "../helpers";
 
 const ANALYTICS = {
@@ -35,7 +35,7 @@ test.describe("restore into another installation", () => {
     const sourcePage = await site.signIn(source, SOURCE_ADMIN);
     const library = await createLibrary(sourcePage, "travelling-model");
     const archive = await downloadNewBackup(sourcePage);
-    await source.stop();
+    await stop(source.home);
 
     const target = await site.install("target", TARGET_ADMIN);
     const targetPage = await site.signIn(target, TARGET_ADMIN);
@@ -47,48 +47,61 @@ test.describe("restore into another installation", () => {
 
     const restored = await site.signIn(target, SOURCE_ADMIN);
     await expectLibrary(restored, library);
+    await ingestModelFixture(restored, "added-after-the-restore", "gcode");
+  });
+
+  test("ends the sessions of the installation it replaces", async ({ moved, site }) => {
+    const target = await site.install("target", TARGET_ADMIN, { vault: moved.vault });
+    const page = await site.signIn(target, TARGET_ADMIN);
+    const cookies = await page.context().cookies(target.origin);
+    const Cookie = cookies.map(({ name, value }) => `${name}=${value}`).join("; ");
+    const account = async () =>
+      (await fetch(`${target.origin}/api/v1/auth/me`, { headers: { Cookie } })).status;
+    expect(await account()).toBe(200);
+
+    const uploaded = await uploadBackup(page, moved.archive);
+    expect(uploaded.status()).toBe(201);
+    await restoreFromSettings(page, (await uploaded.json()).backup_id);
+
+    expect(await account(), "before the restart").toBe(401);
+    await site.restart(target);
+    expect(await account(), "after the restart").toBe(401);
   });
 
   test("brings back the printer telemetry history", async ({ site }) => {
-    const reserved = await reserveEmulator(site.home);
-    const emulator = await reserved.switchOn();
-    try {
-      const source = await site.install("source", SOURCE_ADMIN, { env: ANALYTICS });
-      const sourcePage = await site.signIn(source, SOURCE_ADMIN);
-      const registered = await sourcePage.request.post("/api/v1/printers", {
-        data: { name: "Measured printer", provider: "moonraker", moonraker_url: emulator.url },
-      });
-      expect(registered.status()).toBe(201);
-      const { id }: { id: number } = await registered.json();
-      const from = new Date(Date.now() - 60_000);
-      let to = from;
-      await expect(async () => {
-        to = new Date();
-        const readings = await readTelemetry(sourcePage, id, from, to);
-        expect(readings?.n.some((count) => count > 0)).toBe(true);
-      }).toPass({ timeout: 45_000 });
-      const measured = await readTelemetry(sourcePage, id, from, to);
-      const archive = await downloadNewBackup(sourcePage);
-      await source.stop();
+    const source = await site.install("source", SOURCE_ADMIN, { env: ANALYTICS });
+    const sourcePage = await site.signIn(source, SOURCE_ADMIN);
+    const registered = await sourcePage.request.post("/api/v1/printers", {
+      data: { name: "Measured printer", provider: "moonraker", moonraker_url: source.emulator },
+    });
+    expect(registered.status()).toBe(201);
+    const { id }: { id: number } = await registered.json();
+    const from = new Date(Date.now() - 60_000);
+    let to = from;
+    await expect(async () => {
+      to = new Date();
+      const readings = await readTelemetry(sourcePage, id, from, to);
+      expect(readings?.n.some((count) => count > 0)).toBe(true);
+    }).toPass({ timeout: 45_000 });
+    const measured = await readTelemetry(sourcePage, id, from, to);
+    const archive = await downloadNewBackup(sourcePage);
+    await stop(source.home, ["backend", "web"]);
 
-      const target = await site.install("target", TARGET_ADMIN, { env: ANALYTICS });
-      const targetPage = await site.signIn(target, TARGET_ADMIN);
-      const uploaded = await uploadBackup(targetPage, archive);
-      expect(uploaded.status()).toBe(201);
-      await restoreFromSettings(targetPage, (await uploaded.json()).backup_id);
-      await site.restart(target);
+    const target = await site.install("target", TARGET_ADMIN, { env: ANALYTICS });
+    const targetPage = await site.signIn(target, TARGET_ADMIN);
+    const uploaded = await uploadBackup(targetPage, archive);
+    expect(uploaded.status()).toBe(201);
+    await restoreFromSettings(targetPage, (await uploaded.json()).backup_id);
+    await site.restart(target);
 
-      const restored = await site.signIn(target, SOURCE_ADMIN);
-      expect(await readTelemetry(restored, id, from, to)).toEqual(measured);
-      const range = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
-      await restored.goto(`/printers/${id}?tab=telemetry&${range}`);
-      await expect(
-        restored
-          .getByRole("region", { name: "Telemetry", exact: true })
-          .getByRole("figure", { name: "Temperatures", exact: true }),
-      ).toBeVisible();
-    } finally {
-      await emulator.stop();
-    }
+    const restored = await site.signIn(target, SOURCE_ADMIN);
+    expect(await readTelemetry(restored, id, from, to)).toEqual(measured);
+    const range = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
+    await restored.goto(`/printers/${id}?tab=telemetry&${range}`);
+    await expect(
+      restored
+        .getByRole("region", { name: "Telemetry", exact: true })
+        .getByRole("figure", { name: "Temperatures", exact: true }),
+    ).toBeVisible();
   });
 });

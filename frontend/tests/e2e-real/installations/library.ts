@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { join, relative } from "node:path";
 import type { DerivativeRead, FileRead, ModelRead } from "@/types";
 import { expect, test, type Page } from "../helpers";
 import { settleLibraryRead } from "../../e2e/_library";
@@ -12,8 +14,8 @@ import {
   openModelPage,
   uploadGcodeModel,
 } from "../util";
+import type { Installation } from "../harness/installation";
 import type { Archive } from "./archive";
-import type { Installation } from "./installation";
 
 export type Library = {
   name: string;
@@ -174,6 +176,21 @@ async function settleDerivatives(page: Page, fileId: number): Promise<void> {
     .toEqual([]);
 }
 
+function storedFiles({ dataRoot }: Installation) {
+  return ["backups", "files", "staging", "thumbs"]
+    .flatMap((directory) =>
+      readdirSync(join(dataRoot, directory), { recursive: true, withFileTypes: true }),
+    )
+    .filter((entry) => !entry.isDirectory())
+    .map((entry) => {
+      const path = join(entry.parentPath, entry.name);
+      const bytes = readFileSync(path);
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      return { path: relative(dataRoot, path), size: bytes.length, sha256 };
+    })
+    .sort((a, b) => a.path.localeCompare(b.path));
+}
+
 /** What an operator can lose or gain by uploading an archive. */
 export async function observeInstallation(page: Page, installation: Installation) {
   const read = async (path: string) => {
@@ -200,7 +217,7 @@ export async function observeInstallation(page: Page, installation: Installation
         ),
       })),
     ),
-    stored: installation.storedFiles(),
+    stored: storedFiles(installation),
     listed: await read("backups"),
     owned: await read("backups/sources"),
     adoptable: await read("backups/unowned-local"),

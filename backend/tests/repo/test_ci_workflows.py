@@ -116,6 +116,7 @@ class TestBrowserRunners:
         ("workflow", "job_name"),
         [
             ("ci.yml", "browser-smoke"),
+            ("ci.yml", "installations"),
             ("deep-ci.yml", "browser-mock"),
             ("deep-ci.yml", "browser-real"),
             ("deep-ci.yml", "browser-extension"),
@@ -421,6 +422,7 @@ class TestQuickGate:
             "frontend",
             "frontend-tests",
             "browser-smoke",
+            "installations",
             "browser-extension",
         }
         assert gate["if"] == "${{ always() }}"
@@ -666,15 +668,18 @@ class TestQuickGate:
             assert f"{excluded}.py::" not in result.stdout
 
     @pytest.mark.parametrize(
-        ("script", "folder"),
+        ("job_name", "script", "folder"),
         [
-            ("test:mesh", "mesh"),
-            ("test:e2e:pr", "pr-smoke"),
-            ("test:e2e:harness", "harness"),
+            ("browser-smoke", "test:mesh", "mesh"),
+            ("browser-smoke", "test:e2e:pr", "pr-smoke"),
+            ("browser-smoke", "test:e2e:harness", "harness"),
+            ("installations", "test:e2e:installations", "installations"),
         ],
     )
-    def test_rejects_retry_only_browser_passes(self, script: str, folder: str) -> None:
-        job = _workflow("ci.yml")["jobs"]["browser-smoke"]
+    def test_rejects_retry_only_browser_passes(
+        self, job_name: str, script: str, folder: str
+    ) -> None:
+        job = _workflow("ci.yml")["jobs"][job_name]
         [step] = [
             item
             for item in job["steps"]
@@ -689,23 +694,31 @@ class TestQuickGate:
         )
         assert not step.get("continue-on-error")
         assert not step.get("if")
+        assert not job.get("if")
 
-    def test_a_hung_harness_leaves_time_to_upload_its_evidence(self) -> None:
-        job = _workflow("ci.yml")["jobs"]["browser-smoke"]
+    @pytest.mark.parametrize(
+        ("job_name", "suite", "minutes"),
+        [("browser-smoke", "harness", 8), ("installations", "installations", 10)],
+    )
+    def test_a_hung_suite_leaves_time_to_upload_its_evidence(
+        self, job_name: str, suite: str, minutes: int
+    ) -> None:
+        job = _workflow("ci.yml")["jobs"][job_name]
         [step] = [
             item
             for item in job["steps"]
-            if item.get("run", "").startswith("pnpm test:e2e:harness ")
+            if item.get("run", "").startswith(f"pnpm test:e2e:{suite} ")
         ]
 
-        config = (REPO_ROOT / "frontend/playwright.harness.config.ts").read_text()
+        config = (REPO_ROOT / f"frontend/playwright.{suite}.config.ts").read_text()
         [limit] = re.findall(r"^  globalTimeout: ([\d_]+),$", config, re.MULTILINE)
-        assert step["timeout-minutes"] == 8
+        assert step["timeout-minutes"] == minutes
         assert int(limit) <= (step["timeout-minutes"] * 60 - 30) * 1000
         assert step["timeout-minutes"] < job["timeout-minutes"]
 
-    def test_uploads_browser_evidence_after_failure(self) -> None:
-        job = _workflow("ci.yml")["jobs"]["browser-smoke"]
+    @pytest.mark.parametrize("job_name", ["browser-smoke", "installations"])
+    def test_uploads_browser_evidence_after_failure(self, job_name: str) -> None:
+        job = _workflow("ci.yml")["jobs"][job_name]
         upload = job["steps"][-1]
         assert upload["uses"].startswith("actions/upload-artifact@")
         assert upload["if"] == "${{ !cancelled() }}"

@@ -31,12 +31,16 @@ import {
   clean,
   diagnose,
   observe,
+  printerCommands,
   reset,
+  restart,
+  resume,
   start,
+  stop,
   type Installation,
   type Observation,
 } from "./installation.ts";
-import { signalTo } from "./processes.ts";
+import { processesOf, signalTo } from "./processes.ts";
 import { finish, leaveTraces, session } from "./journey.ts";
 import { BACKEND, FRONTEND, PYTHON, databaseTemplate, prepare, webBundle } from "./prepared.ts";
 
@@ -192,6 +196,39 @@ function waitForListener(port: number) {
     Atomics.wait(pause, 0, 0, 25);
   }
 }
+
+function withDatabase<T>(home: string, act: (database: DatabaseSync) => T): T {
+  const database = new DatabaseSync(join(home, "data/db/printstash.sqlite"));
+  try {
+    return act(database);
+  } finally {
+    database.close();
+  }
+}
+
+const revision = (home: string) =>
+  String(
+    withDatabase(home, (database) =>
+      database.prepare("SELECT version_num FROM alembic_version").get(),
+    )?.version_num,
+  );
+
+const stamp = (home: string, version: string) =>
+  withDatabase(home, (database) =>
+    database.prepare("UPDATE alembic_version SET version_num = ?").run(version),
+  );
+
+const DOWNGRADE = `from alembic import command
+from app.core.config import settings
+from app.db.migrate import _alembic_config
+command.downgrade(_alembic_config(settings.db_url), "-1")`;
+
+const downgrade = (home: string) =>
+  execFileSync(PYTHON, ["-c", DOWNGRADE], {
+    cwd: BACKEND,
+    env: { PATH: process.env.PATH, HOME: home, VAULT_DATA_ROOT: join(home, "data") },
+    stdio: "pipe",
+  });
 
 test.describe("start", () => {
   test("serves the application with its API on the web origin", async ({ home }) => {
@@ -441,6 +478,120 @@ test.describe("reset", () => {
     await reset(home);
 
     expect((await diagnose(home)).failing).toEqual([]);
+  });
+});
+
+test.describe("an installation that keeps its data", () => {
+  test.describe.configure({ mode: "serial" });
+
+  let home = "";
+  let ports: number[];
+  let owner: Awaited<ReturnType<typeof session>>;
+  let used: Observation;
+
+  const kept = async () => {
+    const { library } = await observe(home);
+    expect(library).toMatchObject({
+      users: used.library?.users,
+      models: used.library?.models,
+      printers: used.library?.printers,
+    });
+    expect(await owner.status("auth/me")).toBe(200);
+  };
+  const shutdowns = () =>
+    readFileSync(join(home, "backend.log"), "utf8").split("Application shutdown complete").length -
+    1;
+
+  // oxlint-disable-next-line no-empty-pattern -- Playwright reads a hook's dependencies from this pattern.
+  test.beforeAll(async ({}, info) => {
+    home = info.outputPath("installation");
+    await clean(home);
+    const installation = await start(home, { admin: ADMIN });
+    ports = portsOf(installation);
+    ({ owner } = await leaveTraces(installation, ADMIN));
+    used = await observe(home);
+  });
+
+  // oxlint-disable-next-line no-empty-pattern -- Playwright reads a hook's dependencies from this pattern.
+  test.afterAll(({}, info) => finish(home, info));
+
+  test("serves it from a new backend after a restart", async () => {
+    const [{ pids: before }, ...others] = (await diagnose(home)).services;
+
+    await restart(home);
+
+    const [{ pids: after }, ...same] = (await diagnose(home)).services;
+    expect(after.length).toBeGreaterThanOrEqual(2);
+    expect(after.filter((pid) => before.includes(pid))).toEqual([]);
+    expect(same.map(({ pids }) => pids)).toEqual(others.map(({ pids }) => pids));
+    expect(shutdowns()).toBe(1);
+    await kept();
+  });
+
+  test("is not served when it cannot be migrated", async () => {
+    const newest = revision(home);
+    await stop(home, ["backend"]);
+    stamp(home, "ffffffffffff");
+    try {
+      await expect(resume(home, ["backend"])).rejects.toThrow(
+        /backend: gone[^]*No such revision or branch 'ffffffffffff'/,
+      );
+      expect(await open(ports.slice(0, 1))).toEqual([]);
+    } finally {
+      stamp(home, newest);
+    }
+  });
+
+  test("is migrated before it is served", async () => {
+    const newest = revision(home);
+    await stop(home, ["backend"]);
+    downgrade(home);
+    expect(revision(home)).not.toBe(newest);
+
+    await resume(home, ["backend"]);
+
+    expect(revision(home)).toBe(newest);
+    await kept();
+  });
+
+  test("goes on without the service that was stopped", async () => {
+    const [backend, emulator, web] = ports;
+    const servers = () =>
+      running()
+        .filter(({ command }) => [backend, web].some((port) => command.includes(`--port ${port}`)))
+        .map(({ pid }) => pid);
+    const before = servers();
+    expect(before.length).toBeGreaterThanOrEqual(3);
+
+    await stop(home, ["emulator"]);
+
+    expect(await open(ports)).toEqual([backend, web]);
+    expect(printerCommands(home)).toEqual(used.emulator.commands);
+    await expect(resume(home)).rejects.toThrow("Already running");
+    expect(await open([emulator])).toEqual([]);
+
+    await resume(home, ["emulator"]);
+
+    expect(await open(ports)).toEqual(ports);
+    expect(servers()).toEqual(before);
+  });
+
+  test("serves it at the same addresses after a complete stop", async () => {
+    const pids = serving(ports);
+    const previous = shutdowns();
+    expect(pids.length).toBeGreaterThanOrEqual(5);
+
+    await stop(home);
+
+    expect(alive(pids)).toEqual([]);
+    expect(await open(ports)).toEqual([]);
+    expect(shutdowns()).toBe(previous + 1);
+    await expect(restart(home)).rejects.toThrow("No backend runs");
+
+    await resume(home);
+
+    expect(await open(ports)).toEqual(ports);
+    await kept();
   });
 });
 
@@ -823,6 +974,20 @@ test.describe("database template", () => {
   });
 });
 
+test.describe("prepared files", () => {
+  test("lose what a cancelled build left behind", async ({ scratch }) => {
+    const gone = spawn("true");
+    await once(gone, "exit");
+    const [abandoned, current] = [`building-${gone.pid}-one`, `building-${process.pid}-two`];
+    for (const name of [abandoned, current]) mkdirSync(join(scratch, name));
+    const recipe = { name: "probe", root: scratch, sources: [], build: async () => {} };
+
+    const ready = await prepare(recipe, { cache: scratch });
+
+    expect(readdirSync(scratch).toSorted()).toEqual([current, basename(ready)].toSorted());
+  });
+});
+
 test.describe("web bundle", () => {
   test("is built by two starts at once", async ({ scratch }) => {
     const [one, two] = await Promise.all([
@@ -848,6 +1013,28 @@ test.describe("web bundle", () => {
       expect(files.filter((file) => readFileSync(file).includes("another-server"))).toEqual([]);
     } finally {
       for (const name of names) delete process.env[name];
+    }
+  });
+});
+
+test.describe("process search", () => {
+  test("finds a process while it replaces its program", async ({ scratch }) => {
+    const script = '[ $1 -gt 0 ] || exec sleep 60; exec bash -c "$0" "$0" $(($1 - 1))';
+    const child = spawn("bash", ["-c", script, script, "2000"], {
+      env: {
+        PATH: process.env.PATH,
+        PRINTSTASH_INSTALLATION: scratch,
+        PRINTSTASH_INSTALLATION_SERVICE: "backend",
+      },
+      stdio: "ignore",
+    });
+    await once(child, "spawn");
+    try {
+      const looks = Array.from({ length: 150 }, () => processesOf(scratch).map(({ pid }) => pid));
+
+      expect(looks.filter((found) => !found.includes(child.pid ?? 0))).toEqual([]);
+    } finally {
+      child.kill("SIGKILL");
     }
   });
 });
