@@ -52,3 +52,13 @@ class TestInspectRestoreRecovery:
         assert not restore_in_progress()
         assert read_model_names(backup_env) == ["Bracket"]
         assert blob.read_bytes() == b"solid"
+
+    def test_a_damaged_journal_still_holds_maintenance(
+        self, backup_env: BackupEnv
+    ) -> None:
+        journal = backup_env.backup_dir / ".restore-damaged.journal"
+        journal.write_bytes(b"\x00" * 64)
+
+        assert recovery.inspect_restore_recovery() is True
+
+        assert journal.read_bytes() == b"\x00" * 64

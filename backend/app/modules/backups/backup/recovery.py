@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import app.modules.backups.backup.restore_journal as _restore_journal_module
 from app.core.config import settings
@@ -10,6 +11,22 @@ from app.core.logging import get_logger
 from app.runtime.maintenance import hold_restore_maintenance
 
 logger = get_logger(__name__)
+
+
+def _started_journals() -> list[Path]:
+    """Journals that announce an operation. Raises ``OSError`` when unreadable."""
+    return [
+        path
+        for path in sorted(settings.backup_dir.glob(".restore-*.journal"))
+        if not _restore_journal_module._journal_never_started(path)
+    ]
+
+
+def _discard_unstarted_journals() -> None:
+    """Remove journals whose restore died before announcing anything."""
+    for path in settings.backup_dir.glob(".restore-*.journal"):
+        if _restore_journal_module._journal_never_started(path):
+            _restore_journal_module._remove_restore_journal(path)
 
 
 def inspect_restore_recovery() -> bool:
@@ -22,7 +39,8 @@ def inspect_restore_recovery() -> bool:
     operator recovery available while preventing background mutation work.
     """
     try:
-        journals = sorted(settings.backup_dir.glob(".restore-*.journal"))
+        _discard_unstarted_journals()
+        journals = _started_journals()
     except OSError:
         # An unreadable backup directory cannot prove that no restore journal
         # exists. Keep maintenance active until an operator can inspect or
@@ -72,7 +90,7 @@ def unresolved_restore_backup_id() -> str | None:
     new restore to bypass the unresolved operation.
     """
     try:
-        journals = sorted(settings.backup_dir.glob(".restore-*.journal"))
+        journals = _started_journals()
     except OSError:
         return None
     if len(journals) != 1:
@@ -96,7 +114,7 @@ def unresolved_restore_backup_id() -> str | None:
     try:
         first_line = path.read_bytes().splitlines()[0]
         started = json.loads(first_line.decode("utf-8"))
-    except (IndexError, OSError, ValueError, UnicodeDecodeError):
+    except IndexError, OSError, ValueError, UnicodeDecodeError:
         return None
     if not isinstance(started, dict):
         return None
@@ -112,7 +130,7 @@ def _restore_journal_pending() -> bool:
     unresolved restore on the next request.
     """
     try:
-        return any(settings.backup_dir.glob(".restore-*.journal"))
+        return bool(_started_journals())
     except OSError:
         # An unreadable backup directory cannot prove resolution. Fail closed.
         return True

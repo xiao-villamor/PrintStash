@@ -6,7 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from app.modules.backups.backup import creation, recovery, restore, snapshot
+from app.modules.backups.backup import (
+    creation,
+    recovery,
+    restore,
+    restore_journal,
+    snapshot,
+)
 from app.runtime import maintenance
 from tests.integration._backup_harness import (
     BackupEnv,
@@ -41,3 +47,14 @@ class TestAppendRestoreJournal:
         assert not maintenance.restore_in_progress()
         assert read_model_names(backup_env) == ["Bracket"]
         assert Path(key).read_bytes() == b"solid"
+
+    def test_a_record_without_its_newline_is_kept(self, tmp_path: Path) -> None:
+        journal = tmp_path / ".restore-whole.journal"
+        journal.write_bytes(b'{"event": "started"}')
+
+        restore_journal._append_restore_journal(journal, {"event": "complete"})
+
+        assert journal.read_text().splitlines() == [
+            '{"event": "started"}',
+            '{"event": "complete"}',
+        ]

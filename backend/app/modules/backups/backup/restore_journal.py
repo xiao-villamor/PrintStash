@@ -58,12 +58,42 @@ def _restore_provider_ref(
     return provider_ref_for_backend(backend)
 
 
+def _finished_records(raw: bytes) -> bytes:
+    """Drop a last record whose append never finished.
+
+    An append returns only once its record is durable, and nothing the record
+    announces happens before that. Half a record therefore says that the restore
+    stopped at the previous one. No proper prefix of a JSON object is JSON, so a
+    record that only lacks its newline is whole. Bytes that do not begin a record
+    are damage, and stay for the parser to refuse.
+    """
+    finished, newline, tail = raw.rpartition(b"\n")
+    if not tail.startswith(b"{"):
+        return raw
+    try:
+        json.loads(tail.decode("utf-8"))
+    except ValueError:
+        return finished + newline
+    return raw
+
+
+def _journal_never_started(path: Path) -> bool:
+    """Whether the process died before its first record, so before any change."""
+    return not _finished_records(path.read_bytes())
+
+
 def _append_restore_journal(path: Path, event: dict[str, object]) -> None:
     """Durably append one restore transition before proceeding."""
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = (json.dumps(event, sort_keys=True) + "\n").encode("utf-8")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
+        existing = path.read_bytes()
+        finished = _finished_records(existing)
+        if finished != existing:
+            os.ftruncate(fd, len(finished))
+        if finished and not finished.endswith(b"\n"):
+            payload = b"\n" + payload
         written = 0
         while written < len(payload):
             written += os.write(fd, payload[written:])
@@ -153,7 +183,7 @@ def _active_restore_marker(
 
 def _load_restore_journal(path: Path) -> _contracts_module._RestoreJournalState:
     try:
-        raw_lines = path.read_bytes().splitlines()
+        raw_lines = _finished_records(path.read_bytes()).splitlines()
         events = [json.loads(line.decode("utf-8")) for line in raw_lines]
     except (OSError, ValueError, UnicodeDecodeError) as exc:
         raise RestoreConflictError("restore_journal_invalid") from exc
@@ -412,7 +442,7 @@ def _prepare_restore_journal(
         "namespaces": sorted({blob.namespace for blob in blobs}),
         "provider_ref": current_provider_ref,
     }
-    if not path.exists():
+    if not path.exists() or _journal_never_started(path):
         _append_restore_journal(path, expected_start)
         return _contracts_module._RestoreJournalState(expected_start, {}, {}, {})
     state = _load_restore_journal(path)
