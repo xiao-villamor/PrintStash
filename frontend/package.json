@@ -31,6 +31,7 @@
     "test:e2e:observer": "playwright test --config=playwright.observer.config.ts",
     "test:e2e:printing": "playwright test --config=playwright.printing.config.ts",
     "test:e2e:sessions": "playwright test --config=playwright.sessions.config.ts",
+    "test:e2e:workflows": "playwright test --config=playwright.workflows.config.ts",
     "test:e2e:explore": "node scripts/library-explore.ts",
     "test:e2e:explore:list": "playwright test -c playwright.explore.config.ts --list --reporter=list",
     "test:e2e:pr": "playwright test --config=playwright.real.config.ts --grep @pr-smoke",

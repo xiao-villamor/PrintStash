@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { act, WORKFLOWS } from "./act.ts";
 import {
   clean,
   diagnose,
@@ -15,14 +16,18 @@ const USAGE = `Usage: pnpm harness <command> <directory>
   diagnose
   reset [--isolated]
   observe
-  clean`;
+  act <workflow> <evidence>
+  clean
+
+Workflows: ${WORKFLOWS.join(", ")}`;
 
 async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: { unconfigured: { type: "boolean" }, isolated: { type: "boolean" } },
   });
-  const [command, home, ...extra] = positionals;
+  const [command, home, ...rest] = positionals;
+  const [workflow, evidence, ...extra] = command === "act" ? rest : ["", "", ...rest];
   const flags = Object.keys(values);
   const accepted = { start: "unconfigured", reset: "isolated" }[command ?? ""];
   if (!home || extra.length || flags.some((flag) => flag !== accepted)) throw new Error(USAGE);
@@ -39,6 +44,7 @@ async function main() {
     print(await reset(home, { mode: values.isolated ? "isolated" : "fork", signal }));
   else if (command === "observe") print(await observe(home));
   else if (command === "clean") await clean(home);
+  else if (command === "act") process.exitCode = await act(home, { workflow, evidence, signal });
   else if (command === "diagnose") {
     const diagnosis = await diagnose(home);
     console.log(report(diagnosis));

@@ -459,6 +459,63 @@ export async function createCollectionViaVault(
   }
 }
 
+/** Choose a person and a collection in the access settings, where grants are listed. */
+export async function openCollectionAccess(
+  page: Page,
+  collection: string,
+  username: string,
+): Promise<Locator> {
+  await page.goto("/settings?section=access");
+  const card = page.getByRole("group", { name: "Collection access" });
+  await expect(card).toBeVisible();
+  await card
+    .getByRole("combobox")
+    .filter({ has: page.getByRole("option", { name: "Select user" }) })
+    .selectOption({ label: username });
+  await card.getByRole("button", { name: "Select collection" }).click();
+  const picker = page.getByRole("dialog", { name: "Collection access", exact: true });
+  await picker.getByPlaceholder("Find destination").fill(collection);
+  await picker.getByRole("option", { name: new RegExp(`^${collection} `) }).click();
+  return card;
+}
+
+/** Give a person a role on a collection through Settings. */
+export async function grantCollection(
+  page: Page,
+  collection: string,
+  username: string,
+  role: "View" | "Edit",
+): Promise<void> {
+  const card = await openCollectionAccess(page, collection, username);
+  await card
+    .getByRole("combobox")
+    .filter({ has: page.getByRole("option", { name: "Admin", exact: true }) })
+    .selectOption({ label: role });
+  await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        /\/collections\/\d+\/permissions\/\d+/.test(response.url()) &&
+        response.request().method() === "PUT",
+    ),
+    card.getByRole("button", { name: "Grant", exact: true }).click(),
+  ]);
+}
+
+/** Create a person who is not an administrator through Settings. */
+export async function createUser(
+  page: Page,
+  { username, password }: { username: string; password: string },
+): Promise<void> {
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Users & Access" }).click();
+  await page.getByRole("button", { name: "Create user", exact: true }).click();
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("Initial password").fill(password);
+  await page.getByLabel("Confirm password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("group", { name: `User: ${username}`, exact: true })).toBeVisible();
+}
+
 type FixtureUpload = { name: string; mimeType: string; buffer: Buffer };
 type UploadOpts = {
   mesh?: boolean;

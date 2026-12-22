@@ -89,6 +89,7 @@ docs/*-internal.md
 !/.agents/skills/settle-printstash/
 !/.agents/skills/to-printstash-ticket/
 !/.agents/skills/ui-capture/
+!/.agents/skills/verify-workflow/
 
 # Keep the Claude compatibility symlinks, with tool settings local.
 .codex/

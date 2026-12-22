@@ -140,6 +140,12 @@ function describe(home: string, { ports, admin }: Stored): Installation {
   };
 }
 
+/** The addresses and administrator of an installation that `start` made. */
+export function locate(place: string): Installation {
+  const home = placeOf(place);
+  return describe(home, load(home));
+}
+
 async function freePorts(): Promise<Record<Service, number>> {
   const reserve = async () => {
     const server = createServer().listen(0, "127.0.0.1");
@@ -347,6 +353,11 @@ async function signIn(api: string, admin: Admin): Promise<string> {
   });
   if (!login.ok) throw new Error(`Sign-in as ${admin.username} failed: ${login.status}`);
   return (await login.json()).access_token;
+}
+
+async function isSignedIn(api: string, token: string): Promise<boolean> {
+  const headers = { Authorization: `Bearer ${token}` };
+  return (await fetch(`${api}/api/v1/auth/me`, { headers })).status !== 401;
 }
 
 async function preparedNow(signal?: AbortSignal): Promise<Stored["prepared"]> {
@@ -615,7 +626,8 @@ export async function observe(
   if (status.configured) {
     const admin = options.admin ?? record.admin;
     if (!admin) throw new Error("A journey configured this installation. Pass its administrator.");
-    const token = options.admin || !record.token ? await signIn(api, admin) : record.token;
+    const kept = options.admin ? null : record.token;
+    const token = kept && (await isSignedIn(api, kept)) ? kept : await signIn(api, admin);
     library = await observeLibrary(api, token);
   }
   const [files, printer] = await Promise.all(
