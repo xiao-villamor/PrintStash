@@ -13,6 +13,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from printstash_core.files import slugify
 from sqlmodel import Session, select
 
 from app.db.models import (
@@ -24,6 +25,7 @@ from app.db.models import (
     MultipartPart,
     PartGroup,
     PartOption,
+    User,
 )
 from app.modules.ingestion.library_transfer import (
     library_export,
@@ -34,6 +36,11 @@ from app.schemas.models import PartGroupWrite, PartOptionWrite
 from tests.factories import (
     build_file,
     build_model,
+    build_multipart_model,
+)
+from tests.factories.manufacturing import (
+    build_multipart_model_choice,
+    build_multipart_part,
 )
 from tests.integration.modules.ingestion.library_transfer._archives import (
     rewrite_manifest,
@@ -287,6 +294,73 @@ class TestRestorePartGroups:
             archive_path.unlink(missing_ok=True)
 
 
+def _legacy_archive(db_session: Session, tmp_path: Path) -> tuple[User, Model, Path]:
+    """Export a Model with one part group, the way releases before compositions did."""
+    user, model, first = seed_library(db_session, tmp_path)
+    data = b"solid second\nendsolid second\n"
+    blob = tmp_path / "files" / "calibration-cube" / "v2" / "second.stl"
+    blob.parent.mkdir(parents=True)
+    blob.write_bytes(data)
+    second = build_file(
+        db_session,
+        model,
+        path=str(blob),
+        filename="second.stl",
+        size_bytes=len(data),
+        sha256=hashlib.sha256(data).hexdigest(),
+    )
+    part_options.replace_for_model(
+        db_session,
+        model.id,
+        [
+            PartGroupWrite(
+                name="Size",
+                options=[
+                    PartOptionWrite(file_id=first.id, name="Small", is_default=True),
+                    PartOptionWrite(file_id=second.id, name="Large"),
+                ],
+            )
+        ],
+    )
+    archive = library_export.create_archive(db_session, user)
+    rewrite_manifest(archive, lambda manifest: manifest.pop("multipart_models"))
+    return user, model, archive
+
+
+def _user_composition(db_session: Session, model: Model, name: str) -> MultipartModel:
+    """A composition of one part, with the slug the API derives from its name."""
+    aggregate = build_multipart_model(db_session, name, slug=slugify(name))
+    part = build_multipart_part(db_session, aggregate, "Mine")
+    build_multipart_model_choice(db_session, part, model, label="My choice")
+    return aggregate
+
+
+def _composition(db_session: Session, aggregate: MultipartModel) -> list:
+    """The name of a composition, then each part with its choices, in order."""
+    parts = db_session.exec(
+        select(MultipartPart)
+        .where(MultipartPart.multipart_model_id == aggregate.id)
+        .order_by(MultipartPart.sort_order)
+    ).all()
+    return [
+        aggregate.name,
+        *(
+            (
+                part.name,
+                [
+                    choice.label
+                    for choice in db_session.exec(
+                        select(MultipartModelChoice)
+                        .where(MultipartModelChoice.multipart_part_id == part.id)
+                        .order_by(MultipartModelChoice.sort_order)
+                    ).all()
+                ],
+            )
+            for part in parts
+        ),
+    ]
+
+
 class TestRestoreLegacyCompositions:
     @pytest.mark.parametrize("drop_field", [True, False])
     def test_legacy_manifest_materializes_a_visible_standalone_composition(
@@ -361,3 +435,40 @@ class TestRestoreLegacyCompositions:
             assert len(db_session.exec(select(MultipartModel)).all()) == 1
         finally:
             archive_path.unlink(missing_ok=True)
+
+    @pytest.mark.parametrize("taken", ["reserved", "reserved_twice"])
+    def test_keeps_a_composition_the_user_made_under_the_reserved_name(
+        self,
+        db_session: Session,
+        tmp_path: Path,
+        auth_headers: dict[str, str],
+        taken: str,
+    ) -> None:
+        user, model, archive_path = _legacy_archive(db_session, tmp_path)
+        own = [_user_composition(db_session, model, f"Legacy parts {model.hash}")]
+        if taken == "reserved_twice":
+            own.append(
+                _user_composition(
+                    db_session, model, f"Legacy parts {model.hash} {model.id}"
+                )
+            )
+        before = [_composition(db_session, aggregate) for aggregate in own]
+
+        library_import.import_archive(db_session, archive_path, user)
+
+        assert [_composition(db_session, aggregate) for aggregate in own] == before
+        imported = db_session.exec(
+            select(MultipartModel).where(MultipartModel.name == f"{model.name} (Parts)")
+        ).one()
+        assert _composition(db_session, imported)[1:] == [("Size", ["Small", "Large"])]
+
+    def test_reimporting_beside_a_user_composition_adds_no_second_one(
+        self, db_session: Session, tmp_path: Path, auth_headers: dict[str, str]
+    ) -> None:
+        user, model, archive_path = _legacy_archive(db_session, tmp_path)
+        _user_composition(db_session, model, f"Legacy parts {model.hash}")
+        library_import.import_archive(db_session, archive_path, user)
+
+        library_import.import_archive(db_session, archive_path, user)
+
+        assert len(db_session.exec(select(MultipartModel)).all()) == 2

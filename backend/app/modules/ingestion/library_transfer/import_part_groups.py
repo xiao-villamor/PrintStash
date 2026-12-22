@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from printstash_core.files import bounded_slug, slugify
 from sqlmodel import Session, select
 
 from app.db.models import (
@@ -97,6 +98,21 @@ def _legacy_multipart_slug(model: Model) -> str:
     return f"legacy-parts-{model.hash}"
 
 
+def _generated_composition(session: Session, slug: str) -> MultipartModel | None:
+    """Find the composition an import or an upgrade made under a reserved slug.
+
+    A composition that a user creates or renames takes its slug from its name. A
+    generated one is named after its Model, so its slug never matches its name.
+    """
+    aggregate = session.exec(
+        select(MultipartModel).where(MultipartModel.slug == slug)
+    ).first()
+    if aggregate is None:
+        return None
+    own_slug = bounded_slug(slugify(aggregate.name), column_length(MultipartModel.slug))
+    return None if own_slug == slug else aggregate
+
+
 def _restore_legacy_multipart_model(
     session: Session,
     user: User,
@@ -115,47 +131,42 @@ def _restore_legacy_multipart_model(
     Model remains the only owner of the Artifact.
 
     The composition is found by a slug derived from the Model hash, so a repeated
-    import replaces its roles instead of adding a second one. It keeps the name,
-    description and collection the user chose, and stays deleted if it was deleted.
+    import replaces its roles instead of adding a second one. It keeps its description
+    and collection, and stays deleted if it was deleted. A composition that a user made
+    under that slug is left alone, and a second slug with the Model id is used.
     """
     groups = model_data.get("part_groups")
     if not groups:
         return
     reserved_slug = _legacy_multipart_slug(model)
-    aggregate = session.exec(
-        select(MultipartModel).where(MultipartModel.slug == reserved_slug)
-    ).first()
+    fallback_slug = f"{reserved_slug}-{model.id}"
+    aggregate = _generated_composition(
+        session, reserved_slug
+    ) or _generated_composition(session, fallback_slug)
     if aggregate is None:
-        fallback_slug = f"{reserved_slug}-{model.id}"
-        aggregate = session.exec(
-            select(MultipartModel).where(MultipartModel.slug == fallback_slug)
-        ).first()
-        base_slug = fallback_slug if aggregate is not None else reserved_slug
-        aggregate_slug = storage.ensure_unique_slug(
-            base_slug,
-            lambda value: (
+
+        def taken(slug: str) -> bool:
+            return (
                 session.exec(
-                    select(MultipartModel.id).where(MultipartModel.slug == value)
+                    select(MultipartModel.id).where(MultipartModel.slug == slug)
                 ).first()
                 is not None
-            ),
-            max_length=column_length(MultipartModel.slug),
-        )
-        if aggregate is None:
-            aggregate = MultipartModel(
-                name=f"{model.name} (Parts)",
-                slug=aggregate_slug,
-                description=model.description,
-                collection_id=model.collection_id,
-                created_by=user.id,
-                updated_by=user.id,
             )
-            session.add(aggregate)
-            session.flush()
-    else:
-        aggregate.updated_by = user.id
-        session.add(aggregate)
-        session.flush()
+
+        aggregate = MultipartModel(
+            name=f"{model.name} (Parts)",
+            slug=storage.ensure_unique_slug(
+                fallback_slug if taken(reserved_slug) else reserved_slug,
+                taken,
+                max_length=column_length(MultipartModel.slug),
+            ),
+            description=model.description,
+            collection_id=model.collection_id,
+            created_by=user.id,
+        )
+    aggregate.updated_by = user.id
+    session.add(aggregate)
+    session.flush()
 
     if aggregate.deleted_at is not None:
         return
