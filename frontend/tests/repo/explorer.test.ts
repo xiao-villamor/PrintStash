@@ -22,6 +22,7 @@ import {
 } from "../e2e-real/explorer/offers";
 import { EXIT, summarize, type Run } from "../e2e-real/explorer/report";
 import { generator } from "../e2e-real/explorer/seeded";
+import { sameEnd, shorten } from "../e2e-real/explorer/shorten";
 import type { Discrepancy } from "../e2e-real/observer/judge";
 import { results, type Model, type World } from "../e2e-real/observer/world";
 
@@ -226,6 +227,38 @@ describe("report", () => {
       expected: ["Model a: there"],
       observed: ["missing: no"],
     });
+  });
+});
+
+describe("shortening", () => {
+  const walk = ["a", "b", "c", "d", "e", "f", "g"].map((collection): Step => ({
+    act: "open-collection",
+    collection,
+  }));
+  const names = (steps: Step[]) =>
+    steps.map((step) => (step.act === "open-collection" ? step.collection : step.act)).join("");
+  const always = () => true;
+
+  it.each(["g", "bg", "bdg", "abcdefg"])("keeps only the steps that matter, %s", async (needed) => {
+    const fails = async (steps: Step[]) => [...needed].every((name) => names(steps).includes(name));
+    expect(names(await shorten(walk, { fails, open: always }))).toBe(needed);
+  });
+  it("gives the shortest so far when time is up", async () => {
+    let tries = 0;
+    const fails = async (steps: Step[]) => names(steps).includes("g") && (tries += 1) > 0;
+    const left = await shorten(walk, { fails, open: () => tries < 1 });
+    expect(left.length).toBeLessThan(walk.length);
+    expect(names(left)).toContain("g");
+  });
+  it("does not take another failure for the same one", () => {
+    const end = (kind: Finding["kind"], subject: string): Finding[] => [
+      { kind, subject, expected: "", found: "" },
+    ];
+    const stale = end("page-disagrees", "tree at /models/1");
+    expect(sameEnd(stale, end("page-disagrees", "tree at /models/3"))).toBe(true);
+    expect(sameEnd(stale, end("page-disagrees", "name at /models/1"))).toBe(false);
+    expect(sameEnd(stale, end("step-impossible", "tree at /models/1"))).toBe(false);
+    expect(sameEnd(stale, [])).toBe(false);
   });
 });
 

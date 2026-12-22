@@ -9,19 +9,21 @@ import {
   beginJourney,
   Found,
   newTally,
+  type Finding,
   type Journey,
   type StartState,
 } from "../tests/e2e-real/explorer/journey.ts";
 import { knownFindings } from "../tests/e2e-real/explorer/known.ts";
-import { pick, WEIGHTS } from "../tests/e2e-real/explorer/offers.ts";
+import { pick, WEIGHTS, type Step } from "../tests/e2e-real/explorer/offers.ts";
 import { EXIT, summarize, type Discovery, type Replay } from "../tests/e2e-real/explorer/report.ts";
+import { sameEnd, shorten } from "../tests/e2e-real/explorer/shorten.ts";
 import { clean, reset, start } from "../tests/e2e-real/harness/installation.ts";
 import { redact } from "../tests/e2e-real/observer/redact.ts";
 import { parseSeed } from "./library-journey.ts";
 
 const USAGE = `Usage: node scripts/explore.ts --generator seeded|fast-check|bombadil --seed N --budget 10m --out DIR
   [--journeys N] [--length N] [--start empty|stocked]
-       node scripts/explore.ts --replay result.json --out DIR`;
+       node scripts/explore.ts --replay result.json --out DIR [--shorten] [--budget 10m]`;
 const GENERATORS = ["seeded", "fast-check", "bombadil"] as const;
 const STARTS: StartState[] = ["stocked", "empty"];
 const root = resolve(import.meta.dirname, "../..");
@@ -49,13 +51,34 @@ function commit() {
   };
 }
 
-function replayOf({ sequence }: Replay): Generator {
+function replayOf({ sequence }: Replay, shorter: boolean): Generator {
+  let end: Finding[] | null = null;
   return {
     version: "replay",
-    explore: ({ journey }) =>
-      journey(async ({ take }) => {
-        for (const step of sequence) await take(step);
-      }),
+    counts: (found) => end === null || sameEnd(end, found),
+    explore: async ({ journey, msLeft }) => {
+      const play = (steps: Step[]) =>
+        journey(async ({ take }) => {
+          for (const step of steps) await take(step);
+        });
+      const failure = async (steps: Step[]) => {
+        try {
+          await play(steps);
+        } catch (error) {
+          if (error instanceof Found) return error.discrepancies;
+          throw error;
+        }
+        return null;
+      };
+      end = await failure(sequence);
+      const wanted = end;
+      if (!wanted || !shorter) return;
+      const fails = async (steps: Step[]) => {
+        const found = await failure(steps);
+        return found !== null && sameEnd(wanted, found);
+      };
+      await shorten(sequence, { fails, open: () => msLeft() > 0 });
+    },
   };
 }
 
@@ -73,6 +96,7 @@ async function main() {
       budget: { type: "string", default: "10m" },
       out: { type: "string" },
       replay: { type: "string" },
+      shorten: { type: "boolean", default: false },
       journeys: { type: "string", default: "" },
       length: { type: "string", default: "" },
       start: { type: "string", default: "stocked" },
@@ -89,7 +113,9 @@ async function main() {
   const most = count(values.journeys, replayed ? 1 : Infinity);
   const length = count(values.length, 12);
   const tools = process.env.EXPLORER_TOOLS ?? join(root, "reports", "explorer-tools");
-  const generator = replayed ? replayOf(replayed) : await generatorOf(values.generator, tools);
+  const generator = replayed
+    ? replayOf(replayed, values.shorten)
+    : await generatorOf(values.generator, tools);
   const out = resolve(values.out);
   mkdirSync(out, { recursive: true });
   const home = join(mkdtempSync(join(out, "installation-")), "home");
@@ -141,10 +167,17 @@ async function main() {
           }
           const ms = Math.round(performance.now() - begun);
           const { discrepancies } = error;
-          discoveries.push({ sequence: [...journey.steps], discrepancies, ms });
+          if (generator.counts?.(discrepancies) ?? true)
+            discoveries.push({ sequence: [...journey.steps], discrepancies, ms });
           throw error;
         } finally {
           await journey?.end();
+          const seconds = Math.round((performance.now() - begun) / 1000);
+          const { length: silent } = inconclusive;
+          const steps = journey?.steps.length ?? 0;
+          console.error(
+            `${seconds} s: journey ${journeys}, ${steps} steps, ${silent} without a verdict`,
+          );
         }
       },
     };

@@ -8,6 +8,10 @@ node scripts/explore.ts --generator seeded --seed 7 --budget 10m --out DIR
 node scripts/explore.ts --replay DIR/result.json --out OTHER_DIR
 ```
 
+`--replay result.json --shorten` plays the sequence again and again with fewer steps and
+reports the shortest that ends in the same discrepancy, until `--budget` is spent. A line for
+each journey goes to the error output.
+
 The journey offers the steps that are possible now, with a weight for each, and the generator
 only picks one. All generators therefore share the actions, the observer and a reset of the
 installation before each journey. `--journeys`, `--length` (12 steps) and
@@ -28,7 +32,7 @@ page and how many judged none.
 
 | Name         | Chooses by                                                         | Shortens a failure | Honours `--seed` |
 | ------------ | ------------------------------------------------------------------ | ------------------ | ---------------- |
-| `seeded`     | A weighted draw among the offers.                                  | No                 | Yes              |
+| `seeded`     | A weighted draw among the offers.                                  | With `--shorten`   | Yes              |
 | `fast-check` | Model-based commands, one for each act.                            | Yes                | Yes              |
 | `bombadil`   | The weighted tree of offers, through Bombadil's `external` driver. | No                 | No               |
 
