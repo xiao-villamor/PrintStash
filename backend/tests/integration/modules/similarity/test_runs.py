@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 from sqlmodel import Session, select
 
-from app.core.errors import OperationError
+from app.core.errors import ErrorKind, OperationError
 from app.db.models import CollectionRole, FileType, SimilarityRun
 from app.modules.similarity import configuration, runs
 
@@ -35,6 +35,50 @@ class TestRuns:
             )
         assert json.loads(started.scope_ids_json) == [first.id, second.id]
         assert len(db_session.exec(select(SimilarityRun)).all()) == 1
+
+    def test_starts_again_when_active_run_finishes_during_reuse(
+        self, db_session, administrator, make_model, make_similarity_run, monkeypatch
+    ):
+        model = make_model()
+        active = make_similarity_run(administrator, model_ids=(model.id,))
+        original = runs.start
+
+        def finish_after_conflict(session, actor, **scope):
+            try:
+                return original(session, actor, **scope)
+            except OperationError:
+                active.state, active.active_scope_key = "completed", None
+                session.add(active)
+                session.commit()
+                raise
+
+        monkeypatch.setattr(runs, "start", finish_after_conflict)
+
+        run = runs.start_or_reuse(
+            db_session, administrator, scope="models", ids=[model.id]
+        )
+
+        assert run.id != active.id
+        assert run.state == "queued"
+
+    def test_reports_conflict_when_active_run_never_settles(
+        self, db_session, administrator, monkeypatch
+    ):
+        attempts = []
+
+        def conflict(session, actor, **scope):
+            attempts.append(scope)
+            raise OperationError("similarity_run_active", kind=ErrorKind.CONFLICT)
+
+        monkeypatch.setattr(runs, "start", conflict)
+
+        with pytest.raises(OperationError, match="similarity_run_active"):
+            runs.start_or_reuse(db_session, administrator)
+        assert len(attempts) == runs.REUSE_ATTEMPTS
+
+    def test_reuse_reports_disabled_analysis(self, db_session, make_user):
+        with pytest.raises(OperationError, match="similarity_disabled"):
+            runs.start_or_reuse(db_session, make_user(superuser=True))
 
     def test_resumes_committed_checkpoint(self, db_session, administrator):
         started = runs.start(db_session, administrator)
