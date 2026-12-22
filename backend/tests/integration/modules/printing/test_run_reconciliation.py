@@ -2,8 +2,9 @@
 
 These cases cover the reports the ordinary print lifecycle never sends: a
 restarted process that has to find the running job again, a provider that
-reuses its run IDs, a job another writer takes back while the report is being
-recorded, and a provisional match that later evidence disproves.
+reuses its run IDs, a filename two jobs share, a job another writer takes back
+while the report is being recorded, and a provisional match that later evidence
+disproves.
 """
 
 from __future__ import annotations
@@ -145,6 +146,80 @@ class TestReportedState:
         [recorded] = _jobs(bambu)
         assert recorded.state is PrintJobState.PRINTING
         assert db_session.exec(select(PrintFailure)).all() == []
+
+
+class TestAnotherRun:
+    """The filename alone never moves a report onto a job it cannot be about."""
+
+    @pytest.mark.parametrize("cached", [False, True], ids=["restarted", "watching"])
+    def test_another_run_id_leaves_the_unfinished_job_alone(
+        self, hub: PrinterHub, make_printer: MakePrinter, running, cached: bool
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.PRUSALINK)
+        job = running(printer, provider_job_id="41")
+        if cached:
+            hub._sync_active_job_db(printer.id, "printing", FILE, 0.5, {"run_id": "41"})
+
+        hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, {"run_id": "42"})
+
+        first, second = _jobs(printer)
+        assert (first.id, first.state) == (job.id, PrintJobState.PRINTING)
+        assert (second.state, second.provider_job_id) == (PrintJobState.COMPLETED, "42")
+
+    def test_moonraker_does_not_guess_between_two_copies(
+        self, hub: PrinterHub, make_printer: MakePrinter, running
+    ) -> None:
+        printer = make_printer()
+        for _ in range(2):
+            running(printer, source="vault", state=PrintJobState.STARTED)
+
+        hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, {})
+
+        assert [(job.source, job.state) for job in _jobs(printer)] == [
+            ("vault", PrintJobState.STARTED),
+            ("vault", PrintJobState.STARTED),
+            ("external", PrintJobState.COMPLETED),
+        ]
+
+    def test_bambu_does_not_guess_between_two_recent_starts(
+        self, hub: PrinterHub, bambu: Printer, running
+    ) -> None:
+        for _ in range(2):
+            running(
+                bambu,
+                source="vault",
+                state=PrintJobState.STARTED,
+                started_at=utcnow() - timedelta(seconds=1),
+            )
+
+        hub._sync_active_job_db(
+            bambu.id,
+            "printing",
+            FILE,
+            0.1,
+            {
+                "external_task_id": "task-7",
+                "external_gcode_file": f"/cache/{FILE}",
+            },
+        )
+
+        assert [(job.source, job.state) for job in _jobs(bambu)] == [
+            ("vault", PrintJobState.STARTED),
+            ("vault", PrintJobState.STARTED),
+            ("external", PrintJobState.PRINTING),
+        ]
+
+    def test_an_absorbed_duplicate_stays_closed_to_reports(
+        self, hub: PrinterHub, make_printer: MakePrinter, running
+    ) -> None:
+        printer = make_printer()
+        absorbed = running(printer, dedupe_absorbed_at=utcnow())
+
+        hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, {})
+
+        first, second = _jobs(printer)
+        assert (first.id, first.state) == (absorbed.id, PrintJobState.PRINTING)
+        assert second.state is PrintJobState.COMPLETED
 
 
 class TestFinishedJob:
