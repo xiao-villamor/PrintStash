@@ -32,6 +32,7 @@ POST_V6_TELEMETRY_FIELDS = {
         "hold_reason",
         "hold_reason_before_restore",
         "spool_selection_target",
+        "last_run_before_start",
         "start_confirmed_at",
         "start_requested_at",
     }
