@@ -73,8 +73,8 @@ states what a transport *can* do, never what an endpoint *has proven*.
 
 ## Bumping OpenDAL
 
-OpenDAL tags core releases (`v0.59.5`); each publishes one Python distribution
-(`0.47.12`, see `bindings/python/Cargo.toml` at the tag). Bump together:
+OpenDAL tags core releases (`v0.60.0`); each publishes one Python distribution
+(`0.48.0`, see `bindings/python/Cargo.toml` at the tag). Bump together:
 `OPENDAL_SOURCE_VERSION` + `OPENDAL_SOURCE_SHA256` (of the tag tarball) +
 `OPENDAL_PYTHON_VERSION` in `backend/Dockerfile`, both pins in
 `backend/pyproject.toml`, `uv lock`, and the pairing in

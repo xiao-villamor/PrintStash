@@ -1,4 +1,8 @@
-"""Google Drive through OpenDAL: Library sources and backup replicas only."""
+"""Google Drive through OpenDAL: Library sources and backup replicas only.
+
+Drive reports a revision for each file, but reading by revision is a separate
+request that a shared file can refuse. Reads therefore name only the file.
+"""
 
 from __future__ import annotations
 
@@ -67,9 +71,8 @@ class GoogleDriveTransport(RemoteTransport[GoogleDriveProviderConfig]):
         label="Google Drive",
         probe_options={"access_token": "availability-only"},
     )
-    # OpenDAL's Drive service uses a one-shot writer: a second ``write`` fails
-    # even though the first chunk was accepted.
     create_strategy = CreateStrategy.CHECKED_ONE_SHOT
+    names_generations = False
     secrets_select_account = True
     large_object_note = (
         "bounded materialization/readback with proxy delivery; provider quotas "
