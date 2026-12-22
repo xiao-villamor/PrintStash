@@ -175,19 +175,102 @@ class TestBedRelease:
         assert bench.job(first).state is PrintJobState.COMPLETED
         assert bench.job(first).operator_gate_state is OperatorGateState.RELEASED
 
-    async def test_a_retried_print_asks_for_a_new_release(self, bench, work_engine):
+    async def test_waits_after_a_print_is_cancelled_in_printstash(self, bench):
+        first = await bench.enqueue("First plate")
+        following = await bench.enqueue("Next plate")
+        assert await _dispatch() == first
+        await bench.report()
+
+        response = await bench.api.post(
+            f"/api/v1/printers/{bench.printer_id}/cancel", headers=bench.headers
+        )
+
+        assert response.is_success, response.text
+        assert bench.job(first).state is PrintJobState.CANCELLED
+        await bench.report()
+        await bench.assert_waits_for_release(first, following)
+
+    @pytest.mark.parametrize(
+        ("end", "state"),
+        [("cancel", PrintJobState.CANCELLED), ("fail", PrintJobState.FAILED)],
+    )
+    async def test_asks_for_the_release_of_a_print_that_ends_early(
+        self, bench, end, state
+    ):
         first = await bench.enqueue("First plate")
         assert await _dispatch() == first
-        await bench.lose_print()
-        bench.device.start(bench.job(first).remote_filename)
+        await bench.report()
+
+        getattr(bench.device.sim, end)()
+        await bench.report()
+
+        assert bench.job(first).state is state
+        assert bench.job(first).operator_gate_state is OperatorGateState.PENDING
+
+    async def test_waits_after_the_printer_history_says_a_print_failed(
+        self, bench, work_engine
+    ):
+        first = await bench.enqueue("First plate")
+        following = await bench.enqueue("Next plate")
+        assert await _dispatch() == first
+        bench.finish_print()
+        bench.device.history[0]["status"] = "klippy_shutdown"
+
+        history_sync.request_for(bench.printer_id)
+        work_engine.drain()
+
+        assert bench.job(first).state is PrintJobState.FAILED
+        await bench.assert_waits_for_release(first, following)
+
+    async def test_waits_after_an_operator_closes_a_stale_print(self, bench):
+        first = await bench.enqueue("First plate")
+        following = await bench.enqueue("Next plate")
+        assert await _dispatch() == first
+        printer = bench.session.get_one(Printer, bench.printer_id)
+        printer.status = PrinterStatus.READY
+        bench.session.commit()
+
+        await bench.post(f"{first}/resolve", {"resolution": "failed"})
+
+        await bench.assert_waits_for_release(first, following)
+
+    async def test_a_cancelled_print_asks_nothing_where_no_release_is_required(
+        self, bench
+    ):
+        printer = bench.session.get_one(Printer, bench.printer_id)
+        printer.operator_release_required = False
+        bench.session.commit()
+        first = await bench.enqueue("First plate")
+        following = await bench.enqueue("Next plate")
+        assert await _dispatch() == first
+        await bench.report()
+
+        bench.device.sim.cancel()
+        await bench.report()
+
+        assert bench.job(first).operator_gate_state is OperatorGateState.NOT_REQUIRED
+        assert await _dispatch() == following
+
+    async def test_a_print_is_not_retried_onto_an_unreleased_bed(
+        self, bench, work_engine
+    ):
+        first = await bench.enqueue("First plate")
+        assert await _dispatch() == first
         bench.finish_print()
         bench.device.history[0]["status"] = "klippy_shutdown"
         history_sync.request_for(bench.printer_id)
         work_engine.drain()
 
+        refused = await bench.api.post(f"{QUEUE}/{first}/retry", headers=bench.headers)
+
+        assert refused.status_code == 409
+        assert refused.json()["detail"] == "operator_release_required"
+        assert bench.job(first).state is PrintJobState.FAILED
+        assert await _dispatch() is None
+
+        await bench.post(f"{first}/operator-decision", {"action": "release"})
         await bench.post(f"{first}/retry", {})
 
-        assert bench.job(first).operator_gate_state is OperatorGateState.NOT_REQUIRED
         assert await _dispatch() == first
         await bench.report()
         bench.finish_print()

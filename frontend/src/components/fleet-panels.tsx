@@ -763,7 +763,7 @@ export function FleetQueuePanel({
               {uiText("Resolve print outcome")}
             </Button>
           )}
-        {job.retryable && (
+        {job.retryable && job.operator_gate_state !== "pending" && (
           <Button
             variant="outline"
             size="sm"

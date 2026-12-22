@@ -1592,11 +1592,14 @@ def resolve_active_job(
         raise FleetError("queue_job_not_resolvable")
     dispatch_leases.lock_stock_settlement(session, [job])
     now = utcnow()
+    reached_the_printer = job.state is not PrintJobState.UPLOADING
     job.state = (
         PrintJobState.CANCELLED if resolution == "cancelled" else PrintJobState.FAILED
     )
     job.error = "operator_marked_failed" if resolution == "failed" else None
     job.finished_at = now
+    if reached_the_printer:
+        dispatch_leases.hold_bed(job, printer)
     if bound_upload:
         dispatch_leases.release_unstarted(session, job)
     else:
@@ -1666,6 +1669,8 @@ def retry_queue_job(session: Session, job_id: int, current_user: User) -> PrintJ
         raise FleetError("build_reprint_requires_new_job")
     if job.state != PrintJobState.FAILED or not job.retryable:
         raise FleetError("queue_job_not_retryable")
+    if job.operator_gate_state is OperatorGateState.PENDING:
+        raise FleetError("operator_release_required")
     requested_printer_id = (
         job.printer_id if job.routing_strategy == RoutingStrategy.MANUAL else None
     )

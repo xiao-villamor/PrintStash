@@ -463,6 +463,7 @@ def _queue_error(exc: fleet.FleetError) -> HTTPException:
         "enqueue_request_conflict",
         "queue_job_changed",
         "operator_decision_not_pending",
+        "operator_release_required",
         "material_mismatch_confirmation_required",
         "printer_still_active",
         "queue_job_not_resolvable",

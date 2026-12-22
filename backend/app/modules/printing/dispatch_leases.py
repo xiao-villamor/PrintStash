@@ -28,8 +28,8 @@ from app.db.models import (
     StockReason,
     User,
 )
+from app.db.models.production_attempts import TERMINAL
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN as OUTCOME_UNKNOWN
-from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
@@ -669,14 +669,14 @@ def release(session: Session, job_id: int) -> None:
 def hold_bed(job: PrintJob, printer: Printer | None) -> None:
     """Keep the next print off a bed that an ended one may still occupy.
 
-    Every path that completes a managed print calls this, whether the printer
+    Every path that ends a managed print which reached the printer calls this,
+    whether it completed, failed or was cancelled, and whether the printer
     reported the end live, its history told it, or an operator recorded it. So
-    does a print that vanished, as after a power cut, because nothing says what
-    it left behind. A bed the operator already answered for is not asked about
-    again when history later explains the same print.
+    does a print that vanished, as after a power cut. A bed the operator already
+    answered for is not asked about again when history later explains the print.
     """
     if (
-        (job.state is PrintJobState.COMPLETED or job.error == PROVIDER_JOB_DISAPPEARED)
+        job.state in TERMINAL
         and job.operator_gate_state is OperatorGateState.NOT_REQUIRED
         and job.source == "vault"
         and printer is not None

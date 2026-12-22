@@ -170,6 +170,7 @@ const ERROR_MESSAGES = {
   // Printers
   printer_not_found: "This printer no longer exists.",
   printer_offline: "The printer is offline.",
+  operator_release_required: "Release the printer bed before you retry this print.",
   dispatch_outcome_unknown: "Print outcome unknown. Check the printer before resolving this job.",
   revision_unavailable: "This revision is no longer available. Choose another revision.",
   dispatch_interrupted_before_start: "The transfer expired before printing started. Try again.",

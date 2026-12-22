@@ -486,9 +486,9 @@ def _complete_recorded(
         if run.state is PrintJobState.FAILED and job.dispatch_claimed_at is not None:
             job.retryable = True
         dispatch_leases.release(session, job.id)
+        dispatch_leases.hold_bed(job, printer)
         if job.state is PrintJobState.COMPLETED:
             job.progress = 1.0
-            dispatch_leases.hold_bed(job, printer)
         elif printer.provider is PrinterProvider.MOONRAKER:
             spool_consumption.discard_start(session, job.id)
         changed = True

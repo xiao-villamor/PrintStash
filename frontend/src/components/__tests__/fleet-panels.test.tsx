@@ -649,6 +649,17 @@ describe("FleetQueuePanel", () => {
     await waitFor(() => expect(retryJob).toHaveBeenCalledWith(9));
   });
 
+  it("offers the bed release before a retry", async () => {
+    renderQueuePanel({
+      jobs: [makeJob({ id: 9, state: "failed", retryable: true, operator_gate_state: "pending" })],
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+
+    expect(screen.getByRole("button", { name: "Release" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
   it("resolves a stale active job as failed after confirmation", async () => {
     resolveJob.mockResolvedValue(makeJob({ id: 11, state: "failed" }));
     renderQueuePanel({

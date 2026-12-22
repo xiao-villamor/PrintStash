@@ -1216,6 +1216,7 @@ async def _printer_control(
             job.updated_at = now
             production_costing.finish_job_cost(job)
             production_attempts.record(session, job, observed=True, end_observed=True)
+            dispatch_leases.hold_bed(job, session.get(Printer, printer_id))
             session.add(job)
             assert job.id is not None
             dispatch_leases.release(session, job.id)

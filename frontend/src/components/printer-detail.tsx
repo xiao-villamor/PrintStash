@@ -2097,7 +2097,7 @@ export function PrinterSettings({
                 <SettingsToggle
                   title={uiText("Require operator release")}
                   description={uiText(
-                    "After a managed print completes, block scheduling until an operator releases or holds the printer.",
+                    "After a managed print completes, fails or is cancelled, block scheduling until an operator releases or holds the printer.",
                   )}
                   checked={operatorReleaseRequired}
                   onChange={setOperatorReleaseRequired}
@@ -2117,7 +2117,7 @@ export function PrinterSettings({
                     </span>
                     <span className="mt-1 block text-xs text-muted-foreground">
                       {uiText(
-                        "After a managed print completes, block scheduling until an operator releases or holds the printer.",
+                        "After a managed print completes, fails or is cancelled, block scheduling until an operator releases or holds the printer.",
                       )}
                     </span>
                   </span>

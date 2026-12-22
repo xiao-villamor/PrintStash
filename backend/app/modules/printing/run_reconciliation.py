@@ -699,7 +699,7 @@ def _settle_finished_run(
             job.filament_g_effective,
             job.cost,
         ) = print_results.resolve_completion_cost(session, job)
-        dispatch_leases.hold_bed(job, session.get(Printer, job.printer_id))
+    dispatch_leases.hold_bed(job, session.get(Printer, job.printer_id))
     return staged
 
 
