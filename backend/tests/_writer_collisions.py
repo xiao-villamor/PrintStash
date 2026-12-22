@@ -22,8 +22,7 @@ variables alive after it returns, and a row that should be read again would stil
 in the session. So a call is known by a marker that lives and dies with its frame.
 
 ``KNOWN_DEFECTS`` names the application calls that still collide, each with the
-work that fixes it. An import publishes its covers while its own rows are
-uncommitted; delete that entry when the import commits first.
+work that fixes it.
 """
 
 from __future__ import annotations
@@ -40,9 +39,7 @@ from weakref import ReferenceType, WeakKeyDictionary, ref
 from sqlalchemy import event
 from sqlalchemy.engine import Connection, Engine
 
-KNOWN_DEFECTS = {
-    "modules/ingestion/library_transfer/import_covers.py:commit_with_covers": "PRI-181",
-}
+KNOWN_DEFECTS: dict[str, str] = {}
 
 _TESTS = f"{Path(__file__).resolve().parent}/"
 _APP = f"{Path(__file__).resolve().parents[1] / 'app'}/"

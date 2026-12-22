@@ -43,6 +43,7 @@ from app.modules.storage.storage_ownership import (
     provider_ref_for_backend,
     record_creation,
 )
+from app.modules.storage.storage_receipts import UnsafeStorageDeleteError
 from app.modules.work.jobs import jobs as registry
 from tests.factories import build_job, build_model, build_user
 
@@ -865,6 +866,34 @@ class TestReconcilePending:
         assert db_session.get(StagingLease, lease.id) is None
 
 
+def _unproven_cover(session: Session, *, leased: bool) -> ModelSourceCover:
+    """A cover over bytes that no publication proves are ours.
+
+    With a lease it is what a publication leaves when its write failed partway.
+    """
+    source = _source(session)
+    backend = get_backend()
+    cover = ModelSourceCover(
+        provenance_source_id=source.id,
+        storage_key=backend.source_cover_key(uuid.uuid4().hex),
+        size_bytes=4,
+    )
+    session.add(cover)
+    session.flush()
+    backend.create_bytes(b"part", cover.storage_key)
+    if leased:
+        staging_leases.create_cover_lease(
+            session,
+            model_source_cover_id=cover.id or 0,
+            owner_user_id=None,
+            destination_key=cover.storage_key,
+            size_bytes=cover.size_bytes,
+            sha256="a" * 64,
+        )
+    session.commit()
+    return cover
+
+
 def _expired_cover_lease(session: Session):
     """A cover intent whose lease has already expired, ready for the reaper.
 
@@ -1263,6 +1292,72 @@ class TestCandidatePublication:
             assert backend.read_bytes(old_key) == old_bytes
         else:
             assert intents == []
+
+    def test_replaces_an_unfinished_cover_without_touching_its_bytes(self, db_session):
+        backend = get_backend()
+        cover = _unproven_cover(db_session, leased=True)
+        unproven_key = cover.storage_key
+
+        candidate = source_covers.prepare_candidate(
+            db_session,
+            backend,
+            provenance_source_id=cover.provenance_source_id,
+            actor_id=None,
+            data=_png("navy"),
+            content_type="image/png",
+        )
+        source_covers.attach_candidate(db_session, candidate)
+        source_covers.adopt_candidate(db_session, candidate)
+        db_session.commit()
+
+        db_session.refresh(cover)
+        assert cover.storage_key == candidate.publication.receipt.key != unproven_key
+        assert db_session.exec(select(StagingLease)).all() == []
+        assert db_session.exec(select(StorageDeleteIntent)).all() == []
+        assert backend.read_bytes(unproven_key) == b"part"
+
+    def test_refuses_to_replace_a_finished_cover_it_cannot_prove_it_owns(
+        self, db_session
+    ):
+        backend = get_backend()
+        cover = _unproven_cover(db_session, leased=False)
+        unproven_key = cover.storage_key
+
+        with pytest.raises(
+            UnsafeStorageDeleteError, match="storage_ownership_unverified"
+        ):
+            source_covers.prepare_candidate(
+                db_session,
+                backend,
+                provenance_source_id=cover.provenance_source_id,
+                actor_id=None,
+                data=_png("navy"),
+                content_type="image/png",
+            )
+
+        db_session.rollback()
+        db_session.refresh(cover)
+        assert cover.storage_key == unproven_key
+        assert backend.read_bytes(unproven_key) == b"part"
+
+    def test_refuses_an_unfinished_cover_that_changed_after_it_was_prepared(
+        self, db_session
+    ):
+        cover = _unproven_cover(db_session, leased=True)
+        candidate = source_covers.prepare_candidate(
+            db_session,
+            get_backend(),
+            provenance_source_id=cover.provenance_source_id,
+            actor_id=None,
+            data=_png("navy"),
+            content_type="image/png",
+        )
+        cover.storage_key = "opaque/covers/another-writer.webp"
+        db_session.add(cover)
+        db_session.commit()
+
+        with pytest.raises(source_covers.SourceCoverChangedError):
+            source_covers.attach_candidate(db_session, candidate)
 
     def test_rolled_back_publication_preserves_previous_cover(self, db_session):
         from app.modules.storage.storage_ownership import abandon_publication

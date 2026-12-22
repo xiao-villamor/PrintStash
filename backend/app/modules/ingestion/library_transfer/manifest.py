@@ -13,6 +13,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, model_validator
 from pydantic import Field as PydanticField
 
+from app.db.models import FileType
+
 FORMAT = "printstash-library-v2"
 LEGACY_FORMAT = "printstash-library-v1"
 
@@ -23,9 +25,7 @@ class PortableArtifact(BaseModel):
     source_id: int | None = None
     entry: str = PydanticField(min_length=1, max_length=1024)
     original_filename: str = PydanticField(min_length=1, max_length=255)
-    file_type: Literal[
-        "stl", "3mf", "gcode", "obj", "glb", "gltf", "ply", "3dm", "fbx", "step", "dxf"
-    ]
+    file_type: FileType = PydanticField(strict=False)
     version: int = PydanticField(gt=0)
     size_bytes: int = PydanticField(ge=0)
     sha256: str = PydanticField(pattern=r"^[0-9a-fA-F]{64}$")

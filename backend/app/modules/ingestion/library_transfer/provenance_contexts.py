@@ -236,6 +236,14 @@ def _current_source_contexts(
     return contexts
 
 
+def snapshot_digest(snapshot: dict[str, object]) -> str:
+    """Return the hash that a sidecar must declare for this capture snapshot."""
+    encoded = json.dumps(
+        snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def _checked_snapshot(source: dict[str, Any]) -> dict[str, Any]:
     """Return the capture snapshot once its hash and its source row agree with it.
 
@@ -265,13 +273,9 @@ def _checked_snapshot(source: dict[str, Any]) -> dict[str, Any]:
         snapshot_keys.add("profiles")
     if set(snapshot) != snapshot_keys:
         raise ValueError("portable_provenance_invalid")
-    encoded_snapshot = json.dumps(
-        snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    ).encode("utf-8")
     if (
         not re.fullmatch(r"[0-9a-fA-F]{64}", capture["snapshot_sha256"])
-        or hashlib.sha256(encoded_snapshot).hexdigest()
-        != capture["snapshot_sha256"].lower()
+        or snapshot_digest(snapshot) != capture["snapshot_sha256"].lower()
         or snapshot["provider"] != source.get("provider")
         or snapshot["canonical_url"] != source.get("canonical_url")
         or snapshot["source_item_id"] != source.get("source_item_id")

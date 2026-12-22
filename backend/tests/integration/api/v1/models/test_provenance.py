@@ -41,6 +41,7 @@ from app.db.models import (
     StorageObjectState,
 )
 from app.db.session import get_session_factory, override_session_factory
+from app.modules.ingestion import staging_leases
 from app.modules.media.source_cover_processing import process_source_cover_upload
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import build_collection, build_model, grant_collection_role
@@ -124,6 +125,32 @@ def uploaded_cover(
         files={"file": ("cover.png", _png(), "image/png")},
     )
     assert response.status_code == 200, response.text
+    return cover_url
+
+
+@pytest.fixture
+def unfinished_cover(
+    db_session: Session, source: ModelProvenanceSource, cover_url: str
+) -> str:
+    """A cover whose image write failed partway: a row and a lease over partial bytes."""
+    backend = get_backend()
+    cover = ModelSourceCover(
+        provenance_source_id=source.id,
+        storage_key=backend.source_cover_key(uuid.uuid4().hex),
+        size_bytes=4,
+    )
+    db_session.add(cover)
+    db_session.flush()
+    backend.create_bytes(b"part", cover.storage_key)
+    staging_leases.create_cover_lease(
+        db_session,
+        model_source_cover_id=cover.id or 0,
+        owner_user_id=None,
+        destination_key=cover.storage_key,
+        size_bytes=cover.size_bytes,
+        sha256="a" * 64,
+    )
+    db_session.commit()
     return cover_url
 
 
@@ -574,6 +601,28 @@ class TestPutModelSourceCover:
         )
 
         assert response.json()["content_type"] == "image/webp"
+
+    def test_replaces_a_cover_that_never_finished_writing(
+        self,
+        client: TestClient,
+        db_session: Session,
+        unfinished_cover: str,
+        auth_headers,
+    ) -> None:
+        db_session.rollback()
+
+        response = client.put(
+            unfinished_cover,
+            headers=auth_headers,
+            files={"file": ("cover.png", _png("crimson"), "image/png")},
+        )
+
+        assert response.status_code == 200, response.text
+        served = client.get(f"{unfinished_cover}/content", headers=auth_headers)
+        assert (
+            served.content
+            == process_source_cover_upload(_png("crimson"), "image/png").data
+        )
 
     def test_replaces_a_cover_that_is_already_there(
         self, client: TestClient, db_session: Session, uploaded_cover: str, auth_headers

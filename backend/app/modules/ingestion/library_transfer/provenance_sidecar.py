@@ -83,10 +83,28 @@ def source_images(source: dict[str, Any]) -> list[tuple[int, dict[str, Any]]]:
     return result
 
 
+def appended_images[Image](
+    kept: list[tuple[int, Image]], extra: list[tuple[int, Image]]
+) -> list[tuple[int, Image]]:
+    """Add the images of a merged source behind those of the source that stays.
+
+    Its cover becomes the cover only when the other source has none.
+    """
+    images = dict(kept)
+    for position, image in sorted(extra, key=lambda item: item[0]):
+        if position != 0 or 0 in images:
+            position = max(images, default=0) + 1
+        images[position] = image
+    return sorted(images.items(), key=lambda item: item[0])
+
+
 def validate_cover_members(
     archive: zipfile.ZipFile, sidecar: dict[str, Any] | None
 ) -> None:
-    """Preflight portable cover relationships and bytes before any writes."""
+    """Preflight portable cover relationships and bytes before any writes.
+
+    One page may be several sources, but only one of them may hold a given position.
+    """
     if sidecar is None:
         return
     seen_entries: set[str] = set()
@@ -95,10 +113,21 @@ def validate_cover_members(
             model_row.get("sources"), list
         ):
             raise ValueError("portable_provenance_invalid")
+        seen_positions: set[tuple[str, int]] = set()
         for source in model_row["sources"]:
             if not isinstance(source, dict):
                 raise ValueError("portable_provenance_invalid")
-            for _position, cover in source_images(source):
+            page = json.dumps(
+                [
+                    source.get("provider"),
+                    source.get("source_item_id"),
+                    source.get("source_item_id") or source.get("canonical_url"),
+                ]
+            )
+            for position, cover in source_images(source):
+                if (page, position) in seen_positions:
+                    raise ValueError("portable_provenance_invalid")
+                seen_positions.add((page, position))
                 if not isinstance(cover, dict) or set(cover) != {
                     "entry",
                     "content_type",

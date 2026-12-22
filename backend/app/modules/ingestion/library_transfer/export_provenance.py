@@ -4,30 +4,33 @@ Owns the reads behind ``provenance.json`` and its shape: each source with its fi
 its latest capture, its Artifact links and its images. It names the archive entry of
 every image and reads the image once to declare its hash. Nothing here writes to the
 database.
+
+The log says how many sources and links do not travel as the library holds them.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 from collections import defaultdict
-from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
+from app.core.logging import get_logger
 from app.db.models import (
     ArtifactProvenanceLink,
-    Model,
     ModelProvenanceField,
     ModelProvenanceSource,
     ModelSourceCover,
     ProvenanceCapture,
 )
-from app.modules.ingestion.library_transfer import archive_rules
+from app.modules.ingestion.library_transfer import archive_rules, portable_sources
+from app.modules.ingestion.library_transfer.export_manifest import ExportedManifest
 from app.modules.storage.storage_backend.runtime import get_backend
+
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -47,49 +50,73 @@ class _SourceRelations:
     covers: dict[int, list[ModelSourceCover]]
     latest_captures: dict[int, ProvenanceCapture]
 
+    def record(self, source: ModelProvenanceSource) -> portable_sources.SourceRecord:
+        assert source.id is not None
+        return portable_sources.SourceRecord.from_rows(
+            source,
+            self.fields.get(source.id, []),
+            self.links.get(source.id, []),
+            self.covers.get(source.id, []),
+            self.latest_captures.get(source.id),
+        )
+
 
 def build_provenance(
-    session: Session, visible_ids: SelectOfScalar[int], models: Sequence[Model]
+    session: Session, visible_ids: SelectOfScalar[int], library: ExportedManifest
 ) -> ExportedProvenance:
-    """Describe the provenance of ``models``, which are the rows of ``visible_ids``."""
+    """Describe the provenance of the Models in ``library``, the rows of ``visible_ids``."""
     sources_by_model: defaultdict[int, list[ModelProvenanceSource]] = defaultdict(list)
     source_scope = select(ModelProvenanceSource).where(
         col(ModelProvenanceSource.model_id).in_(visible_ids)
     )
-    for source in session.exec(source_scope):
+    for source in session.exec(source_scope.order_by(col(ModelProvenanceSource.id))):
         sources_by_model[source.model_id].append(source)
     relations = _source_relations(
         session, source_scope, any_exported=bool(sources_by_model)
     )
+    allowance = portable_sources.RepeatAllowance()
     provenance_models: list[dict[str, Any]] = []
     cover_entries: list[tuple[ModelSourceCover, str]] = []
-    for model in models:
-        portable_sources: list[dict[str, Any]] = []
-        for source in sources_by_model.get(model.id, []):
-            portable_source = _portable_source(source, relations)
-            if portable_source is None:
+    changed = left_out = dropped_links = 0
+    for model in library.models:
+        assert model.id is not None
+        artifacts = library.artifacts.get(model.id, {})
+        taken: set[portable_sources.LinkKey] = set()
+        entries: list[portable_sources.JsonObject] = []
+        for record in portable_sources.merge_pages(
+            [relations.record(source) for source in sources_by_model[model.id]]
+        ):
+            portable = portable_sources.describe(record, artifacts, taken, allowance)
+            dropped_links += portable.dropped_links
+            if not portable.entries:
+                left_out += 1
                 continue
-            for cover in relations.covers.get(source.id, []):
+            changed += portable.changed
+            images: list[dict[str, object]] = []
+            for position, cover in record.images:
                 cover_entry = (
-                    f"covers/{model.id}-{source.id}"
-                    f"{'-' + str(cover.position) if cover.position else ''}.webp"
+                    f"covers/{model.id}-{record.source.id}"
+                    f"{'-' + str(position) if position else ''}.webp"
                 )
                 portable_image = _portable_image(cover, cover_entry)
                 cover_entries.append((cover, cover_entry))
-                if cover.position == 0:
-                    portable_source["cover"] = portable_image
+                if position == 0:
+                    portable.entries[0]["cover"] = portable_image
                 else:
-                    portable_source.setdefault("images", []).append(
-                        {**portable_image, "position": cover.position}
-                    )
-            overrides = _uncaptured_overrides(relations.fields.get(source.id, []))
-            if overrides:
-                portable_source["overrides"] = overrides
-            portable_sources.append(portable_source)
-        if portable_sources:
-            provenance_models.append(
-                {"model_source_id": model.id, "sources": portable_sources}
-            )
+                    images.append({**portable_image, "position": position})
+            if images:
+                portable.entries[0]["images"] = images
+            entries.extend(portable.entries)
+        if entries:
+            provenance_models.append({"model_source_id": model.id, "sources": entries})
+    if changed or left_out or dropped_links:
+        logger.warning(
+            "library export: %d provenance sources changed to fit the archive, "
+            "%d sources left out, %d file links left out",
+            changed,
+            left_out,
+            dropped_links,
+        )
     return ExportedProvenance(models=provenance_models, cover_entries=cover_entries)
 
 
@@ -149,92 +176,6 @@ def _source_relations(
         covers=covers_by_source,
         latest_captures=latest_by_source,
     )
-
-
-def _portable_source(
-    source: ModelProvenanceSource, relations: _SourceRelations
-) -> dict[str, Any] | None:
-    """Describe one source, or ``None`` when it has no Artifact provenance to restore.
-
-    That is the case without a capture or without an Artifact link. An adapter version
-    is never invented for an older source row created by hand.
-    """
-    latest = relations.latest_captures.get(source.id)
-    links = relations.links.get(source.id, [])
-    if latest is None or not links:
-        return None
-    portable_source: dict[str, Any] = {
-        "source_id": source.id,
-        "provider": source.provider,
-        "source_item_id": source.source_item_id,
-        "canonical_url": source.canonical_url,
-        "source_revision": source.source_revision,
-        "fields": _captured_fields(relations.fields.get(source.id, [])),
-        "latest_capture": {
-            "adapter_version": latest.adapter_version,
-            "snapshot": json.loads(latest.snapshot_json),
-            "snapshot_sha256": latest.snapshot_sha256,
-        },
-        "artifact_links": [
-            {
-                "artifact_source_id": link.file_id,
-                "source_file_id": link.source_file_id,
-                "source_filename": link.source_filename,
-                "container_entry_path": link.container_entry_path,
-                "source_revision": link.source_revision,
-                "blob_sha256": link.blob_sha256,
-            }
-            for link in links
-        ],
-    }
-    if any(
-        not archive_rules.safe_provenance_reference(link.container_entry_path)
-        for link in links
-    ):
-        raise ValueError("portable_provenance_invalid")
-    return portable_source
-
-
-def _captured_fields(fields: list[ModelProvenanceField]) -> list[dict[str, object]]:
-    """Describe the fields that a provider captured.
-
-    A field that only has an override stores an empty string as its captured value and
-    no capture time. That placeholder is not a captured value, so it never travels as
-    one: the capture contract rejects empty strings.
-    """
-    return [
-        {
-            "field_name": field.field_name,
-            "captured_value": json.loads(field.captured_value_json),
-            "captured_origin": field.captured_origin,
-            "user_value": json.loads(field.user_value_json)
-            if field.user_value_json is not None
-            else None,
-            "user_override_set": field.user_override_set,
-        }
-        for field in fields
-        if field.captured_at is not None
-    ]
-
-
-def _uncaptured_overrides(
-    fields: list[ModelProvenanceField],
-) -> list[dict[str, object]]:
-    """Describe the overrides of fields that no provider captured.
-
-    The sidecar carries them under an optional key, so a sidecar without any keeps the
-    original schema.
-    """
-    return [
-        {
-            "field_name": field.field_name,
-            "user_value": json.loads(field.user_value_json)
-            if field.user_value_json is not None
-            else None,
-        }
-        for field in fields
-        if field.captured_at is None and field.user_override_set
-    ]
 
 
 def _portable_image(cover: ModelSourceCover, entry: str) -> dict[str, object]:

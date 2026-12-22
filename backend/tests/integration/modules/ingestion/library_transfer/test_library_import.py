@@ -10,21 +10,28 @@ import json
 import zipfile
 from pathlib import Path
 
-from sqlmodel import Session, select
+import pytest
+from sqlmodel import Session, select, update
 
 from app.core.time import utcnow
 from app.db.models import (
+    CapacityReservation,
+    File,
+    FileType,
     Model,
     ModelStar,
     PrintJob,
     PrintJobState,
 )
 from app.modules.ingestion.library_transfer import (
+    import_compositions,
     library_export,
     library_import,
 )
+from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import (
     build_print_job,
+    build_user,
 )
 from tests.integration.modules.ingestion.library_transfer._archives import (
     rewrite_manifest,
@@ -93,6 +100,35 @@ class TestImportArchive:
         finally:
             archive_path.unlink(missing_ok=True)
 
+    @pytest.mark.parametrize("file_type", FileType)
+    def test_brings_back_an_artifact_of_every_file_type(
+        self, db_session, auth_headers, tmp_path, file_type
+    ):
+        user, _, file_row = seed_library(db_session, tmp_path)
+        file_row.file_type = file_type
+        file_row.original_filename = f"part.{file_type.value}"
+        db_session.add(file_row)
+        db_session.commit()
+        archive_path = library_export.create_archive(db_session, user)
+        rewrite_manifest(
+            archive_path,
+            lambda manifest: manifest["models"][0].update({"hash": "e" * 64}),
+        )
+
+        result = library_import.import_archive(db_session, archive_path, user)
+
+        assert result["created_files"] == 1
+        imported = db_session.exec(
+            select(File)
+            .join(Model, Model.id == File.model_id)
+            .where(Model.hash == "e" * 64)
+        ).one()
+        assert imported.file_type is file_type
+        assert imported.original_filename == file_row.original_filename
+        assert get_backend().read_bytes(imported.path) == get_backend().read_bytes(
+            file_row.path
+        )
+
     def test_re_importing_the_same_archive_changes_nothing(
         self, db_session: Session, auth_headers: dict[str, str], tmp_path: Path
     ) -> None:
@@ -116,3 +152,29 @@ class TestImportArchive:
             }
         finally:
             archive_path.unlink(missing_ok=True)
+
+    def test_reports_its_own_error_from_a_session_that_has_written(
+        self, backup_env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The space held for the import is released on a second connection, which would
+        wait on the failed session and replace its error with a locked database.
+        """
+        with backup_env.new_session() as session:
+            build_user(session, "owner", superuser=True)
+            user, _, _ = seed_library(session, tmp_path)
+            archive_path = library_export.create_archive(session, user)
+
+            def write_then_fail(db: Session, *_args: object, **_kwargs: object) -> None:
+                db.exec(update(Model).values(name="Half written"))
+                raise RuntimeError("composition failed")
+
+            monkeypatch.setattr(
+                import_compositions, "import_compositions", write_then_fail
+            )
+
+            with pytest.raises(RuntimeError, match="composition failed"):
+                library_import.import_archive(session, archive_path, user)
+
+            assert session.exec(select(CapacityReservation)).all() == []
+            names = session.exec(select(Model.name)).all()
+            assert names == ["Calibration cube"]

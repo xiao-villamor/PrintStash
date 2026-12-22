@@ -22,6 +22,7 @@ from printstash_core.mesh.measurements import (
 )
 from sqlmodel import Session, select
 
+from app.core.errors import OperationError
 from app.db.models import (
     ArtifactProvenanceLink,
     CollectionTagLink,
@@ -38,16 +39,18 @@ from app.modules.ingestion.library_transfer import (
     library_export,
     library_import,
 )
-from app.modules.library import provenance
+from app.modules.library import provenance, trash
 from app.schemas.provenance import CaptureManifestV2
 from tests.factories import (
     build_collection,
     build_file,
     build_model,
     build_tag,
+    build_user,
     tag_collection,
     tag_file,
 )
+from tests.factories.capture import capture_source
 from tests.integration.modules.ingestion.library_transfer._archives import (
     rewrite_manifest,
     seed_library,
@@ -354,6 +357,88 @@ class TestImportModels:
             assert json.loads(field.user_value_json) == "Local"
         finally:
             archive_path.unlink(missing_ok=True)
+
+    def test_an_overlapping_library_keeps_the_existing_provenance_link(
+        self, db_session: Session, auth_headers: dict[str, str], tmp_path: Path
+    ) -> None:
+        """The other library filed the same download under a Model of its own."""
+        user, _, file_row = seed_library(db_session, tmp_path)
+        link = provenance.attach_existing_artifact(
+            db_session,
+            file_row,
+            provenance.ProvenanceContext(
+                manifest=CaptureManifestV2.from_dict(
+                    {
+                        "schema_version": 2,
+                        "kind": "model_files",
+                        "source": capture_source(),
+                        "files": [
+                            {
+                                "id": "part",
+                                "name": "cube.stl",
+                                "file_type": "stl",
+                                "size": file_row.size_bytes,
+                            }
+                        ],
+                        "selected_ids": ["part"],
+                    }
+                ),
+                source_file_id="part",
+                source_filename="cube.stl",
+                blob_sha256=file_row.sha256,
+            ),
+        ).link
+        db_session.commit()
+        archive_path = library_export.create_archive(db_session, user)
+        rewrite_manifest(
+            archive_path,
+            lambda manifest: manifest["models"][0].update({"hash": "f" * 64}),
+            strip_provenance=False,
+        )
+
+        first = library_import.import_archive(db_session, archive_path, user)
+        second = library_import.import_archive(db_session, archive_path, user)
+
+        assert (first["created_files"], first["provenance_conflicts"]) == (1, 1)
+        assert (second["created_files"], second["skipped_files"]) == (0, 1)
+        assert db_session.exec(select(ArtifactProvenanceLink)).all() == [link]
+        assert link.file_id == file_row.id
+        sources = db_session.exec(select(ModelProvenanceSource)).all()
+        assert len({source.model_id for source in sources}) == 2
+
+    def test_leaves_a_model_in_trash_when_the_importer_may_not_restore_it(
+        self, db_session: Session, auth_headers: dict[str, str], tmp_path: Path
+    ) -> None:
+        user, model, _ = seed_library(db_session, tmp_path)
+        model.collection_id = build_collection(db_session, "Private").id
+        db_session.add(model)
+        db_session.commit()
+        archive_path = library_export.create_archive(db_session, user)
+        trash.soft_delete_model(db_session, model)
+        member = build_user(db_session, "member")
+
+        with pytest.raises(OperationError, match="collection_permission_denied"):
+            library_import.import_archive(db_session, archive_path, member)
+
+        db_session.refresh(model)
+        assert model.deleted_at is not None
+
+    def test_refuses_to_restore_a_model_that_is_being_purged(
+        self, db_session: Session, auth_headers: dict[str, str], tmp_path: Path
+    ) -> None:
+        user, model, _ = seed_library(db_session, tmp_path)
+        archive_path = library_export.create_archive(db_session, user)
+        trash.soft_delete_model(db_session, model)
+        model.purge_token = "claimed-by-cleanup"
+        db_session.add(model)
+        db_session.commit()
+
+        with pytest.raises(RuntimeError, match="resource_purge_in_progress"):
+            library_import.import_archive(db_session, archive_path, user)
+
+        db_session.refresh(model)
+        assert model.deleted_at is not None
+        assert model.purge_token == "claimed-by-cleanup"
 
 
 class TestImportVolumeEvidence:

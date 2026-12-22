@@ -175,7 +175,32 @@ Portable library exports include an optional `provenance.json` sidecar for
 captured Artifact provenance. It is additive and optional: archives produced
 before the sidecar remain importable. On import PrintStash validates the
 sidecar before writes and retains an existing local user override when it
-conflicts with an imported override.
+conflicts with an imported override. A source file that is already linked to
+another Artifact, live or in Trash, keeps that link. The imported Artifact gets the
+source without it.
+
+The archive cannot hold every state of a source, so the export changes a source in
+these cases:
+
+- **Some files of the page are not in the library**, for example because they are in
+  Trash. The source names only the files that the archive carries.
+- **The latest capture differs from the source**, for example after you captured the page
+  again. The source is written with its current details.
+- **The page was captured by its URL and again with its item number.** The two sources
+  become one, as they do in the library when you capture the page again. All images are
+  kept. If both have your own value for the same field, the one with the item number
+  stays.
+
+A source without a capture, without an exported file, or with links that the archive
+cannot hold is left out, together with its images and your edits to it. A link cannot be
+held if it belongs to an older revision of the page, or if two pages give the same file
+the same number and name. The Models and files themselves are always exported. The server
+log says how many sources were changed, and how many sources and file links were left
+out.
+
+If a Model in the archive is in Trash, the import restores it, as uploading the same
+file does. The Model keeps its name, description and collection. Its source images and
+part options come from the archive.
 
 ## Privacy and retained data
 

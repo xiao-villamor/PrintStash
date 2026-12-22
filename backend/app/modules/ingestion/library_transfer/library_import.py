@@ -2,8 +2,9 @@
 
 Owns the order of an import. The whole archive is validated before the first write.
 Then come the Models with their Artifacts, the compositions, the part groups, the Print
-Jobs with the source images, and the Saved Views. Each step commits on its own, so an
-interrupted import keeps what it finished. A retry finds those rows and skips them.
+Jobs with the source images in one commit, and the Saved Views. Each step commits on its
+own, so an interrupted import keeps what it finished. A retry finds those rows and skips
+them.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from sqlmodel import Session, select
 from app.core.config import settings
 from app.db.models import File, Model, PrintJob, User
 from app.db.session import get_session_factory
+from app.db.transactions import rollback_on_failure
 from app.modules.ingestion.library_transfer import (
     import_compositions,
     import_covers,
@@ -41,9 +43,12 @@ def import_archive(
 ) -> dict[str, int]:
     """Import the archive and return how many rows were created and skipped.
 
-    ``provenance_conflicts`` is present only when an imported override lost to one the
-    library already had. Files are extracted under staging, on the library's mount, so
-    each one is published by hard link.
+    ``provenance_conflicts`` is present only when an imported override or link lost to
+    one the library already had. Files are extracted under staging, on the library's
+    mount, so each one is published by hard link.
+
+    A failure ends the transaction before the space held for the import is released,
+    because the release writes on another connection.
     """
     assert user.id is not None
     with zipfile.ZipFile(archive_path) as archive:
@@ -59,6 +64,7 @@ def import_archive(
             tempfile.TemporaryDirectory(
                 prefix="printstash-import-", dir=settings.staging_dir
             ) as tempdir,
+            rollback_on_failure(session),
         ):
             imported = import_models.import_models(
                 session,
@@ -83,12 +89,12 @@ def import_archive(
                 session, manifest["models"], imported.models, imported.files
             )
 
-        imported_jobs = _import_print_jobs(
-            session, manifest.get("print_jobs", []), imported.models, imported.files
-        )
-        import_covers.commit_with_covers(
+        with import_covers.committed_with_covers(
             session, archive, validated.sidecar, imported.models, user
-        )
+        ):
+            imported_jobs = _import_print_jobs(
+                session, manifest.get("print_jobs", []), imported.models, imported.files
+            )
         result = {
             "created_models": imported.created_models,
             "created_files": imported.created_files,

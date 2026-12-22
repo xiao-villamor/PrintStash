@@ -44,7 +44,7 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
         session, user, visible_ids, version=version
     )
     manifest_bytes = json.dumps(library.content, indent=2).encode("utf-8")
-    exported = export_provenance.build_provenance(session, visible_ids, library.models)
+    exported = export_provenance.build_provenance(session, visible_ids, library)
     provenance_bytes = json.dumps(
         {"format": provenance_sidecar.PROVENANCE_FORMAT, "models": exported.models},
         separators=(",", ":"),

@@ -9,14 +9,39 @@ from __future__ import annotations
 
 import pytest
 
+from app.db.models import FileType
 from app.modules.ingestion.library_transfer.manifest import (
     FORMAT,
+    PortableArtifact,
     PortableManifest,
     PortableModel,
     PortableMultipartPart,
     PortablePartGroup,
     PortablePartOption,
 )
+
+
+class TestPortableArtifact:
+    ARTIFACT = {
+        "entry": "blobs/part",
+        "original_filename": "part",
+        "version": 1,
+        "size_bytes": 1,
+        "sha256": "a" * 64,
+    }
+
+    @pytest.mark.parametrize("file_type", FileType)
+    def test_reads_every_file_type_the_library_stores(
+        self, file_type: FileType
+    ) -> None:
+        artifact = PortableArtifact(**self.ARTIFACT, file_type=file_type.value)
+
+        assert artifact.model_dump(mode="json")["file_type"] == file_type.value
+
+    @pytest.mark.parametrize("file_type", ["exe", "STL", "", 1, None])
+    def test_refuses_an_unknown_file_type(self, file_type: object) -> None:
+        with pytest.raises(ValueError, match="file_type"):
+            PortableArtifact(**self.ARTIFACT, file_type=file_type)
 
 
 class TestPortableManifest:

@@ -52,10 +52,14 @@ from app.modules.library.volume_metadata import read_volume
 
 @dataclass(frozen=True)
 class ExportedManifest:
-    """A manifest ready to encode, with the rows whose bytes go beside it."""
+    """A manifest ready to encode, with the rows whose bytes go beside it.
+
+    ``artifacts`` holds the described Artifacts again, by Model id and Artifact id.
+    """
 
     content: dict[str, object]
     models: Sequence[Model]
+    artifacts: dict[int, dict[int, dict[str, object]]]
     file_entries: list[tuple[File, str]]
 
 
@@ -160,11 +164,14 @@ def build_manifest(
     )
     file_entries: list[tuple[File, str]] = []
     portable_models: list[dict[str, object]] = []
+    artifacts: dict[int, dict[int, dict[str, object]]] = {}
     for model in models:
         if model.id is None:
             continue
-        portable_model, model_entries = _portable_model(model, relations)
-        portable_models.append(portable_model)
+        artifacts[model.id], model_entries = _portable_artifacts(model, relations)
+        portable_models.append(
+            _portable_model(model, relations, list(artifacts[model.id].values()))
+        )
         file_entries.extend(model_entries)
     compositions = _portable_compositions(
         session, user, visible_model_ids, visible_file_ids
@@ -179,6 +186,7 @@ def build_manifest(
             "multipart_models": compositions,
         },
         models=models,
+        artifacts=artifacts,
         file_entries=file_entries,
     )
 
@@ -297,13 +305,13 @@ def _file_tags(
     return tags_by_file
 
 
-def _portable_model(
+def _portable_artifacts(
     model: Model, relations: _ModelRelations
-) -> tuple[dict[str, object], list[tuple[File, str]]]:
-    """Describe one Model, and name the archive entry of each of its Artifacts."""
+) -> tuple[dict[int, dict[str, object]], list[tuple[File, str]]]:
+    """Describe the Artifacts of one Model, and name the archive entry of each."""
     assert model.id is not None
     entries: list[tuple[File, str]] = []
-    artifacts: list[dict[str, object]] = []
+    artifacts: dict[int, dict[str, object]] = {}
     for artifact in relations.files.get(model.id, []):
         if artifact.id is None:
             continue
@@ -312,14 +320,18 @@ def _portable_model(
             f"{Path(artifact.original_filename).name}"
         )
         entries.append((artifact, entry))
-        artifacts.append(
-            _portable_artifact(
-                artifact,
-                entry,
-                relations.metadata.get(artifact.id),
-                relations.file_tags.get(artifact.id, []),
-            )
+        artifacts[artifact.id] = _portable_artifact(
+            artifact,
+            entry,
+            relations.metadata.get(artifact.id),
+            relations.file_tags.get(artifact.id, []),
         )
+    return artifacts, entries
+
+
+def _portable_model(
+    model: Model, relations: _ModelRelations, artifacts: list[dict[str, object]]
+) -> dict[str, object]:
     return {
         "source_id": model.id,
         "name": model.name,
@@ -333,7 +345,7 @@ def _portable_model(
         "starred": model.id in relations.starred,
         "artifacts": artifacts,
         "part_groups": relations.part_groups.get(model.id, []),
-    }, entries
+    }
 
 
 def _portable_artifact(
