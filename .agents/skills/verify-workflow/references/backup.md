@@ -8,6 +8,11 @@ whole installation.
 A restore ends every session. That the user must sign in again is
 [correct](../../../../docs/disaster-recovery.md#everyone-signs-in-again).
 
+This loses one Model and keeps the server. Losing the whole server, its encryption key
+included, is another question. The
+[journey between installations](../../../../frontend/tests/e2e-real/installations/restore.spec.ts)
+starts there.
+
 ## Locate
 
 APP-MAP: [Settings and vault operations](../../../../APP-MAP.md#settings-and-vault-operations),
