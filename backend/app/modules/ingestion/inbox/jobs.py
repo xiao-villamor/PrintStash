@@ -98,6 +98,10 @@ def _withdraw(session: Session, subject_key: str) -> None:
 
 
 def _failed(session: Session, subject_key: str, reason: str) -> None:
+    """Settle the item of a Job that failed, retryable unless its data is damaged.
+
+    Damaged stored data reads the same on every attempt.
+    """
     row = session.get(InboxItem, _item_id(subject_key))
     if row is None or row.state not in {
         InboxItemState.RESOLVING,
@@ -106,7 +110,6 @@ def _failed(session: Session, subject_key: str, reason: str) -> None:
         return
     row.state = InboxItemState.FAILED
     row.error_code = safe_error(reason) or "import_failed"
-    # Damaged stored data reads the same on every attempt.
     row.retryable = row.error_code != stored_data.DATA_UNREADABLE
     row.updated_at = utcnow()
     session.add(row)
@@ -120,6 +123,11 @@ def _retention() -> dict[str, int]:
 
 
 def definitions():
+    """The Job Definitions of Pending Imports.
+
+    An item owns its retry, which may reselect files, so the Jobs' own retry defers
+    to that flow.
+    """
     from app.db.models import LaneName
     from app.modules.work.contracts import JobDefinition, Step
     from app.modules.work.sources import fixed, scheduled
@@ -140,8 +148,6 @@ def definitions():
             source=ResolveSource(),
             cancel=_withdraw,
             on_failure=_failed,
-            # Pending Imports own their retry (it may reselect files): the
-            # Job's own retry defers to that flow.
             retry=lambda _session, _subject: False,
             label="Pending Import resolution",
         ),

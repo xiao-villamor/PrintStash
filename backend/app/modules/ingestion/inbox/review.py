@@ -38,6 +38,12 @@ from app.schemas.inbox import InboxItemUpdate
 def update(
     session: Session, user: User, row: InboxItem, payload: InboxItemUpdate
 ) -> InboxItem:
+    """Save the choices made while reviewing an item.
+
+    An empty V2 selection means the manifest default, all files, as it does at import
+    time. That resolved selection is stored, since the strict V2 contract rejects
+    ``[]``.
+    """
     if row.state in {
         InboxItemState.IMPORTING,
         InboxItemState.COMPLETED,
@@ -58,9 +64,6 @@ def update(
         row.requested_tags_json = json.dumps(payload.tags[:100])
     if resolved_selection is not None:
         manifest = stored_data.stored_manifest(row.manifest_json)
-        # An empty V2 request means the manifest default (all files), as it
-        # does at import time.  Persist that resolved selection instead of
-        # serializing ``[]``, which the strict V2 contract rejects.
         manifest["selected_ids"] = resolved_selection[:500]
         row.manifest_json = json.dumps(manifest, separators=(",", ":"))
     row.updated_at = utcnow()

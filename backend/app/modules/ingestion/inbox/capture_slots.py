@@ -83,7 +83,21 @@ def upload_capture_slot(
 
     Direct service callers stream into the same deterministic, inode-bound
     spool used by the HTTP request handler.  There is deliberately no
-    anonymous request/service temporary file for capture slots.
+    anonymous request/service temporary file for capture slots. The handler has
+    already consumed its stream, so its exact lease-owned inode is hashed once here.
+
+    A cover's dimensions and decoder safety are checked now. Its WebP normalization
+    waits until the provenance source exists, after the artifact import.
+
+    An earlier process may have published the exact object and died before it could
+    commit the slot receipt. That durable intent is reconciled before a create-only
+    retry. Only this slot's declared key and content can be adopted: a foreign or
+    mismatched collision stays untouched and the pending lease stays retryable.
+
+    Publication and the spool ownership transition are one caller transaction. The
+    exact inode is removed before the commit; a failed commit rolls the rows back and
+    abandons the backend receipt. Error paths release their own spool too, and a
+    foreign replacement makes that a no-op by design.
     """
     item = session.get(InboxItem, slot.inbox_item_id)
     if item is None or item.state != InboxItemState.CAPTURED:
@@ -106,8 +120,6 @@ def upload_capture_slot(
             expected = staging_leases.capture_slot_staging_path(slot.id)
             if temporary != expected:
                 raise ValueError("capture_upload_staging_path_invalid")
-            # The request boundary has already consumed the stream. Validate
-            # the exact lease-owned inode and hash it once before publication.
             lease = staging_leases._capture_slot_lease(session, slot.id)
             if staging_leases._matching_capture_staging_path(lease) is None:
                 raise ValueError("capture_upload_staging_collision")
@@ -129,17 +141,12 @@ def upload_capture_slot(
                 or size > 15 * 1024 * 1024
             ):
                 raise ValueError("capture_cover_invalid")
-            # Validate dimensions/decoder safety now. Final WebP normalization is
-            # deferred until the provenance source exists after artifact import.
             process_source_cover_upload(temporary.read_bytes(), slot.media_type)
         if slot.state == CaptureUploadSlotState.UPLOADED:
             return slot
         if slot.state != CaptureUploadSlotState.PENDING or not slot.storage_key:
             raise ValueError("capture_upload_slot_not_uploadable")
         backend = get_backend()
-        # A prior process may have published the exact object and died before it
-        # could commit the slot receipt. Reconcile that durable intent before a
-        # create-only retry; a collision is never resolved by deleting blindly.
         if staging_leases.reconcile_capture_slot(session, backend, slot):
             session.commit()
             session.refresh(slot)
@@ -154,9 +161,6 @@ def upload_capture_slot(
                 sha256=slot.sha256,
             )
         except StorageCollisionError:
-            # The only object eligible for adoption is this slot's exact
-            # declared key and content.  A foreign/mismatched collision
-            # remains untouched and the pending lease remains retryable.
             if not staging_leases.reconcile_capture_slot(session, backend, slot):
                 raise
             session.commit()
@@ -176,10 +180,6 @@ def upload_capture_slot(
             staging_leases.record_capture_slot_receipt(
                 session, slot_id=slot.id, receipt=receipt
             )
-            # Publication and the spool ownership transition are one durable
-            # caller transaction. The exact inode is removed before commit;
-            # a failed commit rolls the rows back and the backend receipt is
-            # rolled back by the exception path.
             if not staging_leases.remove_capture_slot_staging(session, slot_id=slot.id):
                 raise ValueError("capture_upload_staging_cleanup_failed")
             session.flush()
@@ -200,8 +200,6 @@ def upload_capture_slot(
             abandon_publication(session, candidate)
             raise
     finally:
-        # Error paths are also responsible for their exact owned spool. A
-        # foreign replacement/collision makes this a no-op by design.
         if temporary is not None:
             try:
                 if staging_leases.remove_capture_slot_staging(session, slot_id=slot.id):
@@ -216,6 +214,12 @@ def upload_capture_slot(
 
 
 def _receipt_json(receipt: CreationReceipt) -> str:
+    """The binding captured at publication time.
+
+    ``provider_ref`` never comes from the currently configured backend: a provider
+    switch between upload and cleanup must fail closed, not relabel the object as
+    belonging to its replacement.
+    """
     return json.dumps(
         {
             "key": receipt.key,
@@ -228,10 +232,6 @@ def _receipt_json(receipt: CreationReceipt) -> str:
             "device": receipt.device,
             "inode": receipt.inode,
             "ctime_ns": receipt.ctime_ns,
-            # The receipt is the binding captured at publication time. Never
-            # derive this from the currently configured backend: a provider
-            # switch between upload and cleanup must fail closed, not relabel
-            # the object as belonging to its replacement.
             "provider_ref": receipt.provider_ref,
         },
         sort_keys=True,
@@ -267,9 +267,11 @@ def _slot_lease(slot: CaptureUploadSlot) -> SelectOfScalar[StagingLease]:
 
 
 def _release_refusal(session: Session, row: InboxItem) -> str | None:
-    """Lock Job then item, and say why the capture is not free to release."""
-    # Claim and release share Job -> Inbox authority. An older execution's
-    # receipt remains a source custodian until its descriptor is closed.
+    """Lock Job then item, and say why the capture is not free to release.
+
+    Claim and release share Job -> Inbox authority. An older execution's receipt
+    remains a source custodian until its descriptor is closed.
+    """
     if row.job_id is not None:
         job = registry.lock_execution(session, row.job_id)
         if job is None or job.state not in TERMINAL_STATES:
@@ -301,6 +303,20 @@ def _prove_upload(
     """Settle one slot's staging and prove its object, or None when it has none.
 
     Raises when either cannot be proven, which keeps the slot and its lease.
+
+    ``durable_only`` is a terminal completion, which holds domain authority: partial
+    spools and missing receipts stay with their durable staging owner, and recovery
+    does their provider and filesystem work separately.
+
+    A crash can leave bytes published while both receipt columns are still empty, so
+    an unfinished slot is reconciled first. Without an object the durable intent is
+    clean; an object that cannot be adopted keeps its ownership.
+
+    A pending request can also die after writing its spool but before publication.
+    That exact inode is released before the lease and slot rows go; replacements stay
+    untouched. The lease may already belong to the import Job, where the origin column
+    is the only slot identity left, so the exact row is passed on instead of being
+    looked up through its pre-import owner.
     """
     lease = session.exec(_slot_lease(slot)).first()
     if lease is None:
@@ -310,15 +326,8 @@ def _prove_upload(
         or lease.device is not None
         or lease.inode is not None
     ):
-        # A terminal completion holds domain authority. Partial spools
-        # and missing receipts stay with their durable staging owner;
-        # recovery performs their provider/filesystem work separately.
         raise ValueError("capture upload cleanup requires recovery")
     if slot.state != CaptureUploadSlotState.UPLOADED:
-        # A crash can leave bytes published while both receipt columns
-        # are still empty. Reconcile before considering the slot safe
-        # to remove. If no object exists, the durable intent is clean;
-        # if an object exists but cannot be adopted, keep ownership.
         recovered = staging_leases.reconcile_capture_slot(session, backend, slot)
         if (
             not recovered
@@ -326,13 +335,6 @@ def _prove_upload(
             and backend.object_info(slot.storage_key) is not None
         ):
             raise ValueError("capture upload receipt missing")
-    # A pending request can die after writing the deterministic spool
-    # but before publication. Release that exact inode before its
-    # lease/slot rows are removed; replacements remain untouched.
-    # The lease may already belong to the background job, in which
-    # case capture_upload_slot_id is intentionally NULL and the
-    # origin column is the only durable slot identity left. Passing
-    # the exact row avoids looking it up through the pre-import owner.
     if not durable_only and not staging_leases.remove_capture_slot_staging(
         session, lease=lease
     ):
@@ -392,20 +394,21 @@ def _lock_release(
 
 
 def _delete_slots(session: Session, slots: list[CaptureUploadSlot]) -> None:
+    """Delete the leases, then their slots, leaving caller-held slots readable.
+
+    Lease removals are flushed first; on SQLite the slot FK cascade otherwise races
+    the ORM's pending lease DELETE. SQLAlchemy expires persistent instances on commit,
+    so the deleted slots are expunged: reading the known id of one would otherwise
+    raise ObjectDeletedError.
+    """
     for slot in slots:
         lease = session.exec(_slot_lease(slot)).first()
         if lease is not None:
             session.delete(lease)
-    # Flush lease removals before deleting their parent slots; on SQLite
-    # the slot FK cascade otherwise races the ORM's pending lease DELETE.
     session.flush()
     for slot in slots:
         session.delete(slot)
     session.flush()
-    # Keep caller-held slot objects usable after the commit. SQLAlchemy
-    # expires persistent instances on commit; an object whose row was
-    # intentionally deleted would otherwise raise ObjectDeletedError when
-    # a request/test reads its already-known id for a postcondition.
     for slot in slots:
         session.expunge(slot)
 
@@ -420,7 +423,21 @@ def cleanup_capture_slots(
     """Release exact slot receipts only after the whole inbox job is terminal.
 
     Every refusal is logged with its reason: the caller maps it to a bounded
-    code such as ``staging_cleanup_failed``, which alone cannot say why.
+    code such as ``staging_cleanup_failed``, which alone cannot say why. A refusal
+    raised as ValueError names its reason; anything else is a fault and logs a trace.
+
+    Where storage keeps file identity, the receipt proves each object now and again
+    when the delete worker removes it. FUSE, virtiofs and network volumes cannot keep
+    it, so a receipt never matches there. Their objects are proven by the SHA-256 the
+    upload was verified against: the worker re-checks it inside its quarantine and
+    retains changed bytes.
+
+    No slot ownership is given up until every deletion intent is durable. Every probe
+    and spool operation comes first, then the locks on all domain owners, then the
+    storage anchors, so a failed later insert leaves the slot and lease rows intact.
+    Intents this call created are compensated by hand rather than with a SQLite
+    SAVEPOINT, whose release can commit an otherwise rollbackable implicit
+    transaction.
     """
     if row.id is None:
         return False
@@ -438,11 +455,6 @@ def cleanup_capture_slots(
         )
     )
     backend = get_backend()
-    # Where storage keeps file identity, the receipt proves each object now
-    # and again when the delete worker removes it. FUSE, virtiofs and network
-    # volumes cannot keep it, so a receipt never matches there. Their objects
-    # are proven by the SHA-256 the upload was verified against instead: the
-    # worker re-checks it inside its quarantine and retains changed bytes.
     deletion_tier = receipt_deletion_tier(backend)
     existing_intent_ids = {
         intent.id for intent in session.exec(select(StorageDeleteIntent)).all()
@@ -450,23 +462,14 @@ def cleanup_capture_slots(
     created_intents: list[StorageDeleteIntent] = []
     uploads: list[_ProvenUpload] = []
     try:
-        # Do not relinquish any slot ownership until every deletion intent is
-        # durable. Compensate intents made in this caller transaction on a
-        # later failure, rather than using a SQLite SAVEPOINT (whose release
-        # can commit an otherwise rollbackable implicit transaction).
         for slot in slots:
             upload = _prove_upload(
                 session, backend, slot, deletion_tier, durable_only=durable_only
             )
             if upload is not None:
                 uploads.append(upload)
-        # Lock all domain owners before acquiring any locator anchor. Their
-        # deletion happens only after every exact outbox insert succeeds, so
-        # a failed later insert leaves the original slot/lease rows intact.
         session.flush()
         _lock_release(session, row, slots, uploads, cover_candidates)
-        # Every probe/spool operation and domain mutation above precedes the
-        # first storage anchor. Attach only validated exact receipts below.
         for upload in sorted(
             uploads, key=lambda upload: _receipt_order(upload.receipt)
         ):
@@ -490,7 +493,6 @@ def cleanup_capture_slots(
             "capture upload cleanup refused inbox_item_id=%s reason=%s",
             row.id,
             exc,
-            # A refusal raised here names its reason; anything else is a fault.
             exc_info=not isinstance(exc, ValueError),
         )
         return False

@@ -36,7 +36,14 @@ from app.modules.work.jobs import jobs as registry
 def _attach_capture_cover(
     session: Session, row: InboxItem, *, position: int = 0
 ) -> source_covers.SourceCoverCandidate | bool | None:
-    """Normalize a durable optional cover only after provenance has been attached."""
+    """Normalize a durable optional cover only after provenance has been attached.
+
+    Older provenance rows may predate source-item IDs. The canonical URL remains a
+    safe fallback only when it identifies exactly one source.
+
+    Production publication always returns its ownership write. Test doubles and legacy
+    adapters may acknowledge without one, which reads as True.
+    """
     if row.id is None or row.resulting_model_id is None:
         return True
     cover = session.exec(
@@ -77,8 +84,6 @@ def _attach_capture_cover(
         exact = session.exec(
             query.where(ModelProvenanceSource.source_item_id == source_item_id)
         ).all()
-        # Older provenance rows may predate source-item IDs. The canonical URL
-        # remains a safe fallback only when it identifies exactly one source.
         sources = exact or session.exec(query).all()
     else:
         sources = session.exec(query).all()
@@ -99,8 +104,6 @@ def _attach_capture_cover(
         position=position,
         minimum_frame=(width, round(width * 3 / 4)),
     )
-    # Test doubles and legacy adapters may acknowledge without returning the
-    # ownership write; production publication always returns it.
     return result if isinstance(result, source_covers.SourceCoverCandidate) else True
 
 
@@ -163,9 +166,11 @@ class _PreparedImages:
 
 
 def _imported_model_ids(session: Session, item_id: int, model_id: int) -> list[int]:
-    """Every Model this item produced, over all its attempts."""
-    # Result upserts have not flushed: include both new receipts
-    # and previously committed results from selective retries.
+    """Every Model this item produced, over all its attempts.
+
+    The result upserts have not flushed, so this joins the new receipts to the results
+    that earlier selective retries committed.
+    """
     results = list(
         session.exec(
             select(InboxItemResult).where(InboxItemResult.inbox_item_id == item_id)
@@ -242,11 +247,11 @@ def _release_imported_capture(
 ) -> None:
     """Point the covers at their new bytes and give up the captured ones.
 
-    A release that cannot be proven keeps the import and leaves the item
-    retryable, so a later pass finishes only the cleanup.
+    Local staging, which candidate preparation never touched, is removed before the
+    source and cover locks or any storage anchor. A release that cannot be proven
+    keeps the import and leaves the item retryable, so a later pass finishes only the
+    cleanup.
     """
-    # Local staging is removed before source/cover locks or any
-    # storage anchor. Candidate preparation never touched it.
     if row.staging_key and not row.retryable:
         if disposal.release_inbox_staging(session, row):
             row.staging_key = None
@@ -286,22 +291,31 @@ def _commit_completion(session: Session, images: _PreparedImages) -> None:
 def finish_import(
     item_id: int, execution: JobExecution, session_factory: SessionFactory
 ) -> None:
+    """Settle the item from its terminal Job, once and under that execution.
+
+    The cover intent uses a separate engine-bound transaction. This session stays in
+    ``no_autoflush`` until that intent commits; otherwise result upserts or the state
+    assignment can open a SQLite write transaction and contend with the intent writer.
+
+    Images are published before the short authority transaction, and staging is never
+    cleaned nor completion committed across a retry. An execution that lost the item
+    rolls back: its private candidate has a durable PENDING receipt and no visible
+    cover pointer, so orphan recovery can retire it.
+
+    Legacy selections have durable batch outcomes but no V2 result rows, so the Job's
+    own failure count applies as well.
+    """
     job = registry.get(execution.job_id)
     with session_factory.scoped_session() as session:
         row = session.get(InboxItem, item_id)
         if row is None:
             return
         images = _PreparedImages([], [])
-        # The cover intent uses a separate engine-bound transaction. Keep this
-        # terminalization session in ``no_autoflush`` until that intent commit
-        # is complete; otherwise result upserts or Inbox state assignment can
-        # open a SQLite write transaction and contend with the intent writer.
         with session.no_autoflush:
             results_durable, _succeeded, failed = record_v2_results(
                 session, row, job.result if job is not None else None
             )
             if job is not None:
-                # Legacy selections have durable batch outcomes but no V2 result rows.
                 failed = max(failed, job.failed)
             if job and job.state == "completed" and job.model_id and results_durable:
                 row.state = InboxItemState.COMPLETED
@@ -315,12 +329,7 @@ def finish_import(
                 row.retryable = failed > 0
                 if not row.retryable:
                     images = _prepare_images(session, row, item_id, job.model_id)
-                # Byte publication above precedes the short authority transaction.
-                # Never clean staging or commit completion across a retry.
                 if not _lock_import_completion(session, item_id, execution):
-                    # The private candidate has a durable PENDING receipt and
-                    # no visible cover pointer. Orphan recovery can retire it;
-                    # this stale execution cannot publish or remove any cover.
                     session.rollback()
                     return
                 _release_imported_capture(session, row, images)

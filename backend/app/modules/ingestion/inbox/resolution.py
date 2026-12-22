@@ -32,6 +32,11 @@ from app.modules.work.jobs import safe_error, safe_item
 
 
 def _managed_staging(item_id: int, source: Path) -> Path:
+    """Copy a downloaded source into the staging directory its item owns.
+
+    The managed copy is complete and create-only. A source that cannot be removed is
+    left as a duplicate rather than losing the durable staging reference.
+    """
     directory = settings.incoming_dir / "inbox" / str(item_id)
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / f"source{source.suffix.lower()}"
@@ -40,17 +45,18 @@ def _managed_staging(item_id: int, source: Path) -> Path:
     try:
         source.unlink()
     except OSError:
-        # The managed copy is complete and create-only. Preserve a duplicate
-        # source rather than losing the durable staging reference.
         pass
     return target
 
 
 def _begin_resolve(item_id: int) -> tuple[bool, str | None, int | None]:
+    """Claim the item for this attempt: whether it started, its URL and its owner.
+
+    RESOLVING is accepted so an interrupted resolve Job resumes its own work; the
+    Job's active-subject claim keeps it the only resolver.
+    """
     with get_session_factory().scoped_session() as session:
         row = session.get(InboxItem, item_id)
-        # RESOLVING is accepted so an interrupted resolve Job resumes its own
-        # work; the Job's active-subject claim keeps it the only resolver.
         if row is None or row.state not in {
             InboxItemState.CAPTURED,
             InboxItemState.FAILED,
@@ -80,6 +86,12 @@ def _begin_resolve(item_id: int) -> tuple[bool, str | None, int | None]:
 def _finish_resolve(
     item_id: int, manifest: dict[str, Any], managed: Path | None
 ) -> None:
+    """Publish the manifest for review, unless the item moved on meanwhile.
+
+    Resolution runs outside the request transaction. The state predicate prevents a
+    stale resolver from resurrecting an item dismissed while its network work was in
+    flight.
+    """
     with get_session_factory().scoped_session() as session:
         row = session.get(InboxItem, item_id)
         if row is None:
@@ -103,9 +115,6 @@ def _finish_resolve(
         if manifest.get("kind") == "archive" and managed is not None:
             values["staging_key"] = str(managed)
 
-        # Resolution runs outside the request transaction. The state predicate
-        # prevents a stale resolver from resurrecting an item dismissed while
-        # its network work was in flight.
         result = session.exec(
             sql_update(InboxItem)
             .where(
@@ -131,7 +140,8 @@ def _discard_resolve_staging(
     A resolver normally owns no lease until review publication. If a caller
     supplied a lease for the exact managed path, use the lease's identity-aware
     cleanup instead of unlinking blindly; otherwise remove only the managed
-    scratch file beneath the configured incoming root.
+    scratch file beneath the configured incoming root. A concurrent ownership transfer
+    keeps the lease as the durable record of the bytes, which are then kept.
     """
     if managed is None:
         return
@@ -146,8 +156,6 @@ def _discard_resolve_staging(
             if not staging_leases.dismiss_review_lease(session, inbox_item_id=item_id):
                 return
         except staging_leases.StagingLeaseError:
-            # A concurrent ownership transfer keeps the lease as the durable
-            # record of the bytes; never delete an object without its proof.
             return
     else:
         unlink_managed_file(managed, settings.incoming_dir)

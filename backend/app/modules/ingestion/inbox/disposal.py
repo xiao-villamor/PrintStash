@@ -46,12 +46,20 @@ def prune_history(retention_days: int = 30) -> int:
 
 
 def prune_expired_browser_leases() -> int:
-    """Expire browser review items only after their exact lease is released."""
+    """Expire browser review items only after their exact lease is released.
+
+    A sequential capture may be abandoned before its first reservation. It owns no
+    bytes, so only the item expires and no source path is swept.
+
+    Slot cleanup enqueues first: source rows and leases disappear only with a durable
+    receipt-backed intent in the same transaction, and the delete processor runs after
+    it commits. A browser-review expiry is terminal, while a job-owned lease means an
+    interrupted import that stays retryable after exact cleanup. A lease whose unlink
+    failed deliberately keeps its capacity charge, and its item stays in review.
+    """
     from app.modules.storage.storage_deletion import process_storage_delete_intents
 
     with get_session_factory().scoped_session() as session:
-        # A sequential capture may be abandoned before its first reservation.
-        # It owns no bytes, so only expire the item; never sweep source paths.
         empty_captures = session.exec(
             select(InboxItem).where(
                 InboxItem.source_kind == InboxSourceKind.BROWSER,
@@ -100,14 +108,10 @@ def prune_expired_browser_leases() -> int:
                 InboxItemState.DISMISSED,
             }:
                 continue
-            # Enqueue first: source rows/leases disappear only with a durable
-            # receipt-backed intent in this same transaction.
             if not capture_slots.cleanup_capture_slots(session, row):
                 continue
             row.state = InboxItemState.FAILED
             row.error_code = "staging_expired"
-            # A browser-review expiry is terminal. A job-owned lease means an
-            # interrupted import and remains retryable after exact cleanup.
             row.retryable = job_owned
             row.staging_key = None
             row.updated_at = utcnow()
@@ -116,7 +120,6 @@ def prune_expired_browser_leases() -> int:
         staging_cleanup.prune_expired(session)
         for lease_id, inbox_item_id in browser_lease_ids.items():
             if session.get(StagingLease, lease_id) is not None:
-                # An unlink failure deliberately retains its capacity charge.
                 continue
             row = session.get(InboxItem, inbox_item_id)
             if row is None or row.state != InboxItemState.REVIEW:
@@ -129,7 +132,6 @@ def prune_expired_browser_leases() -> int:
             session.add(row)
             expired_items += 1
         session.commit()
-    # The processor runs only after the enqueue transaction committed.
     process_storage_delete_intents()
     return expired_items
 
@@ -207,7 +209,12 @@ def _dismiss_completed_browser_staging(session: Session, row: InboxItem) -> bool
 
 
 def _dismiss_browser_lease(session: Session, row: InboxItem) -> bool:
-    """Return a failed job lease to inbox ownership before exact dismissal."""
+    """Return a failed job lease to inbox ownership before exact dismissal.
+
+    Expiry reconciliation can remove an already-missing staged file and its lease
+    before the user dismisses the terminal review row. With no lease and no bytes left
+    there is nothing owned to clean; a path that still exists fails closed.
+    """
     assert row.id is not None
     try:
         if row.job_id is not None:
@@ -216,10 +223,6 @@ def _dismiss_browser_lease(session: Session, row: InboxItem) -> bool:
             )
         return staging_leases.dismiss_review_lease(session, inbox_item_id=row.id)
     except staging_leases.StagingLeaseNotFoundError as exc:
-        # Expiry reconciliation can remove an already-missing staged file and
-        # its lease before the user dismisses the terminal review row. With no
-        # lease and no bytes left, there is no owned resource to clean; retain
-        # the fail-closed behavior if a path still exists.
         if row.staging_key is None:
             return True
         try:

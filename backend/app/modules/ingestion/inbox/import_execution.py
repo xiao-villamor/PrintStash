@@ -39,7 +39,8 @@ def run_import_job(item_id: int, job_context: JobContext) -> None:
 
     Everything is re-read from the Pending Import on every attempt, so a Job
     interrupted mid-import resumes it: files an earlier attempt committed are
-    skipped by their ingestion keys.
+    skipped by their ingestion keys. Unreadable stored data finishes the Job as
+    failed, and the definition's failure hook moves the item to FAILED with that code.
     """
     job_id = job_context.job_id
     from app.modules.work.async_steps import run_async
@@ -53,7 +54,6 @@ def run_import_job(item_id: int, job_context: JobContext) -> None:
         try:
             context = _import_context(session, row, job_id)
         except OperationError as exc:
-            # ``_failed`` moves the item to FAILED with this code.
             logger.error("pending import %s has unreadable stored data", item_id)
             job_context.finish(JobOutcome.FAILED, error=exc.code, retryable=False)
             return

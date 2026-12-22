@@ -218,8 +218,11 @@ def _reserve_capture_slot(
 def _check_capture_cover_replay(
     slots: list[CaptureUploadSlot], declaration: CaptureUploadFileDeclaration | None
 ) -> None:
-    # A reload cannot restore the local File. Omission retains the original slot;
-    # a newly selected cover must match it, never silently replace confirmed bytes.
+    """Refuse a replayed capture whose cover is not the one already declared.
+
+    A reload cannot restore the local File. Omitting the cover retains the original
+    slot; a newly selected one must match it, never silently replace confirmed bytes.
+    """
     if declaration is None:
         return
     cover = next((slot for slot in slots if slot.role == "cover"), None)
@@ -240,6 +243,11 @@ def _check_capture_cover_replay(
 def start_capture_session(
     session: Session, user: User, payload: CaptureSessionCreate
 ) -> InboxItem:
+    """Open the browser capture this request names, or return the one it opened.
+
+    Reopening a page may change its title or estimates. The first snapshot is kept
+    for the request; only publication and file identities bind a replay.
+    """
     if user.id is None:
         raise ValueError("not_authenticated")
     if payload.cover is not None and payload.gallery is not None:
@@ -283,8 +291,6 @@ def start_capture_session(
             "selected_ids": [file.id for file in payload.files],
         }
     )
-    # Reopening a page may change its title or estimates. Keep the first
-    # snapshot for this request; only publication and file identities bind replay.
     request_hash = hashlib.sha256(
         json.dumps(
             {

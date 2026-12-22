@@ -23,14 +23,17 @@ from app.schemas.inbox import CaptureSourceDraft
 
 
 def sanitize_source_url(value: str) -> str:
+    """The credential-free form of a submitted source URL.
+
+    Userinfo is never a valid source URL credential. The raw URL is checked before
+    redaction, so ``https://user:secret@host`` is refused instead of silently
+    becoming a different URL.
+    """
     try:
         raw_parts = urlsplit(value.strip())
     except (AttributeError, TypeError, ValueError) as exc:
         raise ValueError("url_invalid") from exc
     if raw_parts.username is not None or raw_parts.password is not None:
-        # Userinfo is never a valid source URL credential.  Check the raw URL
-        # before redaction so the durable boundary cannot silently turn
-        # ``https://user:secret@host`` into a different, credential-free URL.
         raise ValueError("url_invalid")
     sanitized = redact_url(value)
     if sanitized == "[redacted-url]":
@@ -102,7 +105,12 @@ def capture_source_draft(
 
 
 def parse_capture_source(value: str | None, source_url: str) -> CaptureSource | None:
-    """Validate the extension's bounded source object before staging any bytes."""
+    """Validate the extension's bounded source object before staging any bytes.
+
+    Browser-upload payloads that predate structured source tags are read as untagged.
+    CaptureSource drops query and fragment data, so a URL that carries them, a signed
+    one above all, is refused here instead of being silently shortened.
+    """
     if value is None:
         return None
     if len(value.encode("utf-8")) > MAX_MANIFEST_BYTES:
@@ -110,7 +118,6 @@ def parse_capture_source(value: str | None, source_url: str) -> CaptureSource | 
     try:
         raw = json.loads(value)
         if isinstance(raw, dict) and "tags" not in raw:
-            # Legacy browser-upload payloads predate structured source tags.
             raw = {**raw, "tags": []}
         if isinstance(raw, dict):
             raw_provider = raw.get("provider")
@@ -148,8 +155,6 @@ def parse_capture_source(value: str | None, source_url: str) -> CaptureSource | 
         "makeronline",
     }:
         raise importer.ImportError_("capture_source_provider_invalid")
-    # CaptureSource deliberately removes query/fragment data.  Reject rather
-    # than silently drop it at this trust boundary, especially signed URLs.
     if not isinstance(raw, dict) or not isinstance(raw.get("canonical_url"), str):
         raise importer.ImportError_("capture_source_url_not_canonical")
     try:

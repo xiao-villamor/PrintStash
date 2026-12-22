@@ -50,6 +50,12 @@ def read(
     session: Session | None = None,
     results: list[InboxItemResult] | None = None,
 ) -> InboxItemRead:
+    """One item as the Pending Imports client reads it.
+
+    Damaged stored data stays untouched for recovery. The read marks the row and
+    returns a shape the client can safely render, so one damaged row never hides the
+    rest of the list.
+    """
     assert row.id is not None
     if results is None and session is not None and row.id is not None:
         results = session.exec(
@@ -64,9 +70,6 @@ def read(
         "selected_ids": [],
         "schema_version": 1,
     }
-    # Damaged stored data stays untouched for recovery. The read marks the
-    # row and returns a shape the Pending Imports client can safely render,
-    # so one damaged row never hides the rest of the list.
     data_unreadable = False
     try:
         manifest_dict = stored_data.stored_manifest(row.manifest_json)
@@ -139,8 +142,14 @@ def capture_thumbnail(session: Session, row: InboxItem) -> tuple[bytes, str] | N
 
 
 def list_attention(session: Session, user: User) -> list[InboxAttentionRead]:
-    # Resolve attention states through their index before ordering by age.
-    # Otherwise SQLite can walk later terminal rows seeking six decisions.
+    """The six most recent items that wait for the user's decision.
+
+    The attention states are resolved through their index before ordering by age;
+    otherwise SQLite can walk later terminal rows seeking six decisions. The owner
+    check stays in each state lane as a boolean predicate: an owner-index plan can
+    scan every completed capture of an unusually active account when the average owner
+    history is small.
+    """
     projection = select(
         col(InboxItem.id),
         InboxItem.display_title,
@@ -148,9 +157,6 @@ def list_attention(session: Session, user: User) -> list[InboxAttentionRead]:
         InboxItem.updated_at,
     )
     if not user.is_superuser:
-        # Keep the owner check in each state lane as a boolean predicate.
-        # An owner-index plan can otherwise scan every completed capture of
-        # an unusually active account when the average owner history is small.
         owned = col(InboxItem.owner_user_id) == user.id
         projection = projection.where(owned.is_(True))
     attention = (
@@ -264,8 +270,13 @@ def slot_read(slot: CaptureUploadSlot) -> CaptureUploadSlotRead:
 
 
 def capture_recovery(session: Session, user: User, item_id: int) -> CaptureRecoveryRead:
+    """What a paired importer needs to resume its own capture.
+
+    Importers recover only their own captures, administrators included. The projection
+    never discloses library IDs: the signed-in review page resolves results using its
+    normal library authority.
+    """
     row = access.require_visible(session, user, item_id)
-    # Paired importers can recover their own captures, including for administrators.
     if row.owner_user_id != user.id or row.source_kind != InboxSourceKind.BROWSER:
         raise OperationError("pending_import_not_found", kind=ErrorKind.NOT_FOUND)
     slots = list(
@@ -291,8 +302,6 @@ def capture_recovery(session: Session, user: User, item_id: int) -> CaptureRecov
         and len(leases) == len(slots)
         and expiry > utcnow()
     )
-    # This importer-specific projection never discloses library IDs. The signed-in
-    # review page resolves results using its normal library authority.
     item = read(row, results=[]).model_copy(update={"resulting_model_id": None})
     return CaptureRecoveryRead(
         item=item,

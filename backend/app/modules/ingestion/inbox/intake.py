@@ -47,8 +47,10 @@ from app.schemas.inbox import InboxItemCreate
 def _open_captures_of_source(
     session: Session, user: User, source_url: str
 ) -> list[InboxItem]:
-    """The user's live Pending Imports of this publication, serialized with creation."""
-    # Serialize the publication check with creation, including on SQLite.
+    """The user's live Pending Imports of this publication, serialized with creation.
+
+    Touching the user row takes the write lock that serializes them, on SQLite too.
+    """
     session.exec(
         sql_update(User)
         .where(col(User.id) == user.id)
@@ -105,6 +107,14 @@ def capture_intent(
     intent: InboxImportIntent | None,
     import_again: bool,
 ) -> tuple[InboxImportIntent, InboxReviewReason | None]:
+    """What a new capture will do once ready, and why it needs a review first.
+
+    A transfer the extension never finalized blocks nothing: the popup closed, a
+    download failed or the selection changed. The new capture replaces it through the
+    exact slot and lease release of an ordinary dismissal. Dismissal commits, which
+    ends the serialization, so the check runs once more and refuses anything that
+    appeared in the gap.
+    """
     reason = None
     if intent is not None:
         previous = _open_captures_of_source(session, user, source_url)
@@ -114,12 +124,6 @@ def capture_intent(
         if abandoned and len(abandoned) == sum(
             row.state != InboxItemState.COMPLETED for row in previous
         ):
-            # A transfer the extension never finalized blocks nothing: the
-            # popup closed, a download failed or the selection changed. The
-            # user's new capture replaces it through the exact slot and lease
-            # release of an ordinary dismissal. Dismissal commits, which ends
-            # the serialization below, so the check runs once more and refuses
-            # anything that appeared in the gap.
             for row in abandoned:
                 disposal.dismiss(session, row)
             previous = _open_captures_of_source(session, user, source_url)
@@ -227,15 +231,14 @@ def _create_browser_upload(
 
     The source URL is metadata only: the server deliberately never resolves or
     fetches MakerWorld. The extension transfers the selected bytes while its
-    browser tab owns the site session.
+    browser tab owns the site session. A direct-file URL is provenance only as well:
+    the public-address rule stays on the separate URL download route.
     """
     if user.id is None:
         raise ValueError("not_authenticated")
     clean_url = capture_sources.sanitize_source_url(source_url)
     source = capture_sources.parse_capture_source(capture_source, clean_url)
     provider = import_resolvers.classify_page(clean_url)
-    # A direct-file URL is provenance only. This path stages explicit local bytes
-    # and keeps the public-address rule on the separate URL download route.
     source_suffix = Path(urlsplit(clean_url).path).suffix.lower()
     direct_file = provider is None and (
         source_suffix == ".zip" or source_suffix in SUFFIX_TO_FILE_TYPE

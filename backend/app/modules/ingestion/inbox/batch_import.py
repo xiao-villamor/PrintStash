@@ -593,6 +593,11 @@ class InboxBatchImport:
         url: str,
         resolved: ResolvedAsset | None = None,
     ) -> None:
+        """Download one selected source and import what it turns out to hold.
+
+        The accepted manifest is the source intent. A response of unknown container kind
+        becomes either one unit or frozen archive children.
+        """
         spec = importer.direct_entry_spec(source_id, selection, filename)
         retained = self.batch.source_entries(source_id)
         children = [
@@ -616,8 +621,6 @@ class InboxBatchImport:
         elif any(record.key == spec.key for record in retained):
             if self.confirmed(spec, resolved):
                 return
-        # The accepted manifest is the source intent. A response of unknown
-        # container kind becomes either one unit or frozen archive children.
         with scratch_windows.open_window(
             kind=scratch_windows.WindowKind.DOWNLOAD,
             max_bytes=settings.ingestion_batch_max_mb * 1024 * 1024,

@@ -28,14 +28,21 @@ logger = get_logger(__name__)
 
 
 def reconcile_interrupted_items() -> int:
+    """Settle the items a stopped process left resolving or importing.
+
+    Capture slot publication is independent of item state, so every durable slot
+    intent is recovered before interrupted imports are retried or dismissed. Startup
+    historically calls this before composing the storage adapter; only the storage
+    portion is deferred in that window, and upload retry, dismissal and the post-bind
+    pass still use the same backend reconciliation.
+
+    A resolve has no Job row of its own to resume: its item goes back to CAPTURED,
+    where the resolve source finds it. An unfinished Job is left to the work
+    reconciler. A finished import runs its normal completion, which preserves the
+    per-file results, the optional cover, the receipt cleanup and the rollback rules.
+    """
     completed_imports: list[tuple[int, JobExecution]] = []
     with get_session_factory().scoped_session() as session:
-        # Capture slot publication is independent of inbox state. Recover all
-        # durable slot intents before interrupted imports are retried/dismissed.
-        # Startup historically invokes this function before composing the
-        # storage adapter. Defer only the storage portion in that narrow
-        # window; upload retry/dismiss and the post-bind recovery pass still
-        # use the same exact backend reconciliation seam.
         try:
             backend = get_backend()
         except StorageBackendNotBound:
@@ -53,11 +60,8 @@ def reconcile_interrupted_items() -> int:
         for row in rows:
             job = registry.get(row.job_id) if row.job_id else None
             if row.state == InboxItemState.RESOLVING and job is None:
-                # A resolve has no Job row of its own to resume; hand it back to
-                # the resolve source, which finds CAPTURED items by itself.
                 row.state = InboxItemState.CAPTURED
             elif job is not None and not job.terminal:
-                # The reconciler resumes an interrupted Job; nothing to settle.
                 continue
             elif (
                 row.state == InboxItemState.IMPORTING
@@ -86,8 +90,6 @@ def reconcile_interrupted_items() -> int:
             settled += 1
         session.commit()
     for item_id, execution in completed_imports:
-        # Preserve every durable terminalization step: per-file results,
-        # optional source cover, capture receipt cleanup, and rollback rules.
         completion.finish_import(item_id, execution, get_session_factory())
     _recover_completed_capture_cleanups()
     return settled + len(completed_imports)
@@ -100,7 +102,8 @@ def _recover_completed_capture_cleanups() -> int:
     capture-slot cleanup transaction succeeds.  Those items must not be sent
     through ingestion again: the imported result is already authoritative.
     Each item gets its own transaction so an unproven cleanup rolls back all
-    lease/intent mutations and leaves the warning visible for a later retry.
+    lease/intent mutations and leaves the warning visible for a later retry. A failed
+    commit also leaves the item retryable for the next pass.
     """
     with get_session_factory().scoped_session() as session:
         item_ids = session.exec(
@@ -134,7 +137,6 @@ def _recover_completed_capture_cleanups() -> int:
             try:
                 session.commit()
             except SQLAlchemyError:
-                # The item stays retryable; the next recovery pass tries again.
                 session.rollback()
                 logger.warning(
                     "capture upload cleanup recovery could not commit item_id=%s",
@@ -147,12 +149,14 @@ def _recover_completed_capture_cleanups() -> int:
 
 
 def _reconcile_storage_publications(session: Session, backend: StorageBackend) -> int:
-    """Reconcile storage intents in one caller-owned DB transaction."""
+    """Reconcile storage intents in one caller-owned DB transaction.
+
+    Publication recovery handles objects that reached the backend before a process
+    died. Any remaining lease-owned deterministic spool is a request partial and can
+    be removed by inode proof; unknown directory contents are never discovered or
+    deleted.
+    """
     recovered = staging_leases.reconcile_capture_slots(session, backend)
-    # Publication recovery handles objects that reached the backend before a
-    # process died. Any remaining lease-owned deterministic spool is a request
-    # partial and can be removed by inode proof; unknown directory contents are
-    # never discovered or deleted.
     staging_leases.reconcile_capture_staging(session)
     recovered += source_covers.reconcile_pending(session, backend)
     session.commit()
