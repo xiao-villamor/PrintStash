@@ -22,6 +22,7 @@ from printstash_core.mesh.measurements import (
 )
 from sqlmodel import Session, select
 
+from app.core.errors import OperationError
 from app.db.models import (
     ArtifactProvenanceLink,
     CollectionTagLink,
@@ -38,13 +39,14 @@ from app.modules.ingestion.library_transfer import (
     library_export,
     library_import,
 )
-from app.modules.library import provenance
+from app.modules.library import provenance, trash
 from app.schemas.provenance import CaptureManifestV2
 from tests.factories import (
     build_collection,
     build_file,
     build_model,
     build_tag,
+    build_user,
     tag_collection,
     tag_file,
 )
@@ -403,6 +405,23 @@ class TestImportModels:
         assert link.file_id == file_row.id
         sources = db_session.exec(select(ModelProvenanceSource)).all()
         assert len({source.model_id for source in sources}) == 2
+
+    def test_leaves_a_model_in_trash_when_the_importer_may_not_restore_it(
+        self, db_session: Session, auth_headers: dict[str, str], tmp_path: Path
+    ) -> None:
+        user, model, _ = seed_library(db_session, tmp_path)
+        model.collection_id = build_collection(db_session, "Private").id
+        db_session.add(model)
+        db_session.commit()
+        archive_path = library_export.create_archive(db_session, user)
+        trash.soft_delete_model(db_session, model)
+        member = build_user(db_session, "member")
+
+        with pytest.raises(OperationError, match="collection_permission_denied"):
+            library_import.import_archive(db_session, archive_path, member)
+
+        db_session.refresh(model)
+        assert model.deleted_at is not None
 
 
 class TestImportVolumeEvidence:

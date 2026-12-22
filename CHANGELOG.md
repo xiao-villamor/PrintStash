@@ -111,6 +111,7 @@
 - **Library import.** Importing a library archive on SQLite no longer fails with "database is locked" when it brings several source images, or a source image together with print history. If an earlier import stopped this way, import the same archive again to complete the library.
 - **Source images.** If a source image failed while it was being saved, you can now import the archive again or upload a new cover. Previously, every new attempt could be refused.
 - **Library import.** Importing an archive again no longer stops halfway when one of its captured files is in Trash or already belongs to another Model. The file is imported, and the source record you already have stays where it is.
+- **Library import.** Importing an archive whose Model is in Trash restores that Model, as uploading the same file does, and keeps the changes you made to it. Previously, the import stopped halfway.
 - **Library import.** An archive from an old release no longer replaces the parts of a multipart model you made yourself under the name PrintStash reserves for imported parts. The imported parts get their own multipart model.
 - A collection tree that cannot load says so in one quiet line inside the tree, followed by a **Retry** link that shows a spinner while it runs.
 - Materials opens immediately after first-run account creation without requiring an account verification retry.

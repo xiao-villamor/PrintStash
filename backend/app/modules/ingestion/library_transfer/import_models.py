@@ -2,7 +2,8 @@
 
 Owns the merge into a library that may already hold some of them. A Model is matched by
 its hash and an Artifact by its bytes within that Model, so importing the same archive
-again adds nothing. Existing rows gain tags and provenance and lose nothing.
+again adds nothing. Existing rows gain tags and provenance and lose nothing. A Model in
+Trash is restored as an upload of the same bytes restores it, under the same permission.
 
 A Model commits when it is created, and again with its tags. Each Artifact then commits
 on its own, so an interrupted import keeps the files it finished and a retry skips them.
@@ -71,11 +72,15 @@ def import_models(
     created_models = created_files = skipped_files = provenance_conflicts = 0
     for model_data in validated.manifest["models"]:
         model = session.exec(
-            select(Model).where(Model.hash == model_data["hash"], live(Model))
+            select(Model).where(Model.hash == model_data["hash"])
         ).first()
         if model is None:
             model = _create_model(session, model_data, user)
             created_models += 1
+        elif model.deleted_at is not None:
+            model, _ = ingestion.resolve_or_create_model(
+                session, dedup_hash=model.hash, model_name=model.name, actor=user
+            )
         assert model.id is not None
         source_models[model_data["source_id"]] = model
         _add_model_tags(session, model, model_data)

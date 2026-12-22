@@ -253,6 +253,41 @@ class TestLibraryTransfer:
         ]
 
     @pytest.mark.asyncio
+    async def test_reimport_restores_a_model_that_was_moved_to_trash(
+        self, api, tmp_path, e2e_db
+    ):
+        """An upload of the same bytes restores the Model too."""
+        headers = await _setup_instance(
+            api, tmp_path, name="trashed-model", username="owner-a"
+        )
+        first = await _captured_model(api, e2e_db, headers, "106")
+        await _captured_model(api, e2e_db, headers, "107")
+        exported = await api.get("/api/v1/models/library-archive", headers=headers)
+        url = f"/api/v1/models/{first['id']}"
+        current = await api.get(url, headers=headers)
+        renamed = await api.patch(
+            url,
+            headers={**headers, "If-Match": current.headers["etag"]},
+            json={"name": "My own name"},
+        )
+        assert renamed.status_code == 200, renamed.text
+        removed = await api.delete(url, headers=headers)
+        assert removed.status_code in {200, 204}, removed.text
+
+        counts = await _import_library(api, headers, exported.content)
+
+        assert counts == {
+            "created_models": 0,
+            "created_files": 0,
+            "skipped_files": 2,
+            "imported_jobs": 0,
+        }
+        assert await _covers_by_model(api, headers) == {
+            "My own name": 200,
+            "Captured 107": 200,
+        }
+
+    @pytest.mark.asyncio
     async def test_dxf_original_survives_portable_library_transfer(
         self, api, tmp_path, e2e_db
     ):
