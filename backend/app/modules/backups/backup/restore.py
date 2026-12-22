@@ -78,18 +78,23 @@ def _records_completion(restore: Callable[_P, dict]) -> Callable[_P, dict]:
 
         # Written against the now-restored database. The pre-restore actor may not
         # exist there (an older/different backup's users table), so validate
-        # before trusting the id — a foreign-key violation here must not turn a
-        # successful restore into a failure.
-        with get_session_factory().session() as session:
-            audit.record(
-                session,
-                action="restore.complete",
-                resource_type="backup",
-                actor_id=_restore_access_module.known_actor(
-                    session, restoring_actor_id
-                ),
-                ip=restoring_ip,
-                diff=outcome,
+        # before trusting the id. The restore is over and its journal is gone, so
+        # nothing here, not even a full disk, may report it as a failure.
+        try:
+            with get_session_factory().session() as session:
+                audit.record(
+                    session,
+                    action="restore.complete",
+                    resource_type="backup",
+                    actor_id=_restore_access_module.known_actor(
+                        session, restoring_actor_id
+                    ),
+                    ip=restoring_ip,
+                    diff=outcome,
+                )
+        except Exception:  # noqa: BLE001 - reported in the log instead
+            logger.exception(
+                "restore of %s finished without its audit row", outcome["backup_id"]
             )
         return outcome
 
@@ -375,15 +380,23 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
                         raise RestoreConflictError("restore_database_state_unknown")
                     _restore_journal_module._remove_restore_journal(journal_path)
                     return {"backup_id": backup_id, "restored_files": len(staged_blobs)}
-                if journal_state.database_active and any(
-                    not _restore_blobs_module._stored_blob_matches(blob)
+                changed = [
+                    blob.key
                     for blob in staged_blobs
-                ):
+                    if journal_state.database_active
+                    and not _restore_blobs_module._stored_blob_matches(blob)
+                ]
+                if changed:
                     # After the database marker is active, the journal is a
                     # forward-only recovery record.  A missing or changed
                     # published blob is an unresolved post-swap mutation, not
                     # permission to publish a replacement generation.
                     maintenance_required = True
+                    logger.error(
+                        "restore refused: %s is missing or changed since the restore "
+                        "published it",
+                        ", ".join(changed),
+                    )
                     raise RestoreConflictError("restore_destination_changed")
                 try:
                     applied, created = _restore_blobs_module._apply_staged_blobs(

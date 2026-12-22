@@ -217,6 +217,13 @@ curl -X POST \
    the restore with the **same** backup; another one is refused with
    `restore_recovery_required` until that restore finishes.
 
+   If it fails with `restore_post_swap_recovery_required`, the restored database
+   is already in place and everyone is signed out. Sign in with a password from
+   the backup and repeat the restore with the same backup. If it answers
+   `restore_destination_changed`, a restored file is missing or was changed
+   since. The server log names it: put the file from the backup back in its
+   place, then repeat the restore.
+
 7. Restart the full stack, then sign in with a password from the backup.
 8. Run the smoke checks from [UPGRADE.md](../UPGRADE.md).
 9. Review accounts, roles and API keys before you let other people in.

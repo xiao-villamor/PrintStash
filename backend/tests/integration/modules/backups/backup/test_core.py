@@ -3740,6 +3740,7 @@ class TestRestoreDatabase:
         self,
         backup_env: BackupEnv,
         monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
         mutation: str,
     ) -> None:
         _, key = seed_model_with_blob(
@@ -3776,6 +3777,7 @@ class TestRestoreDatabase:
         ):
             backup_restore.restore_backup(meta.id)
 
+        assert f"{key} is missing or changed" in caplog.text
         assert journal.read_bytes() == before_journal
         assert (Path(key).read_bytes() if Path(key).exists() else None) == before_bytes
         backup_maintenance.end_restore_maintenance()

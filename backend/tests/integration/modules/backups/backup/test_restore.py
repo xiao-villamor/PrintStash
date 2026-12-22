@@ -3,14 +3,18 @@
 import errno
 import json
 import os
+import sqlite3
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlmodel import Session, col, delete, select
 
+from app.bootstrap import work
 from app.db.models import AuditLog, LibraryRevision, Model, RestoreMarker
+from app.modules.administration import audit
 from app.modules.analytics.telemetry_archive import ARTIFACT
 from app.modules.backups.backup import (
     catalogue,
@@ -431,6 +435,33 @@ class TestRestoreOutcome:
         with backup_env.new_session() as session:
             actions = session.exec(select(AuditLog.action).order_by(col(AuditLog.id)))
             assert actions.all()[-1] == "restore.complete"
+
+    def test_a_finished_restore_succeeds_without_room_for_its_audit_row(
+        self,
+        backup_env: BackupEnv,
+        client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Otherwise the answer is a failure, and the work it holds never resumes."""
+        headers = backup_admin_headers(backup_env)
+        backup = creation.create_backup()
+        resumed: list[str] = []
+        monkeypatch.setattr(work, "after_restore", lambda: resumed.append("work"))
+        record = audit.record
+
+        def no_room(session: Session, *, action: str, **fields: object) -> None:
+            if action == "restore.complete":
+                raise sqlite3.OperationalError("database or disk is full")
+            record(session, action=action, **fields)
+
+        monkeypatch.setattr(audit, "record", no_room)
+
+        answer = client.post(f"/api/v1/backups/{backup.id}/restore", headers=headers)
+
+        assert answer.status_code == 200, answer.text
+        assert resumed == ["work"]
+        assert f"restore of {backup.id} finished without its audit row" in caplog.text
 
 
 class TestRestoredEditingIdentity:
