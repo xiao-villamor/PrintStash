@@ -132,7 +132,7 @@ def slicer_url(
                 )
             _require_acknowledgement(review, acknowledged_report)
             token = auth.create_file_download_token(
-                file.id, report_digest=review.digest
+                session, file.id, report_digest=review.digest
             )
             name = project_conversion.converted_filename(file.original_filename, slicer)
             return SlicerLinkRead(
@@ -145,7 +145,7 @@ def slicer_url(
         raise HTTPException(
             status_code=409, detail="conversion_acknowledgement_required"
         )
-    token = auth.create_file_download_token(file.id)
+    token = auth.create_file_download_token(session, file.id)
     return SlicerLinkRead(
         url=f"/api/v1/files/{file.id}/slicer/{token}/"
         f"{quote(file.original_filename, safe='')}",
@@ -166,7 +166,9 @@ def slicer_conversion_response(
         raise HTTPException(status_code=404, detail="project_conversion_not_ready")
     review = _review(row)
     assert file.id is not None
-    if not auth.verify_file_download_token(token, file.id, report_digest=review.digest):
+    if not auth.verify_file_download_token(
+        session, token, file.id, report_digest=review.digest
+    ):
         raise HTTPException(
             status_code=409, detail="conversion_acknowledgement_required"
         )

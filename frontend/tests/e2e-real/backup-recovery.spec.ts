@@ -14,6 +14,7 @@ import {
   completedJob,
   gcodeFor,
   openModelPage,
+  signInAfterRestore,
   uploadGcodeModel,
 } from "./util";
 
@@ -87,6 +88,7 @@ test.describe("backup recovery", () => {
         .getByRole("button", { name: "Restore", exact: true })
         .click();
       expect((await restored).status()).toBe(200);
+      await signInAfterRestore(page);
 
       await expect
         .poll(async () => (await page.request.get(`/api/v1/models/${modelId}`)).status())
