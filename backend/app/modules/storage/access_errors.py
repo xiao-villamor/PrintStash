@@ -82,10 +82,13 @@ def _provider_problem(exc: BaseException) -> StorageAccessProblem | None:
             )
 
     try:
-        from opendal.exceptions import ConfigInvalid, PermissionDenied, Unexpected
+        import opendal
     except ImportError:
         return None
-    if not isinstance(exc, (ConfigInvalid, PermissionDenied, Unexpected)):
+    refusals = opendal.exceptions
+    if not isinstance(
+        exc, (refusals.ConfigInvalid, refusals.PermissionDenied, refusals.Unexpected)
+    ):
         return None
     message = str(exc)
     provider_message = message.split("\n\nContext:", 1)[0]
@@ -100,7 +103,7 @@ def _provider_problem(exc: BaseException) -> StorageAccessProblem | None:
     sign_in = _OAUTH_OUTCOME.search(message)
     if sign_in is not None:
         return _OAUTH_PROBLEMS.get(sign_in[1])
-    if isinstance(exc, PermissionDenied):
+    if isinstance(exc, refusals.PermissionDenied):
         return StorageAccessProblem.DENIED
     return None
 

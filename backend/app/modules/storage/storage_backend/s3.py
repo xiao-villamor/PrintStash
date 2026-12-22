@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import io
 import os
 import re
 import shutil
-import stat as stat_module
 import tempfile
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -33,6 +31,7 @@ if TYPE_CHECKING:
 
 
 from .contracts import (
+    ByteSource,
     CreationReceipt,
     NativeMultipartCapability,
     NativeMultipartHandle,
@@ -45,7 +44,7 @@ from .contracts import (
     StorageConfigurationError,
     StorageObjectInfo,
 )
-from .io import _copy_stream_create_only
+from .io import _copy_stream_create_only, file_backed_size, is_file_object
 
 logger = get_logger(__name__)
 
@@ -89,23 +88,6 @@ def _is_precondition_failure(exc: Exception) -> bool:
     code = str(response.get("Error", {}).get("Code", ""))
     status = response.get("ResponseMetadata", {}).get("HTTPStatusCode")
     return code in _S3_PRECONDITION_CODES or status in {409, 412}
-
-
-def _file_backed_size(src: IO[bytes]) -> int | None:
-    """Bytes left in *src* when it reads a regular file, which needs no spool.
-
-    A file is already seekable and its size is known, which is everything the
-    spool exists to provide. Copying a staged file into a spool first would
-    write it to disk a second time before uploading it.
-    """
-    try:
-        position = src.tell()
-        info = os.fstat(src.fileno())
-    except AttributeError, OSError, io.UnsupportedOperation:
-        return None
-    if not stat_module.S_ISREG(info.st_mode):
-        return None
-    return max(0, info.st_size - position)
 
 
 class _RangeBody(Iterator[bytes]):
@@ -846,7 +828,7 @@ class S3StorageBackend(StorageBackend):
     def write_bytes(self, data: bytes, key: str) -> int:
         return self.create_bytes(data, key).size
 
-    def create_stream(self, src: BinaryIO, key: str) -> CreationReceipt:
+    def create_stream(self, src: ByteSource, key: str) -> CreationReceipt:
         import botocore.exceptions
 
         self._validate_managed_key(key)
@@ -855,10 +837,12 @@ class S3StorageBackend(StorageBackend):
 
         token = uuid.uuid4().hex
         threshold = int(settings.s3_multipart_threshold_mb) * 1024 * 1024
-        size = _file_backed_size(src)
         spool: tempfile.SpooledTemporaryFile[bytes] | None = None
-        body: IO[bytes] = src
-        if size is None:
+        body: IO[bytes]
+        size = file_backed_size(src) if is_file_object(src) else None
+        if size is not None and is_file_object(src):
+            body = src
+        else:
             # An arbitrary stream has no size and may not seek back, so it is
             # spooled; a staged file is uploaded from where it already is.
             spool = tempfile.SpooledTemporaryFile(max_size=threshold)
@@ -935,7 +919,7 @@ class S3StorageBackend(StorageBackend):
         upload_id = created["UploadId"]
         ranges = _part_ranges(size, _UPLOAD_PART_SIZE)
         start = src.tell()
-        file_backed = _file_backed_size(src) is not None
+        file_backed = file_backed_size(src) is not None
 
         def read(offset: int, length: int) -> bytes:
             if file_backed:

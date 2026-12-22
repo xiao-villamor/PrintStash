@@ -1,7 +1,7 @@
 """Capture from the camera itself or through go2rtc's private media API."""
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass, field
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -227,7 +227,7 @@ async def live_frames(
     gateway_url: str,
     name: str,
     registry: GatewayStreams,
-) -> AsyncIterator[Frame]:
+) -> AsyncGenerator[Frame]:
     response_context = (
         gateway_response(
             source,

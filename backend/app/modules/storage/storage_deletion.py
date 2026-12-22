@@ -277,9 +277,11 @@ def prepare_owned_key_deletion(
                         raise UnsafeStorageDeleteError("storage_hash_unavailable")
                     continue
                 info = backend.object_info(receipt.key)
-                matches = info is not None and info.size == receipt.size
-                if matches and receipt.etag is not None:
-                    matches = info.etag == receipt.etag
+                matches = (
+                    info is not None
+                    and info.size == receipt.size
+                    and (receipt.etag is None or info.etag == receipt.etag)
+                )
                 if matches:
                     digest = _content_sha256(backend, receipt.key)
                     if digest is None:
@@ -519,9 +521,9 @@ def process_storage_delete_intents(
         statement = select(StorageDeleteIntent).where(
             or_(
                 and_(
-                    StorageDeleteIntent.status.in_(["pending", "retry"]),
-                    (StorageDeleteIntent.next_attempt_at == None)  # noqa: E711
-                    | (StorageDeleteIntent.next_attempt_at <= now),
+                    col(StorageDeleteIntent.status).in_(["pending", "retry"]),
+                    (col(StorageDeleteIntent.next_attempt_at) == None)  # noqa: E711
+                    | (col(StorageDeleteIntent.next_attempt_at) <= now),
                 ),
                 # Older releases retained already-authorized Guarded objects
                 # without asking the adapter whether safe reclamation is possible.
@@ -534,11 +536,11 @@ def process_storage_delete_intents(
             )
         )
         if intent_ids is not None:
-            statement = statement.where(StorageDeleteIntent.id.in_(intent_ids))
+            statement = statement.where(col(StorageDeleteIntent.id).in_(intent_ids))
         if reclaim_backup is None:
             statement = statement.where(~_addressed_to_backup_storage())
         intents = session.exec(
-            statement.order_by(StorageDeleteIntent.id.asc()).limit(limit)
+            statement.order_by(col(StorageDeleteIntent.id).asc()).limit(limit)
         ).all()
         for intent in intents:
             reclaim = reclaim_backup if _is_backup_receipt(intent) else None

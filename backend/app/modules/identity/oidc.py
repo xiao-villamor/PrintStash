@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode, urlparse
 
+import httpx
 import jwt
 from jwt import InvalidTokenError
 from sqlmodel import Session, select
@@ -81,7 +82,10 @@ async def _post_token(
     basic_auth: tuple[str, str] | None = None,
 ) -> dict[str, Any]:
     response = await get_http_client().post(
-        url, data=payload, auth=basic_auth, timeout=10.0
+        url,
+        data=payload,
+        auth=httpx.USE_CLIENT_DEFAULT if basic_auth is None else basic_auth,
+        timeout=10.0,
     )
     response.raise_for_status()
     value = response.json()
@@ -103,11 +107,12 @@ async def _discovery() -> dict[str, Any]:
     for key in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
         endpoint = document.get(key)
         parsed = urlparse(endpoint) if isinstance(endpoint, str) else None
-        allowed = parsed and (
-            parsed.scheme == "https"
-            or (settings.oidc_allow_insecure_http and parsed.scheme == "http")
+        if parsed is None or not parsed.netloc:
+            raise OIDCError("oidc_invalid_discovery")
+        allowed = parsed.scheme == "https" or (
+            settings.oidc_allow_insecure_http and parsed.scheme == "http"
         )
-        if not allowed or not parsed.netloc:
+        if not allowed:
             raise OIDCError("oidc_invalid_discovery")
     return document
 
