@@ -3629,6 +3629,8 @@
   "A subfolder of this collection would clash with another collection at the destination. Choose another name or destination.": "此合集的某个子文件夹会与目标位置的另一个合集冲突。请选择其他名称或目标位置。",
   "Another change to this folder is in progress. Try again.": "此文件夹正在进行其他更改。请重试。",
   "Tag not found.": "未找到标签。",
+  "Only someone who can edit everything that uses this tag can delete it. Ask an administrator.": "只有能编辑所有使用此标签的内容的人才能删除它。请联系管理员。",
+  "You need edit access to at least one collection to create a tag.": "你需要至少一个合集的编辑权限才能创建标签。",
   "This vault has already been set up.": "此仓库已完成设置。",
   "A user account already exists in this vault.": "此仓库中已存在用户账户。",
   "Cannot write to the data directory. Check filesystem permissions.": "无法写入数据目录。请检查文件系统权限。",

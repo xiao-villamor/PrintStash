@@ -47,9 +47,7 @@ from app.db.models import (
     CollectionRole,
     CollectionTagLink,
     Document,
-    FileTagLink,
     Model,
-    ModelTagLink,
     MultipartModel,
     MultipartModelTagLink,
     Tag,
@@ -64,6 +62,7 @@ from app.modules.library import (
     collection_covers,
     collection_tree,
     library_search,
+    shared_tags,
     taxonomy,
     trash,
 )
@@ -991,17 +990,10 @@ def list_tags(
 )
 def create_tag(
     payload: TagCreate,
-    _: None = Depends(require_auth),
+    current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> TagRead:
-    slug = taxonomy.tag_slug(payload.name)
-    if session.exec(select(Tag).where(Tag.slug == slug)).first():
-        raise HTTPException(status_code=409, detail="tag_already_exists")
-
-    tag = Tag(name=payload.name, slug=slug)
-    session.add(tag)
-    session.commit()
-    session.refresh(tag)
+    tag = shared_tags.create(session, current_user, payload.name)
     return TagRead(id=tag.id, name=tag.name, slug=tag.slug, model_count=0)
 
 
@@ -1014,20 +1006,10 @@ def create_tag(
 )
 def delete_tag(
     tag_id: int,
-    _: None = Depends(require_auth),
+    current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> Response:
-    tag = get_or_404(session, Tag, tag_id, "tag_not_found")
-    session.exec(delete(ModelTagLink).where(ModelTagLink.tag_id == tag_id))  # type: ignore[call-overload]
-    session.exec(delete(CollectionTagLink).where(CollectionTagLink.tag_id == tag_id))
-    session.exec(delete(FileTagLink).where(FileTagLink.tag_id == tag_id))
-    session.exec(
-        delete(MultipartModelTagLink).where(MultipartModelTagLink.tag_id == tag_id)
-    )
-    tag.deleted_at = utcnow()
-    session.add(tag)
-    content_changed(session, "tag", [tag_id])
-    session.commit()
+    shared_tags.remove(session, current_user, tag_id)
     return Response(status_code=204)
 
 

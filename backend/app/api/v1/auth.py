@@ -102,7 +102,12 @@ def auth_providers() -> AuthProvidersRead:
     )
 
 
-@router.get("/oidc/login", dependencies=[Depends(_login_rate_limit)])
+@router.get(
+    "/oidc/login",
+    status_code=status.HTTP_302_FOUND,
+    response_class=RedirectResponse,
+    dependencies=[Depends(_login_rate_limit)],
+)
 async def oidc_login(request: Request) -> RedirectResponse:
     redirect_uri = oidc.callback_uri(str(request.url_for("oidc_callback")))
     try:
@@ -119,7 +124,12 @@ async def oidc_login(request: Request) -> RedirectResponse:
     return response
 
 
-@router.get("/oidc/callback", name="oidc_callback")
+@router.get(
+    "/oidc/callback",
+    name="oidc_callback",
+    status_code=status.HTTP_302_FOUND,
+    response_class=RedirectResponse,
+)
 async def oidc_callback(
     request: Request,
     code: str | None = None,

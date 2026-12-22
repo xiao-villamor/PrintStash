@@ -1,0 +1,216 @@
+"""Every published operation, sent generated requests as each of the four roles.
+
+Contract: whatever a caller sends, the API does not fail, answers with what it
+published, changes nothing when it refuses, and gives no role more than its
+permission. The requests come from the OpenAPI document and a fixed seed, so a
+run is repeatable; a run that did not reach every operation fails as inconclusive.
+
+``tests/api_fuzz`` holds the vault, the requests and the rules. The guide in
+``.agents/skills/run-tests`` says how to replay a finding and write its regression.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import JSONResponse
+
+from app.db.models import Collection
+from app.db.session import get_session_factory
+from tests.api_fuzz.campaign import Campaign, Network, Verdict
+from tests.api_fuzz.generation import Depth
+from tests.api_fuzz.installation import installed
+from tests.api_fuzz.rows import HIDDEN
+from tests.api_fuzz.rules import LEFT_OUT, Role, Rule
+from tests.factories import build_tag
+
+STORED_REQUEST = os.environ.get("PRINTSTASH_API_FUZZ_REQUEST")
+SEED = 1120
+SECONDS = 170
+SHARES = 4
+ROLES = (Role.ADMINISTRATOR, Role.OPERATOR, Role.VIEWER, Role.ANONYMOUS)
+FAULTY_OPERATIONS = {
+    (Role.ADMINISTRATOR, "POST /error", Rule.SERVER_ERROR),
+    (Role.ADMINISTRATOR, "GET /contract", Rule.CONTRACT),
+    (Role.ADMINISTRATOR, "POST /refusal/{row}", Rule.REFUSED_CHANGE),
+    (Role.ADMINISTRATOR, "POST /stranded", Rule.CONSISTENCY),
+    (Role.VIEWER, "GET /hidden", Rule.PERMISSION),
+    (Role.VIEWER, "GET /guarded", Rule.PERMISSION),
+}
+
+
+@dataclass(frozen=True)
+class Share:
+    """The part of the operations one test sends, so that they run in parallel."""
+
+    index: int
+
+    def __str__(self) -> str:
+        return f"share-{self.index + 1}-of-{SHARES}"
+
+
+@pytest.fixture(autouse=True)
+def block_real_network(monkeypatch: pytest.MonkeyPatch) -> Network:
+    """Refuse every connection the way an unreachable host does."""
+    network = Network()
+    network.install(monkeypatch)
+    return network
+
+
+@pytest.fixture
+def campaign_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, block_real_network: Network
+) -> Callable[..., object]:
+    """Install a vault without the optional storage driver, as the lite image is."""
+    monkeypatch.setitem(sys.modules, "opendal", None)
+
+    @contextmanager
+    def on(application: FastAPI, **clock: Callable[[], float]) -> Iterator[Campaign]:
+        with installed(tmp_path) as installation:
+            yield Campaign(application, installation, block_real_network, **clock)
+
+    return on
+
+
+def _faulty() -> FastAPI:
+    """An application that breaks each rule on one route."""
+    application = FastAPI()
+
+    def require_superuser() -> None:
+        """Named like the guard the rules look for, and guards nothing."""
+
+    @application.post("/error")
+    def error() -> int:
+        raise RuntimeError("a fault")
+
+    @application.get("/contract", response_model=int)
+    def contract() -> JSONResponse:
+        return JSONResponse("text")
+
+    @application.post("/refusal/{row}")
+    def refusal(row: int) -> int:
+        with get_session_factory().session() as session:
+            build_tag(session, name="left behind")
+        raise HTTPException(409, "refused")
+
+    @application.post("/stranded")
+    def stranded() -> int:
+        with get_session_factory().session() as session:
+            folder = session.get_one(Collection, 2)
+            folder.parent_id = 4
+            session.add(folder)
+            session.commit()
+        return 1
+
+    @application.get("/hidden")
+    def hidden() -> str:
+        return HIDDEN
+
+    @application.get("/guarded", dependencies=[Depends(require_superuser)])
+    def guarded() -> int:
+        return 1
+
+    @application.get("/sound/{row}")
+    def sound(row: int) -> int:
+        return row
+
+    return application
+
+
+@dataclass(frozen=True)
+class Stored:
+    """One request a failure printed, sent instead of the campaign."""
+
+    request: str
+
+    def __str__(self) -> str:
+        return "stored-request"
+
+
+class TestPublishedOperations:
+    @pytest.mark.parametrize(
+        "work",
+        [Stored(STORED_REQUEST)] if STORED_REQUEST else map(Share, range(SHARES)),
+        ids=str,
+    )
+    def test_every_answer_keeps_the_rules(
+        self, app: FastAPI, campaign_on, work: Share | Stored
+    ) -> None:
+        with campaign_on(app) as campaign:
+            if isinstance(work, Stored):
+                report, expected = campaign.replay(work.request), 0.0
+            else:
+                labels = campaign.labels()[work.index :: SHARES]
+                report = campaign.explore(
+                    ROLES, labels, seed=SEED, depth=Depth(1, 0), seconds=SECONDS
+                )
+                expected = len(labels) * 0.4
+
+        assert report.verdict is Verdict.CLEAN, str(report)
+        assert len(report.accepted) >= expected
+
+    def test_the_operations_left_out_are_still_published(self, app: FastAPI) -> None:
+        published = {
+            f"{method.upper()} {path}"
+            for path, item in app.openapi()["paths"].items()
+            for method in item
+        }
+
+        assert LEFT_OUT.keys() <= published
+
+
+class TestCampaign:
+    def test_reports_each_broken_rule_once(self, campaign_on) -> None:
+        with campaign_on(_faulty()) as campaign:
+            reports = [
+                campaign.explore(
+                    [role], labels, seed=SEED, depth=Depth(1, 0), seconds=SECONDS
+                )
+                for role, labels in (
+                    (
+                        Role.ADMINISTRATOR,
+                        [x for x in campaign.labels() if x != "GET /hidden"],
+                    ),
+                    (Role.VIEWER, ["GET /hidden", "GET /guarded", "GET /sound/{row}"]),
+                )
+            ]
+
+        found = [
+            (f.role, f.request.operation, f.rule) for r in reports for f in r.findings
+        ]
+        assert sorted(found) == sorted(FAULTY_OPERATIONS)
+
+    def test_running_out_of_time_is_inconclusive(self, campaign_on) -> None:
+        ticks = iter(range(1000))
+        with campaign_on(_faulty(), clock=lambda: float(next(ticks))) as campaign:
+            report = campaign.explore(
+                [Role.ADMINISTRATOR],
+                ["GET /sound/{row}", "GET /guarded"],
+                seed=SEED,
+                depth=Depth(1, 0),
+                seconds=3,
+            )
+
+        assert report.verdict is Verdict.INCONCLUSIVE
+        assert "out of time before 2 operations" in str(report)
+
+    def test_a_finding_replays_from_what_the_report_prints(self, campaign_on) -> None:
+        with campaign_on(_faulty()) as campaign:
+            explored = campaign.explore(
+                [Role.ADMINISTRATOR],
+                ["POST /refusal/{row}"],
+                seed=SEED,
+                depth=Depth(1, 0),
+                seconds=SECONDS,
+            )
+            stored = str(explored).partition("PRINTSTASH_API_FUZZ_REQUEST='")[2]
+            replayed = campaign.replay(stored.partition("'")[0])
+
+        assert replayed.findings == explored.findings

@@ -30,7 +30,7 @@ import { LibraryItemLink } from "@/features/library/navigation";
 import { knownOrigin, useLibraryEntry } from "@/features/library/navigation-state";
 import { useOutlinerEntries } from "@/lib/queries";
 import { queryKeys } from "@/lib/query-client";
-import { aCollection, aFilePlate, aMetadata } from "@/test-support/factories";
+import { aCollection, aFilePlate, aMetadata, aTag } from "@/test-support/factories";
 import { similarityStatus } from "@/test-support/similarity";
 import { collectionTreeRoutes } from "@/test-support/collection-tree";
 import {
@@ -330,6 +330,48 @@ describe("ModelDetail", () => {
       await user.type(field, "Changed");
       await user.tab();
       expect(await screen.findByRole("heading", { level: 1, name: "Changed" })).toBeVisible();
+    });
+
+    it("explains in one sentence why a shared tag cannot be deleted", async () => {
+      const user = userEvent.setup();
+      const tags = [aTag({ id: 7, name: "Common", slug: "common" })];
+      const app = renderDetail({
+        seed: [[queryKeys.tags, tags]],
+        routes: {
+          "GET /api/v1/tags": json(tags),
+          "DELETE /api/v1/tags/7": json({ detail: "tag_delete_forbidden" }, 403),
+        },
+      });
+      await openEdit(user);
+      await user.type(screen.getByRole("combobox", { name: "Model tags" }), "Comm");
+      await user.click(screen.getByRole("button", { name: "Delete tag Common" }));
+      await user.click(
+        within(await screen.findByRole("dialog", { name: "Delete tag?" })).getByRole("button", {
+          name: "Delete",
+        }),
+      );
+
+      expect(
+        await screen.findByText(
+          "Only someone who can edit everything that uses this tag can delete it. Ask an administrator.",
+        ),
+      ).toBeVisible();
+      expect(app.requestsWithMethod("DELETE")).toHaveLength(1);
+    });
+
+    it("leaves a refused new tag unselected, with the reason", async () => {
+      const user = userEvent.setup();
+      renderDetail({
+        routes: { "POST /api/v1/tags": json({ detail: "tag_create_forbidden" }, 403) },
+      });
+      await openEdit(user);
+      await user.type(screen.getByRole("combobox", { name: "Model tags" }), "Fresh");
+      await user.click(screen.getByRole("option", { name: /Create "Fresh"/ }));
+
+      expect(
+        await screen.findByText("You need edit access to at least one collection to create a tag."),
+      ).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Remove Fresh" })).not.toBeInTheDocument();
     });
 
     it("prevents an empty title save inside the editor", async () => {

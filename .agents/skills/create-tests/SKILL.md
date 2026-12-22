@@ -84,6 +84,7 @@ quietly correct it inside a behavior-preserving refactor.
 | --- | --- |
 | Pure value, transition policy, parser, or calculation | Unit. Keep the DB and network outside the test. |
 | SQL, HTTP authorization and validation, composition, or persisted effects | Integration with real app seams and SQLite. Use PostgreSQL or another real resource when its semantics are the contract. |
+| A finding of the generated API campaign, or a new published operation | The campaign covers it from the schema. Write its regression as [the campaign guide](../run-tests/references/running-tests.md#when-the-api-campaign-fails) says. |
 | Provider, storage, or engine protocol | Contract with the normal client and contract-enforcing transport or real service. Use its defined failure controls. |
 | Headline product behavior or recovery spanning several components | Backend e2e or real-backend Playwright according to the user entry point. |
 | React state, rendering, or controls | Vitest with the existing React, Query, router, or HTTP harness. Use Playwright when browser behavior, persistence, or the full journey is the promise. |

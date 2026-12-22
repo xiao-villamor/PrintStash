@@ -2,12 +2,29 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.core import config
 from app.core.config import _overlay
+
+
+@pytest.fixture
+def failing_client(app: FastAPI) -> Iterator[TestClient]:
+    """The shared application with a route that fails, for this test only."""
+
+    def boom() -> None:
+        raise RuntimeError("secret traceback details")
+
+    app.add_api_route("/__test__/boom", boom, include_in_schema=False)
+    route = app.router.routes[-1]
+    try:
+        yield TestClient(app, raise_server_exceptions=False)
+    finally:
+        app.router.routes.remove(route)
 
 
 class TestOpenApiContract:
@@ -104,40 +121,35 @@ class TestSchemaStrictness:
         assert response.status_code == 422
         assert response.json()["detail"] == "request_validation_failed"
 
-    @staticmethod
-    def _boom(app: FastAPI) -> TestClient:
-        if not any(
-            getattr(route, "path", None) == "/__test__/boom" for route in app.routes
-        ):
-
-            @app.get("/__test__/boom")
-            def boom() -> None:
-                raise RuntimeError("secret traceback details")
-
-        return TestClient(app, raise_server_exceptions=False)
-
-    def test_unhandled_errors_return_stable_json(self, app: FastAPI) -> None:
-        response = self._boom(app).get("/__test__/boom")
+    def test_unhandled_errors_return_stable_json(
+        self, failing_client: TestClient
+    ) -> None:
+        response = failing_client.get("/__test__/boom")
 
         assert response.status_code == 500
         assert response.json()["detail"] == "internal_server_error"
         assert "secret traceback details" not in response.text
 
-    def test_unhandled_errors_give_the_caller_a_reference(self, app: FastAPI) -> None:
-        response = self._boom(app).get("/__test__/boom")
+    def test_unhandled_errors_give_the_caller_a_reference(
+        self, failing_client: TestClient
+    ) -> None:
+        response = failing_client.get("/__test__/boom")
 
         reference = response.json()["request_id"]
         assert reference
         assert response.headers["X-Request-ID"] == reference
 
     def test_unhandled_errors_log_the_traceback_under_that_reference(
-        self, app: FastAPI, monkeypatch: pytest.MonkeyPatch, caplog
+        self,
+        failing_client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog,
     ) -> None:
         # Production runs at INFO; the log, not the response, carries the cause.
         monkeypatch.setitem(_overlay, "log_level", "INFO")
 
         with caplog.at_level("ERROR", logger="app.main"):
-            response = self._boom(app).get("/__test__/boom")
+            response = failing_client.get("/__test__/boom")
 
         (record,) = [
             r for r in caplog.records if "unhandled request error" in r.message

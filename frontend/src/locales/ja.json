@@ -3629,6 +3629,8 @@
   "A subfolder of this collection would clash with another collection at the destination. Choose another name or destination.": "このコレクションのサブフォルダーが移動先の別のコレクションと競合します。別の名前か移動先を選んでください。",
   "Another change to this folder is in progress. Try again.": "このフォルダーへの別の変更が進行中です。もう一度お試しください。",
   "Tag not found.": "タグが見つかりません。",
+  "Only someone who can edit everything that uses this tag can delete it. Ask an administrator.": "このタグを使用しているすべての項目を編集できる人だけが削除できます。管理者に依頼してください。",
+  "You need edit access to at least one collection to create a tag.": "タグを作成するには、少なくとも1つのコレクションの編集権限が必要です。",
   "This vault has already been set up.": "この保管庫はすでにセットアップされています。",
   "A user account already exists in this vault.": "この保管庫にはすでにユーザーアカウントがあります。",
   "Cannot write to the data directory. Check filesystem permissions.": "データディレクトリに書き込めません。ファイルシステムの権限を確認してください。",

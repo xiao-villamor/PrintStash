@@ -59,17 +59,6 @@ SIMILARITY_RESPONSES = {
 def _canonical_contract() -> str:
     document = copy.deepcopy(app.openapi())
 
-    # Some tests install deliberately failing, test-only routes on the shared
-    # FastAPI instance. They are not part of the product contract and pytest's
-    # randomized order must not make the snapshot depend on when they ran.
-    paths = document.get("paths")
-    if isinstance(paths, dict):
-        document["paths"] = {
-            path: operations
-            for path, operations in paths.items()
-            if not path.startswith("/__test__/")
-        }
-
     # Release metadata changes independently of endpoint compatibility.
     info = document.get("info")
     if isinstance(info, dict):
@@ -90,6 +79,22 @@ class TestOpenapi:
             "OpenAPI contract changed. Review the diff; if the change is intentional, "
             f"regenerate the fixture with:\n{REGENERATE_COMMAND}"
         )
+
+    @pytest.mark.parametrize(
+        ("method", "path", "status"),
+        [
+            ("delete", "/api/v1/admin/{resource}/{resource_id}", "204"),
+            ("get", "/api/v1/auth/oidc/login", "302"),
+            ("get", "/api/v1/auth/oidc/callback", "302"),
+        ],
+        ids=["admin-delete", "oidc-login", "oidc-callback"],
+    )
+    def test_publishes_the_status_a_bodyless_answer_has(
+        self, method: str, path: str, status: str
+    ) -> None:
+        responses = app.openapi()["paths"][path][method]["responses"]
+
+        assert [code for code in responses if code < "400"] == [status]
 
     def test_regeneration_hint_names_this_module(self) -> None:
         # Run from backend/, the command must reach the snapshot test itself.

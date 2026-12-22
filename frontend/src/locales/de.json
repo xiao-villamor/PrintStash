@@ -3639,6 +3639,8 @@
   "A subfolder of this collection would clash with another collection at the destination. Choose another name or destination.": "Ein Unterordner dieser Sammlung würde am Ziel mit einer anderen Sammlung kollidieren. Wähle einen anderen Namen oder ein anderes Ziel.",
   "Another change to this folder is in progress. Try again.": "Eine andere Änderung an diesem Ordner läuft gerade. Versuche es erneut.",
   "Tag not found.": "Tag nicht gefunden.",
+  "Only someone who can edit everything that uses this tag can delete it. Ask an administrator.": "Nur wer alles bearbeiten darf, was diesen Tag verwendet, kann ihn löschen. Wende dich an einen Administrator.",
+  "You need edit access to at least one collection to create a tag.": "Du brauchst Bearbeitungsrechte für mindestens eine Sammlung, um einen Tag zu erstellen.",
   "This vault has already been set up.": "Dieser Vault wurde bereits eingerichtet.",
   "A user account already exists in this vault.": "In diesem Vault existiert bereits ein Benutzerkonto.",
   "Cannot write to the data directory. Check filesystem permissions.": "Schreiben in das Datenverzeichnis nicht möglich. Prüfe die Dateisystemberechtigungen.",

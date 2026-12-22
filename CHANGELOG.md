@@ -65,6 +65,11 @@
 - Vault cleanup now leaves pending remote backup deletions for the backup service to retry. Previously, cleanup could block a retry by checking the backup against the Vault’s storage provider.
 - Vault audits list remote backup deletions that 0.15.0 to 0.17.1 stopped by mistake. An administrator can retry each one; PrintStash shows which copy it is, deletes only the exact version it can still prove, and keeps it if another backup may use it. [Recover a stopped deletion](docs/disaster-recovery.md#backup-deletions-stopped-by-an-earlier-release)
 - **Recreate all images** in Settings stops submitting requests when the account changes. Late notifications stay out of the next session. Background work refreshes even if the server accepts the angle views and then rejects the thumbnail request.
+- **Tags.** Deleting a tag now needs edit access to everything that uses it, including items in Trash, or an administrator. Creating one needs edit access to at least one collection. Previously, any signed-in account could delete a tag from the whole library. The page says why a tag was refused.
+- **Similar Models.** On SQLite, a decision about two similar Models by anyone but an administrator is now saved with its record and confirmed. Previously it was saved but answered that the Models had changed.
+- **Multipart models.** A part that lists a Model with a zero or negative number is refused as an invalid request instead of ending in a server error.
+- **Start a print.** When the start of a file stored only on the printer is refused because of its filament assignment, PrintStash no longer leaves an empty placeholder Model and file behind.
+- **API description.** The published OpenAPI document now states the real answers of permanently deleting an item as an administrator (204) and of the single sign-on redirects (302).
 - Rotating a phone while the library is still scrolling keeps the focused card on screen.
 - A swipe over a 3D preview scrolls the page while the model is still loading. Previously the preview captured the swipe until it finished.
 - Destructive confirmation buttons are high-contrast again in both themes, including on hover.

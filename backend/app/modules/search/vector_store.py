@@ -30,7 +30,6 @@ from sqlmodel import Session, col, select
 from app.core.time import utcnow
 from app.db.models import EmbeddingSpace, IndexGeneration, PassageVector
 from app.db.session import SessionFactory
-from app.db.transactions import begin_write
 from app.modules.search import vector_index
 
 
@@ -90,7 +89,7 @@ def _validate_stored_space(row: EmbeddingSpace, contract: SpaceContract) -> None
             and row.normalization == contract.normalization
             and row.recipe_json == contract.render_recipe
         )
-    except (ValueError, TypeError, EmbeddingError):
+    except ValueError, TypeError, EmbeddingError:
         consistent = False
     if not consistent:
         raise EmbeddingError("embedding_space_corrupt")
@@ -241,10 +240,6 @@ def publish(
         ],
         values,
     )
-    # Python's legacy SQLite transaction mode recognizes INSERT but not WITH
-    # ... INSERT. Authorized sources use CTEs: explicitly open the transaction
-    # so a caller rollback cannot leave a vector committed on its own.
-    begin_write(session)
     connection = session.connection()
     result = connection.execute(
         statement.on_conflict_do_update(

@@ -227,6 +227,25 @@ class TestMultipartModels:
             == before
         )
 
+    @pytest.mark.parametrize("model_id", [0, -1])
+    @pytest.mark.parametrize("method", ["POST", "PUT"])
+    def test_rejects_a_member_that_is_no_row_number(
+        self, client, auth_headers, make_multipart_model, method, model_id
+    ):
+        url = "/api/v1/multipart-models"
+        if method == "PUT":
+            url += f"/{make_multipart_model().id}"
+
+        response = client.request(
+            method,
+            url,
+            json={"name": "Set", "parts": [{"name": "Leg", "model_ids": [model_id]}]},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "request_validation_failed"
+
     def test_create_bounds_initial_parts(self, client, auth_headers):
         response = client.post(
             "/api/v1/multipart-models",

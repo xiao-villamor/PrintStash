@@ -14,7 +14,9 @@ from app.db.models import (
     CollectionRole,
     GeometryFingerprint,
     IndexGeneration,
+    Model,
     MultipartModel,
+    SimilarityCandidate,
     SimilarityCandidateObservation,
     SimilarityReviewDecision,
     SimilarityRun,
@@ -1255,6 +1257,61 @@ class TestDecideCandidate:
         assert response.json()["resolution_kind"] == "multipart"
         assert response.json()["target_id"] == created.id
         assert response.json()["candidate"]["summary"] == {"composition": [part]}
+
+    @pytest.fixture
+    def editor(self, db_session, make_user, make_collection, current_pair):
+        """An account whose only authority over the pair is EDIT on its collection."""
+        shared = make_collection("Shared pair")
+        for model_id in (current_pair.model_a_id, current_pair.model_b_id):
+            db_session.get_one(Model, model_id).collection_id = shared.id
+        db_session.commit()
+        user = make_user("pair-editor")
+        grant_collection_role(db_session, user, shared, CollectionRole.EDIT)
+        return user
+
+    def test_saves_the_decision_of_an_editor_with_its_record(
+        self, client, headers_for, db_session, current_pair, editor
+    ):
+        response = client.post(
+            f"{self.path(current_pair)}/decision",
+            json={"action": "later", "version": 1, "request_id": "editor"},
+            headers=headers_for(editor),
+        )
+
+        assert response.status_code == 200, response.text
+        db_session.expire_all()
+        assert db_session.get_one(SimilarityCandidate, current_pair.id).version == 2
+        record = db_session.exec(select(SimilarityReviewDecision)).one()
+        assert (record.actor_id, record.after_state) == (editor.id, "later")
+
+    def test_changes_nothing_when_access_ends_before_the_write(
+        self, client, headers_for, db_session, current_pair, editor
+    ):
+        """The write checks access again; a reader that lost it gets a conflict."""
+        headers = headers_for(editor)
+        engine = db_session.get_bind()
+
+        def revoke(connection, cursor, statement, parameters, context, many):
+            if context is not None and context.isupdate:
+                cursor.execute("DELETE FROM collection_permissions")
+                cursor.connection.commit()
+
+        event.listen(engine, "before_cursor_execute", revoke)
+        try:
+            response = client.post(
+                f"{self.path(current_pair)}/decision",
+                json={"action": "later", "version": 1, "request_id": "revoked"},
+                headers=headers,
+            )
+        finally:
+            event.remove(engine, "before_cursor_execute", revoke)
+
+        assert response.status_code == 409, response.text
+        assert response.json() == {"detail": "similarity_version_conflict"}
+        db_session.expire_all()
+        candidate = db_session.get_one(SimilarityCandidate, current_pair.id)
+        assert (candidate.version, candidate.review_state) == (1, "open")
+        assert db_session.exec(select(SimilarityReviewDecision)).all() == []
 
     def test_conceals_a_pair_the_account_cannot_edit(
         self, client, user_headers, db_session, current_pair

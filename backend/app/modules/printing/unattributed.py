@@ -10,7 +10,10 @@ from app.db.models import (
 
 
 def ensure_unattributed_artifact(session: Session) -> tuple[int, int]:
-    """Return (file_id, model_id) of lazily-created external job sentinel rows."""
+    """Return (file_id, model_id) of lazily-created external job sentinel rows.
+
+    They join the caller's transaction: a refused start must not leave them.
+    """
     from app.db.models import (
         SENTINEL_FILE_HASH,
         SENTINEL_MODEL_HASH,
@@ -26,8 +29,7 @@ def ensure_unattributed_artifact(session: Session) -> tuple[int, int]:
             hash=SENTINEL_MODEL_HASH,
         )
         session.add(model)
-        session.commit()
-        session.refresh(model)
+        session.flush()
     assert model.id is not None
 
     f = session.exec(select(File).where(File.sha256 == SENTINEL_FILE_HASH)).first()
@@ -42,8 +44,7 @@ def ensure_unattributed_artifact(session: Session) -> tuple[int, int]:
             sha256=SENTINEL_FILE_HASH,
         )
         session.add(f)
-        session.commit()
-        session.refresh(f)
+        session.flush()
 
     assert f.id is not None
     return f.id, model.id

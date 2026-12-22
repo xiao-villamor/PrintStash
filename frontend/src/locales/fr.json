@@ -3639,6 +3639,8 @@
   "A subfolder of this collection would clash with another collection at the destination. Choose another name or destination.": "Un sous-dossier de cette collection entrerait en conflit avec une autre collection à la destination. Choisissez un autre nom ou une autre destination.",
   "Another change to this folder is in progress. Try again.": "Une autre modification de ce dossier est en cours. Réessayez.",
   "Tag not found.": "Étiquette introuvable.",
+  "Only someone who can edit everything that uses this tag can delete it. Ask an administrator.": "Seule une personne pouvant modifier tout ce qui utilise cette étiquette peut la supprimer. Demandez à un administrateur.",
+  "You need edit access to at least one collection to create a tag.": "Vous devez pouvoir modifier au moins une collection pour créer une étiquette.",
   "This vault has already been set up.": "Ce coffre-fort a déjà été configuré.",
   "A user account already exists in this vault.": "Un compte utilisateur existe déjà dans ce coffre-fort.",
   "Cannot write to the data directory. Check filesystem permissions.": "Impossible d’écrire dans le répertoire de données. Vérifiez les permissions du système de fichiers.",

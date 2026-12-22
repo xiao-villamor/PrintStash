@@ -129,6 +129,30 @@ the lane, and if it does not reproduce a second time say so plainly and note the
 test name rather than declaring it fixed. A flake reported honestly is data; a
 flake silently re-run until green is a lie with a green tick on it.
 
+### When the API campaign fails
+
+`tests/integration/main/test_api_schema.py` sends generated requests to every
+published operation as an administrator, an operator, a viewer and an anonymous
+caller, from one fixed seed. It runs in `PR gate`. Its failure names the
+operation, the role, the broken rule and the smallest request that breaks it.
+
+1. **Replay** it: copy the `PRINTSTASH_API_FUZZ_REQUEST='…'` line of the failure
+   in front of
+   `uv run pytest tests/integration/main/test_api_schema.py -k every_answer -n 0`
+   in `backend/`. The request is sent alone to a fresh vault, so it needs no
+   earlier step.
+2. **Decide whose fault it is.** A state no installation can have is a fault of
+   `tests/api_fuzz/rows.py`: correct the vault. Everything else is a defect.
+3. **Write the regression** in the module that owns the operation, with
+   [create-tests](../../create-tests/SKILL.md): build only the rows the request
+   names through the factories, send it with the ordinary `client`, and assert
+   the status and the stored state a caller should get. Watch it go red, then
+   fix the defect and replay the request again.
+
+`inconclusive` means time ran out before the operations it names: treat them as
+untested and find what became slow. `LEFT_OUT` in `tests/api_fuzz/rules.py` lists
+the operations no campaign sends, each with its reason.
+
 ## The recurring failures, and what each one actually is
 
 These are the ones that cost real time in this repo. The symptom is almost never
