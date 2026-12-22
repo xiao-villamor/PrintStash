@@ -357,6 +357,9 @@ const ERROR_MESSAGES = {
   project_conversion_unavailable:
     "This PrintStash server was built without the slicer project converter. Download the original instead.",
   backup_retry_cancelled: "The retry was cancelled before it published a copy.",
+  backup_deletion_evidence_missing: "maintenance.backupDeletionEvidenceMissing",
+  backup_deletion_target_unavailable: "maintenance.backupDeletionTargetUnavailable",
+  backup_deletion_pending: "maintenance.backupDeletionPending",
   backup_remote_delete_unverified:
     "This remote backup changed or couldn't be verified, so it was not deleted.",
   // General

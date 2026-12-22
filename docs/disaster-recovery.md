@@ -97,6 +97,45 @@ destination while one is queued or running answers 409
 `backup_retry_in_progress`. An interrupted Job's next attempt settles the run it
 left open.
 
+## Backup Deletions Stopped By An Earlier Release
+
+Releases 0.15.0 to 0.17.1 could stop the deletion of a remote backup copy by
+checking it against the Vault's own storage. The copy stays in the bucket but is
+no longer listed as an owned backup. Upgrading prevents new cases but never
+resumes the old ones by itself.
+
+1. Upgrade, then create a backup and verify it.
+2. Connect the destination that holds the copy, with the endpoint, region,
+   bucket and folder it had when the backup was deleted. A remote
+   connection that was removed and created again is a different destination, even
+   with the same settings. Rotated credentials are fine.
+3. Open **Settings → Maintenance** and select **Run quick check**. Each stopped
+   deletion is listed as **Backup deletion was stopped by mistake** with its
+   archive name, destination, location, version ID and the date the deletion was
+   requested. The check reads only the database for these entries.
+4. Select **Delete backup version** on one entry, compare those details in the
+   dialog and confirm. PrintStash checks the retired ownership record, the
+   provider, the location and the exact version before it contacts the
+   destination, then deletes that version. Other versions with the same name
+   stay. There is no bulk action.
+
+PrintStash keeps the version while another backup in this installation may use
+it, even through a different connection. It cannot see other installations: if
+one shares the bucket and uses that version, it loses it too.
+
+| Result | What it means |
+| --- | --- |
+| Repair completed | The destination accepted the deletion, or that version was already gone. |
+| `backup_deletion_pending` | The destination did not confirm. The hourly cleanup retries the same version. Repeating **Delete backup version** does not contact the destination early. |
+| `backup_deletion_target_unavailable` | The destination is missing, disabled or different. Nothing was deleted. Restore its settings and repeat step 4. |
+| No **Delete backup version** button, or `backup_deletion_evidence_missing` | The version cannot be proven, or another backup may still use it. PrintStash keeps the copy. |
+
+PrintStash never deletes a copy it cannot prove. Before removing one with your
+provider's own tools, find it by the location and version ID in the entry and
+compare them with the backups you want to keep. The date in the entry is when
+the deletion was requested, not when the copy was uploaded. Do not edit the
+`storage_delete_intents` table: a blocked row can also be a genuine refusal.
+
 ## Create A Backup Before Risky Work
 
 Via API:
