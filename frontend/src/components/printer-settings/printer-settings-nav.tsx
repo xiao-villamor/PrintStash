@@ -1,0 +1,41 @@
+import { uiText } from "@/lib/locale";
+import type { PrinterSettingsSectionId, UnsavedPrinterSettings } from "./printer-settings-draft";
+
+/** Jumps to a section and marks the ones holding an unsaved edit. */
+export function PrinterSettingsNav({
+  unsaved,
+  canEdit,
+}: {
+  unsaved: UnsavedPrinterSettings;
+  canEdit: boolean;
+}) {
+  const sections: { id: PrinterSettingsSectionId; label: string }[] = [
+    { id: "identity", label: uiText("Identity & routing") },
+    { id: "connection", label: uiText("Connection") },
+    ...(canEdit ? [{ id: "costing" as const, label: uiText("Print costing") }] : []),
+    { id: "scheduling", label: uiText("Scheduling & release") },
+    { id: "notes", label: uiText("Operator notes") },
+  ];
+  return (
+    <nav aria-label={uiText("Settings sections")} className="printer-settings-nav">
+      {sections.map(({ id, label }) => (
+        <button
+          key={id}
+          type="button"
+          onClick={() =>
+            document.getElementById(`printer-settings-${id}`)?.scrollIntoView({ block: "start" })
+          }
+        >
+          {label}
+          {unsaved[id] && (
+            <span
+              role="img"
+              aria-label={uiText("Unsaved changes")}
+              className="size-1.5 shrink-0 rounded-full bg-primary"
+            />
+          )}
+        </button>
+      ))}
+    </nav>
+  );
+}
