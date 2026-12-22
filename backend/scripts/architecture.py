@@ -7,14 +7,28 @@ edges are excluded from cycles but still checked for private implementation use.
 Owner contracts compare owners rather than files: two owners can depend on each
 other through unrelated files without any file-level cycle. Such a mutual
 dependency is coupling evidence, not proof of an import-time cycle.
+
+The recorded contracts above allow no private use between owners. Everywhere in
+`app`, a name `_x` is private to the module that defines it, and a module or
+package `_m` is private to the package that contains it. Other uses are a debt
+that may only shrink:
+
+    uv run python scripts/architecture.py --base "$(git merge-base origin/main HEAD)"
+    uv run python scripts/architecture.py --list-private
+
+The base commit is the record, so removing a use needs no bookkeeping. Private
+members reached through a value rather than an import are not seen.
 """
 
 from __future__ import annotations
 
+import argparse
 import ast
 import json
-from collections import defaultdict
-from collections.abc import Mapping
+import subprocess
+import sys
+from collections import Counter, defaultdict
+from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -60,7 +74,9 @@ def module_name(path: Path, root: Path) -> str:
     return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
 
 
-def imports(source: str, name: str, *, package: bool = False) -> set[Dependency]:
+def imports(
+    source: str, name: str, *, package: bool = False, filename: str = "<unknown>"
+) -> set[Dependency]:
     result: set[Dependency] = set()
 
     class Visitor(ast.NodeVisitor):
@@ -135,7 +151,7 @@ def imports(source: str, name: str, *, package: bool = False) -> set[Dependency]
                 )
             self.generic_visit(node)
 
-    Visitor().visit(ast.parse(source))
+    Visitor().visit(ast.parse(source, filename))
     return result
 
 
@@ -265,6 +281,83 @@ def violations(dependencies: set[Dependency]) -> set[str]:
     }
 
 
+def _is_private(part: str) -> bool:
+    """`_name`, but neither `__name__` nor the `_name_` that enum reserves."""
+    return part.startswith("_") and not part.endswith("_") and part[1:2] != "_"
+
+
+def _breaks_privacy(dependency: Dependency, modules: Set[str]) -> bool:
+    parts = [*dependency.target.split("."), *filter(None, [dependency.symbol])]
+    defining = ""
+    for depth, part in enumerate(parts, start=1):
+        name = ".".join(parts[:depth])
+        if name in modules:
+            defining = name
+            package = ".".join(parts[: depth - 1])
+            if _is_private(part) and not _within(dependency.source, package):
+                return True
+        elif _is_private(part) and dependency.source != defining:
+            return True
+    return False
+
+
+def outside_private_uses(
+    dependencies: set[Dependency], modules: Set[str]
+) -> set[Dependency]:
+    """Private names used outside their module, or modules outside their package."""
+    return {
+        dependency
+        for dependency in dependencies
+        if dependency.target.split(".")[0] == "app"
+        and _breaks_privacy(dependency, modules)
+    }
+
+
+def new_private_uses(before: set[Dependency], after: set[Dependency]) -> list[str]:
+    """Uses the change adds, letting a use of the same name move between files."""
+    removed = Counter(dependency.symbol for dependency in before - after)
+    added = []
+    for dependency in sorted(after - before):
+        if removed[dependency.symbol]:
+            removed[dependency.symbol] -= 1
+        else:
+            added.append(dependency.private_key)
+    return added
+
+
+def _git(root: Path, *arguments: str) -> str:
+    return subprocess.run(
+        ["git", *arguments], cwd=root, capture_output=True, text=True, check=True
+    ).stdout
+
+
+def private_uses_at(
+    root: Path, commit: str, only: set[str] | None = None
+) -> set[Dependency]:
+    """Read one commit; `only` limits which sources are parsed."""
+    listing = _git(root, "ls-tree", "-r", "-z", "--name-only", commit, "--", "app")
+    files = {name for name in listing.split("\0") if name.endswith(".py")}
+    modules = {module_name(root / file, root) for file in files}
+    dependencies: set[Dependency] = set()
+    for file in sorted(files if only is None else files & only):
+        name = module_name(root / file, root)
+        source = _git(root, "show", f"{commit}:./{file}")
+        dependencies |= imports(
+            source, name, package=file.endswith("__init__.py"), filename=file
+        )
+    return outside_private_uses(dependencies, modules)
+
+
+def check_private_uses(root: Path, base: str, head: str) -> list[str]:
+    listing = _git(
+        root, "diff", "--relative", "--no-renames", "--name-only", "-z", base, head
+    )
+    changed = set(listing.split("\0"))
+    return new_private_uses(
+        private_uses_at(root, base, changed), private_uses_at(root, head, changed)
+    )
+
+
 def implicit_api_exports(
     dependencies: set[Dependency], sources: dict[str, str]
 ) -> set[str]:
@@ -316,6 +409,7 @@ def inspect(root: Path) -> dict[str, list[str]]:
                 path.read_text(),
                 module_name(path, root),
                 package=path.name == "__init__.py",
+                filename=str(path),
             )
             for path in paths
         )
@@ -357,7 +451,35 @@ def inspect(root: Path) -> dict[str, list[str]]:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Check application boundaries.")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--base", help="reject private uses added since this commit")
+    action.add_argument(
+        "--list-private", action="store_true", help="list today's private uses"
+    )
+    parser.add_argument("--head", default="HEAD", help="commit to judge or list")
+    arguments = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
+    try:
+        if arguments.list_private:
+            uses = sorted(
+                item.private_key for item in private_uses_at(root, arguments.head)
+            )
+            print(*uses, f"{len(uses)} private uses from outside their owner", sep="\n")
+            return
+        if arguments.base:
+            added = check_private_uses(root, arguments.base, arguments.head)
+            for use in added:
+                print(
+                    f"{use}: private to its module, or to the package that holds a "
+                    "private module. Give it a public name there, or move this use in."
+                )
+            sys.exit(bool(added))
+    except subprocess.CalledProcessError as error:
+        parser.error(
+            f"{error.stderr.strip()}\nFetch the commit to compare with: "
+            "`git fetch origin main` locally, `fetch-depth: 2` in a CI checkout."
+        )
     current = inspect(root)
     baseline = json.loads((root / "architecture-debt.json").read_text())
     if any(baseline.values()):
