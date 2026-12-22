@@ -117,7 +117,7 @@ const test = base.extend<{ home: string }>({
 });
 
 test.describe("start", () => {
-  test("serves the application and its API on the web origin", async ({ home }) => {
+  test("serves the application with its API on the web origin", async ({ home }) => {
     const { origin } = await start(home, { admin: ADMIN });
 
     expect(await (await fetch(origin)).text()).toContain('<div id="root">');
@@ -444,7 +444,7 @@ test.describe("web bundle", () => {
 });
 
 test.describe("fork server", () => {
-  test("ends a worker that left its session and environment", async () => {
+  test("ends a worker that detached itself completely", async () => {
     const worker = "subprocess.Popen(['sleep', '7311'], env={}, start_new_session=True)";
     const server = `import subprocess; subprocess.Popen(["${PYTHON}", "-c", "import subprocess; ${worker}"]); __import__("time").sleep(7312)`;
     const parent = spawn(
