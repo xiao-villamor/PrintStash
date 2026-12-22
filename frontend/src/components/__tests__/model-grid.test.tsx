@@ -5974,8 +5974,9 @@ describe("ModelBrowser", () => {
 
       await user.click(screen.getByRole("radio", { name: /^Ready/ }));
 
-      expect(await screen.findByLabelText("Modified saved view")).toBeVisible();
-      expect(screen.getByRole("button", { name: /PETG only/ })).toBeVisible();
+      expect(
+        await screen.findByRole("button", { name: /PETG only.*Modified saved view/ }),
+      ).toBeVisible();
     });
   });
 
