@@ -302,6 +302,51 @@ describe("StorageConfigCard", () => {
       expect(await screen.findByText(/Storage root enrolled/i)).toBeVisible();
     });
 
+    it("asks for the restart that a confirmed root still needs", async () => {
+      renderCard({
+        storageHealth: {
+          ok: true,
+          write_state: "restart_pending",
+          provider: "local",
+          tier: "unguarded",
+          diagnostics: { root_bindings: {} },
+        },
+      });
+
+      expect(await screen.findByText("Restart PrintStash to allow uploads")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Review and enroll" })).toBeNull();
+    });
+
+    it("reads the storage state again after a root is confirmed", async () => {
+      const app = renderCard({
+        storageHealth: {
+          ok: false,
+          provider: "local",
+          tier: "guarded",
+          diagnostics: { root_bindings: { data: "binding_missing" } },
+        },
+        routes: {
+          "POST /api/v1/config/storage-roots/enroll": json({
+            enrolled: true,
+            role: "data",
+            restart_required: true,
+          }),
+        },
+      });
+      app.client.setQueryData(["settings-system", "health"], {});
+      app.client.setQueryData(["storage", "write-state", 1], "roots_unconfirmed");
+
+      await userEvent.click(await screen.findByRole("button", { name: "Review and enroll" }));
+      await userEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", { name: "Enroll root" }),
+      );
+      await screen.findByText(/Storage root enrolled/i);
+
+      const stale = (key: unknown[]) => app.client.getQueryState(key)?.isInvalidated;
+      expect(stale(["settings-system", "health"])).toBe(true);
+      expect(stale(["storage", "write-state", 1])).toBe(true);
+    });
+
     it("does not offer enrollment when the root binding mismatches", async () => {
       renderCard({
         storageHealth: {

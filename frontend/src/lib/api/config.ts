@@ -11,6 +11,7 @@ import {
   VaultConfigUpdate,
   StorageProvider,
   StorageRootEnrollmentRead,
+  StorageWriteState,
   StorageRootRole,
 } from "@/types";
 import type { PreviewLook } from "@/types/config";
@@ -93,6 +94,12 @@ export function getMcpConnection(options?: GetJsonOptions): Promise<{ url: strin
 
 export function getHealthDetails<T>(options: GetJsonOptions = {}): Promise<T> {
   return getJson<T>("/api/v1/health/details", { ...options });
+}
+
+export function getStorageWriteState(
+  options: GetJsonOptions = {},
+): Promise<{ state: StorageWriteState }> {
+  return getJson<{ state: StorageWriteState }>("/api/v1/storage/write-state", { ...options });
 }
 
 export function enrollStorageRoot(

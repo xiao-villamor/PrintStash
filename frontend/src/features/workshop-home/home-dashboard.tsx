@@ -12,6 +12,7 @@ import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { useI18n } from "@/lib/i18n";
 import { AddWidgetsModal } from "./add-widgets-modal";
 import { Note, ReadError } from "./panel";
+import { StorageNotice } from "./storage-notice";
 import { WIDGETS } from "./widgets/registry";
 import { addWidget } from "./grid/layout";
 import type { HomeEditor } from "./use-home-editor";
@@ -108,6 +109,7 @@ export function HomeDashboard({ editor }: { editor: HomeEditor }) {
       <p className="sr-only" aria-live="polite" aria-atomic="true">
         {editor.announcement}
       </p>
+      {!shown.some(({ widget }) => widget === "attention") && <StorageNotice />}
       {shown.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border">
           <Note icon={LayoutGrid}>

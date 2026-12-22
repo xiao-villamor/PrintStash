@@ -89,6 +89,13 @@ describe("getErrorMessage", () => {
   ])("explains archive recovery for %s", (code, expected) => {
     expect(getErrorMessage(code)).toBe(expected);
   });
+  it("names the storage as the cause of a refused upload", () => {
+    const message = getErrorMessage("storage_write_unverified");
+
+    expect(message).toBe(
+      "Not saved: storage could not be verified. An administrator can fix this in Settings → Storage.",
+    );
+  });
   it.each([
     ["en", "Enter a valid http(s) URL for a model page or file."],
     ["es", "Introduce una URL http(s) válida de una página de modelo o un archivo."],

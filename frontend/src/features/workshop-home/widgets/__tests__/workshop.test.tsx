@@ -10,15 +10,23 @@ import {
   PrinterActivityWidget,
   PrintMonthWidget,
 } from "@/features/workshop-home/widgets/workshop";
-import type { PrintStatisticsRead } from "@/types";
+import type { PrintStatisticsRead, StorageWriteState } from "@/types";
 import type { WorkshopIncident } from "@/types/fleet-overview";
 import type { WorkshopImport } from "@/types/inbox";
 import { aVaultConfig } from "@/test-support/factories";
-import { adminSession, json, renderApp, type RouteTable } from "@/test-support/render";
+import {
+  adminSession,
+  json,
+  memberSession,
+  renderApp,
+  type RouteTable,
+} from "@/test-support/render";
 
 const instant = "2026-03-11T12:23:00Z";
 const FLEET = "GET /api/v1/fleet/overview";
 const INBOX = "GET /api/v1/inbox/attention";
+const WRITES = "GET /api/v1/storage/write-state";
+const EDITABLE = "GET /api/v1/collections/search";
 
 function incident(kind: WorkshopIncident["kind"], id: number, over = {}): WorkshopIncident {
   return {
@@ -39,11 +47,29 @@ const waiting = (id: number, over: Partial<WorkshopImport> = {}): WorkshopImport
   ...over,
 });
 
+const quiet: RouteTable = {
+  [FLEET]: fleet([]),
+  [INBOX]: json([]),
+  [WRITES]: json({ state: "ready" }),
+};
+const writes = (state: StorageWriteState) => json({ state });
+
 describe("AttentionWidget", () => {
   function show(routes: RouteTable) {
     return renderApp(<AttentionWidget />, {
       auth: adminSession({ verified: true }),
-      routes: { [FLEET]: fleet([]), [INBOX]: json([]), ...routes },
+      routes: { [FLEET]: fleet([]), [INBOX]: json([]), [WRITES]: writes("ready"), ...routes },
+    });
+  }
+  function showMember(editable: string[]) {
+    return renderApp(<AttentionWidget />, {
+      auth: memberSession({ verified: true }),
+      routes: {
+        [FLEET]: fleet([]),
+        [INBOX]: json([]),
+        [WRITES]: writes("roots_unconfirmed"),
+        [EDITABLE]: json({ items: editable.map((name) => ({ name })), next_cursor: null }),
+      },
     });
   }
   const links = async () =>
@@ -77,8 +103,69 @@ describe("AttentionWidget", () => {
     );
   });
 
+  it("tells an administrator to confirm the storage folders before anything else", async () => {
+    show({ [WRITES]: writes("roots_unconfirmed"), [FLEET]: fleet([incident("error", 2)]) });
+
+    const notice = await screen.findByRole("link", { name: /New uploads are blocked/ });
+    expect(notice).toHaveAttribute("href", "/settings?section=storage");
+    expect(notice).toHaveTextContent(
+      "PrintStash cannot confirm that a storage folder belongs to this installation. Open Storage, check the path and choose Review and enroll.",
+    );
+    await waitFor(async () =>
+      expect(await links()).toEqual(["/settings?section=storage", "/printers/2"]),
+    );
+  });
+
+  it.each([
+    {
+      state: "restart_pending",
+      title: "Restart PrintStash to allow uploads",
+      help: "New uploads stay blocked until you restart PrintStash.",
+    },
+    {
+      state: "blocked",
+      title: "New uploads are blocked",
+      help: "Open Storage to see why.",
+    },
+  ] as const)("says what is left to do while storage is $state", async ({ state, title, help }) => {
+    show({ [WRITES]: writes(state) });
+
+    const notice = await screen.findByRole("link", { name: new RegExp(title) });
+    expect(notice).toHaveTextContent(help);
+    expect(screen.queryByText("Nothing needs your attention.")).toBeNull();
+  });
+
+  it("drops the notice once storage accepts files again", async () => {
+    const app = show({ [WRITES]: writes("restart_pending") });
+    await screen.findByRole("link", { name: /Restart PrintStash/ });
+
+    app.route({ [WRITES]: writes("ready") });
+    await app.client.refetchQueries({ queryKey: ["storage", "write-state"] });
+
+    expect(await screen.findByText("Nothing needs your attention.")).toBeVisible();
+    expect(screen.queryByRole("link", { name: /Restart PrintStash/ })).toBeNull();
+  });
+
+  it("tells a member who can upload to ask an administrator", async () => {
+    showMember(["Workshop"]);
+
+    const row = await screen.findByRole("listitem");
+    expect(row).toHaveTextContent(
+      "New uploads are blockedAn administrator needs to check the storage settings.",
+    );
+    expect(within(row).queryByRole("link")).toBeNull();
+  });
+
+  it("does not bother a member who cannot upload", async () => {
+    const app = showMember([]);
+
+    expect(await screen.findByText("Nothing needs your attention.")).toBeVisible();
+    expect(app.requests().some(({ url }) => url === "/api/v1/storage/write-state")).toBe(false);
+  });
+
   it("keeps room for an import behind a long list of incidents", async () => {
     show({
+      [WRITES]: writes("blocked"),
       [FLEET]: fleet(Array.from({ length: 14 }, (_, index) => incident("error", index + 1))),
       [INBOX]: json([waiting(7, { state: "failed", display_title: null }), waiting(8)]),
     });
@@ -110,13 +197,14 @@ describe("AttentionWidget", () => {
   it.each([
     { failing: FLEET, says: "Printer status is unavailable." },
     { failing: INBOX, says: "Inbox attention is unavailable." },
+    { failing: WRITES, says: "Upload status is unavailable." },
   ])("does not call the workshop quiet while $failing fails", async ({ failing, says }) => {
     const app = show({ [failing]: json({ detail: "unavailable" }, 500) });
 
     expect(await screen.findByText(says)).toBeVisible();
     expect(screen.queryByText("Nothing needs your attention.")).toBeNull();
 
-    app.route({ [failing]: failing === FLEET ? fleet([]) : json([]) });
+    app.route({ [failing]: quiet[failing] });
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Nothing needs your attention.")).toBeVisible();
   });

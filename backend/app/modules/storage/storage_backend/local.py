@@ -36,6 +36,7 @@ from .contracts import (
     StorageCollisionError,
     StorageConfigurationError,
     StorageObjectInfo,
+    StorageWriteState,
     local_generation_token,
 )
 from .io import _copy_stream_create_only, fsync_directory
@@ -247,6 +248,7 @@ class LocalStorageBackend(StorageBackend):
             ):
                 self._root_binding_diagnostics[role] = "binding_mismatch"
                 return False
+            self._root_binding_diagnostics.pop(role, None)
             return True
         except FileNotFoundError:
             self._root_binding_diagnostics[role] = "binding_missing"
@@ -1424,6 +1426,28 @@ class LocalStorageBackend(StorageBackend):
 
     def delivery_diagnostics(self) -> dict:
         return {"mode": "local", "native_candidate": False, "ranges": True}
+
+    def write_state(self) -> StorageWriteState:
+        """Re-read both root markers, which can change while the process runs.
+
+        Startup alone turns writes on, so roots confirmed since then leave a
+        restart pending.
+        """
+        confirmed = True
+        for role, configured in (("data", self.data_dir), ("thumb", self.thumb_dir)):
+            root = Path(configured).expanduser()
+            if not root.is_dir():
+                return StorageWriteState.BLOCKED
+            if self._bind_root(role, root):
+                continue
+            if self._root_binding_diagnostics[role] != "binding_missing":
+                return StorageWriteState.BLOCKED
+            confirmed = False
+        if not confirmed:
+            return StorageWriteState.ROOTS_UNCONFIRMED
+        if self.recovery_mode:
+            return StorageWriteState.RESTART_PENDING
+        return super().write_state()
 
     def health_probe(self) -> dict:
         # Re-read both sentinels so a mount disappearing after startup is

@@ -1,7 +1,7 @@
 "use client";
 
 import { SETTINGS_BUTTON, SETTINGS_BUTTON_PRIMARY } from "@/components/settings-controls";
-import { SettingsCard } from "@/components/settings-card";
+import { SettingsCard, SettingsNotice } from "@/components/settings-card";
 import { knownUiText, uiText, type MessageKey } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
@@ -489,6 +489,11 @@ export function StorageConfigCard({
                 </p>
               </div>
             </div>
+          )}
+          {storageHealth?.write_state === "restart_pending" && (
+            <SettingsNotice tone="warning" role="status" title={t("storageWrites.restartTitle")}>
+              <p>{t("storageWrites.restart")}</p>
+            </SettingsNotice>
           )}
           <ImportCopyWarning storageHealth={storageHealth} />
           {invalidRoots.length > 0 && (

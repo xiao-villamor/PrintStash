@@ -41,6 +41,7 @@ async function openHome(
     "GET /api/v1/home/layout": json(arrangement(widgets)),
     "GET /api/v1/fleet/overview": json({ has_printers: false, attention: [], running: [] }),
     "GET /api/v1/inbox/attention": json([]),
+    "GET /api/v1/storage/write-state": json({ state: "ready" }),
     ...routes,
   };
   const app = renderApp(<Home />, {
@@ -350,5 +351,29 @@ describe("HomeDashboard", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(await screen.findByRole("button", { name: "Customize" })).toBeVisible();
+  });
+});
+
+describe("blocked uploads", () => {
+  const routes: RouteTable = {
+    "GET /api/v1/storage/write-state": json({ state: "roots_unconfirmed" }),
+  };
+
+  it("are announced above a Home arranged without the attention list", async () => {
+    await openHome([CLOCK], { routes });
+
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent("New uploads are blocked");
+    expect(within(notice).getByRole("link", { name: "Open Storage" })).toHaveAttribute(
+      "href",
+      "/settings?section=storage",
+    );
+  });
+
+  it("are announced once when the attention list is on Home", async () => {
+    await openHome([CLOCK, ATTENTION], { routes });
+
+    expect(await screen.findAllByText("New uploads are blocked")).toHaveLength(1);
+    expect(screen.queryByRole("link", { name: "Open Storage" })).toBeNull();
   });
 });

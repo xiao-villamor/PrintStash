@@ -41463,6 +41463,30 @@
         "title": "StorageUsageRead",
         "type": "object"
       },
+      "StorageWriteState": {
+        "description": "Whether this storage accepts new files, and what has to happen if not.",
+        "enum": [
+          "ready",
+          "roots_unconfirmed",
+          "restart_pending",
+          "blocked"
+        ],
+        "title": "StorageWriteState",
+        "type": "string"
+      },
+      "StorageWriteStateRead": {
+        "description": "Whether new files are accepted; paths and causes stay with administrators.",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/StorageWriteState"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "StorageWriteStateRead",
+        "type": "object"
+      },
       "SubjectType": {
         "enum": [
           "model",
@@ -81124,6 +81148,32 @@
           }
         ],
         "summary": "Declare Failure Domain",
+        "tags": [
+          "storage"
+        ]
+      }
+    },
+    "/api/v1/storage/write-state": {
+      "get": {
+        "operationId": "read_write_state_api_v1_storage_write_state_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageWriteStateRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read whether the Vault accepts new files",
         "tags": [
           "storage"
         ]
