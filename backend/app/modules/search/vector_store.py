@@ -89,7 +89,7 @@ def _validate_stored_space(row: EmbeddingSpace, contract: SpaceContract) -> None
             and row.normalization == contract.normalization
             and row.recipe_json == contract.render_recipe
         )
-    except (ValueError, TypeError, EmbeddingError):
+    except ValueError, TypeError, EmbeddingError:
         consistent = False
     if not consistent:
         raise EmbeddingError("embedding_space_corrupt")
