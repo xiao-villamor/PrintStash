@@ -7,7 +7,7 @@ from sqlalchemy import insert
 
 from app.core.time import utcnow
 from app.db.models import InboxItem, InboxItemState
-from app.modules.ingestion.inbox import list_attention
+from app.modules.ingestion.inbox.views import list_attention
 from tests.factories import build_inbox_item, build_user
 from tests.fakes.sqlite_work import sqlite_work
 

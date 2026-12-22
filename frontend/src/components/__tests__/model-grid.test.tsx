@@ -3230,7 +3230,7 @@ describe("ModelBrowser", () => {
       await screen.findAllByText(name);
       await waitForLibraryActions();
       await user.keyboard("s");
-      await user.click(screen.getByLabelText(`Select folder ${name}`));
+      await user.click(await screen.findByLabelText(`Select folder ${name}`));
     }
 
     it("renames the folders the user picked", async () => {

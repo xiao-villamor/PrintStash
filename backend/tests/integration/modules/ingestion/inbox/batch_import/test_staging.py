@@ -28,7 +28,7 @@ from printstash_core.imports import StagedAsset
 from printstash_core.imports.contracts import CaptureManifestV2, ResolvedAsset
 from sqlmodel import select
 
-from app.core.config import _overlay
+from app.core.config import _overlay, settings
 from app.db.models import (
     File,
     InboxItem,
@@ -38,8 +38,15 @@ from app.db.models import (
     StagingLease,
 )
 from app.db.session import SessionFactory, get_session_factory
-from app.modules.ingestion import inbox, scratch_windows
+from app.modules.ingestion import import_resolvers, importer, scratch_windows
 from app.modules.ingestion.batch_contracts import StagedArchiveEntry
+from app.modules.ingestion.inbox import (
+    batch_import,
+    capture_sessions,
+    capture_slots,
+    import_execution,
+    review,
+)
 from app.modules.storage.capacity import CapacityManager
 from tests.factories.ops import build_job_context
 
@@ -90,8 +97,8 @@ def _resolved(manifest: CaptureManifestV2, file_id: str, name: str) -> ResolvedA
 @pytest.fixture
 def staging(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
-    inbox.settings.incoming_dir.mkdir(parents=True, exist_ok=True)
-    return inbox.settings.incoming_dir
+    settings.incoming_dir.mkdir(parents=True, exist_ok=True)
+    return settings.incoming_dir
 
 
 @pytest.fixture
@@ -126,7 +133,7 @@ def downloads(monkeypatch: pytest.MonkeyPatch, staging: Path):
             window.seal(path)
             return path, name
 
-        monkeypatch.setattr(inbox.importer, "download_to_staging", download)
+        monkeypatch.setattr(importer, "download_to_staging", download)
 
     return serve
 
@@ -147,7 +154,7 @@ def batch_flow(db_session, make_user, make_inbox_item, make_job):
     """Observe each real commit, without retaining disposable staging windows."""
 
     def create(manifest=None):
-        inbox.settings.incoming_dir.mkdir(parents=True, exist_ok=True)
+        settings.incoming_dir.mkdir(parents=True, exist_ok=True)
         owner = make_user(superuser=True)
         item = make_inbox_item(
             owner,
@@ -169,7 +176,7 @@ def batch_flow(db_session, make_user, make_inbox_item, make_job):
             "source_url": item.source_url,
             "owner_id": owner.id,
         }
-        flow = inbox._InboxBatchImport(
+        flow = batch_import.InboxBatchImport(
             item.id, context, get_session_factory(), build_job_context(job.id)
         )
         observed = []
@@ -243,8 +250,8 @@ def local_assets(batch_flow):
                 manifest=manifest,
             )
         else:
-            resolved = inbox._local_resolved_asset(manifest, wanted[0])
-            spec = inbox.importer.direct_entry_spec(
+            resolved = batch_import.local_resolved_asset(manifest, wanted[0])
+            spec = importer.direct_entry_spec(
                 manifest.source.canonical_url, wanted[0], resolved.source_filename
             )
             flow.copy(source, spec, resolved)
@@ -404,13 +411,13 @@ class TestDownloadAssets:
             asked.append(url)
             return "https://cdn.example.test/real.stl"
 
-        monkeypatch.setattr(inbox.import_resolvers, "resolve_page_url", resolve)
+        monkeypatch.setattr(import_resolvers, "resolve_page_url", resolve)
         flow, _ = batch_flow()
         context = dict(
             flow.context, manifest={"kind": "direct"}, selected=[], staging_key=None
         )
         asyncio.run(
-            inbox._run_import(
+            import_execution._run_import(
                 flow.item_id,
                 context,
                 flow.factory,
@@ -521,7 +528,7 @@ class TestCopyImportSource:
         target.write_bytes(b"other copy")
 
         with pytest.raises(FileExistsError):
-            inbox._copy_import_source(source, target)
+            batch_import._copy_import_source(source, target)
 
         assert source.read_bytes() == STL
         assert target.read_bytes() == b"other copy"
@@ -566,41 +573,45 @@ class TestStageCaptureUploadSlotAssets:
                 ],
             }
         )
-        item, slots = inbox.create_capture_upload_slots(db_session, owner, payload)
+        item, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, payload
+        )
         for slot in slots:
             assert slot.source_file_id is not None
-            inbox.upload_capture_slot(
+            capture_slots.upload_capture_slot(
                 db_session,
                 slot,
                 stream=BytesIO(bodies[slot.source_file_id]),
                 media_type="application/octet-stream",
             )
-        inbox.finalize_capture_upload(db_session, owner, item.id)
+        capture_sessions.finalize_capture_upload(db_session, owner, item.id)
         db_session.expire_all()
         item = db_session.get(InboxItem, item.id)
         assert item is not None
-        job_id = inbox.begin_import(db_session, item, ["one", "two"])
+        job_id = review.begin_import(db_session, item, ["one", "two"])
         assert job_id is not None
         context = build_job_context(job_id)
-        import_context = inbox._import_context(db_session, item, job_id)
+        import_context = import_execution._import_context(db_session, item, job_id)
         backend = get_backend()
         source_keys = {slot.source_file_id: slot.storage_key for slot in slots}
         baseline_file_ids = set(db_session.exec(select(File.id)).all())
         committed = []
-        consume = inbox._InboxBatchImport.consume
+        consume = batch_import.InboxBatchImport.consume
 
         def commit_then_withdraw(flow, spec, staged, *args, **kwargs):
             result = consume(flow, spec, staged, *args, **kwargs)
             committed.append(spec.display_name)
             return result
 
-        monkeypatch.setattr(inbox._InboxBatchImport, "consume", commit_then_withdraw)
+        monkeypatch.setattr(
+            batch_import.InboxBatchImport, "consume", commit_then_withdraw
+        )
         with (
             cancellation_scope(lambda: bool(committed)),
             pytest.raises(OperationCancelled),
         ):
             asyncio.run(
-                inbox._run_import(
+                import_execution._run_import(
                     item.id,
                     import_context,
                     get_session_factory(),
@@ -634,5 +645,5 @@ class TestStageCaptureUploadSlotAssets:
                 capacity.operation_reservations(),
                 capacity.transient_claims(),
             ) == ([], {})
-        root = inbox.settings.incoming_dir / "scratch-windows"
+        root = settings.incoming_dir / "scratch-windows"
         assert not root.exists() or list(root.iterdir()) == []

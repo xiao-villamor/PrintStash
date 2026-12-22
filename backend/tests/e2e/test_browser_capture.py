@@ -21,7 +21,8 @@ from app.db.models import (
 )
 from app.db.session import SessionFactory
 from app.modules.identity.auth import create_api_key
-from app.modules.ingestion import import_resolvers, inbox, scratch_windows
+from app.modules.ingestion import import_resolvers, importer, scratch_windows
+from app.modules.ingestion.inbox import resolution
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.e2e._jobs import settle
 from tests.paths import FIXTURES_DIR, TESTDATA_DIR
@@ -328,13 +329,13 @@ class TestBrowserCapture:
     ) -> None:
         """The public capture endpoint persists V2 review data without egress."""
         owner = e2e_db.exec(select(User).where(User.username == "e2e-admin")).one()
-        monkeypatch.setattr(inbox.importer, "validate_public_url", lambda _url: None)
+        monkeypatch.setattr(importer, "validate_public_url", lambda _url: None)
 
         async def _fixture_capture(_url: str) -> CaptureManifestV2:
             return _captured_manifest()
 
         monkeypatch.setattr(
-            inbox.import_resolvers, "resolve_capture_manifest", _fixture_capture
+            import_resolvers, "resolve_capture_manifest", _fixture_capture
         )
         captured = await api.post(
             "/api/v1/inbox",
@@ -371,7 +372,7 @@ class TestBrowserCapture:
                 ],
             }
         )
-        monkeypatch.setattr(inbox.importer, "validate_public_url", lambda _url: None)
+        monkeypatch.setattr(importer, "validate_public_url", lambda _url: None)
 
         async def _fixture_capture(_url: str) -> CaptureManifestV2:
             return manifest
@@ -403,12 +404,12 @@ class TestBrowserCapture:
             return target, "benchy.gcode"
 
         monkeypatch.setattr(
-            inbox.import_resolvers, "resolve_capture_manifest", _fixture_capture
+            import_resolvers, "resolve_capture_manifest", _fixture_capture
         )
         monkeypatch.setattr(
-            inbox.import_resolvers, "resolve_selected_assets", _fixture_resolved
+            import_resolvers, "resolve_selected_assets", _fixture_resolved
         )
-        monkeypatch.setattr(inbox.importer, "download_to_staging", _fixture_download)
+        monkeypatch.setattr(importer, "download_to_staging", _fixture_download)
 
         async def capture_and_import() -> dict:
             captured = await api.post(
@@ -491,7 +492,7 @@ class TestBrowserCapture:
                 "selected_ids": ["good", "bad"],
             }
         )
-        monkeypatch.setattr(inbox.importer, "validate_public_url", lambda _url: None)
+        monkeypatch.setattr(importer, "validate_public_url", lambda _url: None)
         resolution_calls: list[list[str]] = []
 
         async def _fixture_capture(_url: str) -> CaptureManifestV2:
@@ -533,7 +534,7 @@ class TestBrowserCapture:
             window.seal(staged_path)
             return staged_path, f"{file_id}.gcode"
 
-        original_commit = inbox.importer.commit_staged_artifact
+        original_commit = importer.commit_staged_artifact
         fail_bad = True
 
         def _one_bad_file(staged, **kwargs):
@@ -544,13 +545,13 @@ class TestBrowserCapture:
             return original_commit(staged, **kwargs)
 
         monkeypatch.setattr(
-            inbox.import_resolvers, "resolve_capture_manifest", _fixture_capture
+            import_resolvers, "resolve_capture_manifest", _fixture_capture
         )
         monkeypatch.setattr(
-            inbox.import_resolvers, "resolve_selected_assets", _fixture_resolved
+            import_resolvers, "resolve_selected_assets", _fixture_resolved
         )
-        monkeypatch.setattr(inbox.importer, "download_to_staging", _fixture_download)
-        monkeypatch.setattr(inbox.importer, "commit_staged_artifact", _one_bad_file)
+        monkeypatch.setattr(importer, "download_to_staging", _fixture_download)
+        monkeypatch.setattr(importer, "commit_staged_artifact", _one_bad_file)
 
         captured = await api.post(
             "/api/v1/inbox",
@@ -658,7 +659,7 @@ class TestBrowserCapture:
 
         # Capture durability is the extension boundary. Source resolution has its
         # own real-egress E2E coverage and is deliberately deferred here.
-        monkeypatch.setattr(inbox.importer, "validate_public_url", lambda _url: None)
+        monkeypatch.setattr(importer, "validate_public_url", lambda _url: None)
 
         async def _defer_resolution(
             _item_id: int,
@@ -671,7 +672,7 @@ class TestBrowserCapture:
                 row = session.get(InboxItem, _item_id)
                 assert row is not None and row.job_id == owner.job_id
 
-        monkeypatch.setattr(inbox, "resolve", _defer_resolution)
+        monkeypatch.setattr(resolution, "resolve", _defer_resolution)
 
         login = await api.post(
             "/api/v1/auth/login",

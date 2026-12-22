@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app.db.models import CaptureUploadSlot, InboxItem
-from app.modules.ingestion import inbox
+from app.modules.ingestion import importer
 from tests.factories.content import binary_stl
 from tests.integration.api.v1.inbox.conftest import CANONICAL_URL, capture_source
 
@@ -55,7 +55,7 @@ class TestCapture:
     ) -> None:
         source = "https://files.example.com/bracket.stl"
         headers = auth_headers
-        monkeypatch.setattr(inbox.importer, "validate_public_url", lambda _url: None)
+        monkeypatch.setattr(importer, "validate_public_url", lambda _url: None)
 
         async def download(url, *, window, **_options):
             assert url == source
@@ -64,7 +64,7 @@ class TestCapture:
             window.seal(target)
             return target, target.name
 
-        monkeypatch.setattr(inbox.importer, "download_to_staging", download)
+        monkeypatch.setattr(importer, "download_to_staging", download)
         created = client.post(
             "/api/v1/inbox",
             headers=headers,
@@ -165,9 +165,9 @@ class TestCapture:
         self, client: TestClient, user_headers, monkeypatch
     ) -> None:
         def blocked(_url: str) -> None:
-            raise inbox.importer.ImportError_("private_address_blocked")
+            raise importer.ImportError_("private_address_blocked")
 
-        monkeypatch.setattr(inbox.importer, "validate_public_url", blocked)
+        monkeypatch.setattr(importer, "validate_public_url", blocked)
 
         response = client.post(
             "/api/v1/inbox",

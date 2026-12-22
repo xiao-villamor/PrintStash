@@ -86,7 +86,7 @@ class TestOperationAdmission:
     ):
         from io import BytesIO
 
-        from app.modules.ingestion.inbox import create_browser_upload
+        from app.modules.ingestion.inbox.intake import create_browser_upload
 
         monkeypatch.setitem(_overlay, "storage_min_free_bytes", 10**18)
         with pytest.raises(OperationError, match="storage_capacity_exceeded"):
