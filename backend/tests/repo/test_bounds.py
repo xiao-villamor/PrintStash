@@ -26,6 +26,7 @@ from tests import _bounds
 from tests.paths import BACKEND_DIR, REPO_ROOT
 
 HANGS = """
+import asyncio
 import threading
 
 import pytest
@@ -50,6 +51,11 @@ def stuck_teardown():
 def test_hangs_in_its_body(case):
     if case == "second":
         _for_ever()
+
+
+@pytest.mark.asyncio
+async def test_hangs_while_awaiting():
+    await asyncio.Event().wait()
 
 
 def test_hangs_in_setup(stuck_setup):
@@ -152,6 +158,13 @@ class TestLimitForEveryTest:
         assert "Timeout (0:00:02)!" in ended.stderr
         assert f"in {stuck_in}" in ended.stderr
 
+    def test_names_a_suspended_test_in_a_serial_lane(self, tmp_path: Path) -> None:
+        ended = _run(tmp_path, "-n", "0", "-vv", "-k", "awaiting")
+
+        assert ended.returncode == 1, ended.stdout + ended.stderr
+        assert "Timeout (0:00:02)!" in ended.stderr
+        assert "::test_hangs_while_awaiting" in ended.stdout
+
     def test_names_the_hanging_test_under_xdist(self, tmp_path: Path) -> None:
         ended = _run(tmp_path, "-n", "1", "-k", "body or after_the_hang")
 
@@ -159,7 +172,7 @@ class TestLimitForEveryTest:
         assert "::test_hangs_in_its_body[second]" in ended.stdout
         assert "1 failed, 2 passed" in ended.stdout
 
-    def test_leaves_every_declared_wait_time_to_report_itself(self) -> None:
+    def test_leaves_a_declared_wait_time_outside_builds_to_report_itself(self) -> None:
         project = tomllib.loads((BACKEND_DIR / "pyproject.toml").read_text())
         limit = project["tool"]["pytest"]["ini_options"]["faulthandler_timeout"]
         workflow = yaml.safe_load(
