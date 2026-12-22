@@ -251,7 +251,7 @@ describe("Fleet Add to queue", () => {
     ).toHaveLength(1);
   });
 
-  it("repeats a lost command under the same key and a changed one under another", async () => {
+  it("keys a command by its content, so only an unchanged one repeats", async () => {
     const keys: (string | null)[] = [];
     let reply = () => Promise.reject<Response>(new TypeError("Failed to fetch"));
     const app = setup({
