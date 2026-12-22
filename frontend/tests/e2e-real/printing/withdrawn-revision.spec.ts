@@ -21,10 +21,8 @@ import {
 
 type Pages = {
   shop: Workshop;
-  /** The print dialog in the first page. */
   dialog: Locator;
-  /** The same Model's Revisions in a second session. */
-  other: Page;
+  otherPage: Page;
   modelId: number;
   candidate: Buffer;
   recommended: Buffer;
@@ -41,13 +39,13 @@ const test = base.extend<{ pages: Pages }>({
       { name: "two-pages-candidate.gcode", mimeType: "text/plain", buffer: candidate },
       { revision_label: "Candidate", is_recommended: "false" },
     );
-    const other = await site.signIn(shop.installation, OPERATOR);
-    await other.goto(`/models/${plate.modelId}?tab=revisions`);
+    const otherPage = await site.signIn(shop.installation, OPERATOR);
+    await otherPage.goto(`/models/${plate.modelId}?tab=revisions`);
     const dialog = await preparePrint(shop, plate);
     await use({
       shop,
       dialog,
-      other,
+      otherPage,
       modelId: plate.modelId,
       candidate,
       recommended: plate.bytes,
@@ -80,10 +78,10 @@ async function withdraw(page: Page, modelId: number, revision: number) {
 
 test.describe("Withdrawn Revision", () => {
   test("a print dialog refuses the Revision another page withdrew", async ({ pages }) => {
-    const { shop, dialog, other, modelId } = pages;
+    const { shop, dialog, otherPage, modelId } = pages;
     await chooseRevision(shop.page, dialog, /^Rev 2 · Candidate/);
 
-    await withdraw(other, modelId, 2);
+    await withdraw(otherPage, modelId, 2);
     await dialog.getByRole("button", { name: "Add to queue", exact: true }).click();
 
     await expect(dialog.getByRole("alert")).toBeVisible();
@@ -94,14 +92,14 @@ test.describe("Withdrawn Revision", () => {
   test("a queued Revision that another page withdrew never reaches the printer", async ({
     pages,
   }) => {
-    const { shop, dialog, other, modelId } = pages;
+    const { shop, dialog, otherPage, modelId } = pages;
     await drain(shop, true);
     await chooseRevision(shop.page, dialog, /^Rev 2 · Candidate/);
     const added = await addToQueue(shop.page, dialog);
     expect(added.status(), await added.text()).toBe(201);
     const queued = await added.json();
 
-    await withdraw(other, modelId, 2);
+    await withdraw(otherPage, modelId, 2);
     await drain(shop, false);
 
     await expect
@@ -114,12 +112,12 @@ test.describe("Withdrawn Revision", () => {
   test("a print dialog sends the Revision it shows after another one is recommended", async ({
     pages,
   }) => {
-    const { shop, dialog, other, recommended } = pages;
+    const { shop, dialog, otherPage, recommended } = pages;
     await expect(revisionPicker(dialog)).toContainText("Rev 1 · Recommended");
 
-    await revisionAction(other, 2, "Set as recommended");
+    await revisionAction(otherPage, 2, "Set as recommended");
     await expect(
-      other.getByRole("list", { name: "Revisions" }).getByRole("button", { name: /^Rev 2\b/ }),
+      otherPage.getByRole("list", { name: "Revisions" }).getByRole("button", { name: /^Rev 2\b/ }),
     ).toContainText("Recommended");
     await expect(revisionPicker(dialog)).toContainText("Rev 1");
     const added = await addToQueue(shop.page, dialog);

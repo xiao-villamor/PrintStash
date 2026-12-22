@@ -7,7 +7,6 @@ from collections.abc import Collection
 from enum import StrEnum
 from typing import Any
 
-# Pushes a late report waits behind, a few seconds at the emulator's interval.
 LATE_REPORTS = 6
 
 Report = tuple[dict[str, Any], float]
@@ -23,7 +22,11 @@ class StartReply(StrEnum):
 
 
 class ReportFault(StrEnum):
-    """How status reports reach a subscriber. Several can apply at once."""
+    """How status reports reach a subscriber. Several can apply at once.
+
+    A late report waits behind ``LATE_REPORTS`` newer ones, which is a few seconds
+    at the emulator's interval.
+    """
 
     LATE = "late"
     REPEATED = "repeated"

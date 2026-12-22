@@ -411,7 +411,7 @@ def create_app(
         return JSONResponse({"result": result})
 
     def lost() -> Response:
-        # The connection ends inside the reply, so its sender learns nothing.
+        """End the connection inside the reply, so its sender learns nothing."""
         return Response(b"{", headers={"Content-Length": "64"})
 
     def not_found() -> JSONResponse:

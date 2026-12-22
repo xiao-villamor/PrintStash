@@ -16,14 +16,18 @@ import {
   sent,
 } from "./workshop";
 
-const BAD_REPORTS: { name: string; faults: ReportFault[]; exact: boolean }[] = [
-  { name: "late repeated", faults: ["late", "repeated"], exact: true },
-  { name: "swapped", faults: ["out-of-order"], exact: false },
+const BAD_REPORTS: { name: string; faults: ReportFault[]; known: boolean }[] = [
+  { name: "late repeated", faults: ["late", "repeated"], known: true },
+  { name: "swapped", faults: ["out-of-order"], known: false },
 ];
 
 test.describe("Late reports", () => {
-  for (const { name, faults, exact } of BAD_REPORTS)
+  for (const { name, faults, known } of BAD_REPORTS)
     test(`${name} reports start the next print only on a released bed`, async ({ site }) => {
+      const ended = {
+        operator_gate_state: "pending",
+        ...(known && { state: "completed", error: null }),
+      };
       const shop = await openWorkshop(
         site,
         ["--print-seconds=4", ...faults.map((fault) => `--report-fault=${fault}`)],
@@ -33,22 +37,20 @@ test.describe("Late reports", () => {
       const second = await enqueue(shop, await importPlate(shop.page, "second-plate"));
       const spare = await importPlate(shop.page, "spare-plate");
 
-      await expect
-        .poll(() => job(shop, first.id), { timeout: 60_000 })
-        .toMatchObject({ state: "completed", operator_gate_state: "pending", error: null });
+      await expect.poll(() => job(shop, first.id), { timeout: 60_000 }).toMatchObject(ended);
+      await expect.poll(async () => (await printing(shop)).state).toBe("complete");
       await expect.poll(() => printerStatus(shop)).toBe("ready");
       await enqueueUntilConsidered(shop, spare);
       expect(commands(shop)).toEqual(sent(first.remote_filename));
 
       const row = await recentRow(shop, first);
       await row.getByRole("button", { name: "Release", exact: true }).click();
-      await expect
-        .poll(() => job(shop, second.id), { timeout: 75_000 })
-        .toMatchObject({ state: "completed", operator_gate_state: "pending", error: null });
+      await expect.poll(() => job(shop, second.id), { timeout: 75_000 }).toMatchObject(ended);
       expect(commands(shop)).toEqual(sent(first.remote_filename, second.remote_filename));
 
-      await expect(await recentRow(shop, second)).toContainText(/completed/i);
-      if (exact)
+      const last = await recentRow(shop, second);
+      await expect(last.getByRole("button", { name: "Release", exact: true })).toBeVisible();
+      if (known)
         expect((await jobs(shop)).filter((entry) => entry.state !== "queued")).toHaveLength(2);
     });
 

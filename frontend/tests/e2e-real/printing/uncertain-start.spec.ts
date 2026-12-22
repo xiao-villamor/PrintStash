@@ -21,8 +21,7 @@ import {
   type Workshop,
 } from "./workshop";
 
-/** Settle an uncertain start the way the operator does after looking at the printer. */
-async function resolve(shop: Workshop, uncertain: PrintJobRead, outcome: string) {
+async function settleAsOperator(shop: Workshop, uncertain: PrintJobRead, outcome: string) {
   const row = await recentRow(shop, uncertain);
   await expect(row).toContainText("Print outcome unknown");
   await expect(row.getByRole("button", { name: "Retry" })).toHaveCount(0);
@@ -63,7 +62,7 @@ test.describe("Uncertain start", () => {
     const following = await enqueueUntilConsidered(shop, next);
     expect(commands(shop)).toEqual(sent(file));
 
-    await resolve(shop, uncertain, "Printed");
+    await settleAsOperator(shop, uncertain, "Printed");
     await expect
       .poll(() => job(shop, uncertain.id))
       .toMatchObject({ state: "completed", error: null, operator_gate_state: "pending" });
@@ -110,7 +109,7 @@ test.describe("Uncertain start", () => {
     );
     expect(commands(shop)).toEqual(sent(file));
 
-    await resolve(shop, uncertain, "Did not print");
+    await settleAsOperator(shop, uncertain, "Did not print");
     await expect
       .poll(() => job(shop, uncertain.id))
       .toMatchObject({
