@@ -160,7 +160,7 @@ available. Explicitly allowlist maintained public docs in `.gitignore`.
 ## Local commands
 
 - Backend: `cd backend && ./scripts/test.sh fast <paths> -q`,
-  `uv run ruff check app/ tests/`, `uv run pyright`, and
+  `uv run ruff check app/ tests/`, `uv run python scripts/check_pyright.py`, and
   `uv run uvicorn app.main:app --reload`. Use `uv run python -m app.db.migrate`
   for deployment-style migrations that prepare the data root.
 - Frontend: run scripts from `frontend/` with `pnpm`. Use oxlint, oxfmt, and
