@@ -32,7 +32,7 @@ from tests.factories.protocols import AGcodeArtifact, MakePrinter, MakePrintJob
 FILE = "cube.gcode"
 
 
-def _jobs(printer: Printer) -> list[PrintJob]:
+def _recorded_on(printer: Printer) -> list[PrintJob]:
     with get_session_factory().session() as session:
         return list(
             session.exec(
@@ -77,7 +77,7 @@ class TestRestartedProcess:
             bambu.id, "complete", FILE, 1.0, {"external_task_id": "task-7"}
         )
 
-        [recorded] = _jobs(bambu)
+        [recorded] = _recorded_on(bambu)
         assert (recorded.id, recorded.state) == (job.id, PrintJobState.COMPLETED)
 
     def test_a_task_id_continues_the_run_announced_by_its_project(
@@ -89,7 +89,7 @@ class TestRestartedProcess:
             bambu.id, "printing", FILE, 0.6, {"external_task_id": "task-7"}
         )
 
-        [recorded] = _jobs(bambu)
+        [recorded] = _recorded_on(bambu)
         assert (recorded.id, recorded.external_task_id) == (job.id, "task-7")
 
 
@@ -104,7 +104,7 @@ class TestReportedState:
             printer.id, "failed", FILE, 0.5, {"message": "Heater fault"}
         )
 
-        [recorded] = _jobs(printer)
+        [recorded] = _recorded_on(printer)
         assert recorded.state is PrintJobState.FAILED
         assert recorded.error == "Heater fault"
         assert recorded.finished_at is not None
@@ -117,7 +117,7 @@ class TestReportedState:
 
         hub._sync_active_job_db(printer.id, "warming_up", FILE, 0.7, {})
 
-        [recorded] = _jobs(printer)
+        [recorded] = _recorded_on(printer)
         assert (recorded.state, recorded.progress) == (PrintJobState.PRINTING, 0.7)
 
     @pytest.mark.parametrize("state", ["failed", "warming_up"])
@@ -128,7 +128,7 @@ class TestReportedState:
 
         assert hub._sync_active_job_db(printer.id, state, FILE, 0.5, {}) is None
 
-        assert _jobs(printer) == []
+        assert _recorded_on(printer) == []
 
     def test_a_resumed_run_withdraws_its_failure(
         self, hub: PrinterHub, bambu: Printer, running, db_session: Session
@@ -143,7 +143,7 @@ class TestReportedState:
             bambu.id, "printing", FILE, 0.6, {"external_task_id": "task-7"}
         )
 
-        [recorded] = _jobs(bambu)
+        [recorded] = _recorded_on(bambu)
         assert recorded.state is PrintJobState.PRINTING
         assert db_session.exec(select(PrintFailure)).all() == []
 
@@ -162,7 +162,7 @@ class TestAnotherRun:
 
         hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, {"run_id": "42"})
 
-        first, second = _jobs(printer)
+        first, second = _recorded_on(printer)
         assert (first.id, first.state) == (job.id, PrintJobState.PRINTING)
         assert (second.state, second.provider_job_id) == (PrintJobState.COMPLETED, "42")
 
@@ -175,7 +175,7 @@ class TestAnotherRun:
 
         hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, {})
 
-        assert [(job.source, job.state) for job in _jobs(printer)] == [
+        assert [(job.source, job.state) for job in _recorded_on(printer)] == [
             ("vault", PrintJobState.STARTED),
             ("vault", PrintJobState.STARTED),
             ("external", PrintJobState.COMPLETED),
@@ -203,7 +203,7 @@ class TestAnotherRun:
             },
         )
 
-        assert [(job.source, job.state) for job in _jobs(bambu)] == [
+        assert [(job.source, job.state) for job in _recorded_on(bambu)] == [
             ("vault", PrintJobState.STARTED),
             ("vault", PrintJobState.STARTED),
             ("external", PrintJobState.PRINTING),
@@ -217,7 +217,7 @@ class TestAnotherRun:
 
         hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, {})
 
-        first, second = _jobs(printer)
+        first, second = _recorded_on(printer)
         assert (first.id, first.state) == (absorbed.id, PrintJobState.PRINTING)
         assert second.state is PrintJobState.COMPLETED
 
@@ -236,7 +236,7 @@ class TestFinishedJob:
 
         hub._sync_active_job_db(printer.id, "printing", FILE, 0.1, {"run_id": "41"})
 
-        first, second = _jobs(printer)
+        first, second = _recorded_on(printer)
         assert (first.id, first.state) == (finished.id, PrintJobState.COMPLETED)
         assert (second.state, second.provider_job_id) == (PrintJobState.PRINTING, "41")
 
@@ -262,7 +262,7 @@ class TestConcurrentWriter:
 
         assert hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, {}) is None
 
-        [recorded] = _jobs(printer)
+        [recorded] = _recorded_on(printer)
         assert recorded.state is PrintJobState.QUEUED
         assert recorded.finished_at is None
 
@@ -307,7 +307,7 @@ class TestDisprovedStart:
         )
 
         assert result is not None and result.active_job_id == actual.id
-        waiting, untouched = _jobs(printer)
+        waiting, untouched = _recorded_on(printer)
         assert (waiting.state, waiting.progress) == (PrintJobState.STARTED, 0.0)
         assert untouched.updated_at == actual.updated_at
 
@@ -329,6 +329,6 @@ class TestDisprovedStart:
         )
 
         assert result is None
-        waiting, _ended = _jobs(printer)
+        waiting, _ended = _recorded_on(printer)
         assert (waiting.state, waiting.progress) == (PrintJobState.STARTED, 0.0)
         assert waiting.started_at == waiting.start_confirmed_at
