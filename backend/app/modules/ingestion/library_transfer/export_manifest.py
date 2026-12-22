@@ -14,11 +14,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from printstash_core.mesh.measurements import encode_volume
 from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core.time import utcnow
 from app.db.models import (
@@ -92,7 +93,11 @@ def _json_value(value: object) -> object:
 
 
 def build_manifest(
-    session: Session, user: User, visible_ids: Any, *, version: Literal[1, 2]
+    session: Session,
+    user: User,
+    visible_ids: SelectOfScalar[int],
+    *,
+    version: Literal[1, 2],
 ) -> ExportedManifest:
     """Describe every Model in ``visible_ids``, and the rest of the user's library."""
     models = session.exec(
@@ -178,7 +183,9 @@ def build_manifest(
     )
 
 
-def _collection_paths(session: Session, visible_ids: Any) -> dict[int, str]:
+def _collection_paths(
+    session: Session, visible_ids: SelectOfScalar[int]
+) -> dict[int, str]:
     return dict(
         session.exec(
             select(col(Collection.id), col(Collection.path)).where(
@@ -194,7 +201,7 @@ def _collection_paths(session: Session, visible_ids: Any) -> dict[int, str]:
 
 def _part_groups(
     session: Session,
-    visible_ids: Any,
+    visible_ids: SelectOfScalar[int],
     visible_model_ids: set[int],
     visible_file_ids: set[int],
 ) -> dict[int, list[dict[str, object]]]:
@@ -242,7 +249,9 @@ def _part_groups(
     }
 
 
-def _model_tags(session: Session, visible_ids: Any) -> dict[int, list[str]]:
+def _model_tags(
+    session: Session, visible_ids: SelectOfScalar[int]
+) -> dict[int, list[str]]:
     tags_by_model: dict[int, list[str]] = {}
     for model_id, tag_name in session.exec(
         select(ModelTagLink.model_id, Tag.name)
@@ -268,7 +277,9 @@ def _collection_tags(session: Session) -> dict[int, list[str]]:
     return tags_by_collection
 
 
-def _file_tags(session: Session, visible_ids: Any) -> dict[int, list[str]]:
+def _file_tags(
+    session: Session, visible_ids: SelectOfScalar[int]
+) -> dict[int, list[str]]:
     tags_by_file: dict[int, list[str]] = {}
     for file_id, tag_name in session.exec(
         select(FileTagLink.file_id, Tag.name)
@@ -394,7 +405,11 @@ def _portable_compositions(
 
 
 def _composition_relations(
-    session: Session, user: User, aggregate_stmt: Any, *, any_exported: bool
+    session: Session,
+    user: User,
+    aggregate_stmt: SelectOfScalar[MultipartModel],
+    *,
+    any_exported: bool,
 ) -> _CompositionRelations:
     aggregate_ids = aggregate_stmt.with_only_columns(col(MultipartModel.id))
     collection_paths = dict(

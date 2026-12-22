@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import SelectOfScalar
 
 from app.db.models import (
     ArtifactProvenanceLink,
@@ -48,7 +49,7 @@ class _SourceRelations:
 
 
 def build_provenance(
-    session: Session, visible_ids: Any, models: Sequence[Model]
+    session: Session, visible_ids: SelectOfScalar[int], models: Sequence[Model]
 ) -> ExportedProvenance:
     """Describe the provenance of ``models``, which are the rows of ``visible_ids``."""
     sources_by_model: defaultdict[int, list[ModelProvenanceSource]] = defaultdict(list)
@@ -93,7 +94,10 @@ def build_provenance(
 
 
 def _source_relations(
-    session: Session, source_scope: Any, *, any_exported: bool
+    session: Session,
+    source_scope: SelectOfScalar[ModelProvenanceSource],
+    *,
+    any_exported: bool,
 ) -> _SourceRelations:
     source_ids = source_scope.with_only_columns(col(ModelProvenanceSource.id))
     fields_by_source: defaultdict[int, list[ModelProvenanceField]] = defaultdict(list)
