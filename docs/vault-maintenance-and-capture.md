@@ -179,8 +179,9 @@ conflicts with an imported override. A source file that is already linked to
 another Artifact, live or in Trash, keeps that link. The imported Artifact gets the
 source without it.
 
-If a Model in the archive is in Trash, the import restores it with your changes, as
-uploading the same file does.
+If a Model in the archive is in Trash, the import restores it, as uploading the same
+file does. The Model keeps its name, description and collection. Its source images and
+part options come from the archive.
 
 ## Privacy and retained data
 

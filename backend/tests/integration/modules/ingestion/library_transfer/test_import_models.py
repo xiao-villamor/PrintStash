@@ -423,6 +423,23 @@ class TestImportModels:
         db_session.refresh(model)
         assert model.deleted_at is not None
 
+    def test_refuses_to_restore_a_model_that_is_being_purged(
+        self, db_session: Session, auth_headers: dict[str, str], tmp_path: Path
+    ) -> None:
+        user, model, _ = seed_library(db_session, tmp_path)
+        archive_path = library_export.create_archive(db_session, user)
+        trash.soft_delete_model(db_session, model)
+        model.purge_token = "claimed-by-cleanup"
+        db_session.add(model)
+        db_session.commit()
+
+        with pytest.raises(RuntimeError, match="resource_purge_in_progress"):
+            library_import.import_archive(db_session, archive_path, user)
+
+        db_session.refresh(model)
+        assert model.deleted_at is not None
+        assert model.purge_token == "claimed-by-cleanup"
+
 
 class TestImportVolumeEvidence:
     @pytest.mark.parametrize(
