@@ -488,6 +488,40 @@ describe("MaintenancePanel", () => {
       );
     });
 
+    it("warns that retrying a stopped deletion removes a backup version", async () => {
+      const user = userEvent.setup();
+      renderPanel({
+        audit: anAudit({
+          findings: [
+            aFinding({
+              code: "backup_deletion_blocked",
+              severity: "warning",
+              repair_action: "retry_backup_deletion",
+              details: { deletion_intent_id: 7 },
+            }),
+          ],
+        }),
+        routes: {
+          "POST /api/v1/maintenance/findings/11/repair": json(
+            { detail: "backup_deletion_target_unavailable" },
+            409,
+          ),
+        },
+      });
+      await screen.findByText("Backup deletion was stopped by mistake");
+
+      await user.click(screen.getByRole("button", { name: /Repair/ }));
+      const dialog = await screen.findByRole("dialog");
+
+      expect(dialog).toHaveTextContent("permanently delete this exact backup version");
+      await user.click(within(dialog).getByRole("button", { name: "Repair" }));
+      expect(
+        await screen.findByText(
+          "The destination that holds this copy is disconnected or has changed, so nothing was deleted. Restore its original settings, then try again.",
+        ),
+      ).toBeVisible();
+    });
+
     it("marks a finding reviewed without asking", async () => {
       // Review only acknowledges it; nothing on disk changes, so a confirmation
       // would train the operator to click through the one that matters.

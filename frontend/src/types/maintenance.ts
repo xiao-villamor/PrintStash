@@ -25,6 +25,7 @@ export interface VaultAuditFindingDetails {
   job_id?: number;
   kind?: string;
   inbox_item_id?: number;
+  deletion_intent_id?: number;
   state?: string;
   /** Backup archive member that failed verification. */
   member?: string;

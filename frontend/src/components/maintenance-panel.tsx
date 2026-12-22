@@ -80,6 +80,8 @@ export function MaintenancePanel() {
   const [repairTarget, setRepairTarget] = useState<VaultAuditFinding | null>(null);
   const [repairing, setRepairing] = useState(false);
 
+  const deletesBackupCopy = repairTarget?.repair_action === "retry_backup_deletion";
+
   const phase = run && isActive(run) ? run.current_phase : null;
   const phaseLabel = phase ? AUDIT_PHASE_LABELS.get(phase) : undefined;
 
@@ -559,10 +561,14 @@ export function MaintenancePanel() {
         onClose={() => setRepairTarget(null)}
         onConfirm={() => void confirmRepair()}
         title={uiText("Repair this finding?")}
-        variant="default"
-        description={uiText(
-          "PrintStash will apply the targeted repair and record the action in the audit log. Original Artifact bytes are never replaced by thumbnail or metadata repairs.",
-        )}
+        variant={deletesBackupCopy ? "destructive" : "default"}
+        description={
+          deletesBackupCopy
+            ? t("maintenance.retryBackupDeletionDescription")
+            : uiText(
+                "PrintStash will apply the targeted repair and record the action in the audit log. Original Artifact bytes are never replaced by thumbnail or metadata repairs.",
+              )
+        }
         confirmLabel={uiText("Repair")}
         busy={repairing}
       />
