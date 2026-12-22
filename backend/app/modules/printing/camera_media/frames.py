@@ -1,6 +1,6 @@
 """Extract and reframe bounded images from upstream HTTP responses."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime
 from email.message import Message
@@ -76,7 +76,7 @@ class _StreamReader:
         return self._take(length)
 
 
-async def mjpeg_frames(response: httpx.Response) -> AsyncIterator[Frame]:
+async def mjpeg_frames(response: httpx.Response) -> AsyncGenerator[Frame]:
     if (
         response.status_code != 200
         or response.headers.get("content-encoding", "identity") != "identity"
