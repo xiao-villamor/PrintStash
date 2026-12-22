@@ -396,10 +396,6 @@ def _publish_capture_slot(
     staged_path: Path,
 ) -> CaptureUploadSlotRead:
     with command_session(actor) as (session, user), BytesIO() as empty_stream:
-        # Browser authentication flushes last_used_at. Finish that audit write
-        # before the durable storage reservation needs its own SQLite connection;
-        # slot ownership is then checked in the publication command's transaction.
-        session.commit()
         slot = access.require_capture_slot(session, user, slot_id)
         uploaded = capture_slots.upload_capture_slot(
             session,
@@ -502,7 +498,6 @@ async def complete_capture_upload_slot(
 
 def _publish_capture_parts(actor: CommandActor, slot_id: str) -> CaptureUploadSlotRead:
     with command_session(actor) as (session, user), BytesIO() as empty_stream:
-        session.commit()
         slot = access.require_capture_slot(session, user, slot_id)
         if slot.state == CaptureUploadSlotState.UPLOADED:
             # A repeated completion after a lost response.

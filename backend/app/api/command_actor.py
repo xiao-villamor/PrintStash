@@ -15,8 +15,8 @@ from sqlmodel import Session
 
 from app.api.session_cookie import extract_access_token
 from app.core.browser_device_auth import (
-    require_browser_import_user,
     require_user_or_browser_import_user,
+    verify_browser_device,
 )
 from app.core.security import (
     ApiKeyOperation,
@@ -123,17 +123,14 @@ def require_capture_actor(
         else:
             assert credential is not None
             authority = BrowserAuthority(credential)
-        actor = CommandActor(user.id, user.auth_version, authority)
-        # Canonical paired-device authentication records last_used_at.
-        session.commit()
-        return actor
+        return CommandActor(user.id, user.auth_version, authority)
 
 
 @contextmanager
 def command_session(actor: CommandActor) -> Iterator[tuple[Session, User]]:
     with get_session_factory().scoped_session() as session:
         if isinstance(actor.authority, BrowserAuthority):
-            user = require_browser_import_user(actor.authority.credential, session)
+            _, user = verify_browser_device(actor.authority.credential, session)
             if user.id != actor.user_id:
                 raise HTTPException(
                     status_code=401, detail="invalid_browser_credential"
