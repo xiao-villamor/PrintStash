@@ -28,14 +28,13 @@ import type { PreviewMode, ThumbnailSupersample } from "@/types/config";
 import { PreviewAppearanceSettings } from "@/components/preview-appearance-settings";
 import { GettingStartedReminder } from "@/components/getting-started-reminder";
 
-import { knownUiText } from "@/lib/locale";
 import { formatNumber, parseApiInstant, parseDecimalInput } from "@/lib/format";
 import { currentLocale } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { setThemeMode, useThemeMode } from "@/lib/theme";
 import { parseApiError, userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   backupSourceKey,
   backupSourcesOptions,
@@ -53,13 +52,6 @@ import {
   savedPreference,
   useSettingsPreferenceCommand,
 } from "@/lib/queries/settings-preferences";
-import { GpuServerStatus } from "@/components/gpu-server-status";
-import {
-  settingsComputeOptions,
-  settingsHealthOptions,
-  settingsReleaseOptions,
-  settingsSystemKeys,
-} from "@/lib/queries/settings-system";
 import {
   settingsTrashOptions,
   trashRowKey,
@@ -75,7 +67,7 @@ import { getSessionVersion, withSessionRequest } from "@/lib/session-transport";
 import { accessDenied } from "@/lib/queries/settings-access";
 import { holdSessionExpiry, onAuthChange } from "@/lib/auth-store";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BackupRunHistory } from "@/components/backup-run-history";
 import {
   Bell,
@@ -107,7 +99,6 @@ import {
   Users,
   Clock,
   CircleDollarSign,
-  Globe,
   Folder,
   RefreshCw,
   ClipboardCheck,
@@ -131,12 +122,7 @@ import { useRouter, useSearchParams } from "@/lib/navigation";
 import { Link } from "@/lib/link";
 import { CURRENCY_OPTIONS } from "@/lib/currency";
 import { ExternalLibrariesPanel } from "@/components/external-libraries-panel";
-import { StorageInventoryPanel } from "@/components/storage-inventory-panel";
-import { ArtifactCacheCard } from "@/components/artifact-cache-card";
-import { StorageConfigCard } from "@/components/storage-config-card";
 import { ImportCopyWarning } from "@/components/import-copy-warning";
-import { VaultMigrationPanel } from "@/components/vault-migration-panel";
-import { RemoteStorageConnections } from "@/components/remote-storage-connections";
 import { NotificationsPanel } from "@/components/notifications-panel";
 import { SpoolmanConnectCard } from "@/components/spoolman-connect-card";
 import { SpoolmanConsumptionReview } from "@/components/spoolman-consumption-review";
@@ -182,15 +168,21 @@ import { toast } from "@/lib/toast";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { LocaleToggle } from "@/components/locale-toggle";
 import "./settings-panel.css";
+import { AboutSettings } from "@/components/settings/about-settings";
 import { AccessSettings } from "@/components/settings/access-settings";
+import { GpuSettings } from "@/components/settings/gpu-settings";
 import { ImportsSettings } from "@/components/settings/imports-settings";
+import { RemoteStorageSettings } from "@/components/settings/remote-storage-settings";
+import { StorageSettings } from "@/components/settings/storage-settings";
+import { SystemReadErrors } from "@/components/settings/system-read-errors";
 import { useApiKeyIssuing } from "@/components/settings/use-api-key-issuing";
+import { useSystemStatus } from "@/components/settings/use-system-status";
+import { useViewerPreferences } from "@/components/settings/use-viewer-preferences";
 import {
   SettingsCard,
   SettingsGroupHead,
   SettingsEmptyRow,
   SettingsNotice,
-  SettingsChoiceCards,
   SettingsStatus,
   SettingsScope,
   SettingsSegmented,
@@ -207,21 +199,9 @@ import {
   usePrinterCardImagePreference,
   writePrinterCardImagePreference,
 } from "@/lib/printer-card-display";
-import { CHANGELOG, GITHUB_REPO, GITHUB_REPO_LABEL } from "@/lib/changelog";
-import {
-  readPreviewPreferences,
-  writePreviewPreferences,
-  type PreviewPreferences,
-  type PreviewQuality,
-  type MeshRendererPreference,
-} from "@/lib/preview-preferences";
-import type {
-  StorageCleanupStatus,
-  StorageHealthRead,
-  HealthResponse,
-  TrashPurgeRead,
-  VaultConfigRead,
-} from "@/types";
+import { GITHUB_REPO } from "@/lib/changelog";
+import { type PreviewQuality } from "@/lib/preview-preferences";
+import type { StorageCleanupStatus, TrashPurgeRead, VaultConfigRead } from "@/types";
 
 const SETTINGS_SECTIONS: {
   id: SettingsSection;
@@ -301,11 +281,6 @@ const PREVIEW_QUALITIES = [
   "balanced",
   "detail",
 ] as const satisfies readonly PreviewQuality[];
-const MESH_RENDERERS = [
-  "webgl",
-  "auto",
-  "webgpu",
-] as const satisfies readonly MeshRendererPreference[];
 /** Widths the vault offers; a legacy config value outside this list shows as "Custom". */
 const MODEL_THUMBNAIL_WIDTHS = [320, 640, 1280] as const;
 type ModelThumbnailWidth = (typeof MODEL_THUMBNAIL_WIDTHS)[number];
@@ -439,10 +414,6 @@ function restoreSourceDescription(backup: BackupMeta, t: ReturnType<typeof useI1
 
 function shortOpaque(value: string | null | undefined): string {
   return value ? `${value.slice(0, 16)}…` : uiText("unavailable");
-}
-
-function storageHealthFrom(health: HealthResponse | null): StorageHealthRead | null {
-  return health?.components?.storage ?? health?.storage ?? null;
 }
 
 function cleanupStatusMessage(t: ReturnType<typeof useI18n>["t"], result: TrashPurgeRead): string {
@@ -582,16 +553,9 @@ export function SettingsPanel() {
   const [addingSamples, setAddingSamples] = useState(false);
   const { locale, t } = useI18n();
   const themeMode = useThemeMode();
-  const [storageTab, setStorageTab] = useState<"location" | "usage" | "cache">("location");
-  const [migrationOpen, setMigrationOpen] = useState(false);
-  const migrationTrigger = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    if (migrationOpen) migrationTrigger.current?.scrollIntoView({ block: "start" });
-  }, [migrationOpen]);
   const [spoolmanActionHost, setSpoolmanActionHost] = useState<HTMLDivElement | null>(null);
   const router = useRouter();
   const searchParams = useSearchParams();
-  const latestRelease = CHANGELOG[0];
   // `?section=` is the single source of truth for the open section, so it is read
   // during render; mirroring it into state needed an effect to re-sync on every
   // deep link, back button, and replace.
@@ -603,23 +567,8 @@ export function SettingsPanel() {
     searchParams.get("server"),
   );
   const trashPage = activeSection === "trash";
-  const client = useQueryClient();
-  const computeRead = useQuery({
-    ...settingsComputeOptions(),
-    enabled: !!user?.is_superuser && activeSection === "gpu",
-  });
-  const showHealth = !!user?.is_superuser && !trashPage;
-  const healthRead = useQuery({ ...settingsHealthOptions(), enabled: showHealth });
-  const releaseRead = useQuery({ ...settingsReleaseOptions(), enabled: showHealth });
-  const health =
-    user?.is_superuser && !(healthRead.isError && accessDenied(healthRead.error))
-      ? (healthRead.data ?? null)
-      : null;
-  const releaseStatus =
-    user?.is_superuser && !(releaseRead.isError && accessDenied(releaseRead.error))
-      ? (releaseRead.data ?? null)
-      : null;
-  const releaseChecking = releaseRead.isFetching;
+  const system = useSystemStatus(!trashPage);
+  const { health, releaseStatus, storageHealth } = system;
   // Vault totals refresh automatically when models change (model writes
   // invalidate queryKeys.vaultStats), so no manual refetch on this screen.
   const stats = useVaultStats(activeSection === "overview").data ?? null;
@@ -699,9 +648,8 @@ export function SettingsPanel() {
     preferenceIntent?.kind === "currency"
       ? preferenceIntent.value
       : (remoteConfigData?.currency ?? "");
-  // Each reader falls back to its defaults when there is no `window`, so these are
-  // safe as lazy initialisers on the server as well as in the browser.
-  const [previewPreferences, setPreviewPreferences] = useState(readPreviewPreferences);
+  const viewer = useViewerPreferences();
+  const { values: previewPreferences, save: savePreviewPreference } = viewer;
   const modelThumbnailWidth =
     preferenceIntent?.kind === "thumbnail-width"
       ? preferenceIntent.value
@@ -821,8 +769,6 @@ export function SettingsPanel() {
   useEffect(() => {
     accountLive.current = true;
     const release = onAuthChange(() => {
-      setStorageTab("location");
-      setMigrationOpen(false);
       setRestoreTarget(null);
       setDeleteBackupTarget(null);
       setAdoptTarget(null);
@@ -866,20 +812,6 @@ export function SettingsPanel() {
     params.delete("server");
     const query = params.toString();
     router.replace(query ? `/settings?${query}` : "/settings");
-  }
-
-  const storageHealth = storageHealthFrom(health);
-
-  async function checkForUpdates(refresh = false) {
-    if (!user?.is_superuser || releaseRead.isFetching) return;
-    const session = getSessionVersion();
-    await client.cancelQueries({ queryKey: settingsSystemKeys.release, exact: true });
-    if (!accountCurrent(session)) return;
-    try {
-      await client.fetchQuery({ ...settingsReleaseOptions(refresh), staleTime: 0 });
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    }
   }
 
   async function loadTrash() {
@@ -1058,13 +990,6 @@ export function SettingsPanel() {
       if (accountCurrent(session)) toast.error(error);
     }
   }
-  function savePreviewPreference(patch: Partial<PreviewPreferences>) {
-    const next = { ...previewPreferences, ...patch };
-    setPreviewPreferences(next);
-    writePreviewPreferences(next);
-    toast.success(uiText("Preview settings saved for this browser."));
-  }
-
   async function saveModelThumbnailWidth(next: ModelThumbnailWidth) {
     if (
       !user?.is_superuser ||
@@ -2573,20 +2498,7 @@ export function SettingsPanel() {
                 </div>
               )}
 
-            {showHealth && healthRead.isError && (
-              <ErrorState
-                message={uiText("settings.healthLoadFailed")}
-                retryLabel={uiText("Retry health check")}
-                onRetry={() => void healthRead.refetch()}
-              />
-            )}
-            {showHealth && releaseRead.isError && (
-              <ErrorState
-                message={uiText("settings.releaseLoadFailed")}
-                retryLabel={uiText("Retry update check")}
-                onRetry={() => void checkForUpdates(true)}
-              />
-            )}
+            <SystemReadErrors system={system} />
             {activeSection === "overview" &&
               releaseStatus?.update_available &&
               releaseStatus.latest_version && (
@@ -2928,54 +2840,7 @@ export function SettingsPanel() {
 
             <AccessSettings active={activeSection === "access"} apiKeys={apiKeys} />
 
-            {activeSection === "storage" && (
-              <div className="settings-storage space-y-5">
-                <TabBar
-                  variant="framed"
-                  tabs={[
-                    { key: "location", label: t("Location") },
-                    ...(user?.is_superuser
-                      ? [
-                          { key: "usage" as const, label: t("Usage") },
-                          { key: "cache" as const, label: t("Remote cache") },
-                        ]
-                      : []),
-                  ]}
-                  active={storageTab}
-                  onChange={setStorageTab}
-                />
-                <div className="settings-storage-pane" hidden={storageTab !== "location"}>
-                  <StorageConfigCard storageHealth={storageHealth} migrationManaged />
-                  {user?.is_superuser && (
-                    <SettingsCard
-                      title={t("migration.title")}
-                      description={t("migration.description")}
-                      action={
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          ref={migrationTrigger}
-                          aria-expanded={migrationOpen}
-                          onClick={() => setMigrationOpen((open) => !open)}
-                        >
-                          {t("Plan migration")}
-                        </Button>
-                      }
-                    >
-                      <div hidden={!migrationOpen}>
-                        <VaultMigrationPanel />
-                      </div>
-                    </SettingsCard>
-                  )}
-                </div>
-                <div className="settings-storage-pane" hidden={storageTab !== "usage"}>
-                  {user?.is_superuser && <StorageInventoryPanel />}
-                </div>
-                <div className="settings-storage-pane" hidden={storageTab !== "cache"}>
-                  {user?.is_superuser && <ArtifactCacheCard />}
-                </div>
-              </div>
-            )}
+            <StorageSettings active={activeSection === "storage"} system={system} />
 
             {activeSection === "backup" && (
               <div className="settings-grouped">
@@ -3760,60 +3625,7 @@ export function SettingsPanel() {
               </div>
             )}
 
-            {activeSection === "remote-storage" && (
-              <div className="settings-grouped">
-                <RemoteStorageConnections disabled={!user?.is_superuser} />
-                <SettingsCard
-                  title={uiText("What you can connect")}
-                  description={uiText(
-                    "Each connection can serve library sources, backup replicas, or both.",
-                  )}
-                >
-                  <ul className="grid gap-3 py-4 @min-[32rem]:grid-cols-2">
-                    {[
-                      {
-                        key: "s3",
-                        Icon: Cloud,
-                        name: uiText("S3-compatible object storage"),
-                        detail: uiText("R2, B2, Wasabi, MinIO, Garage"),
-                      },
-                      {
-                        key: "webdav",
-                        Icon: Globe,
-                        name: uiText("Nextcloud and WebDAV"),
-                        detail: uiText("Any WebDAV server"),
-                      },
-                      {
-                        key: "sftp",
-                        Icon: Server,
-                        name: uiText("NAS over SFTP"),
-                        detail: uiText("Synology, TrueNAS, QNAP, Unraid"),
-                      },
-                      {
-                        key: "drive",
-                        Icon: Folder,
-                        name: uiText("Google Drive"),
-                        detail: uiText("Library sources"),
-                      },
-                    ].map(({ key, Icon, name, detail }) => (
-                      <li
-                        key={key}
-                        className="flex items-start gap-3 rounded-lg border border-border bg-muted/30 p-3"
-                      >
-                        <Icon
-                          className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                          aria-hidden
-                        />
-                        <div>
-                          <p className="text-sm font-semibold">{name}</p>
-                          <p className="text-sm text-muted-foreground">{detail}</p>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </SettingsCard>
-              </div>
-            )}
+            {activeSection === "remote-storage" && <RemoteStorageSettings />}
 
             {activeSection === "imports" && <ImportsSettings apiKeys={apiKeys} />}
 
@@ -4146,62 +3958,7 @@ export function SettingsPanel() {
               </div>
             )}
 
-            {activeSection === "gpu" && (
-              <div className="settings-grouped">
-                {user?.is_superuser && (
-                  <SettingsCard
-                    title={t("gpu.server.title")}
-                    description={t("gpu.server.description")}
-                    action={
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        loading={computeRead.isFetching && !computeRead.isPending}
-                        onClick={() => void computeRead.refetch()}
-                      >
-                        {t("gpu.server.refresh")}
-                      </Button>
-                    }
-                  >
-                    <GpuServerStatus read={computeRead} />
-                  </SettingsCard>
-                )}
-                <SettingsCard
-                  title={uiText("3D rendering")}
-                  description={uiText("Choose how 3D models are rendered in this browser.")}
-                  action={<SettingsScope scope="browser" />}
-                >
-                  <SettingsChoiceCards
-                    label={uiText("Mesh renderer")}
-                    value={previewPreferences.meshRenderer}
-                    onChange={(value) =>
-                      savePreviewPreference({
-                        meshRenderer: selectedOption(MESH_RENDERERS, value),
-                      })
-                    }
-                    options={[
-                      {
-                        value: "webgl",
-                        label: uiText("WebGL compatibility"),
-                        detail: uiText("Works on every supported browser."),
-                      },
-                      {
-                        value: "auto",
-                        label: uiText("Automatic · experimental"),
-                        detail: uiText(
-                          "WebGPU requires HTTPS or localhost. Unavailable devices use WebGL.",
-                        ),
-                      },
-                      {
-                        value: "webgpu",
-                        label: uiText("WebGPU · experimental"),
-                        detail: uiText("Fastest on recent GPUs. Unavailable devices use WebGL."),
-                      },
-                    ]}
-                  />
-                </SettingsCard>
-              </div>
-            )}
+            <GpuSettings active={activeSection === "gpu"} viewer={viewer} />
 
             {activeSection === "previews" && (
               <div className="settings-grouped">
@@ -4463,124 +4220,7 @@ export function SettingsPanel() {
               </div>
             )}
 
-            {activeSection === "about" && (
-              <div className="settings-grouped">
-                <SettingsCard
-                  title={uiText("Version")}
-                  description={uiText(
-                    "A self-hosted 3D printing workspace, from model library to printer.",
-                  )}
-                  action={
-                    <div className="flex flex-wrap gap-2">
-                      <a
-                        href={`https://github.com/${GITHUB_REPO}`}
-                        target="_blank"
-                        rel="noreferrer noopener"
-                        className={BTN_SECONDARY}
-                      >
-                        GitHub
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => void checkForUpdates(true)}
-                        disabled={!user?.is_superuser || releaseChecking}
-                        className={BTN_SECONDARY}
-                      >
-                        {releaseChecking && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                        {releaseChecking ? uiText("Checking") : uiText("Check for updates")}
-                      </button>
-                    </div>
-                  }
-                >
-                  <div className="pb-2">
-                    {releaseStatus?.status === "update_available" &&
-                      releaseStatus.latest_version && (
-                        <div
-                          role="status"
-                          className="my-2 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3"
-                        >
-                          <div className="flex min-w-0 items-start gap-2">
-                            <CircleArrowUp
-                              className="mt-0.5 h-4 w-4 shrink-0 text-foreground"
-                              aria-hidden
-                            />
-                            <div>
-                              <p className="text-field font-semibold text-foreground">
-                                {uiText("Update available: v")}
-                                {releaseStatus.latest_version}
-                              </p>
-                              <p className="settings-row-hint">
-                                {uiText(
-                                  "This vault is running v{value1}. Review release notes before updating your self-hosted installation.",
-                                  { value1: String(releaseStatus.current_version ?? "") },
-                                )}
-                              </p>
-                            </div>
-                          </div>
-                          <a
-                            href={
-                              releaseStatus.release_url ??
-                              `https://github.com/${GITHUB_REPO}/releases/latest`
-                            }
-                            target="_blank"
-                            rel="noreferrer noopener"
-                            className={BTN_SECONDARY}
-                          >
-                            {uiText("View release")}
-                          </a>
-                        </div>
-                      )}
-                    <div className="settings-readonly-row">
-                      <div>
-                        <p className="text-field font-medium text-foreground">
-                          {uiText("Installed")}
-                        </p>
-                        <p className="settings-row-hint">
-                          {releaseStatus?.status === "up_to_date"
-                            ? uiText("Latest published release installed.")
-                            : releaseStatus?.status === "unavailable"
-                              ? uiText("Release check unavailable. Try again later.")
-                              : uiText("API server status and version")}
-                        </p>
-                      </div>
-                      <span className="font-mono text-field text-foreground">
-                        {health?.version
-                          ? uiText("v{value1}", { value1: health.version })
-                          : uiText("Loading…")}
-                      </span>
-                    </div>
-                    <div className="settings-readonly-row">
-                      <p className="text-field font-medium text-foreground">{uiText("Source")}</p>
-                      <span className="font-mono text-field text-foreground">
-                        {GITHUB_REPO_LABEL}
-                      </span>
-                    </div>
-                  </div>
-                </SettingsCard>
-
-                <SettingsCard
-                  title={uiText("Latest changes")}
-                  description={uiText("What changed in the current release")}
-                >
-                  {latestRelease && (
-                    <div className="max-w-[80ch] py-4">
-                      <p className="text-sm font-semibold text-foreground">
-                        {uiText("v{value1}", { value1: String(latestRelease.version ?? "") })}
-                        <span className="font-normal text-muted-foreground">
-                          {" · "}
-                          {knownUiText(latestRelease.date)}
-                        </span>
-                      </p>
-                      <ul className="mt-2 list-disc space-y-1.5 pl-5 text-field text-foreground marker:text-muted-foreground">
-                        {latestRelease.changes.map((change, i) => (
-                          <li key={i}>{knownUiText(change)}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </SettingsCard>
-              </div>
-            )}
+            {activeSection === "about" && <AboutSettings system={system} />}
             {activeSection === "overview" && (
               <div className="mt-6">
                 <GettingStartedReminder />
