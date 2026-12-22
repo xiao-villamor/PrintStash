@@ -138,6 +138,18 @@ def _invalid_header(payload: bytes) -> bytes:
     return pack(members)
 
 
+def _header_chain(payload: bytes) -> bytes:
+    """More consecutive extended headers than ``tarfile`` can recurse through."""
+    content = gzip.decompress(payload)
+    members = unpack(payload)
+    record = b"13 comment=x\n"
+    header = tarfile.TarInfo("extended")
+    header.type, header.size = tarfile.XHDTYPE, len(record)
+    block = header.tobuf(tarfile.USTAR_FORMAT) + record.ljust(512, b"\0")
+    start = members[_first_blob(members)][0].offset
+    return gzip.compress(content[:start] + block * 1000 + content[start:])
+
+
 def _nested_manifest(payload: bytes) -> bytes:
     """JSON nested past the parser's limit: a ``RecursionError``."""
     return pack(
@@ -160,6 +172,7 @@ CONTAINER_DAMAGE: dict[str, Damage] = {
 
 MEMBER_DAMAGE: dict[str, Damage] = {
     "invalid-header": _invalid_header,
+    "header-chain": _header_chain,
     "unexpected-member": _unexpected_member,
     "duplicate-member": _duplicate_member,
     "missing-member": _missing_member,

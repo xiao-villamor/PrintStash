@@ -1,12 +1,26 @@
 """Adoption needs an explicit, current source and cannot steal pending work."""
 
+import json
 from pathlib import Path
 
 import pytest
 
+from app.core.errors import ErrorKind, OperationError
 from app.db.models import OwnedStorageObject, StorageObjectState
-from app.modules.backups.backup import adoption, creation, targets
-from tests.integration._backup_damage import DAMAGE, altered, live_receipts
+from app.modules.backups.backup import (
+    adoption,
+    archive_format,
+    catalogue,
+    creation,
+    targets,
+)
+from tests.integration._backup_damage import (
+    DAMAGE,
+    altered,
+    live_receipts,
+    pack,
+    unpack,
+)
 from tests.integration._backup_harness import seed_model_with_blob
 
 
@@ -99,6 +113,38 @@ class TestLocalAdoption:
     def test_missing_selected_archive_is_not_adopted(self, backup_env):
         with pytest.raises(FileNotFoundError):
             adoption.adopt_local_backup("printstash-backup-missing.tar.gz")
+
+    @pytest.mark.parametrize("created_at", [None, 20240101, "yesterday"])
+    def test_an_archive_without_a_date_is_not_adopted(self, backup_env, created_at):
+        """One undated row would break every listing that sorts by date."""
+        archive = Path(creation.create_backup().path)
+        members = unpack(archive.read_bytes())
+        for index, (info, content) in enumerate(members):
+            if info.name == "manifest.json":
+                manifest = json.loads(content) | {"created_at": created_at}
+                members[index] = (info, json.dumps(manifest).encode())
+        archive.write_bytes(pack(members))
+        receipts = live_receipts(backup_env)
+
+        with pytest.raises(RuntimeError, match="^backup_manifest_invalid$"):
+            adoption.adopt_local_backup(archive.name)
+
+        assert live_receipts(backup_env) == receipts
+        assert catalogue.list_backups() == []
+
+    def test_an_unreadable_archive_is_unavailable(self, backup_env, monkeypatch):
+        archive = Path(creation.create_backup().path)
+
+        def refuse(_path):
+            raise PermissionError(archive)
+
+        monkeypatch.setattr(archive_format, "_read_manifest", refuse)
+
+        with pytest.raises(OperationError) as refused:
+            adoption.adopt_local_backup(archive.name)
+
+        assert refused.value.code == "backup_source_unavailable"
+        assert refused.value.kind is ErrorKind.UNAVAILABLE
 
     def test_bytes_a_receipt_does_not_prove_cannot_replace_that_receipt(
         self, backup_env

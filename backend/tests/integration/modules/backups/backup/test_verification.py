@@ -10,16 +10,23 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from botocore.exceptions import ClientError, EndpointConnectionError
 
 import app.modules.backups.backup.catalogue as backup_catalogue
 import app.modules.backups.backup.creation as backup_creation
 import app.modules.backups.backup.downloads as backup_downloads
 from app.core.errors import ErrorKind, OperationError
+from app.db.models import OwnedStorageObject
 from app.modules.backups import backup_runs
+from app.modules.backups.backup.contracts import (
+    BackupDownloadError,
+    BackupOwnershipError,
+)
 from app.modules.backups.backup.verification import (
     verify_backup,
     verify_backup_ownership,
 )
+from app.modules.backups.backup_destination import BackupDestinationError
 from tests.factories import build_owned_storage_object
 from tests.integration._backup_damage import DAMAGE, altered, own_damaged_copy
 from tests.integration._backup_harness import BackupEnv, seed_model_with_blob
@@ -78,6 +85,12 @@ class TestVerifyBackup:
     ) -> None:
         """Two storages can hold a receipt for one path; only this one's counts."""
         with backup_env.new_session() as session:
+            session.delete(
+                session.get_one(
+                    OwnedStorageObject, _receipt_id(backup_env, stored.path)
+                )
+            )
+            session.commit()
             build_owned_storage_object(
                 session,
                 backend="local",
@@ -134,6 +147,38 @@ class TestVerifyBackup:
             "backup_source_unavailable",
             ErrorKind.UNAVAILABLE,
         )
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            BackupDownloadError("backup_download_digest_mismatch"),
+            BackupDestinationError("backup_remote_read_failed"),
+            BackupOwnershipError("backup_remote_etag_changed"),
+            ClientError({"Error": {"Code": "500"}}, "GetObject"),
+            EndpointConnectionError(endpoint_url="https://storage.invalid"),
+            PermissionError("cache"),
+        ],
+        ids=["digest", "opendal-read", "ownership", "s3-get", "offline", "disk"],
+    )
+    def test_a_source_that_cannot_be_downloaded_is_unavailable(
+        self, stored, monkeypatch: pytest.MonkeyPatch, failure: Exception
+    ) -> None:
+        def refuse(_meta, **_options):
+            raise failure
+
+        monkeypatch.setattr(backup_downloads, "_download_backup_to_local", refuse)
+
+        with pytest.raises(OperationError) as refused:
+            verify_backup(stored.id)
+
+        assert (refused.value.code, refused.value.kind) == (
+            "backup_source_unavailable",
+            ErrorKind.UNAVAILABLE,
+        )
+
+    def test_a_missing_backup_is_not_reported_as_unavailable(self, backup_env) -> None:
+        with pytest.raises(FileNotFoundError):
+            verify_backup("absent")
 
 
 class TestVerifyBackupOwnership:

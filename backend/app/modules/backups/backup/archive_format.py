@@ -9,6 +9,7 @@ import tarfile
 import zlib
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
@@ -24,7 +25,14 @@ _EVIDENCE_VERSIONS = {
     _contracts_module.MANIFEST_VERSION,
 }
 
-_CORRUPTION = (tarfile.TarError, gzip.BadGzipFile, zlib.error, EOFError, ValueError)
+_CORRUPTION = (
+    tarfile.TarError,
+    gzip.BadGzipFile,
+    zlib.error,
+    EOFError,
+    ValueError,
+    RecursionError,
+)
 
 
 class _RestoreRefusal(StrEnum):
@@ -61,6 +69,18 @@ def _parse_manifest(content: bytes) -> dict | None:
     return manifest if isinstance(manifest, dict) else None
 
 
+def _created_at(manifest: dict) -> str | None:
+    """The backup's date, or nothing: one undated copy breaks every listing."""
+    value = manifest.get("created_at")
+    if not isinstance(value, str):
+        return None
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return value
+
+
 def _read_manifest(archive_path: Path) -> _contracts_module.BackupMeta | None:
     with gzip.open(archive_path, "rb") as gz:
         with tarfile.open(fileobj=gz, mode="r|") as tar:
@@ -70,14 +90,17 @@ def _read_manifest(archive_path: Path) -> _contracts_module.BackupMeta | None:
                     if f is None:
                         return None
                     manifest = _parse_manifest(f.read())
-                    if manifest is None or "created_at" not in manifest:
+                    if manifest is None:
+                        return None
+                    created_at = _created_at(manifest)
+                    if created_at is None:
                         return None
                     return _contracts_module.BackupMeta(
                         # ``.stem`` only strips ``.gz`` from ``*.tar.gz`` and
                         # would leave a ``.tar`` suffix on the id, so the id here
                         # would not match the one ``create_backup`` returns.
                         id=archive_path.name.removesuffix(".tar.gz").rsplit("-", 1)[-1],
-                        created_at=manifest["created_at"],
+                        created_at=created_at,
                         size_bytes=archive_path.stat().st_size,
                         storage_backend=manifest.get("storage_backend", "local"),
                         file_count=manifest.get("file_count", 0),
@@ -108,9 +131,12 @@ def _read_manifest_from_stream(body: Any) -> _contracts_module.BackupMeta | None
             parsed = _parse_manifest(stream.read())
             if parsed is None:
                 return None
+            created_at = _created_at(parsed)
+            if created_at is None:
+                return None
             return _contracts_module.BackupMeta(
                 id="",
-                created_at=str(parsed["created_at"]),
+                created_at=created_at,
                 size_bytes=0,
                 storage_backend=str(parsed.get("storage_backend", "local")),
                 file_count=int(parsed.get("file_count", 0)),

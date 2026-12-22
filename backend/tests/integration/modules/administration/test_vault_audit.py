@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from botocore.exceptions import ClientError
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
 
 import app.modules.backups.backup.catalogue as backup_catalogue
@@ -1654,6 +1655,73 @@ class TestCheckBackups:
         assert finished.state == VaultAuditRunState.COMPLETED
         assert findings[0] == ("backup_storage_inaccessible", unreachable)
         assert len(findings) == 2
+
+    def test_a_cancelled_download_is_not_a_finding(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        with backup_env.new_session() as session:
+            build_owned_storage_object(
+                session,
+                backend="backup-s3",
+                key="printstash-backups/printstash-backup-20240101-000000-abc123.tar.gz",
+                object_kind="backup",
+            )
+            run = _make_run(
+                session, _make_user(session, "audit-owner"), VaultAuditMode.FULL
+            )
+            run.trigger = "scheduled"
+            session.add(run)
+            session.commit()
+            run_id = run.id
+
+        def cancel_midway(_meta, *, progress, **_options):
+            with backup_env.new_session() as session:
+                session.get_one(VaultAuditRun, run_id).cancel_requested = True
+                session.commit()
+            try:
+                progress(1)
+            except Exception as exc:
+                raise BackupDestinationError("backup_remote_read_failed") from exc
+
+        monkeypatch.setattr(
+            backup_downloads, "_download_backup_to_local", cancel_midway
+        )
+
+        with backup_env.new_session() as session:
+            run = session.get_one(VaultAuditRun, run_id)
+            vault_audit._check_backups(session, run)
+            session.commit()
+
+            assert run.state == VaultAuditRunState.CANCELLED
+            assert session.exec(select(VaultAuditFinding)).all() == []
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            OperationError("capacity_unavailable", kind=ErrorKind.UNAVAILABLE),
+            OperationalError("SELECT 1", {}, Exception("database is locked")),
+        ],
+        ids=["capacity", "database"],
+    )
+    def test_a_failure_of_the_audit_itself_is_not_a_finding(
+        self,
+        backup_env: BackupEnv,
+        monkeypatch: pytest.MonkeyPatch,
+        failure: Exception,
+    ) -> None:
+        backup_creation.create_backup()
+
+        def refuse(_ownership_id, **_options):
+            raise failure
+
+        monkeypatch.setattr(backup_verification, "verify_backup_ownership", refuse)
+
+        with backup_env.new_session() as session:
+            run = _make_run(
+                session, _make_user(session, "audit-owner"), VaultAuditMode.FULL
+            )
+            with pytest.raises(type(failure)):
+                vault_audit._check_backups(session, run)
 
     def test_check_backups_stops_when_cancelled(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch

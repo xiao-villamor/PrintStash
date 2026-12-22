@@ -20,6 +20,7 @@ import app.modules.backups.backup.targets as _targets_module
 import app.modules.backups.backup.verification as _verification_module
 import app.modules.backups.backup_destination as _backup_destination_module
 from app.core.config import settings
+from app.core.errors import ErrorKind, OperationError
 from app.core.logging import get_logger
 from app.db.models import (
     OwnedStorageObject,
@@ -56,6 +57,10 @@ def _validate_archive_for_adoption(archive_path: Path) -> _contracts_module.Back
         meta = _archive_format_module._read_manifest(archive_path)
     except _archive_format_module._CORRUPTION as exc:
         raise RuntimeError("backup_archive_invalid") from exc
+    except OSError as exc:
+        raise OperationError(
+            "backup_source_unavailable", kind=ErrorKind.UNAVAILABLE
+        ) from exc
     if meta is None:
         raise RuntimeError("backup_manifest_invalid")
     verification = _verification_module.verify_backup(

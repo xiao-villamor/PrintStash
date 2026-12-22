@@ -304,7 +304,9 @@ def _download_backup_to_local(
         # Download from S3 to a temp location
         target = _targets_module._get_backup_s3_target()
         if target is None:
-            raise RuntimeError("backup is in S3 but no S3 client is available")
+            raise _contracts_module.BackupDownloadError(
+                "backup is in S3 but no S3 client is available"
+            )
         owned = _require_backup_archive_owned(meta, target=target)
         if not target.bucket:
             target = replace(target, bucket=owned.namespace.split("/", 1)[0])
@@ -396,13 +398,17 @@ def _download_backup_to_local(
                     version_id=owned.version_id,
                 )
                 if download_temp.stat().st_size != owned.size_bytes:
-                    raise RuntimeError("backup_download_size_mismatch")
+                    raise _contracts_module.BackupDownloadError(
+                        "backup_download_size_mismatch"
+                    )
                 if (
                     owned.sha256
                     and _archive_format_module._sha256_path(download_temp)
                     != owned.sha256
                 ):
-                    raise RuntimeError("backup_download_digest_mismatch")
+                    raise _contracts_module.BackupDownloadError(
+                        "backup_download_digest_mismatch"
+                    )
                 # Re-HEAD through the same immutable version/ETag proof after the
                 # body is consumed. An unversioned object may have been replaced
                 # between the initial check and GET; never publish that body.

@@ -36,7 +36,11 @@ from app.db.models import (
     RestoreMarker,
 )
 from app.modules.backups import gc_planner
-from app.modules.storage.storage_backend.contracts import StorageTier
+from app.modules.backups.backup_catalogue import BackupIdentityConflictError
+from app.modules.storage.storage_backend.contracts import (
+    StorageConfigurationError,
+    StorageTier,
+)
 from app.modules.storage.storage_backend.s3 import S3StorageBackend
 from app.modules.storage.storage_deletion import enqueue_owned_key
 from app.modules.storage.storage_identity import independent_evidence, s3_target
@@ -577,8 +581,18 @@ class TestApproveGcPlan:
 
         assert gc_planner.find_backup_witness() is None
 
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            OperationError("backup_source_unavailable", kind=ErrorKind.UNAVAILABLE),
+            FileNotFoundError("unreadable"),
+            BackupIdentityConflictError("backup_identity_conflict"),
+            StorageConfigurationError("storage_connection_invalid"),
+        ],
+        ids=["unavailable", "gone", "ambiguous", "misconfigured"],
+    )
     def test_an_unreadable_backup_does_not_hide_a_readable_one(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, failure: Exception
     ) -> None:
         candidates = [
             backup_contracts.BackupMeta(
@@ -609,9 +623,7 @@ class TestApproveGcPlan:
 
         def verify(backup_id: str, *, source_ref: str):
             if backup_id == "unreadable":
-                raise OperationError(
-                    "backup_source_unavailable", kind=ErrorKind.UNAVAILABLE
-                )
+                raise failure
             return backup_contracts.BackupVerification(
                 backup_id=backup_id,
                 valid=True,

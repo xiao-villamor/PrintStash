@@ -47,8 +47,12 @@ from app.db.models import (
 from app.db.scopes import trashed
 from app.db.session import get_session_factory
 from app.modules.backups.backup.receipt_cleanup import reclaim_receipt
+from app.modules.backups.backup_catalogue import BackupIdentityConflictError
 from app.modules.library import collection_covers
-from app.modules.storage.storage_backend.contracts import StorageTier
+from app.modules.storage.storage_backend.contracts import (
+    StorageConfigurationError,
+    StorageTier,
+)
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_identity import independent_evidence
 from app.modules.storage.storage_ownership import (
@@ -68,6 +72,12 @@ _MAX_RESOURCES = 25
 _MAX_KEYS = 100
 _MAX_BYTES = 1024 * 1024 * 1024
 _BACKUP_MAX_AGE = timedelta(hours=24)
+_UNREADABLE_BACKUP = (
+    OperationError,
+    FileNotFoundError,
+    BackupIdentityConflictError,
+    StorageConfigurationError,
+)
 
 
 class GcSafetyError(RuntimeError):
@@ -458,8 +468,8 @@ def find_backup_witness() -> BackupWitness | None:
             verification = backup_verification.verify_backup(
                 meta.id, source_ref=meta.source_ref
             )
-        except OperationError as exc:
-            logger.warning("backup witness %s skipped: %s", meta.id, exc.code)
+        except _UNREADABLE_BACKUP as exc:
+            logger.warning("backup witness %s skipped", meta.id, exc_info=exc)
             continue
         if not verification.valid or not verification.app_compatible:
             continue
@@ -639,7 +649,7 @@ def _reverify_backup(run: GcRun) -> None:
         verification = backup_verification.verify_backup(
             run.backup_id, source_ref=run.backup_source_ref
         )
-    except OperationError as exc:
+    except _UNREADABLE_BACKUP as exc:
         raise GcSafetyError("gc_backup_witness_invalid") from exc
     if not verification.valid or not verification.app_compatible:
         raise GcSafetyError("gc_backup_witness_invalid")

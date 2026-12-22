@@ -828,6 +828,8 @@ def _check_backups(
         except OperationError, SQLAlchemyError:
             raise
         except Exception as exc:
+            if run.state == VaultAuditRunState.CANCELLED:
+                return
             logger.exception("backup %s could not be audited", row.id)
             result = BackupOwnershipVerification(
                 ownership_id=int(row.id),

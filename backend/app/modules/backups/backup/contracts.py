@@ -40,6 +40,10 @@ class BackupOwnershipError(RuntimeError):
     """A backup target lacks current operation-level ownership proof."""
 
 
+class BackupDownloadError(RuntimeError):
+    """A remote archive could not be fetched, or arrived different."""
+
+
 class BackupDeleteUnsupportedError(BackupOwnershipError):
     """The destination has no safe deletion operation for this owned copy."""
 

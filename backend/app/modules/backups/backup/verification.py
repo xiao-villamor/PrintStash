@@ -12,6 +12,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
+from botocore.exceptions import BotoCoreError, ClientError
 from sqlmodel import select
 
 import app.modules.backups.backup.archive_format as _archive_format_module
@@ -40,6 +41,17 @@ _CHANGED_DOWNLOADS = {
     "backup_download_digest_mismatch",
     "backup_download_size_mismatch",
 }
+
+
+_SOURCE_FAILURES = (
+    OSError,
+    BotoCoreError,
+    ClientError,
+    _backup_destination_module.BackupDestinationError,
+    _contracts_module.BackupDownloadError,
+    _contracts_module.BackupOwnershipError,
+    _contracts_module._BackupConfigUnstableError,
+)
 
 
 class _ProgressReader(io.BufferedReader):
@@ -81,6 +93,29 @@ def _receipt_sha256(archive: Path) -> str | None:
         )
 
 
+def _fetched_archive(backup_id: str, source_ref: str | None) -> Path:
+    """Fetch the named backup, or report that its source cannot be read.
+
+    ``source_ref`` is only passed on when a caller chose between copies, so the
+    lookup stays replaceable by a one-argument callable.
+    """
+    try:
+        return (
+            _catalogue_module.get_backup_archive_path(backup_id)
+            if source_ref is None
+            else _catalogue_module.get_backup_archive_path(
+                backup_id, source_ref=source_ref
+            )
+        )
+    except FileNotFoundError:
+        raise
+    except _SOURCE_FAILURES as exc:
+        logger.warning("backup %s could not be fetched", backup_id, exc_info=exc)
+        raise OperationError(
+            "backup_source_unavailable", kind=ErrorKind.UNAVAILABLE
+        ) from exc
+
+
 def verify_backup(
     backup_id: str,
     *,
@@ -101,14 +136,7 @@ def verify_backup(
     the disk as "not a gzip file".
     """
     explicit_archive = archive_path is not None
-    # Keep the narrow helper seam compatible with integrations that replace it
-    # with a one-argument callable; source selection is only needed on the
-    # collision path.
-    archive = archive_path or (
-        _catalogue_module.get_backup_archive_path(backup_id)
-        if source_ref is None
-        else _catalogue_module.get_backup_archive_path(backup_id, source_ref=source_ref)
-    )
+    archive = archive_path or _fetched_archive(backup_id, source_ref)
     findings: list[dict[str, str | int]] = []
     manifest: dict | None = None
     members: list[tarfile.TarInfo] = []
