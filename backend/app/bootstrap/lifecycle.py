@@ -169,7 +169,7 @@ def _compose_storage_backend(
     storage_backend.report_capability_warnings()
     bound = bind_backend(storage_backend)
     if recover_publications and storage_backend.backend_name != "unavailable":
-        from app.modules.ingestion.inbox import reconcile_storage_publications
+        from app.modules.ingestion.inbox.recovery import reconcile_storage_publications
 
         recovered = reconcile_storage_publications()
         if recovered:
@@ -184,7 +184,7 @@ def _prepare_storage_for_startup(
     backend = _compose_storage_backend(
         recover_publications=recover_publications, recovery_only=recovery_only
     )
-    from app.modules.ingestion.inbox import reconcile_interrupted_items
+    from app.modules.ingestion.inbox.recovery import reconcile_interrupted_items
 
     if recover_publications and backend.backend_name != "unavailable":
         interrupted_imports = reconcile_interrupted_items()

@@ -5,7 +5,8 @@ import pytest
 from app.core.config import _overlay
 from app.core.errors import OperationError
 from app.db.models import FileType
-from app.modules.ingestion.library_transfer import create_archive, import_archive
+from app.modules.ingestion.library_transfer.library_export import create_archive
+from app.modules.ingestion.library_transfer.library_import import import_archive
 
 
 class TestOperationAdmission:
@@ -86,7 +87,7 @@ class TestOperationAdmission:
     ):
         from io import BytesIO
 
-        from app.modules.ingestion.inbox import create_browser_upload
+        from app.modules.ingestion.inbox.intake import create_browser_upload
 
         monkeypatch.setitem(_overlay, "storage_min_free_bytes", 10**18)
         with pytest.raises(OperationError, match="storage_capacity_exceeded"):

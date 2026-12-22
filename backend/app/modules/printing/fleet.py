@@ -12,13 +12,14 @@ from uuid import UUID
 
 from printstash_core.gcode import declared_print_artifact_format
 from printstash_core.printers import PrintArtifactFormat
-from sqlalchemy import ColumnElement, and_, case, func, or_, true, update
+from sqlalchemy import ColumnElement, NotNullable, and_, case, func, or_, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
+from app.db.affected import affected
 from app.db.models import (
     ArtifactMaterialRequirement,
     CollectionRole,
@@ -157,7 +158,7 @@ def build_routing_snapshot(
             col(PrinterDispatchLease.printer_id) == col(Printer.id),
         )
         .where(live(Printer))
-        .order_by(Printer.id)
+        .order_by(col(Printer.id))
     ).all()
     printers = tuple(printer for printer, _ in printer_rows)
     printer_ids = {int(row.id) for row in printers if row.id is not None}
@@ -179,22 +180,24 @@ def build_routing_snapshot(
     workload = session.exec(
         select(
             PrintJob.printer_id,
-            func.count(PrintJob.id),
+            func.count(col(PrintJob.id)),
             func.max(case((_occupies_its_printer(now), 1), else_=0)),
         )
         .where(
-            PrintJob.printer_id.in_(printer_ids),
-            PrintJob.state.in_(_ACTIVE_STATES),
+            col(PrintJob.printer_id).in_(printer_ids),
+            col(PrintJob.state).in_(_ACTIVE_STATES),
             live(PrintJob),
         )
-        .group_by(PrintJob.printer_id)
+        .group_by(col(PrintJob.printer_id))
     ).all()
     counts = {int(pid): count for pid, count, _ in workload if pid is not None}
     dispatching_ids = frozenset(
         int(pid) for pid, _, busy in workload if pid is not None and busy
     )
     dispatching_ids = dispatching_ids.union(
-        int(printer.id) for printer, lease_job in printer_rows if lease_job is not None
+        int(printer.id)
+        for printer, lease_job in printer_rows
+        if lease_job is not None and printer.id is not None
     )
     pending_release_ids = {
         int(printer_id)
@@ -228,8 +231,8 @@ def build_routing_snapshot(
     has_sliced = False
     if file_ids:
         for file_id, filename in session.exec(
-            select(File.id, File.original_filename).where(
-                File.id.in_(file_ids),  # type: ignore[union-attr]
+            select(NotNullable(col(File.id)), File.original_filename).where(
+                col(File.id).in_(file_ids),
                 live(File),
             )
         ).all():
@@ -497,9 +500,9 @@ def _active_counts(session: Session) -> dict[int, int]:
     return {
         int(printer_id): int(count)
         for printer_id, count in session.exec(
-            select(PrintJob.printer_id, func.count(PrintJob.id))
-            .where(PrintJob.state.in_(_ACTIVE_STATES), live(PrintJob))
-            .group_by(PrintJob.printer_id)
+            select(PrintJob.printer_id, func.count(col(PrintJob.id)))
+            .where(col(PrintJob.state).in_(_ACTIVE_STATES), live(PrintJob))
+            .group_by(col(PrintJob.printer_id))
         ).all()
         if printer_id is not None
     }
@@ -548,7 +551,7 @@ def choose_printer(
         snapshot.printers
         if snapshot is not None
         else session.exec(
-            select(Printer).where(live(Printer)).order_by(Printer.id)
+            select(Printer).where(live(Printer)).order_by(col(Printer.id))
         ).all()
     )
     if target_group is not None:
@@ -873,6 +876,7 @@ def enqueue_job(
     )
     if artifact is None or artifact.deleted_at is not None:
         raise FleetError("file_not_found")
+    assert artifact.id is not None
     if artifact.file_type != FileType.GCODE:
         raise FleetError("file_not_gcode")
     if selection is not None:
@@ -1032,6 +1036,7 @@ def create_batch(
     )
     if artifact is None or artifact.deleted_at is not None:
         raise FleetError("file_not_found")
+    assert artifact.id is not None
     if artifact.file_type != FileType.GCODE:
         raise FleetError("file_not_gcode")
     if selection is not None:
@@ -1382,17 +1387,18 @@ def update_queue_job(
         payload.expected_updated_at and job.updated_at != payload.expected_updated_at
     ) or (implicit_printer_id is not None and job.printer_id != implicit_printer_id):
         raise FleetError("queue_job_changed")
-    claim = session.execute(
+    claimed = affected(
+        session,
         update(PrintJob)
         .where(
-            PrintJob.id == job_id,
-            PrintJob.state == PrintJobState.QUEUED,
-            PrintJob.updated_at == job.updated_at,
+            col(PrintJob.id) == job_id,
+            col(PrintJob.state) == PrintJobState.QUEUED,
+            col(PrintJob.updated_at) == job.updated_at,
             live(PrintJob),
         )
-        .values(updated_at=job.updated_at)
+        .values(updated_at=job.updated_at),
     )
-    if claim.rowcount != 1:
+    if claimed != 1:
         raise FleetError("queue_job_changed")
     original_route = (job.routing_strategy, job.printer_id, job.target_group)
     bound = job.spool_selection_target is not None
@@ -1793,7 +1799,7 @@ def list_maintenance_windows(
                 PrinterMaintenanceWindow.printer_id == printer_id,
                 live(PrinterMaintenanceWindow),
             )
-            .order_by(PrinterMaintenanceWindow.starts_at)
+            .order_by(col(PrinterMaintenanceWindow.starts_at))
         ).all()
     )
 
@@ -1872,7 +1878,7 @@ def list_maintenance_log(
                 PrinterMaintenanceLog.printer_id == printer_id,
                 live(PrinterMaintenanceLog),
             )
-            .order_by(PrinterMaintenanceLog.performed_at.desc())
+            .order_by(col(PrinterMaintenanceLog.performed_at).desc())
         ).all()
     )
 

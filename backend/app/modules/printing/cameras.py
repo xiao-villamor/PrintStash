@@ -115,7 +115,9 @@ def catalog(session: Session, user: User, printer_id: int) -> CameraCatalog:
         query = query.where(col(PrinterCamera.enabled).is_(True))
     rows = session.exec(
         query.order_by(
-            col(PrinterCamera.is_primary).desc(), PrinterCamera.name, PrinterCamera.id
+            col(PrinterCamera.is_primary).desc(),
+            PrinterCamera.name,
+            col(PrinterCamera.id),
         )
     ).all()
     return CameraCatalog(
@@ -141,7 +143,9 @@ def visible_camera_printers(session: Session, user: User) -> list[int]:
             PrinterCameraPermission.user_id == user.id
         )
         query = query.where(col(PrinterCamera.printer_id).in_(grants))
-    return list(session.exec(query.distinct().order_by(PrinterCamera.printer_id)).all())
+    return list(
+        session.exec(query.distinct().order_by(col(PrinterCamera.printer_id))).all()
+    )
 
 
 def _credential_value(credential: CameraCredential | None) -> str | None:
@@ -502,7 +506,7 @@ def list_permissions(
     rows = session.exec(
         select(PrinterCameraPermission)
         .where(PrinterCameraPermission.printer_id == printer_id)
-        .order_by(PrinterCameraPermission.user_id)
+        .order_by(col(PrinterCameraPermission.user_id))
     ).all()
     return [CameraPermissionRead(user_id=row.user_id, role=row.role) for row in rows]
 

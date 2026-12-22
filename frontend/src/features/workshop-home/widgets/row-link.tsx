@@ -52,6 +52,19 @@ export function RowLink({
   );
 }
 
+/** A row that needs a look but has no screen of its own to open. */
+export function AttentionRow({ title, caption }: { title: string; caption: string }) {
+  return (
+    <div className="flex items-center gap-3 px-4 py-2 text-sm">
+      <TriangleAlert aria-hidden className="size-4 shrink-0 text-warning" />
+      <div className="min-w-0">
+        <p>{title}</p>
+        <p className="text-xs text-muted-foreground">{caption}</p>
+      </div>
+    </div>
+  );
+}
+
 /** A widget's body while its first read is out: a few quiet lines, never a layout shift. */
 export function WidgetLoading() {
   const { t } = useI18n();

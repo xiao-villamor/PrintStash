@@ -14,7 +14,8 @@ import secrets
 from datetime import timedelta
 
 from printstash_core.mesh.preview_profile import PreviewLook
-from sqlmodel import Session, select
+from sqlalchemy import NotNullable
+from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
@@ -76,11 +77,11 @@ def create_share(
         if not deduped_ids:
             raise OperationError("no_revisions_selected", kind=ErrorKind.INVALID)
         selected = session.exec(
-            select(File.id)
+            select(NotNullable(col(File.id)))
             .where(File.model_id == model_id)
             .where(File.file_type == FileType.GCODE)
             .where(live(File))
-            .where(File.id.in_(deduped_ids))  # type: ignore[attr-defined]
+            .where(col(File.id).in_(deduped_ids))
         ).all()
         selected_ids = [int(file_id) for file_id in selected]
         if len(selected_ids) != len(deduped_ids):
@@ -168,47 +169,50 @@ def public_detail(
         select(File, Metadata)
         .where(File.model_id == link.model_id)
         .where(live(File))
-        .outerjoin(Metadata, Metadata.file_id == File.id)
+        .outerjoin(Metadata, col(Metadata.file_id) == File.id)
         .order_by(File.version.asc())  # type: ignore[attr-defined]
     ).all()
-    files = [
-        PublicFileRead(
-            id=f.id,  # type: ignore[arg-type]
-            original_filename=f.original_filename,
-            file_type=f.file_type.value,
-            size_bytes=f.size_bytes,
-            version=f.version,
-            gcode_revision_number=gcode_revision_numbers.get(f.id),
-            revision_label=f.revision_label,
-            revision_status=f.revision_status,
-            revision_notes=f.revision_notes,
-            is_recommended=f.is_recommended,
-            bbox_x_mm=md.bbox_x_mm if md else None,
-            bbox_y_mm=md.bbox_y_mm if md else None,
-            bbox_z_mm=md.bbox_z_mm if md else None,
-            triangle_count=md.triangle_count if md else None,
-            slicer_name=md.slicer_name if md else None,
-            slicer_version=md.slicer_version if md else None,
-            printer_model=md.printer_model if md else None,
-            nozzle_diameter_mm=md.nozzle_diameter_mm if md else None,
-            layer_height_mm=md.layer_height_mm if md else None,
-            first_layer_height_mm=md.first_layer_height_mm if md else None,
-            infill_percent=md.infill_percent if md else None,
-            wall_loops=md.wall_loops if md else None,
-            support_material=md.support_material if md else None,
-            nozzle_temperature_c=md.nozzle_temperature_c if md else None,
-            bed_temperature_c=md.bed_temperature_c if md else None,
-            estimated_time_s=md.estimated_time_s if md else None,
-            filament_weight_g=md.filament_weight_g if md else None,
-            filament_length_mm=md.filament_length_mm if md else None,
-            filament_cost=md.filament_cost if md else None,
-            material_type=md.material_type if md else None,
-            material_brand=md.material_brand if md else None,
-            viewer_mesh_url=viewer_meshes.get(f.id),  # type: ignore[arg-type]
+    files: list[PublicFileRead] = []
+    for f, md in rows:
+        if not _file_allowed(link, f, selected_ids):
+            continue
+        assert f.id is not None
+        files.append(
+            PublicFileRead(
+                id=f.id,
+                original_filename=f.original_filename,
+                file_type=f.file_type.value,
+                size_bytes=f.size_bytes,
+                version=f.version,
+                gcode_revision_number=gcode_revision_numbers.get(f.id),
+                revision_label=f.revision_label,
+                revision_status=f.revision_status,
+                revision_notes=f.revision_notes,
+                is_recommended=f.is_recommended,
+                bbox_x_mm=md.bbox_x_mm if md else None,
+                bbox_y_mm=md.bbox_y_mm if md else None,
+                bbox_z_mm=md.bbox_z_mm if md else None,
+                triangle_count=md.triangle_count if md else None,
+                slicer_name=md.slicer_name if md else None,
+                slicer_version=md.slicer_version if md else None,
+                printer_model=md.printer_model if md else None,
+                nozzle_diameter_mm=md.nozzle_diameter_mm if md else None,
+                layer_height_mm=md.layer_height_mm if md else None,
+                first_layer_height_mm=md.first_layer_height_mm if md else None,
+                infill_percent=md.infill_percent if md else None,
+                wall_loops=md.wall_loops if md else None,
+                support_material=md.support_material if md else None,
+                nozzle_temperature_c=md.nozzle_temperature_c if md else None,
+                bed_temperature_c=md.bed_temperature_c if md else None,
+                estimated_time_s=md.estimated_time_s if md else None,
+                filament_weight_g=md.filament_weight_g if md else None,
+                filament_length_mm=md.filament_length_mm if md else None,
+                filament_cost=md.filament_cost if md else None,
+                material_type=md.material_type if md else None,
+                material_brand=md.material_brand if md else None,
+                viewer_mesh_url=viewer_meshes.get(f.id),
+            )
         )
-        for f, md in rows
-        if _file_allowed(link, f, selected_ids)
-    ]
     return PublicModelRead(
         previews=previews,
         name=model.name,

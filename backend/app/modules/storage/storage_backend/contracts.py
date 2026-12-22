@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import BinaryIO, Iterator
+from typing import BinaryIO, Iterator, Protocol
 
 from printstash_core.files import PublicationStrategy
 
@@ -26,6 +26,16 @@ logger = get_logger(__name__)
 
 
 _DIRECT_ADAPTER_IDENTITY = secrets.token_hex(32)
+
+
+class ByteSource(Protocol):
+    """All an adapter may ask of the bytes it publishes: the next ones, in order.
+
+    A source needs no size, no descriptor and no way back. An adapter that has
+    to seek stages the bytes first.
+    """
+
+    def read(self, size: int = -1, /) -> bytes: ...
 
 
 class ObjectIdentity(StrEnum):
@@ -145,6 +155,15 @@ class StorageCapabilities:
             "tier": self.tier.value,
             "warnings": list(self.warnings),
         }
+
+
+class StorageWriteState(StrEnum):
+    """Whether this storage accepts new files, and what has to happen if not."""
+
+    READY = "ready"
+    ROOTS_UNCONFIRMED = "roots_unconfirmed"
+    RESTART_PENDING = "restart_pending"
+    BLOCKED = "blocked"
 
 
 @dataclass(frozen=True)
@@ -340,6 +359,12 @@ class StorageBackend(ABC):
             )
         return capabilities
 
+    def write_state(self) -> StorageWriteState:
+        """Read whether new files are accepted now; never changes the storage."""
+        if self.capabilities.conditional_create:
+            return StorageWriteState.READY
+        return StorageWriteState.BLOCKED
+
     @property
     def probe_diagnostics(self) -> dict[str, object]:
         diagnostics = dict(getattr(self, "_probe_diagnostics", {}))
@@ -509,7 +534,7 @@ class StorageBackend(ABC):
         """Compatibility create-only write; never replaces an existing key."""
         return self.create_bytes(data, key).size
 
-    def create_stream(self, src: BinaryIO, key: str) -> CreationReceipt:
+    def create_stream(self, src: ByteSource, key: str) -> CreationReceipt:
         """Create *key* without replacement.
 
         Adapters must provide a backend-native atomic conditional create. A
@@ -785,7 +810,7 @@ class UnavailableStorageBackend(StorageBackend):
         del key
         return self._fail()
 
-    def create_stream(self, src: BinaryIO, key: str) -> CreationReceipt:
+    def create_stream(self, src: ByteSource, key: str) -> CreationReceipt:
         del src, key
         return self._fail()
 

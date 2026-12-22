@@ -51,6 +51,20 @@ describes the behavior delivered. Leave each durable rule in one owning home.
    term has a single canonical definition. Check a skill trigger against
    representative tasks and nearby cases it should leave to other skills.
 
+## Turn a repeated error into a control
+
+The second time the same class of error costs work, settle it with a control
+instead of another sentence. Take the first that fits:
+
+1. **Structure:** an interface, layout or pin that makes the error impossible.
+2. **Type:** the checker rejects it.
+3. **Check:** a lint rule or ratchet inside an existing PR gate job. Extend the
+   tool that owns the subject, and compare with the base commit when debt exists.
+4. **Test:** a regression at the seam that failed.
+
+The control is done when it is red on the real past case, green on `main`, and
+its message names the fix. Write prose only for what none of the four can see.
+
 ## Drift to check before delivery
 
 | Changed | Check |

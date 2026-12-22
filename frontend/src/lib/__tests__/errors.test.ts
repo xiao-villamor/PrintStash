@@ -90,6 +90,18 @@ describe("getErrorMessage", () => {
     expect(getErrorMessage(code)).toBe(expected);
   });
   it.each([
+    {
+      code: "storage_write_unverified",
+      says: "Not saved: storage could not be verified. An administrator can fix this in Settings → Storage.",
+    },
+    {
+      code: "storage_root_unavailable",
+      says: "A storage folder is unavailable. An administrator can check it in Settings → Storage.",
+    },
+  ])("names the storage as the cause of a refused upload for $code", ({ code, says }) => {
+    expect(getErrorMessage(code)).toBe(says);
+  });
+  it.each([
     ["en", "Enter a valid http(s) URL for a model page or file."],
     ["es", "Introduce una URL http(s) válida de una página de modelo o un archivo."],
   ])("explains rejected input without blaming connectivity in %s", (locale, expected) => {

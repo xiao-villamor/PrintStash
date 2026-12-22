@@ -84,9 +84,19 @@ jobs:
           runner=(uv run --no-project --python 3.14 --with-requirements scripts/comment-requirements.txt python)
           "${runner[@]}" scripts/test_check_comments.py
           "${runner[@]}" scripts/check_comments.py --base HEAD^1
+      - name: Keep long files and functions from growing
+        if: matrix.suite == 'repository'
+        working-directory: .
+        run: |
+          runner=(uv run --no-project --python 3.14 --with-requirements scripts/comment-requirements.txt python)
+          "${runner[@]}" scripts/test_check_sizes.py
+          "${runner[@]}" scripts/check_sizes.py --base HEAD^1
       - name: Keep type-checked files checked
         if: matrix.suite == 'repository'
         run: uv run --locked python scripts/check_type_scope.py --base HEAD^1
+      - name: Keep private names inside their module
+        if: matrix.suite == 'repository'
+        run: uv run --locked python scripts/architecture.py --base HEAD^1
       - name: Verify optional dependency boundary
         if: matrix.suite == 'unit'
         run: |
@@ -303,6 +313,18 @@ jobs:
         env:
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/pr-smoke
         run: pnpm test:e2e:pr --fail-on-flaky-tests --output=test-results/pr-smoke
+      - name: Allow installations their own mount namespace
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare --user --map-root-user --mount /usr/bin/true
+      - name: Verify the installation harness
+        working-directory: frontend
+        timeout-minutes: 8
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/harness
+        run: pnpm test:e2e:harness --fail-on-flaky-tests --output=test-results/harness
       - name: Upload failure evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -96,8 +96,9 @@ from app.modules.analytics.print_facts import (
 )
 from app.modules.analytics.reads import revision_receipt
 from app.modules.identity import rbac
-from app.modules.ingestion import library_transfer, staging_leases
+from app.modules.ingestion import staging_leases
 from app.modules.ingestion.ingestion import add_gcode_revision_to_model
+from app.modules.ingestion.library_transfer import library_export
 from app.modules.library import commands as model_commands
 from app.modules.library import (
     model_covers,
@@ -723,7 +724,7 @@ def export_library_archive(
     session: Session = Depends(get_session),
 ) -> FileResponse:
     try:
-        path = library_transfer.create_archive(
+        path = library_export.create_archive(
             session, current_user, version=1 if version == 1 else 2
         )
     except ValueError as exc:

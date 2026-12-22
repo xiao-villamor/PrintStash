@@ -3,11 +3,13 @@ import { getFleetOverview } from "@/lib/api/fleet";
 import { getHomeLayout } from "@/lib/api/home";
 import { listInboxAttention } from "@/lib/api/inbox";
 import { listLibraryPage } from "@/lib/api/library-browse";
+import { searchCollections } from "@/lib/api/taxonomy";
 import { useAuth } from "@/lib/auth-context";
 import { useFleetSummary, useVaultConfig } from "@/lib/queries";
 import { filamentProfilesOptions } from "@/lib/queries/profiles";
 import { adminUsersOptions } from "@/lib/queries/settings-account";
 import { printStatisticsOptions } from "@/lib/queries/statistics";
+import { storageWriteStateOptions } from "@/lib/queries/storage-write-state";
 import type { StatsRange } from "@/lib/stats-range";
 import type { ModelSort } from "@/types";
 import { useWorkshopCollection } from "./collection-read";
@@ -88,6 +90,38 @@ export function useWorkshopPrintSummary() {
   const config = useVaultConfig({ enabled, retry: false });
   const currency = config.isError ? null : (config.data?.currency ?? null);
   return { enabled, stats, currency };
+}
+
+/** Whether the viewer may add files somewhere: every administrator, and members with an edit grant. */
+export function useWorkshopUploadAccess() {
+  const { user, verified } = useAuth();
+  const grants = useQuery({
+    queryKey: ["collections", "workshop-upload-access", user?.id],
+    queryFn: ({ signal }) => searchCollections("", "edit", null, 1, { signal }),
+    enabled: user !== null && verified === true && !user.is_superuser,
+  });
+  const admin = verified === true && !!user?.is_superuser;
+  return {
+    allowed: admin || (verified === true && !grants.isError && !!grants.data?.items.length),
+    settled: admin || !grants.isPending,
+  };
+}
+
+/**
+ * Whether storage takes new files. Asked again while Home is open until the
+ * answer is a known `ready`, so a restart clears the notice by itself; after
+ * that only entering or refocusing Home asks.
+ */
+export function useWorkshopStorageWrites(enabled: boolean) {
+  const { user } = useAuth();
+  return useQuery({
+    ...storageWriteStateOptions(user?.id),
+    enabled,
+    refetchInterval: ({ state }) =>
+      state.status === "success" && state.data === "ready" ? false : 15_000,
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
 }
 
 export function useWorkshopReads() {
