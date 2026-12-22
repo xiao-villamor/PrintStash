@@ -70,8 +70,15 @@ class ResourceSnapshot(TypedDict):
     temporary_file_count: int
     temporary_bytes: int
     capacity_resources: list[dict[str, object]]
+    active_jobs: list["ActiveJob"]
     ledger_ticket_files: dict[str, int]
     scope: str
+
+
+class ActiveJob(TypedDict):
+    kind: str
+    state: str
+    started: bool
 
 
 class Mode(StrEnum):
@@ -580,9 +587,14 @@ def resource_snapshot(root: Path, db: Path) -> ResourceSnapshot:
                 "SELECT resources_json FROM capacity_reservations"
             )
         ]
-        counts["active_jobs"] = connection.execute(
-            "SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running','interrupted')"
-        ).fetchone()[0]
+        active_jobs: list[ActiveJob] = [
+            {"kind": kind, "state": state, "started": bool(started)}
+            for kind, state, started in connection.execute(
+                "SELECT kind, state, started_at IS NOT NULL FROM jobs"
+                " WHERE state IN ('queued','running','interrupted') ORDER BY created_at"
+            )
+        ]
+        counts["active_jobs"] = len(active_jobs)
     staging_bytes = 0
     staging_count = 0
     for path in (root / "staging").rglob("*"):
@@ -648,12 +660,36 @@ def resource_snapshot(root: Path, db: Path) -> ResourceSnapshot:
         "temporary_file_count": outer_count + prepared_count,
         "temporary_bytes": outer_bytes + prepared_bytes,
         "capacity_resources": capacity_resources,
+        "active_jobs": active_jobs,
         "ledger_ticket_files": {
             name: len(tuple((root / "runtime" / name).rglob("*.ticket")))
             for name in ("native", "inference-models", "prepared", "source-io")
         },
         "scope": "sampled_current_process_tree_threads_FDs; temporary files include prepared/native workspaces; SQL/DBOS history and journals are retained data, not temporary files; ledger files may include released receipts",
     }
+
+
+def undrained_work(observed: ResourceSnapshot) -> list[str]:
+    """Name what the stopped application still held, or an empty list.
+
+    The scheduler keeps creating Jobs until the application stops, so one can be
+    queued after the natural drain was observed. Before it starts it holds
+    nothing and the next start runs it. The report still lists it.
+    """
+    retained = [
+        name
+        for name in (
+            "capacity_reservations",
+            "staging_leases",
+            "mesh_fingerprint_continuations",
+        )
+        if observed["database_counts"][name]
+    ]
+    if any(
+        job["state"] != "queued" or job["started"] for job in observed["active_jobs"]
+    ):
+        retained.append("started_jobs")
+    return retained
 
 
 def drain_resources(root: Path, db: Path) -> ResourceSnapshot:
@@ -1559,16 +1595,8 @@ def run_worker(args: argparse.Namespace) -> int:
             journal(output / "resources.jsonl", dict(final_snapshot))
             report["cleanup"] = asdict(cleanup)
             maintenance.end_restore_maintenance()
-            counts = final_snapshot["database_counts"]
-            retain = not cleanup.quiescent or any(
-                counts[name]
-                for name in (
-                    "active_jobs",
-                    "capacity_reservations",
-                    "staging_leases",
-                    "mesh_fingerprint_continuations",
-                )
-            )
+            report["undrained_work"] = undrained_work(final_snapshot)
+            retain = not cleanup.quiescent or bool(report["undrained_work"])
             if retain:
                 errors.append("private_drain_not_proven")
     except BaseException as exc:  # noqa: BLE001 - finite tooling boundary records cancellation too
