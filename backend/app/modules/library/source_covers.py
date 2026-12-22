@@ -69,12 +69,17 @@ class SourceCoverWrite:
 
 @dataclass(frozen=True)
 class SourceCoverCandidate:
-    """Immutable bytes awaiting the caller's source and completion authority."""
+    """Immutable bytes awaiting the caller's source and completion authority.
+
+    ``replaces_key`` is where the cover pointed when the bytes were prepared.
+    ``previous`` retires those bytes, and is absent when nothing proves they are owned.
+    """
 
     provenance_source_id: int
     actor_id: int | None
     content_type: str
     publication: PendingPublication
+    replaces_key: str | None
     previous: PreparedOwnedDeletion | None
     position: int = 0
 
@@ -115,6 +120,10 @@ def prepare_candidate(
     The shared publication reservation owns process-kill recovery. A candidate
     can become visible only through attach_candidate followed by adoption in
     the caller's fenced transaction. Storage probes happen entirely here.
+
+    A cover that still has a lease never finished its publication. It can be replaced
+    without proof of who owns the bytes under it, and those bytes are left alone. Any
+    other cover without that proof is refused.
     """
     if position < 0:
         raise ValueError("invalid_source_image_position")
@@ -123,6 +132,12 @@ def prepare_candidate(
     )
     with session.no_autoflush:
         existing = get(session, provenance_source_id, position=position)
+        replaces_key = existing.storage_key if existing is not None else None
+        unfinished = (
+            existing is not None
+            and existing.id is not None
+            and _cover_lease(session, existing.id) is not None
+        )
         previous = (
             prepare_owned_key_deletion(
                 session,
@@ -130,7 +145,7 @@ def prepare_candidate(
                 existing.storage_key,
                 resource_kind="model_source_cover",
                 resource_id=existing.id,
-                required_proof=True,
+                required_proof=not unfinished,
                 allow_unverified=_verify_by_content(backend),
             )
             if existing is not None
@@ -156,6 +171,7 @@ def prepare_candidate(
         actor_id,
         processed.content_type,
         publication,
+        replaces_key,
         previous,
         position,
     )
@@ -183,8 +199,7 @@ def attach_candidate(
         .with_for_update()
         .execution_options(populate_existing=True)
     ).first()
-    expected_key = candidate.previous.receipt.key if candidate.previous else None
-    if (cover.storage_key if cover else None) != expected_key:
+    if (cover.storage_key if cover else None) != candidate.replaces_key:
         raise SourceCoverChangedError("source_cover_changed")
     receipt = candidate.publication.receipt
     if cover is None:

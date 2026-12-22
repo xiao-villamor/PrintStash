@@ -11,6 +11,7 @@ what is written when run on a database file.
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import zipfile
 from collections.abc import Iterator
@@ -148,6 +149,44 @@ def _new_model_covers(session: Session) -> list[tuple[int, bytes]]:
         .order_by(ModelSourceCover.position)
     ).all()
     return [(row.position, get_backend().read_bytes(row.storage_key)) for row in rows]
+
+
+def _fail_image_write(
+    monkeypatch: pytest.MonkeyPatch, *, number: int, written: int
+) -> None:
+    """Fail the numbered image write, after that many of its bytes reached the disk."""
+    backend = type(get_backend())
+    create_bytes = backend.create_bytes
+    images = itertools.count(1)
+
+    def fail(self, data, key):
+        if "source-cover" not in key or next(images) != number:
+            return create_bytes(self, data, key)
+        if written:
+            create_bytes(self, data[:written], key)
+        raise OSError("disk failed")
+
+    monkeypatch.setattr(backend, "create_bytes", fail)
+
+
+def _images_of_size(tmp_path: Path, size: int) -> list[Path]:
+    return [path for path in _stored_images(tmp_path) if path.stat().st_size == size]
+
+
+def _without_covers(session: Session) -> int:
+    """Drop the cover rows of the imported Model, and return its source."""
+    source = session.exec(
+        select(ModelProvenanceSource)
+        .join(Model, Model.id == ModelProvenanceSource.model_id)
+        .where(Model.hash == "e" * 64)
+    ).one()
+    session.exec(
+        delete(ModelSourceCover).where(
+            ModelSourceCover.provenance_source_id == source.id
+        )
+    )
+    session.commit()
+    return source.id
 
 
 def _stored_images(tmp_path: Path) -> list[Path]:
@@ -302,21 +341,11 @@ class TestCommittedWithCovers:
         user, _, _, _ = _seed_covered_library(disk_session, tmp_path, ("red", "green"))
         archive = _export_for_new_model(disk_session, user)
         library_import.import_archive(disk_session, archive, user)
-        source = disk_session.exec(
-            select(ModelProvenanceSource)
-            .join(Model, Model.id == ModelProvenanceSource.model_id)
-            .where(Model.hash == "e" * 64)
-        ).one()
-        disk_session.exec(
-            delete(ModelSourceCover).where(
-                ModelSourceCover.provenance_source_id == source.id
-            )
-        )
-        disk_session.commit()
+        source_id = _without_covers(disk_session)
         source_covers.prepare_put(
             disk_session,
             get_backend(),
-            provenance_source_id=source.id,
+            provenance_source_id=source_id,
             actor_id=user.id,
             data=_png("red"),
             content_type="image/png",
@@ -330,3 +359,61 @@ class TestCommittedWithCovers:
 
         assert [position for position, _ in _new_model_covers(disk_session)] == [0, 1]
         assert disk_session.exec(select(StagingLease)).all() == []
+
+    @pytest.mark.parametrize("written", [0, 20], ids=["nothing", "part"])
+    def test_a_retry_completes_after_the_second_image_fails_to_write(
+        self, db_session, auth_headers, tmp_path, monkeypatch, written
+    ):
+        """What the failed write left is not proven to be ours, so it is not touched."""
+        user, _, _, _ = _seed_covered_library(db_session, tmp_path, ("red", "green"))
+        archive = _export_for_new_model(db_session, user)
+        images_before = _stored_images(tmp_path)
+        with monkeypatch.context() as failing:
+            _fail_image_write(failing, number=2, written=written)
+            with pytest.raises(OSError, match="disk failed"):
+                library_import.import_archive(db_session, archive, user)
+        unproven = _images_of_size(tmp_path, written)
+
+        library_import.import_archive(db_session, archive, user)
+
+        assert [position for position, _ in _new_model_covers(db_session)] == [0, 1]
+        db_session.rollback()
+        process_storage_delete_intents()
+        assert len(unproven) == (1 if written else 0)
+        assert _images_of_size(tmp_path, written) == unproven
+        assert len(_stored_images(tmp_path)) == len(images_before) + 2 + len(unproven)
+
+    @pytest.mark.parametrize("position", [0, 1])
+    def test_replaces_a_cover_that_an_earlier_release_never_finished_writing(
+        self, disk_session, tmp_path, monkeypatch, position
+    ):
+        """Its row and lease stay, and nothing proves who owns the bytes under it."""
+        user, _, _, _ = _seed_covered_library(disk_session, tmp_path, ("red", "green"))
+        archive = _export_for_new_model(disk_session, user)
+        library_import.import_archive(disk_session, archive, user)
+        source_id = _without_covers(disk_session)
+        with monkeypatch.context() as failing:
+            _fail_image_write(failing, number=1, written=20)
+            with pytest.raises(OSError, match="disk failed"):
+                source_covers.prepare_put(
+                    disk_session,
+                    get_backend(),
+                    provenance_source_id=source_id,
+                    actor_id=user.id,
+                    data=_png("red"),
+                    content_type="image/png",
+                    position=position,
+                )
+        disk_session.rollback()
+        source_covers.reconcile_pending(disk_session, get_backend())
+        disk_session.commit()
+        unproven = _images_of_size(tmp_path, 20)
+
+        library_import.import_archive(disk_session, archive, user)
+
+        assert [index for index, _ in _new_model_covers(disk_session)] == [0, 1]
+        assert disk_session.exec(select(StagingLease)).all() == []
+        disk_session.rollback()
+        process_storage_delete_intents()
+        assert len(unproven) == 1
+        assert _images_of_size(tmp_path, 20) == unproven
