@@ -78,7 +78,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 
 | Access and action | UI and related client | Router | Logic | Records |
 |---|---|---|---|---|
-| Library → grid, cards, inspector and pagination | `components/model-grid.tsx` `components/use-library-inspector.ts` `components/library-items.tsx` `components/library-model-inspector.tsx` `features/library/browse.ts` | `models.py` | `library/model_views/browse.py` `library/model_views/detail.py` | `library.py` |
+| Library → grid, cards, inspector and pagination | `components/model-grid.tsx` `components/library-browser/` `components/use-library-inspector.ts` `components/library-items.tsx` `components/library-model-inspector.tsx` `features/library/browse.ts` | `models.py` | `library/model_views/browse.py` `library/model_views/detail.py` | `library.py` |
 | Library → navigate collection tree and outliner | `components/collections-pane.tsx` `features/library/collection-navigation.ts` | `outliner.py` `taxonomy.py` | `library/outliner.py` `library/collection_tree.py` | `library.py` |
 | Collection → cover, description and README | `components/collection-card-editor.tsx` `components/collection-readme.tsx` `components/collection-edit-review.tsx` | `taxonomy.py` `documents.py` | `library/collection_covers.py` `library/document_access.py` `library/edit_preconditions.py` | `library.py` |
 | Library → edit tags, stars and metadata | `components/entity-tags-editor.tsx` `features/library/metadata.ts` `features/library/taxonomy.ts` | `taxonomy.py` `models.py` | `library/taxonomy.py` `library/commands.py` | `library.py` |
@@ -169,7 +169,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 
 Start with the component for a UI decision, the HTTP test for server behavior or the browser test for the full interaction. Browser tests below use the running backend unless marked as fixtures.
 
-**Library → filter models.** [ModelBrowser](frontend/src/components/model-grid.tsx) calls [useLibraryBrowse](frontend/src/features/library/browse.ts). [browse_models](backend/app/api/v1/models.py) handles `GET /api/v1/models/browse` through [page_items](backend/app/modules/library/model_views/browse.py).
+**Library → filter models.** [ModelBrowser](frontend/src/components/model-grid.tsx) places the screen's regions. [useLibraryPages](frontend/src/components/library-browser/use-library-pages.ts) calls [useLibraryBrowse](frontend/src/features/library/browse.ts) with the filters [useLibraryAddress](frontend/src/components/library-browser/use-library-address.ts) reads from the URL. [browse_models](backend/app/api/v1/models.py) handles `GET /api/v1/models/browse` through [page_items](backend/app/modules/library/model_views/browse.py).
 
 - **Component** — [forwards a recognised structured filter](frontend/src/components/__tests__/model-grid.test.tsx) checks the request’s `file_type` values.
 - **New collection** — [resolveLibraryNavigation](frontend/src/features/library/url.ts) consumes `newCollection=1` while keeping the validated filters and collection identity. [New collection deep link](frontend/src/components/__tests__/model-grid.test.tsx) checks each URL replacement. [Library navigation](frontend/tests/e2e/library-navigation.spec.ts) checks focus, Back, Forward and reload.

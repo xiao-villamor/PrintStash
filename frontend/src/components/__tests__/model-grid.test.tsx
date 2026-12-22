@@ -5870,6 +5870,471 @@ describe("ModelBrowser", () => {
       expect(await screen.findByRole("heading", { name: "Library", level: 1 })).toBeVisible();
     });
   });
+
+  describe("what outlives a change of view", () => {
+    const TWO_FOLDERS = [
+      aCollection({ id: 1, name: "Parts", path: "parts" }),
+      aCollection({ id: 2, name: "Tools", slug: "tools", path: "tools" }),
+    ];
+    const treeItem = (name: string) =>
+      within(screen.getByRole("complementary")).findByRole("treeitem", { name });
+    function stubScrollIntoView() {
+      Object.defineProperty(Element.prototype, "scrollIntoView", {
+        configurable: true,
+        value: vi.fn<Element["scrollIntoView"]>(),
+      });
+    }
+    afterEach(() => {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    });
+    const findField = () => screen.queryByRole("textbox", { name: "Find in collection" });
+
+    it("keeps a selected folder after another folder opens", async () => {
+      const user = userEvent.setup();
+      renderVault({ collections: TWO_FOLDERS, models: [aModelListItem({ name: "Benchy" })] });
+      await user.click(await screen.findByRole("checkbox", { name: "Select folder Parts" }));
+      await user.click(screen.getByRole("checkbox", { name: "Select Benchy" }));
+      expect(screen.getAllByText("2 selected").length).toBeGreaterThan(0);
+
+      await user.click(await treeItem("Tools"));
+
+      expect(await screen.findByRole("heading", { name: "Tools", level: 1 })).toBeVisible();
+      expect(screen.getAllByText("1 selected").length).toBeGreaterThan(0);
+    });
+
+    it("keeps the find text after another folder opens", async () => {
+      const user = userEvent.setup();
+      stubScrollIntoView();
+      renderVault({ collections: TWO_FOLDERS, models: [aModelListItem({ name: "Benchy" })] });
+      await within(screen.getByRole("main")).findByText("Benchy");
+      await user.keyboard("{Control>}f{/Control}");
+      await user.type(await screen.findByRole("textbox", { name: "Find in collection" }), "Ben");
+
+      await user.click(await treeItem("Tools"));
+
+      expect(await screen.findByRole("heading", { name: "Tools", level: 1 })).toBeVisible();
+      expect(findField()).toHaveValue("Ben");
+    });
+
+    it("brings the find bar back when Documents closes", async () => {
+      const user = userEvent.setup();
+      renderVault({ historyProbe: true, models: [aModelListItem({ name: "Benchy" })] });
+      await within(screen.getByRole("main")).findByText("Benchy");
+      await user.keyboard("{Control>}f{/Control}");
+      expect(findField()).toBeVisible();
+
+      await user.click(screen.getByRole("button", { name: "Open documents location" }));
+      await screen.findByRole("heading", { name: "Documents" });
+      expect(findField()).toBeNull();
+      await user.click(screen.getByRole("button", { name: "History back" }));
+
+      await waitFor(() => expect(findField()).toBeVisible());
+    });
+
+    it("keeps an unfinished folder name across Documents", async () => {
+      const user = userEvent.setup();
+      renderVault({ historyProbe: true, models: [aModelListItem({ name: "Benchy" })] });
+      await within(screen.getByRole("main")).findByText("Benchy");
+      await user.click(
+        within(screen.getByRole("main")).getByRole("button", { name: "New collection" }),
+      );
+      await user.type(within(await screen.findByRole("dialog")).getByRole("textbox"), "Half");
+
+      fireEvent.click(screen.getByText("Open documents location"));
+
+      await screen.findByRole("heading", { name: "Documents", hidden: true });
+      expect(screen.getByDisplayValue("Half")).toBeInTheDocument();
+    });
+
+    it("starts a new saved view without the name of a cancelled one", async () => {
+      const user = userEvent.setup();
+      renderVault({ models: [aModelListItem({ name: "Benchy" })] });
+      await within(screen.getByRole("main")).findByText("Benchy");
+      await user.click(screen.getByRole("button", { name: /Saved views/ }));
+      await user.click(await screen.findByRole("button", { name: /Save current view/ }));
+      await user.type(screen.getByRole("textbox", { name: "View name" }), "Dropped");
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+      await user.click(screen.getByRole("button", { name: /Saved views/ }));
+      await user.click(await screen.findByRole("button", { name: /Save current view/ }));
+
+      expect(screen.getByRole("textbox", { name: "View name" })).toHaveValue("");
+    });
+
+    it("keeps an applied view chosen while its filters change", async () => {
+      const user = userEvent.setup();
+      renderVault({
+        models: [aModelListItem({ name: "Benchy" })],
+        routes: { "GET /api/v1/saved-views": json([aSavedView()]) },
+      });
+      await within(screen.getByRole("main")).findByText("Benchy");
+      await user.click(screen.getByRole("button", { name: /Saved views/ }));
+      await user.click(await screen.findByRole("button", { name: "PETG only" }));
+      expect(screen.queryByLabelText("Modified saved view")).toBeNull();
+
+      await user.click(screen.getByRole("radio", { name: /^Ready/ }));
+
+      expect(
+        await screen.findByRole("button", { name: /PETG only.*Modified saved view/ }),
+      ).toBeVisible();
+    });
+  });
+
+  describe("a command keeps to the folder and selection it started from", () => {
+    const FOLDERS = [
+      aCollection({ id: 1, name: "Parts", path: "parts" }),
+      aCollection({ id: 2, name: "Tools", slug: "tools", path: "tools" }),
+    ];
+    async function openTools(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(
+        await within(screen.getByRole("complementary")).findByRole("treeitem", { name: "Tools" }),
+      );
+      expect(await screen.findByRole("heading", { name: "Tools", level: 1 })).toBeVisible();
+    }
+
+    it("stops deleting sets once another folder opens", async () => {
+      const first = Promise.withResolvers<Response>();
+      const app = renderVault({
+        collections: FOLDERS,
+        multipartModels: [aMultipartSet(), aMultipartSet({ id: 41, name: "Second set" })],
+        routes: {
+          "DELETE /api/v1/multipart-models/40": () => first.promise,
+          "DELETE /api/v1/multipart-models/41": json(null, 204),
+        },
+      });
+      fireEvent.click(await screen.findByRole("checkbox", { name: "Select Dragon figure" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select Second set" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Delete" }, { timeout: 10_000 }));
+      fireEvent.click(
+        await within(await screen.findByRole("dialog")).findByRole("button", { name: "Delete" }),
+      );
+      await waitFor(() => expect(app.requestsWithMethod("DELETE")).toHaveLength(1));
+      fireEvent.click(
+        within(screen.getByRole("complementary", { hidden: true })).getByRole("treeitem", {
+          name: "Tools",
+          hidden: true,
+        }),
+      );
+      await screen.findByRole("heading", { name: "Tools", level: 1, hidden: true });
+
+      await act(async () => {
+        first.resolve(json(null, 204));
+        await first.promise;
+      });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+      expect(app.requestsWithMethod("DELETE").map((call) => call.url)).toEqual([
+        "/api/v1/multipart-models/40",
+      ]);
+    });
+
+    it("drops a slow select-all answer once another folder opens", async () => {
+      const user = userEvent.setup();
+      const slow = Promise.withResolvers<Response>();
+      let selecting = false;
+      renderVault({
+        collections: FOLDERS,
+        routes: {
+          "GET /api/v1/models/browse": (url) => {
+            const inTools = new URL(url, "http://test").searchParams.get("collection") === "tools";
+            const page = json({
+              items: [
+                {
+                  kind: "model",
+                  model: inTools
+                    ? aModelListItem({ id: 2, name: "Wrench" })
+                    : aModelListItem({ id: 1, name: "Benchy" }),
+                },
+              ],
+              total: 1,
+              next_cursor: null,
+              browse_revision: "r1",
+              authorization_revision: "a1",
+              geometry_revision: null,
+            });
+            return selecting && !inTools ? slow.promise.then(() => page) : page;
+          },
+        },
+      });
+      await within(screen.getByRole("main")).findByText("Benchy");
+      await waitForLibraryActions();
+      await user.keyboard("s");
+      selecting = true;
+      await user.click(screen.getByRole("button", { name: /Select all matching items/ }));
+      await openTools(user);
+      await within(screen.getByRole("main")).findByText("Wrench");
+
+      await act(async () => {
+        slow.resolve(json(null));
+        await slow.promise;
+      });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+      expect(screen.queryAllByText("1 selected")).toHaveLength(0);
+      expect(screen.queryByText("1 matching items selected")).toBeNull();
+    });
+
+    it("leaves the selection behind when a saved view applies", async () => {
+      const user = userEvent.setup();
+      renderVault({
+        models: [aModelListItem({ name: "Benchy" })],
+        routes: {
+          "GET /api/v1/saved-views": json([
+            aSavedView({ filters: { ...EMPTY_VIEW_FILTERS, material_type: ["PLA"] } }),
+          ]),
+        },
+      });
+      await user.click(await screen.findByRole("checkbox", { name: "Select Benchy" }));
+      await user.click(screen.getByRole("button", { name: /Saved views/ }));
+
+      await user.click(await screen.findByRole("button", { name: "PETG only" }));
+
+      await waitFor(() => expect(screen.queryAllByText("1 selected")).toHaveLength(0));
+    });
+
+    it("leaves the selection behind when every filter is cleared", async () => {
+      const user = userEvent.setup();
+      renderVault({
+        at: "/?material_type=PLA",
+        models: [aModelListItem({ name: "Benchy" })],
+      });
+      await user.click(await screen.findByRole("checkbox", { name: "Select Benchy" }));
+
+      await user.click(await screen.findByRole("button", { name: "Clear all" }));
+
+      await waitFor(() => expect(screen.queryAllByText("1 selected")).toHaveLength(0));
+    });
+
+    it("forgets the folder of a dismissed drop before the next upload", async () => {
+      const user = userEvent.setup();
+      renderVault({ collections: FOLDERS, models: [aModelListItem({ name: "Benchy" })] });
+      await screen.findByRole("checkbox", { name: "Select folder Parts" });
+      fireEvent.drop(document.querySelector('main [data-collection-path="parts"]')!, {
+        dataTransfer: {
+          types: ["Files"],
+          files: [new File(["x"], "cube.stl")],
+          items: [],
+          dropEffect: "none",
+        },
+      });
+      const picker = () => screen.findByRole("button", { name: "Collection" }, { timeout: 10_000 });
+      const dropped = await picker();
+      await waitFor(() => expect(dropped).toHaveTextContent("Parts"));
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+      await user.click(uploadButton());
+
+      expect(await picker()).not.toHaveTextContent("Parts");
+    });
+
+    it("retires an interrupted batch review when another folder opens", async () => {
+      const user = userEvent.setup();
+      renderVault({
+        collections: FOLDERS,
+        models: [aModelListItem({ id: 1, name: "Benchy" })],
+        tags: [aTag()],
+        routes: { "POST /api/v1/models/batch/tags": json({ detail: "unavailable" }, 503) },
+      });
+      await user.click(await screen.findByRole("checkbox", { name: "Select Benchy" }));
+      await user.click(await screen.findByRole("button", { name: "Tag" }));
+      const editor = await screen.findByRole("dialog");
+      await user.type(within(editor).getAllByRole("combobox")[0], "functional{Enter}");
+      await user.click(within(editor).getByRole("button", { name: /Apply/ }));
+      await screen.findByRole("dialog", { name: "Batch needs review" });
+
+      fireEvent.click(
+        within(screen.getByRole("complementary", { hidden: true })).getByRole("treeitem", {
+          name: "Tools",
+          hidden: true,
+        }),
+      );
+
+      expect(await screen.findByRole("heading", { name: "Tools", level: 1 })).toBeVisible();
+      expect(screen.queryByRole("dialog", { name: "Batch needs review" })).toBeNull();
+    });
+
+    it("creates nothing while the open folder is still unknown", async () => {
+      const user = userEvent.setup();
+      const lookup = Promise.withResolvers<Response>();
+      const app = renderVault({
+        historyProbe: true,
+        models: [aModelListItem({ name: "Benchy" })],
+        routes: { "GET /api/v1/collections/lookup": () => lookup.promise },
+      });
+      await within(screen.getByRole("main")).findByText("Benchy");
+      await user.click(
+        within(screen.getByRole("main")).getByRole("button", { name: "New collection" }),
+      );
+      const name = within(await screen.findByRole("dialog")).getByRole("textbox");
+      await user.type(name, "Stray");
+      fireEvent.click(screen.getByText("Open missing collection"));
+      await waitFor(() =>
+        expect(screen.getByTestId("vault-location")).toHaveTextContent("c=missing"),
+      );
+
+      fireEvent.submit(name.closest("form")!);
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+      expect(app.requestsWithMethod("POST").filter((c) => c.url.endsWith("/collections"))).toEqual(
+        [],
+      );
+      expect(screen.getByDisplayValue("Stray")).toBeInTheDocument();
+    });
+
+    it("locks the batch tools while a batch is being written", async () => {
+      const slow = Promise.withResolvers<Response>();
+      const app = renderVault({
+        models: [aModelListItem({ id: 1, name: "Benchy" })],
+        routes: { "POST /api/v1/models/batch/delete": () => slow.promise },
+      });
+      fireEvent.click(await screen.findByRole("checkbox", { name: "Select Benchy" }));
+      const remove = await screen.findByRole("button", { name: "Delete" }, { timeout: 10_000 });
+      fireEvent.click(remove);
+      fireEvent.click(
+        await within(await screen.findByRole("dialog")).findByRole("button", {
+          name: /Delete|Move to trash/,
+        }),
+      );
+
+      await waitFor(() =>
+        expect(app.requestsWithMethod("POST").some((c) => c.url.endsWith("/batch/delete"))).toBe(
+          true,
+        ),
+      );
+      expect(remove).toBeDisabled();
+
+      slow.resolve(json({ succeeded_ids: [1], succeeded_count: 1, failed: [], failed_count: 0 }));
+      await waitFor(() => expect(screen.queryAllByText("1 selected")).toHaveLength(0));
+    });
+
+    it("keeps a folder selected when its batch rename is refused", async () => {
+      const user = userEvent.setup();
+      renderVault({
+        collections: FOLDERS,
+        routes: {
+          "PATCH /api/v1/collections/1": json({ detail: "edit_conflict" }, 412),
+        },
+      });
+      await user.click(await screen.findByRole("checkbox", { name: "Select folder Parts" }));
+      await user.click(await screen.findByRole("button", { name: /Rename$/ }, { timeout: 10_000 }));
+      const dialog = await screen.findByRole("dialog");
+      await user.type(within(dialog).getByRole("textbox"), " bin");
+      await user.click(within(dialog).getByRole("button", { name: /Rename/ }));
+
+      await waitFor(() =>
+        expect(
+          screen.getByRole("checkbox", { name: "Select folder Parts", hidden: true }),
+        ).toBeEnabled(),
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(
+        screen.getByRole("checkbox", { name: "Select folder Parts", hidden: true }),
+      ).toBeChecked();
+      expect(screen.getByDisplayValue("Parts bin")).toBeInTheDocument();
+    });
+
+    it("writes with the version of the Model that was picked", async () => {
+      const user = userEvent.setup();
+      let version = 1;
+      const app = renderVault({
+        tags: [aTag()],
+        routes: {
+          "GET /api/v1/models/browse": () =>
+            json({
+              items: [
+                {
+                  kind: "model",
+                  model: aModelListItem({
+                    id: 1,
+                    name: version === 1 ? "Benchy" : "Benchy edited",
+                    edit_version: version,
+                  }),
+                },
+              ],
+              total: 1,
+              next_cursor: null,
+              browse_revision: "r1",
+              authorization_revision: "a1",
+              geometry_revision: null,
+            }),
+          "POST /api/v1/models/batch/tags": json({ detail: "unavailable" }, 503),
+        },
+      });
+      await user.click(await screen.findByRole("checkbox", { name: "Select Benchy" }));
+      version = 2;
+      await act(async () => {
+        await app.client.refetchQueries({ queryKey: queryKeys.models });
+      });
+      expect(await screen.findByRole("checkbox", { name: "Select Benchy edited" })).toBeChecked();
+      await user.click(await screen.findByRole("button", { name: "Tag" }, { timeout: 10_000 }));
+      const editor = await screen.findByRole("dialog");
+      await user.type(within(editor).getAllByRole("combobox")[0], "functional{Enter}");
+      await user.click(within(editor).getByRole("button", { name: /Apply/ }));
+
+      await waitFor(() =>
+        expect(app.requestsWithMethod("POST").some((c) => c.url.endsWith("/batch/tags"))).toBe(
+          true,
+        ),
+      );
+      const sent = app.requestsWithMethod("POST").find((c) => c.url.endsWith("/batch/tags"));
+      expect(JSON.parse(sent?.body ?? "{}").expected_versions["1"].edit_version).toBe(1);
+    });
+
+    it("ignores dropped files without a folder to upload into", async () => {
+      renderVault({
+        auth: memberSession(),
+        collections: [aCollection({ effective_role: "view" })],
+        models: [aModelListItem({ name: "Benchy" })],
+      });
+      const card = await within(screen.getByRole("main")).findByText("Benchy");
+      await waitFor(() => expect(uploadButton()).toBeDisabled());
+
+      fireEvent.drop(card, {
+        dataTransfer: {
+          types: ["Files"],
+          files: [new File(["x"], "cube.stl")],
+          items: [],
+          dropEffect: "none",
+        },
+      });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+
+  it("returns focus to the control that opened the toolbar menu from the keyboard", async () => {
+    const user = userEvent.setup();
+    renderVault({ models: [aModelListItem({ name: "Benchy" })] });
+    await within(screen.getByRole("main")).findByText("Benchy");
+    const sort = sortButton();
+    act(() => sort.focus());
+
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    expect(await screen.findByRole("menu")).toBeVisible();
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => expect(sort).toHaveFocus());
+  });
+
+  it("uploads into the folder card that receives the files", async () => {
+    renderVault({ collections: [aCollection()], models: [aModelListItem({ name: "Benchy" })] });
+    await screen.findByRole("checkbox", { name: "Select folder Parts" });
+    const folder = document.querySelector('main [data-collection-path="parts"]')!;
+
+    fireEvent.drop(folder, {
+      dataTransfer: {
+        types: ["Files"],
+        files: [new File(["x"], "cube.stl")],
+        items: [],
+        dropEffect: "none",
+      },
+    });
+
+    const picker = await screen.findByRole("button", { name: "Collection" }, { timeout: 10_000 });
+    await waitFor(() => expect(picker).toHaveTextContent("Parts"));
+  });
 });
 
 describe("OpenDesign Library strip", () => {
