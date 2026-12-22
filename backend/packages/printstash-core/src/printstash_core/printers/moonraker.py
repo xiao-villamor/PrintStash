@@ -17,6 +17,7 @@ import httpx
 import websockets
 from websockets.exceptions import WebSocketException
 
+from ..networking.http_address import require_http_address
 from .contracts import PrinterClient, SnapshotCallback
 from .history import HistoryPage, ProviderRun
 from .models import (
@@ -77,6 +78,7 @@ _PRE_SEND_ERRORS = (
     httpx.ProxyError,
     httpx.UnsupportedProtocol,
     httpx.LocalProtocolError,
+    httpx.InvalidURL,
 )
 
 
@@ -206,6 +208,7 @@ class MoonrakerClient:
     ) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
         try:
+            require_http_address(url)
             response = await self._http_client.request(
                 method,
                 url,
@@ -213,7 +216,7 @@ class MoonrakerClient:
                 timeout=self.timeout if timeout is None else timeout,
                 **kwargs,
             )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             raise MoonrakerError(f"transport error: {exc}") from exc
         if not 200 <= response.status_code < 300:
             raise MoonrakerError(
@@ -253,8 +256,6 @@ class MoonrakerClient:
                 return await self._inspect_spoolman()
         except TimeoutError:
             reason = SpoolmanUnavailableReason.TIMEOUT
-        except httpx.InvalidURL:
-            reason = SpoolmanUnavailableReason.TRANSPORT_ERROR
         except (InvalidSpoolmanResponse, MoonrakerError) as error:
             if isinstance(error, InvalidSpoolmanResponse) or error.invalid_response:
                 reason = SpoolmanUnavailableReason.INVALID_RESPONSE
@@ -436,6 +437,7 @@ class MoonrakerClient:
         with local_path.open("rb") as handle:
             files = {"file": (remote_filename, handle, "application/octet-stream")}
             try:
+                require_http_address(url)
                 response = await self._http_client.post(
                     url,
                     headers=self._headers(),
@@ -443,7 +445,7 @@ class MoonrakerClient:
                     files=files,
                     timeout=None,
                 )
-            except httpx.HTTPError as exc:
+            except (httpx.HTTPError, httpx.InvalidURL) as exc:
                 raise MoonrakerError(f"upload transport error: {exc}") from exc
         if not 200 <= response.status_code < 300:
             raise MoonrakerError(
@@ -719,6 +721,10 @@ class MoonrakerClient:
     ) -> None:
         """Subscribe to flat status updates, preserving the legacy callback shape."""
 
+        try:
+            require_http_address(self.base_url)
+        except httpx.InvalidURL as exc:
+            raise MoonrakerError(f"transport error: {exc}") from exc
         url = self._ws_url()
         backoff = 1.0
         request_id = 0

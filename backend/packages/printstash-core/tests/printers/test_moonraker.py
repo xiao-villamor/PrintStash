@@ -384,6 +384,44 @@ class TestRequest:
             await client.aclose()
 
     @pytest.mark.asyncio
+    async def test_reports_a_malformed_upload_address_as_a_provider_error(
+        self, tmp_path: Path
+    ) -> None:
+        source = tmp_path / "cube.gcode"
+        source.write_text("G28\n")
+        client = MoonrakerClient(MoonrakerConfig("http://printer.local:71z5", None))
+        try:
+            with pytest.raises(MoonrakerError):
+                await client.upload(source, "cube.gcode")
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_reports_a_malformed_subscription_address_as_a_provider_error(
+        self,
+    ) -> None:
+        async def on_status(_status: dict[str, Any]) -> None:
+            raise AssertionError("no status can arrive")
+
+        client = MoonrakerClient(MoonrakerConfig("http://printer.local:71z5", None))
+        try:
+            with pytest.raises(MoonrakerError):
+                await client.subscribe(on_status, reconnect=False)
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_a_start_to_a_malformed_address_was_not_delivered(self) -> None:
+        client = MoonrakerClient(MoonrakerConfig("http://printer.local:71z5", None))
+        try:
+            with pytest.raises(MoonrakerError) as failure:
+                await client.start("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) != "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
     async def test_reports_a_transport_failure_as_a_provider_error(self) -> None:
         def handler(_request: httpx.Request) -> httpx.Response:
             raise httpx.ConnectError("no route to host")
