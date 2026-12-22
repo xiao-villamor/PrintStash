@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import batched
 
+from sqlalchemy import ColumnElement, update
 from sqlmodel import Session, and_, col, or_, select
 
 from app.core.logging import get_logger
@@ -438,6 +439,60 @@ def _is_backup_receipt(intent: StorageDeleteIntent) -> bool:
     )
 
 
+def _addressed_to_backup_storage() -> ColumnElement[bool]:
+    return or_(
+        col(StorageDeleteIntent.backend) == _BACKUP_S3_BACKEND,
+        col(StorageDeleteIntent.backend).startswith(
+            _BACKUP_OPENDAL_PREFIX, autoescape=True
+        ),
+    )
+
+
+def _misrouted_backup_block() -> ColumnElement[bool]:
+    """Backup rows that 0.15.0 to 0.17.1 compared with the Vault's own storage.
+
+    The code alone is a genuine refusal on a Vault object. On a backup row no
+    provider was asked: the backups' owner refuses with other codes.
+    """
+    return and_(
+        _addressed_to_backup_storage(),
+        col(StorageDeleteIntent.status) == "blocked",
+        col(StorageDeleteIntent.last_error) == "storage_backend_mismatch",
+    )
+
+
+def misrouted_backup_intents(session: Session) -> list[StorageDeleteIntent]:
+    """Read the backup deletions stopped by mistake, without changing them."""
+    return list(
+        session.exec(
+            select(StorageDeleteIntent)
+            .where(_misrouted_backup_block())
+            .order_by(col(StorageDeleteIntent.id))
+        ).all()
+    )
+
+
+def reopen_misrouted_backup_intent(session: Session, intent_id: int) -> bool:
+    """Return one deletion stopped by mistake to the outbox, evidence untouched.
+
+    The caller proves the evidence and the destination first, and owns the
+    transaction. Any other row, or one another caller reopened, is left alone.
+    """
+    reopened = session.execute(
+        update(StorageDeleteIntent)
+        .where(col(StorageDeleteIntent.id) == intent_id, _misrouted_backup_block())
+        .values(
+            status="pending",
+            last_error=None,
+            quarantine_state="none",
+            next_attempt_at=None,
+            updated_at=utcnow(),
+        )
+        .returning(col(StorageDeleteIntent.id))
+    )
+    return reopened.first() is not None
+
+
 def process_storage_delete_intents(
     *,
     limit: int = _DELETE_BATCH_SIZE,
@@ -481,12 +536,7 @@ def process_storage_delete_intents(
         if intent_ids is not None:
             statement = statement.where(StorageDeleteIntent.id.in_(intent_ids))
         if reclaim_backup is None:
-            statement = statement.where(
-                col(StorageDeleteIntent.backend) != _BACKUP_S3_BACKEND,
-                ~col(StorageDeleteIntent.backend).startswith(
-                    _BACKUP_OPENDAL_PREFIX, autoescape=True
-                ),
-            )
+            statement = statement.where(~_addressed_to_backup_storage())
         intents = session.exec(
             statement.order_by(StorageDeleteIntent.id.asc()).limit(limit)
         ).all()

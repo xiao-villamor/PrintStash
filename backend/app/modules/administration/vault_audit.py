@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, select
 
+import app.modules.backups.backup.blocked_deletions as backup_blocked_deletions
 import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
 from app.core.errors import ErrorKind, OperationError
@@ -737,6 +738,25 @@ def _check_background_jobs(session: Session, run: VaultAuditRun) -> None:
         )
 
 
+def _check_blocked_backup_deletions(session: Session, run: VaultAuditRun) -> None:
+    """Report deletions an earlier release stopped, from the database alone."""
+    for blocked in backup_blocked_deletions.blocked_backup_deletions(session):
+        _add(
+            session,
+            run,
+            code="backup_deletion_blocked",
+            severity=VaultAuditSeverity.WARNING,
+            resource_type="backup",
+            identifier=blocked.archive_name,
+            details={
+                "deletion_intent_id": blocked.intent_id,
+                "backend": blocked.backend,
+                "provider_ref": blocked.provider_ref,
+            },
+            repair_action="retry_backup_deletion" if blocked.retryable else None,
+        )
+
+
 def _check_backups(
     session: Session,
     run: VaultAuditRun,
@@ -1014,6 +1034,7 @@ def _execute_run(
                     details=details,
                 )
             _check_background_jobs(session, run)
+            _check_blocked_backup_deletions(session, run)
             if run.mode == VaultAuditMode.FULL:
                 _check_backups(session, run, capacity=capacity)
                 if run.state == VaultAuditRunState.CANCELLED:
@@ -1197,6 +1218,10 @@ def repair_finding(
 
         summary = scan_library(_repair_target(details, "library_id"))
         ok = not bool(summary.get("aborted_unmounted"))
+    elif row.repair_action == "retry_backup_deletion":
+        ok = backup_blocked_deletions.retry_blocked_backup_deletion(
+            session, _repair_target(details, "deletion_intent_id")
+        )
     if not ok:
         return row
     row.state = VaultAuditFindingState.RESOLVED
