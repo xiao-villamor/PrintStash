@@ -25,6 +25,7 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
+from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.db.scopes import live
 from app.db.session import SessionFactory
 from app.db.transactions import begin_write
@@ -385,9 +386,10 @@ def _stage_disappeared_jobs(session: Session, printer_id: int) -> bool:
         return False
     dispatch_leases.lock_stock_settlement(session, interrupted)
     now = utcnow()
+    printer = session.get(Printer, printer_id)
     for job in interrupted:
         job.state = PrintJobState.FAILED
-        job.error = "provider_job_disappeared"
+        job.error = PROVIDER_JOB_DISAPPEARED
         job.finished_at = now
         job.updated_at = now
         production_costing.finish_job_cost(job)
@@ -398,6 +400,7 @@ def _stage_disappeared_jobs(session: Session, printer_id: int) -> bool:
             end_observed=False,
             terminal_usage=True,
         )
+        dispatch_leases.hold_bed(job, printer)
         session.add(job)
         assert job.id is not None
         dispatch_leases.release(session, job.id)

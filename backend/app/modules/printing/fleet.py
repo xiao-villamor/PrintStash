@@ -1700,6 +1700,7 @@ def retry_queue_job(session: Session, job_id: int, current_user: User) -> PrintJ
     job.printer_id = printer.id if printer else None
     job.printer_name = printer.name if printer else None
     job.blocked_reason = blocked
+    job.operator_gate_state = OperatorGateState.NOT_REQUIRED
     job.state = PrintJobState.QUEUED
     job.error = None
     job.retryable = False
