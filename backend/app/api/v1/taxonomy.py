@@ -294,6 +294,12 @@ def list_collections(
     ]
 
 
+def _require_live_parent(parent: Collection) -> None:
+    """A destination in the Trash is absent: a child would block its purge."""
+    if parent.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="parent_not_found")
+
+
 @router.post(
     "/collections",
     response_model=CollectionRead,
@@ -311,6 +317,7 @@ def create_collection(
     parent: Collection | None = None
     if payload.parent_id is not None:
         parent = get_or_404(session, Collection, payload.parent_id, "parent_not_found")
+        _require_live_parent(parent)
         rbac.require_collection_role(
             session, current_user, parent.id, CollectionRole.ADMIN
         )
@@ -366,6 +373,7 @@ def move_collection(
     if new_parent_id is not None:
         parent = get_or_404(session, Collection, new_parent_id, "parent_not_found")
         if moving:
+            _require_live_parent(parent)
             rbac.require_collection_role(
                 session, current_user, parent.id, CollectionRole.ADMIN
             )

@@ -742,6 +742,52 @@ class TestCollectionMovesOntoTrashedCollections:
 
         assert resp.status_code == 404, resp.text
 
+    def test_a_refused_child_leaves_the_trashed_parent_purgeable(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        parent = build_collection(db_session, "Gone", trashed=True)
+        client.post(
+            "/api/v1/collections",
+            json={"name": "Child", "parent_id": parent.id},
+            headers=auth_headers,
+        )
+
+        purged = client.delete(
+            f"/api/v1/collections/{parent.id}/purge", headers=auth_headers
+        )
+
+        assert purged.status_code in (200, 204), purged.text
+
+    def test_refuses_to_move_a_collection_inside_a_trashed_one(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        parent = build_collection(db_session, "Gone", trashed=True)
+        target = build_collection(db_session, "Child")
+        before = self._rows(db_session)
+
+        resp = client.patch(
+            f"/api/v1/collections/{target.id}",
+            json={"parent_id": parent.id},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json()["detail"]) == (404, "parent_not_found")
+        assert self._rows(db_session) == before
+
+    def test_moves_a_live_collection_out_of_a_trashed_parent(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        parent = build_collection(db_session, "Gone", trashed=True)
+        stranded = build_collection(db_session, "Child", parent=parent)
+
+        resp = client.patch(
+            f"/api/v1/collections/{stranded.id}",
+            json={"parent_id": None},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json()["parent_id"]) == (200, None)
+
     @pytest.mark.parametrize("operation", ["rename", "move"])
     def test_refuses_a_descendant_path_another_collection_holds(
         self,
