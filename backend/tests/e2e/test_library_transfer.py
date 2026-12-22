@@ -3,8 +3,8 @@
 Instance A is the ``e2e_db`` fixture's on-disk SQLite DB (seeded via the real
 ingest pipeline, exactly like ``test_e2e_ingest.py``). Instance B is a second,
 independently created file-based SQLite engine + tmp data dir in the same
-process -- ``app/modules/ingestion/library_transfer.py``'s ``create_archive``/
-``import_archive`` are the real functions, but this drives them through the
+process -- ``create_archive`` and ``import_archive`` in
+``app/modules/ingestion/library_transfer/`` are the real functions, but this drives them through the
 real ``/api/v1/models/library-archive`` (export) and ``/library-import``
 (import) HTTP endpoints, switching the app's session factory + storage
 backend between the two calls (mirroring ``tests/test_backup_restore.py``'s
