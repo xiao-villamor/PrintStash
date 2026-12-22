@@ -14,6 +14,7 @@ from printstash_core.networking.url_safety import PinnedTarget
 from app.db.models.cameras import CameraHardware, CameraKind, CameraTranscode
 from app.modules.printing.camera_media import capture, network, sources
 from app.modules.printing.camera_media.frames import image_frame, mjpeg_frames
+from tests._bounds import happens
 
 
 class Stream(httpx.AsyncByteStream):
@@ -119,7 +120,7 @@ class TestCameraMedia:
         target = capture.CaptureTarget(1, camera, uuid4(), 0, source, "", "")
         async with asyncio.TaskGroup() as group:
             first = group.create_task(runtime.frame(target))
-            await entered.wait()
+            await happens(entered, "the capture to reach the camera")
             second = group.create_task(runtime.frame(target))
             pending.set()
         assert first.result() is second.result()

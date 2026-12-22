@@ -151,6 +151,7 @@ async def oidc_callback(
                 raise oidc.OIDCError("restore_in_progress")
             try:
                 user = await asyncio.to_thread(_provision_oidc_user, claims)
+                assert user.id is not None
                 scope = "admin" if user.is_superuser else "write"
                 access_token = create_access_token(
                     user.id,
@@ -222,6 +223,7 @@ def login(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="invalid_credentials",
         )
+    assert user.id is not None
     scope = "admin" if user.is_superuser else "write"
     expires_delta = (
         timedelta(days=settings.remember_me_days) if body.remember_me else None
@@ -285,6 +287,7 @@ def refresh(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="invalid_refresh_token",
         )
+    assert user.id is not None
     scope = "admin" if user.is_superuser else "write"
     access_token = create_access_token(
         user.id, user.username, scope=scope, auth_version=user.auth_version
@@ -324,6 +327,7 @@ def get_api_keys(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> list[ApiKeyRead]:
+    assert current_user.id is not None
     return [
         ApiKeyRead.model_validate(key)
         for key in list_active_api_keys(session, current_user.id)
@@ -344,6 +348,7 @@ def post_api_key(
         access=body.access,
         expires_at=body.expires_at,
     )
+    assert record.id is not None
     return ApiKeyCreateResponse(
         id=record.id,
         name=record.name,
@@ -362,6 +367,7 @@ def delete_api_key(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> None:
+    assert current_user.id is not None
     if not revoke_api_key(session, current_user.id, key_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

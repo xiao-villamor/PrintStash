@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Iterable, cast
 
 from sqlalchemy import NotNullable, Select, func, literal, or_, true
+from sqlalchemy import select as sa_select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import aliased
@@ -78,12 +79,12 @@ def trashed_collection_roles(
             select(
                 Collection.id,
                 Collection.path,
-                CollectionPermission.role,
+                col(CollectionPermission.role),
                 CollectionPermission.include_descendants,
             )
             .join(
                 CollectionPermission,
-                CollectionPermission.collection_id == Collection.id,
+                col(CollectionPermission.collection_id) == Collection.id,
             )
             .where(
                 CollectionPermission.user_id == user.id,
@@ -110,7 +111,7 @@ def require_collection_role(
     minimum: CollectionRole,
 ) -> CollectionRole:
     role = effective_collection_role(session, user, collection_id)
-    if role_allows(role, minimum):
+    if role is not None and role_allows(role, minimum):
         return role
     raise OperationError("collection_permission_denied", kind=ErrorKind.FORBIDDEN)
 
@@ -131,7 +132,7 @@ def accessible_collection_ids_stmt(
     one query. Only grants marked recursive contribute descendants.
     """
     if user.is_superuser:
-        return select(Collection.id).where(live(Collection))
+        return select(NotNullable(col(Collection.id))).where(live(Collection))
 
     reachable = (
         select(
@@ -139,7 +140,7 @@ def accessible_collection_ids_stmt(
             CollectionPermission.include_descendants,
             Collection.path,
         )
-        .join(Collection, Collection.id == CollectionPermission.collection_id)
+        .join(Collection, col(Collection.id) == CollectionPermission.collection_id)
         .where(
             CollectionPermission.user_id == user.id,
             col(CollectionPermission.role).in_(
@@ -158,7 +159,7 @@ def accessible_collection_ids_stmt(
             == reachable.c.path + "/",
         )
     )
-    return select(Collection.id).where(
+    return select(NotNullable(col(Collection.id))).where(
         live(Collection), col(Collection.id).in_(select(reachable.c.collection_id))
     )
 
@@ -240,7 +241,7 @@ def grant_all_collection_trees(
 ) -> None:
     """Upsert one recursive grant per live collection tree in one write."""
     parent = aliased(Collection)
-    table = CollectionPermission.__table__
+    table = CollectionPermission.metadata.tables["collection_permissions"]
     insert = (
         postgres_insert
         if session.get_bind().dialect.name == "postgresql"
@@ -248,17 +249,18 @@ def grant_all_collection_trees(
     )
     now = utcnow()
     roots = (
-        select(
+        sa_select(
             literal(user_id),
-            Collection.id,
+            col(Collection.id),
             literal(role, type_=table.c.role.type),
             true(),
             literal(now),
             literal(now),
         )
-        .outerjoin(parent, parent.id == Collection.parent_id)
+        .outerjoin(parent, col(parent.id) == Collection.parent_id)
         .where(
-            live(Collection), or_(parent.id.is_(None), parent.deleted_at.is_not(None))
+            live(Collection),
+            or_(col(parent.id).is_(None), col(parent.deleted_at).is_not(None)),
         )
     )
     statement = insert(table).from_select(
@@ -330,8 +332,8 @@ def effective_roles_for_collections(
         return out
 
     paths = session.exec(
-        select(Collection.id, Collection.path).where(
-            Collection.id.in_(ids),  # type: ignore[union-attr]
+        select(NotNullable(col(Collection.id)), Collection.path).where(
+            col(Collection.id).in_(ids),
             live(Collection),
         )
     ).all()
@@ -362,12 +364,12 @@ def effective_roles_for_paths(
         for path, role, include_descendants in session.exec(
             select(
                 Collection.path,
-                CollectionPermission.role,
+                col(CollectionPermission.role),
                 CollectionPermission.include_descendants,
             )
             .join(
                 CollectionPermission,
-                CollectionPermission.collection_id == Collection.id,
+                col(CollectionPermission.collection_id) == Collection.id,
             )
             .where(CollectionPermission.user_id == user.id, live(Collection))
         )
@@ -401,8 +403,8 @@ def effective_roles_for_user_collection_pairs(
     target_paths = {
         int(collection_id): path
         for collection_id, path in session.exec(
-            select(Collection.id, Collection.path).where(
-                Collection.id.in_(collections),  # type: ignore[union-attr]
+            select(NotNullable(col(Collection.id)), Collection.path).where(
+                col(Collection.id).in_(collections),
                 live(Collection),
             )
         ).all()
@@ -412,7 +414,7 @@ def effective_roles_for_user_collection_pairs(
         select(
             CollectionPermission.user_id,
             Collection.path,
-            CollectionPermission.role,
+            col(CollectionPermission.role),
             CollectionPermission.include_descendants,
         )
         .join(Collection, Collection.id == CollectionPermission.collection_id)  # type: ignore[arg-type]

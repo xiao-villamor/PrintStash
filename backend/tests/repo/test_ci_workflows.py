@@ -987,6 +987,7 @@ class TestDeepSuite:
         assert result.stdout.splitlines() == [
             "run",
             "pytest",
+            "-vv",
             "-m",
             f"({row['markers']}) and not coverage_gate and not scale",
             *paths,
@@ -1048,7 +1049,7 @@ class TestDeepSuite:
         assert all("if" not in step for step in (combine, reports, floors))
 
     @pytest.mark.parametrize(
-        ("lane", "expected_parallel", "expression"),
+        ("lane", "expected_options", "expression"),
         [
             pytest.param(
                 "full-ordinary",
@@ -1058,14 +1059,14 @@ class TestDeepSuite:
             ),
             pytest.param(
                 "full-resources",
-                [],
+                ["-vv"],
                 "(postgres or s3 or remote_storage or bgcode or native_host) and not coverage_gate and not scale",
                 id="resources",
             ),
         ],
     )
     def test_selects_the_full_phase_in_one_invocation(
-        self, tmp_path: Path, lane: str, expected_parallel: list[str], expression: str
+        self, tmp_path: Path, lane: str, expected_options: list[str], expression: str
     ) -> None:
         fake_uv = tmp_path / "uv"
         fake_uv.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
@@ -1083,7 +1084,7 @@ class TestDeepSuite:
         assert result.stdout.splitlines() == [
             "run",
             "pytest",
-            *expected_parallel,
+            *expected_options,
             "-m",
             expression,
             "tests",
@@ -1378,11 +1379,32 @@ class TestDeepSuite:
             "1",
             "run",
             "pytest",
+            "-o",
+            "faulthandler_exit_on_timeout=false",
             "-m",
             "scale",
             "tests/repo/test_read_scale_budgets.py",
             "-q",
         ]
+
+    @pytest.mark.parametrize("lane", ["scale", "analytics-scale"])
+    def test_a_scale_lane_reports_a_slow_test_without_ending_it(
+        self, tmp_path: Path, lane: str
+    ) -> None:
+        fake_uv = tmp_path / "uv"
+        fake_uv.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        fake_uv.chmod(0o755)
+
+        result = subprocess.run(
+            ["bash", "scripts/test.sh", lane, "-q"],
+            cwd=REPO_ROOT / "backend",
+            env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+        assert "faulthandler_exit_on_timeout=false" in result.stdout.splitlines()
 
     def test_caps_the_scale_run_so_a_quadratic_read_fails(self) -> None:
         job = _workflow("deep-ci.yml")["jobs"]["backend-scale"]

@@ -25,6 +25,7 @@ from app.runtime.maintenance import guarded_storage_destruction
 
 from .contracts import (
     _DIRECT_ADAPTER_IDENTITY,
+    ByteSource,
     CapacityReliability,
     CreationReceipt,
     LocalRootProbe,
@@ -49,7 +50,7 @@ logger = get_logger(__name__)
 _LINK_UNAVAILABLE = LINK_UNAVAILABLE_ERRNOS
 
 
-def _stage_stream(src: BinaryIO, out: BinaryIO) -> tuple[int, str]:
+def _stage_stream(src: ByteSource, out: BinaryIO) -> tuple[int, str]:
     digest = hashlib.sha256()
     written = 0
     while chunk := src.read(1024 * 1024):
@@ -702,7 +703,7 @@ class LocalStorageBackend(StorageBackend):
         return self.create_bytes(data, key).size
 
     def _create_stream_pinned(
-        self, src: BinaryIO, dest: Path
+        self, src: ByteSource, dest: Path
     ) -> CreationReceipt | None:
         """Publish a managed local object through a pinned directory fd.
 
@@ -779,7 +780,7 @@ class LocalStorageBackend(StorageBackend):
             os.close(parent_fd)
             os.close(root_fd)
 
-    def create_stream(self, src: BinaryIO, key: str) -> CreationReceipt:
+    def create_stream(self, src: ByteSource, key: str) -> CreationReceipt:
         # A remote-compatible subclass may override ``direct_path`` while
         # inheriting this class. Keep it on the generic seam rather than
         # interpreting its opaque key as a local filesystem path.

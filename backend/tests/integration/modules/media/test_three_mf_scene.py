@@ -170,6 +170,7 @@ print(json.dumps({
             capture_output=True,
             text=True,
             check=True,
+            timeout=120,
             cwd=BACKEND_DIR,
         )
 
@@ -211,6 +212,7 @@ except GeometryError as exc:
             capture_output=True,
             text=True,
             check=True,
+            timeout=120,
             cwd=BACKEND_DIR,
         )
 

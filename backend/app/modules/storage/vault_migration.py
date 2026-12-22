@@ -11,11 +11,12 @@ from datetime import timedelta
 from pathlib import Path
 from threading import RLock
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.core.time import ensure_utc, utcnow
 from app.core.topology import shared_runtime, try_lease
+from app.db.affected import affected
 from app.db.models import (
     ArtifactDerivative,
     ArtifactUploadSession,
@@ -590,11 +591,12 @@ class VaultMigrations:
                     ):
                         candidate.ensure_setup()
                     policy = MigrationPolicy.model_validate_json(run.policy_json)
-                    pending = [
-                        obj.id
-                        for obj in _objects(session, run_id)
-                        if obj.in_final and obj.state not in {"verified", "skipped"}
-                    ][: max(1, min(batch_size, 64))]
+                    pending: list[int] = []
+                    for obj in _objects(session, run_id):
+                        if obj.in_final and obj.state not in {"verified", "skipped"}:
+                            assert obj.id is not None
+                            pending.append(obj.id)
+                    pending = pending[: max(1, min(batch_size, 64))]
                 self._reserve(run_id, candidate)
                 # Default one transfer. Explicit concurrency is bounded; each
                 # transfer owns its session and exact source/destination proof.
@@ -605,7 +607,6 @@ class VaultMigrations:
                     self._reserve(run_id, candidate)
                     ids = pending[offset : offset + policy.concurrency]
                     if policy.concurrency == 1:
-                        assert ids[0] is not None
                         self._copy(run_id, ids[0], source, candidate)
                     else:
                         with ThreadPoolExecutor(max_workers=policy.concurrency) as pool:
@@ -1228,8 +1229,8 @@ class VaultMigrations:
                         select(ArtifactUploadSession).where(
                             ArtifactUploadSession.destination_ref
                             == run.source_provider_ref,
-                            ArtifactUploadSession.protected_native_id.is_not(None),
-                            ArtifactUploadSession.state.not_in(
+                            col(ArtifactUploadSession.protected_native_id).is_not(None),
+                            col(ArtifactUploadSession.state).not_in(
                                 ["completed", "aborted", "expired"]
                             ),
                         )
@@ -1358,17 +1359,18 @@ def record_first_destination_write() -> None:
         row = session.get(VaultGeneration, 1)
         if row is None or row.epoch != epoch or row.first_write_at is not None:
             return
-        result = session.execute(
+        recorded = affected(
+            session,
             update(VaultGeneration)
             .where(
-                VaultGeneration.id == 1,
-                VaultGeneration.epoch == epoch,
-                VaultGeneration.first_write_at.is_(None),
+                col(VaultGeneration.id) == 1,
+                col(VaultGeneration.epoch) == epoch,
+                col(VaultGeneration.first_write_at).is_(None),
             )
-            .values(first_write_at=utcnow())
+            .values(first_write_at=utcnow()),
         )
         session.commit()
-        if result.rowcount:
+        if recorded:
             run = session.get(VaultMigrationRun, row.activation_run_id)
             if run is None:
                 raise ValueError("migration_recovery_ambiguous")
