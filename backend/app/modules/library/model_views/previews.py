@@ -11,6 +11,7 @@ from functools import lru_cache
 from typing import NamedTuple
 
 from sqlalchemy import JSON, BindParameter, Select, and_, bindparam, func, type_coerce
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
@@ -147,12 +148,12 @@ def _preview_queries(dialect: str) -> _PreviewQueries:
         .scalar_subquery()
     )
     sources = (
-        select(
+        sa_select(
             requested,
             col(ModelCover.sha256).label("cover_digest"),
             col(ArtifactDerivative.output_json).label("thumbnail_output"),
-            File.file_type,
-            File.original_filename,
+            col(File.file_type),
+            col(File.original_filename),
             selected.c.id.label("mesh_id"),
             selected.c.sha256.label("mesh_sha256"),
             archives.c.file_id.label("archive_id"),

@@ -16,8 +16,9 @@ from typing import Literal, Mapping
 from urllib.parse import urlsplit, urlunsplit
 
 from printstash_core.imports import CapturedField, CaptureManifest, CaptureManifestV3
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import (
@@ -344,15 +345,17 @@ def _merge_sources(
             captures[row.snapshot_sha256] = row
         else:
             session.exec(
-                ArtifactProvenanceLink.__table__.update()  # type: ignore[attr-defined]
-                .where(ArtifactProvenanceLink.capture_id == row.id)
+                update(ArtifactProvenanceLink)
+                .where(col(ArtifactProvenanceLink.capture_id) == row.id)
                 .values(capture_id=duplicate.id)
+                .execution_options(synchronize_session=False, autoflush=False)
             )
             session.delete(row)
     session.exec(
-        ArtifactProvenanceLink.__table__.update()  # type: ignore[attr-defined]
-        .where(ArtifactProvenanceLink.provenance_source_id == obsolete.id)
+        update(ArtifactProvenanceLink)
+        .where(col(ArtifactProvenanceLink.provenance_source_id) == obsolete.id)
         .values(provenance_source_id=target.id)
+        .execution_options(synchronize_session=False, autoflush=False)
     )
     session.flush()
 
@@ -397,7 +400,7 @@ def _merge_sources(
             ModelSourceCover.provenance_source_id == obsolete.id,
             ModelSourceCover.position > 0,
         )
-        .order_by(ModelSourceCover.position)
+        .order_by(col(ModelSourceCover.position))
     ).all():
         image.provenance_source_id = target.id
         image.position = next_position
@@ -659,8 +662,8 @@ def preflight_existing_artifact(
     )
     row = session.exec(
         select(ArtifactProvenanceLink, File, Model)
-        .join(File, ArtifactProvenanceLink.file_id == File.id)  # type: ignore[arg-type]
-        .join(Model, File.model_id == Model.id)  # type: ignore[arg-type]
+        .join(File, col(ArtifactProvenanceLink.file_id) == File.id)
+        .join(Model, col(File.model_id) == Model.id)
         .where(ArtifactProvenanceLink.import_key == key)
     ).first()
     if row is None or context.actor_id is None:

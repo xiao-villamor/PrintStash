@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections import defaultdict
 
 from sqlalchemy import String, case, cast, func, literal, union_all
-from sqlmodel import Session, select
+from sqlalchemy import select as sa_select
+from sqlmodel import Session, col, select
 
 from app.db.models import (
     File,
@@ -73,12 +74,12 @@ def _facets(session: Session, user: User, filters: ModelFilters) -> ModelFacetsR
         .cte("facet_models")
     )
     files = (
-        select(
-            File.id.label("file_id"),
-            File.model_id,
-            File.file_type,
-            File.revision_status,
-            File.is_external,
+        sa_select(
+            col(File.id).label("file_id"),
+            col(File.model_id),
+            col(File.file_type),
+            col(File.revision_status),
+            col(File.is_external),
         )
         .join(filtered, filtered.c.id == File.model_id)
         .where(live(File))
@@ -91,7 +92,7 @@ def _facets(session: Session, user: User, filters: ModelFilters) -> ModelFacetsR
             Metadata.slicer_name,
             Metadata.printer_model,
         )
-        .join(Metadata, Metadata.file_id == files.c.file_id)
+        .join(Metadata, col(Metadata.file_id) == files.c.file_id)
         .cte("facet_metadata")
     )
     jobs = (

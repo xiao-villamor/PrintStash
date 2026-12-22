@@ -407,7 +407,8 @@ def list_collections(session: Session) -> List[Collection]:
 def collection_descendant_paths(session: Session, root_path: str) -> List[str]:
     """Return root_path plus all descendant paths (for prefix filtering)."""
     stmt = select(Collection.path).where(
-        (Collection.path == root_path) | (Collection.path.startswith(root_path + "/"))  # type: ignore[attr-defined]
+        (col(Collection.path) == root_path)
+        | col(Collection.path).startswith(root_path + "/")
     )
     return list(session.exec(stmt).all())
 

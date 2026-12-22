@@ -41,7 +41,10 @@ from app.db.scopes import live
 from app.modules.identity import rbac
 from app.modules.library import collection_tree
 from app.modules.library.model_views.filters import _filtered_stmt
-from app.modules.library.model_views.outliner import entry_response
+from app.modules.library.model_views.outliner import (
+    entry_response,
+    match_response,
+)
 from app.schemas.models import ModelFilters
 from app.schemas.outliner import (
     OutlinerCollection,
@@ -561,7 +564,7 @@ def _entry_rows(session: Session, user: User, query: OutlinerQuery, *, searching
     labels = collection_tree.collection_labels(
         session, user, (row.collection for row in rows if row.collection is not None)
     )
-    return [entry_response(row, labels) for row in rows], cursor
+    return [match_response(row, labels) for row in rows], cursor
 
 
 def entries(session: Session, user: User, query: OutlinerQuery) -> OutlinerEntryPage:

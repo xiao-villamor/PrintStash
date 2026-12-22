@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import SavedView
+from app.db.stored_ids import stored_id
 from app.schemas.saved_views import (
     SavedViewCreate,
     SavedViewFilters,
@@ -34,7 +35,7 @@ def _read(row: SavedView) -> SavedViewRead:
     if "library_view" not in raw or raw["library_view"] in {"organized", "components"}:
         raw["library_view"] = "all"
     return SavedViewRead(
-        id=row.id,
+        id=stored_id(row),
         name=row.name,
         filters=SavedViewFilters.model_validate(raw),
         created_at=row.created_at,
@@ -46,7 +47,7 @@ def list_for_user(session: Session, user_id: int) -> list[SavedViewRead]:
     rows = session.exec(
         select(SavedView)
         .where(SavedView.user_id == user_id)
-        .order_by(SavedView.name.asc(), SavedView.id.asc())
+        .order_by(col(SavedView.name).asc(), col(SavedView.id).asc())
     ).all()
     return [_read(row) for row in rows if not uses_retired_filter(row.filters_json)]
 
