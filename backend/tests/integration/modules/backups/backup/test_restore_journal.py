@@ -1,11 +1,37 @@
-"""A restore that dies anywhere comes back whole, on one side or the other."""
+"""A restore that dies anywhere comes back whole, on one side or the other.
+
+These are the promises, taken from docs/disaster-recovery.md, ADR 0003 and the
+restore maintenance contract rather than from the code:
+
+1. One side. Database, files, telemetry, meters and held print jobs are all the
+   old vault or all the restored one. A vault that is between the two holds
+   maintenance, so it says so and serves no change until a retry finishes.
+2. Nothing old is lost. No file of the old vault is removed or rewritten.
+3. Recovery can die too. Any number of interruptions, at any step, ends the same.
+4. It settles. The start after a recovery finds nothing to do and changes nothing.
+5. Nothing stays behind: no journal, staging or partial file, and no reservation
+   once a retry has finished. A restore that died without a journal, before it
+   began or after it ended, may leave one: it expires like that of any dead process.
+6. It is reported. Finishing an interrupted restore records its completion.
+
+A disk image stands for every interruption that leaves it. The walk starts at the
+images one restore passes through, recovers from each of them, and adds every new
+image those recoveries pass through, until there are none.
+"""
 
 from __future__ import annotations
 
+from collections import deque
+from collections.abc import Callable, Collection
+from functools import cache, partial
 from pathlib import Path
 
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 
+from alembic import command
+from app.db.migrate import _alembic_config
 from app.modules.backups.backup import (
     creation,
     recovery,
@@ -14,17 +40,302 @@ from app.modules.backups.backup import (
     snapshot,
 )
 from app.runtime import maintenance
+from tests.fakes import restore_process
 from tests.integration._backup_harness import (
     BackupEnv,
     read_model_names,
     seed_model_with_blob,
 )
+from tests.integration._restore_interruption import (
+    DiskImage,
+    DurableSteps,
+    Installation,
+    Past,
+    ProcessDied,
+    RestorableVault,
+    a_vault_with_a_past,
+)
+
+_READ_SCRIPTS = ScriptDirectory.from_config
+
+
+@cache
+def _scripts() -> ScriptDirectory:
+    return _READ_SCRIPTS(_alembic_config("sqlite://"))
+
+
+@pytest.fixture(autouse=True)
+def _read_migrations_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Alembic parses every migration script again for each staged database."""
+
+    def scripts(_config: Config) -> ScriptDirectory:
+        return _scripts()
+
+    monkeypatch.setattr(ScriptDirectory, "from_config", scripts)
+
+
+class _Restores:
+    """The two sides of one restore, and every way of interrupting it."""
+
+    def __init__(self, vault: RestorableVault) -> None:
+        self.vault = vault
+        self.old = vault.contents()
+        self.names, self.images = self.traced(vault.restore)
+        self.new = vault.contents()
+        assert self.old != self.new
+        assert vault.outcome() == "restore.complete"
+
+    def traced(
+        self, attempt: Callable[[DurableSteps], object]
+    ) -> tuple[list[str], list[DiskImage]]:
+        """Run an attempt to its end, noting the image before each step."""
+        images: list[DiskImage] = []
+        steps = DurableSteps(
+            self.vault.env.root, observe=lambda: images.append(self.vault.image())
+        )
+        attempt(steps)
+        return steps.names, images
+
+    def step(self, action: str) -> int:
+        """The first step of an uninterrupted restore that is this action."""
+        return next(number for number, name in enumerate(self.names) if action in name)
+
+    def distinct(self) -> dict[DiskImage, int]:
+        """Each image one restore passes through, with the first step that has it."""
+        return {image: step for step, image in reversed(list(enumerate(self.images)))}
+
+    def interrupt(self, interruptions: tuple[int, ...]) -> None:
+        """From the original disk, die once at each of these steps in turn."""
+        self.vault.rewind()
+        for attempt, step in enumerate(interruptions):
+            steps = DurableSteps(self.vault.env.root, die_before=step)
+            run = self.vault.recover if attempt else self.vault.restore
+            with pytest.raises(ProcessDied):
+                run(steps)
+
+    def start_again(self, images: list[DiskImage] | None = None) -> bool:
+        """What the next process does. Says whether it had to finish the restore."""
+        if images is None:
+            return self.vault.recover(DurableSteps(self.vault.env.root))
+        images += self.traced(self.vault.recover)[1]
+        return self.vault.held
+
+    def broken_promises(self, start: Callable[[], bool] | None = None) -> list[str]:
+        """Start on the disk as it is, and say what does not hold."""
+        broken = self._lost()
+        served = self.vault.contents()
+        try:
+            held = (start or self.start_again)()
+        except maintenance.RestoreConflictError as refusal:
+            return [*broken, f"cannot finish: {refusal}"]
+        settled = self.vault.contents()
+        if held:
+            expected = self.new
+            if self.vault.outcome() != "restore.complete":
+                broken.append(f"reported as {self.vault.outcome()}")
+        else:
+            expected = self.new if served == self.new else self.old
+        broken += self._differences(expected, settled)
+        broken += self._lost()
+        broken += [f"left behind {name}" for name in sorted(self.vault.leftovers())]
+        if held:
+            broken += [f"still reserves {claim}" for claim in self.vault.claims()]
+        broken += [
+            f"unproven receipt {name}"
+            for name in sorted(self.vault.unproven_receipts())
+        ]
+        settled_image = self.vault.image()
+        if self.start_again():
+            broken.append("the next start holds maintenance again")
+        if self.vault.image() != settled_image:
+            broken.append("the next start changed the vault")
+        return broken
+
+    def _lost(self) -> list[str]:
+        return [f"lost {name}" for name in sorted(self.vault.lost_files())]
+
+    @staticmethod
+    def _differences(expected: Installation, found: Installation) -> list[str]:
+        return [
+            f"mixed {part}"
+            for part in ("database", "blobs", "telemetry")
+            if getattr(expected, part) != getattr(found, part)
+        ]
+
+
+def _walk(
+    restores: _Restores, known: Collection[DiskImage] = ()
+) -> dict[tuple[int, ...], list[str]]:
+    """Recover from every reachable image that is not known. Returns what broke."""
+    reached = set(known)
+    pending: deque[tuple[tuple[int, ...], DiskImage]] = deque()
+
+    def add(before: tuple[int, ...], images: list[DiskImage]) -> None:
+        for step, image in enumerate(images):
+            if image not in reached:
+                reached.add(image)
+                pending.append(((*before, step), image))
+
+    add((), restores.images)
+    broken: dict[tuple[int, ...], list[str]] = {}
+    while pending:
+        interruptions, image = pending.popleft()
+        restores.interrupt(interruptions)
+        problems = [] if restores.vault.image() == image else ["unexpected image"]
+        passed: list[DiskImage] = []
+        problems += restores.broken_promises(partial(restores.start_again, passed))
+        add(interruptions, passed)
+        if problems:
+            broken[interruptions] = problems
+    return broken
+
+
+class TestInterruptedRestore:
+    def test_every_disk_a_death_leaves_recovers(self, backup_env: BackupEnv) -> None:
+        restores = _Restores(a_vault_with_a_past(backup_env, Past.BLOBS_LOST))
+        distinct = restores.distinct()
+        broken = {}
+
+        for step in distinct.values():
+            restores.interrupt((step,))
+            if problems := restores.broken_promises():
+                broken[f"{step} {restores.names[step]}"] = problems
+
+        assert broken == {}
+        assert {
+            image.journal[-1].split()[0] for image in distinct if image.journal
+        } == {
+            "empty",
+            "cut",
+            "started",
+            "intent",
+            "published",
+            "database_swap_intent",
+            "database_active",
+            "complete",
+        }
+
+    def test_a_retry_that_dies_too_recovers(self, backup_env: BackupEnv) -> None:
+        """The first death is right before the database changes sides.
+
+        A sound retry repeats images the first run already had, which the test above
+        recovers from, so few are new.
+        """
+        restores = _Restores(a_vault_with_a_past(backup_env, Past.BLOBS_LOST))
+        swap = restores.images[restores.step("sqlite backup of")]
+
+        broken = _walk(restores, known=set(restores.images) - {swap})
+
+        assert broken == {}
+
+    @pytest.mark.slow
+    @pytest.mark.parametrize("past", list(Past))
+    def test_every_disk_any_number_of_deaths_leave_recovers(
+        self, backup_env: BackupEnv, past: Past
+    ) -> None:
+        restores = _Restores(a_vault_with_a_past(backup_env, past))
+
+        assert _walk(restores) == {}
+
+    @pytest.mark.slow
+    @pytest.mark.parametrize("past", list(Past))
+    def test_every_single_step_recovers(
+        self, backup_env: BackupEnv, past: Past
+    ) -> None:
+        """The walk trusts that equal images recover alike. This does not."""
+        restores = _Restores(a_vault_with_a_past(backup_env, past))
+        broken = {}
+
+        for step, name in enumerate(restores.names):
+            restores.interrupt((step,))
+            if problems := restores.broken_promises():
+                broken[f"{step} {name}"] = problems
+
+        assert broken == {}
+
+    @pytest.mark.slow
+    @pytest.mark.parametrize(
+        "place",
+        [
+            "create backups/.restore-",
+            "finish write backups/.restore-",
+            "link files/",
+            "unlink files/",
+            "sqlite backup of",
+            "commit analytics.duckdb",
+            "unlink backups/.restore-",
+        ],
+    )
+    def test_a_killed_process_leaves_the_same_disk(
+        self, backup_env: BackupEnv, place: str
+    ) -> None:
+        """The other tests only pretend to die. Here ``os._exit`` ends a process."""
+        restores = _Restores(
+            a_vault_with_a_past(
+                backup_env, Past.BLOBS_LOST, first_start=restore_process.first_start
+            )
+        )
+        vault = restores.vault
+        step = restores.step(place)
+        restores.interrupt((step,))
+        pretended = vault.image()
+        vault.rewind()
+
+        assert restore_process.die_restoring(vault, step) == restore_process.DIED
+        killed = vault.image()
+        problems = restores.broken_promises(lambda: restore_process.start(vault))
+
+        assert killed == pretended
+        assert problems == []
+
+    def test_each_change_waits_for_a_durable_record(
+        self, backup_env: BackupEnv
+    ) -> None:
+        """A dead process keeps its unsynced writes. A power cut does not."""
+        restores = _Restores(a_vault_with_a_past(backup_env, Past.BLOBS_LOST))
+        recorded = {
+            change: restores.images[restores.step(change)].journal[-1].split()[0]
+            for change in (
+                "link files/",
+                "sqlite backup of",
+                "commit analytics.duckdb",
+                "unlink backups/.restore-",
+            )
+        }
+        unsynced: set[str] = set()
+        exposed = {}
+
+        for name in restores.names:
+            action, _, path = name.rpartition(" ")
+            if path.startswith("backups/.printstash-restore-"):
+                if action == "sqlite backup of":
+                    exposed[name] = set(unsynced)
+                continue
+            if action == "fsync":
+                unsynced.discard(path)
+                continue
+            if action in {"link", "unlink"} or path == "analytics.duckdb":
+                exposed[name] = set(unsynced) - {str(Path(path).parent)}
+            if action in {"create", "write", "finish write"}:
+                unsynced.add(path)
+            if action in {"create", "link", "unlink", "rename"}:
+                unsynced.add(str(Path(path).parent))
+
+        assert recorded == {
+            "link files/": "intent",
+            "sqlite backup of": "database_swap_intent",
+            "commit analytics.duckdb": "database_active",
+            "unlink backups/.restore-": "complete",
+        }
+        assert len(exposed) >= len(recorded)
+        assert {name: paths for name, paths in exposed.items() if paths} == {}
 
 
 class TestAppendRestoreJournal:
     def test_recovers_from_a_record_the_process_did_not_finish(
         self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        command.stamp(_alembic_config(f"sqlite:///{backup_env.db_file}"), "head")
         _, key = seed_model_with_blob(backup_env, name="Bracket", content=b"solid")
         backup_id = creation.create_backup().id
         Path(key).unlink()
