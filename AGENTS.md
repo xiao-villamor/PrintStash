@@ -36,6 +36,7 @@ the [public roadmap](docs/roadmap.md) for planning.
 | Implement or resume an agreed change or issue | [implement-printstash](.agents/skills/implement-printstash/SKILL.md), the local route for `implement` |
 | Review a branch, PR, or diff | [review-printstash](.agents/skills/review-printstash/SKILL.md), using the Standards and Spec axes from `code-review` |
 | Coordinate explicitly requested subagents | [coordinate-printstash](.agents/skills/coordinate-printstash/SKILL.md) |
+| Check in a running installation that a user workflow works, with evidence | [verify-workflow](.agents/skills/verify-workflow/SKILL.md) |
 | Diagnose a bug or validate a design with a prototype | `diagnosing-bugs` or `prototype`, respectively |
 | Record durable decisions or reconcile guidance | [settle-printstash](.agents/skills/settle-printstash/SKILL.md) |
 | Commit, push, open a PR, or verify CI | [deliver-printstash](.agents/skills/deliver-printstash/SKILL.md) |

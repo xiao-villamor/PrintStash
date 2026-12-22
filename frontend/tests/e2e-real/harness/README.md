@@ -5,16 +5,39 @@ own ports, data root, printer emulator and production web bundle. Import its fun
 from a spec, or run them from `frontend/`. `<directory>` is new or empty, and the
 harness owns it until `clean`.
 
-| Command                                           | What a success proves                                                                                                                               |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm harness start <directory> [--unconfigured]` | The API, web application and emulator answer from this installation's own processes, and the first administrator can sign in. Prints the addresses. |
-| `pnpm harness diagnose <directory>`               | Every service is ready. Otherwise it exits with 1 and names the service, state, port, processes and end of the log.                                 |
-| `pnpm harness reset <directory> [--isolated]`     | The same addresses serve a new installation, without users, Models, Jobs, files, sessions or printer commands of the previous run.                  |
-| `pnpm harness observe <directory>`                | What the public API and the emulator report now: users, Models, Jobs, printers, stored bytes and the commands the printer received.                 |
-| `pnpm harness clean <directory>`                  | No process, port or file remains. It also recovers from a crash or a cancelled `start`, and can be repeated.                                        |
+| Command                                              | What a success proves                                                                                                                               |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm harness start <directory> [--unconfigured]`    | The API, web application and emulator answer from this installation's own processes, and the first administrator can sign in. Prints the addresses. |
+| `pnpm harness diagnose <directory>`                  | Every service is ready. Otherwise it exits with 1 and names the service, state, port, processes and end of the log.                                 |
+| `pnpm harness reset <directory> [--isolated]`        | The same addresses serve a new installation, without users, Models, Jobs, files, sessions or printer commands of the previous run.                  |
+| `pnpm harness observe <directory>`                   | What the public API and the emulator report now: users, Models, Jobs, printers, stored bytes and the commands the printer received.                 |
+| `pnpm harness act <directory> <workflow> <evidence>` | The user could do every step of a workflow in Chromium, and the browser reported no problem that its user was not told about.                       |
+| `pnpm harness clean <directory>`                     | No process, port or file remains. It also recovers from a crash or a cancelled `start`, and can be repeated.                                        |
 
 It needs Linux, `uv sync --locked --extra dev` in `backend/` and `pnpm install` in
 `frontend/`. Binary G-code needs a converter: set `VAULT_BGCODE_EXECUTABLE`.
+
+## Evidence of `act`
+
+`<workflow>` is a spec of [workflows](../workflows/workflow.ts), named without `.spec.ts`.
+`<evidence>` is a new directory outside the installation. `act` refuses an installation that
+is not ready. It exits with 1 when a step or the browser failed, and the evidence is complete
+in that case too. `pnpm test:e2e:workflows` runs all of them, each in an installation of its own.
+
+The directory holds one numbered screenshot for the end of each step, also of the one that
+failed, and `evidence.json`:
+
+| Key        | Content                                                                                                                                                                                                                                                            |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `steps`    | Each step with its user, screenshot, seconds and whether it passed.                                                                                                                                                                                                |
+| `browser`  | For each user, `problems` has the uncaught errors, console errors and failed requests, and `notices` what the page told them. A problem is `recovered` when the same request later succeeded. `unhandled` are the problems that did not recover and had no notice. |
+| `expected` | Failed requests that say nothing about the product, with the reason. They are never in `unhandled`.                                                                                                                                                                |
+| `facts`    | What the workflow read from the public API at each point, by name.                                                                                                                                                                                                 |
+| `library`  | As in `observe`, when the workflow ended.                                                                                                                                                                                                                          |
+| `emulator` | As in `observe`, with the commands that the printer received.                                                                                                                                                                                                      |
+
+Passwords, tokens, cookies and the values of queries are replaced by `[hidden]`, with the
+[observer's rules](../observer/README.md#views).
 
 ## Options of `start`
 

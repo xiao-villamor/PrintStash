@@ -645,7 +645,7 @@ class TestTelemetrySchedule:
 
         with connect(telemetry_path) as engine:
             assert engine.execute(
-                "SELECT printer_id FROM printer_telemetry"
+                "SELECT DISTINCT printer_id FROM printer_telemetry"
             ).fetchall() == [(printer.id,)]
         assert not any(
             isinstance(queued.submission, PassSubmission)

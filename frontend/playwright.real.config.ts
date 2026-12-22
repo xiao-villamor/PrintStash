@@ -38,6 +38,7 @@ export default defineConfig({
     "observer/**/*.spec.ts",
     "printing/**/*.spec.ts",
     "sessions/**/*.spec.ts",
+    "workflows/**/*.spec.ts",
   ],
   // Generous: some specs upload a file and wait on real async ingestion.
   timeout: 120_000,

@@ -12,57 +12,13 @@ import {
   clickModelAction,
   collapseNavigationSidebar,
   createCollectionViaVault,
+  createUser,
+  grantCollection,
   modelActionItem,
   uploadModel,
 } from "./util";
 
 const USER_PW = "userpass123";
-
-// Grant `username` a role on collection `colName` through Settings.
-async function grant(
-  page: import("@playwright/test").Page,
-  colName: string,
-  username: string,
-  roleLabel: "View" | "Edit",
-) {
-  await page.goto("/settings?section=access");
-  const card = page.getByRole("group", { name: "Collection access" });
-  await expect(card).toBeVisible();
-  await card
-    .getByRole("combobox")
-    .filter({ has: page.getByRole("option", { name: "Select user" }) })
-    .selectOption({ label: username });
-  await card.getByRole("button", { name: "Select collection" }).click();
-  await page
-    .getByRole("dialog", { name: "Collection access", exact: true })
-    .getByPlaceholder("Find destination")
-    .fill(colName);
-  await page
-    .getByRole("dialog", { name: "Collection access", exact: true })
-    .getByRole("option", { name: new RegExp(`^${colName} `) })
-    .click();
-  await card
-    .getByRole("combobox")
-    .filter({ has: page.getByRole("option", { name: "Admin", exact: true }) })
-    .selectOption({ label: roleLabel });
-  await Promise.all([
-    page.waitForResponse(
-      (r) => /\/collections\/\d+\/permissions\/\d+/.test(r.url()) && r.request().method() === "PUT",
-    ),
-    card.getByRole("button", { name: "Grant", exact: true }).click(),
-  ]);
-}
-
-async function createUser(page: import("@playwright/test").Page, username: string) {
-  await page.goto("/settings");
-  await page.getByRole("button", { name: "Users & Access" }).click();
-  await page.getByRole("button", { name: "Create user", exact: true }).click();
-  await page.getByLabel("Username").fill(username);
-  await page.getByLabel("Initial password").fill(USER_PW);
-  await page.getByLabel("Confirm password", { exact: true }).fill(USER_PW);
-  await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(page.getByRole("group", { name: `User: ${username}`, exact: true })).toBeVisible();
-}
 
 // End-to-end RBAC: an admin creates two collections, a regular user, and grants
 // that user access to ONLY one collection. The user must then see exactly that
@@ -117,10 +73,10 @@ test.describe("role-based access", () => {
     }
 
     // ── Admin: create a regular user ────────────────────────────────────────────
-    await createUser(page, username);
+    await createUser(page, { username: username, password: USER_PW });
 
     // ── Admin: grant the user "view" on the granted collection only ─────────────
-    await grant(page, granted, username, "View");
+    await grantCollection(page, granted, username, "View");
 
     // ── User: open a separate browser and check visibility ──────────────────────
     const bundle = await authBundleFor(username, USER_PW);
@@ -153,10 +109,10 @@ test.describe("role-based access", () => {
     const modelUrl = page.url();
 
     // Two users, two roles on the same collection.
-    await createUser(page, viewer);
-    await createUser(page, editor);
-    await grant(page, col, viewer, "View");
-    await grant(page, col, editor, "Edit");
+    await createUser(page, { username: viewer, password: USER_PW });
+    await createUser(page, { username: editor, password: USER_PW });
+    await grantCollection(page, col, viewer, "View");
+    await grantCollection(page, col, editor, "Edit");
 
     // Viewer: editing is unavailable and Delete is disabled.
     const viewBundle = await authBundleFor(viewer, USER_PW);
