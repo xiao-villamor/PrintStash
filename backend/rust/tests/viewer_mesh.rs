@@ -35,8 +35,10 @@ fn decode(bytes: &[u8]) -> Decoded {
     };
     Decoded {
         triangles: order
-            .chunks_exact(3)
-            .map(|t| [position(t[0]), position(t[1]), position(t[2])])
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|corners| corners.map(position))
             .collect(),
         vertices,
         color,
@@ -89,7 +91,9 @@ fn round_trips_every_triangle_with_its_winding() {
     assert_eq!(decoded.vertices, 8, "the 36 corners weld into the cube's 8");
     assert_eq!(decoded.color, None);
     let expected: Vec<[[f32; 3]; 3]> = source
-        .chunks_exact(9)
+        .as_chunks::<9>()
+        .0
+        .iter()
         .map(|t| [[t[0], t[1], t[2]], [t[3], t[4], t[5]], [t[6], t[7], t[8]]])
         .collect();
     assert_eq!(sorted(decoded.triangles), sorted(expected));

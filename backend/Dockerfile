@@ -2,14 +2,10 @@ ARG PRINTSTASH_VARIANT=full
 # The SQLite release the image builds and verifies (sqlite-builder, base).
 ARG SQLITE_VERSION=3.54.1
 
-FROM rust:1.91-slim-bookworm AS opendal-builder
+FROM rust:1.100-slim-bookworm AS opendal-builder
 
-# OpenDAL core v0.59.5 publishes Python distribution 0.47.12, the version
-# pinned in pyproject.toml. OPENDAL_SERVICES lists exactly the OpenDAL services
-# registered in app/modules/storage/transports; tests/repo/test_storage_image.py
-# keeps all three in step.
-ARG OPENDAL_SOURCE_VERSION=0.59.5
-ARG OPENDAL_SOURCE_SHA256=dd543a506488098ac698266a8dba0f6b33f6455d73383e0496094771ba0af4ab
+ARG OPENDAL_SOURCE_VERSION=0.60.0
+ARG OPENDAL_SOURCE_SHA256=c03901e1b95c40932f59aed39b7c1bfb4b35bfc2e4b9d454d78c4961d1221b0c
 ARG OPENDAL_SERVICES=services-memory,services-s3,services-webdav,services-gdrive
 
 RUN apt-get update \
@@ -39,7 +35,7 @@ RUN curl -fsSL \
 FROM scratch AS opendal-wheel
 COPY --from=opendal-builder /wheels /
 
-FROM rust:1.91-slim-bookworm AS native-builder
+FROM rust:1.100-slim-bookworm AS native-builder
 
 # Optional CPU render kernels (backend/rust) as a PyO3 abi3 module for CPython
 # 3.11+. The application renders identical bytes with NumPy when the module is
@@ -229,7 +225,7 @@ RUN uv sync --frozen --no-dev --no-editable --extra analytics \
  && rm -rf "$UV_CACHE_DIR"
 
 FROM dependencies-common AS dependencies-full
-ARG OPENDAL_PYTHON_VERSION=0.47.12
+ARG OPENDAL_PYTHON_VERSION=0.48.0
 COPY --from=opendal-builder /wheels /tmp/opendal-wheels
 # One image serves every host. The GPU runtime (wgpu, ONNX Runtime's WebGPU
 # provider and the Vulkan/Mesa userspace) is always installed and does nothing

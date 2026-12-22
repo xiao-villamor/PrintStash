@@ -95,38 +95,79 @@ export const CHECKS = {
 } as const;
 export type Check = keyof typeof CHECKS;
 export type Defect = (typeof CHECKS)[Check];
-export type Outcome = "passed" | "environment" | "unclassified" | Defect;
 
-export const SERVICE_PROBE = "Probe services";
+/** Every way a run can end without judging the product, with the check to run next. */
+export const INCONCLUSIVE = {
+  "browser-missing":
+    "Playwright Chromium is not installed. Check: pnpm exec playwright install chromium",
+  "browser-closed": "Chromium stopped during the run. Check: free -h, then replay this seed",
+  "isolation-unavailable":
+    "The sandbox could not start with loopback as its only link. Check: unshare -Urnpf --mount-proc ip -o link",
+  "server-unavailable":
+    "The application or its printer emulator did not respond. Check: pnpm test:e2e:pr",
+  interrupted: "The run was stopped before it finished. Check: replay this seed",
+  unclassified:
+    "The run ended without a recognised cause. Check: pnpm install --frozen-lockfile, then replay this seed",
+} as const;
+export type Inconclusive = keyof typeof INCONCLUSIVE;
+export type Outcome = "passed" | Inconclusive | Defect;
 
+/** Thrown by the journeys when a failed run finds its services gone. */
+export const SERVICES_DOWN = "Services stopped responding";
+/** Thrown by the journeys when a failed run finds its browser gone. */
+export const BROWSER_CLOSED = "Browser closed during the journey";
+
+/** Throws the cause a failed journey must be blamed on when the product is not at fault. */
+export async function requireRunningServices(
+  browser: { isConnected(): boolean },
+  services: readonly (() => Promise<boolean>)[],
+) {
+  if (!browser.isConnected()) throw new Error(BROWSER_CLOSED);
+  const answers = await Promise.all(services.map((service) => service().catch(() => false)));
+  if (answers.includes(false)) throw new Error(SERVICES_DOWN);
+}
+
+type Failure = { message?: string };
 type Step = { title: string; error?: unknown; steps?: Step[] };
 type Suite = {
   suites?: Suite[];
-  specs: { tests: { results: { status?: string; errors: unknown[]; steps?: Step[] }[] }[] }[];
+  specs: { tests: { results: { status?: string; errors: Failure[]; steps?: Step[] }[] }[] }[];
 };
 export type ExplorationReport = {
-  errors: unknown[];
+  errors: Failure[];
   stats: { expected: number; unexpected: number };
   suites: Suite[];
 };
 
 const isCheck = (title: string): title is Check => Object.hasOwn(CHECKS, title);
+export const isInconclusive = (outcome: Outcome): outcome is Inconclusive =>
+  Object.hasOwn(INCONCLUSIVE, outcome);
+
+const includes = (errors: Failure[], pattern: RegExp) =>
+  errors.some(({ message }) => pattern.test(message ?? ""));
 
 export type Exploration = { outcome: Outcome; path: string[] };
 
 export function classify(code: number | null, report: ExplorationReport): Exploration {
+  if (includes(report.errors, /config\.webServer|for the plugin setup to run/))
+    return { outcome: "server-unavailable", path: [] };
   const result = report.suites[0]?.suites?.[0]?.specs[0]?.tests[0]?.results[0];
-  if (report.errors.length || !result) return { outcome: "environment", path: [] };
+  if (report.errors.length || !result) return { outcome: "unclassified", path: [] };
   const steps = result.steps ?? [];
-  const path = steps.map((step) => step.title).filter((title) => title !== SERVICE_PROBE);
-  const failed = steps
-    .flatMap((step) => [step, ...(step.steps ?? [])])
-    .filter((step) => step.error)
-    .map((step) => step.title);
-  if (failed.includes(SERVICE_PROBE)) return { outcome: "environment", path };
+  const path = steps.map((step) => step.title);
+  if (includes(result.errors, /^(?:Error: )?browserType\.launch: Executable doesn't exist/))
+    return { outcome: "browser-missing", path };
+  if (includes(result.errors, new RegExp(`^(?:Error: )?${BROWSER_CLOSED}`)))
+    return { outcome: "browser-closed", path };
+  if (includes(result.errors, new RegExp(`^(?:Error: )?${SERVICES_DOWN}`)))
+    return { outcome: "server-unavailable", path };
   if (code === 0 && report.stats.expected === 1 && result.status === "passed")
     return { outcome: "passed", path };
-  const check = failed.find(isCheck);
+  const check = steps
+    .flatMap((step) => [step, ...(step.steps ?? [])])
+    .filter((step) => step.error)
+    .map((step) => step.title)
+    .find(isCheck);
   if (
     check &&
     code === 1 &&

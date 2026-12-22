@@ -57,6 +57,7 @@ frontend/packages/*/coverage/
 
 # Internal/private planning docs
 reports/
+/.pr-media/
 docs/feature-inventory.md
 docs/internal/
 docs/*-internal.md

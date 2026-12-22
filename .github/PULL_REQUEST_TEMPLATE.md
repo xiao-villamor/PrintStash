@@ -16,6 +16,14 @@ pull request that does not link an accepted issue, without review. -->
 
 - 
 
+## Visual changes
+
+<!-- For a change people can see: a before/after PNG pair for a layout or
+state, a GIF of up to 15 seconds for an interaction or motion. Drag files
+here, or follow .agents/skills/deliver-printstash/references/visual-evidence.md.
+Use synthetic data only: published images are public and permanent.
+Otherwise write "None" and why. -->
+
 ## Testing
 
 - [ ] `cd backend && ./scripts/test.sh full` green, or not needed
