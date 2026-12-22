@@ -15,7 +15,7 @@
  * when there is no active tab rather than pointing at the wrong one.
  */
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -420,6 +420,128 @@ describe("TabBar", () => {
 
       expect(list).not.toHaveAttribute("data-more-after");
       expect(list).not.toHaveAttribute("data-more-before");
+    });
+  });
+
+  describe("section variant", () => {
+    it("underlines the label rather than its hover pill", () => {
+      layout.set("History", { left: 40, width: 96 });
+
+      render(
+        <TabBar
+          variant="section"
+          label="Printer detail"
+          tabs={[
+            { key: "history", label: "History" },
+            { key: "files", label: "Files" },
+          ]}
+          active="history"
+          onChange={vi.fn<(key: string) => void>()}
+        />,
+      );
+
+      expect(screen.getByRole("tablist", { name: "Printer detail" })).toBeVisible();
+      expect(indicator()).toHaveStyle({ transform: "translateX(48px) scaleX(80)" });
+    });
+  });
+
+  describe("overflow menu", () => {
+    const PAGES = ["Overview", "Rankings", "Time series", "Insights", "Costs"].map((label) => ({
+      key: label.toLowerCase(),
+      label,
+    }));
+    let stripWidth = 600;
+
+    beforeEach(() => {
+      stripWidth = 600;
+      PAGES.forEach(({ label }, index) => layout.set(label, { left: index * 120, width: 120 }));
+      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(() => stripWidth);
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+    });
+
+    function PageTabs({ initial = "overview" }: { initial?: string }) {
+      const [active, setActive] = useState(initial);
+      return (
+        <TabBar
+          variant="framed"
+          overflowLabel="All sections"
+          tabs={PAGES}
+          active={active}
+          onChange={setActive}
+        />
+      );
+    }
+
+    it("opens every destination from the named menu", () => {
+      render(<PageTabs />);
+
+      fireEvent.click(screen.getByRole("button", { name: "All sections" }));
+
+      const options = within(screen.getByRole("menu", { name: "All sections" })).getAllByRole(
+        "menuitemradio",
+      );
+      expect(options.map((option) => option.textContent)).toEqual(PAGES.map(({ label }) => label));
+      expect(options.map((option) => option.getAttribute("aria-checked"))).toEqual([
+        "true",
+        "false",
+        "false",
+        "false",
+        "false",
+      ]);
+    });
+
+    it("moves focus to the tab chosen from the menu", () => {
+      render(<PageTabs />);
+      fireEvent.click(screen.getByRole("button", { name: "All sections" }));
+
+      fireEvent.click(screen.getByRole("menuitemradio", { name: "Costs" }));
+
+      expect(screen.getByRole("tab", { name: "Costs", selected: true })).toHaveFocus();
+      expect(screen.getByRole("button", { name: "All sections" })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+    });
+
+    it("hands focus to the active tab when the strip starts to fit", () => {
+      render(<PageTabs />);
+      screen.getByRole("button", { name: "All sections" }).focus();
+
+      stripWidth = 300;
+      act(() => resizeObservers.at(-1)?.reflow());
+
+      expect(screen.queryByRole("button", { name: "All sections" })).toBeNull();
+      expect(screen.getByRole("tab", { name: "Overview" })).toHaveFocus();
+    });
+
+    it("leaves focus alone when the menu disappears without it", () => {
+      render(<PageTabs />);
+
+      stripWidth = 300;
+      act(() => resizeObservers.at(-1)?.reflow());
+
+      expect(screen.queryByRole("button", { name: "All sections" })).toBeNull();
+      expect(document.body).toHaveFocus();
+    });
+
+    it("centres a deep-linked tab that starts outside the strip", () => {
+      render(<PageTabs initial="insights" />);
+
+      expect(screen.getByRole("tablist").scrollLeft).toBe(360 - (300 - 120) / 2);
+    });
+
+    it("needs no menu for four destinations", () => {
+      render(
+        <TabBar
+          variant="framed"
+          overflowLabel="All sections"
+          tabs={PAGES.slice(0, 4)}
+          active="overview"
+          onChange={vi.fn<(key: string) => void>()}
+        />,
+      );
+
+      expect(screen.queryByRole("button", { name: "All sections" })).toBeNull();
     });
   });
 });

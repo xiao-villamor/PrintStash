@@ -5,6 +5,7 @@
  */
 import "@testing-library/jest-dom/vitest";
 import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { StorageInventoryReport } from "@/lib/api/storage-inventory";
 import { SpoolsWidget, StorageWidget } from "@/features/workshop-home/widgets/admin";
@@ -94,6 +95,55 @@ describe("StorageWidget", () => {
         .map((row) => row.textContent),
     ).toEqual(["Model and print files300 MB75%", "Previews and generated files100 MB25%"]);
   });
+
+  function show(inventory: Partial<StorageInventoryReport["inventory"]>) {
+    renderApp(<StorageWidget />, {
+      auth: adminSession(),
+      routes: {
+        "GET /api/v1/storage/inventory": () =>
+          json({ ...report, inventory: { ...report.inventory, ...inventory } }),
+      },
+    });
+    return screen.findByRole("region", { name: "Storage" });
+  }
+
+  it("warns when the disk accepts no new files", async () => {
+    const widget = await show({
+      volumes: [{ ...report.inventory.volumes[0], status: "blocked" }],
+    });
+
+    expect(await within(widget).findByText("New allocations blocked")).toBeVisible();
+    expect(within(widget).queryByText(/free of/)).toBeNull();
+  });
+
+  it("states free space alone when the disk's size is unknown", async () => {
+    const widget = await show({
+      volumes: [],
+      provider_capacity: { ...report.inventory.provider_capacity, total_bytes: null },
+    });
+
+    expect(await within(widget).findByText("40 GB free")).toBeVisible();
+    expect(within(widget).queryByRole("meter")).toBeNull();
+  });
+
+  it("says when nothing is stored yet", async () => {
+    const widget = await show({ unique_owned_bytes: 0, buckets: [] });
+
+    expect(await within(widget).findByText("Nothing is stored yet.")).toBeVisible();
+  });
+
+  it("reads the figures again after a failure", async () => {
+    const app = renderApp(<StorageWidget />, {
+      auth: adminSession(),
+      routes: { "GET /api/v1/storage/inventory": json({ detail: "unavailable" }, 500) },
+    });
+    expect(await screen.findByText("Storage figures are unavailable.")).toBeVisible();
+
+    app.route({ "GET /api/v1/storage/inventory": json(report) });
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText("kept by PrintStash")).toBeVisible();
+  });
 });
 
 describe("SpoolsWidget", () => {
@@ -136,5 +186,57 @@ describe("SpoolsWidget", () => {
     // A spool running low says so in its frame.
     expect(cards[0]).toHaveClass("border-warning/60");
     expect(cards[1]).not.toHaveClass("border-warning/60");
+  });
+
+  it("keeps a spool of unknown fill last without a percentage", async () => {
+    const widget = await shelf([
+      aSpool({
+        id: 1,
+        name: "Unweighed",
+        material: null,
+        vendor_name: null,
+        remaining_weight: null,
+      }),
+      aSpool({ id: 2, name: null, filament_name: "PLA Red", remaining_weight: 800 }),
+    ]);
+
+    const cards = await within(widget).findAllByRole("listitem");
+    expect(cards[0]).toHaveTextContent(/^PLA Red/);
+    expect(cards[1]).toHaveTextContent(/^Unweighed/);
+    expect(cards[1]).not.toHaveTextContent("%");
+  });
+
+  it("says when Spoolman holds no spools", async () => {
+    const widget = await shelf([]);
+
+    expect(await within(widget).findByText("No spools in Spoolman.")).toBeVisible();
+  });
+
+  it("points to Settings when Spoolman is not connected", async () => {
+    const { requests } = renderApp(<SpoolsWidget />, {
+      auth: adminSession({ verified: true }),
+      routes: { "GET /api/v1/spoolman": json(aSpoolmanStatus({ enabled: false, base_url: null })) },
+    });
+
+    expect(
+      await screen.findByText("Connect Spoolman in Settings to see your spools here."),
+    ).toBeVisible();
+    expect(requests().some(({ url }) => url.startsWith("/api/v1/spoolman/spools"))).toBe(false);
+  });
+
+  it("offers a retry when the Spoolman settings cannot be read", async () => {
+    const app = renderApp(<SpoolsWidget />, {
+      auth: adminSession({ verified: true }),
+      routes: { "GET /api/v1/spoolman": json({ detail: "unavailable" }, 500) },
+    });
+    expect(await screen.findByText("Spools are unavailable.")).toBeVisible();
+
+    app.route({
+      "GET /api/v1/spoolman": json(aSpoolmanStatus()),
+      "GET /api/v1/spoolman/spools": json([aSpool({ name: "PLA Azul" })]),
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText("PLA Azul")).toBeVisible();
   });
 });

@@ -60,6 +60,9 @@
 - **Backups.** New backups record the size and digest of their database, so a copy whose database was replaced is refused even where no receipt exists. Older backups stay valid. Verification also refuses telemetry that a restore could not read, and no longer leaves temporary database files behind.
 - Vault cleanup now leaves pending remote backup deletions for the backup service to retry. Previously, cleanup could block a retry by checking the backup against the Vault’s storage provider.
 - **Recreate all images** in Settings stops submitting requests when the account changes. Late notifications stay out of the next session. Background work refreshes even if the server accepts the angle views and then rejects the thumbnail request.
+- Rotating a phone while the library is still scrolling keeps the focused card on screen.
+- A swipe over a 3D preview scrolls the page while the model is still loading. Previously the preview captured the swipe until it finished.
+- Destructive confirmation buttons are high-contrast again in both themes, including on hover.
 - Backup verification, upload, adoption and restore now refuse the same damaged archives. A wrong checksum, a cut-off end or extra data after the archive used to pass, and some damage stopped a Vault audit before it reached the remaining backups.
 - A backup that changed after PrintStash took ownership of it now fails verification, and its last verified time stays at the last good check.
 - Backup archives that contain printer telemetry can now be uploaded.
