@@ -29,6 +29,7 @@ from app.db.models import (
 from app.db.scopes import live
 from app.modules.derivatives import producers
 from app.modules.sources import external_library
+from app.modules.sources.external_library import mounted_scan
 from tests._env import use_local_storage
 from tests.factories import build_external_library
 from tests.integration.modules.sources.external_library._helpers import (
@@ -178,16 +179,16 @@ class TestScanFailureBoundary:
 
     @staticmethod
     def _failing_flush(monkeypatch: pytest.MonkeyPatch) -> None:
-        real_index = external_library._index_external_file
+        real_index = mounted_scan.index_mounted_file
 
-        def index(session, library, source_path, size, mtime, **options):  # type: ignore[no-untyped-def]
-            if source_path.name == "bad.gcode":
+        def index(session, library, entry, **options):  # type: ignore[no-untyped-def]
+            if entry.name == "bad.gcode":
                 # A NOT NULL column emptied: the flush itself fails.
                 library.name = None
                 session.flush()
-            return real_index(session, library, source_path, size, mtime, **options)
+            return real_index(session, library, entry, **options)
 
-        monkeypatch.setattr(external_library, "_index_external_file", index)
+        monkeypatch.setattr(mounted_scan, "index_mounted_file", index)
 
     def test_indexes_the_files_after_a_failed_flush(
         self, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
@@ -339,14 +340,14 @@ class TestFolderResolution:
             name="nas",
             collection_mode=ExternalLibraryCollectionMode.MIRROR,
         )
-        real_index = external_library._index_external_file
+        real_index = mounted_scan.index_mounted_file
         sizes: list[int] = []
 
-        def index(session, library, source_path, size, mtime, **options):  # type: ignore[no-untyped-def]
-            real_index(session, library, source_path, size, mtime, **options)
+        def index(session, library, entry, **options):  # type: ignore[no-untyped-def]
+            real_index(session, library, entry, **options)
             sizes.append(len(session.identity_map))
 
-        monkeypatch.setattr(external_library, "_index_external_file", index)
+        monkeypatch.setattr(mounted_scan, "index_mounted_file", index)
         external_library.scan_library(library.id)
         return max(sizes)
 
@@ -376,20 +377,20 @@ class TestFolderResolution:
             name="nas",
             collection_mode=ExternalLibraryCollectionMode.MIRROR,
         )
-        real_index = external_library._index_external_file
+        real_index = mounted_scan.index_mounted_file
         indexed: list[str] = []
 
-        def index(session, library, source_path, size, mtime, **options):  # type: ignore[no-untyped-def]
-            real_index(session, library, source_path, size, mtime, **options)
+        def index(session, library, entry, **options):  # type: ignore[no-untyped-def]
+            real_index(session, library, entry, **options)
             if not indexed:
                 # Someone trashes the folder after its first file indexed.
                 folder = session.exec(select(Collection)).one()
                 folder.deleted_at = utcnow()
                 session.add(folder)
                 session.commit()
-            indexed.append(source_path.name)
+            indexed.append(entry.name)
 
-        monkeypatch.setattr(external_library, "_index_external_file", index)
+        monkeypatch.setattr(mounted_scan, "index_mounted_file", index)
 
         external_library.scan_library(library.id)
 

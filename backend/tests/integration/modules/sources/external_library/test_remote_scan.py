@@ -18,6 +18,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.modules.sources import external_library
+from app.modules.sources.external_library import remote_scan
 from app.modules.sources.library_source import SourceContent, SourceEntry, SourcePage
 from tests.factories import build_file, build_model
 from tests.integration.modules.sources.external_library._helpers import (
@@ -76,7 +77,7 @@ def library(make_external_library) -> ExternalLibrary:
 def serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     def install(*pages: Sequence[str]) -> PagedSource:
         source = PagedSource(tmp_path / "downloads", pages)
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
         return source
 
     return install
@@ -150,7 +151,10 @@ class TestRemoteEpoch:
         cut = external_library.scan_remote_library(library.id)
 
         assert (cut["error"], cut["aborted"]) == ("connection reset", True)
-        assert _live_keys(db_session, library) == ["models/a.gcode", "models/gone.gcode"]
+        assert _live_keys(db_session, library) == [
+            "models/a.gcode",
+            "models/gone.gcode",
+        ]
         checkpoint = _checkpoint(db_session, library)
         epoch = checkpoint.epoch
         assert (checkpoint.cursor, checkpoint.complete) == ("0:1", False)

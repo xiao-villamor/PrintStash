@@ -175,6 +175,7 @@
     "app/modules/sources/archived_models.py",
     "app/modules/sources/contracts.py",
     "app/modules/sources/edits.py",
+    "app/modules/sources/external_library",
     "app/modules/sources/library_locations.py",
     "app/modules/sources/library_source.py",
     "app/modules/sources/library_watcher.py",

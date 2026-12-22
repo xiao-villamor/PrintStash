@@ -31,6 +31,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.modules.sources import external_library
+from app.modules.sources.external_library import mounted_scan, pinned_tree
 from tests._env import use_local_storage
 from tests.factories import build_external_library
 from tests.factories.ops import build_job, build_job_context
@@ -153,14 +154,14 @@ class TestScanLibrary:
         drop_gcode(nas, "good-2.gcode", marker="g3")
         lib = build_external_library(db_session, nas, name="nas")
 
-        real_index = external_library._index_external_file
+        real_index = mounted_scan.index_mounted_file
 
-        def flaky(session, library, source_path, size, mtime, **options):  # type: ignore[no-untyped-def]
-            if source_path.name == "bad.gcode":
+        def flaky(session, library, entry, **options):  # type: ignore[no-untyped-def]
+            if entry.name == "bad.gcode":
                 raise RuntimeError("simulated parse failure")
-            return real_index(session, library, source_path, size, mtime, **options)
+            return real_index(session, library, entry, **options)
 
-        monkeypatch.setattr(external_library, "_index_external_file", flaky)
+        monkeypatch.setattr(mounted_scan, "index_mounted_file", flaky)
 
         summary = external_library.scan_library(lib.id)
 
@@ -187,7 +188,7 @@ class TestScanLibrary:
         def boom(*_args, **_kwargs):  # the walk fails, outside any per-file boundary
             raise OSError("transport endpoint is not connected")
 
-        monkeypatch.setattr(external_library, "_walk_pinned", boom)
+        monkeypatch.setattr(mounted_scan, "walk_pinned", boom)
 
         summary = external_library.scan_library(lib.id)
 
@@ -214,7 +215,7 @@ class TestScanLibrary:
         second.unlink()
 
         listings = 0
-        scandir = external_library.os.scandir
+        scandir = pinned_tree.os.scandir
 
         def partial_listing(directory):  # type: ignore[no-untyped-def]
             nonlocal listings
@@ -223,7 +224,7 @@ class TestScanLibrary:
                 raise OSError("nested listing failed")
             return scandir(directory)
 
-        monkeypatch.setattr(external_library.os, "scandir", partial_listing)
+        monkeypatch.setattr(pinned_tree.os, "scandir", partial_listing)
         summary = external_library.scan_library(lib.id)
 
         assert summary["aborted"] is True

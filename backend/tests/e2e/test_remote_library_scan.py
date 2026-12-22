@@ -295,9 +295,9 @@ class TestDurableScanPages:
             JobState,
             RemoteDiscoveryInventory,
         )
-        from app.modules.sources import external_library
+        from app.modules.sources.external_library import remote_scan
 
-        monkeypatch.setattr(external_library, "_REMOTE_PAGE_LIMIT", 2)
+        monkeypatch.setattr(remote_scan, "PAGE_LIMIT", 2)
         provider = await asyncio.to_thread(_s3_provider)
         payload = (FIXTURES_DIR / "sample.gcode").read_bytes()
         for index in range(3):

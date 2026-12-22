@@ -57,7 +57,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 | Setup → create owner, check vault storage | `features/setup/entry.ts` `components/setup-storage-choice.tsx` | `setup.py` | `administration/setup_bootstrap.py` `administration/setup_storage.py` | `identity.py` `administration.py` |
 | Setup → preview style and sample library | `components/preview-appearance.tsx` `lib/queries/settings-config.ts` | `config.py` | `ingestion/samples.py` `administration/config_edits.py` | `administration.py` `library.py` |
 | Setup → sampling interval and retention in Settings | `components/telemetry-sampling.tsx` `components/telemetry-retention-settings.tsx` | `analytics.py` | `analytics/telemetry_sampling.py` `analytics/retention.py` | `administration.py` `analytics.py` |
-| Getting started → import files or connect a source | `features/setup/guide.ts` `components/setup-folder.tsx` | `ingest.py` `external_libraries.py` | `ingestion/ingestion.py` `sources/external_library.py` | `ingestion.py` `sources.py` |
+| Getting started → import files or connect a source | `features/setup/guide.ts` `components/setup-folder.tsx` | `ingest.py` `external_libraries.py` | `ingestion/ingestion.py` `sources/external_library/` | `ingestion.py` `sources.py` |
 | Home → add, arrange and save widgets | `features/workshop-home/home-dashboard.tsx` `features/workshop-home/use-home-editor.ts` | `home.py` | `workshop_home/layout.py` | `home.py` |
 | Settings → Design → choose startup destination (local storage) | `features/workshop-home/entry.ts` `features/workshop-home/startup-setting.tsx` | — | — | — |
 | Task list → inspect, cancel, retry or discard staging | `components/task-list.tsx` `lib/task-center.ts` | `jobs.py` | `work/service.py` `ingestion/staging_leases.py` | `work.py` `ingestion.py` |
@@ -72,7 +72,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 | Inbox detail → review archive contents, recover staged inputs | `components/archive-review.tsx` `components/staged-input-recovery.tsx` | `inbox.py` | `ingestion/inbox/review.py` `ingestion/archive_plan.py` `ingestion/nested_archives.py` | `ingestion.py` |
 | Library → browse retained archives and download originals | `components/folder-archives.tsx` `features/library/source-archives.ts` | `source_archives.py` | `sources/source_archives.py` | `sources.py` |
 | Settings → Imports, connect source accounts and pair browser | `components/provider-connections-panel.tsx` `components/makerworld-connect-card.tsx` | `provider_connections.py` `config.py` | `ingestion/provider_connections.py` `ingestion/capture_provider_connections.py` | `identity.py` `administration.py` |
-| Settings → Libraries, scan or watch read-only originals | `components/external-libraries-panel.tsx` `components/edit-library-source-modal.tsx` | `external_libraries.py` | `sources/external_library.py` `sources/library_watcher.py` `sources/remote_discovery.py` | `sources.py` |
+| Settings → Libraries, scan or watch read-only originals | `components/external-libraries-panel.tsx` `components/edit-library-source-modal.tsx` | `external_libraries.py` | `sources/external_library/` `sources/library_watcher.py` `sources/remote_discovery.py` | `sources.py` |
 
 ### Browse, organize and find
 
