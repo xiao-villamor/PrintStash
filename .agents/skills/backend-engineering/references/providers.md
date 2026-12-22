@@ -13,8 +13,9 @@ explicit. Support levels and per-provider behavior/safety rules:
   `bambu_adapter.py` own `config_from_model` (ORM row to typed config) and
   `from_config` (typed config to client). Register the adapter in `PROVIDERS`.
   The composition root builds an instance-owned registry from those registrations.
-- `printer_hub.py` consumes normalized snapshots, broadcasts updates and reconciles
-  PrintJob history. A terminal snapshot without a filename may close only the
+- `printer_hub.py` consumes normalized snapshots and broadcasts updates.
+  `run_matching.py` decides which PrintJob a report is about and
+  `run_reconciliation.py` applies that decision to history. A terminal snapshot without a filename may close only the
   same live row observed running on the current connection.
 - Variants: printers sharing a protocol use a setup preset + variant, not a
   second implementation (Elegoo Neptune 4 → Moonraker provider,

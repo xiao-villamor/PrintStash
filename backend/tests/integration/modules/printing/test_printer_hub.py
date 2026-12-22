@@ -56,12 +56,14 @@ from app.modules.printing import (
     printer_jobs,
     printer_reports,
     restored_jobs,
+    run_reconciliation,
 )
 from app.modules.printing import jobs as printing_jobs
 from app.modules.printing import printer_hub as printer_hub_module
 from app.modules.printing.material_reports import record_material_report
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import ProviderError
+from app.modules.printing.run_reconciliation import ReconciledJob
 from app.modules.work import nudge
 from app.modules.work.sources import mark_idle
 from app.runtime.realtime import InProcessBus
@@ -1206,7 +1208,7 @@ class TestPrinterHubSyncActiveJob:
         pid, job = self._setup_job(db_session)
 
         select_calls = 0
-        real_select = printer_hub_module.select
+        real_select = run_reconciliation.select
 
         def _counting_select(*args, **kwargs):
             nonlocal select_calls
@@ -1217,13 +1219,13 @@ class TestPrinterHubSyncActiveJob:
             await hub._sync_active_job(pid, state, "sync.gcode", 0.1, stats)
 
         asyncio.run(_tick("printing", {"state": "printing"}))
-        assert hub._active_job_cache[pid] == ("sync.gcode", job.id)
+        assert hub._runs.active_jobs[pid] == ("sync.gcode", job.id)
 
-        printer_hub_module.select = _counting_select
+        run_reconciliation.select = _counting_select
         try:
             asyncio.run(_tick("printing", {"state": "printing"}))
         finally:
-            printer_hub_module.select = real_select
+            run_reconciliation.select = real_select
 
         assert select_calls == 0, "cache hit should skip the PrintJob select"
 
@@ -1951,7 +1953,7 @@ class TestProviderJobDisappearance:
         ]
         first = datetime(2026, 1, 2, 3, 4, 5)
         ticks = (first + timedelta(seconds=n) for n in range(10))
-        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: next(ticks))
+        monkeypatch.setattr(run_reconciliation, "utcnow", lambda: next(ticks))
 
         self._report_idle(hub, printer.id)
 
@@ -2174,20 +2176,20 @@ class TestProviderJobDisappearance:
         before = self._record(db_session)
         factory = _RejectsFirstCommit()
         hub = PrinterHub(InProcessBus(), session_factory=factory)
-        hub._active_job_cache[printer_id] = (self._FILENAME, job_id)
+        hub._runs.active_jobs[printer_id] = (self._FILENAME, job_id)
         stats = {"state": "idle", "filename": ""}
 
         asyncio.run(hub._sync_active_job(printer_id, "idle", None, 0.0, stats))
         assert factory.rejected
         assert self._record(db_session) == before
-        assert hub._active_job_cache[printer_id] == (self._FILENAME, job_id)
+        assert hub._runs.active_jobs[printer_id] == (self._FILENAME, job_id)
 
         asyncio.run(hub._sync_active_job(printer_id, "idle", None, 0.0, stats))
         assert db_session.get_one(PrintJob, job_id).state is PrintJobState.FAILED
         commitment = db_session.get_one(SpoolReservationAttempt, commitment_id)
         assert commitment.version == 2
         assert len(db_session.exec(select(NotificationDelivery)).all()) == 1
-        assert printer_id not in hub._active_job_cache
+        assert printer_id not in hub._runs.active_jobs
 
     def test_locks_follow_the_shared_settlement_order(self, hub, db_session):
         printer_id, _, _ = self._committed_run(db_session, "locks")
@@ -2595,9 +2597,9 @@ class TestWorkshopObservations:
             if progress == 0.25:
                 entered.set()
                 await release.wait()
-                return printer_hub_module._ReconciledJob(active_job_id=1, capture=None)
+                return ReconciledJob(active_job_id=1, capture=None)
             if newer_confirms:
-                return printer_hub_module._ReconciledJob(active_job_id=2, capture=None)
+                return ReconciledJob(active_job_id=2, capture=None)
             return None
 
         monkeypatch.setattr(hub, "_sync_active_job", reconcile)
@@ -2638,8 +2640,8 @@ class TestWorkshopObservations:
             if progress == 0.25:
                 entered.set()
                 await release.wait()
-                return printer_hub_module._ReconciledJob(active_job_id=1, capture=None)
-            return printer_hub_module._ReconciledJob(active_job_id=2, capture=None)
+                return ReconciledJob(active_job_id=1, capture=None)
+            return ReconciledJob(active_job_id=2, capture=None)
 
         monkeypatch.setattr(hub, "_sync_active_job", reconcile)
 
@@ -2771,9 +2773,9 @@ class TestWorkshopPolling:
             if progress == 0.4:
                 entered.set()
                 await release.wait()
-                return printer_hub_module._ReconciledJob(active_job_id=2, capture=None)
+                return ReconciledJob(active_job_id=2, capture=None)
             if cycles == 0:
-                return printer_hub_module._ReconciledJob(active_job_id=1, capture=None)
+                return ReconciledJob(active_job_id=1, capture=None)
             return None
 
         class PollClient:
@@ -2829,7 +2831,7 @@ class TestWorkshopPolling:
             elapsed = stats["print_duration"]
             reconciled.append(elapsed)
             job_id = 2 if elapsed == 14 else 1
-            return printer_hub_module._ReconciledJob(active_job_id=job_id, capture=None)
+            return ReconciledJob(active_job_id=job_id, capture=None)
 
         monkeypatch.setattr(hub, "_sync_active_job_db", reconcile)
 

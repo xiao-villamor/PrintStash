@@ -20,65 +20,44 @@ from typing import Any, Callable, Dict
 
 from printstash_core.printers import ArtifactCaptureClient
 from printstash_core.printers.qidi_box import qidi_box_material_slots
-from sqlalchemy import update
-from sqlmodel import Session, col, select
+from sqlmodel import select
 
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
 from app.core.topology import shared_runtime, try_lease
 from app.db.models import (
-    DispatchResolution,
     JobKind,
     MaterialSource,
     NotificationEventType,
-    OperatorGateState,
     Printer,
     PrinterProvider,
     PrinterStatus,
-    PrintJob,
-    PrintJobState,
 )
 from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
-from app.db.transactions import begin_write
-from app.modules.administration.runtime_config import auto_mark_known_good_enabled
-from app.modules.analytics.jobs import nudge_projection
 from app.modules.notifications import notifications
-from app.modules.printing import (
-    dispatch_leases,
-    failure_categories,
-    feed_assignments,
-    history_sync,
-    print_results,
-    production_attempts,
-    production_costing,
-    spool_consumption,
-)
+from app.modules.printing import dispatch_leases, history_sync, spool_consumption
 from app.modules.printing.energy import idle
 from app.modules.printing.energy.attribution import Interval
 from app.modules.printing.external_artifacts import capture_external_artifact
-from app.modules.printing.jobs import wake_dispatch_after_commit
 from app.modules.printing.material_reports import record_material_report
-from app.modules.printing.printer_provider import (
-    PrinterProviderClient,
-    ProviderError,
-)
+from app.modules.printing.printer_provider import PrinterProviderClient, ProviderError
 from app.modules.printing.printer_reports import (
-    BAMBU_ID_FIELDS,
     LIVE_RUN_KEYS,
     MOONRAKER_MEASUREMENTS,
     NO_ACTIVE_JOB_STATES,
     TERMINAL_REPORT_STATES,
-    ReportedRun,
-    bambu_identity,
     derive_printer_status,
     live_number,
     live_run_key,
-    reported_float,
-    reported_int,
-    reported_text,
     reset_moonraker_measurements,
+)
+from app.modules.printing.run_reconciliation import (
+    ReconciledJob,
+    RunMemory,
+    SyncWrite,
+    reconcile_run,
 )
 from app.modules.printing.spool_usage_windows import (
     SpoolUsageWatch,
@@ -86,229 +65,19 @@ from app.modules.printing.spool_usage_windows import (
     UsageEvidence,
     unwatched_completion_evidence,
 )
-from app.runtime.maintenance import (
-    begin_mutating_operation,
-    end_mutating_operation,
-)
+from app.runtime.maintenance import begin_mutating_operation, end_mutating_operation
 from app.runtime.realtime import InProcessBus, MessageSink, RealtimeBus
 
 from . import observations
 from .observations import LivePrintObservation
-from .unattributed import ensure_unattributed_artifact
 
 logger = get_logger(__name__)
-
-
-_TERMINAL_EVENT: Dict[PrintJobState, NotificationEventType] = {
-    PrintJobState.COMPLETED: NotificationEventType.PRINT_COMPLETED,
-    PrintJobState.FAILED: NotificationEventType.PRINT_FAILED,
-    PrintJobState.CANCELLED: NotificationEventType.PRINT_CANCELLED,
-}
-
-_OBSERVED_ACTIVE_JOB_STATES = (PrintJobState.PRINTING, PrintJobState.PAUSED)
 
 
 _STATUS_WRITE_INTERVAL_S = 30.0
 _JOB_PROGRESS_WRITE_INTERVAL_S = 5.0
 _JOB_SYNC_BREAKER_THRESHOLD = 3
 _JOB_SYNC_BREAKER_MAX_DELAY_S = 300.0
-
-
-def _capture_job_measurements(
-    session: Session,
-    job: PrintJob,
-    print_stats: Dict[str, Any],
-    *,
-    preserve_started_measurements: bool,
-) -> bool:
-    duration = reported_float(print_stats.get("total_duration"))
-    if duration is None:
-        duration = reported_float(print_stats.get("print_duration"))
-    sample = print_stats.get("filament_used")
-    used_mm = reported_float(sample) if not isinstance(sample, bool) else None
-    changed = False
-    if duration is not None and math.isfinite(duration) and duration >= 0:
-        seconds = int(duration)
-        if preserve_started_measurements and job.actual_duration_s is not None:
-            seconds = max(seconds, job.actual_duration_s)
-        if seconds != job.actual_duration_s:
-            job.actual_duration_s = seconds
-            changed = True
-    if used_mm is not None and math.isfinite(used_mm) and used_mm >= 0:
-        if preserve_started_measurements and job.filament_used_mm is not None:
-            used_mm = max(used_mm, job.filament_used_mm)
-        if used_mm != job.filament_used_mm:
-            job.filament_used_mm = used_mm
-            basis = (
-                print_results.filament_mass_basis(session, job) if used_mm > 0 else None
-            )
-            job.filament_used_g = (
-                0.0
-                if used_mm == 0
-                else basis.grams(used_mm)
-                if basis is not None
-                else None
-            )
-            changed = True
-    return changed
-
-
-def _requires_moonraker_admission(job: PrintJob) -> bool:
-    return job.spool_selection_target is not None
-
-
-def _can_match_moonraker_job(
-    session: Session,
-    job: PrintJob,
-    ms_state: str,
-    reported: ReportedRun,
-    now: datetime,
-) -> bool:
-    if _requires_moonraker_admission(job):
-        if job.provider_job_id is not None and job.provider_started_at is not None:
-            return reported.started_at in (None, job.provider_started_at)
-        if (
-            reported.run_id is None
-            or reported.started_at is None
-            or not dispatch_leases.start_matches_request(
-                job, reported.started_at, before=now
-            )
-        ):
-            return False
-        if ms_state in TERMINAL_REPORT_STATES:
-            return job.start_confirmed_at is not None
-        if ms_state not in (
-            "printing",
-            "paused",
-        ) or not dispatch_leases.fresh_start_request(job, now):
-            return False
-        if job.state is PrintJobState.STARTED:
-            return job.start_confirmed_at is not None
-    if job.state is not PrintJobState.UPLOADING:
-        return True
-    return ms_state in ("printing", "paused") and dispatch_leases.has_start_intent(
-        session, job, now
-    )
-
-
-def _awaiting_moonraker_identity(
-    session: Session, job: PrintJob, reported: ReportedRun, now: datetime
-) -> bool:
-    """Let a split status/history announcement attach before recording an external run."""
-    return (
-        _requires_moonraker_admission(job)
-        and (job.provider_job_id is None or job.provider_started_at is None)
-        and (reported.run_id is None or reported.started_at is None)
-        and dispatch_leases.fresh_start_request(job, now)
-        and (
-            reported.started_at is None
-            or dispatch_leases.start_matches_request(
-                job, reported.started_at, before=now
-            )
-        )
-        and (
-            (
-                job.state in (PrintJobState.STARTED, *_OBSERVED_ACTIVE_JOB_STATES)
-                and job.start_confirmed_at is not None
-            )
-            or (
-                job.state is PrintJobState.UPLOADING
-                and dispatch_leases.has_start_intent(session, job, now)
-            )
-        )
-    )
-
-
-def _can_resume_moonraker_job(
-    job: PrintJob, reported: ReportedRun, now: datetime
-) -> bool:
-    """Recover previously observed activity without proving a fresh start."""
-    requested = job.start_requested_at
-    confirmed = job.start_confirmed_at
-    return (
-        _requires_moonraker_admission(job)
-        and job.state in _OBSERVED_ACTIVE_JOB_STATES
-        and job.provider_job_id is None
-        and job.provider_started_at is None
-        and requested is not None
-        and confirmed is not None
-        and ensure_utc(requested) <= ensure_utc(confirmed) <= ensure_utc(now)
-        and (
-            reported.started_at is None
-            or dispatch_leases.start_matches_request(
-                job, reported.started_at, before=now
-            )
-        )
-    )
-
-
-def _restore_disproved_moonraker_start(
-    session: Session, job: PrintJob, requested_at: datetime
-) -> bool:
-    """Retire provisional progress without touching an exact run or a retry."""
-    return (
-        session.exec(
-            update(PrintJob)
-            .where(
-                col(PrintJob.id) == job.id,
-                col(PrintJob.start_requested_at) == requested_at,
-                col(PrintJob.start_confirmed_at).is_not(None),
-                col(PrintJob.finished_at).is_(None),
-                col(PrintJob.provider_job_id).is_(None),
-                col(PrintJob.provider_started_at).is_(None),
-                col(PrintJob.state).in_(_OBSERVED_ACTIVE_JOB_STATES),
-                live(PrintJob),
-            )
-            .values(
-                state=PrintJobState.STARTED,
-                started_at=PrintJob.start_confirmed_at,
-                progress=0.0,
-                updated_at=utcnow(),
-            )
-            .returning(col(PrintJob.id))
-        ).scalar_one_or_none()
-        is not None
-    )
-
-
-def _stage_disappeared_jobs(session: Session, printer_id: int) -> bool:
-    interrupted = session.exec(
-        select(PrintJob)
-        .where(
-            PrintJob.printer_id == printer_id,
-            col(PrintJob.state).in_(_OBSERVED_ACTIVE_JOB_STATES),
-            live(PrintJob),
-        )
-        .order_by(col(PrintJob.id))
-        .with_for_update()
-    ).all()
-    if not interrupted:
-        return False
-    dispatch_leases.lock_stock_settlement(session, interrupted)
-    now = utcnow()
-    for job in interrupted:
-        job.state = PrintJobState.FAILED
-        job.error = "provider_job_disappeared"
-        job.finished_at = now
-        job.updated_at = now
-        production_costing.finish_job_cost(job)
-        production_attempts.record(
-            session,
-            job,
-            observed=True,
-            end_observed=False,
-            terminal_usage=True,
-        )
-        session.add(job)
-        assert job.id is not None
-        dispatch_leases.release(session, job.id)
-        notifications.enqueue_for_event(
-            session,
-            NotificationEventType.PRINT_FAILED,
-            printer_id=printer_id,
-            job=job,
-        )
-    return True
 
 
 @dataclass
@@ -332,64 +101,6 @@ class _LiveRun:
             )
         self.elapsed_seconds = value
         return self
-
-
-@dataclass(frozen=True)
-class _ReconciledJob:
-    active_job_id: int | None
-    capture: tuple[int, str] | None
-    consumption: spool_consumption.Completion | None = None
-    pending_start: tuple[int, datetime] | None = None
-
-
-def _bambu_identity_matches(
-    incoming: dict[str, str], candidate: dict[str, str]
-) -> bool:
-    """Match only same-typed identities and reject conflicting fields."""
-
-    shared_fields = incoming.keys() & candidate.keys()
-    return bool(shared_fields) and all(
-        incoming[field] == candidate[field] for field in shared_fields
-    )
-
-
-def _identityless_filename_match_allowed(
-    bambu_printer: bool, candidate: PrintJob
-) -> bool:
-    """Allow filename fallback without overriding an external Bambu identity.
-
-    Callers use this only when the incoming report has no usable typed IDs.
-    External rows with missing or zero IDs have the same filename-only evidence
-    as provider-neutral reports; typed external rows still require identity.
-    """
-    if not bambu_printer:
-        return True
-    if candidate.state == PrintJobState.UPLOADING:
-        return False
-    return candidate.source == "vault" or not bambu_identity(candidate)
-
-
-def _bambu_project_task_transition(
-    incoming: dict[str, str],
-    candidate: PrintJob,
-    filename: str,
-    ms_state: str,
-) -> bool:
-    """Allow only an active project-only to task-only filename hand-off."""
-
-    candidate_identity = bambu_identity(candidate)
-    if (
-        candidate.source != "external"
-        or candidate.remote_filename != filename
-        or candidate.finished_at is not None
-        or candidate.started_at is None
-        or candidate.state not in (PrintJobState.PRINTING, PrintJobState.PAUSED)
-        or ms_state not in ("printing", "paused")
-        or set(candidate_identity) != {"external_project_id"}
-        or set(incoming) != {"external_task_id"}
-    ):
-        return False
-    return candidate_identity["external_project_id"] != incoming["external_task_id"]
 
 
 def _merge_frame(
@@ -477,14 +188,13 @@ class PrinterHub:
         )
         self._provider_builder = provider_builder
         self._usage = SpoolUsageWatch(self._session_factory, self._is_connected)
+        self._runs = RunMemory()
         self.tasks: Dict[int, asyncio.Task] = {}
         self.stop_events: Dict[int, asyncio.Event] = {}
         self._lock = asyncio.Lock()
         self._last_status_write: Dict[int, tuple[PrinterStatus, str | None, float]] = {}
-        self._active_job_cache: Dict[int, tuple[str, int]] = {}
         self._job_sync_breakers: Dict[int, tuple[int, float]] = {}
         self._job_sync_db_locks: Dict[int, threading.Lock] = {}
-        self._last_job_sync_write: Dict[int, tuple[str, str, float, float]] = {}
         self._capture_tasks: Dict[tuple[int, int], asyncio.Task] = {}
         self._history_requested: set[int] = set()
 
@@ -539,7 +249,7 @@ class PrinterHub:
             self._clear_live_print(printer_id)
             self._last_status_write.pop(printer_id, None)
             self._job_sync_breakers.pop(printer_id, None)
-            self._last_job_sync_write.pop(printer_id, None)
+            self._runs.last_writes.pop(printer_id, None)
             self._history_requested.discard(printer_id)
             capture_tasks = [
                 self._capture_tasks.pop(key)
@@ -645,7 +355,7 @@ class PrinterHub:
                     client = self._provider_builder(printer)
                 except ProviderError as exc:
                     self._clear_live_print(printer_id)
-                    self._last_job_sync_write.pop(printer_id, None)
+                    self._runs.last_writes.pop(printer_id, None)
                     await self._mark_status(
                         printer_id,
                         PrinterStatus.ERROR,
@@ -736,7 +446,7 @@ class PrinterHub:
                     self._usage.forget(printer_id)
                     if not keep_live_run:
                         self._clear_live_print(printer_id)
-                        self._last_job_sync_write.pop(printer_id, None)
+                        self._runs.last_writes.pop(printer_id, None)
 
     async def _request_history_after_connect(self, printer_id: int) -> None:
         """Ask for a history read once per connection.
@@ -763,7 +473,7 @@ class PrinterHub:
         self._history_requested.discard(printer_id)
         self.snapshots.pop(printer_id, None)
         self._clear_live_print(printer_id)
-        self._last_job_sync_write.pop(printer_id, None)
+        self._runs.last_writes.pop(printer_id, None)
         await self._mark_status(printer_id, PrinterStatus.OFFLINE, error=error)
         if begin_mutating_operation():
             try:
@@ -1209,7 +919,7 @@ class PrinterHub:
         *,
         usage: UsageEvidence = UsageEvidence(),
         force_reconcile: bool = False,
-    ) -> _ReconciledJob | None:
+    ) -> ReconciledJob | None:
         """Reflect the normalized provider state onto the matching PrintJob row.
 
         If no matching PrintJob exists and the printer is actively printing
@@ -1221,19 +931,19 @@ class PrinterHub:
             "complete",
             "cancelled",
         ):
-            self._last_job_sync_write.pop(printer_id, None)
+            self._runs.last_writes.pop(printer_id, None)
             return None
         now = time.monotonic()
         breaker = self._job_sync_breakers.get(printer_id)
         if breaker is not None and now < breaker[1]:
             return None
-        last = self._last_job_sync_write.get(printer_id)
+        last = self._runs.last_writes.get(printer_id)
         if (
             not force_reconcile
             and last is not None
-            and last[0] == (filename or "")
-            and last[1] == ms_state
-            and now - last[3] < _JOB_PROGRESS_WRITE_INTERVAL_S
+            and last.filename == (filename or "")
+            and last.state == ms_state
+            and now - last.written_at < _JOB_PROGRESS_WRITE_INTERVAL_S
             and not print_stats.get("external_artifact_path")
         ):
             return None
@@ -1247,11 +957,8 @@ class PrinterHub:
                 writeback, printer_id, ms_state, filename, progress, print_stats
             )
             self._job_sync_breakers.pop(printer_id, None)
-            self._last_job_sync_write[printer_id] = (
-                filename or "",
-                ms_state,
-                progress,
-                now,
+            self._runs.last_writes[printer_id] = SyncWrite(
+                filename or "", ms_state, now
             )
             return reconciled
         except Exception:
@@ -1268,35 +975,6 @@ class PrinterHub:
         finally:
             end_mutating_operation()
 
-    def _observed_terminal_job(
-        self,
-        session: Session,
-        printer_id: int,
-        ms_state: str,
-        print_stats: Dict[str, Any],
-    ) -> PrintJob | None:
-        previous = self._last_job_sync_write.get(printer_id)
-        cached = self._active_job_cache.get(printer_id)
-        if (
-            ms_state not in ("complete", "cancelled")
-            or previous is None
-            or previous[1] not in ("printing", "paused")
-            or cached is None
-            or previous[0] != cached[0]
-            or bambu_identity(print_stats)
-        ):
-            return None
-        return session.exec(
-            select(PrintJob).where(
-                PrintJob.id == cached[1],
-                PrintJob.printer_id == printer_id,
-                PrintJob.state.in_(_OBSERVED_ACTIVE_JOB_STATES),  # type: ignore[union-attr]
-                PrintJob.finished_at.is_(None),  # type: ignore[union-attr]
-                PrintJob.dedupe_absorbed_at.is_(None),  # type: ignore[union-attr]
-                live(PrintJob),
-            )
-        ).first()
-
     def _sync_active_job_db(
         self,
         printer_id: int,
@@ -1306,699 +984,16 @@ class PrinterHub:
         print_stats: Dict[str, Any],
         *,
         usage: UsageEvidence = UsageEvidence(),
-    ) -> _ReconciledJob | None:
+    ) -> ReconciledJob | None:
         lock = self._job_sync_db_locks.setdefault(printer_id, threading.Lock())
         with lock:
-            return self._sync_active_job_db_locked(
+            return reconcile_run(
+                self._session_factory,
+                self._runs,
                 printer_id,
                 ms_state,
                 filename,
                 progress,
                 print_stats,
-                usage=usage,
-            )
-
-    def _sync_active_job_db_locked(
-        self,
-        printer_id: int,
-        ms_state: str,
-        filename: str | None,
-        progress: float,
-        print_stats: Dict[str, Any],
-        *,
-        usage: UsageEvidence = UsageEvidence(),
-    ) -> _ReconciledJob | None:
-        with self._session_factory.session() as session:
-            begin_write(session, immediate=True)
-            production_attempts.lock_printer(session, printer_id)
-            if ms_state in NO_ACTIVE_JOB_STATES:
-                if _stage_disappeared_jobs(session, printer_id):
-                    wake_dispatch_after_commit(session)
-                    session.commit()
-                self._active_job_cache.pop(printer_id, None)
-                return None
-            job = None
-            if not filename:
-                job = self._observed_terminal_job(
-                    session, printer_id, ms_state, print_stats
-                )
-                if job is None:
-                    return None
-                filename = job.remote_filename
-                if ms_state == "cancelled":
-                    progress = job.progress
-            printer = session.get(Printer, printer_id)
-            moonraker_printer = (
-                printer is not None and printer.provider is PrinterProvider.MOONRAKER
-            )
-            bambu_printer = (
-                printer is not None and printer.provider == PrinterProvider.BAMBU_LAN
-            )
-            provider_job_id = next(
-                (
-                    text
-                    for value in (
-                        print_stats.get("external_task_id"),
-                        print_stats.get("external_subtask_id"),
-                        print_stats.get("external_project_id"),
-                    )
-                    if (text := reported_text(value)) not in (None, "0")
-                ),
-                None,
-            )
-            cached = self._active_job_cache.get(printer_id)
-            incoming_identity = bambu_identity(print_stats)
-            reported_run = ReportedRun.from_print_stats(print_stats)
-            run = (
-                ReportedRun(None, reported_run.started_at)
-                if incoming_identity
-                else reported_run
-            )
-            observed_at = utcnow()
-            pending_report = print_stats.get("_moonraker_pending_start")
-            pending_start = None
-            restored_pending = False
-            if (
-                moonraker_printer
-                and pending_report is not None
-                and run.started_at is not None
-            ):
-                pending = session.get(PrintJob, pending_report[0])
-                if (
-                    pending is not None
-                    and pending.printer_id == printer_id
-                    and pending.remote_filename == filename
-                    and pending.start_requested_at == pending_report[1]
-                    and not dispatch_leases.start_matches_request(
-                        pending, run.started_at, before=observed_at
-                    )
-                ):
-                    restored_pending = _restore_disproved_moonraker_start(
-                        session, pending, pending_report[1]
-                    )
-            if job is None and cached is not None:
-                cached_job = production_attempts.lock_job(session, cached[1])
-                if (
-                    cached_job is not None
-                    and cached_job.dedupe_absorbed_at is None
-                    and cached_job.printer_id == printer_id
-                    and cached_job.finished_at is None
-                    and cached_job.state is not PrintJobState.QUEUED
-                    and cached_job.hold_reason is None
-                    and (
-                        not moonraker_printer
-                        or _can_match_moonraker_job(
-                            session, cached_job, ms_state, run, observed_at
-                        )
-                    )
-                    and (
-                        (
-                            not incoming_identity
-                            and cached_job.remote_filename == filename
-                            and _identityless_filename_match_allowed(
-                                bambu_printer, cached_job
-                            )
-                            and not run.contradicts(cached_job)
-                        )
-                        or (
-                            incoming_identity
-                            and (
-                                _bambu_identity_matches(
-                                    incoming_identity, bambu_identity(cached_job)
-                                )
-                                or _bambu_project_task_transition(
-                                    incoming_identity, cached_job, filename, ms_state
-                                )
-                            )
-                        )
-                    )
-                ):
-                    job = cached_job
-
-            if job is None:
-                rows = session.exec(
-                    select(PrintJob)
-                    .where(
-                        PrintJob.printer_id == printer_id,
-                        col(PrintJob.state) != PrintJobState.QUEUED,
-                        col(PrintJob.hold_reason).is_(None),
-                        live(PrintJob),
-                    )
-                    .order_by(PrintJob.created_at.desc())  # type: ignore[attr-defined]
-                ).all()
-                for candidate in rows:
-                    candidate_identity = bambu_identity(candidate)
-                    if _bambu_identity_matches(incoming_identity, candidate_identity):
-                        job = candidate
-                        break
-                subtask = incoming_identity.get("external_subtask_id")
-                if job is None and bambu_printer and subtask:
-                    job = next(
-                        (
-                            row
-                            for row in rows
-                            if row.source == "vault"
-                            and row.plate_index is not None
-                            and row.provider_job_id == subtask
-                            and row.finished_at is None
-                            and not bambu_identity(row)
-                            and row.state
-                            in (PrintJobState.UPLOADING, PrintJobState.STARTED)
-                        ),
-                        None,
-                    )
-                if (
-                    job is None
-                    and bambu_printer
-                    and subtask
-                    and ms_state in ("printing", "paused", "complete")
-                ):
-                    now = ensure_utc(utcnow())
-                    job = next(
-                        (
-                            row
-                            for row in rows
-                            if row.provider_job_id == subtask
-                            and row.state == PrintJobState.FAILED
-                            and row.error == dispatch_leases.OUTCOME_UNKNOWN
-                            and timedelta(0)
-                            <= now
-                            - ensure_utc(row.dispatch_claimed_at or row.created_at)
-                            <= dispatch_leases.DISPATCH_LEASE_MAX_AGE
-                            and dispatch_leases.settle_unknown(
-                                session, row, DispatchResolution.REBOUND
-                            )
-                        ),
-                        None,
-                    )
-                if job is None:
-                    for candidate in rows:
-                        if _bambu_project_task_transition(
-                            incoming_identity, candidate, filename, ms_state
-                        ):
-                            job = candidate
-                            break
-                if (
-                    job is None
-                    and bambu_printer
-                    and incoming_identity
-                    and ms_state in ("printing", "paused")
-                ):
-                    remote_path = print_stats.get("external_gcode_file")
-                    now = ensure_utc(utcnow())
-                    starting = [
-                        row
-                        for row in rows
-                        if row.source == "vault"
-                        and row.plate_index is None
-                        and row.state == PrintJobState.STARTED
-                        and row.started_at is not None
-                        and row.finished_at is None
-                        and not bambu_identity(row)
-                        and row.provider_job_id is None
-                        and remote_path == f"/cache/{row.remote_filename}"
-                        and timedelta(0)
-                        <= now - ensure_utc(row.started_at)
-                        <= timedelta(seconds=60)
-                    ]
-                    if len(starting) == 1:
-                        job = starting[0]
-                if job is None and run.run_id is not None:
-                    job = next(
-                        (
-                            candidate
-                            for candidate in rows
-                            if (
-                                candidate.remote_filename == filename
-                                or (
-                                    run.started_at is not None
-                                    and candidate.provider_started_at is not None
-                                )
-                            )
-                            and candidate.dedupe_absorbed_at is None
-                            and run.names(candidate)
-                            and not run.contradicts(candidate)
-                            and (
-                                not moonraker_printer
-                                or _can_match_moonraker_job(
-                                    session, candidate, ms_state, run, observed_at
-                                )
-                            )
-                        ),
-                        None,
-                    )
-                candidates: list[PrintJob] = []
-                if job is None and not incoming_identity:
-                    candidates = [
-                        candidate
-                        for candidate in rows
-                        if candidate.remote_filename == filename
-                        and candidate.finished_at is None
-                        and candidate.dedupe_absorbed_at is None
-                        and candidate.state
-                        in (
-                            PrintJobState.UPLOADING,
-                            PrintJobState.STARTED,
-                            *_OBSERVED_ACTIVE_JOB_STATES,
-                        )
-                        and _identityless_filename_match_allowed(
-                            bambu_printer, candidate
-                        )
-                        and not run.contradicts(candidate)
-                        and (
-                            not moonraker_printer
-                            or _can_match_moonraker_job(
-                                session, candidate, ms_state, run, observed_at
-                            )
-                        )
-                    ]
-                    if moonraker_printer:
-                        active_candidates = [
-                            candidate
-                            for candidate in candidates
-                            if candidate.state in _OBSERVED_ACTIVE_JOB_STATES
-                        ]
-                        exact_terminal_commands = [
-                            candidate
-                            for candidate in candidates
-                            if ms_state in TERMINAL_REPORT_STATES
-                            and _requires_moonraker_admission(candidate)
-                            and candidate.provider_job_id is None
-                            and candidate.provider_started_at is None
-                        ]
-                        matching = (
-                            exact_terminal_commands or active_candidates or candidates
-                        )
-                        if len(matching) == 1:
-                            job = matching[0]
-                    else:
-                        job = next(iter(candidates), None)
-                if job is None and moonraker_printer and pending_report is not None:
-                    job = next(
-                        (
-                            candidate
-                            for candidate in rows
-                            if (candidate.id, candidate.start_requested_at)
-                            == pending_report
-                            and candidate.remote_filename == filename
-                            and candidate.state
-                            in (
-                                PrintJobState.UPLOADING,
-                                PrintJobState.STARTED,
-                                *_OBSERVED_ACTIVE_JOB_STATES,
-                            )
-                            and candidate.finished_at is None
-                            and candidate.provider_job_id is None
-                            and candidate.provider_started_at is None
-                            and candidate.dedupe_absorbed_at is None
-                            and not run.contradicts(candidate)
-                            and (
-                                run.started_at is None
-                                or dispatch_leases.start_matches_request(
-                                    candidate, run.started_at, before=observed_at
-                                )
-                            )
-                        ),
-                        None,
-                    )
-                    if job is not None:
-                        pending_start = pending_report
-                if (
-                    job is None
-                    and pending_report is None
-                    and moonraker_printer
-                    and ms_state in ("printing", "paused")
-                ):
-                    awaiting = [
-                        candidate
-                        for candidate in rows
-                        if candidate.remote_filename == filename
-                        and candidate.finished_at is None
-                        and candidate.dedupe_absorbed_at is None
-                        and (
-                            _awaiting_moonraker_identity(
-                                session, candidate, run, observed_at
-                            )
-                            or (
-                                print_stats.get("_moonraker_resume_active") is True
-                                and not candidates
-                                and _can_resume_moonraker_job(
-                                    candidate, run, observed_at
-                                )
-                            )
-                        )
-                    ]
-                    if len(awaiting) == 1:
-                        [job] = awaiting
-                        assert job.id is not None
-                        assert job.start_requested_at is not None
-                        pending_start = (job.id, job.start_requested_at)
-                    elif awaiting:
-                        return None
-                if (
-                    job is not None
-                    and pending_start is not None
-                    and job.state is PrintJobState.UPLOADING
-                    and not (
-                        print_stats.get("_moonraker_pending_terminal") is True
-                        and run.run_id is not None
-                        and run.started_at is not None
-                        and dispatch_leases.has_start_intent(session, job, observed_at)
-                    )
-                ):
-                    return _ReconciledJob(None, None, pending_start=pending_start)
-                if (
-                    job is None
-                    and not incoming_identity
-                    and ms_state
-                    in (
-                        "complete",
-                        "cancelled",
-                        "error",
-                        "failed",
-                    )
-                ):
-                    latest = next(
-                        (
-                            candidate
-                            for candidate in rows
-                            if candidate.remote_filename == filename
-                            and candidate.finished_at is not None
-                            and candidate.dedupe_absorbed_at is None
-                            and _identityless_filename_match_allowed(
-                                bambu_printer, candidate
-                            )
-                        ),
-                        None,
-                    )
-                    if latest is not None and not run.contradicts(latest):
-                        job = latest
-
-            if (
-                run.started_at is not None
-                or job is None
-                or job.state not in production_attempts.ACTIVE
-            ) and production_attempts.replays_retired_run(
-                session,
-                printer_id,
-                filename,
-                provider_job_id or run.run_id,
-                run.started_at,
-                terminal=ms_state not in ("printing", "paused"),
-            ):
-                return None
-
-            if job is not None:
-                assert job.id is not None
-                job = production_attempts.lock_job(session, job.id)
-                if (
-                    job is None
-                    or job.printer_id != printer_id
-                    or job.state is PrintJobState.QUEUED
-                ):
-                    return None
-            if job is not None and job.finished_at is not None:
-                if ms_state not in ("printing", "paused") or (
-                    run.started_at is not None
-                    and job.provider_started_at is not None
-                    and not run.contradicts(job)
-                ):
-                    if restored_pending:
-                        session.commit()
-                    return None
-                job = None
-                self._active_job_cache.pop(printer_id, None)
-
-            if job is None:
-                if ms_state in (
-                    "printing",
-                    "paused",
-                    "complete",
-                    "cancelled",
-                    "error",
-                ):
-                    sentinel_file_id, sentinel_model_id = ensure_unattributed_artifact(
-                        session
-                    )
-                    job = PrintJob(
-                        printer_id=printer_id,
-                        file_id=sentinel_file_id,
-                        model_id=sentinel_model_id,
-                        remote_filename=filename,
-                        source="external",
-                        provider_job_id=provider_job_id or run.run_id,
-                        provider_started_at=run.started_at,
-                        artifact_evidence="metadata_only",
-                    )
-                    session.add(job)
-                    session.flush()
-                    logger.info(
-                        "captured external print job %s on printer %s (state=%s)",
-                        filename,
-                        printer_id,
-                        ms_state,
-                    )
-                else:
-                    return None
-
-            assert job.id is not None
-            self._active_job_cache[printer_id] = (filename, job.id)
-
-            new_state: PrintJobState
-            if ms_state == "printing":
-                new_state = PrintJobState.PRINTING
-            elif ms_state == "paused":
-                new_state = PrintJobState.PAUSED
-            elif ms_state == "complete":
-                new_state = PrintJobState.COMPLETED
-            elif ms_state == "cancelled":
-                new_state = PrintJobState.CANCELLED
-            elif ms_state == "error":
-                new_state = PrintJobState.FAILED
-            elif ms_state == "failed":
-                new_state = PrintJobState.FAILED
-            else:
-                new_state = job.state
-
-            if new_state in (
-                PrintJobState.COMPLETED,
-                PrintJobState.CANCELLED,
-                PrintJobState.FAILED,
-            ):
-                dispatch_leases.lock_stock_settlement(session, [job])
-            changed = False
-            reported_fields = {
-                "external_display_name": reported_text(
-                    print_stats.get("external_display_name")
-                ),
-                "external_task_id": reported_text(print_stats.get("external_task_id")),
-                "external_subtask_id": reported_text(
-                    print_stats.get("external_subtask_id")
-                ),
-                "external_project_id": reported_text(
-                    print_stats.get("external_project_id")
-                ),
-                "external_profile_id": reported_text(
-                    print_stats.get("external_profile_id")
-                ),
-                "external_gcode_file": reported_text(
-                    print_stats.get("external_gcode_file")
-                ),
-                "external_plate_index": reported_int(
-                    print_stats.get("external_plate_index")
-                ),
-                "external_current_layer": reported_int(
-                    print_stats.get("external_current_layer")
-                ),
-                "external_total_layers": reported_int(
-                    print_stats.get("external_total_layers")
-                ),
-                "external_nozzle_diameter": reported_float(
-                    print_stats.get("external_nozzle_diameter")
-                ),
-            }
-            for field_name, value in reported_fields.items():
-                if value is None:
-                    continue
-                current = getattr(job, field_name)
-                if field_name in BAMBU_ID_FIELDS:
-                    current_text = reported_text(current)
-                    if current_text not in (None, "0") and current_text != value:
-                        continue
-                if current != value:
-                    setattr(job, field_name, value)
-                    changed = True
-            if provider_job_id and job.provider_job_id != provider_job_id:
-                job.provider_job_id = provider_job_id
-                changed = True
-            if pending_start is None or (
-                run.run_id is not None and run.started_at is not None
-            ):
-                if run.run_id is not None and job.provider_job_id is None:
-                    job.provider_job_id = run.run_id
-                    changed = True
-                if run.started_at is not None and job.provider_started_at is None:
-                    job.provider_started_at = run.started_at
-                    changed = True
-            capture_path = reported_text(
-                print_stats.get("external_artifact_path")
-                or print_stats.get("external_gcode_file")
-            )
-            capture: tuple[int, str] | None = None
-            if (
-                job.source == "external"
-                and capture_path
-                and print_stats.get("_capture_available") is True
-                and job.artifact_evidence in ("metadata_only", "capture_failed")
-                and (
-                    job.artifact_evidence != "capture_failed"
-                    or print_stats.get("external_artifact_path")
-                )
-            ):
-                job.artifact_evidence = "capture_pending"
-                job.artifact_capture_error = None
-                job.artifact_capture_error_code = None
-                job.artifact_capture_error_message = None
-                changed = True
-                assert job.id is not None
-                capture = (job.id, capture_path)
-            if new_state != job.state:
-                if new_state == PrintJobState.FAILED:
-                    category = failure_categories.from_provider(
-                        printer.provider if printer is not None else None, print_stats
-                    )
-                    failure_categories.set_failure_category(session, job.id, category)
-                elif job.state == PrintJobState.FAILED:
-                    failure_categories.clear_failure_category(session, job.id)
-                job.state = new_state
-                changed = True
-            if (
-                job.production_rates is not None
-                and new_state in (PrintJobState.FAILED, PrintJobState.CANCELLED)
-                and not 0 < progress < 1
-            ):
-                progress = job.progress
-            if abs(progress - job.progress) > 1e-3:
-                job.progress = progress
-                changed = True
-            if (
-                new_state in (PrintJobState.PRINTING, PrintJobState.PAUSED)
-                and job.started_at is None
-            ):
-                job.started_at = utcnow()
-                changed = True
-            just_finished = False
-            if (
-                new_state
-                in (
-                    PrintJobState.COMPLETED,
-                    PrintJobState.CANCELLED,
-                    PrintJobState.FAILED,
-                )
-                and job.finished_at is None
-            ):
-                job.finished_at = utcnow()
-                changed = True
-                just_finished = True
-                if (
-                    new_state is PrintJobState.FAILED
-                    and job.dispatch_claimed_at is not None
-                ):
-                    job.retryable = True
-            if just_finished or (
-                job.production_rates is not None
-                and (pending_start is None or job.provider_started_at is not None)
-            ):
-                changed |= _capture_job_measurements(
-                    session,
-                    job,
-                    print_stats,
-                    preserve_started_measurements=job.production_rates is not None,
-                )
-            staged_consumption = None
-            if just_finished:
-                dispatch_leases.release(session, job.id)
-                if new_state == PrintJobState.COMPLETED and printer is not None:
-                    staged_consumption = spool_consumption.stage_completion(
-                        session, job, printer, usage.measured, observed=usage.observed
-                    )
-                production_costing.finish_job_cost(job)
-                if (
-                    job.id is not None
-                    and job.plate_index is not None
-                    and isinstance(rfid := print_stats.get("_bambu_rfid"), dict)
-                ):
-                    feed_assignments.record_usage(session, job.id, rfid)
-                if new_state == PrintJobState.COMPLETED:
-                    (
-                        job.filament_g_effective,
-                        job.cost,
-                    ) = print_results.resolve_completion_cost(session, job)
-                    printer = session.get(Printer, printer_id)
-                    if (
-                        job.source == "vault"
-                        and printer is not None
-                        and printer.operator_release_required
-                    ):
-                        job.operator_gate_state = OperatorGateState.PENDING
-            if changed and not just_finished and job.state != PrintJobState.UPLOADING:
-                dispatch_leases.release(session, job.id)
-            if changed:
-                job.updated_at = utcnow()
-                if new_state == PrintJobState.FAILED:
-                    job.error = reported_text(print_stats.get("message"))
-                session.add(job)
-                production_attempts.record(
-                    session,
-                    job,
-                    observed=True,
-                    end_observed=just_finished,
-                    terminal_usage=just_finished,
-                    receipt_id=(
-                        staged_consumption.receipt_id if staged_consumption else None
-                    ),
-                )
-                if just_finished and printer is not None:
-                    history_sync.request(session, printer)
-                if just_finished:
-                    event_type = _TERMINAL_EVENT.get(new_state)
-                    if event_type is not None:
-                        notifications.enqueue_for_event(
-                            session,
-                            event_type,
-                            printer_id=printer_id,
-                            job=job,
-                        )
-                if (
-                    just_finished
-                    and new_state != PrintJobState.COMPLETED
-                    and printer is not None
-                    and printer.provider is PrinterProvider.MOONRAKER
-                ):
-                    assert job.id is not None
-                    spool_consumption.discard_start(session, job.id)
-                session.commit()
-                if just_finished:
-                    nudge_projection()
-            elif restored_pending:
-                session.commit()
-
-            if (
-                just_finished
-                and new_state == PrintJobState.COMPLETED
-                and job.source == "vault"
-                and auto_mark_known_good_enabled(session)
-            ):
-                print_results.mark_known_good_if_eligible(session, job.file_id)
-
-            live_job_id = (
-                job.id
-                if new_state in (PrintJobState.PRINTING, PrintJobState.PAUSED)
-                else None
-            )
-            return _ReconciledJob(
-                active_job_id=live_job_id,
-                capture=capture,
-                consumption=staged_consumption.dispatch if staged_consumption else None,
-                pending_start=pending_start,
+                usage,
             )
