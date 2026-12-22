@@ -1,6 +1,7 @@
 """An integer no column can hold is refused by name, however it is bound."""
 
 import asyncio
+import logging
 
 import pytest
 from sqlalchemy import (
@@ -15,6 +16,7 @@ from sqlalchemy import (
 )
 
 from app.core.errors import ErrorKind
+from app.db import integer_range
 from app.db.integer_range import (
     MAX_INTEGER,
     MIN_INTEGER,
@@ -141,6 +143,16 @@ class TestRefuseUnstorableIntegers:
             connection.exec_driver_sql("SELECT ?", (MAX_INTEGER + 1,))
 
         assert heard == ["SELECT ?"]
+
+    def test_logs_the_statement_without_its_values(self, database, caplog):
+        caplog.set_level(logging.WARNING, logger=integer_range.logger.name)
+
+        with database.connect() as connection, pytest.raises(IntegerOutOfRangeError):
+            connection.exec_driver_sql("SELECT ?", (MAX_INTEGER + 1,))
+
+        [record] = caplog.records
+        assert "SELECT ?" in record.getMessage()
+        assert str(MAX_INTEGER + 1) not in record.getMessage()
 
     def test_leaves_an_overflow_with_another_cause_alone(self, database):
         @event.listens_for(database, "before_cursor_execute")

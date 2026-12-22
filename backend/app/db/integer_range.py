@@ -18,6 +18,9 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine, ExceptionContext
 
 from app.core.errors import ErrorKind, OperationError
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
 
 MIN_INTEGER = -(2**63)
 MAX_INTEGER = 2**63 - 1
@@ -49,6 +52,7 @@ def _name_refusal(context: ExceptionContext) -> IntegerOutOfRangeError | None:
     if _is_out_of_range(context.original_exception) and _binds_unstorable(
         context.parameters
     ):
+        logger.warning("integer past 64 bits refused in: %s", context.statement)
         return IntegerOutOfRangeError()
     return None
 

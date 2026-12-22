@@ -40,6 +40,7 @@ class TestMigrationControls:
         refused = client.post(
             "/api/v1/storage/migrations/missing/recover", headers=auth_headers
         )
+        assert refused.status_code == 409
         assert refused.json() == {"detail": "migration_not_found"}
 
         write = client.post(

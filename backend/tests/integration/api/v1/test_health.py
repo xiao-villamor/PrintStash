@@ -348,6 +348,22 @@ class TestHealthDetails:
         )
         assert body["components"]["spoolman"]["reachable"] is False
 
+    def test_stays_ok_when_the_stored_spoolman_address_is_malformed(
+        self, client: TestClient, auth_headers: dict[str, str], spoolman_enabled
+    ) -> None:
+        spoolman_enabled(base_url="http://spoolman.local:79l2")
+
+        body = client.get("/api/v1/health/details", headers=auth_headers).json()
+
+        assert body["status"] == "ok"
+        assert body["components"]["spoolman"] == {
+            "ok": True,
+            "enabled": True,
+            "configured": True,
+            "reachable": False,
+            "error": "InvalidURL",
+        }
+
     def test_rejects_an_unauthenticated_caller(self, client: TestClient) -> None:
         assert client.get("/api/v1/health/details").status_code == 401
 

@@ -130,8 +130,8 @@
 - A printer address with an invalid port now shows as a printer connection error instead of a server error. A print whose request could not be sent is no longer held as an unknown outcome.
 - **Maintenance.** You can change only the start or the end of a maintenance window. Clearing the date, category or note of a maintenance record is refused with a clear reason.
 - Backup storage connections that hold no backups can be deleted on the lite image, which does not include OpenDAL.
-- **Collections.** A collection can no longer be created in or moved into one that is in the trash, which blocked emptying it. Collection previews also work for deeply nested folders.
-- API requests with a number too large to store now get a 422 response instead of a server error.
+- **Collections.** A collection can no longer be created in or moved into one that is in the trash, which blocked emptying it. The same applies to new documents. Collection previews also work for deeply nested folders.
+- API requests with a number wider than 64 bits now get a 422 response instead of a server error.
 
 ### Performance
 
