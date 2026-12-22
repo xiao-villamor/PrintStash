@@ -39,6 +39,7 @@ from app.modules.ingestion.library_transfer import (
     import_covers,
     library_export,
     library_import,
+    portable_sources,
 )
 from app.modules.library import provenance, source_covers
 from app.modules.storage.storage_backend.runtime import get_backend
@@ -49,6 +50,7 @@ from tests.factories import build_file, build_print_job, build_user
 from tests.factories.capture import capture_source
 from tests.integration.modules.ingestion.library_transfer._archives import (
     rewrite_manifest,
+    rewrite_sidecar,
     seed_library,
 )
 
@@ -282,10 +284,11 @@ class TestCommittedWithCovers:
         ]
         assert disk_session.exec(select(StagingLease)).all() == []
 
-    def test_merges_the_images_of_a_page_that_was_captured_two_ways(
-        self, db_session, auth_headers, tmp_path
+    def test_keeps_every_image_of_a_page_that_was_captured_two_ways(
+        self, db_session, auth_headers, tmp_path, monkeypatch
     ):
-        """The import meets the URL-only source first, and merges it into the other."""
+        """An earlier release exported both sources, which the library merges."""
+        monkeypatch.setattr(portable_sources, "merge_pages", list)
         user, model, first = seed_library(db_session, tmp_path)
         second = _build_stored_file(db_session, model, tmp_path)
         with_id = _capture(db_session, second)
@@ -298,7 +301,45 @@ class TestCommittedWithCovers:
         result = library_import.import_archive(db_session, archive, user)
 
         assert result["created_files"] == 2
-        assert _new_model_covers(db_session) == [(0, kept[0]), (1, extra[1])]
+        assert _new_model_covers(db_session) == list(enumerate([*kept, *extra]))
+
+    def test_refuses_two_images_for_one_position_of_a_page(
+        self, db_session, auth_headers, tmp_path
+    ):
+        """One page may be two sources, and neither may replace the other's image."""
+        user, model, first = seed_library(db_session, tmp_path)
+        second = _build_stored_file(db_session, model, tmp_path)
+        _add_covers(db_session, _capture(db_session, first), user, ("red",))
+        archive = _export_for_new_model(db_session, user)
+        forged = _png("blue")
+
+        def repeat_the_page(sidecar: dict) -> None:
+            (source,) = sidecar["models"][0]["sources"]
+            link = {
+                **source["artifact_links"][0],
+                "artifact_source_id": second.id,
+                "blob_sha256": second.sha256,
+            }
+            cover = {
+                **source["cover"],
+                "entry": "covers/forged.webp",
+                "size_bytes": len(forged),
+                "sha256": hashlib.sha256(forged).hexdigest(),
+            }
+            sidecar["models"][0]["sources"].append(
+                {**source, "source_id": -1, "artifact_links": [link], "cover": cover}
+            )
+
+        rewrite_sidecar(archive, repeat_the_page)
+        with zipfile.ZipFile(archive, "a") as content:
+            content.writestr("covers/forged.webp", forged)
+
+        with pytest.raises(ValueError, match="portable_provenance_invalid"):
+            library_import.import_archive(db_session, archive, user)
+
+        assert (
+            db_session.exec(select(Model).where(Model.hash == "e" * 64)).first() is None
+        )
 
     def test_removes_the_new_images_when_the_commit_fails(
         self, disk_session, tmp_path, monkeypatch

@@ -54,12 +54,12 @@ from app.modules.library.volume_metadata import read_volume
 class ExportedManifest:
     """A manifest ready to encode, with the rows whose bytes go beside it.
 
-    ``artifacts`` holds the described Artifacts of each Model again, by the Model's id.
+    ``artifacts`` holds the described Artifacts again, by Model id and Artifact id.
     """
 
     content: dict[str, object]
     models: Sequence[Model]
-    artifacts: dict[int, list[dict[str, object]]]
+    artifacts: dict[int, dict[int, dict[str, object]]]
     file_entries: list[tuple[File, str]]
 
 
@@ -164,12 +164,14 @@ def build_manifest(
     )
     file_entries: list[tuple[File, str]] = []
     portable_models: list[dict[str, object]] = []
-    artifacts: dict[int, list[dict[str, object]]] = {}
+    artifacts: dict[int, dict[int, dict[str, object]]] = {}
     for model in models:
         if model.id is None:
             continue
         artifacts[model.id], model_entries = _portable_artifacts(model, relations)
-        portable_models.append(_portable_model(model, relations, artifacts[model.id]))
+        portable_models.append(
+            _portable_model(model, relations, list(artifacts[model.id].values()))
+        )
         file_entries.extend(model_entries)
     compositions = _portable_compositions(
         session, user, visible_model_ids, visible_file_ids
@@ -305,11 +307,11 @@ def _file_tags(
 
 def _portable_artifacts(
     model: Model, relations: _ModelRelations
-) -> tuple[list[dict[str, object]], list[tuple[File, str]]]:
+) -> tuple[dict[int, dict[str, object]], list[tuple[File, str]]]:
     """Describe the Artifacts of one Model, and name the archive entry of each."""
     assert model.id is not None
     entries: list[tuple[File, str]] = []
-    artifacts: list[dict[str, object]] = []
+    artifacts: dict[int, dict[str, object]] = {}
     for artifact in relations.files.get(model.id, []):
         if artifact.id is None:
             continue
@@ -318,13 +320,11 @@ def _portable_artifacts(
             f"{Path(artifact.original_filename).name}"
         )
         entries.append((artifact, entry))
-        artifacts.append(
-            _portable_artifact(
-                artifact,
-                entry,
-                relations.metadata.get(artifact.id),
-                relations.file_tags.get(artifact.id, []),
-            )
+        artifacts[artifact.id] = _portable_artifact(
+            artifact,
+            entry,
+            relations.metadata.get(artifact.id),
+            relations.file_tags.get(artifact.id, []),
         )
     return artifacts, entries
 

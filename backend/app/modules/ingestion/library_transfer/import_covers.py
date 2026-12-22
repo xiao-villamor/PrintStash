@@ -13,6 +13,7 @@ reservation lets the orphan sweep retire the bytes.
 from __future__ import annotations
 
 import zipfile
+from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -24,6 +25,8 @@ from app.modules.ingestion.library_transfer import provenance_sidecar
 from app.modules.library import source_covers
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import abandon_publication
+
+type PortableImage = dict[str, Any]
 
 
 @contextmanager
@@ -73,17 +76,17 @@ def _portable_covers(
     session: Session,
     sidecar: dict[str, Any] | None,
     source_models: dict[int, Model],
-) -> list[tuple[int, int, dict[str, Any]]]:
+) -> list[tuple[int, int, PortableImage]]:
     """Match each image of the sidecar to its imported source, ordered by both.
 
-    A page captured by its URL alone, and again with its item id, is two sources in the
-    sidecar. The library merges the first into the second when it meets them in that
-    order. The images of the merged one then only fill the positions left free.
+    A page captured by its URL alone, and again with its item id, is two sources in an
+    older sidecar. The library merges the first into the second when it meets them in
+    that order, and the images of the merged one then follow those of the other.
     """
     if sidecar is None:
         return []
-    covers: dict[tuple[int, int], dict[str, Any]] = {}
-    merged: dict[tuple[int, int], dict[str, Any]] = {}
+    covers: defaultdict[int, list[tuple[int, PortableImage]]] = defaultdict(list)
+    merged: defaultdict[int, list[tuple[int, PortableImage]]] = defaultdict(list)
     for model_row in sidecar["models"]:
         model = source_models.get(model_row["model_source_id"])
         if model is None or model.id is None:
@@ -108,11 +111,16 @@ def _portable_covers(
                 sources, placed = list(page[:1]), merged
             if len(sources) != 1 or sources[0].id is None:
                 raise ValueError("portable_provenance_invalid")
-            for position, cover_data in images:
-                placed[sources[0].id, position] = cover_data
-    return [
-        (source_id, position, cover_data)
-        for (source_id, position), cover_data in sorted(
-            {**merged, **covers}.items(), key=lambda cover: cover[0]
+            placed[sources[0].id].extend(images)
+    placements: list[tuple[int, int, PortableImage]] = []
+    for source_id in sorted({*covers, *merged}):
+        kept = covers[source_id]
+        if len({position for position, _ in kept}) != len(kept):
+            raise ValueError("portable_provenance_invalid")
+        placements.extend(
+            (source_id, position, cover_data)
+            for position, cover_data in provenance_sidecar.appended_images(
+                kept, merged[source_id]
+            )
         )
-    ]
+    return placements

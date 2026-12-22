@@ -30,6 +30,30 @@ class TestSourceImages:
             )
 
 
+class TestAppendedImages:
+    @pytest.mark.parametrize(
+        ("kept", "extra", "expected"),
+        [
+            pytest.param(
+                [(0, "a")], [(0, "b"), (1, "c")], ["a", "b", "c"], id="behind"
+            ),
+            pytest.param([], [(0, "b"), (1, "c")], ["b", "c"], id="cover-is-free"),
+        ],
+    )
+    def test_keeps_every_image(
+        self,
+        kept: list[tuple[int, str]],
+        extra: list[tuple[int, str]],
+        expected: list[str],
+    ) -> None:
+        assert provenance_sidecar.appended_images(kept, extra) == list(
+            enumerate(expected)
+        )
+
+    def test_never_promotes_a_gallery_image_to_cover(self) -> None:
+        assert provenance_sidecar.appended_images([], [(1, "c")]) == [(1, "c")]
+
+
 class TestValidateCoverMembers:
     """Preflighting the cover images in a portable archive before any writes.
 

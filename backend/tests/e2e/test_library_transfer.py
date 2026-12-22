@@ -728,3 +728,24 @@ class TestEveryExportImports:
 
         assert await _library_contents(api, restored) == before
         assert await _covers_by_model(api, restored) == {"Some": 200}
+
+    @pytest.mark.asyncio
+    async def test_restores_a_library_with_a_resin_print_file(
+        self, api, tmp_path, e2e_db
+    ):
+        headers = await _setup_instance(api, tmp_path, name="one", username="owner-a")
+        uploaded = await api.post(
+            "/api/v1/ingest/model",
+            files={
+                "file": ("plate.ctb", b"resin plate", "application/octet-stream"),
+            },
+            data={"model_name": "Resin plate"},
+            headers=headers,
+        )
+        await completed_job(api, uploaded, headers)
+        before = await _library_contents(api, headers)
+        assert list(before["Resin plate"]) == ["plate.ctb"]
+
+        restored = await _export_to_an_empty_library(api, tmp_path, headers)
+
+        assert await _library_contents(api, restored) == before

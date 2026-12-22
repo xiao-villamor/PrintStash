@@ -236,7 +236,7 @@ def _current_source_contexts(
     return contexts
 
 
-def snapshot_digest(snapshot: dict[str, Any]) -> str:
+def snapshot_digest(snapshot: dict[str, object]) -> str:
     """Return the hash that a sidecar must declare for this capture snapshot."""
     encoded = json.dumps(
         snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")
