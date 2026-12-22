@@ -120,7 +120,7 @@ selects. Pyright alone exits 0 in both cases. For the core package, run
 A file covered by either check stays covered while it exists. CI compares both
 lists with the commit the change starts from. Register a renamed module under
 its new path, and remove a deleted one. To compare locally after committing, run
-`uv run --locked python scripts/check_type_scope.py --base origin/main`.
+`uv run --locked python scripts/check_type_scope.py --base $(git merge-base origin/main HEAD)`.
 
 The same comparison fails when Pyright becomes less strict: a lower
 `typeCheckingMode`, a `report*` rule below its earlier level, or

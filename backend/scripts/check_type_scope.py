@@ -1,6 +1,6 @@
 """Fail when a change leaves the application less type checked than before.
 
-    uv run --locked python scripts/check_type_scope.py --base origin/main
+    uv run --locked python scripts/check_type_scope.py --base $(git merge-base origin/main HEAD)
 
 A registry entry can be deleted and every checker stays green, having checked
 less. This compares each registry with the one at the base commit. A deleted
@@ -84,7 +84,7 @@ def escapes_at(root: Path, commit: str, files: set[str]) -> dict[str, Escapes]:
     for file in sorted(files):
         try:
             found[file] = escapes(git(root, "show", f"{commit}:{file}"))
-        except SyntaxError as error:
+        except (SyntaxError, UnicodeDecodeError) as error:
             raise SelectionError(f"cannot read {file} at {commit}: {error}") from error
     return found
 

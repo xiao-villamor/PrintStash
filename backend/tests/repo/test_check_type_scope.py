@@ -381,6 +381,26 @@ class TestEscapes:
                 id="quoted-base",
             ),
             pytest.param(
+                "from app.db.models import Any\nfirst: Any = 1\n",
+                "Any",
+                id="through-our-module",
+            ),
+            pytest.param(
+                "# pyright: reportAttributeAccessIssue=false\nfirst = 1\n",
+                "ignore comments",
+                id="rule-off-for-the-file",
+            ),
+            pytest.param(
+                "# pyright: basic\nfirst = 1\n",
+                "ignore comments",
+                id="mode-lowered-for-the-file",
+            ),
+            pytest.param(
+                "import typing\n@typing.no_type_check\ndef one(): ...\n",
+                "ignore comments",
+                id="no-type-check",
+            ),
+            pytest.param(
                 "first: int = ''  # type: ignore[assignment]\n",
                 "ignore comments",
                 id="type-ignore",
@@ -430,6 +450,7 @@ class TestEscapes:
                 id="plain-string",
             ),
             pytest.param("first = '# type: ignore'\n", id="comment-in-a-string"),
+            pytest.param("# pyright: strict, reportAny=error\n", id="stricter-file"),
             pytest.param("# This type ignores its Any argument.\n", id="prose"),
         ],
     )
@@ -499,3 +520,11 @@ class TestEscapes:
         assert result.returncode == 2, result.stdout + result.stderr
         assert "cannot read backend/app/jobs.py at HEAD" in result.stderr
         assert "Traceback" not in result.stderr
+
+    def test_says_which_module_is_not_utf_8(self, repository):
+        (repository / "backend/app/jobs.py").write_bytes(b"first = '\xe9'\n")
+
+        result = _check(repository)
+
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "cannot read backend/app/jobs.py at HEAD" in result.stderr
