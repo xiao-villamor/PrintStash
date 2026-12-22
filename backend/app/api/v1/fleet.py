@@ -468,6 +468,7 @@ def _queue_error(exc: fleet.FleetError) -> HTTPException:
         "material_mismatch_confirmation_required",
         "printer_still_active",
         "queue_job_not_resolvable",
+        "start_unanswered",
     }:
         return HTTPException(status_code=409, detail=exc.code)
     return HTTPException(status_code=400, detail=exc.code)

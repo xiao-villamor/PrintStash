@@ -13,7 +13,16 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Dict, SupportsFloat, SupportsIndex, SupportsInt
 
+from app.core.time import ensure_utc
 from app.db.models import PrinterStatus, PrintJob, ProductionAttempt
+
+CLOCK_TOLERANCE = timedelta(seconds=15)
+"""How far a printer's clock may differ from this server's.
+
+It absorbs ordinary skew, observation delay and the whole seconds in which
+some printers report. It stays well below a print's length, so a reprint
+started right after a run is not taken for it.
+"""
 
 _STATE_MAP: Dict[str, PrinterStatus] = {
     "standby": PrinterStatus.READY,
@@ -151,6 +160,27 @@ class ReportedRun:
             self.started_at is not None
             and job.provider_started_at is not None
             and abs(job.provider_started_at - self.started_at) > _RUN_START_TOLERANCE
+        )
+
+    def predates_command(self, job: PrintJob) -> bool:
+        """Whether this run's own start falls before the start of ``job`` was sent.
+
+        A printer stamps a run when it obeys the command, so a run of that
+        command can only look earlier through the two clocks. Moonraker sends
+        its host's time with fractions and Bambu whole seconds, which drops up
+        to one second. ``CLOCK_TOLERANCE`` covers that and the skew of a clock
+        set from the network. PrusaLink, OctoPrint and Elegoo report no start
+        while they print, and a report without one rules nothing out.
+
+        A printer whose clock is slow by hours makes its genuine runs look
+        this old too. The caller therefore weighs what the printer is doing
+        as well, and never rejects a run on this evidence alone.
+        """
+        return (
+            self.started_at is not None
+            and job.start_requested_at is not None
+            and ensure_utc(job.start_requested_at) - ensure_utc(self.started_at)
+            > CLOCK_TOLERANCE
         )
 
     def names(self, job: PrintJob) -> bool:

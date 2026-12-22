@@ -127,10 +127,15 @@ class StartUnproven:
 
 
 class NoMatch(Enum):
-    """Why no recorded job was chosen: none fits, or more than one could."""
+    """Why no recorded job was chosen.
+
+    None fits, more than one could, or the only one that could still waits for
+    the printer to answer its start.
+    """
 
     UNRECORDED = "unrecorded"
     AMBIGUOUS = "ambiguous"
+    UNANSWERED = "unanswered"
 
 
 MatchDecision = Matched | StartUnproven | NoMatch
@@ -169,6 +174,21 @@ def _can_match_moonraker_job(
 def _admits(job: PrintJob, report: RunReport, has_start_intent: StartIntent) -> bool:
     return not report.moonraker or _can_match_moonraker_job(
         job, report, has_start_intent
+    )
+
+
+def _belongs_to_older_run(job: PrintJob, report: RunReport) -> bool:
+    """Whether the reported run began before the command that ``job`` still awaits.
+
+    A printer that accepted the command and is printing now is printing that
+    command, whatever its clock says, and the run's own start is recorded from
+    then on. So a clock that is wrong by hours costs only a print whose whole
+    execution went unseen: its outcome is recorded as an external print, and
+    the job stays open until an operator closes it.
+    """
+    return report.run.predates_command(job) and (
+        job.state is PrintJobState.UPLOADING
+        or (job.state is PrintJobState.STARTED and not report.active)
     )
 
 
@@ -277,6 +297,7 @@ def still_matches(
         or job.finished_at is not None
         or job.state is PrintJobState.QUEUED
         or job.hold_reason is not None
+        or _belongs_to_older_run(job, report)
         or not _admits(job, report, has_start_intent)
     ):
         return False
@@ -561,10 +582,15 @@ def match_run(
         job = _named_run(report, rows, has_start_intent)
     if job is not None:
         return Matched(job)
-    candidates = _unfinished_with_filename(report, rows, has_start_intent)
+    named = _unfinished_with_filename(report, rows, has_start_intent)
+    candidates = [row for row in named if not _belongs_to_older_run(row, report)]
     job = _choose_by_filename(report, candidates)
     if job is not None:
         return Matched(job)
+    if any(
+        row.state is PrintJobState.UPLOADING for row in named if row not in candidates
+    ):
+        return NoMatch.UNANSWERED
     provisional = _match_provisionally(
         report,
         rows,

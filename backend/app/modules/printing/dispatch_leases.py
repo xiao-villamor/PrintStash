@@ -46,6 +46,41 @@ REVISION_UNAVAILABLE = "revision_unavailable"
 _ON_THE_BED = (PrintJobState.STARTED, PrintJobState.PRINTING, PrintJobState.PAUSED)
 
 
+@dataclass(frozen=True)
+class DispatchAttempt:
+    """One transfer of a job, which a later retry of the same job does not share.
+
+    A sender can outlive its reservation: the operator settles the job, retries
+    it, and the first transfer is still uploading. Every claim of the queue
+    raises the job's ``dispatch_attempts``, so whatever a sender writes names
+    the attempt that made it and can neither start nor settle the retry.
+    """
+
+    job_id: int
+    number: int
+
+    @classmethod
+    def of(cls, job: PrintJob) -> DispatchAttempt:
+        assert job.id is not None
+        return cls(job.id, job.dispatch_attempts)
+
+    def owns(self, job: PrintJob) -> bool:
+        """Whether ``job`` is still being transferred by this attempt."""
+        return (
+            job.id == self.job_id
+            and job.dispatch_attempts == self.number
+            and job.state == PrintJobState.UPLOADING
+        )
+
+    def transferring(self) -> ColumnElement[bool]:
+        """``owns``, for the statement that must compare and set in one step."""
+        return and_(
+            col(PrintJob.id) == self.job_id,
+            col(PrintJob.dispatch_attempts) == self.number,
+            col(PrintJob.state) == PrintJobState.UPLOADING,
+        )
+
+
 def acquire(session: Session, printer_id: int, job_id: int) -> bool:
     try:
         with session.begin_nested():
@@ -82,14 +117,11 @@ def stranded_attempts(now: datetime):
     )
 
 
-def _lock_uploading(session: Session, job_id: int) -> bool:
+def _lock_uploading(session: Session, attempt: DispatchAttempt) -> bool:
     return (
         session.exec(
             update(PrintJob)
-            .where(
-                col(PrintJob.id) == job_id,
-                col(PrintJob.state) == PrintJobState.UPLOADING,
-            )
+            .where(attempt.transferring())
             .values(updated_at=PrintJob.updated_at)
         ).rowcount
         == 1
@@ -97,8 +129,8 @@ def _lock_uploading(session: Session, job_id: int) -> bool:
 
 
 def reconcile_attempt(session: Session, job: PrintJob, now: datetime) -> bool:
-    assert job.id is not None
-    if not _lock_uploading(session, job.id):
+    attempt = DispatchAttempt.of(job)
+    if not _lock_uploading(session, attempt):
         return False
     session.refresh(job)
     lease = (
@@ -120,7 +152,7 @@ def reconcile_attempt(session: Session, job: PrintJob, now: datetime) -> bool:
     ):
         return fail(
             session,
-            job.id,
+            attempt,
             INTERRUPTED_BEFORE_START,
             queued=job.dispatch_claimed_at is not None,
         )
@@ -130,7 +162,7 @@ def reconcile_attempt(session: Session, job: PrintJob, now: datetime) -> bool:
 def settle_as_unknown(session: Session, job: PrintJob) -> bool:
     """End an upload nobody can vouch for, and keep its printer reserved."""
     assert job.id is not None
-    if not fail(session, job.id, OUTCOME_UNKNOWN):
+    if not fail(session, DispatchAttempt.of(job), OUTCOME_UNKNOWN):
         return False
     if (
         job.printer_id is not None
@@ -149,15 +181,17 @@ class FleetStockClaim:
     actor: spool_reservations.StockActor
     printer_version: int
 
+    @property
+    def attempt(self) -> DispatchAttempt:
+        return DispatchAttempt(self.job_id, self.dispatch_number)
+
     def owns(self, job: PrintJob) -> bool:
         return (
-            job.id == self.job_id
+            self.attempt.owns(job)
             and job.printer_id == self.printer_id
-            and job.dispatch_attempts == self.dispatch_number
             and job.spool_selection_target == self.selection_target
             and job.requested_by == self.actor.user_id
             and job.dispatch_claimed_at is not None
-            and job.state == PrintJobState.UPLOADING
             and job.deleted_at is None
             and job.dedupe_absorbed_at is None
         )
@@ -359,8 +393,7 @@ def _settle_expired_direct(
         or not spool_reservations.has_unstarted_claim(session, job)
     ):
         return False
-    assert job.id is not None
-    return fail(session, job.id, INTERRUPTED_BEFORE_START)
+    return fail(session, DispatchAttempt.of(job), INTERRUPTED_BEFORE_START)
 
 
 def _live_revision(file_id: int, model_id: int):
@@ -443,7 +476,7 @@ def authorize_upload(
 
 
 def begin_start(
-    job_id: int,
+    attempt: DispatchAttempt,
     *,
     authority: DispatchAuthority | None = None,
     stock: StockStart | None = None,
@@ -454,7 +487,7 @@ def begin_start(
     with get_session_factory().scoped_session() as session:
         claim = stock.claim if stock is not None else None
         if claim is not None:
-            assert job_id == claim.job_id
+            assert attempt == claim.attempt
             job = lock_stock_claim(session, claim)
             if (
                 job is None
@@ -466,9 +499,9 @@ def begin_start(
             if stock is not None:
                 begin_write(session, immediate=True)
                 production_attempts.lock_printer(session, stock.printer_id)
-            if not _lock_uploading(session, job_id):
+            if not _lock_uploading(session, attempt):
                 raise ProviderError(OUTCOME_UNKNOWN, code=OUTCOME_UNKNOWN)
-            job = session.get_one(PrintJob, job_id, populate_existing=True)
+            job = session.get_one(PrintJob, attempt.job_id, populate_existing=True)
         now = utcnow().replace(tzinfo=None)
         if job.start_requested_at is not None:
             raise ProviderError(OUTCOME_UNKNOWN, code=OUTCOME_UNKNOWN)
@@ -477,7 +510,7 @@ def begin_start(
         result = session.exec(
             update(PrinterDispatchLease)
             .where(
-                col(PrinterDispatchLease.job_id) == job_id,
+                col(PrinterDispatchLease.job_id) == attempt.job_id,
                 col(PrinterDispatchLease.acquired_at) > now - DISPATCH_LEASE_MAX_AGE,
             )
             .values(acquired_at=now)
@@ -760,9 +793,38 @@ def release_unstarted(
         spool_reservations.stage_no_start(session, job, confirmed=confirmed)
 
 
+def complete_upload(session: Session, attempt: DispatchAttempt) -> bool:
+    """Finish a transfer that was never going to start a print."""
+    now = utcnow()
+    changed = (
+        session.exec(
+            update(PrintJob)
+            .where(attempt.transferring())
+            .values(state=PrintJobState.COMPLETED, finished_at=now, updated_at=now)
+        ).rowcount
+        == 1
+    )
+    if changed:
+        release(session, attempt.job_id)
+    return changed
+
+
+def withdraw(session: Session, attempt: DispatchAttempt, printer_id: int) -> bool:
+    """Forget a direct send that its printer was not ready to receive."""
+    begin_write(session, immediate=True)
+    production_attempts.lock_printer(session, printer_id)
+    job = production_attempts.lock_job(session, attempt.job_id)
+    if job is None or not attempt.owns(job) or job.start_requested_at is not None:
+        return False
+    release_unstarted(session, job)
+    session.delete(job)
+    session.commit()
+    return True
+
+
 def fail(
     session: Session,
-    job_id: int,
+    attempt: DispatchAttempt,
     code: str,
     *,
     queued: bool = False,
@@ -770,8 +832,8 @@ def fail(
 ) -> bool:
     """Settle only our still-uploading attempt, so a live report can win."""
     now = utcnow()
-    job = production_attempts.lock_job(session, job_id)
-    if job is None or job.state != PrintJobState.UPLOADING:
+    job = production_attempts.lock_job(session, attempt.job_id)
+    if job is None or not attempt.owns(job):
         return False
     unknown = code == OUTCOME_UNKNOWN or (
         job.spool_selection_target is not None
@@ -792,12 +854,7 @@ def fail(
     }
     changed = (
         session.exec(
-            update(PrintJob)
-            .where(
-                col(PrintJob.id) == job_id,
-                col(PrintJob.state) == PrintJobState.UPLOADING,
-            )
-            .values(**values)
+            update(PrintJob).where(attempt.transferring()).values(**values)
         ).rowcount
         == 1
     )

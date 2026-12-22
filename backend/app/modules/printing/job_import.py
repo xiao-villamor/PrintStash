@@ -64,6 +64,7 @@ from app.modules.printing import (
 from app.modules.printing import filament as filament_svc
 from app.modules.printing.costing import cost_profiles
 from app.modules.printing.print_spools import ReportedSpool, SpoolSnapshot
+from app.modules.printing.printer_reports import CLOCK_TOLERANCE
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.schemas.models import ImportedPrintJobRead
 
@@ -89,7 +90,7 @@ _OPERATIONAL_FAILURES = frozenset(
 # contains the run's midpoint. The tolerance absorbs printer/server clock
 # skew and observation delay; it stays well below a print's length so a
 # reprint started right after a run is not taken for it.
-CLOCK_TOLERANCE = timedelta(seconds=15)
+
 # Two records of the printer's own start time for one run must agree.
 _SAME_INSTANT = timedelta(seconds=1)
 # A provider's run ID matches a recorded attempt only when the start the

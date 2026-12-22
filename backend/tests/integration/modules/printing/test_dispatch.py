@@ -157,8 +157,9 @@ class TestUploadSettlement:
     def test_preserves_an_outcome_settled_during_the_upload(self, send_upload_only):
         def settle(session):
             job_id = session.exec(select(PrinterDispatchLease.job_id)).one()
+            attempt = dispatch_leases.DispatchAttempt(job_id, 0)
             assert dispatch_leases.fail(
-                session, job_id, dispatch_leases.OUTCOME_UNKNOWN
+                session, attempt, dispatch_leases.OUTCOME_UNKNOWN
             )
 
         sent = send_upload_only(settle)

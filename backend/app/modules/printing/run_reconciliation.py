@@ -195,7 +195,7 @@ def _reconcile_report(
         if watched is not None
         else _match_report(session, memory, report)
     )
-    if decision is NoMatch.AMBIGUOUS:
+    if decision in (NoMatch.AMBIGUOUS, NoMatch.UNANSWERED):
         return None
     if isinstance(decision, StartUnproven):
         return ReconciledJob(None, None, pending_start=decision.pending_start)

@@ -8,6 +8,7 @@ from sqlmodel import Session
 
 from app.db.models import PrintJobState
 from app.modules.printing import job_import
+from app.modules.printing.dispatch_leases import DispatchAttempt
 from app.modules.printing.printer_jobs import _claim_next_sync
 from app.modules.printing.production_costing import launch_job_cost
 from tests.factories import (
@@ -41,7 +42,7 @@ class TestConnectedPrinterCosting:
         )
         job = build_print_job(db_session, artifact, printer=printer)
 
-        assert _claim_next_sync() == job.id
+        assert _claim_next_sync() == DispatchAttempt(job.id, 1)
         db_session.refresh(job)
         assert job.state is PrintJobState.UPLOADING
         assert job.production_cost == {

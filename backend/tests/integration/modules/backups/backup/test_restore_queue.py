@@ -310,8 +310,9 @@ class TestRestoredQueue:
             released = session.get_one(PrintJob, job_id)
             assert restored_jobs.release(session, released, operator)
             session.commit()
-        assert _claim_next_sync() == job_id
-        requested = dispatch_leases.begin_start(job_id)
+        attempt = dispatch_leases.DispatchAttempt(job_id, 1)
+        assert _claim_next_sync() == attempt
+        requested = dispatch_leases.begin_start(attempt)
         with backup_env.new_session() as session:
             assert dispatch_leases.confirm_start(session, job_id, requested)
             session.commit()

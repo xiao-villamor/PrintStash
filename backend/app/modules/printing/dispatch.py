@@ -11,8 +11,7 @@ import asyncio
 from typing import Callable
 
 from printstash_core.gcode import declared_print_artifact_format
-from sqlalchemy import update
-from sqlmodel import Session, col
+from sqlmodel import Session
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.logging import get_logger
@@ -256,8 +255,8 @@ async def send_to_printer(
     )
     session.add(job)
     session.flush()
-    assert job.id is not None
-    job_id = job.id
+    attempt = dispatch_leases.DispatchAttempt.of(job)
+    job_id = attempt.job_id
     if not dispatch_leases.acquire(session, printer_id, job_id):
         session.rollback()
         raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
@@ -288,18 +287,7 @@ async def send_to_printer(
     try:
         await require_ready_before_send(provider)
     except OperationError:
-        begin_write(session, immediate=True)
-        if stock is not None:
-            production_attempts.lock_printer(session, printer_id)
-        current = production_attempts.lock_job(session, job_id)
-        if (
-            current is not None
-            and current.state == PrintJobState.UPLOADING
-            and current.start_requested_at is None
-        ):
-            dispatch_leases.release_unstarted(session, current)
-            session.delete(current)
-            session.commit()
+        dispatch_leases.withdraw(session, attempt, printer_id)
         raise
     session.refresh(job)
     subtask_id = job.provider_job_id
@@ -333,7 +321,7 @@ async def send_to_printer(
             start_print=payload.start_print,
             mark_outcome_unknown=payload.start_print,
             subtask_id=subtask_id,
-            job_id=job_id,
+            attempt=attempt,
             authority=authority if managed_start is None else None,
             managed_start=managed_start,
             plate_index=plate_index,
@@ -345,7 +333,7 @@ async def send_to_printer(
         )
         dispatch_leases.fail(
             session,
-            job_id,
+            attempt,
             code,
             definitely_not_started=(
                 code == "provider_command_rejected"
@@ -373,29 +361,20 @@ async def send_to_printer(
         )
         raise OperationError(code, kind=error_kind) from exc
     except OperationError as exc:
-        dispatch_leases.fail(session, job_id, exc.code)
+        dispatch_leases.fail(session, attempt, exc.code)
         session.commit()
         raise
     except Exception as exc:
         logger.error(
             "send_to_printer failed printer=%s file=%s", printer_id, payload.file_id
         )
-        dispatch_leases.fail(session, job_id, "provider_error")
+        dispatch_leases.fail(session, attempt, "provider_error")
         session.commit()
         raise OperationError("provider_error", kind=ErrorKind.UPSTREAM) from exc
     if receipt.start_requested_at is not None:
         dispatch_leases.confirm_start(session, job_id, receipt.start_requested_at)
     elif not payload.start_print:
-        now = utcnow()
-        session.exec(
-            update(PrintJob)
-            .where(
-                col(PrintJob.id) == job_id,
-                col(PrintJob.state) == PrintJobState.UPLOADING,
-            )
-            .values(state=PrintJobState.COMPLETED, finished_at=now, updated_at=now)
-        )
-        dispatch_leases.release(session, job_id)
+        dispatch_leases.complete_upload(session, attempt)
     session.commit()
     session.refresh(job)
     return PrintJobRead(

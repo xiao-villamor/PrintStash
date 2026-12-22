@@ -264,6 +264,13 @@ of an earlier start. If the printer is idle and the original job is known
 to have failed or been cancelled, choose **Resolve** on the active job in
 the printer queue. This closes the local job without sending a command.
 
+Moonraker and Bambu report when each print started. A result whose start is more
+than 15 seconds before the command belongs to an earlier print and does not
+close the job. If the printer's clock is slow by more than that, PrintStash still
+follows every print it sees running. A print that ran entirely while PrintStash
+was disconnected is recorded as an external print, and you close the job with
+**Resolve**.
+
 Turning off write-back prevents new deductions. An operation already recorded
 as in flight may still reach the original Spoolman server, even after you change
 the connection. Check its receipt before adjusting that spool.
@@ -415,6 +422,10 @@ HTTP 5xx response after a start command leaves the outcome uncertain. This appli
 direct sends, files already on the printer and queued jobs, including those
 without a verified spool selection. PrintStash keeps the printer reserved
 and blocks retries while the outcome is unknown.
+
+While the printer has not answered a start, **Resolve** in the queue does not
+close the job, because a second print could then reach the same printer. If no
+answer arrives within 30 minutes, the job moves to **Recent** as uncertain.
 
 Check the printer and its history. If the job still needs review, use
 **Resolve print outcome** in the queue’s **Recent** view and report

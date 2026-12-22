@@ -546,6 +546,7 @@ class TestAdmittedStart:
         )
 
         assert [reply.status_code for reply in replies] == [409, 409]
+        assert replies[0].json()["detail"] == "start_unanswered"
         assert printer_boundary.commands == ["upload", "start"]
 
     def test_an_expired_send_that_fails_late_does_not_close_the_retry(

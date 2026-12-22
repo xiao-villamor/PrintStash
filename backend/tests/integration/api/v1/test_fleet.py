@@ -619,6 +619,7 @@ class TestQueueScheduler:
         db_session: Session,
     ) -> None:
         from app.core.time import utcnow
+        from app.modules.printing.dispatch_leases import DispatchAttempt
         from app.modules.printing.printer_jobs import _claim_next_sync
 
         printer = build_printer(db_session, status=PrinterStatus.READY)
@@ -643,7 +644,7 @@ class TestQueueScheduler:
         current.state = PrintJobState.COMPLETED
         db_session.add(current)
         db_session.commit()
-        assert _claim_next_sync() == waiting.id
+        assert _claim_next_sync() == DispatchAttempt(waiting.id, 1)
 
     def test_scheduler_rechecks_drain_before_dispatch(
         self,

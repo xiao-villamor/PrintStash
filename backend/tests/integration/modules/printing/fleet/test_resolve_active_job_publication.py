@@ -243,7 +243,7 @@ class TestResolveActiveJobPublication:
                 operator = session.get_one(User, prusa_dispatch.operator_id)
                 with pytest.raises(fleet.FleetError) as resolution:
                     fleet.resolve_active_job(session, job.id, "failed", operator)
-                assert resolution.value.code == "queue_job_not_resolvable"
+                assert resolution.value.code == "start_unanswered"
                 session.rollback()
 
                 assert (

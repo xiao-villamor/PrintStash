@@ -1842,7 +1842,10 @@ class TestSpoolConsumption:
         old_request = _stage_start_intent(job_id)
         with get_session_factory().scoped_session() as session:
             assert dispatch_leases.fail(
-                session, job_id, "printer_not_ready", definitely_not_started=True
+                session,
+                dispatch_leases.DispatchAttempt.of(job),
+                "printer_not_ready",
+                definitely_not_started=True,
             )
             session.commit()
         db_session.refresh(job)
@@ -2022,7 +2025,9 @@ class TestSpoolConsumption:
         )
 
         with get_session_factory().scoped_session() as session:
-            assert dispatch_leases.fail(session, job_id, "printer_not_ready")
+            assert dispatch_leases.fail(
+                session, dispatch_leases.DispatchAttempt.of(job), "printer_not_ready"
+            )
             session.commit()
         db_session.refresh(job)
         assert job.state is PrintJobState.FAILED

@@ -1074,8 +1074,8 @@ async def start_printer_file(
     production_costing.launch_job_cost(session, p, job, file_row)
     session.add(job)
     session.flush()
-    assert job.id is not None
-    job_id = job.id
+    attempt = dispatch_leases.DispatchAttempt.of(job)
+    job_id = attempt.job_id
     if not dispatch_leases.acquire(session, printer_id, job_id):
         session.rollback()
         raise HTTPException(status_code=409, detail="printer_not_ready")
@@ -1092,14 +1092,12 @@ async def start_printer_file(
     try:
         await dispatch.require_ready_before_send(provider)
     except OperationError:
-        dispatch_leases.release(session, job_id)
-        session.delete(job)
-        session.commit()
+        dispatch_leases.withdraw(session, attempt, printer_id)
         raise
 
     try:
         requested_at = await asyncio.to_thread(
-            dispatch_leases.begin_start, job_id, authority=authority
+            dispatch_leases.begin_start, attempt, authority=authority
         )
         if (
             native_project
@@ -1117,12 +1115,12 @@ async def start_printer_file(
         else:
             await provider.start(payload.remote_filename)
     except OperationError as exc:
-        dispatch_leases.fail(session, job_id, exc.code)
+        dispatch_leases.fail(session, attempt, exc.code)
         session.commit()
         raise
     except Exception as exc:
         code = start_failure_code(exc)
-        dispatch_leases.fail(session, job_id, code)
+        dispatch_leases.fail(session, attempt, code)
         session.commit()
         raise HTTPException(
             status_code=409
