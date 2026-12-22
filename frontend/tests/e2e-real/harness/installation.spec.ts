@@ -49,7 +49,6 @@ function running(): Running[] {
   });
 }
 
-/** The servers of these ports and all their descendants. */
 function serving(ports: number[]): number[] {
   const table = running();
   const found = new Set(
@@ -461,8 +460,8 @@ test.describe("fork server", () => {
       await expect.poll(workers).toEqual([]);
       expect(parent.exitCode).toBeNull();
     } finally {
-      parent.kill("SIGKILL");
-      workers().forEach(({ pid }) => process.kill(pid, "SIGKILL"));
+      for (const { pid, command } of running())
+        if (command.includes("7311")) process.kill(pid, "SIGKILL");
     }
   });
 

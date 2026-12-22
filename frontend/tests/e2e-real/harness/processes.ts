@@ -8,13 +8,11 @@ export const SERVICE_VARIABLE = "PRINTSTASH_INSTALLATION_SERVICE";
 export type Process = {
   pid: number;
   service: string;
-  /** Started by the harness itself, not by another process of the installation. */
   root: boolean;
 };
 
 const END_TIMEOUT_MS = 15_000;
 
-/** Processes come and go while /proc is read, and other users' are private. */
 function readable<T>(read: () => T): T | null {
   try {
     return read();
@@ -33,7 +31,6 @@ function entries(pid: number) {
   );
 }
 
-/** A killed server keeps its sockets and files until the last of its threads has ended. */
 function ended(pid: number, state: string): boolean {
   if (state !== "Z" && state !== "X") return false;
   return (readable(() => readdirSync(`/proc/${pid}/task`)) ?? []).length <= 1;
@@ -49,7 +46,8 @@ function statusOf(pid: number) {
 /**
  * The living processes of the installation at `home`, found from the running system.
  * A record of pids would miss what a crash left behind and could name a reused pid.
- * Descendants count even when a worker starts with an environment of its own.
+ * Descendants count even when a worker starts with an environment of its own, and so
+ * does a killed server until its last thread has released its sockets and files.
  */
 export function processesOf(home: string): Process[] {
   const parents = new Map<number, number>();

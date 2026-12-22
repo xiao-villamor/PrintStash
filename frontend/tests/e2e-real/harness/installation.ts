@@ -46,15 +46,17 @@ const PROBE_TIMEOUT_MS = 5_000;
 const LOG_TAIL = 4_000;
 const PAGE = 200;
 
-type Options = {
-  /** The first administrator, or null to leave the installation unconfigured. */
+/**
+ * What a journey may choose about its installation, and what every reset restores.
+ *
+ * `admin` is the first administrator, or null to leave the installation unconfigured.
+ * `env` adds to the backend's environment. `vault` is the absolute path at which the
+ * backend sees its data. It then runs in a private mount namespace, so two
+ * installations can share the path and no files.
+ */
+export type Options = {
   admin: Admin | null;
-  /** Extra backend environment, for a deployment choice a journey depends on. */
   env: Record<string, string>;
-  /**
-   * The absolute path at which the backend sees its data. It runs in a private mount
-   * namespace, so two installations can share the path and no files.
-   */
   vault: string | null;
 };
 
@@ -66,7 +68,6 @@ type Stored = Options & {
 
 export type Installation = {
   home: string;
-  /** The backend's files on this machine, also when it sees them at `vault`. */
   dataRoot: string;
   api: string;
   origin: string;
@@ -209,7 +210,6 @@ async function answers(service: Service, port: number): Promise<boolean> {
   }
 }
 
-/** Only an answer from this installation's own process counts as ready. */
 async function stateOf(home: string, service: Service, port: number): Promise<ServiceState> {
   const own = processesOf(home).filter((found) => found.service === service);
   const socket = listener(port);
@@ -263,7 +263,6 @@ export function report({ home, dataRoot: data, services }: Diagnosis): string {
   return [`installation ${home}, data ${data}`, ...lines].join("\n");
 }
 
-/** Wait for every service, or fail with a diagnosis as soon as one cannot become ready. */
 async function untilReady(home: string, { ports }: Stored, signal?: AbortSignal) {
   const deadline = Date.now() + LAUNCH_TIMEOUT_MS;
   for (;;) {
@@ -289,7 +288,6 @@ async function signIn(api: string, admin: Admin): Promise<string> {
   return (await login.json()).access_token;
 }
 
-/** Fill an empty data root, start what does not run and bring it to the known state. */
 async function bringUp(home: string, record: Stored, signal?: AbortSignal): Promise<Installation> {
   copyPrepared(record.prepared.database, dataRoot(home));
   const roots = processesOf(home).filter(({ root }) => root);
@@ -395,16 +393,13 @@ export type Library = {
   trashed: string[];
   printers: string[];
   jobs: { id: string; kind: string; state: string }[];
-  /** Rows of every owner and state, from the administrator's health report. */
   counts: { models: number; files: number; printers: number; print_jobs: number };
   storedBytes: number;
 };
 
 export type Observation = {
-  /** Null while nobody has configured the installation. */
   library: Library | null;
   emulator: {
-    /** Requests that can change the printer, in arrival order. */
     commands: string[];
     files: string[];
     state: string;
@@ -452,6 +447,8 @@ async function observeLibrary(api: string, token: string): Promise<Library> {
 /**
  * Read the current state through the public API and the emulator.
  *
+ * `library` is null while nobody has configured the installation. `commands` lists the
+ * requests that can change the printer, in arrival order.
  * It signs in as the installation's first administrator. Pass `admin` when the
  * journey configured the installation itself or changed that password.
  */
