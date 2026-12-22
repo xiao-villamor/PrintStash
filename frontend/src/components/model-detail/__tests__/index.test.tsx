@@ -359,7 +359,7 @@ describe("ModelDetail", () => {
       expect(app.requestsWithMethod("DELETE")).toHaveLength(1);
     });
 
-    it("explains why a new tag was refused and leaves it unselected", async () => {
+    it("leaves a refused new tag unselected, with the reason", async () => {
       const user = userEvent.setup();
       renderDetail({
         routes: { "POST /api/v1/tags": json({ detail: "tag_create_forbidden" }, 403) },
