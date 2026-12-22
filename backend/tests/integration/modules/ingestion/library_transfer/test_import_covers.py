@@ -46,7 +46,12 @@ from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import process_storage_delete_intents
 from app.modules.storage.storage_ownership import sweep_orphaned_publications
 from app.schemas.provenance import CaptureManifestV2
-from tests.factories import build_file, build_print_job, build_user, publish_source_cover
+from tests.factories import (
+    build_file,
+    build_print_job,
+    build_user,
+    publish_source_cover,
+)
 from tests.factories.capture import capture_source
 from tests.integration.modules.ingestion.library_transfer._archives import (
     rewrite_manifest,
