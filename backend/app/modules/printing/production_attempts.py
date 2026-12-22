@@ -6,7 +6,8 @@ from dataclasses import asdict
 from datetime import datetime, timedelta
 
 from printstash_core.printers import ProviderRun
-from sqlalchemy import delete, func, update
+from sqlalchemy import ColumnElement, delete, func, update
+from sqlalchemy.orm import aliased
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
@@ -447,12 +448,14 @@ def replays_retired_run(
     *,
     terminal: bool,
 ) -> bool:
-    """Recognize a late live report even after its PrintJob has been requeued."""
+    """Recognize a late live report after its PrintJob was requeued or removed."""
     if started_at is None and not terminal:
         return False
+    retired = ~col(ProductionAttempt.is_current)
+    if run_id is not None and started_at is not None:
+        retired |= finished_outside_history()
     query = select(col(ProductionAttempt.id)).where(
-        col(ProductionAttempt.printer_id) == printer_id,
-        ~col(ProductionAttempt.is_current),
+        col(ProductionAttempt.printer_id) == printer_id, retired
     )
     if run_id is None or started_at is None:
         query = query.where(col(ProductionAttempt.remote_filename) == filename)
@@ -474,6 +477,43 @@ def replays_retired_run(
             )
         )
     return session.exec(query.limit(1)).first() is not None
+
+
+def finished_outside_history() -> ColumnElement[bool]:
+    """Finished executions whose PrintJob was purged or deleted from history."""
+    job = aliased(PrintJob)
+    deleted = (
+        select(job.id)
+        .where(job.id == ProductionAttempt.job_id, col(job.deleted_at).is_not(None))
+        .exists()
+    )
+    return col(ProductionAttempt.state).in_(TERMINAL) & (
+        col(ProductionAttempt.job_id).is_(None) | deleted
+    )
+
+
+def last_run_outside_history(
+    session: Session, printer_id: int
+) -> ProductionAttempt | None:
+    """The printer's last finished execution, when no PrintJob shows it any more."""
+    last = (
+        select(col(ProductionAttempt.id))
+        .where(
+            ProductionAttempt.printer_id == printer_id,
+            col(ProductionAttempt.state).in_(TERMINAL),
+            col(ProductionAttempt.finished_at).is_not(None),
+        )
+        .order_by(
+            col(ProductionAttempt.finished_at).desc(), col(ProductionAttempt.id).desc()
+        )
+        .limit(1)
+        .scalar_subquery()
+    )
+    return session.exec(
+        select(ProductionAttempt).where(
+            ProductionAttempt.id == last, finished_outside_history()
+        )
+    ).one_or_none()
 
 
 def historical_attempt(

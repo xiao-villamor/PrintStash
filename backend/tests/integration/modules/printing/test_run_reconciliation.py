@@ -4,34 +4,50 @@ These cases cover the reports the ordinary print lifecycle never sends: a
 restarted process that has to find the running job again, a provider that
 reuses its run IDs, a filename two jobs share, a print whose first report is
 already its last, a job another writer takes back while the report is being
-recorded, and a provisional match that later evidence disproves.
+recorded, a provisional match that later evidence disproves, and a printer that
+keeps repeating the outcome of a print whose file is gone.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from itertools import count
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlmodel import Session, col, select, update
 
 from app.core.time import utcnow
 from app.db.models import (
     FailureCategory,
+    File,
+    FileType,
     Printer,
     PrinterProvider,
     PrintFailure,
     PrintJob,
     PrintJobState,
+    ProductionAttempt,
 )
 from app.db.session import get_session_factory
 from app.modules.printing import (
     dispatch_leases,
     failure_categories,
+    printer_hub,
     production_attempts,
 )
 from app.modules.printing.printer_hub import PrinterHub
-from tests.factories.protocols import AGcodeArtifact, MakePrinter, MakePrintJob
+from app.modules.storage.storage_backend.runtime import get_backend
+from tests.factories import build_stored_file
+from tests.factories.protocols import (
+    AGcodeArtifact,
+    MakeModel,
+    MakePrinter,
+    MakePrintJob,
+)
 
 FILE = "cube.gcode"
 
@@ -45,6 +61,20 @@ def _recorded_on(printer: Printer) -> list[PrintJob]:
                 .order_by(col(PrintJob.id))
             ).all()
         )
+
+
+@pytest.fixture
+def history(client: TestClient, auth_headers: dict[str, str]):
+    """What a user reads in a printer's print history, newest first."""
+
+    def _history(printer_id: int) -> list[tuple[str, str]]:
+        response = client.get(
+            f"/api/v1/printers/{printer_id}/jobs", headers=auth_headers
+        )
+        assert response.status_code == 200, response.text
+        return [(job["remote_filename"], job["state"]) for job in response.json()]
+
+    return _history
 
 
 @pytest.fixture
@@ -460,3 +490,499 @@ class TestDisprovedStart:
         waiting, _ended = _recorded_on(printer)
         assert (waiting.state, waiting.progress) == (PrintJobState.STARTED, 0.0)
         assert waiting.started_at == waiting.start_confirmed_at
+
+    @pytest.fixture
+    def report_run(self, hub: PrinterHub, monkeypatch):
+        """Name the run only after the printer was matched to the command."""
+        ticks = count(100.0, 10.0)
+        monkeypatch.setattr(
+            printer_hub, "time", SimpleNamespace(monotonic=lambda: next(ticks))
+        )
+
+        async def _report_run(
+            printer: Printer, state: str, started: datetime, run_id: str
+        ) -> None:
+            connection = object()
+            hub._status_connections[printer.id] = connection
+            for frame in (
+                {"state": "printing", "filename": FILE},
+                {
+                    "state": state,
+                    "run_id": run_id,
+                    "run_started_at": started.replace(tzinfo=UTC).timestamp(),
+                },
+            ):
+                await hub._handle_status(
+                    printer.id,
+                    {"print_stats": frame, "virtual_sdcard": {"progress": 0.5}},
+                    connection=connection,
+                    provider=PrinterProvider.MOONRAKER,
+                )
+
+        return _report_run
+
+    @pytest.fixture
+    def commanded(self, running):
+        def _commanded(printer: Printer) -> PrintJob:
+            now = utcnow().replace(tzinfo=None)
+            return running(
+                printer,
+                source="vault",
+                state=PrintJobState.STARTED,
+                progress=0.0,
+                spool_selection_target="target",
+                start_requested_at=now - timedelta(seconds=5),
+                start_confirmed_at=now - timedelta(seconds=4),
+            )
+
+        return _commanded
+
+    @pytest.mark.asyncio
+    async def test_the_command_waits_again_when_the_run_was_retried(
+        self,
+        hub: PrinterHub,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        make_printer: MakePrinter,
+        running,
+        commanded,
+        report_run,
+        history,
+    ) -> None:
+        printer = make_printer()
+        run_start = utcnow().replace(tzinfo=None) - timedelta(hours=1)
+        retried = running(
+            printer, source="vault", dispatch_claimed_at=run_start, plate_index=None
+        )
+        hub._sync_active_job_db(
+            printer.id,
+            "error",
+            FILE,
+            0.5,
+            {
+                "run_id": "00000A",
+                "run_started_at": run_start.replace(tzinfo=UTC).timestamp(),
+            },
+        )
+        response = client.post(
+            f"/api/v1/fleet/queue/{retried.id}/retry", headers=auth_headers
+        )
+        assert response.status_code == 200, response.text
+        commanded(printer)
+
+        await report_run(printer, "printing", run_start, "00000A")
+
+        assert sorted(history(printer.id)) == [(FILE, "queued"), (FILE, "started")]
+
+    @pytest.mark.asyncio
+    async def test_the_command_waits_again_when_the_state_proves_no_run(
+        self, make_printer: MakePrinter, commanded, report_run, history
+    ) -> None:
+        printer = make_printer()
+        commanded(printer)
+
+        await report_run(printer, "failed", utcnow() - timedelta(hours=1), "00000A")
+
+        assert history(printer.id) == [(FILE, "started")]
+
+    def test_the_command_waits_again_when_the_actual_run_is_requeued(
+        self,
+        hub: PrinterHub,
+        make_printer: MakePrinter,
+        running,
+        provisional,
+        history,
+        monkeypatch,
+    ) -> None:
+        printer = make_printer()
+        commanded = provisional(printer)
+        running(printer, provider_job_id="00000A", provider_started_at=self.RUN_START)
+        lock_job = production_attempts.lock_job
+
+        def requeued_first(session: Session, job_id: int) -> PrintJob | None:
+            job = lock_job(session, job_id)
+            assert job is not None
+            job.state = PrintJobState.QUEUED
+            return job
+
+        monkeypatch.setattr(production_attempts, "lock_job", requeued_first)
+
+        hub._sync_active_job_db(
+            printer.id, "printing", FILE, 0.5, self._report(commanded)
+        )
+
+        assert (FILE, "started") in history(printer.id)
+
+
+RUN_START = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC).timestamp()
+IDENTITIES = [
+    pytest.param(
+        PrinterProvider.MOONRAKER,
+        {"run_id": "00000A", "run_started_at": RUN_START},
+        id="run-id-with-start",
+    ),
+    pytest.param(PrinterProvider.PRUSALINK, {"run_id": "41"}, id="run-id"),
+    pytest.param(
+        PrinterProvider.BAMBU_LAN,
+        {"external_subtask_id": "425809", "run_started_at": RUN_START},
+        id="typed-identity",
+    ),
+    pytest.param(PrinterProvider.OCTOPRINT, {}, id="filename-only"),
+]
+NEXT_RUN: dict[PrinterProvider, dict[str, object]] = {
+    PrinterProvider.MOONRAKER: {
+        "run_id": "00000B",
+        "run_started_at": RUN_START + 3600,
+    },
+    PrinterProvider.PRUSALINK: {"run_id": "42"},
+    PrinterProvider.BAMBU_LAN: {
+        "external_subtask_id": "425810",
+        "run_started_at": RUN_START + 3600,
+    },
+    PrinterProvider.OCTOPRINT: {},
+}
+
+
+class TestRunOutsideHistory:
+    """A printer still showing a finished print does not bring it back."""
+
+    @pytest.fixture
+    def report(self, hub: PrinterHub, monkeypatch):
+        """Deliver one status report, ten seconds after the previous one."""
+        clock = SimpleNamespace(now=100.0)
+        monkeypatch.setattr(
+            printer_hub, "time", SimpleNamespace(monotonic=lambda: clock.now)
+        )
+
+        async def _report(
+            printer: Printer, state: str, filename: str = FILE, **run: object
+        ) -> None:
+            clock.now += 10
+            await hub._handle_status(
+                printer.id,
+                {
+                    "print_stats": {"state": state, "filename": filename, **run},
+                    "virtual_sdcard": {"progress": 1.0 if state == "complete" else 0.5},
+                },
+                provider=printer.provider,
+            )
+
+        return _report
+
+    @pytest.fixture
+    def dispatched(
+        self, db_session: Session, make_model: MakeModel, make_print_job: MakePrintJob
+    ) -> Callable[..., tuple[PrintJob, File]]:
+        """A started Library print whose file can really be purged."""
+
+        def _dispatched(
+            printer: Printer, filename: str = FILE, **overrides: Any
+        ) -> tuple[PrintJob, File]:
+            file = build_stored_file(
+                db_session,
+                get_backend(),
+                make_model(filename),
+                filename=filename,
+                file_type=FileType.GCODE,
+                data=b"G28",
+            )
+            job = make_print_job(
+                file,
+                printer=printer,
+                state=PrintJobState.STARTED,
+                source="vault",
+                started_at=utcnow(),
+                **overrides,
+            )
+            return job, file
+
+        return _dispatched
+
+    @pytest.fixture
+    def purge(self, client: TestClient, auth_headers: dict[str, str]):
+        def _purge(file: File) -> None:
+            url = f"/api/v1/models/{file.model_id}"
+            assert client.delete(url, headers=auth_headers).is_success
+            purged = client.delete(f"{url}/purge", headers=auth_headers)
+            assert purged.status_code == 200, purged.text
+
+        return _purge
+
+    @pytest.fixture
+    def attempts(self, db_session: Session):
+        def _attempts() -> list[tuple[str, PrintJobState]]:
+            db_session.expire_all()
+            rows = db_session.exec(
+                select(ProductionAttempt).order_by(col(ProductionAttempt.id))
+            )
+            return [(row.remote_filename, row.state) for row in rows]
+
+        return _attempts
+
+    @staticmethod
+    def _bound(identity: dict[str, object]) -> dict[str, Any]:
+        """What dispatch stores so that a typed Bambu report finds its job."""
+        subtask = identity.get("external_subtask_id")
+        return {"provider_job_id": subtask, "plate_index": 1} if subtask else {}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("provider", "identity"), IDENTITIES)
+    async def test_a_purged_print_is_not_recorded_again(
+        self,
+        make_printer: MakePrinter,
+        report,
+        dispatched,
+        purge,
+        history,
+        attempts,
+        provider: PrinterProvider,
+        identity: dict[str, object],
+    ) -> None:
+        printer = make_printer(provider=provider)
+        _job, file = dispatched(printer, **self._bound(identity))
+        await report(printer, "printing", **identity)
+        await report(printer, "complete", **identity)
+        assert history(printer.id) == [(FILE, "completed")]
+        purge(file)
+
+        for _ in range(3):
+            await report(printer, "complete", **identity)
+
+        assert history(printer.id) == []
+        assert attempts() == [(FILE, PrintJobState.COMPLETED)]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("provider", "identity"), IDENTITIES)
+    async def test_the_next_print_shows_on_its_first_report(
+        self,
+        make_printer: MakePrinter,
+        report,
+        dispatched,
+        purge,
+        history,
+        provider: PrinterProvider,
+        identity: dict[str, object],
+    ) -> None:
+        printer = make_printer(provider=provider)
+        _job, file = dispatched(printer, **self._bound(identity))
+        await report(printer, "printing", **identity)
+        await report(printer, "complete", **identity)
+        purge(file)
+        for _ in range(3):
+            await report(printer, "complete", **identity)
+
+        await report(printer, "printing", "next.gcode", **NEXT_RUN[provider])
+
+        assert history(printer.id) == [("next.gcode", "printing")]
+
+    @pytest.mark.asyncio
+    async def test_a_print_deleted_from_history_stays_deleted(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        make_printer: MakePrinter,
+        report,
+        dispatched,
+        history,
+    ) -> None:
+        printer = make_printer()
+        run = {"run_id": "00000A", "run_started_at": RUN_START}
+        job, _file = dispatched(printer)
+        await report(printer, "printing", **run)
+        await report(printer, "complete", **run)
+        deleted = client.delete(
+            f"/api/v1/admin/print_jobs/{job.id}", headers=auth_headers
+        )
+        assert deleted.status_code == 204, deleted.text
+
+        for _ in range(3):
+            await report(printer, "complete", **run)
+        assert history(printer.id) == []
+
+        await report(printer, "printing", "next.gcode", **NEXT_RUN[printer.provider])
+
+        assert history(printer.id) == [("next.gcode", "printing")]
+
+    @pytest.mark.asyncio
+    async def test_an_identity_that_arrives_late_names_the_same_print(
+        self, make_printer: MakePrinter, report, dispatched, purge, history
+    ) -> None:
+        printer = make_printer()
+        _job, file = dispatched(printer)
+        await report(printer, "printing")
+        await report(printer, "complete")
+        purge(file)
+
+        await report(printer, "complete", run_id="00000A", run_started_at=RUN_START)
+
+        assert history(printer.id) == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("provider", "first", "second"),
+        [
+            pytest.param(
+                PrinterProvider.MOONRAKER,
+                {"run_id": "00000A", "run_started_at": RUN_START},
+                {"run_id": "00000A", "run_started_at": RUN_START + 3600},
+                id="another-start",
+            ),
+            pytest.param(
+                PrinterProvider.PRUSALINK,
+                {"run_id": "41"},
+                {"run_id": "42"},
+                id="another-run-id",
+            ),
+            pytest.param(
+                PrinterProvider.BAMBU_LAN,
+                {"external_subtask_id": "425809"},
+                {"external_subtask_id": "425810"},
+                id="another-typed-identity",
+            ),
+        ],
+    )
+    async def test_a_reprint_finished_unseen_is_recorded(
+        self,
+        make_printer: MakePrinter,
+        report,
+        dispatched,
+        purge,
+        history,
+        provider: PrinterProvider,
+        first: dict[str, object],
+        second: dict[str, object],
+    ) -> None:
+        printer = make_printer(provider=provider)
+        _job, file = dispatched(printer, **self._bound(first))
+        await report(printer, "printing", **first)
+        await report(printer, "complete", **first)
+        purge(file)
+
+        await report(printer, "complete", **second)
+
+        assert history(printer.id) == [(FILE, "completed")]
+
+    @pytest.mark.asyncio
+    async def test_a_filename_alone_names_only_the_last_print(
+        self, make_printer: MakePrinter, report, dispatched, purge, history
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.OCTOPRINT)
+        _job, file = dispatched(printer)
+        await report(printer, "printing")
+        await report(printer, "complete")
+        dispatched(printer, "other.gcode")
+        await report(printer, "printing", "other.gcode")
+        await report(printer, "complete", "other.gcode")
+        purge(file)
+
+        await report(printer, "complete")
+
+        assert sorted(history(printer.id)) == [
+            (FILE, "completed"),
+            ("other.gcode", "completed"),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_finished_print_is_not_the_cancelled_one(
+        self, make_printer: MakePrinter, report, dispatched, purge, history
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.OCTOPRINT)
+        _job, file = dispatched(printer)
+        await report(printer, "printing")
+        await report(printer, "cancelled")
+        purge(file)
+
+        await report(printer, "complete")
+
+        assert history(printer.id) == [(FILE, "completed")]
+
+    @pytest.mark.asyncio
+    async def test_a_typed_identity_with_another_start_is_recorded(
+        self, make_printer: MakePrinter, report, dispatched, purge, history
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        run = {"external_subtask_id": "425809", "run_started_at": RUN_START}
+        _job, file = dispatched(printer, **self._bound(run))
+        await report(printer, "printing", **run)
+        await report(printer, "complete", **run)
+        purge(file)
+
+        await report(printer, "complete", **{**run, "run_started_at": RUN_START + 3600})
+
+        assert history(printer.id) == [(FILE, "completed")]
+
+    @pytest.mark.asyncio
+    async def test_a_print_that_reappears_without_a_run_id_is_followed(
+        self, make_printer: MakePrinter, report, dispatched, purge, history
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        run = {"external_task_id": "0", "run_started_at": RUN_START}
+        _job, file = dispatched(printer)
+        await report(printer, "printing", **run)
+        await report(printer, "standby", **run)
+        purge(file)
+
+        await report(printer, "printing", **run)
+        assert history(printer.id) == [(FILE, "printing")]
+        await report(printer, "complete", **run)
+
+        assert history(printer.id) == [(FILE, "completed")]
+
+    @pytest.mark.asyncio
+    async def test_another_file_finished_unseen_is_recorded(
+        self, make_printer: MakePrinter, report, dispatched, purge, history
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.OCTOPRINT)
+        _job, file = dispatched(printer)
+        await report(printer, "printing")
+        await report(printer, "complete")
+        purge(file)
+
+        await report(printer, "complete", "other.gcode")
+
+        assert history(printer.id) == [("other.gcode", "completed")]
+
+    @pytest.mark.asyncio
+    async def test_the_same_file_on_another_printer_is_recorded(
+        self, make_printer: MakePrinter, report, dispatched, purge, history
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.OCTOPRINT)
+        other = make_printer(provider=PrinterProvider.OCTOPRINT)
+        _job, file = dispatched(printer)
+        await report(printer, "printing")
+        await report(printer, "complete")
+        purge(file)
+
+        await report(other, "complete")
+
+        assert history(other.id) == [(FILE, "completed")]
+
+    @pytest.mark.asyncio
+    async def test_a_live_reprint_of_the_same_file_is_followed(
+        self, make_printer: MakePrinter, report, dispatched, purge, history
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.OCTOPRINT)
+        _job, file = dispatched(printer)
+        await report(printer, "printing")
+        await report(printer, "complete")
+        purge(file)
+
+        await report(printer, "printing")
+
+        assert history(printer.id) == [(FILE, "printing")]
+
+    @pytest.mark.asyncio
+    async def test_a_known_run_reported_live_again_raises_no_error(
+        self, hub: PrinterHub, make_printer: MakePrinter, report, dispatched, purge
+    ) -> None:
+        printer = make_printer()
+        run = {"run_id": "00000A", "run_started_at": RUN_START}
+        _job, file = dispatched(printer)
+        await report(printer, "printing", **run)
+        await report(printer, "complete", **run)
+        purge(file)
+
+        for _ in range(3):
+            await report(printer, "printing", **run)
+
+        assert hub._job_sync_breakers == {}

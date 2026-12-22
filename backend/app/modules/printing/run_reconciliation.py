@@ -171,67 +171,86 @@ def reconcile_run(
             observed_at=utcnow(),
         )
         restored = _restore_disproved_start(session, report)
-        decision = (
-            Matched(watched)
-            if watched is not None
-            else _match_report(session, memory, report)
+        reconciled = _reconcile_report(
+            session, memory, printer, report, watched, print_stats, progress, usage
         )
-        if decision is NoMatch.AMBIGUOUS:
-            return None
-        if isinstance(decision, StartUnproven):
-            return ReconciledJob(None, None, pending_start=decision.pending_start)
-        job, pending_start = (
-            (decision.job, decision.pending_start)
-            if isinstance(decision, Matched)
-            else (None, None)
-        )
+        if restored:
+            session.commit()
+        return reconciled
+
+
+def _reconcile_report(
+    session: Session,
+    memory: RunMemory,
+    printer: Printer | None,
+    report: RunReport,
+    watched: PrintJob | None,
+    print_stats: dict[str, object],
+    progress: float,
+    usage: UsageEvidence,
+) -> ReconciledJob | None:
+    """Find the job a report is about, or open one, and record the report on it."""
+    decision = (
+        Matched(watched)
+        if watched is not None
+        else _match_report(session, memory, report)
+    )
+    if decision is NoMatch.AMBIGUOUS:
+        return None
+    if isinstance(decision, StartUnproven):
+        return ReconciledJob(None, None, pending_start=decision.pending_start)
+    job, pending_start = (
+        (decision.job, decision.pending_start)
+        if isinstance(decision, Matched)
+        else (None, None)
+    )
+    if (
+        report.run.started_at is not None
+        or job is None
+        or job.state not in production_attempts.ACTIVE
+    ) and production_attempts.replays_retired_run(
+        session,
+        report.printer_id,
+        report.filename,
+        report.provider_job_id or report.run.run_id,
+        report.run.started_at,
+        terminal=not report.active,
+    ):
+        return None
+
+    if job is not None:
+        assert job.id is not None
+        job = production_attempts.lock_job(session, job.id)
         if (
-            report.run.started_at is not None
-            or job is None
-            or job.state not in production_attempts.ACTIVE
-        ) and production_attempts.replays_retired_run(
-            session,
-            printer_id,
-            filename,
-            report.provider_job_id or report.run.run_id,
-            report.run.started_at,
-            terminal=not report.active,
+            job is None
+            or job.printer_id != report.printer_id
+            or job.state is PrintJobState.QUEUED
         ):
             return None
-
-        if job is not None:
-            assert job.id is not None
-            job = production_attempts.lock_job(session, job.id)
-            if (
-                job is None
-                or job.printer_id != printer_id
-                or job.state is PrintJobState.QUEUED
-            ):
-                return None
-        if job is not None and job.finished_at is not None:
-            if run_matching.repeats_finished_run(job, report):
-                if restored:
-                    session.commit()
-                return None
-            job = None
-            memory.active_jobs.pop(printer_id, None)
-        if job is None:
-            if ms_state not in _EXTERNAL_RUN_STATES:
-                return None
-            job = _record_external_run(session, report)
-        assert job.id is not None
-        memory.active_jobs[printer_id] = (filename, job.id)
-        return _apply_report(
-            session,
-            job,
-            printer,
-            report,
-            print_stats,
-            progress,
-            usage,
-            pending_start=pending_start,
-            restored=restored,
-        )
+    if job is not None and job.finished_at is not None:
+        if run_matching.repeats_finished_run(job, report):
+            return None
+        job = None
+        memory.active_jobs.pop(report.printer_id, None)
+    if job is None:
+        if report.state not in _EXTERNAL_RUN_STATES:
+            return None
+        gone = production_attempts.last_run_outside_history(session, report.printer_id)
+        if gone is not None and run_matching.repeats_run_outside_history(gone, report):
+            return None
+        job = _record_external_run(session, report)
+    assert job.id is not None
+    memory.active_jobs[report.printer_id] = (report.filename, job.id)
+    return _apply_report(
+        session,
+        job,
+        printer,
+        report,
+        print_stats,
+        progress,
+        usage,
+        pending_start=pending_start,
+    )
 
 
 def _match_report(
@@ -426,7 +445,6 @@ def _apply_report(
     usage: UsageEvidence,
     *,
     pending_start: PendingStart | None,
-    restored: bool,
 ) -> ReconciledJob:
     assert job.id is not None
     new_state = _JOB_STATES.get(report.state, job.state)
@@ -474,8 +492,6 @@ def _apply_report(
         session.commit()
         if just_finished:
             nudge_projection()
-    elif restored:
-        session.commit()
 
     if (
         just_finished
