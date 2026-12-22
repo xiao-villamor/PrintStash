@@ -17,11 +17,14 @@ import tempfile
 import zlib
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from app.db.models import OwnedStorageObject, StorageObjectState
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_ownership import replace_owned_bytes
-from tests.integration._backup_harness import BackupEnv
+
+if TYPE_CHECKING:
+    from tests.integration._backup_harness import BackupEnv
 
 Member = tuple[tarfile.TarInfo, bytes]
 Damage = Callable[[bytes], bytes]
