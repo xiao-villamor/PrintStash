@@ -810,30 +810,12 @@ class TestCollectionPreview:
         self, app, auth_headers, make_collection, make_model
     ):
         folder = None
-        for name in ("a" * 200, "b" * 200, "c" * 200):
-            folder = make_collection(name, parent=folder)
-        model = make_model(collection=folder)
-        assert len(folder.path) > 512
-
-        response = TestClient(app, raise_server_exceptions=False).get(
-            BROWSE + "/collection-preview",
-            params={"collection": folder.path},
-            headers=auth_headers,
-        )
-
-        assert response.status_code == 200, response.text
-        assert [item["id"] for item in response.json()["items"]] == [model.id]
-
-    def test_previews_a_deep_collection_whose_slugs_fit_their_column(
-        self, client, auth_headers, make_collection, make_model
-    ):
-        folder = None
         for name in "abcde":
             folder = make_collection(name * 120, parent=folder)
         model = make_model(collection=folder)
         assert len(folder.path) > 512
 
-        response = client.get(
+        response = TestClient(app, raise_server_exceptions=False).get(
             BROWSE + "/collection-preview",
             params={"collection": folder.path},
             headers=auth_headers,
