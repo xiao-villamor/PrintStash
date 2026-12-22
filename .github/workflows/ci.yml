@@ -94,7 +94,7 @@ jobs:
       - name: Keep type-checked files checked
         if: matrix.suite == 'repository'
         run: uv run --locked python scripts/check_type_scope.py --base HEAD^1
-      - name: Keep private names inside their package
+      - name: Keep private names inside their module
         if: matrix.suite == 'repository'
         run: uv run --locked python scripts/architecture.py --base HEAD^1
       - name: Verify optional dependency boundary

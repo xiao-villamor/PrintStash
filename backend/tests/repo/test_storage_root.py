@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tests._storage_root import owned_storage_root
 from tests.paths import BACKEND_DIR
 
 HOLD_ROOT = (
@@ -17,11 +18,6 @@ HOLD_ROOT = (
     "from tests._storage_root import private_storage_root\n"
     "print(private_storage_root(Path(sys.argv[1])), flush=True)\n"
     "input()\n"
-)
-REPORT_ROOT = (
-    "import os\n"
-    "import tests.conftest\n"
-    "print(os.environ['VAULT_DATA_ROOT'], flush=True)\n"
 )
 
 
@@ -52,29 +48,29 @@ class TestPrivateStorageRoot:
         assert held == set(roots)
         assert list(shared.iterdir()) == []
 
-    def test_a_run_without_xdist_gets_one(self) -> None:
-        """The gate runs under xdist, so only a separate process takes this path."""
-        environment = {
-            name: value
-            for name, value in os.environ.items()
-            if not name.startswith("PYTEST_")
-        }
-
-        result = subprocess.run(
-            [sys.executable, "-c", REPORT_ROOT],
-            cwd=BACKEND_DIR,
-            env=environment,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=True,
-        )
-
-        root = Path(result.stdout.splitlines()[-1])
-        assert root.parent == BACKEND_DIR / "tests/_data"
-        assert root.name.startswith("serial-")
-
     def test_the_suite_runs_below_the_shared_directory(self) -> None:
         root = Path(os.environ["VAULT_DATA_ROOT"])
 
         assert root.parent == BACKEND_DIR / "tests/_data"
+
+
+class TestOwnedStorageRoot:
+    def test_a_run_without_xdist_gets_a_root_of_its_own(self, tmp_path: Path) -> None:
+        """The gate runs under xdist, so its own root never takes this path."""
+        roots = [owned_storage_root(tmp_path, {}) for _ in range(2)]
+
+        assert roots[0] != roots[1]
+        assert {root.parent for root in roots} == {tmp_path}
+
+    def test_every_worker_of_every_run_gets_its_own(self, tmp_path: Path) -> None:
+        roots = {
+            owned_storage_root(
+                tmp_path,
+                {"PYTEST_XDIST_WORKER": worker, "PYTEST_XDIST_TESTRUNUID": run},
+            )
+            for run in ("one", "two")
+            for worker in ("gw0", "gw1")
+        }
+
+        assert len(roots) == 4
+        assert {root.parent for root in roots} == {tmp_path}

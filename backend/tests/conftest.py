@@ -19,7 +19,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.pool import NullPool, StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from tests._storage_root import private_storage_root
+from tests._storage_root import owned_storage_root
 
 # Settings() (app.core.config) reads VAULT_* env vars once at import time, so
 # the suite's data root must land before that import. Every app path derives
@@ -27,17 +27,7 @@ from tests._storage_root import private_storage_root
 # per-directory override would otherwise point tests at real data. Without it
 # the frozen default is the container path /data, which a non-root process
 # can't create. `_data/` is gitignored, so this needs no cleanup.
-_xdist_worker = os.environ.get("PYTEST_XDIST_WORKER")
-_xdist_run_uid = os.environ.get("PYTEST_XDIST_TESTRUNUID")
-_TEST_STORAGE_ROOT = Path(__file__).parent / "_data"
-if _xdist_worker:
-    # xdist workers run independent app/DB state, so their filesystem state
-    # must be independent too. Include the run UID as well as the worker name:
-    # two concurrent pytest sessions both have a gw0, gw1, etc.
-    _xdist_namespace = f"{_xdist_run_uid or 'xdist'}-{_xdist_worker}"
-    _TEST_STORAGE_ROOT /= _xdist_namespace
-else:
-    _TEST_STORAGE_ROOT = private_storage_root(_TEST_STORAGE_ROOT)
+_TEST_STORAGE_ROOT = owned_storage_root(Path(__file__).parent / "_data", os.environ)
 os.environ["VAULT_DATA_ROOT"] = str(_TEST_STORAGE_ROOT)
 for _override in (
     "VAULT_DATA_DIR",
@@ -221,10 +211,7 @@ _test_factory = SQLiteSessionFactory(_test_engine)
 # under the full suite's much higher, non-threaded concurrency.
 _threaded_db_dir = Path(tempfile.mkdtemp(prefix="printstash-threaded-test-"))
 atexit.register(shutil.rmtree, _threaded_db_dir, ignore_errors=True)
-_threaded_db_name = (
-    f"printstash_threaded_test_{_xdist_run_uid or 'serial'}_{_xdist_worker or 'main'}"
-)
-THREADED_DB_URL = f"sqlite:///{_threaded_db_dir / _threaded_db_name}.sqlite"
+THREADED_DB_URL = f"sqlite:///{_threaded_db_dir / 'printstash_threaded_test'}.sqlite"
 _threaded_engine = create_engine(
     THREADED_DB_URL,
     connect_args={"check_same_thread": False},
