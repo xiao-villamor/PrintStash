@@ -139,8 +139,24 @@ def _append_restore_journal(path: Path, event: dict[str, object]) -> None:
 
 
 def _remove_restore_journal(path: Path) -> None:
+    """Remove a journal that has nothing left to recover.
+
+    Once it is gone the removal stands, synced or not. A power cut may bring it
+    back, and then it says again what a retry already knows how to finish.
+    """
     path.unlink(missing_ok=True)
-    fsync_directory(path.parent)
+    try:
+        fsync_directory(path.parent)
+    except OSError:
+        logger.warning("restore journal removal is not synced", exc_info=True)
+
+
+def _abandon_restore_journal(
+    path: Path, state: _contracts_module._RestoreJournalState
+) -> None:
+    """Remove the journal of a restore that failed before it changed anything."""
+    if not _journal_has_mutation_evidence(state):
+        _remove_restore_journal(path)
 
 
 def _stage_restore_marker(
@@ -440,7 +456,7 @@ def _load_restore_journal(path: Path) -> _contracts_module._RestoreJournalState:
             published[key] = event
             continue
         intents.pop(key)
-        published.pop(key)
+        published.pop(key, None)
     return _contracts_module._RestoreJournalState(
         started,
         intents,
@@ -479,8 +495,13 @@ def _prepare_restore_journal(
         "provider_ref": current_provider_ref,
     }
     if not path.exists():
-        _append_restore_journal(path, expected_start)
-        return _contracts_module._RestoreJournalState(expected_start, {}, {}, {})
+        state = _contracts_module._RestoreJournalState(expected_start, {}, {}, {})
+        try:
+            _append_restore_journal(path, expected_start)
+        except Exception:
+            _abandon_restore_journal(path, state)
+            raise
+        return state
     state = _load_restore_journal(path)
     if state.started.get("version") == 1 and state.complete:
         # A legacy terminal journal has no nonce-bound marker proof. It is

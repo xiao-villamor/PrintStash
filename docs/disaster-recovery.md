@@ -206,7 +206,16 @@ curl -X POST \
    `fsync`. If a power cut can lose a confirmed write, as with some network
    shares and disk caches, PrintStash can start as if the restore had never
    begun, with the library partly restored. In that case, restore the backup
-   again before you use the library.
+   again before you use the library. If it answers `restore_destination_exists`,
+   the power cut left a file empty or damaged, and the server log names it. Move
+   that file out of the library folder and repeat the restore, until no file is
+   named.
+
+   If the disk fills up during a restore, the request fails with
+   `backup_restore_failed`, and PrintStash may keep refusing changes with
+   `restore_in_progress` while you can still browse. Free some space and repeat
+   the restore with the **same** backup; another one is refused with
+   `restore_recovery_required` until that restore finishes.
 
 7. Restart the full stack, then sign in with a password from the backup.
 8. Run the smoke checks from [UPGRADE.md](../UPGRADE.md).

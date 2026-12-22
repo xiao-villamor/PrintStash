@@ -127,11 +127,17 @@ class _Restores:
     def run_out_of_room(self, step: int, *, stays_full: bool) -> None:
         """From the original disk, restore once with no room at this step."""
         self.vault.rewind()
+        self.restore_without_room(step, self.names, stays_full=stays_full)
+
+    def restore_without_room(
+        self, step: int, names: list[str], *, stays_full: bool
+    ) -> None:
+        """Restore from the disk as it is; ``names`` are the steps it would take."""
         disk = FullDisk(self.vault.env.root, full_at=step, stays_full=stays_full)
         with suppress(Exception):
             self.vault.restore(disk)
         disk.make_room()
-        assert _actions(disk.names[: step + 1]) == _actions(self.names[: step + 1])
+        assert _actions(disk.names[: step + 1]) == _actions(names[: step + 1])
 
     def retry(self) -> bool:
         """The administrator repeats the restore in the same process."""
@@ -372,7 +378,7 @@ class TestFullDiskDuringRestore:
     def test_a_retry_finishes_after_no_room_for_a_record(
         self, backup_env: BackupEnv
     ) -> None:
-        """Every record of the journal, half written or not synced, and each store."""
+        """Every record, half written or not synced, each store, and the last steps."""
         restores = _Restores(a_vault_with_a_past(backup_env, Past.BLOBS_LOST))
         stores = {
             restores.step(place)
@@ -385,12 +391,20 @@ class TestFullDiskDuringRestore:
                 ("finish write backups/.restore-", "fsync backups/.restore-")
             )
         }
-        finished = restores.images[restores.step("unlink backups/.restore-")]
-        assert len(records) == 2 * len(finished.journal)
+        end = restores.step("unlink backups/.restore-")
+        assert len(records) == 2 * len(restores.images[end].journal)
+        last = {
+            step
+            for step, name in enumerate(restores.names)
+            if step > end and FullDisk.needs_room(name)
+        }
 
         assert (
             _broken_by_a_full_disk(
-                restores, stores | records, stays_full=False, retry=restores.retry
+                restores,
+                stores | records | last,
+                stays_full=False,
+                retry=restores.retry,
             )
             == {}
         )
@@ -417,6 +431,40 @@ class TestFullDiskDuringRestore:
         )
 
         print(f"{len(steps)} of {len(restores.names)} steps need room")
+        assert broken == {}
+
+    @pytest.mark.slow
+    @pytest.mark.parametrize("stays_full", [False, True], ids=["once", "until-retry"])
+    @pytest.mark.parametrize(
+        "place",
+        ["link files/", "sqlite backup of", "commit analytics.duckdb"],
+        ids=["creating", "swapping", "swapped"],
+    )
+    def test_a_retry_without_room_can_be_retried(
+        self, backup_env: BackupEnv, place: str, stays_full: bool
+    ) -> None:
+        """The first attempt failed at this place, and room runs out again."""
+        restores = _Restores(a_vault_with_a_past(backup_env, Past.BLOBS_LOST))
+        first = restores.step(place)
+        if place == "link files/":
+            first = next(
+                step
+                for step, name in enumerate(restores.names)
+                if step > first and name.startswith("finish write backups/.restore-")
+            )
+        restores.run_out_of_room(first, stays_full=False)
+        names, _ = restores.traced(restores.vault.restore)
+        broken = {}
+
+        for step, name in enumerate(names):
+            if not FullDisk.needs_room(name):
+                continue
+            restores.run_out_of_room(first, stays_full=False)
+            restores.restore_without_room(step, names, stays_full=stays_full)
+            if problems := restores.broken_promises(restores.retry):
+                broken[f"{step} {name}"] = problems
+
+        print(f"{sum(map(FullDisk.needs_room, names))} steps of the retry need room")
         assert broken == {}
 
 

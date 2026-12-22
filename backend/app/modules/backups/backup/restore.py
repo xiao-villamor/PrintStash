@@ -273,16 +273,22 @@ def _restore(backup_id: str, *, source_ref: str | None) -> int:
                 )
                 if restore_cache_path is not None:
                     if str(restore_cache_path) not in journal_state.cache_paths:
-                        _restore_journal_module._append_restore_journal(
-                            journal_path,
-                            {
-                                "event": "cache_pinned",
-                                "cache_path": str(restore_cache_path),
-                                **_restore_journal_module._journal_binding(
-                                    journal_state.started
-                                ),
-                            },
-                        )
+                        try:
+                            _restore_journal_module._append_restore_journal(
+                                journal_path,
+                                {
+                                    "event": "cache_pinned",
+                                    "cache_path": str(restore_cache_path),
+                                    **_restore_journal_module._journal_binding(
+                                        journal_state.started
+                                    ),
+                                },
+                            )
+                        except Exception:
+                            _restore_journal_module._abandon_restore_journal(
+                                journal_path, journal_state
+                            )
+                            raise
                         journal_state.cache_paths.add(str(restore_cache_path))
                 operation_nonce = str(
                     journal_state.started.get("operation_nonce", operation_nonce)
@@ -374,10 +380,9 @@ def _restore(backup_id: str, *, source_ref: str | None) -> int:
                         journal_state=journal_state,
                     )
                 except Exception:
-                    if not _restore_journal_module._journal_has_mutation_evidence(
-                        journal_state
-                    ):
-                        _restore_journal_module._remove_restore_journal(journal_path)
+                    _restore_journal_module._abandon_restore_journal(
+                        journal_path, journal_state
+                    )
                     raise
                 db_swapped = False
                 try:
@@ -534,11 +539,17 @@ def _restore(backup_id: str, *, source_ref: str | None) -> int:
                 )
             raise
     finally:
-        if capacity_claim is not None and not maintenance_required:
-            capacity_claim.release()
-        if not maintenance_required and not _recovery_module._restore_journal_pending():
-            if restore_cache_path is not None:
+        settled = (
+            not maintenance_required and not _recovery_module._restore_journal_pending()
+        )
+        try:
+            if capacity_claim is not None and not maintenance_required:
+                capacity_claim.release()
+            if settled and restore_cache_path is not None:
                 _caches_module.cleanup_backup_cache(restore_cache_path)
+        except Exception:
+            logger.exception("restore left space reserved or a cached archive behind")
+        if settled:
             end_restore_maintenance()
         else:
             logger.critical(
