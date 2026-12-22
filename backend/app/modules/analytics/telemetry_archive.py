@@ -107,9 +107,14 @@ def _ledger_batches(source: LedgerLines) -> Iterator[list[LedgerRow]]:
 
 
 def validate_ledger(source: LedgerLines, count: int) -> None:
+    """Refuse a ledger restore could not install.
+
+    A timestamp whose UTC instant falls outside the calendar parses, and then
+    raises ``OverflowError`` when it is converted.
+    """
     try:
         actual = sum(len(batch) for batch in _ledger_batches(source))
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         raise RuntimeError("backup_telemetry_invalid") from exc
     if actual != count:
         raise RuntimeError("backup_telemetry_invalid")

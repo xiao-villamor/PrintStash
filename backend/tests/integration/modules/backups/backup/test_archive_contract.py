@@ -584,6 +584,14 @@ class TestTelemetryRows:
             pytest.param(_carry_ledger(ROW, LATER | {"state": "?"}), id="last-row"),
             pytest.param(_carry_ledger(LATER, ROW), id="out-of-order"),
             pytest.param(_carry_ledger(ROW, count=2), id="missing-row"),
+            pytest.param(
+                _carry_ledger(ROW | {"sampled_at": "0001-01-01T00:00:00+14:00"}),
+                id="before-the-first-instant",
+            ),
+            pytest.param(
+                _carry_ledger(ROW | {"sampled_at": "9999-12-31T23:59:59-14:00"}),
+                id="after-the-last-instant",
+            ),
         ],
     )
     def test_rows_restore_could_not_install_fail_verification(

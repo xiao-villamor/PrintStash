@@ -92,15 +92,7 @@ def _wrong_database(payload: bytes) -> bytes:
     return pack(members)
 
 
-def altered(payload: bytes) -> bytes:
-    """Another intact archive: only a receipt can tell it from the original."""
-    members = unpack(_wrong_database(payload))
-    database = next(body for info, body in members if info.name == "db.sqlite3")
-    manifest = manifest_of(payload)
-    manifest["database"] = {
-        "size": len(database),
-        "sha256": hashlib.sha256(database).hexdigest(),
-    }
+def _with_manifest(members: list[Member], manifest: dict) -> bytes:
     return pack(
         [
             (
@@ -109,6 +101,36 @@ def altered(payload: bytes) -> bytes:
             )
             for info, body in members
         ]
+    )
+
+
+def declaring_database(payload: bytes, declared: object) -> bytes:
+    """The same archive with another statement about its database."""
+    return _with_manifest(
+        unpack(payload), manifest_of(payload) | {"database": declared}
+    )
+
+
+def undeclared_database(payload: bytes) -> bytes:
+    """What 0.17.1 wrote: a version 3 manifest that says nothing of its database."""
+    manifest = manifest_of(payload)
+    del manifest["database"]
+    return _with_manifest(unpack(payload), manifest)
+
+
+def broken_telemetry(payload: bytes) -> bytes:
+    """Declare a telemetry ledger the archive does not carry."""
+    manifest = manifest_of(payload) | {"analytics_telemetry": {}}
+    return _with_manifest(unpack(payload), manifest)
+
+
+def altered(payload: bytes) -> bytes:
+    """Another intact archive: only a receipt can tell it from the original."""
+    changed = _wrong_database(payload)
+    database = next(body for info, body in unpack(changed) if info.name == "db.sqlite3")
+    return declaring_database(
+        changed,
+        {"size": len(database), "sha256": hashlib.sha256(database).hexdigest()},
     )
 
 
@@ -215,6 +237,12 @@ UNLISTED_DAMAGE: dict[str, Damage] = {
 }
 
 DAMAGE = LISTED_DAMAGE | UNLISTED_DAMAGE
+
+
+CONTRADICTED_DATABASE: dict[str, Damage] = {
+    "replaced-database": _wrong_database,
+    "malformed-declaration": lambda payload: declaring_database(payload, "intact"),
+}
 
 
 def own_damaged_copy(env: BackupEnv, archive: Path, payload: bytes) -> None:

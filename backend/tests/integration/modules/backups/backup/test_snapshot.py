@@ -16,6 +16,7 @@ import pytest
 from sqlalchemy import create_engine, make_url, text
 from sqlmodel import Session, SQLModel
 
+import app.modules.backups.backup.archive_format as archive_format
 from alembic import command
 from app.core.config import _overlay
 from app.db.migrate import _alembic_config
@@ -25,7 +26,7 @@ from app.db.session import (
     override_session_factory,
 )
 from app.db.url import normalize_database_url
-from app.modules.backups.backup import snapshot
+from app.modules.backups.backup import creation, snapshot
 from tests.containers import postgres_url
 from tests.factories import (
     build_embedding_space,
@@ -34,6 +35,12 @@ from tests.factories import (
     build_model,
     build_passage_vector,
 )
+from tests.integration._backup_damage import (
+    DAMAGE,
+    broken_telemetry,
+    undeclared_database,
+)
+from tests.integration._backup_harness import BackupEnv, seed_model_with_blob
 
 
 def _wal_database(path: Path) -> Path:
@@ -88,6 +95,86 @@ class TestSnapshotValidation:
                 "live.db-shm",
                 "live.db-wal",
             }
+
+
+@pytest.mark.usefixtures("without_garbage_collection")
+class TestSqliteSnapshot:
+    @pytest.fixture
+    def live(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """A vault in WAL mode that nothing else has open."""
+        (tmp_path / "live").mkdir()
+        database = _wal_database(tmp_path / "live" / "vault.db")
+        monkeypatch.setitem(_overlay, "db_url", f"sqlite:///{database}")
+        monkeypatch.setitem(_overlay, "backup_dir", tmp_path / "backups")
+        return database
+
+    def test_a_snapshot_in_use_holds_no_connection_to_the_vault(
+        self, live: Path
+    ) -> None:
+        with snapshot._sqlite_snapshot_file():
+            assert [path.name for path in live.parent.iterdir()] == [live.name]
+
+    def test_a_snapshot_in_use_has_closed_every_connection_it_opened(
+        self, live: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        opened: list[sqlite3.Connection] = []
+        connect = sqlite3.connect
+
+        def remember(*args, **kwargs) -> sqlite3.Connection:
+            opened.append(connect(*args, **kwargs))
+            return opened[-1]
+
+        monkeypatch.setattr(sqlite3, "connect", remember)
+
+        with snapshot._sqlite_snapshot_file():
+            assert len(opened) == 3
+            for connection in opened:
+                with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+                    connection.execute("SELECT 1")
+
+
+class TestCreatedArchive:
+    def test_a_database_changed_while_archiving_fails_the_backup(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The snapshot changes after its digest was taken, keeping its length."""
+        measure = archive_format._sha256_path
+
+        def measure_then_change(path: Path) -> str:
+            digest = measure(path)
+            if path.name.startswith(".printstash-db-snapshot-"):
+                with closing(sqlite3.connect(path)) as connection, connection:
+                    connection.execute("PRAGMA user_version = 4242")
+            return digest
+
+        monkeypatch.setattr(archive_format, "_sha256_path", measure_then_change)
+
+        with pytest.raises(RuntimeError, match="^backup_database_changed$"):
+            creation.create_backup()
+
+        assert list(backup_env.backup_dir.glob("*.tar.gz")) == []
+
+    def test_a_new_archive_must_declare_its_database(
+        self, backup_env: BackupEnv
+    ) -> None:
+        archive = Path(creation.create_backup().path)
+        archive.write_bytes(undeclared_database(archive.read_bytes()))
+
+        with pytest.raises(RuntimeError, match="^backup_manifest_invalid$"):
+            snapshot._validate_created_archive_payload(archive)
+
+    def test_the_database_is_judged_before_the_telemetry_behind_it(
+        self, backup_env: BackupEnv
+    ) -> None:
+        """Members are read in archive order, so nothing is decompressed twice."""
+        seed_model_with_blob(backup_env, name="Ordered", content=b"solid ordered\n")
+        archive = Path(creation.create_backup().path)
+        archive.write_bytes(
+            DAMAGE["wrong-database"](broken_telemetry(archive.read_bytes()))
+        )
+
+        with pytest.raises(RuntimeError, match="^backup_database_changed$"):
+            snapshot._validate_created_archive_payload(archive)
 
 
 @pytest.fixture

@@ -3,13 +3,15 @@
 import hashlib
 import io
 from dataclasses import dataclass
+from pathlib import Path
 
 import boto3
 import pytest
 from botocore.stub import Stubber
 
-from app.modules.backups.backup import contracts, targets
+from app.modules.backups.backup import contracts, creation, targets
 from tests.factories import build_owned_storage_object
+from tests.integration._backup_harness import seed_model_with_blob
 
 
 @dataclass
@@ -46,6 +48,13 @@ class RemoteArchive:
             "get_object", self.response(Body=body, **changes), self.locator
         )
         return body
+
+
+@pytest.fixture
+def archive_bytes(backup_env) -> bytes:
+    """One real archive of a vault holding one model."""
+    seed_model_with_blob(backup_env, name="Uploaded", content=b"solid uploaded\n")
+    return Path(creation.create_backup().path).read_bytes()
 
 
 @pytest.fixture

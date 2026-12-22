@@ -7,6 +7,7 @@ pin both sides to the same configured connection and exact remote object identit
 
 import hashlib
 import io
+from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,12 +18,20 @@ import app.modules.backups.backup.adoption as backup_adoption
 import app.modules.backups.backup.catalogue as backup_catalogue
 import app.modules.backups.backup.creation as backup_creation
 import app.modules.backups.backup.targets as backup_targets
+from app.db.models import OwnedStorageObject, StorageObjectState
 from app.modules.backups import backup_destination
+from app.modules.backups.backup.publications import reconcile_backup_publications
 from app.modules.backups.backup_destination import RemoteBackupDestination
 from app.modules.storage.remote_io import RemoteEntry
 from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
     StorageObjectInfo,
+)
+from tests.factories import build_owned_storage_object
+from tests.integration._backup_damage import (
+    CONTRADICTED_DATABASE,
+    Damage,
+    undeclared_database,
 )
 from tests.integration._backup_harness import BackupEnv
 
@@ -651,3 +660,66 @@ class TestVerifiedOpenDalDownload:
                 session.get(OwnedStorageObject, row_id).state
                 == StorageObjectState.COMMITTED
             )
+
+
+class TestInterruptedOpenDalUpload:
+    @pytest.fixture
+    def interrupted(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> Callable[[bytes], int]:
+        """The object arrived, and the process stopped before recording it."""
+
+        def leave(content: bytes) -> int:
+            key = "gdrive/PrintStash/printstash-backups/printstash-backup-abc123.tar.gz"
+            destination = _remote_destination(key, content)
+            monkeypatch.setattr(
+                backup_destination, "configured_destinations", lambda: [destination]
+            )
+            with backup_env.new_session() as session:
+                row_id = build_owned_storage_object(
+                    session,
+                    backend=destination.backend.backend_name,
+                    namespace=destination.namespace,
+                    key=key,
+                    object_kind="backup",
+                    state=StorageObjectState.PENDING,
+                    provider_ref=destination.provider_ref,
+                    sha256=hashlib.sha256(content).hexdigest(),
+                    size_bytes=len(content),
+                ).id
+            assert row_id is not None
+            return row_id
+
+        return leave
+
+    def test_an_archive_older_than_the_declaration_is_committed(
+        self,
+        backup_env: BackupEnv,
+        archive_bytes: bytes,
+        interrupted: Callable[[bytes], int],
+    ) -> None:
+        row_id = interrupted(undeclared_database(archive_bytes))
+
+        reconcile_backup_publications(ownership_id=row_id)
+
+        with backup_env.new_session() as session:
+            row = session.get_one(OwnedStorageObject, row_id)
+            assert row.state is StorageObjectState.COMMITTED
+
+    @pytest.mark.parametrize(
+        "damage", CONTRADICTED_DATABASE.values(), ids=CONTRADICTED_DATABASE
+    )
+    def test_a_database_the_manifest_contradicts_is_blocked(
+        self,
+        backup_env: BackupEnv,
+        archive_bytes: bytes,
+        interrupted: Callable[[bytes], int],
+        damage: Damage,
+    ) -> None:
+        row_id = interrupted(damage(archive_bytes))
+
+        reconcile_backup_publications(ownership_id=row_id)
+
+        with backup_env.new_session() as session:
+            row = session.get_one(OwnedStorageObject, row_id)
+            assert row.state is StorageObjectState.BLOCKED

@@ -248,7 +248,19 @@ def _add_file_to_tar(tar: tarfile.TarFile, key: str, arcname: str) -> int:
 
 
 def _validate_created_archive_payload(archive_path: Path) -> None:
-    """Prove the completed archive contains the exact v2 manifest bytes."""
+    """Prove a new archive, which must also declare its database."""
+    manifest = _validate_archive_payload(archive_path)
+    if "database" not in manifest:
+        raise RuntimeError("backup_manifest_invalid")
+
+
+def _validate_archive_payload(archive_path: Path) -> dict:
+    """Prove an archive carries the bytes its manifest declares, and return it.
+
+    Another release may have written it, and those before the database
+    declaration made none. Members are judged in archive order, because going
+    back to an earlier one decompresses the archive again.
+    """
     with tarfile.open(archive_path, mode="r:gz") as archive:
         manifests = archive.getmembers()
         manifest_members = [
@@ -267,17 +279,9 @@ def _validate_created_archive_payload(archive_path: Path) -> None:
             or manifest.get("version") != _contracts_module.MANIFEST_VERSION
         ):
             raise RuntimeError("backup_manifest_invalid")
-        from app.modules.backups.backup.archive_format import _verify_telemetry_member
-
-        _verify_telemetry_member(archive, manifest)
-        database = _archive_format_module._database_evidence(manifest)
-        archived = archive.extractfile("db.sqlite3")
-        if (
-            database is None
-            or archived is None
-            or _archive_format_module._sha256_stream(archived) != database.sha256
-        ):
-            raise RuntimeError("backup_database_changed")
+        if "database" in manifest:
+            _validate_declared_database(archive, manifest)
+        _archive_format_module._verify_telemetry_member(archive, manifest)
         entries = manifest.get("files")
         if not isinstance(entries, list):
             raise RuntimeError("backup_manifest_invalid")
@@ -309,6 +313,19 @@ def _validate_created_archive_payload(archive_path: Path) -> None:
                 digest.update(chunk)
             if digest.hexdigest() != expected_sha256:
                 raise RuntimeError("backup_blob_hash_changed")
+    return manifest
+
+
+def _validate_declared_database(archive: tarfile.TarFile, manifest: dict) -> None:
+    declared = _archive_format_module._database_evidence(manifest)
+    if declared is None:
+        raise RuntimeError("backup_manifest_invalid")
+    source = archive.extractfile("db.sqlite3")
+    if (
+        source is None
+        or _archive_format_module._sha256_stream(source) != declared.sha256
+    ):
+        raise RuntimeError("backup_database_changed")
 
 
 def _dispose_session_engine() -> None:
