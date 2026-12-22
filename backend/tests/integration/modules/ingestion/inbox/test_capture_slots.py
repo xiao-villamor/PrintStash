@@ -80,7 +80,7 @@ from app.modules.work.jobs import jobs
 from app.modules.work.jobs import jobs as registry
 from app.runtime.engine.inline import InlineJobEngine
 from app.schemas.inbox import CaptureUploadSlotsCreate, InboxImportRequest
-from tests.factories import build_job, build_model, build_user
+from tests.factories import build_job, build_model, build_user, publish_source_cover
 
 
 @pytest.fixture(autouse=True)
@@ -879,7 +879,7 @@ class TestCleanupCaptureSlots:
         original_key = original_bytes = None
         db_session.commit()
         if not created:
-            original = source_covers.put(
+            original = publish_source_cover(
                 db_session,
                 backend,
                 provenance_source_id=source.id,

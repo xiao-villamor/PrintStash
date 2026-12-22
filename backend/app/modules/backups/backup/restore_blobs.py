@@ -256,7 +256,6 @@ def _sync_restored_storage_identity(database_path: Path) -> None:
 
 def apply_staged_blobs(
     blobs: list[StagedBlob],
-    rollback_dir: Path,
     *,
     journal_path: Path,
     journal_state: RestoreJournalState,
@@ -272,7 +271,6 @@ def apply_staged_blobs(
     A journal that announces the swap takes no more records about files. A retry
     that finds one of them gone writes it again under the record it already has.
     """
-    del rollback_dir
     backend = get_backend()
     applied: list[AppliedBlob] = []
     created: list[AppliedBlob] = []
@@ -300,9 +298,7 @@ def apply_staged_blobs(
         if not stored_blob_matches(blob):
             raise RestoreConflictError("restore_destination_changed")
 
-    backend.discard_interrupted_creates(
-        journal_state.intents.keys() - journal_state.published.keys()
-    )
+    backend.discard_interrupted_creates(journal_state.unproven_keys())
 
     # Complete collision preflight before recording adoption intent. This
     # keeps a later conflicting key from leaving partial restore evidence.

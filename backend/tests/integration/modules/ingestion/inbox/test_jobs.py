@@ -334,6 +334,7 @@ class TestSourceCoverCompletionFence:
         from app.modules.library import source_covers
         from app.modules.storage.storage_backend.runtime import get_backend
         from app.modules.work.contracts import JobExecution
+        from tests.factories import publish_source_cover
 
         model = make_model()
         source = make_provenance_source(model)
@@ -348,7 +349,7 @@ class TestSourceCoverCompletionFence:
         key = None
         original_bytes = None
         if existing:
-            written = source_covers.put(
+            written = publish_source_cover(
                 db_session,
                 backend,
                 provenance_source_id=source_id,

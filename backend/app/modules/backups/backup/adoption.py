@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
@@ -299,7 +299,7 @@ def discover_unowned_opendal_backups() -> list[dict[str, object]]:
                             == destination.backend.backend_name,
                             OwnedStorageObject.namespace == destination.namespace,
                             OwnedStorageObject.provider_ref == destination.provider_ref,
-                            OwnedStorageObject.object_kind.in_(  # type: ignore[union-attr]
+                            col(OwnedStorageObject.object_kind).in_(
                                 ("backup", "backup-legacy")
                             ),
                             OwnedStorageObject.state == StorageObjectState.COMMITTED,
@@ -405,9 +405,7 @@ def adopt_opendal_backup(
                 OwnedStorageObject.namespace == destination.namespace,
                 OwnedStorageObject.key == key,
                 OwnedStorageObject.provider_ref == destination.provider_ref,
-                OwnedStorageObject.object_kind.in_(  # type: ignore[union-attr]
-                    ("backup", "backup-legacy")
-                ),
+                col(OwnedStorageObject.object_kind).in_(("backup", "backup-legacy")),
                 OwnedStorageObject.state == StorageObjectState.COMMITTED,
             )
         ).first()
@@ -473,8 +471,8 @@ def adopt_s3_backup(
                 OwnedStorageObject.namespace == namespace,
                 OwnedStorageObject.key == key,
                 (
-                    (OwnedStorageObject.provider_ref == target.provider_ref)
-                    | OwnedStorageObject.provider_ref.is_(None)  # type: ignore[union-attr]
+                    (col(OwnedStorageObject.provider_ref) == target.provider_ref)
+                    | col(OwnedStorageObject.provider_ref).is_(None)
                 ),
             )
         ).first()

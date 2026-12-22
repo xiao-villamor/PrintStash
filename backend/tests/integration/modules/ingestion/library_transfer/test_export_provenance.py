@@ -39,11 +39,11 @@ from app.modules.ingestion.library_transfer import (
     provenance_contexts,
     provenance_sidecar,
 )
-from app.modules.library import provenance, source_covers
+from app.modules.library import provenance
 from app.modules.media.source_cover_processing import process_source_cover_upload
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.schemas.provenance import CaptureManifestV2
-from tests.factories import build_file
+from tests.factories import build_file, publish_source_cover
 from tests.factories.capture import capture_source
 from tests.integration.modules.ingestion.library_transfer._archives import (
     rewrite_manifest,
@@ -307,7 +307,7 @@ class TestBuildProvenance:
         by_url = _capture(db_session, file_row, "cube", by_url=True)
         for source, colors in ((with_id, ["red"]), (by_url, ["blue", "green"])):
             for position, color in enumerate(colors):
-                source_covers.put(
+                publish_source_cover(
                     db_session,
                     get_backend(),
                     provenance_source_id=source.id,

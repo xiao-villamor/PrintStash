@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from botocore.exceptions import BotoCoreError, ClientError
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.logging import get_logger
@@ -85,9 +85,7 @@ def _receipt_sha256(archive: Path) -> str | None:
             select(OwnedStorageObject).where(
                 OwnedStorageObject.backend == "local",
                 OwnedStorageObject.key == str(archive),
-                OwnedStorageObject.object_kind.in_(  # type: ignore[union-attr]
-                    ("backup", "backup-legacy")
-                ),
+                col(OwnedStorageObject.object_kind).in_(("backup", "backup-legacy")),
                 OwnedStorageObject.state == StorageObjectState.COMMITTED,
             )
         ).all()

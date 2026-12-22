@@ -12,8 +12,7 @@ keys that are meant to be the same source silently become two sources, and every
 The cover is the one piece of this that owns bytes, and they are **private to the
 instance** — reachable only through the API, never by storage key. `build_cover`
 records the row; a test that needs the bytes to actually exist on the backend
-should publish them through `source_covers.put`, which is the path that takes an
-ownership receipt.
+should publish them with `publish_source_cover`, which takes an ownership receipt.
 """
 
 from __future__ import annotations
@@ -32,6 +31,8 @@ from app.db.models import (
     ModelSourceCover,
     ProvenanceCapture,
 )
+from app.modules.library import source_covers
+from app.modules.storage.storage_backend.contracts import StorageBackend
 from tests.factories._support import nth, save, unique_hash
 
 
@@ -129,3 +130,31 @@ def build_cover(
         session,
         ModelSourceCover(provenance_source_id=source.id, **overrides),
     )
+
+
+def publish_source_cover(
+    session: Session,
+    backend: StorageBackend,
+    *,
+    provenance_source_id: int,
+    actor_id: int | None,
+    data: bytes,
+    content_type: str | None,
+    position: int = 0,
+) -> source_covers.SourceCoverWrite:
+    """Publish one cover as an import does: prepare it, then adopt its evidence.
+
+    The caller commits, so a test can stop between the publication and the commit.
+    """
+    write = source_covers.prepare_put(
+        session,
+        backend,
+        provenance_source_id=provenance_source_id,
+        actor_id=actor_id,
+        data=data,
+        content_type=content_type,
+        position=position,
+    )
+    session.flush()
+    source_covers.adopt_write(session, write)
+    return write

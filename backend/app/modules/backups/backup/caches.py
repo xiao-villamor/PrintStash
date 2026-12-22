@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timezone
 from pathlib import Path
 
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -48,11 +48,11 @@ def reconcile_backup_caches(limit: int = 100) -> int:
             .where(
                 OwnedStorageObject.backend == "local",
                 OwnedStorageObject.object_kind == "backup-cloud-cache",
-                OwnedStorageObject.state.in_(
+                col(OwnedStorageObject.state).in_(
                     (StorageObjectState.PENDING, StorageObjectState.COMMITTED)
                 ),
             )
-            .order_by(OwnedStorageObject.id.asc())  # type: ignore[attr-defined]
+            .order_by(col(OwnedStorageObject.id).asc())
             .limit(limit)
         ).all()
         for row in rows:
@@ -148,7 +148,7 @@ def cache_ownership_for_path(path: Path) -> OwnedStorageObject | None:
                 OwnedStorageObject.namespace == namespace,
                 OwnedStorageObject.key == str(path),
                 OwnedStorageObject.object_kind == "backup-cloud-cache",
-                OwnedStorageObject.state.in_(
+                col(OwnedStorageObject.state).in_(
                     (StorageObjectState.PENDING, StorageObjectState.COMMITTED)
                 ),
             )

@@ -43,6 +43,7 @@ import app.modules.backups.backup.recovery as backup_recovery
 import app.modules.backups.backup.restore as backup_restore
 import app.modules.backups.backup.restore_blobs as backup_restore_blobs
 import app.modules.backups.backup.restore_journal as backup_restore_journal
+import app.modules.backups.backup.restore_phases as backup_restore_phases
 import app.modules.backups.backup.snapshot as backup_snapshot
 import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
@@ -3283,7 +3284,7 @@ class TestStageRestoreArchive:
         # database is created without Alembic's historical index backfills.
         # Keep this test focused on v1 archive compatibility; migration parity
         # is covered by the released-revision migration fixtures.
-        monkeypatch.setattr(backup_restore, "run_migrations", lambda _url: None)
+        monkeypatch.setattr(backup_restore_phases, "run_migrations", lambda _url: None)
 
         backup_restore.restore_backup(meta.id)
 
@@ -4205,7 +4206,6 @@ class TestRestoreDatabase:
         ):
             backup_restore_blobs.apply_staged_blobs(
                 [blob, blob],
-                backup_env.root / "rollback",
                 journal_path=journal,
                 journal_state=journal_state,
             )

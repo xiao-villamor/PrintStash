@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -36,7 +36,7 @@ def _committed_backup_keys(
     with get_session_factory().session() as session:
         statement = select(OwnedStorageObject.key).where(
             OwnedStorageObject.backend == backend,
-            OwnedStorageObject.object_kind.in_(("backup", "backup-legacy")),
+            col(OwnedStorageObject.object_kind).in_(("backup", "backup-legacy")),
             OwnedStorageObject.state == StorageObjectState.COMMITTED,
         )
         if namespace is not None:
@@ -53,8 +53,8 @@ def s3_ownership_rows(
     with get_session_factory().session() as session:
         statement = select(OwnedStorageObject).where(
             OwnedStorageObject.backend == "backup-s3",
-            OwnedStorageObject.object_kind.in_(("backup", "backup-legacy")),
-            OwnedStorageObject.state.in_(
+            col(OwnedStorageObject.object_kind).in_(("backup", "backup-legacy")),
+            col(OwnedStorageObject.state).in_(
                 (StorageObjectState.COMMITTED, StorageObjectState.BLOCKED)
             ),
         )
@@ -145,7 +145,7 @@ def _list_s3_backups() -> list[BackupMeta]:
                     or (not ownership.version_id and not ownership.etag)
                 ):
                     continue
-                if not target.holds(ownership):
+                if not target.holds(ownership) or ownership.size_bytes is None:
                     continue
                 # Listing is a metadata operation. The durable ledger
                 # already carries the archive's content hash and exact
@@ -169,7 +169,7 @@ def _list_s3_backups() -> list[BackupMeta]:
                 meta.id = backup_id_from_archive_name(listed.name)
                 meta.path = listed.key
                 meta.location = "s3"
-                meta.size_bytes = int(ownership.size_bytes)
+                meta.size_bytes = ownership.size_bytes
                 meta.archive_sha256 = ownership.sha256
                 meta.provider_ref = ownership.provider_ref
                 meta.namespace = listed.namespace
@@ -200,7 +200,9 @@ def _list_opendal_backups() -> list[BackupMeta]:
                         OwnedStorageObject.backend == destination.backend.backend_name,
                         OwnedStorageObject.namespace == destination.namespace,
                         OwnedStorageObject.provider_ref == destination.provider_ref,
-                        OwnedStorageObject.object_kind.in_(("backup", "backup-legacy")),
+                        col(OwnedStorageObject.object_kind).in_(
+                            ("backup", "backup-legacy")
+                        ),
                         OwnedStorageObject.state == StorageObjectState.COMMITTED,
                     )
                 ).all()

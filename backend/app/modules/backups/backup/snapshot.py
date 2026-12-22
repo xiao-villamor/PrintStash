@@ -100,7 +100,7 @@ def sqlite_snapshot_file() -> Iterator[Path]:
     os.close(fd)
     snapshot_path = Path(raw_name)
     try:
-        if postgres:
+        if db_path is None:
             from app.modules.administration.database_transfer import snapshot_postgres
 
             destination = create_engine(
@@ -108,7 +108,7 @@ def sqlite_snapshot_file() -> Iterator[Path]:
             )
             try:
                 with get_session_factory().scoped_session() as session:
-                    source = session.get_bind()
+                    source = session.get_bind().engine
                 snapshot_postgres(source, destination)
             finally:
                 destination.dispose()
@@ -155,13 +155,13 @@ def restore_database_from_path(source_path: Path) -> None:
     # transaction instead of replaying a stale sidecar over a raw file swap.
     _dispose_session_engine()
     try:
-        if postgres:
+        if db_path is None:
             from app.modules.administration.database_transfer import restore_postgres
 
             source = create_engine(f"sqlite:///{source_path}", hide_parameters=True)
             try:
                 with get_session_factory().scoped_session() as session:
-                    target = session.get_bind()
+                    target = session.get_bind().engine
                 restore_postgres(source, target)
             finally:
                 source.dispose()

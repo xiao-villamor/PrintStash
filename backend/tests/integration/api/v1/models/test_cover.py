@@ -8,6 +8,7 @@ import pytest
 
 from app.db.models import CollectionRole
 from app.modules.media.thumbnail_publication import point_at
+from tests.factories import publish_source_cover
 from tests.factories.content import png
 
 
@@ -483,11 +484,10 @@ class TestGalleryChosenCover:
     def test_chosen_cover_survives_gallery_replacement(
         self, client, auth_headers, db_session, model, make_provenance_source
     ):
-        from app.modules.library import source_covers
         from app.modules.storage.storage_backend.runtime import get_backend
 
         source = make_provenance_source(model)
-        source_covers.put(
+        publish_source_cover(
             db_session,
             get_backend(),
             provenance_source_id=source.id,
@@ -505,7 +505,7 @@ class TestGalleryChosenCover:
         assert selected.status_code == 200, selected.text
         chosen = selected.json()["thumbnail_url"]
         before = client.get(chosen, headers=auth_headers).content
-        source_covers.put(
+        publish_source_cover(
             db_session,
             get_backend(),
             provenance_source_id=source.id,

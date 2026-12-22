@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import os
 import secrets
-from dataclasses import dataclass, field, replace
+from collections.abc import Mapping, Set
+from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
@@ -40,18 +41,48 @@ class AppliedBlob:
     generation: int
 
 
-@dataclass(frozen=True)
+@dataclass
 class RestoreJournalState:
-    """What a journal proves about the restore that writes it."""
+    """What the records of a journal prove about the restore that writes it.
+
+    It changes only by learning a record: one read from the journal, or one the
+    journal has just taken. So it never claims a transition the disk does not have.
+    """
 
     started: dict[str, object]
-    intents: dict[str, dict[str, object]]
-    published: dict[str, dict[str, object]]
-    generations: dict[str, int]
-    database_swap_intent: bool = False
-    database_active: bool = False
-    complete: bool = False
-    cache_paths: set[str] = field(default_factory=set)
+    _intents: dict[str, dict[str, object]] = field(default_factory=dict, init=False)
+    _published: dict[str, dict[str, object]] = field(default_factory=dict, init=False)
+    _generations: dict[str, int] = field(default_factory=dict, init=False)
+    _cache_paths: set[str] = field(default_factory=set, init=False)
+    _database_swap_intent: bool = field(default=False, init=False)
+    _database_active: bool = field(default=False, init=False)
+    _complete: bool = field(default=False, init=False)
+
+    @property
+    def intents(self) -> Mapping[str, dict[str, object]]:
+        """The open announcement of each file."""
+        return self._intents
+
+    @property
+    def published(self) -> Mapping[str, dict[str, object]]:
+        """The proof of each announced file that was put in place."""
+        return self._published
+
+    @property
+    def cache_paths(self) -> Set[str]:
+        return self._cache_paths
+
+    @property
+    def database_swap_intent(self) -> bool:
+        return self._database_swap_intent
+
+    @property
+    def database_active(self) -> bool:
+        return self._database_active
+
+    @property
+    def complete(self) -> bool:
+        return self._complete
 
     def intends(self, blob: StagedBlob) -> bool:
         """Whether the open intent for this key describes exactly these bytes."""
@@ -61,6 +92,49 @@ class RestoreJournalState:
     def generation_of(self, key: str) -> int:
         """The generation of the open intent for this key."""
         return _journal_generation(self.intents[key])
+
+    def next_generation_of(self, key: str) -> int:
+        """The generation this key gets when it is announced again."""
+        return self._generations.get(key, 0) + 1
+
+    def unproven_keys(self) -> set[str]:
+        """The files that were announced and may be half written."""
+        return self._intents.keys() - self._published.keys()
+
+    def proves_exactly(self, blobs: list[StagedBlob]) -> bool:
+        """Whether these files, and no others, were put in place."""
+        return self._published.keys() == {blob.key for blob in blobs}
+
+    def restores_archive(self, archive_sha256: str | None) -> bool:
+        """Whether this is the archive the restore began with."""
+        expected = self.started.get("archive_sha256")
+        return isinstance(expected, str) and archive_sha256 == expected
+
+    def _learn(self, event: dict[str, object]) -> None:
+        """Take in one valid record.
+
+        A complete record proves an announced swap even without its acknowledgement.
+        Up to 0.17.1 a swap that SQLite reported as failed was never acknowledged.
+        """
+        name = event["event"]
+        key = str(event.get("key"))
+        if name == "cache_pinned":
+            self._cache_paths.add(str(event["cache_path"]))
+        elif name == "intent":
+            self._intents[key] = event
+            self._generations[key] = _journal_generation(event)
+        elif name == "published":
+            self._published[key] = event
+        elif name == "retracted":
+            self._intents.pop(key, None)
+            self._published.pop(key, None)
+        elif name == "database_swap_intent":
+            self._database_swap_intent = True
+        elif name == "database_active":
+            self._database_active = True
+        elif name == "complete":
+            self._database_active = self._database_swap_intent
+            self._complete = True
 
 
 def _journal_has_mutation_evidence(
@@ -237,6 +311,16 @@ def stage_restore_marker(
         os.close(fd)
 
 
+def stage_marker_of(state: RestoreJournalState, database_path: Path) -> None:
+    """Put into a private database the marker that will prove this journal's swap."""
+    stage_restore_marker(
+        database_path,
+        str(state.started["backup_id"]),
+        operation_nonce=str(state.started["operation_nonce"]),
+        archive_sha256=str(state.started["archive_sha256"]),
+    )
+
+
 def _active_restore_marker(
     backup_id: str,
     *,
@@ -285,6 +369,13 @@ def marker_is_active(state: RestoreJournalState) -> bool | None:
 
 
 def load_restore_journal(path: Path) -> RestoreJournalState:
+    """Read what a journal proves, or refuse one that no restore could write.
+
+    Up to 0.17.1 a restore whose swap SQLite reported as failed wrote ``complete``
+    without ``database_active``. It had asked the marker first, so ``complete``
+    after a swap intent stands for both. A retry asks the marker again before it
+    believes either.
+    """
     try:
         raw_lines = _finished_records(path.read_bytes()).splitlines()
         events = [json.loads(line.decode("utf-8")) for line in raw_lines]
@@ -372,17 +463,10 @@ def load_restore_journal(path: Path) -> RestoreJournalState:
         started["archive_sha256"] = archive_sha
         if provider_ref is not None:
             started["provider_ref"] = provider_ref
-    intents: dict[str, dict[str, object]] = {}
-    published: dict[str, dict[str, object]] = {}
-    generations: dict[str, int] = {}
-    database_swap_intent = False
-    database_active = False
-    complete = False
-    cache_paths: set[str] = set()
-    lifecycle_closed = False
+    state = RestoreJournalState(started)
     for event_index, event in enumerate(events[1:], start=1):
         event_name = event.get("event")
-        if complete:
+        if state.complete:
             raise RestoreConflictError("restore_journal_invalid")
         if raw_started.get("version") == _RESTORE_JOURNAL_VERSION and event_name in {
             "database_swap_intent",
@@ -413,10 +497,8 @@ def load_restore_journal(path: Path) -> RestoreJournalState:
             raise RestoreConflictError("restore_journal_invalid")
         if event_name == "database_swap_intent":
             if (
-                database_swap_intent
-                or database_active
-                or lifecycle_closed
-                or any(key not in published for key in intents)
+                state.database_swap_intent
+                or state.unproven_keys()
                 or event.get("backup_id") != started.get("backup_id")
                 or event.get("operation_nonce") != started.get("operation_nonce")
                 or event.get("archive_sha256") != started.get("archive_sha256")
@@ -426,8 +508,7 @@ def load_restore_journal(path: Path) -> RestoreJournalState:
                 )
             ):
                 raise RestoreConflictError("restore_journal_invalid")
-            database_swap_intent = True
-            lifecycle_closed = True
+            state._learn(event)
             continue
         if event_name == "journal_upgrade":
             # Validated above, and a second upgrade was rejected there.
@@ -446,21 +527,21 @@ def load_restore_journal(path: Path) -> RestoreJournalState:
                 )
             ):
                 raise RestoreConflictError("restore_journal_invalid")
-            if cache_path in cache_paths:
+            if cache_path in state.cache_paths:
                 raise RestoreConflictError("restore_journal_invalid")
-            cache_paths.add(cache_path)
+            state._learn(event)
             continue
         if event_name == "database_active":
             if (
-                not database_swap_intent
-                or database_active
+                not state.database_swap_intent
+                or state.database_active
                 or event.get("backup_id") != started.get("backup_id")
                 or event.get("operation_nonce") != started.get("operation_nonce")
                 or event.get("archive_sha256") != started.get("archive_sha256")
                 or event.get("provider_ref") != started.get("provider_ref")
             ):
                 raise RestoreConflictError("restore_journal_invalid")
-            database_active = True
+            state._learn(event)
             continue
         if event_name not in {"intent", "published", "retracted", "complete"}:
             raise RestoreConflictError("restore_journal_invalid")
@@ -479,42 +560,28 @@ def load_restore_journal(path: Path) -> RestoreJournalState:
         ):
             raise RestoreConflictError("restore_journal_invalid")
         if event_name == "complete":
-            if raw_started.get("version") != 1 and not database_active:
+            if raw_started.get("version") != 1 and not state.database_swap_intent:
                 raise RestoreConflictError("restore_journal_invalid")
-            complete = True
+            state._learn(event)
             continue
-        if lifecycle_closed:
+        if state.database_swap_intent:
             raise RestoreConflictError("restore_journal_invalid")
         key = event.get("key")
         generation = event.get("generation")
         if not isinstance(key, str) or not isinstance(generation, int):
             raise RestoreConflictError("restore_journal_invalid")
         if event_name == "intent":
-            if key in intents or generation != generations.get(key, 0) + 1:
+            if key in state.intents or generation != state.next_generation_of(key):
                 raise RestoreConflictError("restore_journal_invalid")
-            intents[key] = event
-            generations[key] = generation
+            state._learn(event)
             continue
-        active_intent = intents.get(key)
+        active_intent = state.intents.get(key)
         if active_intent is None or active_intent.get("generation") != generation:
             raise RestoreConflictError("restore_journal_invalid")
-        if event_name == "published":
-            if key in published:
-                raise RestoreConflictError("restore_journal_invalid")
-            published[key] = event
-            continue
-        intents.pop(key)
-        published.pop(key, None)
-    return RestoreJournalState(
-        started,
-        intents,
-        published,
-        generations,
-        database_swap_intent,
-        database_active,
-        complete,
-        cache_paths,
-    )
+        if event_name == "published" and key in state.published:
+            raise RestoreConflictError("restore_journal_invalid")
+        state._learn(event)
+    return state
 
 
 def load_resumable_journal(path: Path) -> RestoreJournalState:
@@ -585,7 +652,7 @@ def prepare_restore_journal(
         "provider_ref": current_provider_ref,
     }
     if not path.exists():
-        state = RestoreJournalState(expected_start, {}, {}, {})
+        state = RestoreJournalState(expected_start)
         try:
             _append_restore_journal(path, expected_start)
         except Exception:
@@ -741,26 +808,28 @@ def _journal_binding(started: dict[str, object]) -> dict[str, object]:
     return binding
 
 
-def _bound(state: RestoreJournalState, event: dict[str, object]) -> dict[str, object]:
-    """Bind an event to its operation. A v1 journal has no identity to bind to."""
-    if state.started.get("version") != _RESTORE_JOURNAL_VERSION:
-        return event
-    return {**event, **_journal_binding(state.started)}
+def _record(path: Path, state: RestoreJournalState, event: dict[str, object]) -> None:
+    """Write one transition, and only then let the state know it.
+
+    The record is bound to its operation. A v1 journal has no identity to bind to.
+    """
+    if state.started.get("version") == _RESTORE_JOURNAL_VERSION:
+        event = {**event, **_journal_binding(state.started)}
+    _append_restore_journal(path, event)
+    state._learn(event)
 
 
 def record_cache_pin(path: Path, state: RestoreJournalState, cache_path: Path) -> None:
     """Keep the downloaded archive until this restore no longer needs it."""
     if str(cache_path) in state.cache_paths:
         return
-    event: dict[str, object] = {"event": "cache_pinned", "cache_path": str(cache_path)}
-    _append_restore_journal(path, _bound(state, event))
-    state.cache_paths.add(str(cache_path))
+    _record(path, state, {"event": "cache_pinned", "cache_path": str(cache_path)})
 
 
 def record_intent(path: Path, state: RestoreJournalState, blob: StagedBlob) -> None:
     """Announce a file before the restore creates it or adopts the one there."""
-    generation = state.generations.get(blob.key, 0) + 1
-    event = _bound(
+    _record(
+        path,
         state,
         {
             "event": "intent",
@@ -768,12 +837,9 @@ def record_intent(path: Path, state: RestoreJournalState, blob: StagedBlob) -> N
             "size": blob.size,
             "sha256": blob.sha256,
             "namespace": blob.namespace,
-            "generation": generation,
+            "generation": state.next_generation_of(blob.key),
         },
     )
-    _append_restore_journal(path, event)
-    state.intents[blob.key] = event
-    state.generations[blob.key] = generation
 
 
 def record_publication(
@@ -781,7 +847,8 @@ def record_publication(
 ) -> None:
     """Keep the proof of a file that is now in place."""
     receipt = item.receipt
-    event = _bound(
+    _record(
+        path,
         state,
         {
             "event": "published",
@@ -799,47 +866,32 @@ def record_publication(
             "ctime_ns": receipt.ctime_ns,
         },
     )
-    _append_restore_journal(path, event)
-    state.published[item.key] = event
 
 
 def record_retraction(
     path: Path, state: RestoreJournalState, key: str, generation: int
 ) -> None:
     """Withdraw a file that is no longer there, so its key can be announced again."""
-    event: dict[str, object] = {
-        "event": "retracted",
-        "key": key,
-        "generation": generation,
-    }
-    _append_restore_journal(path, _bound(state, event))
-    state.intents.pop(key, None)
-    state.published.pop(key, None)
+    _record(path, state, {"event": "retracted", "key": key, "generation": generation})
 
 
-def record_swap_intent(path: Path, state: RestoreJournalState) -> RestoreJournalState:
+def record_swap_intent(path: Path, state: RestoreJournalState) -> None:
     """Announce the database swap once. A retry reuses the intent it finds.
 
     A second one would make the journal invalid and erase the ordering proof
     around the point of no return.
     """
-    if state.database_swap_intent:
-        return state
-    _append_restore_journal(path, _bound(state, {"event": "database_swap_intent"}))
-    return replace(state, database_swap_intent=True)
+    if not state.database_swap_intent:
+        _record(path, state, {"event": "database_swap_intent"})
 
 
-def record_database_active(
-    path: Path, state: RestoreJournalState
-) -> RestoreJournalState:
+def record_database_active(path: Path, state: RestoreJournalState) -> None:
     """Acknowledge the database swap, unless the journal already does."""
-    if state.database_active:
-        return state
-    _append_restore_journal(path, _bound(state, {"event": "database_active"}))
-    return replace(state, database_active=True)
+    if not state.database_active:
+        _record(path, state, {"event": "database_active"})
 
 
 def finish_restore_journal(path: Path, state: RestoreJournalState) -> None:
     """Close the journal of a restore that did everything, then remove it."""
-    _append_restore_journal(path, _bound(state, {"event": "complete"}))
+    _record(path, state, {"event": "complete"})
     remove_restore_journal(path)

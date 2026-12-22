@@ -9,7 +9,7 @@ import uuid
 from dataclasses import replace
 from pathlib import Path
 
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -56,7 +56,7 @@ def reconcile_backup_publications(
         if ownership_id is not None:
             statement = statement.where(OwnedStorageObject.id == ownership_id)
         pending = session.exec(
-            statement.order_by(OwnedStorageObject.id.asc()).limit(limit)
+            statement.order_by(col(OwnedStorageObject.id).asc()).limit(limit)
         ).all()
         target = targets.configured_s3_target()
         s3 = target.client if target else None
@@ -79,7 +79,6 @@ def reconcile_backup_publications(
                 )
                 session.commit()
 
-            receipt: CreationReceipt | None = None
             try:
                 if row.backend == "local":
                     if row.size_bytes is None or row.sha256 is None:
@@ -89,7 +88,12 @@ def reconcile_backup_publications(
                         expected_size=row.size_bytes,
                         expected_sha256=row.sha256,
                     )
-                elif row.backend == "backup-s3" and s3 is not None:
+                    provider_ref = provider_ref_for_backend(
+                        LocalStorageBackend(), namespace=row.namespace
+                    )
+                elif (
+                    row.backend == "backup-s3" and target is not None and s3 is not None
+                ):
                     # A config flip must not probe a new bucket using an old
                     # pending row's key. Leave the old target retryable until
                     # the administrator restores that exact configuration.
@@ -186,6 +190,7 @@ def reconcile_backup_publications(
                             else None
                         ),
                     )
+                    provider_ref = row.provider_ref or target.provider_ref
                 elif row.backend.startswith("backup-opendal-"):
                     destination = backup_destination.destination_for_ownership(row)
                     if destination is None:
@@ -238,6 +243,7 @@ def reconcile_backup_publications(
                         version_id=info.version_id,
                         provider_ref=row.provider_ref,
                     )
+                    provider_ref = row.provider_ref
                 else:
                     if row.backend == "backup-s3" or row.backend.startswith(
                         "backup-opendal-"
@@ -252,20 +258,13 @@ def reconcile_backup_publications(
                         )
                         continue
                     raise RuntimeError("backup_publication_backend_unavailable")
-                assert receipt is not None
                 complete_publication(
                     session,
                     publication_reservation,
                     receipt,
                     object_kind="backup",
                     sha256=row.sha256,
-                    provider_ref=(row.provider_ref or target.provider_ref)
-                    if row.backend == "backup-s3"
-                    else row.provider_ref
-                    if row.backend.startswith("backup-opendal-")
-                    else provider_ref_for_backend(
-                        LocalStorageBackend(), namespace=row.namespace
-                    ),
+                    provider_ref=provider_ref,
                 )
                 reconciled += 1
             except RuntimeError as exc:

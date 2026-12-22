@@ -158,6 +158,7 @@ from tests.factories.provenance import (
     build_capture,
     build_cover,
     build_provenance_source,
+    publish_source_cover,
 )
 from tests.factories.scenarios import (
     a_gcode_artifact,
@@ -321,6 +322,7 @@ __all__ = [
     "tag_collection",
     "tag_file",
     "unique_hash",
+    "publish_source_cover",
 ]
 from tests.factories.capacity import (
     build_capacity_lock,
